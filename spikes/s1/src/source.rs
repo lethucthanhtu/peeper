@@ -2,6 +2,7 @@
 //! private, `Debug` redacts it, and reports only ever see [`SourceSpec::redacted`].
 use anyhow::{Result, bail};
 
+#[derive(Clone)]
 pub struct SourceSpec {
     pub url: url::Url,
     pub username: Option<String>,
