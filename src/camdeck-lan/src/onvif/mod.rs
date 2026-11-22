@@ -36,7 +36,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Device-side safety net sent with every `ContinuousMove`.
 pub const PTZ_MOVE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Largest SOAP response accepted.
-const MAX_SOAP_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_SOAP_BYTES: usize = 1024 * 1024;
 const SOAP_CONTENT_TYPE: &str = "application/soap+xml; charset=utf-8";
 
 /// Reads the device secret on demand, so it is held only for the duration of a call.
@@ -76,6 +76,7 @@ impl OnvifClient {
         let device_url = check_xaddr(device_url.as_str())?;
         let http = reqwest::Client::builder()
             .timeout(timeout)
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| Error::Internal(format!("HTTP client: {}", e.without_url())))?;
@@ -247,7 +248,8 @@ fn status_error(status: StatusCode) -> Error {
     }
 }
 
-async fn read_capped(mut resp: Response, max: usize) -> Result<Vec<u8>, Error> {
+/// Reads a body of at most `max` bytes; a longer one is `Protocol("response too large")`.
+pub(crate) async fn read_capped(mut resp: Response, max: usize) -> Result<Vec<u8>, Error> {
     let too_large = || Error::Protocol("response too large".into());
     if resp.content_length().is_some_and(|n| n > max as u64) {
         return Err(too_large());

@@ -52,8 +52,12 @@ pub fn redact_url(u: &Url) -> String {
     out
 }
 
+/// Matches the percent-decoded key, so `p%61ssword` is caught like `password`.
 fn is_sensitive(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
+    // `key` holds no `&` or `=`, so it parses as at most one pair.
+    let key = url::form_urlencoded::parse(key.as_bytes())
+        .next()
+        .map_or_else(String::new, |(k, _)| k.to_ascii_lowercase());
     SENSITIVE_QUERY
         .split('|')
         .any(|needle| key.contains(needle))
@@ -79,6 +83,19 @@ mod tests {
             s,
             "rtsp://h:554/live?Password=[REDACTED]&verify_code=[REDACTED]&ch=2"
         );
+    }
+
+    #[test]
+    fn redacted_matches_percent_encoded_keys() {
+        let u = Url::parse("rtsp://cam/live?p%61ssword=FAKE-SECRET&channel=1").unwrap();
+        assert_eq!(
+            redact_url(&u),
+            "rtsp://cam/live?p%61ssword=[REDACTED]&channel=1"
+        );
+    }
+
+    #[test]
+    fn redacted_plain_url_unchanged() {
         let plain = Url::parse("rtsp://h/live").unwrap();
         assert_eq!(redact_url(&plain), "rtsp://h/live");
     }
