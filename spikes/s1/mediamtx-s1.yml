@@ -1,0 +1,19 @@
+# S1 MediaMTX config template: RTSP only, TCP only, loopback only, every other server off.
+# Never run from the source tree: serve.ps1 and tests copy it to <S1Dir>\tmp first.
+logLevel: warn
+logDestinations: [stdout]
+api: false
+metrics: false
+pprof: false
+playback: false
+rtsp: true
+rtspTransports: [tcp]
+rtspEncryption: "no"
+rtspAddress: 127.0.0.1:8554
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+moq: false
+paths:
+  all_others:
