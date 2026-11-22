@@ -42,7 +42,7 @@ flowchart LR
   BR["bridge process(es)<br/>e.g. camdeck-bridge-fake.exe"]
   CAM["IP camera<br/>RTSP 554 · ONVIF 80"]
   KR[("Windows Credential Manager")]
-  FS[("%APPDATA%\\CamDeck<br/>config.toml · layout.toml")]
+  FS[("<DataDir><br/>config.toml · layout.toml")]
 
   UI --> CORE
   UI --> MEDIA
@@ -595,7 +595,7 @@ Normative wire format: `docs/bridge-protocol.md`. This section covers the core s
 - Spawn uses `CreateProcessW` with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, so the child is inside
   its Job Object from its first instruction (no spawn/assign race). Flags are
   `CREATE_NO_WINDOW` and `CREATE_UNICODE_ENVIRONMENT`. The command line is `<exec> --stdio`.
-  The working dir is `%APPDATA%\CamDeck\bridges\<id>\` (the bridge `dataDir`, which
+  The working dir is `<DataDir>\bridges\<id>\` (the bridge `dataDir`, which
   holds no secrets). The environment is minimal: no inherited `CAMDECK_*` variables.
 - One Job Object per bridge, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
   `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (no WER dialog),
@@ -661,17 +661,19 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
 
 | Path | Content | Writer |
 |---|---|---|
-| `%APPDATA%\CamDeck\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (`.tmp` + `ReplaceFileW`) |
-| `%APPDATA%\CamDeck\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
-| `%APPDATA%\CamDeck\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
-| `%APPDATA%\CamDeck\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` | tracing |
-| `%APPDATA%\CamDeck\bridges\<id>\` | Bridge `dataDir` (non-secret cache) | bridge |
+| `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (`.tmp` + `ReplaceFileW`) |
+| `<DataDir>\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
+| `<DataDir>\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
+| `<DataDir>\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` | tracing |
+| `<DataDir>\bridges\<id>\` | Bridge `dataDir` (non-secret cache) | bridge |
 
-All runtime data stays under `%APPDATA%\CamDeck`, as the owner requires. Moving logs and
-caches to the non-roaming `%LOCALAPPDATA%` is an open owner decision (design spec §12).
-The `CAMDECK_HOME` env var overrides the root for tests and portable dev runs. The install
-location of `camdeck.exe` is the user's choice (portable folder or installer path, an
-E:-drive path by default for the owner) and holds no state. Reasons for TOML: ADR-0008.
+All runtime data stays under `<DataDir>`. It is resolved once at start-up: the `CAMDECK_HOME`
+env var if set (also used by tests), otherwise `<install dir>\data` (portable layout). The
+default install dir is `E:\Applications\CamDeck`, so data lives in `E:\Applications\CamDeck\data`.
+Owner decision 2026-11-22: nothing CamDeck writes may go on C: (low storage). CamDeck never
+writes to `%APPDATA%` or `%LOCALAPPDATA%`; only the secrets live in Windows Credential
+Manager, which the OS manages. If `<DataDir>` is not writable, CamDeck shows an error naming
+the path and exits; it never falls back to C:. Reasons for TOML: ADR-0008.
 
 - **Single instance.** The app creates the named mutex
   `Local\CamDeck-<first 16 hex of sha256(canonical CAMDECK_HOME)>`. If it already exists, the
@@ -819,7 +821,7 @@ ADR-0011). What it reads ([studio §4]):
 
 - `tracing` + `tracing-subscriber` (`EnvFilter`, default `info`, override with `CAMDECK_LOG`
   or `config.toml` `log_level`) + `tracing-appender` daily rolling, `max_log_files = 7`,
-  in `%APPDATA%\CamDeck\logs`. This is a deliberate contrast to Studio's TRACE-by-default
+  in `<DataDir>\logs`. This is a deliberate contrast to Studio's TRACE-by-default
   37 MB log folder ([studio §3]).
 - Redaction, in three layers:
   1. **Types.** `SecretString` `Debug`/`Display` print `[REDACTED]`. `RtspUrl`/`Url` are

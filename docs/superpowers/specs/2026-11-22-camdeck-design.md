@@ -73,7 +73,7 @@ These are derived from what makes Studio heavy ([ezviz-studio-inspection §3]):
    - Presets list and goto, shown only if probed as supported ([imou-protocols §2]: presets can be unreliable).
 4. **Snapshot** of the latest decoded frame at full stream resolution (not the tile-sized display buffer), encoded to JPEG with FFmpeg and saved to the snapshot folder. A device-side snapshot is used when probed.
 5. **Config**
-   - `config.toml` and `layout.toml` in `%APPDATA%\CamDeck`.
+   - `config.toml` and `layout.toml` in `<DataDir>`.
    - One-time EZVIZ Studio importer for names, layout and the photo path, read from Studio's INI/XML settings. IPs come from matching serial numbers against WS-Discovery and ONVIF GetDeviceInformation; unmatched cameras get a manual IP field. It never reads the LocalDB and never imports secrets ([ezviz-studio-inspection §4], architecture §6.3).
 6. **Logging** with `tracing`: INFO by default, daily rotation, 7 files kept, secrets redacted.
 7. **Bridge platform**
@@ -95,8 +95,8 @@ See `docs/architecture.md`. It covers the crates (`camdeck-core`, `-media`, `-la
   - MSVC Build Tools: on E:.
   - FFmpeg (LGPL shared, BtbN) and MediaMTX: the repo's git-ignored `tools/` folder.
   - Details: architecture §9 and ADR-0001.
-- **App**: a portable folder or an installer, at a path the user chooses. The default suits an E: drive, for example `E:\Applications\CamDeck`. The folder holds `camdeck.exe`, the FFmpeg LGPL DLLs (kept replaceable) and an optional `bridges\` subfolder. It holds no state.
-- **Runtime data**: `%APPDATA%\CamDeck`, which holds config, layout, the import marker, `logs\` and `bridges\<id>\`. Secrets are kept only in Windows Credential Manager.
+- **App**: a portable folder or an installer, at a path the user chooses. The default suits an E: drive, for example `E:\Applications\CamDeck`. The folder holds `camdeck.exe`, the FFmpeg LGPL DLLs (kept replaceable) and an optional `bridges\` subfolder. In the default portable layout it also holds the `data\` folder (see Runtime data).
+- **Runtime data**: `<DataDir>` = `CAMDECK_HOME` if set, else `<install dir>\data` (default `E:\Applications\CamDeck\data`). Owner decision 2026-11-22: nothing CamDeck writes goes on C:; no `%APPDATA%`/`%LOCALAPPDATA%`; if `<DataDir>` is not writable CamDeck shows the path and exits. It holds config, layout, the import marker, `logs\` and `bridges\<id>\`. Secrets are kept only in Windows Credential Manager.
 
 ## 9. Risks
 
@@ -139,7 +139,7 @@ These items need the owner. None of them blocks v1, except item 7 if S1 triggers
 3. **Third-party bridge distribution.** Which licences are allowed for bridges shipped in `bridges\`, and whether unsigned bridges may run.
 4. **Code signing.** A certificate costs money. Without one, SmartScreen warns on first run.
 5. **CamDeck's own licence.** Needed before any public release; it must be compatible with the LGPL FFmpeg DLLs.
-6. **Logs and caches location.** Per your rule they live in `%APPDATA%\CamDeck`, which is a roaming folder. Moving them to `%LOCALAPPDATA%\CamDeck` keeps them out of roaming profiles; it needs your approval.
+6. **Runtime data location: DECIDED 2026-11-22.** The owner chose E: (C: is low on storage): `<DataDir>`, default `E:\Applications\CamDeck\data`.
 7. **Only if S1 exceeds 80 MB after all knobs:** raise G1, or approve a native D3D11 video surface (ADR-0005 option 5), which changes the UI architecture.
 
 go2rtc-style reverse-engineered sources are not listed: AGENTS.md already excludes them. The on-device and GPU checklist is an owner action (§11 step 1), not a decision.

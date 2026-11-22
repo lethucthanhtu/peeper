@@ -1,4 +1,4 @@
-# ADR-0008: Config and layout as versioned TOML in %APPDATA%\CamDeck
+# ADR-0008: Config and layout as versioned TOML in the data dir
 
 - Status: accepted
 - Date: 2026-11-22
@@ -19,7 +19,7 @@ Option 1:
 
 - Two files, so that frequent layout saves do not rewrite the camera config.
 - Saves are atomic (temp file + `ReplaceFileW`).
-- Location: `%APPDATA%\CamDeck`. The owner's rule is that runtime data stays there, including logs and bridge data dirs, unless the owner decides otherwise.
+- Location: `<DataDir>`. `<DataDir>` is resolved once at start-up: the `CAMDECK_HOME` environment variable if set, otherwise `<install dir>\data` (portable layout). The default install dir is `E:\Applications\CamDeck`, so data lives in `E:\Applications\CamDeck\data`. Owner decision 2026-11-22: nothing CamDeck writes may go on C: (low storage). CamDeck never writes to `%APPDATA%` or `%LOCALAPPDATA%`; the only exception is the secrets, which Windows Credential Manager stores itself. If `<DataDir>` is not writable, CamDeck shows an error naming the path and exits; it does not fall back to C:.
 - `CAMDECK_HOME` overrides the location for tests and portable runs.
 - The exe location is chosen by the user (an E: path suits it) and holds no state.
 - Brand presets are compiled-in TOML data, not code ([prior-art-and-bridge-protocol §1.3]).

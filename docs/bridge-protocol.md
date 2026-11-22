@@ -107,7 +107,7 @@ Request params:
   "protocolVersions": ["1.0"],
   "core": { "name": "CamDeck", "version": "0.1.0" },
   "locale": "vi-VN",
-  "dataDir": "C:\\Users\\me\\AppData\\Roaming\\CamDeck\\bridges\\fake",
+  "dataDir": "E:\\Applications\\CamDeck\\data\\bridges\\fake",
   "logLevel": "info"
 }
 ```

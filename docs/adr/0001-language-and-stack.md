@@ -30,7 +30,7 @@ Build prerequisites follow [rust-stack "Build prerequisites"] and the owner's ru
 - MSVC Build Tools go on E:.
 - FFmpeg LGPL shared and MediaMTX go in the repo's git-ignored `tools/` folder, with `FFMPEG_DIR` pointing there. The `ffmpeg-sys-next` `build` feature and `build-license-gpl` are never used.
 
-The app installs to a path the user chooses; the default suits an E: drive. Runtime data lives in `%APPDATA%\CamDeck`.
+The app installs to a path the user chooses; the default suits an E: drive. Runtime data lives in `<DataDir>`. `<DataDir>` is resolved once at start-up: the `CAMDECK_HOME` environment variable if set, otherwise `<install dir>\data` (portable layout). The default install dir is `E:\Applications\CamDeck`, so data lives in `E:\Applications\CamDeck\data`. Owner decision 2026-11-22: nothing CamDeck writes may go on C: (low storage). CamDeck never writes to `%APPDATA%` or `%LOCALAPPDATA%`; the only exception is the secrets, which Windows Credential Manager stores itself. If `<DataDir>` is not writable, CamDeck shows an error naming the path and exits; it does not fall back to C:.
 
 ## Consequences
 

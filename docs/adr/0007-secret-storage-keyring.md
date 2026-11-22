@@ -30,7 +30,7 @@ Option 1 ([rust-stack "Secrets"]):
 
 ## Consequences
 
-- Good: the OS manages the secrets per user, and they survive a reinstall. Nothing secret is stored in `%APPDATA%\CamDeck`.
+- Good: the OS manages the secrets per user, and they survive a reinstall. Nothing secret is stored in `<DataDir>`.
 - Bad: Credential Manager entries do not follow a config copied to another PC, so the user must re-enter the codes.
 
 ## Sources
