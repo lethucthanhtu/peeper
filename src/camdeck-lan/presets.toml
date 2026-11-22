@@ -1,0 +1,25 @@
+# RTSP URL presets per brand. Paths are templates appended to rtsp://host:port.
+# Owner: T9. No credentials here: the secret always comes from the credential store.
+
+[[preset]]
+key = "ezviz-h8c"
+main = "/Streaming/Channels/101"
+sub = "/Streaming/Channels/102"
+default_user = "admin"
+lenient_sdp = true
+hint_vi = "Bật RTSP trong ứng dụng EZVIZ (Cài đặt > Mạng LAN) và tắt Mã hóa hình ảnh. Mật khẩu là mã xác minh 6 ký tự in dưới đáy camera."
+
+[[preset]]
+key = "dahua-imou"
+main = "/cam/realmonitor?channel=1&subtype=0"
+sub = "/cam/realmonitor?channel=1&subtype=1"
+default_user = "admin"
+lenient_sdp = false
+hint_vi = "Mật khẩu là mã an toàn (Safety Code) in trên nhãn camera, hoặc mật khẩu thiết bị bạn đã đặt."
+
+[[preset]]
+key = "generic"
+# Empty main: the user enters the stream path.
+main = ""
+lenient_sdp = false
+hint_vi = "Nhập đường dẫn RTSP theo tài liệu của hãng camera."

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recorded-shape ONVIF GetDeviceInformation response; serial is synthetic. -->
+<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
+<env:Body>
+<tds:GetDeviceInformationResponse>
+<tds:Manufacturer>EZVIZ</tds:Manufacturer>
+<tds:Model>CS-H8c-R100-1K3WKFL</tds:Model>
+<tds:FirmwareVersion>V5.3.8 build 240101</tds:FirmwareVersion>
+<tds:SerialNumber>FAKE-SERIAL-0001</tds:SerialNumber>
+<tds:HardwareId>88</tds:HardwareId>
+</tds:GetDeviceInformationResponse>
+</env:Body>
+</env:Envelope>
