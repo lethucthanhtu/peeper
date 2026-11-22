@@ -1,0 +1,611 @@
+{
+  "schema": 1,
+  "label": "hw-h265-k0-r3",
+  "decode_requested": "hw",
+  "knobs": {
+    "level": 0,
+    "bufs_per_tile": 2,
+    "queue_depth": 32,
+    "extra_hw_frames": 2,
+    "cpu_threads": 2
+  },
+  "adapter": {
+    "description": "NVIDIA GeForce RTX 5070",
+    "vendor_id": 4318,
+    "device_id": 12036,
+    "driver_version": "32.0.16.2124",
+    "dedicated_video_memory_mb": 11943,
+    "is_software": false
+  },
+  "logical_cores": 20,
+  "tiles": [
+    {
+      "source": "rtsp://127.0.0.1:8554/s1-h265",
+      "codec": "h265",
+      "width": 2560,
+      "height": 1440,
+      "decode_used": "d3d11va",
+      "time_to_first_frame_ms": 984,
+      "frames_presented": 1042,
+      "frames_decoded": 1127,
+      "frames_dropped_slot": 85,
+      "frames_dropped_nobuf": 0,
+      "aus_skipped": 0,
+      "decode_errors": 0,
+      "fps_live": 13.887700352451844,
+      "error": null
+    },
+    {
+      "source": "rtsp://127.0.0.1:8554/s1-h265",
+      "codec": "h265",
+      "width": 2560,
+      "height": 1440,
+      "decode_used": "d3d11va",
+      "time_to_first_frame_ms": 983,
+      "frames_presented": 1039,
+      "frames_decoded": 1127,
+      "frames_dropped_slot": 88,
+      "frames_dropped_nobuf": 0,
+      "aus_skipped": 0,
+      "decode_errors": 0,
+      "fps_live": 13.834388642845502,
+      "error": null
+    }
+  ],
+  "samples": [
+    {
+      "t_live_s": 0.0033734,
+      "private_ws_mb": 76.93359375,
+      "working_set_mb": 127.86328125,
+      "cpu_pct": 0.0,
+      "gpu_local_mb": 318.1328125
+    },
+    {
+      "t_live_s": 1.033986,
+      "private_ws_mb": 115.55078125,
+      "working_set_mb": 166.52734375,
+      "cpu_pct": 0.30319074054508166,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 2.0340612,
+      "private_ws_mb": 120.27734375,
+      "working_set_mb": 171.26953125,
+      "cpu_pct": 0.46859906424140785,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 3.0375896,
+      "private_ws_mb": 120.27734375,
+      "working_set_mb": 171.26953125,
+      "cpu_pct": 1.3236601619078685,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 4.0277878,
+      "private_ws_mb": 120.28125,
+      "working_set_mb": 171.2734375,
+      "cpu_pct": 0.7099198559169378,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 5.0359032,
+      "private_ws_mb": 120.29296875,
+      "working_set_mb": 171.28515625,
+      "cpu_pct": 0.15503942119145292,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 6.0308552,
+      "private_ws_mb": 120.29296875,
+      "working_set_mb": 171.2890625,
+      "cpu_pct": 0.39260159197495714,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 7.030094,
+      "private_ws_mb": 120.29296875,
+      "working_set_mb": 171.2890625,
+      "cpu_pct": 1.4852456510006165,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 8.0268046,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 0.3919054334321094,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 9.0379853,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 0.2317995447976171,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 10.0344131,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 0.07837730438053137,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 11.0273951,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 0.7866998633030317,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 12.0403119,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 1.3113007491285311,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 13.0331023,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 0.9440629367235145,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 14.0248295,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 1.2612408087076066,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 15.0369037,
+      "private_ws_mb": 119.27734375,
+      "working_set_mb": 170.2734375,
+      "cpu_pct": 0.3087116145508775,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 16.0377866,
+      "private_ws_mb": 119.3515625,
+      "working_set_mb": 170.34765625,
+      "cpu_pct": 0.39041343495959535,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 17.0305411,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.359375,
+      "cpu_pct": 0.5505585671493696,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 18.0364824,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.359375,
+      "cpu_pct": 0.9325371306444235,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 19.0332665,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.36328125,
+      "cpu_pct": 0.15679440585657461,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 20.0325049,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.36328125,
+      "cpu_pct": 0.46893396279360394,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 21.0290921,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.36328125,
+      "cpu_pct": 0.940708663179238,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 22.0373471,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.36328125,
+      "cpu_pct": 0.30996470568280865,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 23.0337637,
+      "private_ws_mb": 119.36328125,
+      "working_set_mb": 170.36328125,
+      "cpu_pct": 0.1568133362290693,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 24.0286757,
+      "private_ws_mb": 119.45703125,
+      "working_set_mb": 170.45703125,
+      "cpu_pct": 0.7853893948053214,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 25.0384452,
+      "private_ws_mb": 119.45703125,
+      "working_set_mb": 170.45703125,
+      "cpu_pct": 0.8502305998524667,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 26.0422588,
+      "private_ws_mb": 119.61328125,
+      "working_set_mb": 170.61328125,
+      "cpu_pct": 0.15574614564422634,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 27.0314506,
+      "private_ws_mb": 123.58984375,
+      "working_set_mb": 174.58984375,
+      "cpu_pct": 0.39498076892353495,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 28.0309574,
+      "private_ws_mb": 123.58984375,
+      "working_set_mb": 174.59375,
+      "cpu_pct": 0.8594630949672342,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 29.0454424,
+      "private_ws_mb": 123.58984375,
+      "working_set_mb": 174.59375,
+      "cpu_pct": 0.6159887012888455,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 30.0520614,
+      "private_ws_mb": 123.55859375,
+      "working_set_mb": 174.5703125,
+      "cpu_pct": 0.3106881598581552,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 31.0437646,
+      "private_ws_mb": 123.55859375,
+      "working_set_mb": 174.5703125,
+      "cpu_pct": 1.0240970476460616,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 32.0377832,
+      "private_ws_mb": 123.55859375,
+      "working_set_mb": 174.5703125,
+      "cpu_pct": 0.7071798276960435,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 33.0371821,
+      "private_ws_mb": 123.55859375,
+      "working_set_mb": 174.5703125,
+      "cpu_pct": 0.15628972884907344,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 34.0448468,
+      "private_ws_mb": 123.55859375,
+      "working_set_mb": 174.5703125,
+      "cpu_pct": 1.0078181383548617,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 35.0444477,
+      "private_ws_mb": 123.55859375,
+      "working_set_mb": 174.5703125,
+      "cpu_pct": 1.3291206442746262,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 36.0370636,
+      "private_ws_mb": 121.40625,
+      "working_set_mb": 172.41796875,
+      "cpu_pct": 0.23610665341749457,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 37.0463292,
+      "private_ws_mb": 121.40625,
+      "working_set_mb": 172.41796875,
+      "cpu_pct": 0.6966849143205126,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 38.0397637,
+      "private_ws_mb": 121.46484375,
+      "working_set_mb": 172.4765625,
+      "cpu_pct": 0.7864408240148274,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 39.0335825,
+      "private_ws_mb": 121.46875,
+      "working_set_mb": 172.48046875,
+      "cpu_pct": 0.15727350451266756,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 40.0321031,
+      "private_ws_mb": 121.46875,
+      "working_set_mb": 172.48046875,
+      "cpu_pct": 0.15636475609449776,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 41.0402401,
+      "private_ws_mb": 121.46875,
+      "working_set_mb": 172.48046875,
+      "cpu_pct": 0.6198722309439623,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 42.0296277,
+      "private_ws_mb": 121.5390625,
+      "working_set_mb": 172.5546875,
+      "cpu_pct": 0.7898058882063507,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 43.0420862,
+      "private_ws_mb": 121.5390625,
+      "working_set_mb": 172.5546875,
+      "cpu_pct": 0.6946765521754084,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 44.0367358,
+      "private_ws_mb": 121.5625,
+      "working_set_mb": 172.578125,
+      "cpu_pct": 0.31423969379277555,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 45.1860301,
+      "private_ws_mb": 121.5625,
+      "working_set_mb": 172.578125,
+      "cpu_pct": 0.4757715590091145,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 46.0328076,
+      "private_ws_mb": 121.64453125,
+      "working_set_mb": 172.66015625,
+      "cpu_pct": 0.9220523770598797,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 47.0315506,
+      "private_ws_mb": 121.64453125,
+      "working_set_mb": 172.66015625,
+      "cpu_pct": 1.4088580780741309,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 48.0378067,
+      "private_ws_mb": 121.64453125,
+      "working_set_mb": 172.66015625,
+      "cpu_pct": 0.3880433476083615,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 49.0345794,
+      "private_ws_mb": 121.64453125,
+      "working_set_mb": 172.66015625,
+      "cpu_pct": 0.0,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 50.0338096,
+      "private_ws_mb": 121.64453125,
+      "working_set_mb": 172.66015625,
+      "cpu_pct": 0.46891397921853273,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 51.0511926,
+      "private_ws_mb": 121.64453125,
+      "working_set_mb": 172.66015625,
+      "cpu_pct": 0.6145975069761734,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 52.0448385,
+      "private_ws_mb": 121.6640625,
+      "working_set_mb": 172.6796875,
+      "cpu_pct": 0.47163029336460704,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 53.0466577,
+      "private_ws_mb": 121.6640625,
+      "working_set_mb": 172.6796875,
+      "cpu_pct": 1.092070068613452,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 54.0478261,
+      "private_ws_mb": 121.7265625,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.6240154284569805,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 55.0390382,
+      "private_ws_mb": 121.7265625,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.47322123079920636,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 56.0369686,
+      "private_ws_mb": 121.7265625,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.15648601220360547,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 57.0393984,
+      "private_ws_mb": 121.7265625,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.1559702050491623,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 58.0417373,
+      "private_ws_mb": 121.7265625,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.15582086932587652,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 59.1025648,
+      "private_ws_mb": 121.66015625,
+      "working_set_mb": 172.6875,
+      "cpu_pct": 0.9576810808139975,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 60.041124,
+      "private_ws_mb": 121.71484375,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.3328861473983643,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 61.0425022,
+      "private_ws_mb": 121.71484375,
+      "working_set_mb": 172.7421875,
+      "cpu_pct": 0.468017225430144,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 62.0382982,
+      "private_ws_mb": 121.8984375,
+      "working_set_mb": 172.92578125,
+      "cpu_pct": 0.15691152329104271,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 63.0455655,
+      "private_ws_mb": 121.8984375,
+      "working_set_mb": 172.92578125,
+      "cpu_pct": 1.0087671988289213,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 64.0407346,
+      "private_ws_mb": 121.8984375,
+      "working_set_mb": 172.92578125,
+      "cpu_pct": 0.39234180928908724,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 65.0394774,
+      "private_ws_mb": 121.8984375,
+      "working_set_mb": 172.92578125,
+      "cpu_pct": 0.704215195544222,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 66.0401143,
+      "private_ws_mb": 121.8984375,
+      "working_set_mb": 172.92578125,
+      "cpu_pct": 0.3120940592571243,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 67.0321142,
+      "private_ws_mb": 121.8828125,
+      "working_set_mb": 172.91015625,
+      "cpu_pct": 0.5515276875723604,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 68.0286586,
+      "private_ws_mb": 121.8828125,
+      "working_set_mb": 172.91015625,
+      "cpu_pct": 1.3327461640492244,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 69.0351564,
+      "private_ws_mb": 121.8828125,
+      "working_set_mb": 172.91015625,
+      "cpu_pct": 0.5435291432996758,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 71.3841812,
+      "private_ws_mb": 121.88671875,
+      "working_set_mb": 172.9140625,
+      "cpu_pct": 0.3990403791832786,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 74.2418006,
+      "private_ws_mb": 121.88671875,
+      "working_set_mb": 172.9140625,
+      "cpu_pct": 0.7380994228976663,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 74.2453064,
+      "private_ws_mb": 121.88671875,
+      "working_set_mb": 172.921875,
+      "cpu_pct": 0.0,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 74.2953792,
+      "private_ws_mb": 121.88671875,
+      "working_set_mb": 172.921875,
+      "cpu_pct": 3.040309148363195,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 74.2979752,
+      "private_ws_mb": 121.88671875,
+      "working_set_mb": 172.921875,
+      "cpu_pct": 0.0,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 75.0304207,
+      "private_ws_mb": 121.88671875,
+      "working_set_mb": 172.92578125,
+      "cpu_pct": 1.0656487362599516,
+      "gpu_local_mb": 322.5078125
+    }
+  ],
+  "time_to_first_window_ms": 868,
+  "time_to_live_ms": 982,
+  "private_ws_mb_at_60s": 121.71484375,
+  "private_ws_growth_mb_30_60": -1.84375,
+  "peak_private_ws_mb": 123.58984375,
+  "cpu_pct_30_60": 0.5783930200243466,
+  "copy_cpu_pct": 0.3713103166666667,
+  "copy_core_pct": 7.426206333333334,
+  "gpu_local_mb_at_60s": 322.5078125,
+  "latency_present_ms": {
+    "p50": 3.95,
+    "p95": 5.222,
+    "p99": 8.253,
+    "max": 47.077
+  },
+  "latency_decode_ms": {
+    "p50": 3.03,
+    "p95": 3.628,
+    "p99": 4.101,
+    "max": 43.523
+  },
+  "error": null
+}

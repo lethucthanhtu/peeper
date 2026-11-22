@@ -43,6 +43,10 @@ struct RunCli {
     label: Option<String>,
     #[arg(long)]
     report: std::path::PathBuf,
+    /// glow | wgpu (exists only with the `wgpu-compare` feature; owner comparison only).
+    #[cfg(feature = "wgpu-compare")]
+    #[arg(long, default_value = "glow", value_parser = ["glow", "wgpu"])]
+    renderer: String,
 }
 
 /// Exit codes: 0 report written without error, 2 report written with an error, 1 nothing written.
@@ -78,6 +82,8 @@ fn run(c: RunCli) -> ExitCode {
         tile: TileSize::default(),
         duration_s: c.duration,
         report: c.report,
+        #[cfg(feature = "wgpu-compare")]
+        wgpu: c.renderer == "wgpu",
     };
     match s1::app::run_ui(args) {
         Ok(r) => match &r.error {

@@ -26,6 +26,9 @@ pub struct RunArgs {
     /// Seconds after live; default 75.
     pub duration_s: u64,
     pub report: PathBuf,
+    /// `--renderer wgpu` (Task 11 Step 5b, owner comparison only; never the default).
+    #[cfg(feature = "wgpu-compare")]
+    pub wgpu: bool,
 }
 
 type ReportSlot = Arc<Mutex<Option<RunReport>>>;
@@ -33,6 +36,9 @@ type ReportSlot = Arc<Mutex<Option<RunReport>>>;
 struct TileView {
     h: TileHandle,
     tex: Option<(glow::Texture, egui::TextureId)>,
+    /// The egui-managed texture used instead of `tex` under `--renderer wgpu`.
+    #[cfg(feature = "wgpu-compare")]
+    managed: Option<egui::TextureHandle>,
     presented: u64,
     presented_at_live: u64,
     /// For the overlay: presented count and time at the last 1 Hz tick.
@@ -62,6 +68,8 @@ struct S1App {
     overlay_p50: Option<f64>,
     slot: ReportSlot,
     done: bool,
+    #[cfg(feature = "wgpu-compare")]
+    ctx: egui::Context,
 }
 
 fn load_font(ctx: &egui::Context) {
@@ -119,6 +127,8 @@ impl S1App {
                         tiles.push(TileView {
                             h,
                             tex: None,
+                            #[cfg(feature = "wgpu-compare")]
+                            managed: None,
                             presented: 0,
                             presented_at_live: 0,
                             fps_mark: (0, started),
@@ -153,6 +163,8 @@ impl S1App {
             overlay_p50: None,
             slot,
             done: false,
+            #[cfg(feature = "wgpu-compare")]
+            ctx: cc.egui_ctx.clone(),
         }
     }
 
@@ -166,6 +178,10 @@ impl S1App {
 
     /// Uploads one frame into the tile's texture, creating and registering it once.
     fn upload(&mut self, i: usize, f: &DecodedFrame, frame: &mut eframe::Frame) -> Result<()> {
+        #[cfg(feature = "wgpu-compare")]
+        if self.args.wgpu {
+            return self.upload_managed(i, f);
+        }
         let gl = frame
             .gl()
             .ok_or_else(|| anyhow!("no glow context"))?
@@ -248,6 +264,48 @@ impl S1App {
             );
             gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
             gl.bind_texture(glow::TEXTURE_2D, None);
+        }
+        self.upload_nanos += t0.elapsed().as_nanos() as u64;
+        Ok(())
+    }
+
+    /// `--renderer wgpu`: BGRA → `ColorImage` → `TextureHandle::set`; the conversion and
+    /// hand-off count as upload time, like the GL upload.
+    #[cfg(feature = "wgpu-compare")]
+    fn upload_managed(&mut self, i: usize, f: &DecodedFrame) -> Result<()> {
+        let (w, h) = (
+            self.args.tile.width as usize,
+            self.args.tile.height as usize,
+        );
+        if f.width as usize != w || f.height as usize != h {
+            return Err(anyhow!(
+                "frame {}x{} does not match tile {w}x{h}",
+                f.width,
+                f.height
+            ));
+        }
+        let stride = f.stride as usize;
+        if stride < w * 4 || f.data.len() < stride * (h - 1) + w * 4 {
+            return Err(anyhow!("frame buffer too small"));
+        }
+        let t0 = Instant::now();
+        let mut pixels = Vec::with_capacity(w * h);
+        for row in 0..h {
+            let line = &f.data[row * stride..row * stride + w * 4];
+            pixels.extend(
+                line.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| egui::Color32::from_rgb(p[2], p[1], p[0])),
+            );
+        }
+        let image = egui::ColorImage::new([w, h], pixels);
+        let opts = egui::TextureOptions::LINEAR;
+        match &mut self.tiles[i].managed {
+            Some(t) => t.set(image, opts),
+            None => {
+                self.tiles[i].managed = Some(self.ctx.load_texture(format!("tile{i}"), image, opts))
+            }
         }
         self.upload_nanos += t0.elapsed().as_nanos() as u64;
         Ok(())
@@ -454,7 +512,10 @@ impl eframe::App for S1App {
                 full.min + egui::vec2(tw * i as f32, 0.0),
                 egui::vec2(tw, th),
             );
-            if let Some((_, id)) = t.tex {
+            let id = t.tex.map(|(_, id)| id);
+            #[cfg(feature = "wgpu-compare")]
+            let id = id.or_else(|| t.managed.as_ref().map(|m| m.id()));
+            if let Some(id) = id {
                 egui::Image::new(egui::load::SizedTexture::new(id, rect.size())).paint_at(ui, rect);
             }
             let codec = t.h.info.get().map(|i| i.codec.as_str()).unwrap_or("-");
@@ -490,8 +551,16 @@ pub fn run_ui(args: RunArgs) -> Result<RunReport> {
         .enable_all()
         .build()?;
     let slot: ReportSlot = Arc::new(Mutex::new(None));
+    #[cfg(feature = "wgpu-compare")]
+    let renderer = if args.wgpu {
+        eframe::Renderer::Wgpu
+    } else {
+        eframe::Renderer::Glow
+    };
+    #[cfg(not(feature = "wgpu-compare"))]
+    let renderer = eframe::Renderer::Glow;
     let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Glow,
+        renderer,
         // vsync stays on (glow_options default). No window state on disk, no system font scan.
         persist_window: false,
         system_font_fallback: false,
