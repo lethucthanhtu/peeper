@@ -17,7 +17,11 @@ Camera secrets and future bridge tokens must never appear in config, logs or com
 
 Option 1 ([rust-stack "Secrets"]):
 
-- Entries use service `camdeck`. The user field is the `CredentialRef`: `lan:<uuid>` or `bridge/<bridgeId>/<accountId>[/<ref>]`.
+- The `SecretStore` trait, `SecretError { NotFound, Unavailable, TooLarge }`, `RtspAuth` and `AuthSecret { Ref, Ephemeral }` live in `camdeck-core`, so media, lan and the bridge host resolve secrets without depending on config. `InMemorySecretStore` (core feature `test-support`) is the test double and can simulate an unavailable store.
+- `KeyringSecretStore` (in `camdeck-config`) is the only production implementation. Target name `camdeck/<credentialRef>`, where `credentialRef` is `lan/<uuid>` or `bridge/<bridgeId>/<accountId>/<name>`. One entry per credential key; no JSON blobs.
+- A secret over 2560 bytes (`CRED_MAX_CREDENTIAL_BLOB_SIZE`) is rejected with `TooLarge`, never truncated.
+- **Credential Manager unavailable:** the stream fails with `SecretStoreUnavailable` (retried every 60 s); the user may enter the secret for the current session only (`AuthSecret::Ephemeral`, memory only). Adding a camera saves it without a secret and marks it "needs password". CamDeck never falls back to a file.
+- The username is not a secret. It is stored in config and passed next to the secret reference (`RtspAuth.username`).
 - All writes are serialized through one mutex (keyring issue #20).
 - Secrets travel as `SecretString`, which prints redacted in Debug and is zeroized on drop.
 - URLs never carry userinfo.

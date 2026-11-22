@@ -35,8 +35,8 @@ The app installs to a path the user chooses; the default suits an E: drive. Runt
 ## Consequences
 
 - Good: one language, a small binary, no browser engine, and GPU decode.
-- Bad: the FFmpeg DLLs (about 80–100 MB) ship next to the exe and must stay replaceable (LGPL) ([rust-stack "License notes"]).
-- Risk: glow has no zero-copy path from D3D11. ADR-0005 describes the spike gate that can switch to wgpu.
+- Bad: the FFmpeg LGPL DLLs (about 30–40 MB for avcodec, avformat, avutil and swscale) ship next to the exe and must stay replaceable (LGPL) ([rust-stack "License notes"]).
+- Risk: glow has no zero-copy path from D3D11. ADR-0005 uses a tile-sized readback with a CPU-decode fallback, and spike gate S1 decides whether that meets the RAM target. wgpu is not a fallback.
 
 ## Sources
 

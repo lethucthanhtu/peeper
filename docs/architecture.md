@@ -1,6 +1,7 @@
 # CamDeck architecture
 
-Status: accepted for v1 (2026-11-22). Design: `docs/superpowers/specs/2026-11-22-camdeck-design.md`.
+Status: accepted for v1 (2026-11-22), revised after the design reviews
+(`docs/reviews/`). Design: `docs/superpowers/specs/2026-11-22-camdeck-design.md`.
 Decisions: `docs/adr/`. Bridge wire format: `docs/bridge-protocol.md`.
 
 This document fixes the module boundaries and the provider seams. AGENTS.md forbids
@@ -31,13 +32,12 @@ CamDeck is one Windows process (`camdeck.exe`). It holds:
 ```mermaid
 flowchart LR
   subgraph camdeck.exe
-    UI["camdeck-app<br/>eframe/egui (glow)<br/>grid · PTZ pad · settings"]
-    CORE["camdeck-core<br/>capability traits · ids · errors"]
-    CFG["camdeck-config<br/>TOML · keyring · Studio importer"]
-    MEDIA["camdeck-media<br/>retina RTSP · FFmpeg D3D11VA · frame slots"]
+    UI["camdeck-app<br/>eframe/egui (glow)<br/>grid · PTZ pad · settings · frame upload"]
+    CORE["camdeck-core<br/>capability traits · ids · errors<br/>SecretStore trait · DecodedFrame/FrameSlot"]
+    CFG["camdeck-config<br/>TOML · KeyringSecretStore · Studio importer"]
+    MEDIA["camdeck-media<br/>retina RTSP · FFmpeg D3D11VA / CPU<br/>tile sessions · device manager"]
     LAN["camdeck-lan<br/>Provider 'lan': ONVIF SOAP · WS-Discovery · URL presets"]
-    HOST["camdeck-bridge-host<br/>supervisor · Job Object · BridgeProvider"]
-    PROTO["camdeck-bridge-proto<br/>JSON-RPC types · framing · schema"]
+    BRIDGE["camdeck-bridge<br/>proto: JSON-RPC types · framing · schema<br/>host: supervisor · Job Object · BridgeProvider"]
   end
   BR["bridge process(es)<br/>e.g. camdeck-bridge-fake.exe"]
   CAM["IP camera<br/>RTSP 554 · ONVIF 80"]
@@ -48,15 +48,14 @@ flowchart LR
   UI --> MEDIA
   UI --> CFG
   UI --> LAN
-  UI --> HOST
+  UI --> BRIDGE
   LAN --> CORE
-  HOST --> CORE
-  HOST --> PROTO
+  BRIDGE --> CORE
   MEDIA --> CORE
   CFG --> CORE
   CFG --> KR
   CFG --> FS
-  HOST <-- "stdio JSON-RPC (control only)" --> BR
+  BRIDGE <-- "stdio JSON-RPC (control only)" --> BR
   LAN -- "SOAP/HTTP digest" --> CAM
   MEDIA -- "RTSP over TCP (media)" --> CAM
   BR -. "vendor/cloud API (later)" .-> CLOUD[(vendor cloud)]
@@ -69,43 +68,50 @@ flowchart LR
 The repository root holds a virtual `Cargo.toml` workspace. Following AGENTS.md, production
 crates live in `src/<crate>/` and cross-crate integration tests live in `tests/`
 (a test-only package, `camdeck-tests`). Unit tests stay inline in `#[cfg(test)]` modules.
+Eight packages; the cuts from the first draft are recorded in ADR-0011.
 
 | Crate (path) | Kind | Responsibility (one line) | Allowed workspace deps | Allowed external deps |
 |---|---|---|---|---|
-| `camdeck-core` (`src/camdeck-core`) | lib | Capability model (traits and types), ids, error model, `SecretString`, redaction helpers. **No I/O.** | — | `thiserror`, `serde`, `async-trait`, `futures-core`, `secrecy`, `url` |
-| `camdeck-media` (`src/camdeck-media`) | lib | Opens a `SourceDescriptor`, demuxes RTSP with retina, decodes with FFmpeg D3D11VA, publishes the latest frame per tile, takes snapshots of the displayed frame, reconnects. | core | `retina`, `ffmpeg-next`, `tokio`, `windows`, `tracing` |
-| `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest`, `diqwest`, `quick-xml`, `tokio`, `uuid`, `tracing` |
-| `camdeck-bridge-proto` (`src/camdeck-bridge-proto`) | lib | `camdeck-bridge/1` message types, Content-Length framing codec, JSON Schema, error codes. Third-party Rust bridges depend on this crate **only**. | — | `serde`, `serde_json`, `tokio` (io-util only), `thiserror` |
-| `camdeck-bridge-host` (`src/camdeck-bridge-host`) | lib | Finds manifests, spawns bridges inside a Job Object, runs the JSON-RPC client, the supervisor state machine, backoff and circuit breaker, and the `BridgeProvider` adapter that implements the core traits. | core, bridge-proto | `tokio`, `windows`, `toml`, `tracing` |
-| `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load and atomic save, the keyring-backed secret store, and the one-time EZVIZ Studio importer. | core | `serde`, `toml`, `keyring`, `rusqlite` (bundled, read-only), `tracing` |
-| `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, composition root (wires providers, media and config), logging setup. The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow` |
-| `camdeck-bridge-fake` (`src/camdeck-bridge-fake`) | bin | Reference bridge with simulated devices and fake credentials. Points streams at a MediaMTX URL. Has fault switches (`--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`) for supervisor tests. | bridge-proto | `tokio`, `serde_json` |
-| `camdeck-bridge-conformance` (`src/camdeck-bridge-conformance`) | bin | Plays the core against any bridge executable and runs the 10 checks of [bridge §2.10]. | bridge-proto, media (to open the descriptors it receives) | `tokio`, `jsonschema`, `clap` |
-| `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, perf probes). | all | `wiremock`, `tokio` |
+| `camdeck-core` (`src/camdeck-core`) | lib | Capability model (traits and types), ids, error model, `SecretString`, the `SecretStore` trait, `RtspAuth`, `SourceOpener`, `DecodedFrame`/`FrameSlot`, redaction helpers. **No I/O.** Feature `test-support` adds `InMemorySecretStore`. | — | `thiserror`, `serde`, `async-trait`, `futures-core`, `secrecy`, `url` |
+| `camdeck-media` (`src/camdeck-media`) | lib | Tile sessions (§4.9), RTSP demux with retina, decode with FFmpeg D3D11VA or CPU (§4.2), the D3D11 device manager (§4.8), frame hand-off into `FrameSlot`, full-resolution snapshots. **No egui, no GL.** | core | `retina`, `ffmpeg-next`, `ffmpeg-sys-next`, `tokio`, `windows`, `tracing` |
+| `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest` (no TLS features in v1), `diqwest`, `quick-xml`, `sha1`, `base64`, `rand`, `socket2`, `tokio`, `uuid`, `tracing` |
+| `camdeck-bridge` (`src/camdeck-bridge`) | lib | Module `proto`: `camdeck-bridge/1` message types, Content-Length framing codec, error codes, generated JSON Schema. Module `host` (default feature `host`): manifests, Job Object spawn, JSON-RPC client, supervisor, `BridgeProvider`. Third-party Rust bridges use `default-features = false` and get `proto` only. | core (only with `host`) | `serde`, `serde_json`, `tokio`, `thiserror`, `schemars`; with `host`: `windows`, `toml`, `tracing` |
+| `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring`, `quick-xml`, `tracing` |
+| `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single-instance mutex. The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
+| `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
+| `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, device-loss fault injection, perf probes). | all | `wiremock`, `tokio` |
 
 Why this split and no finer one:
 
 - **core has no I/O.** The UI, the providers and the bridge adapter all share the same
   traits, and core can be tested in milliseconds ([imou §6]: the UI only sees capabilities).
-- **media is its own crate** because it is the only place with unsafe FFI (FFmpeg, D3D11),
-  and it is the hot path that the RAM budget depends on ([stack "Decode"]).
+  Seams that more than one crate needs (secret lookup, frame hand-off, re-opening a source)
+  are traits or plain types in core, so no lib crate depends on another lib crate.
+- **media is its own crate** because it is the main place with unsafe FFI (FFmpeg, D3D11),
+  and it is the hot path that the RAM budget depends on ([stack "Decode"]). It never sees
+  egui or GL: it fills CPU buffers and calls an injected repaint callback.
 - **lan holds both RTSP and ONVIF.** For a LAN camera these are one device: ONVIF
   `GetStreamUri` yields the RTSP URL, and URL presets are the fallback when ONVIF is off
   ([ezviz §1.2], [imou §6 conclusion 1]). Two crates would just pass a URL across.
-- **bridge-proto is separate from bridge-host** so a bridge author does not pull in the
-  supervisor, the Windows Job Object code or the core ([bridge §2.1]: any language,
-  any author).
-- **config owns secrets** so that exactly one crate touches the keyring, and it serializes
-  writes ([stack "Secrets"], keyring issue #20).
+- **One bridge crate, two modules.** A bridge author still avoids the supervisor and the
+  Windows code by turning off the `host` feature ([bridge §2.1]: any language, any author),
+  without a second crate to version while no external bridge exists (ADR-0011).
+- **One test-kit crate** holds both test binaries; it depends only on `camdeck-bridge`
+  `proto`. Frame-level checks that need decode live in `tests/` (§8).
+- **config owns the keyring** so that exactly one crate touches Credential Manager, and it
+  serializes writes ([stack "Secrets"], keyring issue #20). Other crates see only the
+  `SecretStore` trait from core.
 - Not created: a separate `onvif`, `discovery`, `rtsp`, `ui-widgets`, `logging` or `utils`
   crate. Split one out only when a second consumer appears.
 
 Dependency rules, enforced in CI with `cargo deny` bans and a workspace dep check:
 
-- No crate except `camdeck-app` depends on `eframe`/`egui`.
-- No crate except `camdeck-media` and `camdeck-bridge-host` uses `unsafe`. Everywhere else,
-  `#![forbid(unsafe_code)]`.
-- `camdeck-bridge-proto` depends on no other workspace crate.
+- No crate except `camdeck-app` depends on `eframe`/`egui`/`glow`.
+- `unsafe` is allowed only in `camdeck-media`, the `host::job` module of `camdeck-bridge`,
+  and the GL upload module plus the single-instance mutex in `camdeck-app`. Everywhere
+  else, `#![forbid(unsafe_code)]` (or `#[deny(unsafe_code)]` at module level).
+- `camdeck-bridge` with `default-features = false` depends on no other workspace crate.
+- No `rusqlite`, no TLS stack (`rustls`/`native-tls`) in the v1 dependency graph.
 - FFmpeg comes from `ffmpeg-sys-next` linked against a prebuilt LGPL shared build
   (`FFMPEG_DIR`), with the `build` feature off and `build-license-gpl` never set
   ([stack "License notes", "Build prerequisites"]).
@@ -117,9 +123,9 @@ Dependency rules, enforced in CI with `cargo deny` bans and a workspace dep chec
 The model follows [imou §6] (live, ptz, snapshot, audio, playback, discovery, events, with
 sub-flags probed per device) and [bridge §2.3] (provider capabilities are an upper bound,
 and each device reports its own subset). These are the provider seams. In v1 the UI uses
-`Live`, `Ptz` and `Snapshot`. `Discovery` is used by `lan` only. `Events` is defined so the
-bridge mapping is complete, but v1 has no event UI. Audio and playback have only
-capability flags in v1, and no trait yet (adding a trait now would be speculative).
+`Live`, `Ptz` and `Snapshot`. `Discovery` is used by `lan` only. Audio, playback and events
+have only capability flags in v1, and no trait yet (adding a trait now would be
+speculative; ADR-0011).
 
 ```rust
 // camdeck-core — signatures only. All futures are Send. Traits are object-safe via async-trait.
@@ -130,10 +136,13 @@ pub struct ProviderId(pub Arc<str>);
 
 /// "<providerId>:<vendor-or-local-id>", stable across restarts ([bridge §2.4]).
 /// lan devices use a UUID minted at add time: "lan:6f1c…".
+/// Bridge devices: "bridge:<bridgeId>:<vendorId>". The wire form is "<bridgeId>:<vendorId>";
+/// BridgeProvider adds/strips the "bridge:" prefix and rejects ids whose bridgeId differs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DeviceId(pub Arc<str>);
 
 /// Key into the secret store. Never contains the secret itself ([bridge §2.8]).
+/// Forms: "lan/<uuid>" and "bridge/<bridgeId>/<accountId>/<name>".
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CredentialRef(pub Arc<str>);
 
@@ -144,7 +153,7 @@ pub enum CapabilityKind { Live, Ptz, Snapshot, Audio, Playback, Discovery, Event
 pub enum StreamId { Main, Sub, Other(Arc<str>) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Codec { H264, H265, Mjpeg }
+pub enum Codec { H264, H265 }   // MJPEG: Error::NotSupported in v1
 
 #[derive(Clone, Debug, Default)]
 pub struct Capabilities {
@@ -153,13 +162,13 @@ pub struct Capabilities {
     pub snapshot: Option<SnapshotCaps>,
     pub audio: Option<AudioCaps>,       // v1: reported, not used by the UI
     pub playback: Option<PlaybackCaps>, // v1: always None for `lan`
-    pub events: Option<EventCaps>,      // v1: None for `lan` (ONVIF O4 is later)
+    pub events: Option<EventCaps>,      // v1: flag only; no Events trait until ONVIF O4
     pub probed_at: Option<SystemTime>,  // None = not probed yet → UI shows only Live
 }
 pub struct LiveCaps   { pub streams: Vec<StreamInfo> }
 pub struct StreamInfo { pub id: StreamId, pub codec: Option<Codec>, pub width: Option<u32>, pub height: Option<u32> }
 pub struct PtzCaps    { pub continuous: bool, pub presets: bool, pub absolute: bool, pub relative: bool }
-pub struct SnapshotCaps { pub device_side: bool }   // false: core grabs the displayed frame
+pub struct SnapshotCaps { pub device_side: bool }   // false: core encodes a decoded frame
 pub struct AudioCaps  { pub listen: bool, pub talk: bool }
 pub struct PlaybackCaps { pub sd: bool, pub cloud: bool }
 pub struct EventCaps  { pub kinds: Vec<EventKind> }
@@ -170,15 +179,39 @@ pub struct DeviceInfo {
     pub firmware: Option<String>, pub online: bool,
 }
 
+// ---- Secrets (§6.2) ----
+
+/// Blocking API; async callers wrap it in spawn_blocking.
+pub trait SecretStore: Send + Sync {
+    fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError>;
+    fn set(&self, r: &CredentialRef, s: &SecretString) -> Result<(), SecretError>;
+    fn delete(&self, r: &CredentialRef) -> Result<(), SecretError>;
+}
+pub enum SecretError {
+    NotFound,
+    Unavailable(String), // platform error code/text; never contains secret material
+    TooLarge,            // > 2560 bytes (CRED_MAX_CREDENTIAL_BLOB_SIZE)
+}
+#[cfg(feature = "test-support")]
+pub struct InMemorySecretStore { /* Mutex<HashMap<CredentialRef, SecretString>>, fault switch */ }
+
+pub struct RtspAuth { pub username: Option<String>, pub secret: AuthSecret }
+pub enum AuthSecret {
+    Ref(CredentialRef),       // normal case: resolved through SecretStore at connect
+    Ephemeral(SecretString),  // session-only secret; never persisted, never serialized
+}
+
+// ---- Live sources ----
+
 /// What a provider hands to the media pipeline. Mirrors the bridge descriptor ([bridge §2.5]).
 #[derive(Clone, Debug)]
 pub enum SourceDescriptor {
     Rtsp {
-        url: RtspUrl,                  // RtspUrl rejects userinfo at construction
-        transport: RtspTransport,      // Tcp (default) | Udp
-        auth: Option<CredentialRef>,   // resolved by the core, never by the provider's caller
+        url: RtspUrl,                   // RtspUrl rejects userinfo at construction
+        auth: Option<RtspAuth>,         // RTP/TCP interleaved only (ADR-0004); no transport field
         codec_hint: Option<Codec>,
-        quirks: QuirkSet,              // data from the preset/quirk table ([bridge §3.3])
+        quirks: QuirkSet,               // data from the preset/quirk table ([bridge §3.3])
+        expires_at: Option<SystemTime>, // refresh before this (§4.9)
     },
     // Reserved; v1 media returns Error::NotSupported for these:
     Pipe { name: String },
@@ -194,9 +227,11 @@ pub trait Provider: Send + Sync {
     async fn devices(&self) -> Result<Vec<Arc<dyn Device>>, Error>;
     /// Add a device the user entered by hand. Bridges return NotSupported (they add via login).
     async fn add_device(&self, spec: DeviceSpec) -> Result<Arc<dyn Device>, Error>;
+    /// Change non-secret fields (name, host, ports, preset, username) in place.
+    async fn update_device(&self, id: &DeviceId, spec: DeviceSpec) -> Result<(), Error>;
     async fn remove_device(&self, id: &DeviceId) -> Result<(), Error>;
     fn discovery(&self) -> Option<&dyn Discovery> { None }
-    /// Device added/removed/updated/online-state, provider health. Never ends while the provider lives.
+    /// Device added/removed/updated/online-state, provider health (Up/Down). Never ends while the provider lives.
     fn changes(&self) -> BoxStream<'static, ProviderEvent>;
 }
 
@@ -211,7 +246,6 @@ pub trait Device: Send + Sync {
     fn live(&self) -> Option<&dyn LiveStream> { None }
     fn ptz(&self) -> Option<&dyn Ptz> { None }
     fn snapshot(&self) -> Option<&dyn Snapshot> { None }
-    fn events(&self) -> Option<&dyn Events> { None }
 }
 
 #[async_trait]
@@ -221,6 +255,27 @@ pub trait LiveStream: Send + Sync {
     async fn close(&self, session: &SessionId) -> Result<(), Error>;
 }
 pub struct StreamSession { pub id: SessionId, pub source: SourceDescriptor }
+
+/// What a tile session holds instead of a fixed descriptor: it can ask for a fresh source
+/// at any time (reconnect, expiresAt refresh, after a bridge restart). The app builds one
+/// per tile from (device, StreamId); media never sees Provider or Device.
+#[async_trait]
+pub trait SourceOpener: Send + Sync {
+    async fn open(&self) -> Result<StreamSession, Error>;
+    async fn close(&self, session: &SessionId);   // best effort; errors are logged
+}
+
+// ---- Frame hand-off (§4.2) ----
+
+/// Tile-sized BGRA pixels, owned by a pooled buffer that returns to its pool on drop.
+pub struct DecodedFrame { pub seq: u64, pub width: u32, pub height: u32, pub stride: u32, pub data: PooledBuf }
+/// Latest-wins single slot; the writer replaces an unshown frame.
+pub struct FrameSlot { /* Mutex<Option<DecodedFrame>> */ }
+impl FrameSlot { pub fn put(&self, f: DecodedFrame); pub fn take(&self) -> Option<DecodedFrame>; }
+/// Injected by the app (wraps egui::Context::request_repaint). Must be cheap and non-blocking.
+pub type RepaintFn = Arc<dyn Fn() + Send + Sync>;
+
+// ---- Other capabilities ----
 
 #[derive(Clone, Copy, Debug)]
 pub struct PtzVelocity { pub pan: f32, pub tilt: f32, pub zoom: f32 } // each in -1.0..=1.0
@@ -237,7 +292,7 @@ pub trait Ptz: Send + Sync {
 #[async_trait]
 pub trait Snapshot: Send + Sync {
     /// Device-side snapshot (ONVIF GetSnapshotUri, bridge snapshot.get). Optional:
-    /// the default snapshot path is the displayed frame ([imou §6 conclusion 4]).
+    /// the default snapshot path is a decoded frame ([imou §6 conclusion 4]).
     async fn snapshot(&self, max_width: Option<u32>) -> Result<Image, Error>; // Image { mime, bytes }
 }
 
@@ -249,11 +304,8 @@ pub trait Discovery: Send + Sync {
 pub struct DiscoveredDevice {
     pub endpoint: Url,               // ONVIF XAddr
     pub manufacturer: Option<String>, pub model: Option<String>, pub name: Option<String>,
+    pub serial: Option<String>,      // from GetDeviceInformation; used by the importer match (§6.3)
     pub suggested_preset: Option<PresetKey>, // chosen from Manufacturer ([imou §6] discovery row)
-}
-
-pub trait Events: Send + Sync {
-    fn subscribe(&self, kinds: &[EventKind]) -> Result<BoxStream<'static, DeviceEvent>, Error>;
 }
 ```
 
@@ -261,70 +313,112 @@ Rules on these seams:
 
 1. The UI renders a control only if the **device** capability says so ([bridge §2.3]).
    Capabilities that are not probed are treated as absent, except `live`.
-2. `SourceDescriptor` never contains a secret. The media pipeline resolves `auth` through the
-   `SecretStore` (§6) at connect time and keeps the secret only inside the retina session
+2. `SourceDescriptor` never contains a **persistent** secret. `AuthSecret::Ref` is resolved
+   by the media pipeline through `SecretStore` at connect time. `AuthSecret::Ephemeral`
+   exists for session-only secrets (secret store unavailable, §6.2; bridge `auth.secret`,
+   [bridge-protocol §7.1]); it is a `SecretString`, is never written to config or logs, and
+   is dropped when the session ends. The secret lives only inside the retina session
    ([bridge §2.8], [bridge §3.2] RTSP row).
 3. A provider never decodes, transcodes or proxies media ([bridge §1.3, §2.5]).
 4. `BridgeProvider` maps 1:1 onto `camdeck-bridge/1` methods (see `docs/bridge-protocol.md` §9).
+   Account and login calls are inherent methods on `BridgeProvider` (not a core trait),
+   used by the settings UI through a generic form built from the bridge's `user_input`
+   steps; `display_and_wait` steps are reserved and rejected in v1.
+5. `lan` strips any userinfo from ONVIF `GetStreamUri` results before building an `RtspUrl`
+   (the username, if present, becomes `RtspAuth.username` only when config has none).
 
 ---
 
 ## 4. Media pipeline
 
 The design follows the v1 path in [stack "Decode and the path to the screen"]:
-retina → Annex B access units → FFmpeg D3D11VA → one GPU copy into a glow texture
-→ `egui::Image`.
+retina → Annex B access units → FFmpeg (D3D11VA, or CPU as fallback) → tile-sized BGRA
+buffer in a core `FrameSlot` → the app uploads it into its own GL texture → `egui::Image`.
+`camdeck-media` never sees egui or GL (§2).
 
 ### 4.1 Threads
 
 | Thread | Count | Work |
 |---|---|---|
-| UI (main) | 1 | eframe event loop. Uploads/binds the newest frame per visible tile on repaint. Never blocks on I/O. |
-| tokio runtime | 2 workers (`worker_threads(2)`) | retina sessions, ONVIF HTTP, WS-Discovery, bridge stdio, keyring calls through `spawn_blocking`. |
-| Decoder | 1 per open stream | Blocking FFmpeg `send_packet`/`receive_frame` on a shared D3D11 device. Plain `std::thread` so a slow decode cannot stall the async workers. |
+| UI (main) | 1 | eframe event loop. On repaint, `take()`s the newest frame from each visible tile's `FrameSlot` and uploads it (`glTexSubImage2D`) into that tile's texture. Never blocks on I/O. |
+| tokio runtime | 2 workers (`worker_threads(2)`) | retina sessions, tile session state machines (§4.9), ONVIF HTTP, WS-Discovery, bridge stdio, keyring calls through `spawn_blocking`. |
+| Decoder | 1 per open stream | Blocking FFmpeg `send_packet`/`receive_frame`, VideoProcessor scale and readback (hw path) or swscale (CPU path). Plain `std::thread` so a slow decode cannot stall the async workers. |
 | Log writer | 1 | `tracing-appender` non-blocking writer. |
 
-One `ID3D11Device` is created at startup with multithread protection on
-(`ID3D10Multithread::SetMultithreadProtected`). All decoders share it through an
-`AVHWDeviceContext` that CamDeck owns ([stack "Decode"]: "whose `ID3D11Device` the
-caller owns").
+The D3D11 device is created **lazily** on the first hardware stream open (not at startup,
+§4.7), with multithread protection on (`ID3D10Multithread::SetMultithreadProtected`). All
+hw decoders share it through an `AVHWDeviceContext` that CamDeck owns ([stack "Decode"]:
+"whose `ID3D11Device` the caller owns"). The device lives in the `DeviceManager` (§4.8).
 
-### 4.2 Frame path
+### 4.2 Frame path and decode-path selection
 
-1. **Connect.** `camdeck-media::open(descriptor)` resolves the `CredentialRef`, creates a
-   retina session over **RTP/TCP interleaved** (never UDP, since retina has no reorder
-   buffer; [stack "RTSP"]), and sets the session options from the descriptor's `QuirkSet`
-   (EZVIZ SDP leniency, [ezviz §1.3]).
+**Hardware path (default).**
+
+1. **Connect.** The tile session (§4.9) calls `SourceOpener::open()`, gets an
+   `SourceDescriptor::Rtsp`, resolves `RtspAuth` (§6.2) and creates a retina session over
+   **RTP/TCP interleaved** (never UDP, since retina has no reorder buffer; [stack "RTSP"]),
+   with session options from the descriptor's `QuirkSet` (EZVIZ SDP leniency, [ezviz §1.3]).
 2. **Demux.** A tokio task reads `retina::codec::VideoFrame`s (Annex B, H.264 or H.265)
    and pushes them into a **bounded** `std::sync::mpsc::sync_channel(32)` to the decoder thread.
 3. **Decode.** The decoder thread feeds FFmpeg (`hw_device_ctx` = shared D3D11VA). The
-   output frame is an `ID3D11Texture2D` array slice (NV12, or P010 for 10-bit HEVC).
-4. **Convert + scale (GPU).** An `ID3D11VideoProcessor` blits the slice into the tile's
-   **BGRA render texture at tile size** (not source size). This is the single GPU copy that
-   [stack] budgets. Scaling to tile size is what keeps 16 tiles affordable.
-5. **Hand-off.** The tile texture is a DXGI shared texture opened in GL through
-   `WGL_NV_DX_interop2` and registered with egui via `egui_glow::Painter::register_native_texture`.
-   The decoder publishes `(frame_seq, pts, size)` into the tile's `FrameSlot`
-   (`Mutex<Option<FrameMeta>>`, latest-wins) and calls `ctx.request_repaint()`.
-   Interop locks (`wglDXLockObjectsNV`) are held only around the UI's draw.
-6. **Draw.** On repaint the UI paints `egui::Image` with that texture id.
+   output is an `ID3D11Texture2D` array slice (NV12, or P010 for 10-bit HEVC).
+4. **Convert + scale (GPU).** An `ID3D11VideoProcessor` blits the slice into a BGRA
+   staging-capable texture **at tile size** (not source size). Scaling to tile size is what
+   keeps 16 tiles affordable.
+5. **Readback.** The tile-sized texture is copied to a `D3D11_USAGE_STAGING` texture and
+   mapped; rows are copied into a pooled buffer (2 per tile) that becomes a core
+   `DecodedFrame`. That is about 2 MB per tile at 960×540, not 14 MB per 2K frame.
+6. **Hand-off.** The decoder `put()`s the frame into the tile's `FrameSlot` (latest-wins;
+   an unshown frame is dropped and its buffer returns to the pool) and calls the injected
+   `RepaintFn`.
+7. **Upload and draw (app).** On repaint the app takes the frame, uploads it into the
+   tile's GL texture (created once per tile size and registered with
+   `egui_glow::Painter::register_native_texture`), and paints `egui::Image`.
 
-If `WGL_NV_DX_interop2` is missing or fails on the target GPU, the fallback is a CPU readback
-of the **tile-sized** BGRA texture into an egui `TextureHandle`. That costs about 2 MB per tile
-at 960×540, not 14 MB per frame at 2560×1440. If even that fails the RAM/CPU budget, the
-first spike's exit rule applies: switch eframe to wgpu and re-measure ([stack "What to measure
-first", "UI"]). This choice is a **spike gate**, not a design fork, and is recorded in ADR-0005.
+**CPU path (fallback).** Same steps 1, 2, 6 and 7. Step 3 uses FFmpeg software decode;
+steps 4–5 become one `swscale` call from the decoded frame straight into the pooled
+tile-sized BGRA buffer. Decode threads per stream are capped at 2. A software-decoded 2K
+NV12 frame is about 5.5 MB plus FFmpeg's reference frames, so on the CPU path the main/sub
+rule forces `Sub` except at 1×1 and fullscreen (§4.4). The CPU path is what CI runs
+(no real GPU), and it is the path for WARP, for GPUs without the needed D3D11VA profile
+and after a failed device recovery (§4.8).
+
+**Selection, evaluated per stream open:**
+
+1. `config.toml` `[media] decode = "auto" | "cpu"` (default `auto`), overridden by
+   `CAMDECK_DECODE=cpu`. `cpu` → CPU path, no D3D11 device is ever created.
+2. Device creation (lazy). If it fails, or the adapter is WARP / a software adapter
+   (`DXGI_ADAPTER_FLAG_SOFTWARE` or vendor id `0x1414`) → CPU path for the whole session,
+   one INFO line.
+3. Decoder profile check: `ID3D11VideoDevice::CheckVideoDecoderFormat` for the codec and
+   profile (H.264 High, HEVC Main/Main10) and the stream resolution. Not supported → CPU
+   for this stream.
+4. Hardware open plus the **first decoded frame** must succeed. Any failure → CPU for this
+   stream, with one WARN per (adapter, codec, profile) per run. This also covers driver
+   limits such as a cap on concurrent decode sessions.
+5. MJPEG and any codec other than H.264/H.265 → `Error::NotSupported` (no path).
+
+The path in use is shown in the tile's debug overlay and logged at INFO on each open.
+
+**GL interop (optional, not in v1 by default).** Sharing the tile texture with GL through
+`WGL_NV_DX_interop2` would remove step 5 and the upload. It is only built if spike S1
+(§4.6) shows the readback costs more than about 10 % CPU with 2 streams. The reserved core
+type is `GpuShared { handle, keyed_mutex_key, device_generation }`; it is not in the v1 code
+unless S1 asks for it. wgpu is **not** a fallback: its idle footprint alone (about 142 MB
+on DX12, about 90 MB on Vulkan; [stack "UI"]) breaks G1 (ADR-0005).
 
 ### 4.3 Back-pressure
 
-- **Network → decoder.** The channel is bounded at 32 access units. If it is full, the demux
-  task enters *skip-to-IDR*: it drops access units until the next keyframe, then resumes.
-  Dropping non-key frames alone would corrupt the picture, so whole GOP tails are dropped.
+- **Network → decoder.** The channel is bounded at 32 access units (a RAM knob, §4.6).
+  If it is full, the demux task enters *skip-to-IDR*: it drops access units until the next
+  keyframe, then resumes. Dropping non-key frames alone would corrupt the picture, so whole
+  GOP tails are dropped.
 - **Decoder → UI.** Latest-wins. The `FrameSlot` holds one frame, and a new one overwrites
   an unshown one. The UI never queues frames, so a slow UI costs dropped frames, not memory.
-- **Hidden tiles.** For tiles that are scrolled out, minimised or behind a fullscreen tile,
-  the decoder keeps running so reconnect stays warm, but step 4 is skipped. Grid pages that
-  are not visible close their streams after 30 s.
+- **Hidden tiles.** A tile hidden for more than 10 s (another page, behind a fullscreen
+  tile, or the window minimised) moves to `Paused` and closes its stream (§4.9). It
+  reopens on `Visible`. While hidden for less than 10 s it keeps decoding but skips
+  steps 4–7.
 - **No A/V sync and no audio playback in v1** (not in scope). Presentation is "as decoded".
   EZVIZ wallclock quirks ([ezviz §1.3]) therefore do not affect v1.
 
@@ -335,57 +429,163 @@ Selection rule, evaluated when the tile size changes and stable for 500 ms:
 - Tile height in physical pixels ≤ 1.5 × sub height (or ≤ 720 px when sub height is
   unknown) → `Sub`. Otherwise `Main`.
 - Layout 1×1 and fullscreen → `Main`. Layouts 3×3 and 4×4 → always `Sub`.
+- CPU path: `Sub` everywhere except 1×1 and fullscreen.
 - **Make-before-break.** Open the new stream, keep drawing the old texture until the new
   stream has decoded its first frame, then close the old session. The user never sees black.
-- A device without a sub stream stays on `Main` and is scaled on the GPU (step 4).
+- A device without a sub stream stays on `Main` and is scaled at step 4.
 
 Sub streams are H.264 on Imou and are the HA default on EZVIZ ([imou §1], [ezviz §1.2]).
 This keeps the many-tile layouts on cheap decode.
 
 ### 4.5 Reconnect
 
-- Every error from retina or the decoder, and a stall (no frame for 10 s), triggers a
-  reconnect. The library does not reconnect by itself ([stack "RTSP"]: reconnect is the
-  app's job).
+Reconnect is one part of the tile session state machine (§4.9); there is no separate
+reconnect loop.
+
+- Every error from retina or the decoder, `StreamEnded`, and a stall (no frame for 10 s),
+  move the tile to `Reconnecting`. The library does not reconnect by itself
+  ([stack "RTSP"]: reconnect is the app's job).
 - Backoff: 1 s, 2 s, 4 s … capped at 30 s, ±20 % jitter, reset after 60 s of healthy
-  playback. Tile states: `Connecting → Live → Reconnecting(n, next_at) → Live`, plus
-  `AuthFailed`, which stops retrying and asks for the secret. RTSP 401 → AuthFailed.
+  playback and on resume from sleep. Each attempt calls `SourceOpener::open()` again, so
+  a provider can hand out a fresh URL or a fresh bridge session.
+- RTSP 401/403 → `AuthFailed` (no retry until the secret changes or the user presses Retry).
 - `Offline` from ONVIF probes does not stop RTSP retries. Media and control fail separately.
+- **Image Encryption hint.** After 5 consecutive `AVERROR_INVALIDDATA` decode errors on a
+  session that delivers RTP, the tile shows the "turn off Image Encryption" hint
+  ([ezviz §1.1]) and keeps retrying with backoff.
+- A codec or resolution change inside a session (new SPS) reopens the decoder only; the
+  RTSP session stays.
 
-### 4.6 RAM budget
+### 4.6 RAM budget and spike S1
 
-Target: **private working set < 80 MB with two live 2K streams**, measured as Task
-Manager "Memory (private working set)" after 60 s. Budget per part:
+**Targets.** External (G1): private working set **< 80 MB** with two live 2K streams after
+60 s, measured as `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` (what Task Manager
+shows as "Memory"). Internal design target: **60–65 MB**, to leave headroom for driver
+variance. Budget per part (hardware path, 2 × 2K, tiles at 960×540):
 
-| Part | Budget | Basis |
+| Part | MB | Basis |
 |---|---|---|
-| eframe/glow window, fonts, egui state | ≤ 35 MB | ~31 MB TM idle eframe/glow [stack "UI"] |
-| tokio, reqwest, tracing, config, FFmpeg DLL images | ≤ 12 MB | Estimate; first spike measures it |
-| Per live stream: retina buffers + 32-AU queue + FFmpeg decoder context (CPU side) | ≤ 12 MB | 2K H.265 at ≤ 4 Mbps: 32 AUs ≈ 1 MB; decoder contexts are mostly GPU-resident |
-| Tile texture (GPU memory, not counted in private WS) | ~2–15 MB GPU | BGRA at tile size |
-| **Total, 2 streams** | **≤ 71 MB** | 9 MB margin |
+| eframe/glow window, egui state | 31 | ~31 MB TM idle eframe/glow [stack "UI"] |
+| Fonts: Segoe UI subset with Vietnamese glyphs + atlas | 4 | Estimate; the default egui fonts lack some Vietnamese glyphs, so one system font is loaded |
+| D3D11 device + driver user-mode heaps | 12 | Estimate; vendor-dependent, S1 measures it |
+| tokio, reqwest (no TLS), tracing, config, `keyring` | 2 | Estimate |
+| FFmpeg DLL private pages (relocations, data) | 3 | DLL images are 30–40 MB but mostly shared/image pages, not private |
+| TLS stack | 0 | No TLS in v1 (HTTPS ONVIF deferred, ADR-0011) |
+| Database | 0 | No sqlite (ADR-0011) |
+| Per stream ×2: decoder CPU-side state 2 + retina and 32-AU queue 2 + two tile BGRA buffers 4 | 16 | 2K H.265 at ≤ 4 Mbps: 32 AUs ≈ 1 MB; decoder surfaces are GPU-resident |
+| **Central estimate** | **≈ 68** | above the internal target, under the external one |
 
-GPU process memory is recorded too, but it does not count against the 80 MB target. The
-first spike must confirm the per-stream figure. If it does not hold, the per-stream queue
-depth and the decoder `extra_hw_frames` are the first knobs to turn ([stack "What to measure first"]).
+Knobs, in order, if S1 measures above 65 MB: one BGRA buffer per tile instead of two
+(−4 MB), queue 32 → 8 (−1 MB), FFmpeg `extra_hw_frames` lower, CPU-path thread count.
+GPU process memory is recorded too, but it does not count against G1.
+
+**Spike S1 is implementation task 1 and blocks everything after it.** It runs on the
+owner's PC (the 2 H8c cameras, or two MediaMTX 2K test streams if the cameras are not
+ready), after the owner's GPU characterisation (design spec §11). It builds the thinnest
+slice: retina → FFmpeg D3D11VA → VideoProcessor → readback → egui, two tiles. It records
+PrivateWorkingSetSize after 60 s, CPU %, GPU memory, the decode path chosen, and the same
+numbers for the CPU path. Results go to `docs/spikes/s1.md`.
+
+| S1 result (hw path, 2 × 2K, after 60 s) | Decision |
+|---|---|
+| ≤ 65 MB | GO with the design as written |
+| 65–80 MB | GO; apply the knobs above in order and record which ones were needed |
+| > 80 MB after all knobs | Stop; owner decision (design spec §12): raise G1, or approve a native D3D11 video surface (swap chain child window) with egui used only for the chrome. Never wgpu |
+| Readback CPU > 10 % with 2 streams | Build the optional GL interop (§4.2) and re-measure |
 
 ### 4.7 Cold start (< 1 s to first painted window)
 
-- FFmpeg DLLs are **delay-loaded** (`/DELAYLOAD:avcodec-*.dll` etc.), so the window paints
-  before FFmpeg is mapped.
-- Startup reads `config.toml` and `layout.toml` (a few KB), paints the grid skeleton with
-  device names, then starts the stream opens in the background.
+- FFmpeg DLLs are **delay-loaded**: `/DELAYLOAD:avcodec-62.dll /DELAYLOAD:avformat-62.dll
+  /DELAYLOAD:avutil-60.dll /DELAYLOAD:swscale-9.dll` (exact names follow the pinned FFmpeg
+  build; linker flags do not accept wildcards) plus `delayimp.lib`. Before the first FFmpeg
+  call the app checks that the DLLs exist next to the exe (`LoadLibraryExW` with
+  `LOAD_LIBRARY_SEARCH_APPLICATION_DIR`); if they are missing, tiles show "FFmpeg missing"
+  instead of a delay-load exception.
+- The D3D11 device is created lazily (§4.1), not before the first paint.
+- Startup order: single-instance mutex (§6.1), read `config.toml` and `layout.toml` (a few
+  KB), create the window and GL context, paint the grid skeleton with device names, then
+  start the stream opens in the background.
 - Keyring reads happen per stream open, not at startup. Bridges spawn after the first paint.
   WS-Discovery runs only when the user opens "Add camera".
-- Definition: from process creation to the first `eframe` frame presented. Time-to-first-video
-  is logged as a separate metric with no v1 target.
+- Definition: from process creation to the first `eframe` frame presented; it includes the
+  mutex check and GL context creation. Time-to-first-video is logged as a separate metric
+  with no v1 target.
+
+### 4.8 GPU device loss
+
+A D3D11 device can be removed by a driver update or crash (TDR), sleep/resume on some
+drivers, or a hybrid-GPU switch. Media owns recovery; the GL side is eframe's.
+
+- **Detection.** Any of: `DXGI_ERROR_DEVICE_REMOVED` / `DXGI_ERROR_DEVICE_RESET` from a
+  D3D11 call (VideoProcessor, `Map`), FFmpeg hw errors (`AVERROR(EIO)`/`AVERROR_EXTERNAL`
+  from a hw decoder) followed by `ID3D11Device::GetDeviceRemovedReason() != S_OK`, a 2 s
+  housekeeping check of `GetDeviceRemovedReason` while any hw stream is open, and the
+  app's `WM_POWERBROADCAST`/`PBT_APMRESUMEAUTOMATIC` notification (forces one check and
+  resets reconnect backoff).
+- **Recovery** (`DeviceManager`, one per process, holds the device and a `generation: u64`):
+  1. Mark the generation lost; every tile on the hw path gets `GpuLost` (state `DeviceLost`).
+  2. Stop the decoder threads of those tiles and free their FFmpeg contexts and textures.
+     The retina sessions stay open; the demux task drops AUs until the next IDR.
+  3. Recreate the device: 3 tries, 1 s apart; `generation += 1`.
+  4. On success, reopen each decoder on the new device, resume at the next IDR (`GpuRestored`).
+     On failure, all hw tiles switch to the CPU path (§4.2) and a GPU retry runs every 60 s.
+- **GL side.** The app's textures are ordinary GL textures filled by CPU upload, so a D3D
+  device loss does not touch them. If the GL context itself is lost (eframe painter error),
+  the app logs the error and exits cleanly with a message; no restart logic in v1.
+- **Tests.** Unit: `DeviceManager` with a fake device factory (lost → recreate → success;
+  3 failures → CPU fallback; 60 s retry with a fake clock). Integration: cargo feature
+  `fault-injection` in media; `CAMDECK_FAULT=device_lost_after=<N frames>` makes the device
+  wrapper return `DXGI_ERROR_DEVICE_REMOVED`. With MediaMTX streams the test asserts
+  `DeviceLost → Live` within 5 s and no leaked D3D objects (debug layer
+  `ReportLiveDeviceObjects`). The feature is off in release builds. Manual on the owner's
+  PC: `dxcap -forcetdr`, sleep/resume, and switching the GPU in Windows graphics settings
+  on hybrid laptops.
+
+### 4.9 Tile session state machine
+
+Every live tile is driven by one state machine in `camdeck-media::session`. It is a pure
+transition function `fn next(state, event, now) -> (state, Vec<Action>)`, unit-tested with
+a fake clock; a small tokio task executes the actions. It holds an `Arc<dyn SourceOpener>`
+(core, §3), never a fixed descriptor, so it can always ask the provider for a fresh source.
+
+| State | Meaning |
+|---|---|
+| `Opening` | `SourceOpener::open()` in flight, then RTSP connect, waiting for the first frame |
+| `Live` | frames arriving |
+| `Refreshing` | `expires_at − 30 s` reached: a new session is opened make-before-break (10 s timeout), the old one closed after the new first frame |
+| `Reconnecting { attempt, next_at }` | backoff timer running (§4.5) |
+| `AuthFailed` | 401/403 or `Error::Auth` / `SecretError::NotFound`; waits for a secret change or Retry |
+| `SecretStoreUnavailable` | Credential Manager failed; retries every 60 s or on Retry (§6.2) |
+| `ProviderUnavailable` | the bridge is down and `open()` cannot be served; waits for `ProviderUp` |
+| `DeviceLost` | GPU device lost; waits for `GpuRestored` (§4.8) |
+| `Paused` | hidden > 10 s or minimised; stream closed |
+| `Closed` | tile removed or app exit |
+
+Events: `OpenOk`, `OpenErr(Error)`, `FirstFrame`, `MediaError`, `Stall` (10 s without a
+frame), `StreamEnded` (RTSP teardown/EOF), `ExpiresSoon`, `ProviderDown`, `ProviderUp`,
+`GpuLost`, `GpuRestored`, `Hidden`, `Visible`, `UserRetry`, `Resume` (from sleep; resets
+backoff), `Close`.
+
+Key transitions: `OpenErr(Auth)` → `AuthFailed`; `OpenErr(Offline|Timeout|Media)` and
+`MediaError`/`Stall`/`StreamEnded` from `Live` → `Reconnecting`; `OpenErr` from a bridge
+that is not running → `ProviderUnavailable`, then `ProviderUp` → `Opening`;
+`ExpiresSoon` → `Refreshing`, and a failed refresh → `Reconnecting` once the old session
+ends; `Hidden` for 10 s → `Paused`, `Visible` → `Opening`.
+
+**Bridge restart.** A tile that is `Live` on a bridge-issued `rtsp` descriptor keeps
+playing while its bridge restarts, because the media goes straight to the camera
+([bridge §2.9]). The supervisor (§5.3) replays only `initialize` and `account.connect`.
+Session ids issued by the old bridge process are stale: the core never sends
+`stream.close` for them. A tile calls `open()` again only when its own state machine needs
+a new source (drop, stall, expiry, stream end); if the bridge is still down at that moment,
+the tile goes to `ProviderUnavailable`.
 
 ---
 
 ## 5. Bridge host
 
 Normative wire format: `docs/bridge-protocol.md`. This section covers the core side
-([bridge §2.2, §2.9]).
+([bridge §2.2, §2.9]). It lives in `camdeck-bridge::host`.
 
 ### 5.1 Finding and spawning
 
@@ -402,9 +602,13 @@ Normative wire format: `docs/bridge-protocol.md`. This section covers the core s
   `JOB_OBJECT_LIMIT_PROCESS_MEMORY` (default 256 MB; a manifest may ask for less) and
   `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` = 8.
   If `camdeck.exe` dies, Windows closes the job handle and every bridge process dies with it.
-- stdin/stdout are anonymous pipes for framed JSON-RPC. stderr is read line by line (lines
-  capped at 8 KiB), passed through the redactor (§7) and written to
-  `logs\bridge-<id>.log`.
+- stdin/stdout are anonymous pipes for framed JSON-RPC. stderr is read line by line, passed
+  through the redactor (§7) and written to `logs\bridge-<id>.log`, with three caps: lines
+  are cut at 8 KiB, the rate is limited to 64 KiB/s (excess is dropped and one
+  `[… N bytes dropped]` marker line is written), and the file is capped at 10 MB per day.
+- The spawner is an internal `trait Spawner` so supervisor tests can run the fake bridge
+  with fault flags (`--crash-after N`, `--hang`, `--stdout-garbage`, `--leak-secret`,
+  `--slow-ping`) passed as extra arguments.
 
 ### 5.2 Isolation guarantees (a crashing bridge never crashes the app)
 
@@ -412,32 +616,42 @@ Normative wire format: `docs/bridge-protocol.md`. This section covers the core s
 - The reader task enforces limits: frames ≤ 4 MiB (an inline snapshot is ≤ 2 MB of base64,
   [bridge §2.6]), a valid UTF-8 JSON object, and no more than 64 outstanding requests per
   bridge. A violation counts as a crash (kill job → `CRASHED`). It is never a panic in the core.
-- Each request has a timeout: 10 s by default, 15 s for `stream.open`, 60 s for `login.*`.
-  A timeout fails only that call (`Error::Timeout`).
+- Writes to the bridge's stdin have a 5 s timeout; a bridge that stops reading is killed
+  (→ `CRASHED`), so a full pipe can never block a core task.
+- Each request has a timeout: 10 s for `initialize` and by default, 15 s for
+  `stream.open`, 60 s for `login.*`. A timeout fails only that call (`Error::Timeout`),
+  except `initialize`, whose timeout is treated as a crash (kill → `CRASHED`).
 - All bridge-host code runs in tokio tasks under `catch_unwind` boundaries, and their
   failures are surfaced as `ProviderEvent::Health`. The UI shows the bridge state, and
   its devices show "bridge unavailable".
 - `rtsp` descriptors point at the camera, so live tiles keep playing while their bridge
-  restarts ([bridge §2.9]).
+  restarts ([bridge §2.9], §4.9).
 
 ### 5.3 Supervisor state machine
 
 ```
 STARTING ──initialize ok──▶ RUNNING
 STARTING ──-32001──────────▶ INCOMPATIBLE   (no restart; shown in settings)
-RUNNING  ──exit / 3 missed $/ping (10 s apart) / protocol violation──▶ CRASHED
+STARTING ──initialize timeout 10 s / exit──▶ CRASHED
+RUNNING  ──exit / 3 missed $/ping / protocol violation / stdin write timeout──▶ CRASHED
 CRASHED  ──▶ BACKOFF(delay) ──timer──▶ STARTING
 any      ──5 crashes in 10 min──▶ DISABLED (until the user presses Retry; shows log path)
 RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job after 3 s
 ```
 
+- **Liveness.** `$/ping` every 10 s with a 10 s reply timeout. Any inbound message
+  (response, notification or ping reply) resets the miss counter. While a `login.*` request
+  is outstanding (up to its 60 s timeout), misses are not counted, so a bridge blocked on a
+  slow vendor login is not killed. The protocol requires bridges to answer `$/ping`
+  concurrently with other requests ([bridge-protocol §9]).
 - Backoff: 1 s, 2 s, 4 s … capped at 5 min, ±20 % jitter ([bridge §2.9]).
-- Restart replay: `initialize` → `initialized` → `account.connect` for each account with
-  stored credentials → `stream.open` for every tile that was live on a bridge descriptor.
+- **Restart replay:** `initialize` → `initialized` → `account.connect` for each account
+  with stored credentials. Streams are not replayed (§4.9).
 - Accounts in `BAD_CREDENTIALS` or with `blockAutoReconnect` are not replayed; the UI asks
   the user to log in again.
 - Clock, randomness and the process launcher are injected (`trait Clock`, `trait Spawner`
-  internal to the crate), so backoff and the breaker are unit-tested without real time.
+  internal to the crate), so backoff, liveness and the breaker are unit-tested without
+  real time.
 
 ---
 
@@ -447,17 +661,30 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
 
 | Path | Content | Writer |
 |---|---|---|
-| `%APPDATA%\CamDeck\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridges enable flags, snapshot dir, log level | `camdeck-config`, atomic (`.tmp` + `ReplaceFileW`) |
+| `%APPDATA%\CamDeck\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (`.tmp` + `ReplaceFileW`) |
 | `%APPDATA%\CamDeck\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
 | `%APPDATA%\CamDeck\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
 | `%APPDATA%\CamDeck\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` | tracing |
 | `%APPDATA%\CamDeck\bridges\<id>\` | Bridge `dataDir` (non-secret cache) | bridge |
 
 All runtime data stays under `%APPDATA%\CamDeck`, as the owner requires. Moving logs and
-caches to the non-roaming `%LOCALAPPDATA%` is an open owner decision (design spec). The `CAMDECK_HOME` env var overrides the
-root for tests and portable dev runs. The install location of `camdeck.exe` is the user's
-choice (portable folder or installer path, an E:-drive path by default for the owner) and
-holds no state. Reasons for TOML over the alternatives: ADR-0008.
+caches to the non-roaming `%LOCALAPPDATA%` is an open owner decision (design spec §12).
+The `CAMDECK_HOME` env var overrides the root for tests and portable dev runs. The install
+location of `camdeck.exe` is the user's choice (portable folder or installer path, an
+E:-drive path by default for the owner) and holds no state. Reasons for TOML: ADR-0008.
+
+- **Single instance.** The app creates the named mutex
+  `Local\CamDeck-<first 16 hex of sha256(canonical CAMDECK_HOME)>`. If it already exists, the
+  second process finds the first window (by a window class name derived from the same hash),
+  restores it, brings it to the front and exits. Different `CAMDECK_HOME`s may run side by side.
+- **Versioning and migration.** Each file has `version`. Load reads `version` first and runs
+  the migration chain `migrate_v1_to_v2`, … up to the current version (a match on the number;
+  v1 has none). A file whose version is newer than the app is opened read-only with a banner.
+- **Corrupt file.** If parsing fails, the file is renamed to `config.toml.bak-<timestamp>`
+  (keeping the last 3), defaults are loaded, and a banner tells the user where the backup is.
+- **Edit in place.** `Provider::update_device` changes non-secret fields of a camera without
+  removing it; the device id, layout position and secret stay. Changing the secret is a
+  separate "Change password" action that calls `SecretStore::set`.
 
 ```toml
 # config.toml (example, fake values)
@@ -472,10 +699,13 @@ host     = "192.168.1.20"
 rtsp_port  = 554
 onvif_port = 80
 username = "admin"               # not secret
-# password: Credential Manager, target "camdeck/lan:6f1c2a7e-…"
+# password: Credential Manager, credentialRef "lan/6f1c2a7e-…"
+
+[media]
+decode = "auto"                  # "auto" | "cpu" (§4.2)
 
 [snapshots]
-dir = 'C:\Users\me\Pictures\CamDeck'   # importer may seed from Studio PhotoPath
+dir = 'C:\Users\me\Pictures\CamDeck'   # default; importer may seed from Studio PhotoPath
 ```
 
 Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never code
@@ -488,44 +718,71 @@ Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never
 | `generic` | user-entered path | user-entered path | — |
 
 ONVIF `GetStreamUri` (Media2 when advertised) wins over the template whenever ONVIF answers
-([ezviz §1.2], [bridge §3.1] O2). The template is the fallback when ONVIF is off.
+([ezviz §1.2], [bridge §3.1] O2); userinfo in the returned URI is stripped (§3 rule 5). The
+template is the fallback when ONVIF is off. ONVIF over HTTPS is not supported in v1
+(ADR-0011); `https` XAddrs are reported as `NotSupported` with a hint to use HTTP.
+
+**Snapshots.** The default snapshot is the **full-resolution** decoded frame of the stream
+the tile is playing (not the tile-sized buffer): the decoder keeps the last decoded frame
+reference and, on request, converts it with swscale and encodes JPEG quality 90 with
+FFmpeg `mjpeg`. File name `<camera name, sanitised>_YYYYMMDD_HHMMSS.jpg`; default folder
+`%USERPROFILE%\Pictures\CamDeck`. If a device-side snapshot is probed (`device_side`) and
+fails, the frame snapshot is used and one WARN is logged.
 
 ### 6.2 Secret store
 
-- `SecretStore` (in `camdeck-config`) wraps `keyring` 4.x. Service is `camdeck`, user is the
-  `CredentialRef` string: `lan:<uuid>` for LAN cameras, `bridge/<bridgeId>/<accountId>[/<name>]`
-  for bridge credentials ([stack "Secrets"]).
-- All writes go through one `tokio::sync::Mutex` (keyring issue #20). Reads go through
-  `spawn_blocking` and happen per connect. Secrets are cached in memory only as
-  `SecretString` (zeroized on drop) while a session needs them.
+- The **trait** `SecretStore`, `SecretError`, `RtspAuth` and `AuthSecret` are in
+  `camdeck-core` (§3), so media, lan and the bridge host can resolve secrets without
+  depending on config. `InMemorySecretStore` (core, feature `test-support`) is the test
+  double; it has a switch that makes every call return `Unavailable`.
+- `KeyringSecretStore` (in `camdeck-config`) wraps `keyring` 4.x. Target name is
+  `camdeck/<credentialRef>`: `camdeck/lan/<uuid>` for LAN cameras,
+  `camdeck/bridge/<bridgeId>/<accountId>/<name>` for bridge credentials, with **one entry
+  per credential key** ([stack "Secrets"]). The app wires it in at the composition root.
+- All writes go through one `std::sync::Mutex` (keyring issue #20). Calls are blocking;
+  async callers use `spawn_blocking`. Reads happen per connect. Secrets are held in memory
+  only as `SecretString` (zeroized on drop) while a session needs them.
+- **Size.** A secret larger than 2560 bytes (`CRED_MAX_CREDENTIAL_BLOB_SIZE`) →
+  `SecretError::TooLarge`, shown as a clear error; nothing is truncated.
+- **Credential Manager unavailable** (`SecretError::Unavailable`: roaming-profile issues,
+  policy, a broken vault):
+  - Reading for a stream → tile state `SecretStoreUnavailable` (§4.9); retry every 60 s and
+    on Retry; one WARN per run with the platform error code (never secret material). The tile
+    offers "Enter password for this session": the value becomes `AuthSecret::Ephemeral`,
+    lives only in memory and is gone at exit.
+  - Saving while adding a camera → the camera is saved without a secret and marked
+    "needs password"; the user can retry saving later.
+  - `NotFound` → `AuthFailed` ("enter password").
 - Secrets never appear in config files, URLs, logs, crash dumps or bridge `dataDir`
   ([AGENTS.md], [bridge §2.8]). `RtspUrl` rejects userinfo. The retina session gets the
-  credential as a separate `Credentials` value.
+  username and secret as a separate `Credentials` value.
 
 ### 6.3 One-time EZVIZ Studio importer
 
-Read-only. It runs once, offered on first start if an EZVIZ Studio install or profile is
-found, and the result is recorded in `import-done.toml`. It never writes to the Studio
-folders and never starts Studio (AGENTS.md). What it reads ([studio §4]):
+Read-only. It runs once, offered on first start if an EZVIZ Studio profile is found, and
+the result is recorded in `import-done.toml`. It never writes to the Studio folders and
+never starts Studio (AGENTS.md). It reads only INI and XML; the LocalDB sqlite file is not
+read (its location is unknown, [studio "Open items"], and it would add `rusqlite`;
+ADR-0011). What it reads ([studio §4]):
 
 | Source | Imported | Never imported |
 |---|---|---|
-| `config/AppConfig.ini` `[Path]` | `PhotoPath` → snapshot dir default (`RecordPath` stored for later) | everything else |
-| `UserConfig.xml` `/UserData/Device` | `Name` | `Key`, `PermanentKey` |
-| LocalDB sqlite `LocalDeviceDB` | `IPv4Address`, `Port`, `SerialNO` (as a match key only) | — |
+| `config/AppConfig.ini` `[Path]` | `PhotoPath` → snapshot dir default | everything else |
+| `UserConfig.xml` `/UserData/Device` | `Name`, serial (as a match key only) | `Key`, `PermanentKey` |
 | `config/PlayScene_<user>.ini` | `LayoutCount`, window → device mapping | — |
 | `config/DevInfoConfig.ini` `[DevInfo]` | device list (keys only) | — |
 | `LocalConfig.xml`, `LoginTrace.xml`, `CrashReportConfig.ini`, `NpfOccupy.xml` | — | **whole file** (secrets / account names) |
 
-- The sqlite file is opened with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_URI` and `immutable=1`.
-  Its location in the user profile is unknown ([studio "Open items"]). The importer looks
-  in a short list of candidate folders, and the user can also pick the file. If it is not
-  found, the import continues without IPs.
+- **IP addresses.** Studio's INI/XML hold no IPs. After import, the importer runs one
+  WS-Discovery scan and matches each imported serial against the ONVIF
+  `GetDeviceInformation` `SerialNumber` of discovered devices (unauthenticated where the
+  device allows it, otherwise after the user enters the verification code). Unmatched
+  cameras keep their name and layout slot and ask for the IP.
 - Imported cameras use the `ezviz-h8c` preset with no secret. The UI marks them "needs
   verification code".
-- The importer's parsers are pure functions over byte slices. They are unit-tested with
-  synthetic fixtures containing fake names, IPs and keys, and the tests assert that no key
-  value reaches the output.
+- The parsers are pure functions over byte slices. They are unit-tested with synthetic
+  fixtures containing fake names, serials and keys, and the tests assert that no key value
+  reaches the output.
 
 ---
 
@@ -534,21 +791,24 @@ folders and never starts Studio (AGENTS.md). What it reads ([studio §4]):
 ### 7.1 Errors
 
 - Library crates use `thiserror`. `camdeck-app` uses `anyhow` only at the composition root.
-- `camdeck_core::Error` is the cross-seam error, and it maps 1:1 to bridge codes
-  ([bridge §2.7]):
+- `camdeck_core::Error` is the cross-seam error. Variants that cross the bridge map 1:1 to
+  bridge codes ([bridge §2.7]):
 
 | `Error` variant | Bridge code | Retry policy (core) | UI |
 |---|---|---|---|
-| `NotSupported { capability }` | −32010 | never | hide control |
+| `NotSupported { capability }` | −32010, and −32601 (method not found) | never | hide control |
 | `Auth { user_action }` | −32020 | never; ask user | "Nhập lại mật khẩu / mã xác minh" |
 | `Offline { device }` | −32030 | backoff | tile "Offline" |
 | `Timeout` | −32031 | yes | transient toast |
 | `RateLimited { retry_after }` | −32040 | after `retry_after` | — |
 | `Vendor { code, message }` | −32050 | per call site | message shown |
 | `Incompatible { supported }` | −32001 | never | bridge "incompatible" |
-| `Protocol(String)` | −32700/−32600/−32601/−32602 | bridge: crash path | — |
+| `Protocol(String)` | −32700/−32600/−32602 | bridge: crash path | — |
+| `SecretStoreUnavailable(String)` | none (core only) | every 60 s | tile "Không truy cập được kho mật khẩu" |
 | `Media(MediaError)` / `Io` / `Internal` | −32099 | yes (backoff) | tile "Reconnecting" |
 
+- −32601 maps to `NotSupported` everywhere (a bridge that does not implement a method
+  simply lacks that capability); it is never a protocol violation.
 - `Error::retry_policy()` is the single place that decides retries. UI strings are
   Vietnamese and live in the app. Errors and bridges carry English messages only
   ([bridge §2.7]).
@@ -569,8 +829,8 @@ folders and never starts Studio (AGENTS.md). What it reads ([studio §4]):
      ([bridge §2.8]). Exact values of secrets the core has handed to that bridge are replaced
      before writing.
   3. **Test.** A sentinel fake secret is pushed through every path (config, connect, bridge
-     login, failing RTSP auth). The test then asserts the sentinel occurs in no log file,
-     no config file and no `dataDir` (mirrors conformance check 8).
+     login, failing RTSP auth, ephemeral session secret). The test then asserts the sentinel
+     occurs in no log file, no config file and no `dataDir` (mirrors conformance check 8).
 - Per-frame events are `trace!` only. Steady-state INFO output is about one line per
   connect, reconnect or state change.
 
@@ -584,18 +844,20 @@ advisories) and `cargo audit` in CI. Tests use fake credentials only (AGENTS.md)
 
 | Layer | Where | What | External needs |
 |---|---|---|---|
-| Unit | inline `#[cfg(test)]` in each crate | capability mapping, SOAP request builders and response parsers (recorded fixtures with credentials stripped, [bridge §3.3]), WS-Security PasswordDigest with clock offset, URL presets, `RtspUrl` rejects userinfo, backoff and circuit breaker with a fake clock, sub/main selection rule, `FrameSlot` latest-wins, skip-to-IDR, config round-trip and atomic save, importer parsers on synthetic files, redaction, framing codec (split reads, oversized frames) | none |
-| RTSP integration | `tests/media_*.rs` | MediaMTX + FFmpeg test pattern at 2560×1440, H.264 and HEVC variants ([stack "Testing"] command line). Checks: first frame < 5 s; codec detected; reconnect after the publisher is killed and restarted; skip-to-IDR under an artificially slow decoder; main→sub make-before-break | `mediamtx.exe`, `ffmpeg.exe` from `tools/` or `CAMDECK_TOOLS`; **skipped with a message if missing** |
-| ONVIF integration | `tests/onvif_*.rs` | `wiremock` fakes: unauthenticated `GetSystemDateAndTime`, UsernameToken then 401 → digest fallback, `GetProfiles`/`GetStreamUri` (Media1 and Media2), `ContinuousMove`/`Stop`, `GetPresets`/`GotoPreset`, SOAP faults → `NotSupported`, slow device → timeout without blocking other cameras | none |
-| Discovery | `tests/discovery.rs` | Fake WS-Discovery responder on loopback unicast (multicast is not reliable on CI): ProbeMatches parsing, duplicate suppression, Manufacturer → preset suggestion | none |
-| Bridge conformance | CI job | `camdeck-bridge-conformance --bridge camdeck-bridge-fake.exe --fixture tests/fixtures/fake-account.json`, all 10 checks of [bridge §2.10] (check 6 opens the `rtsp` descriptor against MediaMTX and is skipped if absent) | MediaMTX (optional) |
-| Supervisor | `tests/bridge_host.rs` | Fake bridge fault switches: crash after N messages → restart with backoff; 5 crashes → `DISABLED`; hang → ping timeout → kill; stdout garbage → crash path; oversized frame; `--leak-secret` → redacted in log; the core process survives all of them; Job Object kills the child when the host handle drops | none |
-| UI smoke | `tests/ui_smoke.rs` | eframe headless is not reliable on CI GPUs, so the app state model (`AppState` reducer: add camera, layout change, tile state transitions) is tested without a window | none |
-| Perf | `tests/perf.rs`, `#[ignore]`; nightly/manual on owner-class hardware | Launches `camdeck.exe --perf-report <file>` with `CAMDECK_HOME` pointing at a temp config of 2 MediaMTX 2K streams. Reads process-creation → first-present time from the report and private working set via `GetProcessMemoryInfo` after 60 s. Asserts **< 1 s** and **< 80 MB**. Also records 16-tile numbers (informational) | MediaMTX, FFmpeg, a real GPU |
+| Unit | inline `#[cfg(test)]` in each crate | capability mapping, SOAP request builders and response parsers (recorded fixtures with credentials stripped, [bridge §3.3]), WS-Security PasswordDigest with clock offset, URL presets, `RtspUrl` rejects userinfo, GetStreamUri userinfo stripping, backoff and circuit breaker with a fake clock, sub/main selection rule, `FrameSlot` latest-wins, skip-to-IDR, **tile session transitions** (§4.9, every event in every state), **decode-path selection** (§4.2) with fake capability answers, **`DeviceManager`** with a fake factory (§4.8), `SecretStore` failure mapping with `InMemorySecretStore` (NotFound, Unavailable, TooLarge), config round-trip, migration and corrupt-file backup, importer parsers on synthetic files, redaction, framing codec (split reads, oversized frames), JSON Schema staleness (generated schema equals the committed file) | none |
+| RTSP integration | `tests/media_*.rs` | MediaMTX + FFmpeg test pattern at 2560×1440, H.264 and HEVC variants ([stack "Testing"] command line), run on the **CPU path** in CI (`CAMDECK_DECODE=cpu`) and on both paths locally. Checks: first frame < 5 s; codec detected; reconnect after the publisher is killed and restarted; skip-to-IDR under an artificially slow decoder; main→sub make-before-break; `expires_at` refresh with a short-lived fake source | `mediamtx.exe`, `ffmpeg.exe` from `tools/` or `CAMDECK_TOOLS`; **skipped with a message if missing** |
+| Device loss | `tests/device_loss.rs`, feature `fault-injection`, real GPU only (skipped on WARP) | `CAMDECK_FAULT=device_lost_after=N`: `DeviceLost → Live` within 5 s, no leaked D3D objects | MediaMTX, a real GPU |
+| ONVIF integration | `tests/onvif_*.rs` | `wiremock` fakes: unauthenticated `GetSystemDateAndTime`, UsernameToken then 401 → digest fallback, `GetProfiles`/`GetStreamUri` (Media1 and Media2), `GetDeviceInformation`, `ContinuousMove`/`Stop` (per-device queue: a Stop supersedes queued moves), `GetPresets`/`GotoPreset`, SOAP faults → `NotSupported`, slow device → timeout without blocking other cameras | none |
+| Discovery | `tests/discovery.rs` | Fake WS-Discovery responder on loopback unicast (multicast is not reliable on CI): ProbeMatches parsing, duplicate suppression by XAddr, Manufacturer → preset suggestion. Production sends the Probe on every up, non-loopback IPv4 interface | none |
+| Bridge conformance | CI job | `camdeck-bridge-conformance --bridge camdeck-bridge-fake.exe --fixture tests/fixtures/fake-account.json`, all 12 checks of [bridge-protocol §13]. Check 6 validates the descriptor only; opening it and receiving a frame is `tests/bridge_media.rs` against MediaMTX (skipped if absent) | MediaMTX (optional) |
+| Supervisor | `tests/bridge_host.rs` | Fake bridge fault switches through `Spawner` args: crash after N messages → restart with backoff; 5 crashes → `DISABLED`; hang → ping timeout → kill; `--slow-ping` during `login.*` → not killed; initialize timeout → `CRASHED`; stdin not read → write timeout → kill; stdout garbage → crash path; oversized frame; stderr flood → rate cap and marker; `--leak-secret` → redacted in log; the core process survives all of them; Job Object kills the child when the host handle drops; live tile keeps playing across a bridge restart | none (MediaMTX for the last case) |
+| UI smoke | `tests/ui_smoke.rs` | eframe headless is not reliable on CI GPUs, so the app state model (`AppState` reducer: add camera, edit camera, layout change, tile state display) is tested without a window | none |
+| Perf | `tests/perf.rs`, `#[ignore]`; manual on owner-class hardware | Launches `camdeck.exe --perf-report <file>` with `CAMDECK_HOME` pointing at a temp config of 2 MediaMTX 2K streams. Reads process-creation → first-present time from the report and `PrivateWorkingSetSize` after 60 s. Asserts **< 1 s** and **< 80 MB**; warns above 65 MB. Also records 16-tile numbers (informational) and the decode path | MediaMTX, FFmpeg, a real GPU |
 
-CI VMs have no real GPU (D3D11 falls back to WARP), so CI runs everything except the perf
-gate. The perf gate is required before a release and after any change to `camdeck-media`
-or `camdeck-app` rendering.
+CI VMs have no real GPU: D3D11 there is WARP, which §4.2 routes to the CPU path, so CI
+covers the CPU path end to end and the hw path only through unit tests with fakes. The
+perf gate and the device-loss test are required before a release and after any change to
+`camdeck-media` or `camdeck-app` rendering.
 
 ---
 
@@ -607,9 +869,9 @@ Owner rule: all software is installed on **E:**, never C:. The list follows
 | Tool | Location | Notes |
 |---|---|---|
 | Rust stable (rustup) | `E:\Applications\Rust` (`RUSTUP_HOME`, `CARGO_HOME` set there) | — |
-| MSVC Build Tools 2022, C++ workload | install path on E: | needed by `windows`, `ffmpeg-sys-next` link |
+| MSVC Build Tools 2022, C++ workload | install path on E: | needed by `windows`, `ffmpeg-sys-next` link, `delayimp.lib` |
 | LLVM / libclang | `E:\Applications\LLVM` (`LIBCLANG_PATH`) | bindgen for `ffmpeg-sys-next` |
-| FFmpeg 9.0 LGPL **shared** (BtbN `win64-lgpl-shared`) | `tools/ffmpeg/` in the repo checkout, git-ignored, fetched by a script | `FFMPEG_DIR` points here. DLLs ship next to `camdeck.exe` and stay replaceable (LGPL) |
+| FFmpeg LGPL **shared** (BtbN `win64-lgpl-shared`, version pinned in the fetch script) | `tools/ffmpeg/` in the repo checkout, git-ignored, fetched by a script | `FFMPEG_DIR` points here. DLLs ship next to `camdeck.exe` and stay replaceable (LGPL). The `/DELAYLOAD` names in §4.7 follow the pinned version |
 | MediaMTX | `tools/mediamtx/`, git-ignored | integration tests only |
 | cargo-nextest, cargo-deny, cargo-audit | in `CARGO_HOME` (E:) | — |
 
@@ -624,37 +886,38 @@ sequenceDiagram
   autonumber
   actor U as User
   participant UI as camdeck-app (UI thread)
-  participant P as Provider (lan or BridgeProvider)
+  participant T as Tile session (camdeck-media)
+  participant O as SourceOpener (app, wraps Provider)
   participant B as Bridge process (only for bridge devices)
-  participant M as camdeck-media (tokio task)
   participant S as SecretStore (keyring)
-  participant D as Decoder thread (FFmpeg D3D11VA)
+  participant D as Decoder thread (FFmpeg)
   participant C as Camera (RTSP)
 
   U->>UI: drop device on tile / open layout
   UI->>UI: pick StreamId from tile size (main/sub rule)
-  UI->>P: LiveStream::open(stream)
+  UI->>T: start(SourceOpener for device+stream, FrameSlot, RepaintFn)
+  T->>O: open()
   alt lan provider
-    P->>P: cached GetStreamUri, or preset template
+    O->>O: cached GetStreamUri, or preset template
   else bridge provider
-    P->>B: stream.open {deviceId, stream, prefer:["rtsp"]}
-    B-->>P: {sessionId, kind:"rtsp", url, auth:{credentialRef}}
+    O->>B: stream.open {deviceId, stream, prefer:["rtsp"]}
+    B-->>O: {sessionId, kind:"rtsp", url, auth:{username, credentialRef}}
   end
-  P-->>UI: StreamSession{SourceDescriptor::Rtsp, no secret}
-  UI->>M: open(descriptor, tile FrameSlot)
-  M->>S: get(credentialRef)  (spawn_blocking)
-  S-->>M: SecretString
-  M->>C: DESCRIBE/SETUP/PLAY (TCP interleaved, digest)
-  C-->>M: SDP + RTP (H.264/H.265)
+  O-->>T: StreamSession{SourceDescriptor::Rtsp, no persistent secret}
+  T->>S: get(credentialRef)  (spawn_blocking)
+  S-->>T: SecretString (or Unavailable → SecretStoreUnavailable)
+  T->>C: DESCRIBE/SETUP/PLAY (TCP interleaved, digest, username + secret)
+  C-->>T: SDP + RTP (H.264/H.265)
+  T->>D: start decoder (path chosen per §4.2)
   loop every access unit
-    M->>D: Annex B AU (bounded queue 32, skip-to-IDR when full)
-    D->>D: decode to ID3D11Texture2D, VideoProcessor blit to tile BGRA texture
-    D->>UI: FrameSlot = latest; request_repaint()
-    UI->>UI: draw egui::Image(native GL texture via WGL_NV_DX_interop2)
+    T->>D: Annex B AU (bounded queue 32, skip-to-IDR when full)
+    D->>D: decode → scale to tile size (VideoProcessor + readback, or swscale)
+    D->>UI: FrameSlot.put(frame); RepaintFn()
+    UI->>UI: take frame, glTexSubImage2D into tile texture, draw egui::Image
   end
-  Note over M,C: on error or 10 s stall: backoff 1 s→30 s ±20 %, reopen<br/>(bridge sessions: stream.open again)
+  Note over T,C: error / 10 s stall / stream end → Reconnecting, backoff 1 s→30 s ±20 %, open() again<br/>expires_at − 30 s → Refreshing (make-before-break)
   U->>UI: close tile / resize to other stream
-  UI->>M: close (after make-before-break if switching)
-  UI->>P: LiveStream::close(session)
-  P-->>B: stream.close {sessionId} (bridge only)
+  UI->>T: close (after make-before-break if switching)
+  T->>O: close(session)
+  O-->>B: stream.close {sessionId} (bridge only, current bridge process only)
 ```

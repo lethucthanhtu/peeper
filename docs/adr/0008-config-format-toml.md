@@ -23,6 +23,9 @@ Option 1:
 - `CAMDECK_HOME` overrides the location for tests and portable runs.
 - The exe location is chosen by the user (an E: path suits it) and holds no state.
 - Brand presets are compiled-in TOML data, not code ([prior-art-and-bridge-protocol §1.3]).
+- **Migration.** Load reads `version` first and runs a chain of `migrate_vN_to_vN+1` functions. A file newer than the app opens read-only with a banner.
+- **Corrupt file.** A file that fails to parse is renamed to `<name>.bak-<timestamp>` (last 3 kept), defaults load, and a banner shows the backup path. Nothing is silently overwritten.
+- **Single instance.** Named mutex `Local\CamDeck-<first 16 hex of sha256(canonical CAMDECK_HOME)>`; a second start activates the first window and exits.
 
 ## Consequences
 

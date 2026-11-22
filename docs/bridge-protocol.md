@@ -1,14 +1,17 @@
 # camdeck-bridge/1 — bridge protocol specification
 
-Status: normative, version **1.0** (2026-11-22). Source: [prior-art-and-bridge-protocol §2]
-(`docs/recon/prior-art-and-bridge-protocol.md`), adopted by ADR-0003 and ADR-0010.
-Machine-readable source of truth: `src/camdeck-bridge-proto/schema/camdeck-bridge-1.schema.json`
-(JSON Schema 2020-12). If this text and the schema disagree, the schema wins and this text is
-a bug.
+Status: normative, version **1.0** (2026-11-22, revised after design review). Source:
+[prior-art-and-bridge-protocol §2] (`docs/recon/prior-art-and-bridge-protocol.md`), adopted by
+ADR-0003, ADR-0010 and ADR-0011.
+Machine-readable form: `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json`
+(JSON Schema 2020-12). It is **generated** with `schemars` from the Rust types in
+`camdeck_bridge::proto` and committed; a unit test fails if the committed file is stale.
+This text is normative for behaviour; the Rust types and the generated schema are normative
+for message shapes. A disagreement between them is a bug to fix in the same change.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
-"Core" means `camdeck.exe` (the `camdeck-bridge-host` crate). "Bridge" means a separate
+"Core" means `camdeck.exe` (module `host` of the `camdeck-bridge` crate). "Bridge" means a separate
 executable that connects the core to one vendor or brand.
 
 ---
@@ -23,8 +26,9 @@ executable that connects the core to one vendor or brand.
    MUST NOT persist them or write them to stderr or its `dataDir` (§11).
 3. A bridge is untrusted for availability. The core survives any bridge behaviour (§12).
 4. v1 of CamDeck implements the subset marked **[v1]**. Methods marked **[reserved]** are
-   specified so bridges can be written now. The v1 core does not call them yet and answers
-   unexpected ones with −32601.
+   specified so bridges can be written now. The v1 core does not call them. The core answers
+   any request it does not implement with −32601, and treats −32601 from a bridge as
+   NotSupported (§10).
 
 ## 2. Packaging and launch
 
@@ -52,6 +56,7 @@ The core MUST reject a manifest whose `exec` resolves outside the manifest direc
 - A bridge MUST also accept `--stdio --fake`. In that mode it serves deterministic
   simulated devices with no network access. The conformance suite uses this mode (§13).
 - A bridge MUST NOT open a window, show UI or read the console.
+- When stdin reaches EOF (the core closed it or died), the bridge MUST exit within 3 s.
 
 ## 3. Transport
 
@@ -66,6 +71,12 @@ The core MUST reject a manifest whose `exec` resolves outside the manifest direc
 - **Limits.** A message MUST NOT exceed 4 MiB. A side MUST NOT have more than 64
   outstanding requests to the other.
 - **Ids.** Request ids are integers or strings, unique per sender per process lifetime.
+- **Concurrency.** A bridge MUST read stdin continuously and MUST be able to answer `$/ping`
+  while other requests are in progress (for example a slow `login.submit`). Requests MAY be
+  answered out of order.
+- **Unparseable input.** A message that is not valid JSON MUST be answered with −32700 and
+  `"id": null`; the receiver MUST stay alive. (The core additionally treats invalid JSON
+  from a bridge as a protocol violation, §12.)
 - **Unknown fields** in any object MUST be ignored by the receiver. Unknown notifications
   MUST be ignored. Unknown methods MUST be answered with −32601.
 
@@ -83,8 +94,9 @@ core                                bridge
 ```
 
 Before it has answered `initialize`, a bridge MUST NOT send anything except the response to
-`initialize`. After `shutdown`, the core sends no more requests and kills the process tree
-if it has not exited 3 s after `exit` ([bridge §2.6]).
+`initialize`. The core waits **10 s** for that response; on timeout it kills the process tree
+and counts the start as a crash (§12). After `shutdown`, the core sends no more requests and
+kills the process tree if it has not exited 3 s after `exit` ([bridge §2.6]).
 
 ### 4.1 `initialize` [v1]
 
@@ -141,12 +153,12 @@ happens anyway.
 
 | Type | JSON shape |
 |---|---|
-| `DeviceId` | string `"<bridgeId>:<vendorDeviceId>"`, stable across restarts and re-logins ([bridge §2.4]) |
+| `DeviceId` | string `"<bridgeId>:<vendorDeviceId>"`, stable across restarts and re-logins ([bridge §2.4]). The prefix MUST equal the bridge's `id`. Inside the core the id is stored as `bridge:<bridgeId>:<vendorDeviceId>`; the `bridge:` prefix never appears on the wire |
 | `AccountId` | string, chosen by the bridge, stable |
 | `SessionId` | string, chosen by the bridge, unique per process lifetime |
 | `StreamName` | `"main"` \| `"sub"` \| other string advertised by the device |
 | `Secret` | `{"secret": "<value>"}`: the only shape in which a secret may appear (§10) |
-| `CredentialRef` | string; names a secret held by the core |
+| `CredentialRef` | string `"bridge/<bridgeId>/<accountId>/<name>"`; names a secret held by the core. Not a secret itself |
 | `Timestamp` | RFC 3339 string, UTC |
 | `Velocity` | number in `[-1.0, 1.0]` |
 
@@ -198,8 +210,11 @@ Step shapes ([bridge §2.4]):
 ```
 
 Fields of `kind: "secret"` are submitted as `Secret` objects. On `complete` the core stores
-each `credentials` value in Credential Manager and forgets the plaintext. `display_and_wait`
-is **[reserved]**: v1 has no UI for it.
+each `credentials` value in Credential Manager under `bridge/<bridgeId>/<accountId>/<name>`
+and forgets the plaintext. If Credential Manager is unavailable, the account works for the
+current run only and the UI says so; nothing is written to disk. `display_and_wait` is
+**[reserved]**: v1 has no UI for it, so the core answers that step with `login.cancel` and
+shows an error.
 
 ### 6.2 Account methods
 
@@ -217,8 +232,8 @@ Notifications from the bridge:
 - `account.credentialsUpdated` `{ accountId, ref?, credentials: { <name>: Secret } }` [v1].
   Sent when a token is refreshed. Without `ref` it replaces the account credentials. With
   `ref` (CamDeck extension, MINOR-compatible) it stores a named secret, such as a per-device
-  stream password, under `bridge/<bridgeId>/<accountId>/<ref>`, which `credentialRef`
-  can then name.
+  stream password, under `bridge/<bridgeId>/<accountId>/<ref>`, which `auth.credentialRef`
+  (§7.1) can then name. `ref` matches `[a-z0-9._-]{1,64}`.
 
 ### 6.3 Device methods
 
@@ -248,8 +263,7 @@ Result:
   "sessionId": "s-17",
   "kind": "rtsp",
   "url": "rtsp://192.0.2.10:554/Streaming/Channels/102",
-  "transport": "tcp",
-  "auth": { "credentialRef": "bridge/fake/acc-1/cam-0001" },
+  "auth": { "username": "admin", "credentialRef": "bridge/fake/acc-1/cam-0001" },
   "codec": "h264",
   "expiresAt": null
 }
@@ -258,10 +272,12 @@ Result:
 | Field | Rule |
 |---|---|
 | `kind` | `rtsp` [v1] · `hls`, `flv`, `webrtc-whep`, `pipe` [reserved] |
-| `url` | MUST NOT contain userinfo or secret query values. Credentials go in `auth` |
-| `transport` | `tcp` (default) or `udp`; rtsp only |
-| `auth` | absent, `{credentialRef}` or `{secret: Secret}` (only if the secret is short-lived, for example a signed token) |
-| `expiresAt` | when set, the core calls `stream.open` again before this time |
+| `url` | MUST NOT contain userinfo or secret query values. Credentials go in `auth`. The core rejects a URL with userinfo: that call fails with Internal and the tile retries with backoff |
+| `auth` | absent, `{username?, credentialRef}` or `{username?, secret: Secret}`. `username` is plain text, not a secret. `credentialRef` MUST name the account credentials or a secret the bridge stored with `account.credentialsUpdated`. `secret` is for short-lived values only (for example a signed token); the core keeps it in memory for that session and never stores it |
+| `expiresAt` | when set, the core calls `stream.open` again before this time (make-before-break) and then `stream.close` on the old session |
+
+RTSP is always played over TCP (RTP interleaved, ADR-0004). There is no transport field. A
+bridge whose camera needs UDP cannot be served in v1 and answers −32010.
 
 ### 7.2 Other stream methods
 
@@ -272,12 +288,17 @@ Result:
 | `stream.ended` (notification, bridge → core) | `{ sessionId, reason: "expired\|offline\|kicked\|error", message? }` | [v1] |
 
 On `stream.ended` the core treats the tile as disconnected and reconnects through
-`stream.open` with backoff.
+`stream.open` with backoff (architecture §4.9). Session ids are scoped to one bridge
+process: after a bridge restart the core never sends `stream.close` for a session id issued
+by the previous process. A bridge MUST answer `stream.close` for an unknown session id with
+`null` (idempotent).
 
 ### 7.3 `pipe` framing [reserved]
 
-For `kind: "pipe"` the result has `pipeName` (`\\.\pipe\camdeck-<bridgeId>-<sessionId>`),
-created by the bridge. Records: `[u32 len LE][u8 type][u64 pts_us LE][payload]`, where
+For `kind: "pipe"` the **core** creates the named pipe
+(`\\.\pipe\camdeck-<bridgeId>-<random>`, ACL limited to the current user) and passes its name
+in the `stream.open` params as `pipeName`; the bridge connects as a client and writes. This
+keeps pipe naming and access control on the core side. Records: `[u32 len LE][u8 type][u64 pts_us LE][payload]`, where
 `len` counts type + pts + payload. Types: `1` H.264 Annex B AU, `2` H.265 Annex B AU,
 `3` codec config, `4` AAC, `5` G.711 µ-law, `6` G.711 A-law, `255` end ([bridge §2.5]).
 
@@ -302,8 +323,12 @@ on release. The bridge's own timeout is only the safety net.
 
 ## 9. Health
 
-- `$/ping` (request, core → bridge) `{}` → `{}` [v1]. Sent every 10 s while `RUNNING`.
-  Three missed answers in a row (10 s each) count as a hang (§12).
+- `$/ping` (request, core → bridge) `{}` → `{}` [v1]. Sent every 10 s while `RUNNING`, with
+  a 10 s reply timeout. A bridge MUST answer it concurrently with other work (§3).
+- **Any** inbound message (response, notification or ping reply) resets the miss counter.
+- While a `login.*` request is outstanding (up to its 60 s timeout), missed pings are not
+  counted, so a bridge blocked inside a slow vendor login is not killed.
+- Otherwise three missed answers in a row count as a hang (§12).
 - `$/log` is not defined. Logs go to stderr.
 
 ### 9.1 Mapping to core traits (informative)
@@ -316,7 +341,9 @@ on release. The bridge's own timeout is only the safety net.
 | `Ptz::continuous_move/stop` | `ptz.move` (repeated) / `ptz.stop` |
 | `Ptz::presets/goto_preset` | `ptz.presets.list` / `ptz.presets.goto` |
 | `Snapshot::snapshot` | `snapshot.get` |
-| `Events::subscribe` | `events.subscribe` + `event` |
+| `BridgeProvider` login/account methods (inherent, not a core trait) | `login.*`, `account.*` |
+
+v1 has no `Events` core trait; `events.*` stays reserved.
 
 ## 10. Errors
 
@@ -325,7 +352,8 @@ JSON-RPC error objects. `message` is English and for logs. The core localizes fr
 
 | Code | Name | `data` | Core behaviour |
 |---|---|---|---|
-| −32700 / −32600 / −32601 / −32602 | JSON-RPC standard | — | −32601 → NotSupported; others → protocol violation if sent by the bridge in a response it should understand |
+| −32601 | Method not found | — | **NotSupported**, same as −32010: hide the control. Never a protocol violation |
+| −32700 / −32600 / −32602 | JSON-RPC standard | — | from the bridge in reply to a well-formed core request: protocol violation (§12) |
 | −32001 | UnsupportedProtocolVersion | `{ supported: [..] }` | `INCOMPATIBLE`, no restart |
 | −32010 | NotSupported | `{ capability }` | hide control |
 | −32020 | AuthRequired | `{ accountId?, userAction? }` | ask the user |
@@ -343,6 +371,7 @@ JSON-RPC error objects. `message` is English and for logs. The core localizes fr
   place. The core also scans bridge stderr for every secret it has sent to that bridge and
   masks it. A bridge that leaks fails conformance.
 - `credentialRef` values are opaque names. They are not secrets.
+- `username` values are not secrets; the core still logs them only at DEBUG.
 - Tokens a bridge obtains or refreshes MUST be sent to the core with
   `account.credentialsUpdated`, not cached on disk.
 
@@ -353,14 +382,18 @@ States ([bridge §2.9]): `STARTING`, `RUNNING`, `INCOMPATIBLE`, `CRASHED`, `BACK
 
 | Event | Result |
 |---|---|
-| Process exit, 3 missed pings, protocol violation (non-protocol stdout, oversized frame, invalid JSON, > 64 outstanding requests) | kill the job → `CRASHED` → `BACKOFF` |
+| Process exit, `initialize` not answered in 10 s, 3 missed pings (§9), stdin write blocked for 5 s, protocol violation (non-protocol stdout, oversized frame, invalid JSON, > 64 outstanding requests) | kill the job → `CRASHED` → `BACKOFF` |
 | Backoff | 1 s, doubling, capped at 5 min, ±20 % jitter. Reset after 10 min `RUNNING` |
 | 5 crashes within 10 min | `DISABLED` until the user retries |
-| Restart | replay `initialize`, `initialized`, `account.connect` for each stored account, `stream.open` for each active bridge session |
+| Restart | replay `initialize`, `initialized`, then `account.connect` for each account with stored credentials that is not in `BAD_CREDENTIALS` or `blockAutoReconnect`. **Streams are not replayed** |
 | Request timeout (10 s; `stream.open` 15 s; `login.*` 60 s) | that call fails with Timeout; no state change |
+| stderr | lines cut at 8 KiB, 64 KiB/s rate cap with a drop marker, 10 MB per day per bridge |
 
 An `rtsp` session that is already playing does not depend on the bridge process and keeps
-playing during a restart.
+playing during a restart. The tile calls `stream.open` again only when its own state machine
+needs a new source (drop, stall, `expiresAt`, `stream.ended`). If the bridge is not
+`RUNNING` at that moment, the tile waits in "bridge unavailable" until it is
+(architecture §4.9).
 
 ## 13. Conformance
 
@@ -373,16 +406,27 @@ and runs these checks ([bridge §2.10]). A bridge is conformant if all applicabl
    yields −32001 with `data.supported`.
 4. Unknown fields and unknown notifications are ignored; unknown methods yield −32601.
 5. Login with the fixture's fake credentials reaches `complete`; `devices.list` returns
-   devices with ids prefixed by the bridge id, and device capabilities are a subset of
+   devices with ids prefixed by `<bridgeId>:`, and device capabilities are a subset of
    bridge capabilities.
-6. `stream.open` returns a descriptor of a kind from `prefer`, with no userinfo in the URL.
-   If MediaMTX is available, the core opens it and receives a frame.
+6. `stream.open` returns a descriptor of a kind from `prefer`, with no userinfo in the URL
+   and `auth` in one of the allowed shapes. (Opening the descriptor and receiving a frame
+   is a CamDeck integration test, not a conformance check.)
 7. Calls on absent capabilities yield −32010.
 8. A sentinel secret submitted at login never appears on stderr or in `dataDir`.
-9. `ptz.move` without a follow-up stops within `timeoutMs` + 500 ms (as reported by the fake device).
+9. PTZ safety timeout. In `--fake` mode a bridge MUST send the notification
+   `$/fake.ptzState { deviceId, moving: bool, at: Timestamp }` whenever a simulated device
+   starts or stops moving. The check sends one `ptz.move` with `timeoutMs: 1000` and no
+   follow-up, and passes if `moving: false` for that device arrives within 1500 ms of the
+   move response. `$/fake.*` notifications MUST NOT be sent outside `--fake` mode; the core
+   ignores them.
 10. `shutdown` → `exit` ends the process with code 0 within 3 s.
+11. A frame carrying invalid JSON yields a −32700 response with `"id": null`, and the bridge
+    still answers `$/ping` afterwards.
+12. Closing stdin ends the process within 3 s.
 
-`camdeck-bridge-fake` is the reference implementation and MUST pass all 10 checks in CI.
+`camdeck-bridge-fake` (crate `camdeck-bridge-testkit`, which also builds
+`camdeck-bridge-conformance`) is the reference implementation and MUST pass all 12 checks
+in CI.
 
 ## 14. Example transcript (framing headers omitted)
 
@@ -396,7 +440,7 @@ and runs these checks ([bridge §2.10]). A bridge is conformant if all applicabl
 → {"jsonrpc":"2.0","id":3,"method":"devices.list","params":{}}
 ← {"jsonrpc":"2.0","id":3,"result":{"devices":[{"id":"fake:CAM-0001","accountId":"acc-1","name":"Fake camera 1","online":true,"capabilities":{"live":{"streams":[{"name":"main"},{"name":"sub"}]},"ptz":{"continuous":true}}}]}}
 → {"jsonrpc":"2.0","id":4,"method":"stream.open","params":{"deviceId":"fake:CAM-0001","stream":"sub","prefer":["rtsp"]}}
-← {"jsonrpc":"2.0","id":4,"result":{"sessionId":"s-1","kind":"rtsp","url":"rtsp://127.0.0.1:8554/fake1-sub","transport":"tcp","codec":"h264"}}
+← {"jsonrpc":"2.0","id":4,"result":{"sessionId":"s-1","kind":"rtsp","url":"rtsp://127.0.0.1:8554/fake1-sub","codec":"h264"}}
 → {"jsonrpc":"2.0","id":5,"method":"ptz.move","params":{"deviceId":"fake:CAM-0001","pan":0.5,"tilt":0,"zoom":0,"timeoutMs":1000}}
 ← {"jsonrpc":"2.0","id":5,"result":null}
 → {"jsonrpc":"2.0","id":6,"method":"ptz.stop","params":{"deviceId":"fake:CAM-0001"}}
