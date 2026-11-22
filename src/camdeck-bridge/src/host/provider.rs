@@ -1,1 +1,1063 @@
 //! Owner: T19. Provider implementation backed by a bridge process.
+//!
+//! [`BridgeProvider`] maps camdeck-bridge/1 onto the core seams: `devices.list` becomes
+//! [`Provider::devices`], each wire device becomes a [`BridgeDevice`] (live, PTZ, snapshot),
+//! and bridge notifications become [`ProviderEvent`]s. Account credentials live in the
+//! [`SecretStore`] under `bridge/<bridge>/<account>/<key>`; only their refs are saved in the
+//! [`BridgeAccountStore`].
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use base64::Engine as _;
+use camdeck_core::caps::{
+    AudioCaps, Capabilities, CapabilityKind, Codec, DeviceInfo, EventCaps, EventKind, LiveCaps,
+    PlaybackCaps, PtzCaps, SnapshotCaps, StreamId, StreamInfo,
+};
+use camdeck_core::error::Error;
+use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
+use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
+use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
+use camdeck_core::traits::{
+    BoxFuture, Device, DeviceSpec, Image, LiveStream, Preset, Provider, ProviderCapabilities,
+    ProviderEvent, ProviderHealth, Ptz, PtzVelocity, Snapshot, StreamSession,
+};
+use secrecy::ExposeSecret;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
+
+use super::rpc::{RpcClient, default_timeout};
+use super::supervisor::{AccountReplay, BridgeState, SupervisorHandle};
+use crate::proto::methods::{
+    self as m, AccountConnectParams, AccountIdParams, CredentialsUpdated, DeviceIdParams,
+    DevicesList, DevicesListParams, LoginCancelParams, LoginStartParams, LoginStep,
+    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams,
+    SnapshotGetParams, SnapshotGetResult, StreamEnded, StreamKind, StreamOpenParams,
+    StreamOpenResult, WireCodec, WireDevice,
+};
+
+/// Capacity of the provider event channel.
+const EVENT_CAPACITY: usize = 64;
+
+// ---- Account metadata -------------------------------------------------------------------
+
+/// A bridge account as the core remembers it. Secrets are referenced, never held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeAccountMeta {
+    pub account_id: String,
+    pub display_name: String,
+    /// `CredentialRef` strings (`bridge/<bridge>/<account>/<key>`) in the `SecretStore`.
+    pub credential_refs: Vec<String>,
+}
+
+/// Persists bridge account metadata. `camdeck-config` implements it over `ConfigStore`.
+pub trait BridgeAccountStore: Send + Sync {
+    fn accounts(&self, bridge_id: &str) -> Vec<BridgeAccountMeta>;
+    /// Inserts or replaces the account with `meta.account_id`.
+    fn save_account(&self, bridge_id: &str, meta: BridgeAccountMeta) -> Result<(), Error>;
+    fn remove_account(&self, bridge_id: &str, account_id: &str) -> Result<(), Error>;
+}
+
+/// In-memory [`BridgeAccountStore`] for tests.
+#[derive(Debug, Default)]
+pub struct InMemoryBridgeAccounts {
+    map: Mutex<BTreeMap<String, Vec<BridgeAccountMeta>>>,
+}
+
+impl InMemoryBridgeAccounts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl BridgeAccountStore for InMemoryBridgeAccounts {
+    fn accounts(&self, bridge_id: &str) -> Vec<BridgeAccountMeta> {
+        let map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        map.get(bridge_id).cloned().unwrap_or_default()
+    }
+
+    fn save_account(&self, bridge_id: &str, meta: BridgeAccountMeta) -> Result<(), Error> {
+        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        let list = map.entry(bridge_id.to_owned()).or_default();
+        match list.iter_mut().find(|a| a.account_id == meta.account_id) {
+            Some(slot) => *slot = meta,
+            None => list.push(meta),
+        }
+        Ok(())
+    }
+
+    fn remove_account(&self, bridge_id: &str, account_id: &str) -> Result<(), Error> {
+        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(list) = map.get_mut(bridge_id) {
+            list.retain(|a| a.account_id != account_id);
+        }
+        Ok(())
+    }
+}
+
+/// Reads stored accounts and their secrets; the supervisor replays them after every start.
+pub struct BridgeAccounts {
+    bridge_id: String,
+    store: Arc<dyn SecretStore>,
+    accounts: Arc<dyn BridgeAccountStore>,
+}
+
+impl BridgeAccounts {
+    pub fn new(
+        bridge_id: String,
+        store: Arc<dyn SecretStore>,
+        accounts: Arc<dyn BridgeAccountStore>,
+    ) -> Self {
+        Self {
+            bridge_id,
+            store,
+            accounts,
+        }
+    }
+}
+
+impl AccountReplay for BridgeAccounts {
+    fn accounts(&self) -> Vec<(String, BTreeMap<String, SecretString>)> {
+        self.accounts
+            .accounts(&self.bridge_id)
+            .into_iter()
+            .filter_map(|meta| {
+                let creds = read_credentials(self.store.as_ref(), &meta)?;
+                Some((meta.account_id, creds))
+            })
+            .collect()
+    }
+}
+
+/// The secrets of one account keyed by credential name, `None` if any is missing.
+fn read_credentials(
+    store: &dyn SecretStore,
+    meta: &BridgeAccountMeta,
+) -> Option<BTreeMap<String, SecretString>> {
+    let mut creds = BTreeMap::new();
+    for r in &meta.credential_refs {
+        let key = r.rsplit('/').next().unwrap_or(r);
+        match store.get(&CredentialRef::new(r.as_str())) {
+            Ok(s) => {
+                creds.insert(key.to_owned(), s);
+            }
+            Err(e) => {
+                tracing::warn!(account = %meta.account_id, error = %e, "bridge credential unreadable");
+                return None;
+            }
+        }
+    }
+    Some(creds)
+}
+
+fn secret_error(e: SecretError) -> Error {
+    Error::SecretStoreUnavailable(e.to_string())
+}
+
+// ---- Provider ---------------------------------------------------------------------------
+
+/// State shared by the provider, its devices and its notification task.
+struct Inner {
+    sup: SupervisorHandle,
+    bridge_id: String,
+    provider_id: ProviderId,
+    store: Arc<dyn SecretStore>,
+    accounts: Arc<dyn BridgeAccountStore>,
+    events: broadcast::Sender<ProviderEvent>,
+}
+
+/// A [`Provider`] whose devices live behind a supervised bridge process.
+pub struct BridgeProvider {
+    inner: Arc<Inner>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for BridgeProvider {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl BridgeProvider {
+    /// Must be called inside a Tokio runtime: it spawns the notification task.
+    pub fn new(
+        sup: SupervisorHandle,
+        bridge_id: String,
+        store: Arc<dyn SecretStore>,
+        accounts: Arc<dyn BridgeAccountStore>,
+    ) -> Self {
+        let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let inner = Arc::new(Inner {
+            provider_id: ProviderId::new(format!("bridge:{bridge_id}")),
+            sup,
+            bridge_id,
+            store,
+            accounts,
+            events,
+        });
+        // Subscribe before spawning so nothing sent after `new` returns is missed.
+        let notes = inner.sup.notifications();
+        let transitions = inner.sup.transitions();
+        let task = tokio::spawn(pump(inner.clone(), notes, transitions));
+        Self { inner, task }
+    }
+
+    /// Starts a login. A `display_and_wait` step is cancelled: v1 has no UI for it.
+    pub async fn login_start(&self, params: LoginStartParams) -> Result<LoginStep, Error> {
+        let step = self.inner.call(m::LOGIN_START, params).await?;
+        self.inner.login_step(step).await
+    }
+
+    /// Submits the fields of a `user_input` step.
+    pub async fn login_submit(&self, params: LoginSubmitParams) -> Result<LoginStep, Error> {
+        let step = self.inner.call(m::LOGIN_SUBMIT, params).await?;
+        self.inner.login_step(step).await
+    }
+
+    pub async fn login_cancel(&self, login_id: &str) -> Result<(), Error> {
+        self.inner.login_cancel(login_id).await
+    }
+
+    /// Connects a stored account with its stored credentials.
+    pub async fn account_connect(&self, account_id: &str) -> Result<(), Error> {
+        let meta = self
+            .inner
+            .accounts
+            .accounts(&self.inner.bridge_id)
+            .into_iter()
+            .find(|a| a.account_id == account_id)
+            .ok_or_else(|| Error::Internal(format!("unknown bridge account {account_id}")))?;
+        let store = self.inner.store.clone();
+        let creds = tokio::task::spawn_blocking(move || read_credentials(store.as_ref(), &meta))
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))?
+            .ok_or_else(|| Error::SecretStoreUnavailable("account credentials missing".into()))?;
+        let credentials = creds
+            .into_iter()
+            .map(|(k, v)| {
+                let secret = SecretValue {
+                    secret: v.expose_secret().to_owned(),
+                };
+                (k, secret)
+            })
+            .collect();
+        let params = AccountConnectParams {
+            account_id: account_id.to_owned(),
+            credentials,
+        };
+        self.inner
+            .call::<_, Value>(m::ACCOUNT_CONNECT, params)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn account_disconnect(&self, account_id: &str) -> Result<(), Error> {
+        let params = AccountIdParams {
+            account_id: account_id.to_owned(),
+        };
+        self.inner
+            .call::<_, Value>(m::ACCOUNT_DISCONNECT, params)
+            .await?;
+        Ok(())
+    }
+
+    /// Logs the account out at the bridge, then forgets its secrets and metadata.
+    pub async fn account_logout(&self, account_id: &str) -> Result<(), Error> {
+        let params = AccountIdParams {
+            account_id: account_id.to_owned(),
+        };
+        self.inner
+            .call::<_, Value>(m::ACCOUNT_LOGOUT, params)
+            .await?;
+        let inner = &self.inner;
+        if let Some(meta) = inner
+            .accounts
+            .accounts(&inner.bridge_id)
+            .into_iter()
+            .find(|a| a.account_id == account_id)
+        {
+            let store = inner.store.clone();
+            tokio::task::spawn_blocking(move || {
+                for r in &meta.credential_refs {
+                    match store.delete(&CredentialRef::new(r.as_str())) {
+                        Ok(()) | Err(SecretError::NotFound) => {}
+                        Err(e) => return Err(secret_error(e)),
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))??;
+        }
+        inner.accounts.remove_account(&inner.bridge_id, account_id)
+    }
+}
+
+impl Inner {
+    fn client(&self) -> Result<Arc<RpcClient>, Error> {
+        self.sup.client().ok_or(Error::Offline { device: None })
+    }
+
+    async fn call<P: Serialize, R: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: P,
+    ) -> Result<R, Error> {
+        self.client()?
+            .call(method, params, default_timeout(method))
+            .await
+    }
+
+    async fn login_cancel(&self, login_id: &str) -> Result<(), Error> {
+        let params = LoginCancelParams {
+            login_id: login_id.to_owned(),
+        };
+        self.call::<_, Value>(m::LOGIN_CANCEL, params).await?;
+        Ok(())
+    }
+
+    async fn login_step(&self, step: LoginStep) -> Result<LoginStep, Error> {
+        match step {
+            LoginStep::DisplayAndWait { login_id, .. } => {
+                if let Err(e) = self.login_cancel(&login_id).await {
+                    tracing::warn!(error = %e, "login.cancel failed");
+                }
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Other,
+                })
+            }
+            LoginStep::Complete {
+                login_id,
+                account_id,
+                display_name,
+                credentials,
+            } => {
+                let refs = self
+                    .store_credentials(&account_id, credentials.clone())
+                    .await?;
+                let meta = BridgeAccountMeta {
+                    display_name: display_name.clone().unwrap_or_else(|| account_id.clone()),
+                    account_id: account_id.clone(),
+                    credential_refs: refs,
+                };
+                self.accounts.save_account(&self.bridge_id, meta)?;
+                Ok(LoginStep::Complete {
+                    login_id,
+                    account_id,
+                    display_name,
+                    credentials,
+                })
+            }
+            step @ LoginStep::UserInput { .. } => Ok(step),
+        }
+    }
+
+    /// Writes every credential to the store and the redactor; returns the ref strings.
+    async fn store_credentials(
+        &self,
+        account_id: &str,
+        credentials: BTreeMap<String, SecretValue>,
+    ) -> Result<Vec<String>, Error> {
+        let redactor = self.sup.redactor();
+        let entries: Vec<(CredentialRef, SecretString)> = credentials
+            .into_iter()
+            .map(|(key, v)| {
+                let secret = SecretString::from(v.secret);
+                redactor.add_secret(&secret);
+                (
+                    CredentialRef::bridge(&self.bridge_id, account_id, &key),
+                    secret,
+                )
+            })
+            .collect();
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            entries
+                .into_iter()
+                .map(|(r, s)| {
+                    store.set(&r, &s).map_err(secret_error)?;
+                    Ok(r.as_str().to_owned())
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?
+    }
+
+    /// `account.credentialsUpdated`: store the new secrets under the account's refs.
+    async fn credentials_updated(&self, update: CredentialsUpdated) -> Result<(), Error> {
+        let refs = self
+            .store_credentials(&update.account_id, update.credentials)
+            .await?;
+        let existing = self
+            .accounts
+            .accounts(&self.bridge_id)
+            .into_iter()
+            .find(|a| a.account_id == update.account_id);
+        if let Some(mut meta) = existing {
+            let before = meta.credential_refs.len();
+            for r in refs {
+                if !meta.credential_refs.contains(&r) {
+                    meta.credential_refs.push(r);
+                }
+            }
+            if meta.credential_refs.len() != before {
+                self.accounts.save_account(&self.bridge_id, meta)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn emit(&self, ev: ProviderEvent) {
+        // No subscribers is fine.
+        let _ = self.events.send(ev);
+    }
+
+    fn device_id(&self, wire_id: &str) -> Result<DeviceId, Error> {
+        wire_id
+            .strip_prefix(&self.bridge_id)
+            .and_then(|r| r.strip_prefix(':'))
+            .filter(|r| !r.is_empty())
+            .map(|rest| DeviceId::bridge(&self.bridge_id, rest))
+            .ok_or_else(|| {
+                Error::Protocol(format!(
+                    "device id {wire_id:?} lacks the bridge prefix {:?}",
+                    self.bridge_id
+                ))
+            })
+    }
+}
+
+/// Session ids carry the generation of the bridge process that issued them: wire ids restart
+/// at every spawn, so `s-1` of one process must never be confused with `s-1` of the next.
+fn session_id(wire: &str, generation: u64) -> SessionId {
+    SessionId::new(format!("{wire}@{generation}"))
+}
+
+fn split_session(id: &SessionId) -> Option<(&str, u64)> {
+    let (wire, generation) = id.as_str().rsplit_once('@')?;
+    Some((wire, generation.parse().ok()?))
+}
+
+/// Maps bridge notifications and supervisor states to provider events.
+async fn pump(
+    inner: Arc<Inner>,
+    mut notes: broadcast::Receiver<(String, Value)>,
+    mut transitions: broadcast::Receiver<BridgeState>,
+) {
+    loop {
+        tokio::select! {
+            note = notes.recv() => match note {
+                Ok((method, params)) => on_notification(&inner, &method, params).await,
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    tracing::warn!(skipped = n, "bridge notifications lagged");
+                    inner.emit(ProviderEvent::DevicesChanged);
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            state = transitions.recv() => match state {
+                Ok(state) => {
+                    if let Some(health) = health_of(state) {
+                        inner.emit(ProviderEvent::Health(health));
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let state = *inner.sup.state().borrow();
+                    if let Some(health) = health_of(state) {
+                        inner.emit(ProviderEvent::Health(health));
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+        }
+    }
+}
+
+fn health_of(state: BridgeState) -> Option<ProviderHealth> {
+    match state {
+        BridgeState::Starting => None,
+        BridgeState::Running => Some(ProviderHealth::Running),
+        BridgeState::Incompatible => Some(ProviderHealth::Incompatible),
+        BridgeState::Disabled => Some(ProviderHealth::Disabled),
+        BridgeState::Crashed => Some(ProviderHealth::Unavailable {
+            reason: "bridge crashed".into(),
+        }),
+        BridgeState::Backoff(d) => Some(ProviderHealth::Unavailable {
+            reason: format!("bridge restarting in {} s", d.as_secs()),
+        }),
+    }
+}
+
+async fn on_notification(inner: &Inner, method: &str, params: Value) {
+    match method {
+        m::DEVICES_CHANGED | m::ACCOUNT_STATE => inner.emit(ProviderEvent::DevicesChanged),
+        m::STREAM_ENDED => match serde_json::from_value::<StreamEnded>(params) {
+            Ok(ended) => {
+                let id = session_id(&ended.session_id, inner.sup.generation());
+                inner.emit(ProviderEvent::StreamEnded(id));
+            }
+            Err(e) => tracing::warn!(error = %e, "malformed stream.ended"),
+        },
+        m::ACCOUNT_CREDENTIALS_UPDATED => {
+            match serde_json::from_value::<CredentialsUpdated>(params) {
+                Ok(update) => {
+                    if let Err(e) = inner.credentials_updated(update).await {
+                        tracing::warn!(error = %e, "storing updated bridge credentials failed");
+                    }
+                }
+                // The error text may quote the params, which hold secrets.
+                Err(_) => tracing::warn!("malformed account.credentialsUpdated"),
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Provider for BridgeProvider {
+    fn id(&self) -> &ProviderId {
+        &self.inner.provider_id
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            discovery: false,
+            add_device: false,
+        }
+    }
+
+    fn devices(&self) -> BoxFuture<'_, Result<Vec<Arc<dyn Device>>, Error>> {
+        Box::pin(async move {
+            let list: DevicesList = self
+                .inner
+                .call(m::DEVICES_LIST, DevicesListParams { account_id: None })
+                .await?;
+            list.devices
+                .into_iter()
+                .map(|d| BridgeDevice::new(self.inner.clone(), d).map(|d| Arc::new(d) as _))
+                .collect()
+        })
+    }
+
+    fn add_device(&self, _spec: DeviceSpec) -> BoxFuture<'_, Result<Arc<dyn Device>, Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })
+        })
+    }
+
+    fn update_device<'a>(
+        &'a self,
+        _id: &'a DeviceId,
+        _spec: DeviceSpec,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })
+        })
+    }
+
+    fn remove_device<'a>(&'a self, _id: &'a DeviceId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })
+        })
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<ProviderEvent> {
+        self.inner.events.subscribe()
+    }
+}
+
+// ---- Device -----------------------------------------------------------------------------
+
+/// One bridge device. The wire id (`<bridge>:<vendor>`) is what the bridge is called with.
+pub struct BridgeDevice {
+    inner: Arc<Inner>,
+    id: DeviceId,
+    wire_id: String,
+    info: DeviceInfo,
+    caps: Capabilities,
+}
+
+impl BridgeDevice {
+    fn new(inner: Arc<Inner>, d: WireDevice) -> Result<Self, Error> {
+        let id = inner.device_id(&d.id)?;
+        let caps = map_caps(&d);
+        Ok(Self {
+            inner,
+            id,
+            wire_id: d.id,
+            info: DeviceInfo {
+                name: d.name,
+                manufacturer: d.manufacturer,
+                model: d.model,
+                firmware: d.firmware,
+                online: d.online,
+            },
+            caps,
+        })
+    }
+
+    fn device_params(&self) -> DeviceIdParams {
+        DeviceIdParams {
+            device_id: self.wire_id.clone(),
+        }
+    }
+
+    /// A call whose `Offline` error names this device.
+    async fn call<P: Serialize, R: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: P,
+    ) -> Result<R, Error> {
+        self.inner.call(method, params).await.map_err(|e| match e {
+            Error::Offline { device: None } => Error::Offline {
+                device: Some(self.id.clone()),
+            },
+            e => e,
+        })
+    }
+}
+
+fn map_codec(c: &WireCodec) -> Option<Codec> {
+    match c {
+        WireCodec::H264 => Some(Codec::H264),
+        WireCodec::H265 => Some(Codec::H265),
+        WireCodec::Mjpeg => None,
+    }
+}
+
+fn map_caps(d: &WireDevice) -> Capabilities {
+    let c = &d.capabilities;
+    Capabilities {
+        live: c.live.as_ref().map(|l| LiveCaps {
+            streams: l
+                .streams
+                .iter()
+                .map(|s| StreamInfo {
+                    id: StreamId::from(s.name.as_str()),
+                    codec: map_codec(&s.codec),
+                    width: s.width,
+                    height: s.height,
+                })
+                .collect(),
+        }),
+        ptz: c.ptz.as_ref().map(|p| PtzCaps {
+            continuous: p.continuous,
+            presets: p.presets,
+            absolute: p.absolute,
+            relative: p.relative,
+        }),
+        snapshot: c.snapshot.then_some(SnapshotCaps { device_side: true }),
+        audio: c.audio.as_ref().map(|a| AudioCaps {
+            listen: a.listen,
+            talk: a.talk,
+        }),
+        playback: c.playback.as_ref().map(|p| PlaybackCaps {
+            sd: p.sd,
+            cloud: p.cloud,
+        }),
+        events: c.events.as_ref().map(|e| EventCaps {
+            kinds: e
+                .kinds
+                .iter()
+                .map(|k| match k.as_str() {
+                    "motion" => EventKind::Motion,
+                    other => EventKind::Other(other.into()),
+                })
+                .collect(),
+        }),
+        probed_at: Some(SystemTime::now()),
+    }
+}
+
+impl Device for BridgeDevice {
+    fn id(&self) -> &DeviceId {
+        &self.id
+    }
+
+    fn info(&self) -> DeviceInfo {
+        self.info.clone()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.caps.clone()
+    }
+
+    fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
+        Box::pin(async move {
+            let list: DevicesList = self
+                .call(m::DEVICES_LIST, DevicesListParams { account_id: None })
+                .await?;
+            list.devices
+                .iter()
+                .find(|d| d.id == self.wire_id)
+                .map(map_caps)
+                .ok_or_else(|| Error::Offline {
+                    device: Some(self.id.clone()),
+                })
+        })
+    }
+
+    fn live(&self) -> Option<&dyn LiveStream> {
+        self.caps.live.is_some().then_some(self as &dyn LiveStream)
+    }
+
+    fn ptz(&self) -> Option<&dyn Ptz> {
+        self.caps.ptz.is_some().then_some(self as &dyn Ptz)
+    }
+
+    fn snapshot(&self) -> Option<&dyn Snapshot> {
+        self.caps
+            .snapshot
+            .is_some()
+            .then_some(self as &dyn Snapshot)
+    }
+}
+
+/// True if an absolute URL carries `user[:pass]@` before its host.
+fn has_userinfo(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
+}
+
+impl LiveStream for BridgeDevice {
+    fn open(&self, stream: StreamId) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            // Read before the call: a session is never tagged with a newer process than the
+            // one that issued it, so a stale close is skipped rather than misdirected.
+            let generation = self.inner.sup.generation();
+            let params = StreamOpenParams {
+                device_id: self.wire_id.clone(),
+                stream: stream.as_str().to_owned(),
+                prefer: vec![StreamKind::Rtsp],
+            };
+            let res: StreamOpenResult = self.call(m::STREAM_OPEN, params).await?;
+            if res.kind != StreamKind::Rtsp {
+                return Err(Error::NotSupported {
+                    capability: CapabilityKind::Live,
+                });
+            }
+            if has_userinfo(&res.url) {
+                // Credentials in a URL break bp §6.4; treat the bridge as faulty.
+                tracing::warn!(bridge = %self.inner.bridge_id, "stream.open URL has userinfo; restarting bridge");
+                self.inner.sup.restart();
+                return Err(Error::Internal(
+                    "bridge returned an RTSP URL with credentials".into(),
+                ));
+            }
+            let url = RtspUrl::parse(&res.url)?;
+            let auth = res.auth.and_then(|a| {
+                let secret = if let Some(r) = a.credential_ref {
+                    AuthSecret::Ref(CredentialRef::new(r))
+                } else {
+                    let s = SecretString::from(a.secret?.secret);
+                    self.inner.sup.redactor().add_secret(&s);
+                    AuthSecret::Ephemeral(s)
+                };
+                Some(RtspAuth {
+                    username: a.username,
+                    secret,
+                })
+            });
+            let expires_at = match res.expires_at.as_deref() {
+                Some(s) => Some(
+                    parse_rfc3339(s)
+                        .ok_or_else(|| Error::Protocol(format!("invalid expiresAt {s:?}")))?,
+                ),
+                None => None,
+            };
+            Ok(StreamSession {
+                id: session_id(&res.session_id, generation),
+                source: SourceDescriptor::Rtsp {
+                    url,
+                    auth,
+                    codec_hint: map_codec(&res.codec),
+                    quirks: QuirkSet::default(),
+                    expires_at,
+                },
+            })
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let Some((wire, generation)) = split_session(session) else {
+                return Ok(());
+            };
+            if generation != self.inner.sup.generation() {
+                // Issued by a process that is gone; its sessions died with it.
+                return Ok(());
+            }
+            let params = SessionParams {
+                session_id: wire.to_owned(),
+            };
+            self.call::<_, Value>(m::STREAM_CLOSE, params).await?;
+            Ok(())
+        })
+    }
+}
+
+impl Ptz for BridgeDevice {
+    fn continuous_move(
+        &self,
+        v: PtzVelocity,
+        timeout: Duration,
+    ) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            let params = PtzMoveParams {
+                device_id: self.wire_id.clone(),
+                pan: f64::from(v.pan),
+                tilt: f64::from(v.tilt),
+                zoom: f64::from(v.zoom),
+                timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            };
+            self.call::<_, Value>(m::PTZ_MOVE, params).await?;
+            Ok(())
+        })
+    }
+
+    fn stop(&self) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            self.call::<_, Value>(m::PTZ_STOP, self.device_params())
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>> {
+        Box::pin(async move {
+            let list: PresetsList = self.call(m::PTZ_PRESETS_LIST, self.device_params()).await?;
+            Ok(list
+                .presets
+                .into_iter()
+                .map(|p| Preset {
+                    id: PresetId::new(p.id),
+                    name: p.name,
+                })
+                .collect())
+        })
+    }
+
+    fn goto_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let params = PresetGoto {
+                device_id: self.wire_id.clone(),
+                preset_id: id.as_str().to_owned(),
+            };
+            self.call::<_, Value>(m::PTZ_PRESETS_GOTO, params).await?;
+            Ok(())
+        })
+    }
+}
+
+/// `Image::mime` is `&'static str`; unknown types are reported as JPEG.
+fn static_mime(mime: &str) -> &'static str {
+    const KNOWN: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+    KNOWN
+        .into_iter()
+        .find(|k| k.eq_ignore_ascii_case(mime))
+        .unwrap_or("image/jpeg")
+}
+
+impl Snapshot for BridgeDevice {
+    fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>> {
+        Box::pin(async move {
+            let params = SnapshotGetParams {
+                device_id: self.wire_id.clone(),
+                max_width,
+            };
+            match self.call(m::SNAPSHOT_GET, params).await? {
+                SnapshotGetResult::Inline { mime, data } => {
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(data)
+                        .map_err(|e| Error::Protocol(format!("snapshot data: {e}")))?;
+                    Ok(Image {
+                        mime: static_mime(&mime),
+                        bytes,
+                    })
+                }
+                // Fetching over HTTP is not part of v1.
+                SnapshotGetResult::Url { .. } => Err(Error::NotSupported {
+                    capability: CapabilityKind::Snapshot,
+                }),
+            }
+        })
+    }
+}
+
+// ---- RFC 3339 ---------------------------------------------------------------------------
+
+/// Parses `YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`.
+fn parse_rfc3339(s: &str) -> Option<SystemTime> {
+    let b = s.as_bytes();
+    let digits = |from: usize, to: usize| -> Option<i64> {
+        let part = b.get(from..to)?;
+        if !part.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        std::str::from_utf8(part).ok()?.parse().ok()
+    };
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !matches!(b[10], b'T' | b't' | b' ')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
+    let (hour, minute, second) = (digits(11, 13)?, digits(14, 16)?, digits(17, 19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let mut i = 19;
+    let mut nanos: u32 = 0;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        let mut scale = 100_000_000;
+        for &d in &b[start..i.min(start + 9)] {
+            nanos += u32::from(d - b'0') * scale;
+            scale /= 10;
+        }
+    }
+    let offset = match b.get(i..)? {
+        [b'Z' | b'z'] => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let (oh, om) = (digits(i + 1, i + 3)?, digits(i + 4, i + 6)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let o = oh * 3600 + om * 60;
+            if *sign == b'-' { -o } else { o }
+        }
+        _ => return None,
+    };
+    // A leap second is folded into the next second's start.
+    let secs =
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second.min(59)
+            - offset;
+    let since_epoch = Duration::new(secs.unsigned_abs(), nanos);
+    if secs >= 0 {
+        SystemTime::UNIX_EPOCH.checked_add(since_epoch)
+    } else {
+        SystemTime::UNIX_EPOCH
+            .checked_sub(Duration::from_secs(secs.unsigned_abs()))?
+            .checked_add(Duration::from_nanos(u64::from(nanos)))
+    }
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(secs: u64, nanos: u32) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    #[test]
+    fn rfc3339_parses_utc_offsets_and_fractions() {
+        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(at(0, 0)));
+        assert_eq!(
+            parse_rfc3339("2026-11-23T10:20:30Z"),
+            Some(at(1_795_429_230, 0))
+        );
+        assert_eq!(
+            parse_rfc3339("2026-11-23T17:20:30+07:00"),
+            Some(at(1_795_429_230, 0))
+        );
+        assert_eq!(
+            parse_rfc3339("2026-11-23T10:20:30.123456789012Z"),
+            Some(at(1_795_429_230, 123_456_789))
+        );
+        assert_eq!(
+            parse_rfc3339("2000-02-29T00:00:00-00:30"),
+            Some(at(951_784_200, 0))
+        );
+    }
+
+    #[test]
+    fn rfc3339_rejects_garbage() {
+        for s in [
+            "",
+            "2026-11-23",
+            "2026-11-23T10:20:30",
+            "2026-13-01T00:00:00Z",
+            "2026-11-23T24:00:00Z",
+            "2026-11-23T10:20:30.Z",
+            "2026-11-23T10:20:30+0700",
+            "2026-11-23T1x:20:30Z",
+        ] {
+            assert_eq!(parse_rfc3339(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn userinfo_is_detected_in_authority_only() {
+        assert!(has_userinfo("rtsp://u:p@cam/x"));
+        assert!(has_userinfo("rtsp://u@cam"));
+        assert!(!has_userinfo("rtsp://cam/x@y"));
+        assert!(!has_userinfo("rtsp://cam:554/a?b=c@d"));
+    }
+
+    #[test]
+    fn session_ids_round_trip_generation() {
+        let id = session_id("s-1@x", 7);
+        assert_eq!(split_session(&id), Some(("s-1@x", 7)));
+        assert_eq!(split_session(&SessionId::new("plain")), None);
+    }
+
+    #[test]
+    fn in_memory_accounts_replace_and_remove() {
+        let store = InMemoryBridgeAccounts::new();
+        let meta = |name: &str| BridgeAccountMeta {
+            account_id: "a".into(),
+            display_name: name.into(),
+            credential_refs: vec![],
+        };
+        store.save_account("b", meta("one")).unwrap();
+        store.save_account("b", meta("two")).unwrap();
+        assert_eq!(store.accounts("b"), vec![meta("two")]);
+        assert!(store.accounts("other").is_empty());
+        store.remove_account("b", "a").unwrap();
+        assert!(store.accounts("b").is_empty());
+    }
+
+    #[test]
+    fn mime_maps_to_static() {
+        assert_eq!(static_mime("IMAGE/PNG"), "image/png");
+        assert_eq!(static_mime("application/x"), "image/jpeg");
+    }
+}
