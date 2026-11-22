@@ -13,7 +13,11 @@ use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
 fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 fn connect_retry(rt: &tokio::runtime::Runtime, url: &str) -> RtspStream {
@@ -50,7 +54,8 @@ fn run_hw(
     let info = stream.info();
     let stats = Arc::new(TileStats::default());
     let knobs = Knobs::for_level(0, 2).unwrap();
-    let mut dec = open_hw_concrete(&dev, &info, TileSize::default(), &knobs, stats.clone()).unwrap();
+    let mut dec =
+        open_hw_concrete(&dev, &info, TileSize::default(), &knobs, stats.clone()).unwrap();
     let pool = BufPool::new(3840 * 540, knobs.bufs_per_tile);
     let (tx, rx) = sync_channel(knobs.queue_depth);
     let pump = rt.spawn(stream.pump(tx, stats.clone()));
@@ -81,7 +86,10 @@ fn hw_decodes_tile_sized_bgra(codec: &str) {
         assert!(f.decoded_at >= f.recv_at);
         let row = &f.data[270 * 3840..271 * 3840];
         let first = row[0];
-        assert!(row.iter().any(|&b| b != first), "row 270 is a single byte value");
+        assert!(
+            row.iter().any(|&b| b != first),
+            "row 270 is a single byte value"
+        );
         checked = true;
         true
     });

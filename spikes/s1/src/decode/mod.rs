@@ -101,7 +101,9 @@ pub fn open_hw(
     knobs: &Knobs,
     stats: Arc<TileStats>,
 ) -> Result<Box<dyn TileDecoder>> {
-    Ok(Box::new(hw::open_hw_concrete(dev, info, tile, knobs, stats)?))
+    Ok(Box::new(hw::open_hw_concrete(
+        dev, info, tile, knobs, stats,
+    )?))
 }
 
 #[cfg(test)]
