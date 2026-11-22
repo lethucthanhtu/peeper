@@ -1,0 +1,53 @@
+# Dot-source this file (`. .\scripts\env.ps1`) in every shell that runs cargo.
+# It is idempotent and never downloads anything. Windows PowerShell 5.1 syntax.
+
+function Test-CamDeckOnE([string]$Path) {
+    return [bool]$Path -and ($Path -replace '/', '\').ToUpperInvariant().StartsWith('E:\')
+}
+
+$camdeckRepo = (& git -C $PSScriptRoot rev-parse --show-toplevel) -replace '/', '\'
+if (-not $camdeckRepo) { throw 'env.ps1: not inside a git checkout' }
+
+if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = 'E:\Applications\Rust\rustup' }
+if (-not $env:CARGO_HOME) { $env:CARGO_HOME = 'E:\Applications\Rust\cargo' }
+
+if (-not $env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR = Join-Path 'E:\Applications\CargoTarget\camdeck' (Split-Path -Leaf $camdeckRepo)
+}
+
+$env:TMP = Join-Path $env:CARGO_TARGET_DIR 'tmp'
+$env:TEMP = $env:TMP
+
+if (-not $env:CAMDECK_TOOLS) {
+    $localTools = Join-Path $camdeckRepo 'tools'
+    if (Test-Path -LiteralPath $localTools -PathType Container) {
+        $env:CAMDECK_TOOLS = $localTools
+    } else {
+        $commonDir = (& git -C $camdeckRepo rev-parse --path-format=absolute --git-common-dir) -replace '/', '\'
+        $env:CAMDECK_TOOLS = Join-Path (Split-Path -Parent $commonDir) 'tools'
+    }
+}
+
+$env:FFMPEG_DIR = Join-Path $env:CAMDECK_TOOLS 'ffmpeg'
+if (-not $env:LIBCLANG_PATH) { $env:LIBCLANG_PATH = 'E:\Applications\LLVM\bin' }
+$env:CAMDECK_DECODE = 'cpu'
+
+foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_HOME', 'RUSTUP_HOME', 'TMP', 'TEMP', 'FFMPEG_DIR') {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if (-not (Test-CamDeckOnE $value)) {
+        throw "env.ps1: $name='$value' is not on E:\. Nothing CamDeck builds or writes may go on C:."
+    }
+}
+
+$avcodec = Join-Path $env:FFMPEG_DIR 'bin\avcodec-63.dll'
+if (-not (Test-Path -LiteralPath $avcodec -PathType Leaf)) {
+    throw "env.ps1: $avcodec is missing. Run scripts\fetch-tools.ps1 first."
+}
+
+New-Item -ItemType Directory -Force -Path $env:TMP | Out-Null
+
+# Prepend to PATH only once, so dot-sourcing twice is harmless.
+foreach ($dir in (Join-Path $env:FFMPEG_DIR 'bin'), (Join-Path $env:CARGO_HOME 'bin')) {
+    $parts = $env:PATH -split ';'
+    if ($parts -notcontains $dir) { $env:PATH = "$dir;$env:PATH" }
+}

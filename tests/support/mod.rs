@@ -1,0 +1,59 @@
+//! Owner: T1. Shared helpers for the integration tests in `camdeck-tests`.
+#![allow(dead_code)]
+
+pub mod mediamtx;
+
+use std::path::PathBuf;
+
+/// Returns `$CAMDECK_TOOLS/<name>` when that folder exists.
+pub fn tool(name: &str) -> Option<PathBuf> {
+    let root = std::env::var_os("CAMDECK_TOOLS")?;
+    let dir = PathBuf::from(root).join(name);
+    dir.is_dir().then_some(dir)
+}
+
+/// Returns `true` when every tool is present; otherwise prints
+/// `SKIPPED: <tool> missing` for the first missing one and returns `false`.
+pub fn skip_unless_tools(names: &[&str]) -> bool {
+    for name in names {
+        if tool(name).is_none() {
+            println!("SKIPPED: {name} missing");
+            return false;
+        }
+    }
+    true
+}
+
+/// A fresh temporary folder under `$TMP` (which `scripts/env.ps1` puts on E:).
+pub fn temp_home() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("camdeck-test-")
+        .tempdir_in(std::env::temp_dir())
+        .expect("create temp home")
+}
+
+/// Path of a binary built into the same target profile as this test.
+pub fn bin_path(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().expect("current_exe");
+    let mut dir = exe.parent().expect("test exe has a parent").to_path_buf();
+    if dir.ends_with("deps") {
+        dir.pop();
+    }
+    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        path.is_file(),
+        "{} not found; run `cargo build -p camdeck-bridge-testkit -p camdeck-app` first",
+        path.display()
+    );
+    path
+}
+
+#[cfg(test)]
+mod smoke {
+    use super::tool;
+
+    #[test]
+    fn support_finds_no_tool_named_nonexistent() {
+        assert!(tool("nonexistent").is_none());
+    }
+}

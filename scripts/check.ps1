@@ -1,0 +1,36 @@
+# Local CI. Runs under Windows PowerShell 5.1 and pwsh 7. Stops at the first failure.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'env.ps1')
+
+$repo = (& git -C $PSScriptRoot rev-parse --show-toplevel).Trim()
+Set-Location $repo
+
+function Invoke-Step([string]$Name, [scriptblock]$Body) {
+    Write-Host "==> $Name"
+    try {
+        & $Body
+        if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }
+    } catch {
+        Write-Host "FAILED: $Name ($($_.Exception.Message))"
+        exit 1
+    }
+}
+
+Invoke-Step 'fmt' { cargo fmt --all -- --check }
+Invoke-Step 'clippy' { cargo clippy --workspace --all-targets --all-features -- -D warnings }
+Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-default-features }
+Invoke-Step 'build test binaries' { cargo build -p camdeck-bridge-testkit -p camdeck-app }
+Invoke-Step 'nextest' { cargo nextest run --workspace --all-features }
+Invoke-Step 'deny' { cargo deny check }
+Invoke-Step 'audit' { cargo audit }
+Invoke-Step 'check-deps' { & (Join-Path $PSScriptRoot 'check-deps.ps1'); $global:LASTEXITCODE = 0 }
+Invoke-Step 'third-party notices' {
+    $path = Join-Path $repo 'THIRD_PARTY_NOTICES.md'
+    if (-not (Test-Path $path)) { throw 'THIRD_PARTY_NOTICES.md is missing' }
+    $text = Get-Content -Raw $path
+    if ($text -notmatch 'FFmpeg' -or $text -notmatch 'LGPL-2\.1') { throw 'notice must mention FFmpeg LGPL-2.1' }
+    if ($text -notmatch 'https://ffmpeg\.org/releases/ffmpeg-9\.0\.2\.tar\.xz') { throw 'notice must link the FFmpeg source' }
+    $global:LASTEXITCODE = 0
+}
+
+Write-Host 'All checks passed.'

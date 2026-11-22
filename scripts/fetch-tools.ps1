@@ -1,0 +1,84 @@
+# Downloads the pinned FFmpeg and MediaMTX builds into the shared tools folder.
+# Each archive is checked against the SHA-256 below and nothing downloaded is run.
+# Windows PowerShell 5.1 syntax.
+param([string]$OutDir)
+
+$ErrorActionPreference = 'Stop'
+
+# BtbN autobuild tags expire after a while. When this one is gone, pick the newest
+# n9.0.x win64-lgpl-shared build, update the URL and hash, and check the DLL names below.
+$FfmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-22-12-36/ffmpeg-n9.0.2-61-gd59078794d-win64-lgpl-shared-9.0.zip'
+$FfmpegSha256 = '54f91e995868b0ebe28673ab93bab7299ccd15ef07135ca69446b5972f32d8d1'
+$MediamtxUrl = 'https://github.com/bluenviron/mediamtx/releases/download/v1.21.4/mediamtx_v1.21.4_windows_amd64.zip'
+$MediamtxSha256 = '835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8'
+$RequiredDlls = 'avcodec-63.dll', 'avutil-61.dll', 'swscale-10.dll', 'swresample-7.dll'
+
+if (-not $OutDir) {
+    if ($env:CAMDECK_TOOLS) {
+        $OutDir = $env:CAMDECK_TOOLS
+    } else {
+        $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel) -replace '/', '\'
+        $local = Join-Path $repo 'tools'
+        if (Test-Path -LiteralPath $local -PathType Container) {
+            $OutDir = $local
+        } else {
+            $commonDir = (& git -C $repo rev-parse --path-format=absolute --git-common-dir) -replace '/', '\'
+            $OutDir = Join-Path (Split-Path -Parent $commonDir) 'tools'
+        }
+    }
+}
+$OutDir = $OutDir -replace '/', '\'
+if (-not $OutDir.ToUpperInvariant().StartsWith('E:\')) {
+    throw "fetch-tools.ps1: destination '$OutDir' is not on E:\. Pass -OutDir E:\...\tools."
+}
+
+function Get-PinnedZip([string]$Url, [string]$Sha256, [string]$WorkDir) {
+    $zip = Join-Path $WorkDir 'download.zip'
+    Write-Host "Downloading $Url"
+    Invoke-WebRequest -Uri $Url -OutFile $zip -UseBasicParsing
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+    if ($actual -ne $Sha256) {
+        throw "fetch-tools.ps1: SHA-256 mismatch for $Url (expected $Sha256, got $actual)"
+    }
+    $unpacked = Join-Path $WorkDir 'unpacked'
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+    return $unpacked
+}
+
+function New-FreshDir([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $Path | Out-Null
+}
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$work = Join-Path $OutDir ('.fetch-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work | Out-Null
+try {
+    $ffWork = Join-Path $work 'ffmpeg'
+    New-Item -ItemType Directory -Path $ffWork | Out-Null
+    $ffUnpacked = Get-PinnedZip $FfmpegUrl $FfmpegSha256 $ffWork
+    $ffRoot = Get-ChildItem -LiteralPath $ffUnpacked -Directory | Select-Object -First 1
+    $ffDest = Join-Path $OutDir 'ffmpeg'
+    New-FreshDir $ffDest
+    Copy-Item -Path (Join-Path $ffRoot.FullName '*') -Destination $ffDest -Recurse
+
+    $mtxWork = Join-Path $work 'mediamtx'
+    New-Item -ItemType Directory -Path $mtxWork | Out-Null
+    $mtxUnpacked = Get-PinnedZip $MediamtxUrl $MediamtxSha256 $mtxWork
+    $mtxDest = Join-Path $OutDir 'mediamtx'
+    New-FreshDir $mtxDest
+    Copy-Item -Path (Join-Path $mtxUnpacked '*') -Destination $mtxDest -Recurse
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+foreach ($dll in $RequiredDlls) {
+    $path = Join-Path $OutDir "ffmpeg\bin\$dll"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "fetch-tools.ps1: $path is missing from the FFmpeg build"
+    }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $OutDir 'mediamtx\mediamtx.exe') -PathType Leaf)) {
+    throw 'fetch-tools.ps1: mediamtx.exe is missing from the MediaMTX build'
+}
+Write-Host "Tools ready in $OutDir"

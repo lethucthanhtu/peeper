@@ -1,0 +1,87 @@
+[package]
+name = "camdeck-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+autobins = false
+autoexamples = false
+autobenches = false
+
+[lints]
+workspace = true
+
+[features]
+fault-injection = ["camdeck-media/fault-injection"]
+
+[dev-dependencies]
+camdeck-core = { workspace = true, features = ["test-support"] }
+camdeck-media.workspace = true
+camdeck-lan.workspace = true
+camdeck-bridge = { workspace = true, features = ["host"] }
+camdeck-bridge-testkit.workspace = true
+camdeck-config.workspace = true
+camdeck-app.workspace = true
+tokio = { workspace = true, features = ["full", "test-util"] }
+futures.workspace = true
+tempfile.workspace = true
+wiremock.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+url.workspace = true
+secrecy.workspace = true
+
+[[test]]
+name = "media_rtsp"
+path = "media_rtsp.rs"
+
+[[test]]
+name = "media_session"
+path = "media_session.rs"
+
+[[test]]
+name = "device_loss"
+path = "device_loss.rs"
+
+[[test]]
+name = "onvif_device"
+path = "onvif_device.rs"
+
+[[test]]
+name = "onvif_ptz"
+path = "onvif_ptz.rs"
+
+[[test]]
+name = "discovery"
+path = "discovery.rs"
+
+[[test]]
+name = "bridge_host"
+path = "bridge_host.rs"
+
+[[test]]
+name = "bridge_supervisor"
+path = "bridge_supervisor.rs"
+
+[[test]]
+name = "bridge_provider"
+path = "bridge_provider.rs"
+
+[[test]]
+name = "bridge_media"
+path = "bridge_media.rs"
+
+[[test]]
+name = "ui_smoke"
+path = "ui_smoke.rs"
+
+[[test]]
+name = "sentinel"
+path = "sentinel.rs"
+
+[[test]]
+name = "perf"
+path = "perf.rs"

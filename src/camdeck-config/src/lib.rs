@@ -1,0 +1,11 @@
+//! CamDeck configuration: DataDir, config.toml, secrets and the EZVIZ Studio importer.
+#![forbid(unsafe_code)]
+
+pub mod atomic;
+pub mod import;
+pub mod import_done;
+pub mod keyring_store;
+pub mod migrate;
+pub mod model;
+pub mod paths;
+pub mod store;

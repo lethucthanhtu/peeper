@@ -1,0 +1,55 @@
+[package]
+name = "camdeck-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "camdeck_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "camdeck"
+path = "src/main.rs"
+
+[dependencies]
+camdeck-bridge = { workspace = true, features = ["host"] }
+camdeck-config.workspace = true
+camdeck-core.workspace = true
+camdeck-lan.workspace = true
+camdeck-media.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+eframe.workspace = true
+futures.workspace = true
+hex.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+camdeck-core = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

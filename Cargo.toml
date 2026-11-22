@@ -1,0 +1,86 @@
+[workspace]
+resolver = "3"
+members = [
+    "src/camdeck-core",
+    "src/camdeck-media",
+    "src/camdeck-lan",
+    "src/camdeck-bridge",
+    "src/camdeck-config",
+    "src/camdeck-app",
+    "src/camdeck-bridge-testkit",
+    "tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.clippy]
+all = "warn"
+
+# Every dependency of every crate is declared here (Task 1), so later tasks never
+# edit a manifest or the lockfile. Crates opt into features locally.
+[workspace.dependencies]
+camdeck-core = { path = "src/camdeck-core" }
+camdeck-media = { path = "src/camdeck-media" }
+camdeck-lan = { path = "src/camdeck-lan" }
+camdeck-bridge = { path = "src/camdeck-bridge", default-features = false }
+camdeck-config = { path = "src/camdeck-config" }
+camdeck-app = { path = "src/camdeck-app" }
+camdeck-bridge-testkit = { path = "src/camdeck-bridge-testkit" }
+
+# UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
+
+# Media. FFmpeg comes from FFMPEG_DIR; no `build`, no GPL, no avformat/avdevice/avfilter.
+# ffmpeg-next 9.1.0 does not compile without its `format` (avformat) feature, so media
+# uses ffmpeg-sys-next directly, as the S1 spike did.
+ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "swscale"] }
+retina = "0.4.22"
+windows = "0.62.2"
+
+# Async and networking. No TLS stack anywhere.
+tokio = { version = "1.54.1", default-features = false }
+futures = "0.3.34"
+bytes = "1.12.2"
+reqwest = { version = "0.13.5", default-features = false }
+diqwest = { version = "3.2.0", default-features = false }
+url = "2.5.9"
+socket2 = "0.6.5"
+if-addrs = "0.15.0"
+
+# Data formats.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.2"
+quick-xml = "0.42.0"
+schemars = "1.2.3"
+jsonschema = { version = "0.63.0", default-features = false }
+base64 = "0.23.1"
+hex = "0.4.3"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+uuid = { version = "1.29.3", features = ["v4"] }
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+
+# Secrets.
+secrecy = "0.10.3"
+keyring-core = "1.1.0"
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+# Errors, logging, CLI, misc.
+thiserror = "2.0.21"
+anyhow = "1.0.104"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "std", "ansi"] }
+tracing-appender = "0.2.5"
+clap = { version = "4.6.9", features = ["derive"] }
+fastrand = "2.5.0"
+
+# Tests.
+tokio-test = "0.4.6"
+wiremock = "0.6.5"
+tempfile = "3.27.0"

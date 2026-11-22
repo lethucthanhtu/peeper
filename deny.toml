@@ -1,0 +1,46 @@
+# cargo-deny policy. Run with `cargo deny check` (scripts/check.ps1 does).
+
+[graph]
+all-features = true
+
+[advisories]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+]
+exceptions = [
+    { crate = "ffmpeg-sys-next", allow = ["WTFPL"] },
+    # eframe's clipboard support.
+    { crate = "error-code", allow = ["BSL-1.0"] },
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    # egui's bundled default fonts.
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
+
+[bans]
+multiple-versions = "allow"
+deny = [
+    { crate = "rusqlite", reason = "no SQLite in v1" },
+    { crate = "rustls", reason = "no TLS stack in v1" },
+    { crate = "native-tls", reason = "no TLS stack in v1" },
+    { crate = "openssl", reason = "no TLS stack in v1" },
+    { crate = "openssl-sys", reason = "no TLS stack in v1" },
+    { crate = "wgpu", reason = "UI renders with glow only" },
+    { crate = "egui-wgpu", reason = "UI renders with glow only" },
+    # The UI stack may only be used by camdeck-app (and eframe's own crates).
+    { crate = "eframe", wrappers = ["camdeck-app"] },
+    { crate = "egui", wrappers = ["eframe", "egui_glow", "egui-winit"] },
+    { crate = "glow", wrappers = ["eframe", "egui_glow"] },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
