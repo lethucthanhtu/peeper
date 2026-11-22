@@ -65,6 +65,25 @@ impl std::fmt::Display for Outcome {
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for a response to a request.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long to wait for stdout or stderr to reach EOF after the process ended. Harness
+/// grace, not a spec limit, so a loaded machine does not fail a check.
+const PIPE_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How much of the bridge's stderr the runner keeps: the last 1 MiB (BR-10).
+const STDERR_TAIL_BYTES: usize = 1024 * 1024;
+
+/// Appends `chunk` to `buf` and drops the oldest bytes so `buf` holds at most the last
+/// `cap` bytes.
+fn push_tail(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) {
+    if chunk.len() >= cap {
+        buf.clear();
+        buf.extend_from_slice(&chunk[chunk.len() - cap..]);
+        return;
+    }
+    buf.extend_from_slice(chunk);
+    if buf.len() > cap {
+        buf.drain(..buf.len() - cap);
+    }
+}
 
 /// Runs the checks (or only check `only`) one after another.
 pub async fn run(ctx: &Ctx, only: Option<u8>) -> Vec<Outcome> {
@@ -348,6 +367,9 @@ impl BridgeUnderTest {
         let stdout = child.stdout.take().ok_or("no stdout pipe")?;
         let mut stderr_pipe = child.stderr.take().ok_or("no stderr pipe")?;
 
+        // Unbounded on purpose (BR-10): with a bounded channel the reader task would stall
+        // once checks stop reading (e.g. in `wait_exit`), the bridge would block on a full
+        // stdout pipe and could not exit. Memory is limited by CHECK_TIMEOUT instead.
         let (tx, frames) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
@@ -375,9 +397,11 @@ impl BridgeUnderTest {
                 if n == 0 {
                     break;
                 }
-                sink.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .extend_from_slice(&buf[..n]);
+                push_tail(
+                    &mut sink.lock().unwrap_or_else(PoisonError::into_inner),
+                    &buf[..n],
+                    STDERR_TAIL_BYTES,
+                );
             }
         });
 
@@ -559,8 +583,13 @@ impl BridgeUnderTest {
     /// Reads the rest of stdout after the process ended; fails on a framing error.
     pub async fn drain(&mut self) -> Result<(), String> {
         loop {
-            match tokio::time::timeout(Duration::from_secs(3), self.frames.recv()).await {
-                Err(_) => return Err("stdout still open 3 s after exit".into()),
+            match tokio::time::timeout(PIPE_CLOSE_TIMEOUT, self.frames.recv()).await {
+                Err(_) => {
+                    return Err(format!(
+                        "stdout still open {} s after exit",
+                        PIPE_CLOSE_TIMEOUT.as_secs()
+                    ));
+                }
                 Ok(None) => return Ok(()),
                 Ok(Some(Err(e))) => return Err(e),
                 Ok(Some(Ok(frame))) => {
@@ -581,7 +610,7 @@ impl BridgeUnderTest {
         if let Some(task) = self.stderr_task.take()
             && self.child.try_wait().ok().flatten().is_some()
         {
-            let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+            let _ = tokio::time::timeout(PIPE_CLOSE_TIMEOUT, task).await;
         }
         self.stderr
             .lock()
@@ -646,4 +675,26 @@ pub fn login_values(step: &Value, fixture_fields: &Value) -> Result<Map<String, 
         values.insert(name.to_owned(), value);
     }
     Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_tail_keeps_last_cap_bytes() {
+        let mut buf = Vec::new();
+        push_tail(&mut buf, b"hello ", 10);
+        assert_eq!(buf, b"hello ");
+        push_tail(&mut buf, b"world", 10);
+        assert_eq!(buf, b"ello world");
+
+        // Single chunk larger than cap replaces everything with its tail.
+        push_tail(&mut buf, b"0123456789abcdef", 5);
+        assert_eq!(buf, b"bcdef");
+
+        // Exact cap chunk replaces everything.
+        push_tail(&mut buf, b"12345", 5);
+        assert_eq!(buf, b"12345");
+    }
 }

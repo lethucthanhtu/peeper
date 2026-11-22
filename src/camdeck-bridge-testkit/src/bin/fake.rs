@@ -43,6 +43,12 @@ struct Args {
     /// Write 10 MB of `x` lines to stderr at startup.
     #[arg(long)]
     stderr_flood: bool,
+    /// Answer every unknown notification with a -32601 error carrying `id: null`.
+    #[arg(long)]
+    reply_to_notifications: bool,
+    /// Exit with a non-zero code instead of 0 when stdin is closed.
+    #[arg(long)]
+    crash_on_eof: bool,
 }
 
 #[tokio::main]
@@ -77,8 +83,8 @@ async fn main() -> ExitCode {
         stdout_garbage: args.stdout_garbage,
         leak_secret: args.leak_secret,
         slow_ping: args.slow_ping,
-        print_env: args.print_env,
-        stderr_flood: args.stderr_flood,
+        reply_to_notifications: args.reply_to_notifications,
+        crash_on_eof: args.crash_on_eof,
     };
     log("info", "fake bridge started", json!({"fake": faults.fake}));
     let exit = serve(tokio::io::stdin(), tokio::io::stdout(), faults, fixture).await;

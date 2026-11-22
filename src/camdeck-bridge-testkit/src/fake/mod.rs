@@ -41,6 +41,8 @@ pub enum ServeExit {
     Exit,
     /// stdin closed.
     Eof,
+    /// stdin closed under `--crash-on-eof`.
+    EofCrash,
     /// `--crash-after N` triggered.
     Crash,
     /// A frame could not be read.
@@ -54,6 +56,7 @@ impl ServeExit {
             ServeExit::Exit | ServeExit::Eof => 0,
             ServeExit::FrameError => 1,
             ServeExit::Crash => 3,
+            ServeExit::EofCrash => faults::CRASH_ON_EOF_EXIT_CODE,
         }
     }
 }
@@ -168,6 +171,10 @@ where
             Ok(Some(frame)) => frame,
             Ok(None) => {
                 log("info", "stdin closed", json!({}));
+                if shared.faults.crash_on_eof {
+                    log("warn", "crash fault", json!({"on": "eof"}));
+                    return ServeExit::EofCrash;
+                }
                 return ServeExit::Eof;
             }
             Err(e) => {
@@ -270,38 +277,55 @@ fn dispatch(shared: &Arc<Shared>, method: &str, p: &Value) -> Handled {
     }
 }
 
-/// Handles the test-only `$/fake.*` notifications; every other notification is ignored.
+/// Handles the test-only `$/fake.*` notifications. Every other notification is ignored,
+/// unless `--reply-to-notifications` is set, which answers unknown ones with a -32601
+/// error carrying `id: null` (violates bp §3).
 async fn handle_notification(shared: &Shared, method: &str, p: Value) {
-    if !shared.faults.fake {
-        return;
+    if shared.faults.fake {
+        let msg = match method {
+            FAKE_END_STREAM => {
+                let Ok(session_id) = str_param(&p, "sessionId") else {
+                    return;
+                };
+                shared.state().sessions.remove(&session_id);
+                Some(note(
+                    m::STREAM_ENDED,
+                    json!({"sessionId": session_id, "reason": "test"}),
+                ))
+            }
+            FAKE_REFRESH_CREDENTIALS => {
+                let Ok(account_id) = str_param(&p, "accountId") else {
+                    return;
+                };
+                shared
+                    .state()
+                    .valid_tokens
+                    .insert(REFRESHED_TOKEN.to_owned());
+                Some(note(
+                    m::ACCOUNT_CREDENTIALS_UPDATED,
+                    json!({"accountId": account_id, "credentials": {"token": {"secret": REFRESHED_TOKEN}}}),
+                ))
+            }
+            _ => None,
+        };
+        if let Some(msg) = msg {
+            shared.send(&[msg]).await;
+            return;
+        }
     }
-    let msg = match method {
-        FAKE_END_STREAM => {
-            let Ok(session_id) = str_param(&p, "sessionId") else {
-                return;
-            };
-            shared.state().sessions.remove(&session_id);
-            note(
-                m::STREAM_ENDED,
-                json!({"sessionId": session_id, "reason": "test"}),
-            )
-        }
-        FAKE_REFRESH_CREDENTIALS => {
-            let Ok(account_id) = str_param(&p, "accountId") else {
-                return;
-            };
-            shared
-                .state()
-                .valid_tokens
-                .insert(REFRESHED_TOKEN.to_owned());
-            note(
-                m::ACCOUNT_CREDENTIALS_UPDATED,
-                json!({"accountId": account_id, "credentials": {"token": {"secret": REFRESHED_TOKEN}}}),
-            )
-        }
-        _ => return,
-    };
-    shared.send(&[msg]).await;
+    if shared.faults.reply_to_notifications && method != m::INITIALIZED {
+        log(
+            "warn",
+            "reply-to-notification fault",
+            json!({"method": method}),
+        );
+        shared
+            .send(&[Message::ErrorResponse {
+                id: Id::Null,
+                error: RpcError::new(METHOD_NOT_FOUND, format!("method not found: {method}")),
+            }])
+            .await;
+    }
 }
 
 fn invalid_params(msg: impl Into<String>) -> RpcError {
@@ -325,18 +349,36 @@ fn login_value(v: &Value) -> Option<&str> {
         .or_else(|| v.get("secret").and_then(Value::as_str))
 }
 
+/// `MAJOR.MINOR` as numbers; a part that is not a number counts as 0.
+fn version_key(v: &str) -> (u64, u64) {
+    let mut parts = v.split('.').map(|p| p.parse().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+}
+
 fn initialize(p: &Value) -> Result<Value, RpcError> {
     let offered = p
         .get("protocolVersions")
         .and_then(Value::as_array)
         .ok_or_else(|| invalid_params("missing protocolVersions"))?;
-    if !offered.iter().any(|v| v.as_str() == Some(PROTOCOL_VERSION)) {
+    // bp §4.1: pick the highest offered version with the same MAJOR, then reply with the
+    // lower of that and the version we speak.
+    let ours = version_key(PROTOCOL_VERSION);
+    let mut best: Option<(u64, u64)> = None;
+    for v in offered {
+        let Some(s) = v.as_str() else { continue };
+        let key = version_key(s);
+        if key.0 == ours.0 && best.is_none_or(|b| key > b) {
+            best = Some(key);
+        }
+    }
+    let Some(best) = best else {
         let mut e = RpcError::new(INCOMPATIBLE, "no common protocol version");
         e.data = Some(json!({"supported": [PROTOCOL_VERSION]}));
         return Err(e);
-    }
+    };
+    let chosen = if best <= ours { best } else { ours };
     Ok(json!({
-        "protocolVersion": PROTOCOL_VERSION,
+        "protocolVersion": format!("{}.{}", chosen.0, chosen.1),
         "bridge": {"id": "fake", "name": "CamDeck fake bridge", "version": "1.0.0"},
         "capabilities": {
             "account": {"loginFlows": ["user_input"]},
@@ -704,6 +746,42 @@ mod tests {
         }
     }
 
+    /// BR-09: version negotiation picks the highest common version with the same MAJOR.
+    /// - offer ["1.1"] → accept and reply "1.0"
+    /// - offer ["2.0"] → reject with -32001
+    /// - offer ["99.0"] → reject with -32001
+    /// - mixed offer ["1.1", "1.0"] → accept and reply "1.0"
+    #[tokio::test]
+    async fn version_negotiation_same_major_accepts_higher_minor() {
+        let mut c = DuplexClient::start(Faults::default()).await;
+
+        // Offer 1.1 (same major, higher minor) → should accept with 1.0
+        let r = c
+            .call("initialize", json!({"protocolVersions": ["1.1"]}))
+            .await;
+        assert_eq!(r["protocolVersion"], "1.0");
+
+        // Offer 2.0 (different major) → reject
+        let err = c
+            .call_err("initialize", json!({"protocolVersions": ["2.0"]}))
+            .await;
+        assert_eq!(err.code, -32001);
+        assert_eq!(err.data.unwrap()["supported"], json!(["1.0"]));
+
+        // Offer 99.0 (different major) → reject
+        let err = c
+            .call_err("initialize", json!({"protocolVersions": ["99.0"]}))
+            .await;
+        assert_eq!(err.code, -32001);
+        assert_eq!(err.data.unwrap()["supported"], json!(["1.0"]));
+
+        // Mixed offer: ["1.1", "1.0"] → pick 1.0 (highest common)
+        let r = c
+            .call("initialize", json!({"protocolVersions": ["1.1", "1.0"]}))
+            .await;
+        assert_eq!(r["protocolVersion"], "1.0");
+    }
+
     #[tokio::test]
     async fn transcript_section_14() {
         let mut c = DuplexClient::start(Faults::default()).await;
@@ -817,7 +895,7 @@ mod tests {
         let done = c
         .call(
             "login.submit",
-            json!({"loginId":login_id,"values":{"username":"fake-user","password":{"secret":"FAKE-TOKEN"}}}),
+            json!({"loginId":login_id,"values":{"username":"fake-user","password":{"secret":"FAKE-PASSWORD"}}}),
         )
         .await;
         assert_eq!(done["step"], "complete");

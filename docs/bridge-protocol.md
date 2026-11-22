@@ -438,7 +438,7 @@ in CI.
 ← {"jsonrpc":"2.0","id":2,"result":null}
 ← {"jsonrpc":"2.0","method":"account.state","params":{"accountId":"acc-1","state":"CONNECTED"}}
 → {"jsonrpc":"2.0","id":3,"method":"devices.list","params":{}}
-← {"jsonrpc":"2.0","id":3,"result":{"devices":[{"id":"fake:CAM-0001","accountId":"acc-1","name":"Fake camera 1","online":true,"capabilities":{"live":{"streams":[{"name":"main"},{"name":"sub"}]},"ptz":{"continuous":true}}}]}}
+← {"jsonrpc":"2.0","id":3,"result":{"devices":[{"id":"fake:CAM-0001","accountId":"acc-1","name":"Fake camera 1","online":true,"capabilities":{"live":{"streams":[{"name":"main","codec":"h265"},{"name":"sub","codec":"h264"}]},"ptz":{"continuous":true}}}]}}
 → {"jsonrpc":"2.0","id":4,"method":"stream.open","params":{"deviceId":"fake:CAM-0001","stream":"sub","prefer":["rtsp"]}}
 ← {"jsonrpc":"2.0","id":4,"result":{"sessionId":"s-1","kind":"rtsp","url":"rtsp://127.0.0.1:8554/fake1-sub","codec":"h264"}}
 → {"jsonrpc":"2.0","id":5,"method":"ptz.move","params":{"deviceId":"fake:CAM-0001","pan":0.5,"tilt":0,"zoom":0,"timeoutMs":1000}}

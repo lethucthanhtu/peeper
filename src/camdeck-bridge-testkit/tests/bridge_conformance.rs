@@ -54,3 +54,41 @@ fn garbage_on_stdout_fails_framing() {
     assert!(!out.status.success(), "{stdout}");
     assert!(stdout.contains("FAIL 1"), "{stdout}");
 }
+
+/// BR-04: Check 4 must fail when a bridge replies to notifications.
+/// Needs the planned fake fault `--reply-to-notifications` (answers every unknown
+/// notification with an `id: null` -32601 error). Until it exists the fake rejects the flag
+/// and Check 4 fails for another reason, so the message is asserted too.
+#[test]
+fn reply_to_notifications_fails_check_4() {
+    let out = conformance(&["--only", "4", "--bridge-arg", "--reply-to-notifications"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{stdout}");
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with("FAIL 4"))
+        .unwrap_or("");
+    assert!(
+        line.contains("notification") && line.contains("null"),
+        "Check 4 must name the answered notification and the null id: {stdout}"
+    );
+}
+
+/// BR-08: Check 12 must fail when the bridge exits non-zero on stdin EOF.
+/// Needs the planned fake fault `--crash-on-eof` (exit code 101 on EOF instead of 0). Until it
+/// exists the fake rejects the flag and Check 12 fails for another reason, so the exit code
+/// is asserted in the message too.
+#[test]
+fn crash_on_eof_fails_check_12() {
+    let out = conformance(&["--only", "12", "--bridge-arg", "--crash-on-eof"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{stdout}");
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with("FAIL 12"))
+        .unwrap_or("");
+    assert!(
+        line.contains("101"),
+        "Check 12 must report the non-zero exit code: {stdout}"
+    );
+}

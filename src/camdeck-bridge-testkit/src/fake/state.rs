@@ -52,7 +52,7 @@ impl Default for Fixture {
     /// Same content as `tests/fixtures/fake-account.json`.
     fn default() -> Self {
         Self::from_json(
-            r#"{"accountId":"acc-1","fields":{"username":"fake-user","password":"FAKE-TOKEN"},"streams":{"CAM-0001":{"main":"rtsp://127.0.0.1:8554/fake1-main","sub":"rtsp://127.0.0.1:8554/fake1-sub"}}}"#,
+            r#"{"accountId":"acc-1","fields":{"username":"fake-user","password":"FAKE-PASSWORD"},"streams":{"CAM-0001":{"main":"rtsp://127.0.0.1:8554/fake1-main","sub":"rtsp://127.0.0.1:8554/fake1-sub"}}}"#,
         )
         .expect("built-in fixture is valid")
     }
@@ -187,6 +187,17 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-account.json");
         assert_eq!(Fixture::load(&file).unwrap(), Fixture::default());
         assert_eq!(Fixture::default().token, DEFAULT_TOKEN);
+    }
+
+    /// BR-14: the password must differ from the token, or the leak check (Check 8) cannot
+    /// tell a leaked password from a leaked token.
+    #[test]
+    fn password_differs_from_token() {
+        let f = Fixture::default();
+        assert_eq!(f.fields["password"], "FAKE-PASSWORD");
+        assert_ne!(f.fields["password"], f.token);
+        assert!(!f.token.contains(&f.fields["password"]));
+        assert!(!f.fields["password"].contains(&f.token));
     }
 
     #[test]

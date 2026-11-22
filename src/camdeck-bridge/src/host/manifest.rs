@@ -39,7 +39,7 @@ pub enum ManifestError {
     InvalidId(String),
     #[error("exec resolves outside the manifest directory")]
     ExecOutsideDir,
-    #[error("memory_limit_mb {0} is above {MAX_MEMORY_LIMIT_MB}")]
+    #[error("memory_limit_mb {0} is not in 1..={MAX_MEMORY_LIMIT_MB}")]
     MemoryLimit(u32),
 }
 
@@ -65,7 +65,7 @@ pub fn load_manifest(dir: &Path) -> Result<Manifest, ManifestError> {
         return Err(ManifestError::InvalidId(raw.id));
     }
     if let Some(mb) = raw.memory_limit_mb
-        && mb > MAX_MEMORY_LIMIT_MB
+        && !(1..=MAX_MEMORY_LIMIT_MB).contains(&mb)
     {
         return Err(ManifestError::MemoryLimit(mb));
     }
@@ -205,6 +205,17 @@ mod tests {
         assert!(matches!(
             load_manifest(&dir),
             Err(ManifestError::MemoryLimit(300))
+        ));
+    }
+
+    #[test]
+    fn manifest_rejects_memory_limit_zero() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = bridge_dir(tmp.path(), "fake");
+        write_manifest(&dir, "fake", "b.exe", "memory_limit_mb = 0\n");
+        assert!(matches!(
+            load_manifest(&dir),
+            Err(ManifestError::MemoryLimit(0))
         ));
     }
 
