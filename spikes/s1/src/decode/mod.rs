@@ -2,6 +2,7 @@
 pub mod cpu;
 pub mod d3d11;
 pub(crate) mod ff;
+pub mod hw;
 
 use crate::frame::{BufPool, DecodedFrame};
 use crate::metrics::TileStats;
@@ -90,6 +91,17 @@ pub fn open_cpu(
     stats: Arc<TileStats>,
 ) -> Result<Box<dyn TileDecoder>> {
     Ok(Box::new(cpu::CpuDecoder::open(info, tile, knobs, stats)?))
+}
+
+/// D3D11VA decode. Never falls back to the CPU path: a failure here is reported as such.
+pub fn open_hw(
+    dev: &Arc<d3d11::GpuDevice>,
+    info: &StreamInfo,
+    tile: TileSize,
+    knobs: &Knobs,
+    stats: Arc<TileStats>,
+) -> Result<Box<dyn TileDecoder>> {
+    Ok(Box::new(hw::open_hw_concrete(dev, info, tile, knobs, stats)?))
 }
 
 #[cfg(test)]
