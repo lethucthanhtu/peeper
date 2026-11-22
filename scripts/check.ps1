@@ -7,12 +7,19 @@ Set-Location $repo
 
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
     Write-Host "==> $Name"
+    # Native tools write progress to stderr; under 'Stop' PowerShell can treat that as an error.
+    # Judge native steps by exit code only.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
+        $global:LASTEXITCODE = 0
         & $Body
         if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }
     } catch {
         Write-Host "FAILED: $Name ($($_.Exception.Message))"
         exit 1
+    } finally {
+        $ErrorActionPreference = $prev
     }
 }
 
