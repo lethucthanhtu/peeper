@@ -322,7 +322,8 @@ mod tests {
         std::hint::black_box(x);
 
         let pct = clock.sample();
-        let threshold = 100.0 / logical_cores() as f64 * 0.5;
+        // A quarter core: parallel tests (D3D11 decode) can preempt the busy thread.
+        let threshold = 100.0 / logical_cores() as f64 * 0.25;
         assert!(
             pct > threshold,
             "cpu sample {:.2}% should be > threshold {:.2}% (logical_cores={})",
