@@ -43,14 +43,20 @@ pub fn tools_dir() -> Option<PathBuf> {
 
 /// `<S1Dir>\media\s1-<codec>.mp4`, if it exists.
 pub fn media_file(codec: &str) -> Option<PathBuf> {
-    let p = s1::datadir::s1_dir().ok()?.join("media").join(format!("s1-{codec}.mp4"));
+    let p = s1::datadir::s1_dir()
+        .ok()?
+        .join("media")
+        .join(format!("s1-{codec}.mp4"));
     p.is_file().then_some(p)
 }
 
 /// Scratch directory under `<S1Dir>\tmp`.
 pub fn tmp_dir(prefix: &str) -> tempfile::TempDir {
     let root = s1::datadir::s1_dir().expect("s1 dir").join("tmp");
-    tempfile::Builder::new().prefix(prefix).tempdir_in(root).expect("tempdir")
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(root)
+        .expect("tempdir")
 }
 
 pub struct MediaMtx {
@@ -99,7 +105,10 @@ impl MediaMtx {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert_eq!(replaced, 1, "mediamtx-s1.yml must have exactly one rtspAddress line");
+            assert_eq!(
+                replaced, 1,
+                "mediamtx-s1.yml must have exactly one rtspAddress line"
+            );
             std::fs::write(dir.path().join("mediamtx.yml"), yml + "\n").expect("write yml");
 
             let mut mtx = Command::new(&mediamtx)
@@ -115,7 +124,15 @@ impl MediaMtx {
                 continue; // lost the port race
             }
             let publisher = Command::new(&ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-re", "-stream_loop", "-1", "-i"])
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-re",
+                    "-stream_loop",
+                    "-1",
+                    "-i",
+                ])
                 .arg(&media)
                 .args(["-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp"])
                 .arg(format!("rtsp://127.0.0.1:{port}/s1-{codec}"))
@@ -124,7 +141,13 @@ impl MediaMtx {
                 .stdout(Stdio::null())
                 .spawn()
                 .expect("spawn ffmpeg publisher");
-            return Some(MediaMtx { mtx, publisher, port, codec: codec.to_string(), _dir: dir });
+            return Some(MediaMtx {
+                mtx,
+                publisher,
+                port,
+                codec: codec.to_string(),
+                _dir: dir,
+            });
         }
         panic!("mediamtx failed to start after 3 attempts");
     }

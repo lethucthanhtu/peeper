@@ -35,16 +35,22 @@ impl SourceSpec {
             bail!("source URL has no host");
         }
         let nonempty = |s: Option<String>| s.filter(|s| !s.is_empty());
-        Ok(SourceSpec { url: parsed, username: nonempty(username), password: nonempty(password) })
+        Ok(SourceSpec {
+            url: parsed,
+            username: nonempty(username),
+            password: nonempty(password),
+        })
     }
 
     /// `S1_URL_<index>` with `S1_RTSP_USER`/`S1_RTSP_PASS`; else the local MediaMTX path
     /// `rtsp://127.0.0.1:8554/s1-<codec>` without credentials.
     pub fn from_env_or_default(index: usize, codec: &str) -> Result<Self> {
         match std::env::var(format!("S1_URL_{index}")) {
-            Ok(u) if !u.is_empty() => {
-                Self::parse(&u, std::env::var("S1_RTSP_USER").ok(), std::env::var("S1_RTSP_PASS").ok())
-            }
+            Ok(u) if !u.is_empty() => Self::parse(
+                &u,
+                std::env::var("S1_RTSP_USER").ok(),
+                std::env::var("S1_RTSP_PASS").ok(),
+            ),
             _ => Self::parse(&format!("rtsp://127.0.0.1:8554/s1-{codec}"), None, None),
         }
     }
@@ -101,7 +107,8 @@ mod tests {
 
     #[test]
     fn rejects_userinfo_in_url() {
-        let err = SourceSpec::parse("rtsp://u:s1-sentinel-secret@10.0.0.5/x", None, None).unwrap_err();
+        let err =
+            SourceSpec::parse("rtsp://u:s1-sentinel-secret@10.0.0.5/x", None, None).unwrap_err();
         assert!(!format!("{err:#}").contains(SECRET), "{err:#}");
         assert!(!format!("{err:?}").contains(SECRET));
     }
@@ -113,16 +120,21 @@ mod tests {
 
     #[test]
     fn debug_redacts_password() {
-        let spec = SourceSpec::parse("rtsp://10.0.0.5/x", Some("u".into()), Some(SECRET.into())).unwrap();
+        let spec =
+            SourceSpec::parse("rtsp://10.0.0.5/x", Some("u".into()), Some(SECRET.into())).unwrap();
         assert!(!format!("{spec:?}").contains(SECRET));
         assert_eq!(spec.password(), Some(SECRET));
     }
 
     #[test]
     fn redacted_hides_camera_host() {
-        let cam = SourceSpec::parse("rtsp://192.168.1.20:554/Streaming/Channels/101", None, None).unwrap();
+        let cam = SourceSpec::parse("rtsp://192.168.1.20:554/Streaming/Channels/101", None, None)
+            .unwrap();
         assert_eq!(cam.redacted(1), "rtsp://camera-1/Streaming/Channels/101");
         let local = "rtsp://127.0.0.1:8554/s1-h264";
-        assert_eq!(SourceSpec::parse(local, None, None).unwrap().redacted(1), local);
+        assert_eq!(
+            SourceSpec::parse(local, None, None).unwrap().redacted(1),
+            local
+        );
     }
 }

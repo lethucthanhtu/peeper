@@ -57,7 +57,10 @@ mod tests {
 
     #[test]
     fn unwritable_dir_errors_with_path() {
-        let d = tempfile::Builder::new().prefix("dd-").tempdir_in(tmp_root()).unwrap();
+        let d = tempfile::Builder::new()
+            .prefix("dd-")
+            .tempdir_in(tmp_root())
+            .unwrap();
         let blocker = d.path().join("blocker");
         std::fs::write(&blocker, b"x").unwrap();
         let err = ensure_writable(&blocker.join("sub")).unwrap_err();
@@ -66,7 +69,10 @@ mod tests {
 
     #[test]
     fn writable_dir_ok_and_leaves_no_probe_file() {
-        let d = tempfile::Builder::new().prefix("dd-").tempdir_in(tmp_root()).unwrap();
+        let d = tempfile::Builder::new()
+            .prefix("dd-")
+            .tempdir_in(tmp_root())
+            .unwrap();
         ensure_writable(d.path()).unwrap();
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
     }

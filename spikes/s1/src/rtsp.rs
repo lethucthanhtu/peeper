@@ -78,7 +78,12 @@ fn stream_info(codec: Codec, params: Option<ParametersRef<'_>>) -> StreamInfo {
         Some(ParametersRef::Video(v)) => v.pixel_dimensions(),
         _ => (0, 0),
     };
-    StreamInfo { codec, width, height, extradata: Vec::new() }
+    StreamInfo {
+        codec,
+        width,
+        height,
+        extradata: Vec::new(),
+    }
 }
 
 impl RtspStream {
@@ -89,8 +94,12 @@ impl RtspStream {
             username: spec.username.clone().unwrap_or_default(),
             password: p.to_owned(),
         });
-        let opts = SessionOptions::default().creds(creds).user_agent("camdeck-s1".to_owned());
-        let mut session = Session::describe(spec.url.clone(), opts).await.map_err(scrub)?;
+        let opts = SessionOptions::default()
+            .creds(creds)
+            .user_agent("camdeck-s1".to_owned());
+        let mut session = Session::describe(spec.url.clone(), opts)
+            .await
+            .map_err(scrub)?;
         let Some(stream_i) = session.streams().iter().position(|s| s.media() == "video") else {
             bail!("{}: no video stream", spec.redacted(0));
         };
@@ -109,8 +118,17 @@ impl RtspStream {
             .await
             .map_err(scrub)?;
         let info = Arc::new(stream_info(codec, session.streams()[stream_i].parameters()));
-        let demuxed = session.play(PlayOptions::default()).await.map_err(scrub)?.demuxed().map_err(scrub)?;
-        Ok(RtspStream { demuxed, stream_i, info })
+        let demuxed = session
+            .play(PlayOptions::default())
+            .await
+            .map_err(scrub)?
+            .demuxed()
+            .map_err(scrub)?;
+        Ok(RtspStream {
+            demuxed,
+            stream_i,
+            info,
+        })
     }
 
     pub fn info(&self) -> Arc<StreamInfo> {
@@ -119,13 +137,19 @@ impl RtspStream {
 
     /// Forwards video access units until an error, end of stream, or the receiver hangs up.
     pub async fn pump(self, tx: SyncSender<AccessUnit>, stats: Arc<TileStats>) -> Result<()> {
-        let RtspStream { demuxed, stream_i, info } = self;
+        let RtspStream {
+            demuxed,
+            stream_i,
+            info,
+        } = self;
         let codec = info.codec;
         let mut s = std::pin::pin!(demuxed);
         let mut gate = IdrGate::new();
         while let Some(item) = s.next().await {
             let item = item.map_err(|e| anyhow!("rtsp: {e}"))?;
-            let CodecItem::VideoFrame(frame) = item else { continue };
+            let CodecItem::VideoFrame(frame) = item else {
+                continue;
+            };
             if frame.stream_id() != stream_i {
                 continue;
             }
@@ -139,7 +163,12 @@ impl RtspStream {
                 stats.aus_skipped.fetch_add(1, Relaxed);
                 continue;
             }
-            let au = AccessUnit { data: frame.into_data(), is_key, recv_at, new_params };
+            let au = AccessUnit {
+                data: frame.into_data(),
+                is_key,
+                recv_at,
+                new_params,
+            };
             match tx.try_send(au) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => {

@@ -14,13 +14,20 @@ pub struct BufPool {
 impl BufPool {
     pub fn new(buf_len: usize, capacity: usize) -> Arc<BufPool> {
         let free = (0..capacity).map(|_| vec![0u8; buf_len]).collect();
-        Arc::new(BufPool { free: Mutex::new(free), buf_len, capacity })
+        Arc::new(BufPool {
+            free: Mutex::new(free),
+            buf_len,
+            capacity,
+        })
     }
 
     /// `None` when every buffer is out.
     pub fn get(self: &Arc<Self>) -> Option<PooledBuf> {
         let v = self.free.lock().unwrap().pop()?;
-        Some(PooledBuf { buf: Some(v), pool: Arc::clone(self) })
+        Some(PooledBuf {
+            buf: Some(v),
+            pool: Arc::clone(self),
+        })
     }
 
     pub fn available(&self) -> usize {
@@ -107,7 +114,15 @@ mod tests {
 
     fn frame(seq: u64, data: PooledBuf) -> DecodedFrame {
         let now = Instant::now();
-        DecodedFrame { seq, width: 2, height: 2, stride: 8, data, recv_at: now, decoded_at: now }
+        DecodedFrame {
+            seq,
+            width: 2,
+            height: 2,
+            stride: 8,
+            data,
+            recv_at: now,
+            decoded_at: now,
+        }
     }
 
     #[test]

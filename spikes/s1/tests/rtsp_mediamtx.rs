@@ -8,7 +8,11 @@ use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
 fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 /// Retries `connect` for up to 5 s while the publisher comes up.
@@ -28,7 +32,9 @@ pub fn connect_retry(rt: &tokio::runtime::Runtime, url: &str) -> RtspStream {
 }
 
 fn receives_keyframe(codec: &str, want: Codec) {
-    let Some(mtx) = common::MediaMtx::start(codec) else { return };
+    let Some(mtx) = common::MediaMtx::start(codec) else {
+        return;
+    };
     let rt = runtime();
     let stream = connect_retry(&rt, &mtx.url());
     let info = stream.info();
