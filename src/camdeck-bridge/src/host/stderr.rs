@@ -17,10 +17,20 @@ pub const MAX_LINE: usize = 8 * 1024;
 pub const RATE_PER_SEC: usize = 64 * 1024;
 /// Bytes written per UTC day.
 pub const DAILY_CAP: u64 = 10_000_000;
+/// Written once when the daily cap is reached.
+const CAP_NOTICE: &str = "[… daily stderr limit reached]\n";
+/// Line bytes allowed per day, leaving room for the notice inside [`DAILY_CAP`].
+const DAILY_DATA_LIMIT: u64 = DAILY_CAP - CAP_NOTICE.len() as u64;
 /// Bytes of one line kept in memory while reading; longer lines are discarded beyond this.
 const READ_LINE_CAP: usize = 64 * 1024;
 
 const MASK: &str = "[REDACTED]";
+
+/// UTC day number (days since the Unix epoch) of `t`.
+fn utc_day(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400)
+}
 
 /// Masks secrets in text. Clones share the registered values.
 #[derive(Clone, Default)]
@@ -63,12 +73,18 @@ impl Redactor {
 }
 
 /// Replaces the string value after each `"secret"` key (whitespace allowed around `:`).
+/// Also handles the escaped form `\"secret\"` inside JSON strings.
 fn mask_secret_fields(line: &str) -> String {
     const KEY: &str = "\"secret\"";
+    const ESCAPED_KEY: &str = "\\\"secret\\\"";
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(pos) = rest.find(KEY) {
-        let after_key = pos + KEY.len();
+    while let Some(pos) = find_secret_key(rest) {
+        let (key_len, is_escaped) = match rest[pos..].starts_with(ESCAPED_KEY) {
+            true => (ESCAPED_KEY.len(), true),
+            false => (KEY.len(), false),
+        };
+        let after_key = pos + key_len;
         out.push_str(&rest[..after_key]);
         rest = &rest[after_key..];
         let trimmed = rest.trim_start();
@@ -76,37 +92,96 @@ fn mask_secret_fields(line: &str) -> String {
             continue;
         };
         let value = after_colon.trim_start();
-        let Some(body) = value.strip_prefix('"') else {
-            continue;
-        };
-        // Copy the separator verbatim, then skip the string body up to its closing quote.
-        out.push_str(&rest[..rest.len() - value.len()]);
-        out.push('"');
-        out.push_str(MASK);
-        let mut end = None;
-        let mut escaped = false;
-        for (i, c) in body.char_indices() {
-            match c {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                '"' => {
-                    end = Some(i);
-                    break;
-                }
-                _ => {}
-            }
-        }
-        match end {
-            Some(i) => {
+        if is_escaped {
+            // For escaped form, expect escaped opening quote: \"
+            let Some(body) = value.strip_prefix('\\') else {
+                continue;
+            };
+            let Some(body) = body.strip_prefix('"') else {
+                continue;
+            };
+            // Copy separator verbatim, then skip body up to closing escaped quote.
+            out.push_str(&rest[..rest.len() - value.len()]);
+            out.push('\\');
+            out.push('"');
+            out.push_str(MASK);
+            if let Some(i) = find_closing_escaped_quote(body) {
+                out.push('\\');
                 out.push('"');
-                rest = &body[i + 1..];
+                rest = &body[i + 2..]; // skip the closing \"
+            } else {
+                rest = "";
             }
-            // Unterminated: mask everything up to the end of the line.
-            None => rest = "",
+        } else {
+            // Non-escaped form (original logic).
+            let Some(body) = value.strip_prefix('"') else {
+                continue;
+            };
+            out.push_str(&rest[..rest.len() - value.len()]);
+            out.push('"');
+            out.push_str(MASK);
+            let mut end = None;
+            let mut escaped = false;
+            for (i, c) in body.char_indices() {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '"' => {
+                        end = Some(i);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            match end {
+                Some(i) => {
+                    out.push('"');
+                    rest = &body[i + 1..];
+                }
+                None => rest = "",
+            }
         }
     }
     out.push_str(rest);
     out
+}
+
+fn find_secret_key(s: &str) -> Option<usize> {
+    // Find the earliest occurrence of either the plain or escaped key.
+    let plain = s.find("\"secret\"");
+    let escaped = s.find("\\\"secret\\\"");
+    match (plain, escaped) {
+        (Some(p), Some(e)) => Some(p.min(e)),
+        (Some(p), None) => Some(p),
+        (None, Some(e)) => Some(e),
+        (None, None) => None,
+    }
+}
+
+/// Finds the closing `\"` of a JSON string nested inside another JSON string. `body` starts
+/// right after the opening `\"`. Outer escapes are decoded first (`\\` is `\`, `\"` is `"`),
+/// then the inner string ends at the first decoded `"` not escaped by a decoded `\`.
+/// Returns the byte index of the `\` of the closing `\"`, or `None` when the outer string
+/// ends (a bare `"`) or the line ends first.
+fn find_closing_escaped_quote(body: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut inner_escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let (decoded, width) = match bytes[i] {
+            b'\\' => (bytes.get(i + 1).copied()?, 2),
+            b'"' => return None,
+            b => (b, 1),
+        };
+        match decoded {
+            _ if inner_escaped => inner_escaped = false,
+            b'\\' if width == 2 => inner_escaped = true,
+            b'"' if width == 2 => return Some(i),
+            _ => {}
+        }
+        i += width;
+    }
+    None
 }
 
 /// Writes one bridge's redacted stderr lines to a log file within the limits.
@@ -135,6 +210,19 @@ impl StderrSink {
             day_bytes: 0,
             day_capped: false,
         }
+    }
+
+    /// Bytes already in the log file if it was last written during UTC `day`, else 0.
+    /// A restarted bridge gets a new sink on the same path (BR-02), so the daily
+    /// budget must start from what is on disk, not from zero.
+    fn existing_bytes_for(&self, day: u64) -> u64 {
+        std::fs::metadata(&self.path)
+            .ok()
+            .and_then(|meta| {
+                let mtime_day = utc_day(meta.modified().ok()?);
+                (mtime_day == day).then_some(meta.len())
+            })
+            .unwrap_or(0)
     }
 
     /// Copies `r` line by line until EOF, then writes any pending drop marker.
@@ -225,20 +313,19 @@ impl StderrSink {
 
     /// Appends `text` unless today's cap is reached; writes one notice when it is.
     fn append(&mut self, text: &str, wall: SystemTime) -> io::Result<()> {
-        let day = wall
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() / 86_400);
+        let day = utc_day(wall);
         if day != self.day {
             self.day = day;
-            self.day_bytes = 0;
-            self.day_capped = false;
+            self.day_bytes = self.existing_bytes_for(day);
+            // Past the limit already (the notice, if any, is in the file): stay silent.
+            self.day_capped = self.day_bytes > DAILY_DATA_LIMIT;
         }
         if self.day_capped {
             return Ok(());
         }
-        if self.day_bytes + text.len() as u64 > DAILY_CAP {
+        if self.day_bytes + text.len() as u64 > DAILY_DATA_LIMIT {
             self.day_capped = true;
-            return self.raw_write("[… daily stderr limit reached]\n");
+            return self.raw_write(CAP_NOTICE);
         }
         self.day_bytes += text.len() as u64;
         self.raw_write(text)
@@ -361,6 +448,65 @@ mod tests {
                 .unwrap()
                 .ends_with("tomorrow\n")
         );
+    }
+
+    #[test]
+    fn stderr_two_sinks_same_path_same_day_share_daily_cap() {
+        // BR-02: day_bytes lives only in memory per StderrSink, so a second
+        // sink on the same log path (e.g. after a bridge restart the same
+        // UTC day) starts with a fresh budget instead of seeing what the
+        // first sink already wrote to the file. Together they blow past the
+        // 10 MB/day cap the protocol promises per bridge.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let redactor = Redactor::default();
+        // Same UTC day for both sinks (day = secs_since_epoch / 86_400, the
+        // definition `append` already uses). We use `SystemTime::now()` so the
+        // file's actual filesystem modification time lands in the same UTC day.
+        let wall = SystemTime::now();
+        let line = "q".repeat(MAX_LINE - 1);
+        let t0 = Instant::now();
+        // 152 fake seconds * 64 KiB/s ~= 9.96 MB: just under the cap on its
+        // own, so neither sink trips its own `day_capped` notice.
+        const SECS: u64 = 152;
+
+        let mut sink1 = StderrSink::new(path.clone(), redactor.clone());
+        for sec in 0..SECS {
+            for _ in 0..8 {
+                sink1
+                    .write_line_at(&line, t0 + Duration::from_secs(sec), wall)
+                    .unwrap();
+            }
+        }
+        sink1.finish().unwrap();
+
+        let mut sink2 = StderrSink::new(path.clone(), redactor);
+        for sec in 0..SECS {
+            for _ in 0..8 {
+                sink2
+                    .write_line_at(&line, t0 + Duration::from_secs(sec), wall)
+                    .unwrap();
+            }
+        }
+        sink2.finish().unwrap();
+
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size <= DAILY_CAP + 100, "{size}");
+    }
+
+    #[test]
+    fn stderr_redactor_masks_secret_key_inside_escaped_json_string() {
+        // BR-05: mask_secret_fields only looks for the literal `"secret"`
+        // key, so a `secret` field nested inside a JSON string (its quotes
+        // escaped as `\"`, the common shape when `tracing` logs a request
+        // body as a string) is not masked.
+        let r = Redactor::default();
+        let redacted = r.redact(r#"{"msg":"sending {\"secret\":\"FAKE-SENTINEL-PW\"}"}"#);
+        assert!(!redacted.contains("FAKE-SENTINEL-PW"), "{redacted}");
+        assert_eq!(redacted, r#"{"msg":"sending {\"secret\":\"[REDACTED]\"}"}"#);
+        // An inner escaped quote does not end the masked value early.
+        let redacted = r.redact(r#"{"msg":"{\"secret\":\"FAKE-\\\"PW\",\"n\":1}"}"#);
+        assert_eq!(redacted, r#"{"msg":"{\"secret\":\"[REDACTED]\",\"n\":1}"}"#);
     }
 
     #[tokio::test]

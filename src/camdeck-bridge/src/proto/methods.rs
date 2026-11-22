@@ -945,4 +945,20 @@ mod tests {
         assert_eq!(k, "webrtc-whep");
         assert_eq!(serde_json::to_string(&Empty {}).unwrap(), "{}");
     }
+
+    /// BR-06: every result in the bp §14 transcript must parse as its typed result.
+    #[test]
+    fn bp_transcript_results_parse() {
+        let doc = include_str!("../../../../docs/bridge-protocol.md");
+        let result_of = |needle: &str| -> Value {
+            let line = doc
+                .lines()
+                .find(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("no transcript line with {needle}"));
+            let json = line.trim_start_matches(|c: char| !c.is_ascii() || c == ' ');
+            serde_json::from_str::<Value>(json).unwrap()["result"].take()
+        };
+        let devices = result_of(r#""id":3,"result":{"devices""#);
+        serde_json::from_value::<DevicesList>(devices).unwrap();
+    }
 }

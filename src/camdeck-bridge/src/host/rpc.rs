@@ -5,7 +5,7 @@
 //! channel, followed by `Closed`; the supervisor decides what to do with the process.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -78,6 +78,9 @@ struct Shared {
     last_inbound: Mutex<Instant>,
     closed: AtomicBool,
     events: mpsc::Sender<Inbound>,
+    /// Notifications dropped because nobody drains the events channel (BR-03). Used to
+    /// rate-limit the warning log instead of one line per drop.
+    dropped_notifications: AtomicU64,
 }
 
 impl Shared {
@@ -86,7 +89,8 @@ impl Shared {
     }
 
     /// Ends the connection once: reports `violation` (if any) and `Closed`, and fails every
-    /// waiting call.
+    /// waiting call. Never waits on a full inbound channel: what does not fit now is handed to
+    /// a task that delivers it, in order, once the consumer drains (BR-03).
     async fn shut(&self, violation: Option<String>) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -95,11 +99,30 @@ impl Shared {
         for p in waiting {
             let _ = p.tx.send(Err(closed_error()));
         }
+        let mut events = Vec::with_capacity(2);
         if let Some(v) = violation {
             tracing::warn!(violation = %v, "bridge protocol violation");
-            let _ = self.events.send(Inbound::Violation(v)).await;
+            events.push(Inbound::Violation(v));
         }
-        let _ = self.events.send(Inbound::Closed).await;
+        events.push(Inbound::Closed);
+        let mut events = events.into_iter();
+        while let Some(event) = events.next() {
+            match self.events.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Closed(_)) => return,
+                Err(mpsc::error::TrySendError::Full(event)) => {
+                    let tx = self.events.clone();
+                    tokio::spawn(async move {
+                        for event in std::iter::once(event).chain(events) {
+                            if tx.send(event).await.is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -153,6 +176,7 @@ impl RpcClient {
             last_inbound: Mutex::new(Instant::now()),
             closed: AtomicBool::new(false),
             events: events_tx,
+            dropped_notifications: AtomicU64::new(0),
         });
         let read_task = tokio::spawn(read_loop(
             BufReader::new(reader),
@@ -224,8 +248,16 @@ impl RpcClient {
         match outcome {
             Err(_) => Err(Error::Timeout),
             Ok(Err(e)) => Err(e),
-            Ok(Ok(v)) => serde_json::from_value(v)
-                .map_err(|e| Error::Protocol(format!("{method}: unexpected result: {e}"))),
+            Ok(Ok(v)) => serde_json::from_value(v).map_err(|e| {
+                // Never format `e` itself: serde's "invalid type" messages quote the
+                // offending value, which may be a bridge-supplied secret (BR-01).
+                Error::Protocol(format!(
+                    "{method}: result does not match schema ({:?} at line {} column {})",
+                    e.classify(),
+                    e.line(),
+                    e.column()
+                ))
+            }),
         }
     }
 
@@ -316,6 +348,8 @@ async fn read_loop<R: AsyncRead + Unpin>(
                 tracing::debug!(%e, "bridge stdout ended");
                 break None;
             }
+            // `BadHeader` quotes the offending stdout line, which may carry a secret.
+            Err(FrameError::BadHeader(_)) => break Some("bad frame: malformed header".into()),
             Err(e) => break Some(format!("bad frame: {e}")),
         };
         *shared
@@ -335,16 +369,37 @@ async fn read_loop<R: AsyncRead + Unpin>(
         };
         match msg {
             Message::Response { id, result } => complete(&shared, &id, Ok(result)),
+            // The bridge could not parse a frame we sent: a protocol violation (bp §10). The
+            // message text is bridge-supplied and left out. Any other null-id error (for
+            // example -32601 for a notification) is never a violation and is ignored.
+            Message::ErrorResponse {
+                id: Id::Null,
+                error,
+            } => {
+                if matches!(
+                    error.code,
+                    codes::PARSE_ERROR | codes::INVALID_REQUEST | codes::INVALID_PARAMS
+                ) {
+                    break Some(format!(
+                        "bridge rejected a host frame (error {}, id null)",
+                        error.code
+                    ));
+                }
+                tracing::debug!(code = error.code, "error reply with a null id ignored");
+            }
             Message::ErrorResponse { id, error } => complete(&shared, &id, Err(error)),
             Message::Notification { method, params } => {
                 let params = params.unwrap_or(Value::Null);
-                if shared
+                // Never await here: a full channel must not stop responses (BR-03).
+                match shared
                     .events
-                    .send(Inbound::Notification(method, params))
-                    .await
-                    .is_err()
+                    .try_send(Inbound::Notification(method, params))
                 {
-                    tracing::debug!("inbound receiver dropped; notification discarded");
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Full(_)) => note_dropped_notification(&shared),
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        tracing::debug!("inbound receiver dropped; notification discarded");
+                    }
                 }
             }
             Message::Request { id, method, .. } => {
@@ -363,6 +418,18 @@ async fn read_loop<R: AsyncRead + Unpin>(
         }
     };
     shared.shut(violation).await;
+}
+
+/// Counts a notification dropped because the inbound channel is full. Warns on the 1st, 2nd,
+/// 4th, 8th, ... drop so a flood cannot flood the log; the warning carries no payload.
+fn note_dropped_notification(shared: &Shared) {
+    let dropped = shared.dropped_notifications.fetch_add(1, Ordering::Relaxed) + 1;
+    if dropped.is_power_of_two() {
+        tracing::warn!(
+            dropped,
+            "inbound event queue full; bridge notifications dropped"
+        );
+    }
 }
 
 fn complete(shared: &Shared, id: &Id, reply: Result<Value, RpcError>) {
@@ -667,5 +734,154 @@ mod tests {
         assert_eq!(default_timeout("stream.open"), Duration::from_secs(15));
         assert_eq!(default_timeout("login.poll"), Duration::from_secs(60));
         assert_eq!(default_timeout("ptz.move"), Duration::from_secs(10));
+    }
+
+    // ---- Regression tests for review findings BR-01, BR-03, BR-11 ----
+
+    /// BR-01: a malformed result must not echo bridge-supplied values (here a secret sent as a
+    /// bare string instead of `{"secret": ".."}`) into the error text.
+    #[tokio::test]
+    async fn rpc_result_type_error_does_not_leak_secret() {
+        use crate::proto::methods::StreamOpenResult;
+        const SENTINEL: &str = "FAKE-SENTINEL-PW";
+        let (client, _inbound, mut peer) = connect(Limits::default());
+        let c = client.clone();
+        let call = tokio::spawn(async move {
+            c.call::<_, StreamOpenResult>("stream.open", (), Duration::from_secs(5))
+                .await
+        });
+        let (id, _) = request_parts(peer.read().await);
+        peer.send(Message::Response {
+            id,
+            result: json!({
+                "sessionId": "s",
+                "kind": "rtsp",
+                "url": "rtsp://h/x",
+                "codec": "h264",
+                "auth": {"username": "admin", "secret": SENTINEL}
+            }),
+        })
+        .await;
+        let err = call.await.unwrap().unwrap_err();
+        assert!(matches!(err, Error::Protocol(_)), "{err:?}");
+        assert!(!err.to_string().contains(SENTINEL), "Display: {err}");
+        assert!(!format!("{err:?}").contains(SENTINEL), "Debug: {err:?}");
+    }
+
+    /// BR-03: nobody drains the events receiver; a response queued behind more notifications
+    /// than the events channel holds must still complete its call.
+    #[tokio::test]
+    async fn rpc_response_not_blocked_by_undrained_notifications() {
+        let (client, _inbound, mut peer) = connect(Limits::default());
+        let c = client.clone();
+        let ping = tokio::spawn(async move {
+            c.call::<_, Value>("$/ping", (), Duration::from_secs(2))
+                .await
+        });
+        let (id, method) = request_parts(peer.read().await);
+        assert_eq!(method, "$/ping");
+        for i in 0..=CHANNEL_DEPTH {
+            peer.send(Message::Notification {
+                method: "event".into(),
+                params: Some(json!({ "seq": i })),
+            })
+            .await;
+        }
+        peer.send(Message::Response {
+            id,
+            result: json!({}),
+        })
+        .await;
+        assert_eq!(ping.await.unwrap(), Ok(json!({})));
+    }
+
+    /// BR-03: when the bridge closes while the events channel is full, `Closed` is still
+    /// delivered once the consumer drains, after the notifications that fit.
+    #[tokio::test]
+    async fn rpc_closed_delivered_after_full_channel() {
+        let (client, mut inbound, mut peer) = connect(Limits::default());
+        for i in 0..CHANNEL_DEPTH + 10 {
+            peer.send(Message::Notification {
+                method: "event".into(),
+                params: Some(json!({ "seq": i })),
+            })
+            .await;
+        }
+        drop(peer);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !client.is_closed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("client closes on EOF");
+        let mut seen = 0;
+        let last = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match inbound.recv().await {
+                    Some(Inbound::Notification(..)) => seen += 1,
+                    other => return other,
+                }
+            }
+        })
+        .await
+        .expect("Closed arrives");
+        assert_eq!(last, Some(Inbound::Closed));
+        assert_eq!(seen, CHANNEL_DEPTH);
+    }
+
+    /// BR-11: an error reply with `id: null` and a JSON-RPC standard code (-32700/-32600/-32602)
+    /// means the bridge could not parse a well-formed host frame: a protocol violation (bp §10).
+    /// It must be reported (`Violation`, then `Closed`) and must fail the waiting call at once
+    /// instead of leaving it to time out.
+    #[tokio::test]
+    async fn rpc_null_id_parse_error_is_violation_and_fails_pending_call() {
+        let (client, mut inbound, mut peer) = connect(Limits::default());
+        let c = client.clone();
+        let call = tokio::spawn(async move {
+            c.call::<_, Value>("login.submit", (), Duration::from_secs(2))
+                .await
+        });
+        peer.read().await;
+        peer.send(Message::ErrorResponse {
+            id: Id::Null,
+            error: RpcError::new(codes::PARSE_ERROR, "parse error"),
+        })
+        .await;
+        let first = tokio::time::timeout(Duration::from_millis(500), inbound.recv()).await;
+        assert!(
+            matches!(first, Ok(Some(Inbound::Violation(_)))),
+            "{first:?}"
+        );
+        assert_eq!(inbound.recv().await, Some(Inbound::Closed));
+        let r = tokio::time::timeout(Duration::from_millis(500), call)
+            .await
+            .expect("the pending call must fail promptly")
+            .unwrap();
+        assert_eq!(r, Err(closed_error()));
+        assert!(client.is_closed());
+    }
+
+    /// BR-11 guard: `-32601` with `id: null` (a bridge answering a notification) is never a
+    /// protocol violation (bp §10); it is logged and ignored, and calls keep working.
+    #[tokio::test]
+    async fn rpc_null_id_method_not_found_is_ignored() {
+        let (client, _inbound, mut peer) = connect(Limits::default());
+        let c = client.clone();
+        let call =
+            tokio::spawn(async move { c.call::<_, u32>("a", (), Duration::from_secs(2)).await });
+        let (id, _) = request_parts(peer.read().await);
+        peer.send(Message::ErrorResponse {
+            id: Id::Null,
+            error: RpcError::new(codes::METHOD_NOT_FOUND, "nope"),
+        })
+        .await;
+        peer.send(Message::Response {
+            id,
+            result: json!(7),
+        })
+        .await;
+        assert_eq!(call.await.unwrap(), Ok(7));
+        assert!(!client.is_closed());
     }
 }

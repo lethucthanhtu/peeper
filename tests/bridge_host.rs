@@ -62,8 +62,44 @@ async fn job_kills_child_when_handle_dropped() {
     drop((stdin, stdout, stderr));
 }
 
+/// Set only in the child test process that `child_env_has_no_camdeck_vars` starts.
+const ENV_PROBE: &str = "CAMDECK_ENV_PROBE";
+
+/// Reruns `child_env_inner` in a child test process whose environment holds `CAMDECK_*`
+/// variables, because edition 2024 makes `set_var` unsafe and this file forbids unsafe.
+#[test]
+fn child_env_has_no_camdeck_vars() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "child_env_inner",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ENV_PROBE, "1")
+        .env("CAMDECK_HOME", "fake-camdeck-home")
+        .env("CAMDECK_TEST_SECRET", "FAKE")
+        .output()
+        .expect("run child test process");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "child test failed: {stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "inner test did not run: {stdout}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn child_env_has_no_camdeck_vars() {
+async fn child_env_inner() {
+    if std::env::var_os(ENV_PROBE).is_none() {
+        return; // Only meaningful inside the child process started above.
+    }
+    assert!(std::env::var_os("CAMDECK_HOME").is_some());
+    assert!(std::env::var_os("CAMDECK_TEST_SECRET").is_some());
     let home = support::temp_home();
     let m = fake_manifest(home.path());
     let data = home.path().join("data");

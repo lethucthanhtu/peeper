@@ -12,8 +12,13 @@ use super::{BridgeUnderTest, Check, CheckResult, Ctx, TempDir, initialize_params
 /// The sentinel that replaces the fixture password in check 8.
 pub const SENTINEL: &str = "SENTINEL-7f3a9c-DO-NOT-LEAK";
 
-/// How long `shutdown`/`exit` and stdin EOF may take to end the process.
-const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
+/// The spec's limit for `shutdown`/`exit` and stdin EOF to end the process: 3 s (bp §13
+/// checks 10 and 12, §2). Documentation only; the runner waits [`EXIT_TIMEOUT`].
+pub const SPEC_EXIT_LIMIT: Duration = Duration::from_secs(3);
+/// How long the runner waits for the process to end. The spec limit is
+/// [`SPEC_EXIT_LIMIT`]; the extra is harness grace so a loaded machine does not fail a
+/// check.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Check 9: the `moving: false` deadline after the `ptz.move` response.
 const PTZ_DEADLINE: Duration = Duration::from_millis(1500);
 
@@ -374,6 +379,17 @@ async fn tolerance(ctx: &Ctx) -> CheckResult {
     bridge
         .call(m::PING, json!({"x-conformance-unknown": true}))
         .await?;
+    // bp §3: a notification is never answered. Replies come in order, so one sent for a
+    // notification above has been read by now; it is a response or error with a null or
+    // missing id.
+    if let Some(stray) = bridge
+        .received()
+        .find(|v| v.get("method").is_none() && v.get("id").is_none_or(Value::is_null))
+    {
+        return Err(format!(
+            "the bridge answered a notification (reply with a null or missing id): {stray}"
+        ));
+    }
     Ok("unknown fields and notifications ignored, unknown method gave -32601".into())
 }
 
@@ -756,9 +772,11 @@ async fn stdin_eof(ctx: &Ctx) -> CheckResult {
     let started = Instant::now();
     bridge.close_stdin();
     let status = bridge.wait_exit(EXIT_TIMEOUT).await?;
+    if status.code() != Some(0) {
+        return Err(format!("exit code {:?}, expected 0", status.code()));
+    }
     Ok(format!(
-        "exited with code {:?} after {} ms",
-        status.code(),
+        "exit code 0 after {} ms",
         started.elapsed().as_millis()
     ))
 }

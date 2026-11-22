@@ -16,6 +16,9 @@ pub const STDERR_FLOOD_BYTES: usize = 10 * 1024 * 1024;
 /// What garbage `--stdout-garbage` writes to stdout before the first response.
 pub const STDOUT_GARBAGE: &[u8] = b"garbage\r\n\r\n";
 
+/// Exit code used by `--crash-on-eof` instead of 0 on stdin EOF.
+pub const CRASH_ON_EOF_EXIT_CODE: i32 = 101;
+
 /// Command-line switches of `camdeck-bridge-fake` that change its behaviour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Faults {
@@ -32,10 +35,11 @@ pub struct Faults {
     pub leak_secret: bool,
     /// `--slow-ping`: delay every `$/ping` reply by [`SLOW_PING_DELAY`].
     pub slow_ping: bool,
-    /// `--print-env`: write the sorted environment variable names to stderr at startup.
-    pub print_env: bool,
-    /// `--stderr-flood`: write [`STDERR_FLOOD_BYTES`] of `x` lines to stderr at startup.
-    pub stderr_flood: bool,
+    /// `--reply-to-notifications`: answer every unknown notification with a
+    /// -32601 error carrying `id: null` (violates bp §3).
+    pub reply_to_notifications: bool,
+    /// `--crash-on-eof`: exit with [`CRASH_ON_EOF_EXIT_CODE`] instead of 0 when stdin is closed.
+    pub crash_on_eof: bool,
 }
 
 /// Writes the sorted variable *names* (never values), one per line, prefixed `ENV `.
