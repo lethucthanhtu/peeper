@@ -1,1 +1,149 @@
 //! Owner: T6. DataDir resolution and file locations.
+//!
+//! All runtime data lives under one root (arch §6.1): `CAMDECK_HOME` if set and non-empty,
+//! else `<install dir>\data`. There is no fallback to `%APPDATA%` or any other C: location.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+/// The resolved data directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataDir {
+    root: PathBuf,
+}
+
+/// `<DataDir>` cannot be created or written. The UI shows `path` and exits.
+#[derive(Debug, thiserror::Error)]
+#[error("data directory {} is not writable: {source}", path.display())]
+pub struct DataDirError {
+    pub path: PathBuf,
+    #[source]
+    pub source: io::Error,
+}
+
+impl DataDir {
+    /// `env_home` is the value of `CAMDECK_HOME`; `exe_dir` is the folder of the executable.
+    pub fn resolve(env_home: Option<OsString>, exe_dir: &Path) -> DataDir {
+        let root = match env_home {
+            Some(h) if !h.is_empty() => PathBuf::from(h),
+            _ => exe_dir.join("data"),
+        };
+        DataDir { root }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Creates the directory, then writes and deletes `.write-test`.
+    pub fn ensure_writable(&self) -> Result<(), DataDirError> {
+        let err = |source| DataDirError {
+            path: self.root.clone(),
+            source,
+        };
+        std::fs::create_dir_all(&self.root).map_err(err)?;
+        let probe = self.root.join(".write-test");
+        std::fs::write(&probe, b"ok").map_err(err)?;
+        std::fs::remove_file(&probe).map_err(err)
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.root.join("config.toml")
+    }
+
+    pub fn layout(&self) -> PathBuf {
+        self.root.join("layout.toml")
+    }
+
+    pub fn import_done(&self) -> PathBuf {
+        self.root.join("import-done.toml")
+    }
+
+    pub fn logs(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
+    pub fn bridge_data(&self, id: &str) -> PathBuf {
+        self.root.join("bridges").join(id)
+    }
+
+    pub fn snapshots_default(&self) -> PathBuf {
+        self.root.join("snapshots")
+    }
+
+    /// First 16 hex chars of sha256 of the canonical, lowercased root path.
+    /// Used for the single-instance mutex and window class names.
+    pub fn canonical_hash16(&self) -> String {
+        let canonical = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let s = canonical.to_string_lossy();
+        let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase();
+        let digest = Sha256::digest(s.as_bytes());
+        let mut hex = hex::encode(digest);
+        hex.truncate(16);
+        hex
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn data_dir_prefers_env_then_install_data() {
+        assert_eq!(
+            DataDir::resolve(Some("E:\\x".into()), Path::new("E:\\App")).root(),
+            Path::new("E:\\x")
+        );
+        assert_eq!(
+            DataDir::resolve(None, Path::new("E:\\Applications\\CamDeck")).root(),
+            Path::new("E:\\Applications\\CamDeck\\data")
+        );
+        assert_eq!(
+            DataDir::resolve(Some("".into()), Path::new("E:\\App")).root(),
+            Path::new("E:\\App\\data")
+        );
+    }
+
+    #[test]
+    fn unwritable_data_dir_reports_path() {
+        // A path whose parent is a regular file cannot be created.
+        let f = tempfile::NamedTempFile::new().unwrap();
+        let d = DataDir::resolve(Some(f.path().join("data").into()), Path::new("E:\\unused"));
+        let e = d.ensure_writable().unwrap_err();
+        assert_eq!(e.path, f.path().join("data"));
+    }
+
+    #[test]
+    fn writable_data_dir_leaves_no_probe_file() {
+        let t = tempfile::tempdir().unwrap();
+        let d = DataDir::resolve(Some(t.path().join("data").into()), Path::new("E:\\unused"));
+        d.ensure_writable().unwrap();
+        assert!(d.root().is_dir());
+        assert!(!d.root().join(".write-test").exists());
+    }
+
+    #[test]
+    fn accessors_live_under_root() {
+        let d = DataDir::resolve(Some("E:\\x".into()), Path::new("E:\\unused"));
+        assert_eq!(d.config(), Path::new("E:\\x\\config.toml"));
+        assert_eq!(d.layout(), Path::new("E:\\x\\layout.toml"));
+        assert_eq!(d.import_done(), Path::new("E:\\x\\import-done.toml"));
+        assert_eq!(d.logs(), Path::new("E:\\x\\logs"));
+        assert_eq!(d.bridge_data("fake"), Path::new("E:\\x\\bridges\\fake"));
+        assert_eq!(d.snapshots_default(), Path::new("E:\\x\\snapshots"));
+    }
+
+    #[test]
+    fn hash16_is_stable_and_case_insensitive() {
+        let a = DataDir::resolve(Some("E:\\NoSuch\\CamDeck".into()), Path::new("E:\\u"));
+        let b = DataDir::resolve(Some("e:\\nosuch\\camdeck".into()), Path::new("E:\\u"));
+        let h = a.canonical_hash16();
+        assert_eq!(h.len(), 16);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(h, b.canonical_hash16());
+    }
+}

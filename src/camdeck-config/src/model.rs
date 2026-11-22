@@ -1,1 +1,300 @@
 //! Owner: T6. Config model (config.toml).
+//!
+//! No field holds a secret: secrets live only in Windows Credential Manager (arch §6.2).
+//! Unknown keys are tolerated (no `deny_unknown_fields`); [`crate::store`] reports them.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use camdeck_core::caps::DecodeMode;
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::migrate::CURRENT;
+
+fn current_version() -> u32 {
+    CURRENT
+}
+
+/// `<DataDir>\config.toml`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_level: Option<String>,
+    pub camera: Vec<CameraConfig>,
+    pub media: MediaConfig,
+    pub snapshots: SnapshotConfig,
+    pub bridges: BTreeMap<String, BridgeConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            version: CURRENT,
+            log_level: None,
+            camera: Vec::new(),
+            media: MediaConfig::default(),
+            snapshots: SnapshotConfig::default(),
+            bridges: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_rtsp_port() -> u16 {
+    554
+}
+
+fn default_onvif_port() -> u16 {
+    80
+}
+
+/// One `[[camera]]` entry. `needs_secret` marks a camera saved without a secret
+/// ("needs password"), e.g. after a Studio import or when the secret store was unavailable.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraConfig {
+    pub id: DeviceId,
+    pub name: String,
+    pub provider: ProviderId,
+    pub preset: PresetKey,
+    pub host: String,
+    #[serde(default = "default_rtsp_port")]
+    pub rtsp_port: u16,
+    #[serde(default = "default_onvif_port")]
+    pub onvif_port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_path: Option<String>,
+    #[serde(default)]
+    pub needs_secret: bool,
+}
+
+impl CameraConfig {
+    /// A camera with default ports and no optional fields set.
+    pub fn new(
+        id: DeviceId,
+        name: impl Into<String>,
+        provider: ProviderId,
+        preset: PresetKey,
+        host: impl Into<String>,
+    ) -> Self {
+        CameraConfig {
+            id,
+            name: name.into(),
+            provider,
+            preset,
+            host: host.into(),
+            rtsp_port: default_rtsp_port(),
+            onvif_port: default_onvif_port(),
+            username: None,
+            main_path: None,
+            sub_path: None,
+            needs_secret: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaConfig {
+    pub decode: DecodeMode,
+}
+
+/// `dir = None` means `<DataDir>\snapshots`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SnapshotConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BridgeConfig {
+    pub enabled: bool,
+    pub accounts: Vec<AccountMeta>,
+}
+
+/// Account metadata only; `credential_refs` are secret-store keys, never secrets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountMeta {
+    pub account_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub credential_refs: Vec<String>,
+}
+
+/// `<DataDir>\layout.toml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    #[serde(default = "current_version")]
+    pub version: u32,
+    pub grid: Grid,
+    /// Page → tile → device. TOML has no null, so an empty slot is written as `""`.
+    #[serde(with = "pages_serde")]
+    pub pages: Vec<Vec<Option<DeviceId>>>,
+    /// `(page, tile)` of the fullscreen tile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fullscreen: Option<(usize, usize)>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        let grid = Grid::default();
+        Layout {
+            version: CURRENT,
+            grid,
+            pages: vec![vec![None; grid.tiles()]],
+            fullscreen: None,
+        }
+    }
+}
+
+/// Tiles per page; written as the tile count (`grid = 4`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Grid {
+    G1,
+    #[default]
+    G4,
+    G9,
+    G16,
+}
+
+impl Grid {
+    pub fn tiles(self) -> usize {
+        match self {
+            Grid::G1 => 1,
+            Grid::G4 => 4,
+            Grid::G9 => 9,
+            Grid::G16 => 16,
+        }
+    }
+}
+
+impl Serialize for Grid {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u8(self.tiles() as u8)
+    }
+}
+
+impl<'de> Deserialize<'de> for Grid {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match u8::deserialize(d)? {
+            1 => Ok(Grid::G1),
+            4 => Ok(Grid::G4),
+            9 => Ok(Grid::G9),
+            16 => Ok(Grid::G16),
+            n => Err(serde::de::Error::custom(format!(
+                "grid must be 1, 4, 9 or 16, got {n}"
+            ))),
+        }
+    }
+}
+
+mod pages_serde {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(
+        pages: &[Vec<Option<DeviceId>>],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let flat: Vec<Vec<&str>> = pages
+            .iter()
+            .map(|p| {
+                p.iter()
+                    .map(|t| t.as_ref().map_or("", |d| d.as_str()))
+                    .collect()
+            })
+            .collect();
+        flat.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Vec<Vec<Option<DeviceId>>>, D::Error> {
+        let flat = Vec::<Vec<String>>::deserialize(d)?;
+        Ok(flat
+            .into_iter()
+            .map(|p| {
+                p.into_iter()
+                    .map(|t| (!t.is_empty()).then(|| DeviceId::from(t)))
+                    .collect()
+            })
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(v: &toml::Value, out: &mut Vec<String>) {
+        match v {
+            toml::Value::Table(t) => {
+                for (k, v) in t {
+                    out.push(k.clone());
+                    keys(v, out);
+                }
+            }
+            toml::Value::Array(a) => a.iter().for_each(|v| keys(v, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn no_secret_field_in_model() {
+        let mut c = Config::default();
+        c.camera.push(CameraConfig::new(
+            DeviceId::lan("u1"),
+            "Cổng trước",
+            ProviderId::from("lan"),
+            PresetKey::from("ezviz-h8c"),
+            "192.168.1.20",
+        ));
+        c.bridges.insert(
+            "fake".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: vec![AccountMeta {
+                    account_id: "acc-1".into(),
+                    display_name: Some("Fake".into()),
+                    credential_refs: vec!["bridge/fake/acc-1/token".into()],
+                }],
+            },
+        );
+        let s = toml::to_string(&c).unwrap();
+        // `needs_secret` is a flag, not a secret, so keys are matched whole, not as substrings.
+        let mut ks = Vec::new();
+        keys(&toml::Value::Table(toml::from_str(&s).unwrap()), &mut ks);
+        for k in &ks {
+            let k = k.to_ascii_lowercase();
+            assert!(
+                !["secret", "code", "token", "key", "pwd", "pass"].contains(&k.as_str()),
+                "secret-like key {k}"
+            );
+            assert!(!k.contains("password"), "secret-like key {k}");
+        }
+        assert!(!s.contains("FAKE"));
+    }
+
+    #[test]
+    fn grid_serializes_as_tile_count_and_empty_slots_as_empty_string() {
+        let l = Layout {
+            version: 1,
+            grid: Grid::G4,
+            pages: vec![vec![Some(DeviceId::lan("a")), None]],
+            fullscreen: Some((0, 1)),
+        };
+        let s = toml::to_string(&l).unwrap();
+        assert!(s.contains("grid = 4"), "{s}");
+        assert!(s.contains(r#"["lan:a", ""]"#), "{s}");
+        assert_eq!(toml::from_str::<Layout>(&s).unwrap(), l);
+        assert!(toml::from_str::<Layout>("grid = 5").is_err());
+    }
+}
