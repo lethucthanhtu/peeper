@@ -32,6 +32,9 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
   the E: drive, never on C:. Tools go in their own folder under
   `E:\Applications\<Tool>`; project-local binaries go in `tools/` (gitignored).
   If an installer forces files onto C:, say so in your report.
+- Cargo build output never goes on C:. Before any cargo command set
+  `CARGO_TARGET_DIR=E:\Applications\CargoTarget\camdeck\<your-worktree-name>`
+  (one folder per worktree so parallel builds do not block each other).
 - Never print, log, commit or copy secrets: camera verification codes, cloud
   passwords, tokens, appKeys. Tests use fake credentials only. Real credentials
   come from the user secret store at runtime (Windows Credential Manager / DPAPI).
