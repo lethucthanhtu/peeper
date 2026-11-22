@@ -6,8 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+# Same as [workspace.lints] (Cargo cannot mix `workspace = true` with local lints).
+[lints.clippy]
+all = "warn"
+
+# Task 1 pre-declares the dependencies that T20a-T23 fill in; drop this once they land.
+[lints.cargo]
+unused_dependencies = "allow"
 
 [lib]
 name = "camdeck_app"
