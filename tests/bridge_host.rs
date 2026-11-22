@@ -2,3 +2,111 @@
 #![forbid(unsafe_code)]
 
 mod support;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use camdeck_bridge::host::job::JobSpawner;
+use camdeck_bridge::host::manifest::{MANIFEST_FILE, Manifest, load_manifest};
+use camdeck_bridge::host::spawner::Spawner;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+/// Finds the fake bridge next to this test or in an ancestor target folder. Newer cargo
+/// runs integration tests from `build\<pkg>\<hash>\out`, where `support::bin_path` misses it.
+fn fake_bridge_exe() -> std::path::PathBuf {
+    let name = format!("camdeck-bridge-fake{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .map(|dir| dir.join(&name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| support::bin_path("camdeck-bridge-fake"))
+}
+
+/// Copies the fake bridge into `<root>\fake` with a manifest and loads it.
+fn fake_manifest(root: &Path) -> Manifest {
+    let dir = root.join("fake");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(fake_bridge_exe(), dir.join("camdeck-bridge-fake.exe")).unwrap();
+    std::fs::write(
+        dir.join(MANIFEST_FILE),
+        "id = \"fake\"\nname = \"Fake\"\nversion = \"1.0.0\"\n\
+         protocol = { min = \"1.0\", max = \"1.0\" }\n\
+         exec = \"camdeck-bridge-fake.exe\"\nbrands = [\"Fake\"]\nmemory_limit_mb = 128\n",
+    )
+    .unwrap();
+    load_manifest(&dir).unwrap()
+}
+
+fn process_alive(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("run tasklist");
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn job_kills_child_when_handle_dropped() {
+    let home = support::temp_home();
+    let m = fake_manifest(home.path());
+    let args = ["--hang".to_owned()];
+    let child = JobSpawner::default()
+        .spawn(&m, &home.path().join("data"), &args)
+        .unwrap();
+    let pid = child.handle.pid();
+    if !process_alive(pid) {
+        let code = child.handle.wait().await;
+        panic!("bridge exited at once with {code:?}");
+    }
+    // Keep the pipes open so the bridge cannot exit on stdin EOF: only the job may kill it.
+    let (stdin, stdout, stderr) = (child.stdin, child.stdout, child.stderr);
+    drop(child.handle);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while process_alive(pid) {
+        assert!(Instant::now() < deadline, "bridge {pid} survived its job");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop((stdin, stdout, stderr));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn child_env_has_no_camdeck_vars() {
+    let home = support::temp_home();
+    let m = fake_manifest(home.path());
+    let data = home.path().join("data");
+    let args = ["--print-env".to_owned()];
+    let child = JobSpawner::default().spawn(&m, &data, &args).unwrap();
+    let mut lines = BufReader::new(child.stderr).lines();
+    let mut names = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            match line.strip_prefix("ENV ") {
+                Some(name) => names.push(name.to_owned()),
+                None if !names.is_empty() => break,
+                None => {}
+            }
+        }
+    })
+    .await
+    .expect("env names within 10 s");
+    if names.is_empty() {
+        let code = child.handle.wait().await;
+        panic!("bridge printed no env names; exit code {code:?}");
+    }
+    child.handle.kill();
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.to_ascii_uppercase().starts_with("CAMDECK")),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.eq_ignore_ascii_case("SystemRoot")),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.eq_ignore_ascii_case("TEMP")),
+        "{names:?}"
+    );
+    assert!(data.join("tmp").is_dir());
+}
