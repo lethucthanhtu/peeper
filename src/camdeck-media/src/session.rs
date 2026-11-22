@@ -27,6 +27,10 @@ pub const INVALID_DATA_HINT: u32 = 5;
 pub const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(30);
 pub const BACKOFF_JITTER: f64 = 0.2;
+/// Upper limit for a server-supplied `RateLimited.retry_after`. A bridge passes the value
+/// through from its JSON unchecked, so an absurd one (even `u64::MAX` ms) must not park the
+/// tile for ages. Five minutes is enough for real server rate limits.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
 
 /// The reconnect backoff every tile uses.
 pub fn default_backoff() -> Backoff {
@@ -45,6 +49,8 @@ pub enum State {
     },
     Refreshing {
         deadline: Instant,
+        /// Carried over from `Live`: the old session keeps playing during a refresh.
+        healthy_since: Instant,
     },
     Reconnecting {
         attempt: u32,
@@ -198,7 +204,8 @@ impl Machine {
                             self.leave_live(*healthy_since, now);
                             vec![Action::CloseSession]
                         }
-                        State::Refreshing { .. } => {
+                        State::Refreshing { healthy_since, .. } => {
+                            self.leave_live(*healthy_since, now);
                             vec![Action::AbortRefresh, Action::CloseSession]
                         }
                         _ => vec![],
@@ -254,7 +261,10 @@ impl Machine {
                 Event::ExpiresSoon => {
                     let deadline = now + REFRESH_TIMEOUT;
                     (
-                        State::Refreshing { deadline },
+                        State::Refreshing {
+                            deadline,
+                            healthy_since,
+                        },
                         vec![Action::StartRefresh, Action::ScheduleTick(deadline)],
                     )
                 }
@@ -266,10 +276,15 @@ impl Machine {
                 Event::Close => (State::Closed, vec![Action::CloseSession]),
                 _ => (state, vec![]),
             },
-            State::Refreshing { deadline } => {
+            State::Refreshing {
+                deadline,
+                healthy_since,
+            } => {
+                // The old session kept showing frames throughout, so `healthy_since` survives
+                // both a commit and an abort.
                 let back_to_live = State::Live {
                     since: now,
-                    healthy_since: now,
+                    healthy_since,
                 };
                 match ev {
                     Event::FirstFrame => {
@@ -281,16 +296,19 @@ impl Machine {
                         (back_to_live, vec![Action::AbortRefresh])
                     }
                     Event::MediaError(e) => {
+                        self.leave_live(healthy_since, now);
                         let (s, mut a) = self.fail(&Error::Media(e), true, now, rnd);
                         a.insert(0, Action::AbortRefresh);
                         (s, a)
                     }
                     Event::Stall | Event::StreamEnded => {
+                        self.leave_live(healthy_since, now);
                         let (s, mut a) = self.fail(&Error::Timeout, true, now, rnd);
                         a.insert(0, Action::AbortRefresh);
                         (s, a)
                     }
                     Event::GpuLost => {
+                        self.leave_live(healthy_since, now);
                         self.lost_from_live = false;
                         (
                             State::DeviceLost,
@@ -330,12 +348,18 @@ impl Machine {
             State::DeviceLost => match ev {
                 Event::GpuRestored if self.lost_from_live => {
                     self.lost_from_live = false;
+                    let mut actions = vec![Action::ResumeDecoder];
+                    // The pause tick armed before the reset was ignored in `DeviceLost`;
+                    // re-arm it so a tile that is still hidden is not left decoding.
+                    if let Some(h) = self.hidden_since {
+                        actions.push(Action::ScheduleTick((h + HIDDEN_PAUSE).max(now)));
+                    }
                     (
                         State::Live {
                             since: now,
                             healthy_since: now,
                         },
-                        vec![Action::ResumeDecoder],
+                        actions,
                     )
                 }
                 Event::GpuRestored => self.open(now),
@@ -410,7 +434,9 @@ impl Machine {
                 actions.push(Action::ShowHint(Hint::FfmpegMissing));
                 return (State::ProviderUnavailable, actions);
             }
-            Error::RateLimited { retry_after } => min_delay = *retry_after,
+            Error::RateLimited { retry_after } => {
+                min_delay = (*retry_after).min(MAX_RETRY_AFTER);
+            }
             Error::Media(MediaError::InvalidData) => {
                 self.invalid_streak = self.invalid_streak.saturating_add(1);
                 if self.invalid_streak == INVALID_DATA_HINT {
@@ -425,7 +451,9 @@ impl Machine {
             | Error::Internal(_) => {}
         }
         let delay = self.backoff.next_delay(rnd).max(min_delay);
-        let next_at = now + delay;
+        // `delay` is bounded (backoff max or `MAX_RETRY_AFTER`), so the add cannot overflow in
+        // practice; the guard only keeps this pure function from ever panicking.
+        let next_at = now.checked_add(delay).unwrap_or(now);
         actions.push(Action::ScheduleTick(next_at));
         (
             State::Reconnecting {
@@ -481,6 +509,7 @@ mod tests {
             },
             State::Refreshing {
                 deadline: t0 + REFRESH_TIMEOUT,
+                healthy_since: t0,
             },
             reconnecting_1(t0),
             State::AuthFailed,
@@ -549,6 +578,7 @@ mod tests {
         };
         let refreshing = State::Refreshing {
             deadline: t0 + REFRESH_TIMEOUT,
+            healthy_since: t0,
         };
         let rc = reconnecting_1(t0);
         let ssu = State::SecretStoreUnavailable {
@@ -1017,7 +1047,8 @@ mod tests {
         assert_eq!(
             s,
             State::Refreshing {
-                deadline: t + REFRESH_TIMEOUT
+                deadline: t + REFRESH_TIMEOUT,
+                healthy_since: t
             }
         );
         assert_eq!(a, vec![StartRefresh, ScheduleTick(t + REFRESH_TIMEOUT)]);
@@ -1025,14 +1056,19 @@ mod tests {
         // New session shows its first frame: commit.
         let t1 = t + secs(2);
         let (s1, a) = mc.next(s.clone(), Event::FirstFrame, t1, 0.5);
-        assert_eq!((s1, a), (live(t1), vec![CommitRefresh]));
+        // The original `healthy_since` survives a commit and an abort.
+        let kept = |since| State::Live {
+            since,
+            healthy_since: t,
+        };
+        assert_eq!((s1, a), (kept(t1), vec![CommitRefresh]));
 
         // Tick before the deadline: nothing; at the deadline: abort, old session keeps playing.
         let (s2, a) = mc.next(s.clone(), Event::Tick, t + secs(9), 0.5);
         assert_eq!((s2, a), (s.clone(), vec![]));
         let t2 = t + REFRESH_TIMEOUT;
         let (s2, a) = mc.next(s.clone(), Event::Tick, t2, 0.5);
-        assert_eq!((s2, a), (live(t2), vec![AbortRefresh]));
+        assert_eq!((s2, a), (kept(t2), vec![AbortRefresh]));
 
         // The old session ends during the refresh.
         let (s3, a) = mc.next(s, Event::StreamEnded, t1, 0.5);
@@ -1070,6 +1106,7 @@ mod tests {
         let mut mc = m();
         let rf = State::Refreshing {
             deadline: t + secs(20),
+            healthy_since: t,
         };
         let (s, _) = mc.next(rf, Event::Hidden, t, 0.5);
         let (s, a) = mc.next(s, Event::Tick, t + secs(10), 0.5);
@@ -1111,6 +1148,7 @@ mod tests {
         let (s, a) = mc.next(
             State::Refreshing {
                 deadline: t + secs(10),
+                healthy_since: t,
             },
             Event::GpuLost,
             t,
@@ -1275,5 +1313,162 @@ mod tests {
         assert_eq!((s, a), (rc.clone(), vec![]));
         let (s, a) = mc.next(rc, Event::Tick, t + secs(2), 0.5);
         assert_eq!((s, a), (State::Opening { since: t + secs(2) }, vec![Open]));
+    }
+
+    /// Four failures, then a fresh session that shows its first frame at `t0`.
+    fn live_after_four_failures(mc: &mut Machine, t0: Instant) -> State {
+        for _ in 0..4 {
+            fail_once(mc, t0, 0.5);
+        }
+        let (s, _) = mc.next(State::Opening { since: t0 }, Event::FirstFrame, t0, 0.5);
+        s
+    }
+
+    #[test]
+    fn healthy_reset_survives_refresh_failure_exits() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live_after_four_failures(&mut mc, t0);
+        let (s, _) = mc.next(s, Event::ExpiresSoon, t0 + secs(100), 0.5);
+        assert_eq!(s.kind(), StateKind::Refreshing);
+        let t1 = t0 + secs(101);
+        for ev in [
+            Event::StreamEnded,
+            Event::Stall,
+            Event::MediaError(MediaError::Decoder("x".into())),
+        ] {
+            let name = ev_name(&ev);
+            let (s2, _) = mc.clone().next(s.clone(), ev, t1, 0.5);
+            assert_eq!(
+                s2,
+                State::Reconnecting {
+                    attempt: 1,
+                    next_at: t1 + S
+                },
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn refresh_abort_keeps_healthy_since() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live_after_four_failures(&mut mc, t0);
+        let (s, _) = mc.next(s, Event::ExpiresSoon, t0 + secs(5), 0.5);
+        let t1 = t0 + secs(5) + REFRESH_TIMEOUT;
+        let (s, a) = mc.next(s, Event::Tick, t1, 0.5);
+        assert_eq!(
+            (s.clone(), a),
+            (
+                State::Live {
+                    since: t1,
+                    healthy_since: t0
+                },
+                vec![AbortRefresh]
+            )
+        );
+        // Healthy since t0 (61 s ago), not since the abort (46 s ago): the backoff resets.
+        let t2 = t0 + secs(61);
+        let (s, _) = mc.next(s, Event::Stall, t2, 0.5);
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t2 + S
+            }
+        );
+    }
+
+    #[test]
+    fn refresh_commit_keeps_healthy_since() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live_after_four_failures(&mut mc, t0);
+        let (s, _) = mc.next(s, Event::ExpiresSoon, t0 + secs(5), 0.5);
+        let t1 = t0 + secs(7);
+        let (s, a) = mc.next(s, Event::FirstFrame, t1, 0.5);
+        assert_eq!(
+            (s.clone(), a),
+            (
+                State::Live {
+                    since: t1,
+                    healthy_since: t0
+                },
+                vec![CommitRefresh]
+            )
+        );
+        let t2 = t0 + secs(61);
+        let (s, _) = mc.next(s, Event::StreamEnded, t2, 0.5);
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t2 + S
+            }
+        );
+    }
+
+    #[test]
+    fn short_healthy_refresh_failure_keeps_counting() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live_after_four_failures(&mut mc, t0);
+        let (s, _) = mc.next(s, Event::ExpiresSoon, t0 + secs(20), 0.5);
+        let (s, _) = mc.next(s, Event::StreamEnded, t0 + secs(21), 0.5);
+        let State::Reconnecting { attempt, .. } = s else {
+            panic!("{s:?}")
+        };
+        assert_eq!(attempt, 5);
+    }
+
+    #[test]
+    fn hidden_pause_rearmed_after_gpu_restore() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, a) = mc.next(live(t0), Event::Hidden, t0, 0.5);
+        assert_eq!(a, vec![ScheduleTick(t0 + HIDDEN_PAUSE)]);
+        let (s, _) = mc.next(s, Event::GpuLost, t0 + secs(5), 0.5);
+        // The pause tick fires while the device is lost and is ignored.
+        let (s, a) = mc.next(s, Event::Tick, t0 + secs(10), 0.5);
+        assert_eq!((s.clone(), a), (State::DeviceLost, vec![]));
+        let t1 = t0 + secs(12);
+        let (s, a) = mc.next(s, Event::GpuRestored, t1, 0.5);
+        assert_eq!(s, live(t1));
+        assert_eq!(a, vec![ResumeDecoder, ScheduleTick(t1)]);
+        // That tick pauses the tile.
+        let (s, a) = mc.next(s, Event::Tick, t1, 0.5);
+        assert_eq!((s, a), (State::Paused, vec![CloseSession]));
+    }
+
+    #[test]
+    fn gpu_restore_before_pause_due_keeps_original_deadline() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, _) = mc.next(live(t0), Event::Hidden, t0, 0.5);
+        let (s, _) = mc.next(s, Event::GpuLost, t0 + secs(2), 0.5);
+        let (_, a) = mc.next(s, Event::GpuRestored, t0 + secs(4), 0.5);
+        assert_eq!(a, vec![ResumeDecoder, ScheduleTick(t0 + HIDDEN_PAUSE)]);
+    }
+
+    #[test]
+    fn rate_limited_retry_after_is_capped() {
+        let t = Instant::now();
+        let (s, a) = m().next(
+            State::Opening { since: t },
+            Event::OpenErr(Error::RateLimited {
+                retry_after: Duration::from_millis(u64::MAX),
+            }),
+            t,
+            0.5,
+        );
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t + MAX_RETRY_AFTER
+            }
+        );
+        assert_eq!(a, vec![ScheduleTick(t + MAX_RETRY_AFTER)]);
     }
 }

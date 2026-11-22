@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::onvif::parse::parse_device_info;
 use crate::onvif::soap::{envelope, get_device_information, xml_escape};
+use crate::onvif::{MAX_SOAP_BYTES, read_capped};
 use crate::presets::suggest_preset;
 
 /// The WS-Discovery multicast group and port.
@@ -81,6 +82,8 @@ impl WsDiscovery {
         let client = reqwest::Client::builder()
             .timeout(DEVICE_INFO_TIMEOUT)
             .no_proxy()
+            // A LAN host must not steer the probe to another address.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| Error::Internal(format!("HTTP client: {e}")))?;
         Ok(futures::future::join_all(endpoints.into_iter().map(|m| enrich(&client, m))).await)
@@ -225,7 +228,7 @@ async fn enrich(client: &reqwest::Client, m: ProbeMatch) -> DiscoveredDevice {
         .send()
         .await;
     let bytes = match resp {
-        Ok(r) if r.status().is_success() => r.bytes().await.ok(),
+        Ok(r) if r.status().is_success() => read_capped(r, MAX_SOAP_BYTES).await.ok(),
         Ok(r) => {
             tracing::debug!(status = r.status().as_u16(), "GetDeviceInformation refused");
             None

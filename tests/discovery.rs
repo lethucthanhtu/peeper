@@ -163,3 +163,65 @@ fn match_serials_pairs_by_serial() {
     // A device without a serial never matches, even an empty imported serial.
     assert_eq!(match_serials(&[""], &[device(None)]), vec![(0, None)]);
 }
+
+#[tokio::test]
+async fn enrich_does_not_follow_redirects() {
+    // A LAN host answers GetDeviceInformation with a 307 to another address: discovery must not
+    // re-POST there.
+    let target = device_info_server().await;
+    let redirector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/onvif/device_service", target.uri())),
+        )
+        .mount(&redirector)
+        .await;
+    let xaddr = format!("{}/onvif/device_service", redirector.uri());
+    let (addr, task) = responder(move |id| vec![probe_match(id, &xaddr)]).await;
+
+    let found = WsDiscovery::new(Targets::Unicast(vec![addr]))
+        .scan(Duration::from_millis(500))
+        .await
+        .unwrap();
+
+    task.await.unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].serial, None, "{found:?}");
+    let hits = target.received_requests().await.unwrap();
+    assert!(
+        hits.is_empty(),
+        "the redirect target was contacted: {hits:?}"
+    );
+}
+
+#[tokio::test]
+async fn enrich_rejects_an_oversized_reply() {
+    // Valid XML, but larger than the 1 MiB reply limit: the candidate is kept without details.
+    let padding = " ".repeat(1024 * 1024 + 1);
+    let body = DEVICE_INFO.replace(
+        "<tds:Manufacturer>",
+        &format!("{padding}<tds:Manufacturer>"),
+    );
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/soap+xml; charset=utf-8")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+    let xaddr = format!("{}/onvif/device_service", server.uri());
+    let (addr, task) = responder(move |id| vec![probe_match(id, &xaddr)]).await;
+
+    let found = WsDiscovery::new(Targets::Unicast(vec![addr]))
+        .scan(Duration::from_millis(500))
+        .await
+        .unwrap();
+
+    task.await.unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].serial, None, "{found:?}");
+    assert_eq!(found[0].manufacturer, None, "{found:?}");
+}

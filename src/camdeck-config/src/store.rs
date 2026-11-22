@@ -229,24 +229,40 @@ fn backup_corrupt(path: &Path) -> io::Result<PathBuf> {
         n += 1;
     }
     std::fs::rename(path, &bak)?;
-    prune_backups(dir, &prefix)?;
+    prune_backups(dir, &prefix, &bak)?;
     Ok(bak)
 }
 
-/// Keeps the newest [`KEEP_BACKUPS`], ordered by modified time, then name (a longer name is a
-/// later `-N` suffix within the same second).
-fn prune_backups(dir: &Path, prefix: &str) -> io::Result<()> {
+/// Keeps the newest [`KEEP_BACKUPS`], ordered by the `YYYYMMDD-HHMMSS` stamp in the file name
+/// (not the file's mtime, which a rename preserves), then the numeric `-N` suffix. The backup
+/// just created (`keep`) is never removed.
+fn prune_backups(dir: &Path, prefix: &str, keep: &Path) -> io::Result<()> {
+    let keep_name = file_name(keep);
     let mut found = Vec::new();
+    let mut total = 0usize;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(prefix) {
-            let modified = entry.metadata()?.modified()?;
-            found.push((modified, name.len(), name, entry.path()));
+        let Some(rest) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        total += 1;
+        if name == keep_name {
+            continue;
         }
+        // The stamp is fixed width (15 chars); a first backup has no suffix (counts as 1).
+        let (stamp, suffix) = match (rest.get(..15), rest.get(15..)) {
+            (Some(s), Some(r)) => (s.to_owned(), r),
+            _ => (rest.to_owned(), ""),
+        };
+        let n = suffix
+            .strip_prefix('-')
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(1);
+        found.push((stamp, n, name, entry.path()));
     }
     found.sort();
-    let excess = found.len().saturating_sub(KEEP_BACKUPS);
+    let excess = total.saturating_sub(KEEP_BACKUPS);
     for (_, _, _, p) in found.into_iter().take(excess) {
         std::fs::remove_file(p)?;
     }
@@ -350,6 +366,32 @@ mod tests {
         let last = last.unwrap();
         let last = last.file_name().unwrap().to_string_lossy().into_owned();
         assert!(b.contains(&last), "{b:?} lacks {last}");
+    }
+
+    #[test]
+    fn backup_of_old_mtime_file_is_not_pruned() {
+        let (t, s) = store();
+        for n in 0..3 {
+            let name = format!("config.toml.bak-20991231-00000{n}");
+            std::fs::write(t.path().join(name), "old backup").unwrap();
+        }
+        let cfg = s.data_dir().config();
+        std::fs::write(&cfg, "not = [toml").unwrap();
+        let day_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&cfg)
+            .unwrap()
+            .set_modified(day_ago)
+            .unwrap();
+        let o = s.load_config();
+        let bak = o.backup.expect("corrupt file should be backed up");
+        assert!(bak.exists(), "reported backup {} was pruned", bak.display());
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "not = [toml");
+        let b = backups(t.path());
+        assert_eq!(b.len(), 3, "{b:?}");
+        // The oldest of the other backups is the one that goes.
+        assert!(!b.iter().any(|n| n.ends_with("-000000")), "{b:?}");
     }
 
     #[test]

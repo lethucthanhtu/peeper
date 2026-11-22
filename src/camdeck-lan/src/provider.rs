@@ -179,8 +179,15 @@ impl Provider for LanProvider {
                 .device(id)
                 .ok_or_else(|| Error::Protocol("unknown device".into()))?;
             let secret = spec.secret.clone();
+            let previous = dev.spec();
             dev.update(spec)?;
-            self.apply_secret(&dev, secret).await?;
+            if let Err(e) = self.apply_secret(&dev, secret).await {
+                // The secret was refused, so the store is untouched; keep the old settings too.
+                if let Err(restore) = dev.update(previous) {
+                    tracing::warn!(error = %restore, "could not restore the device settings");
+                }
+                return Err(e);
+            }
             self.emit(ProviderEvent::DeviceUpdated(id.clone()));
             Ok(())
         })
@@ -224,5 +231,52 @@ impl Provider for LanProvider {
 
     fn subscribe(&self) -> broadcast::Receiver<ProviderEvent> {
         self.tx.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use camdeck_core::ids::PresetKey;
+    use camdeck_core::secret::InMemorySecretStore;
+    use secrecy::ExposeSecret;
+
+    use super::*;
+
+    fn spec(host: &str, secret: Option<SecretString>) -> DeviceSpec {
+        DeviceSpec {
+            name: "Test".into(),
+            host: host.into(),
+            rtsp_port: 554,
+            onvif_port: 80,
+            username: Some("admin".into()),
+            preset: PresetKey::new("ezviz-h8c"),
+            main_path: None,
+            sub_path: None,
+            secret,
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_secret_store_leaves_device_unchanged() {
+        let store = Arc::new(InMemorySecretStore::new());
+        let provider = LanProvider::new(store.clone(), None);
+        let dev = provider
+            .add_device(spec("192.168.1.20", Some(SecretString::from("FAKE-CODE"))))
+            .await
+            .unwrap();
+        let id = dev.id().clone();
+        let mut events = provider.subscribe();
+
+        let too_big = SecretString::from("x".repeat(2561));
+        let res = provider
+            .update_device(&id, spec("192.168.1.99", Some(too_big)))
+            .await;
+
+        assert!(res.is_err());
+        let lan = provider.device(&id).unwrap();
+        assert_eq!(lan.spec().host, "192.168.1.20");
+        let stored = store.get(&lan.credential_ref()).unwrap();
+        assert_eq!(stored.expose_secret(), "FAKE-CODE");
+        assert!(events.try_recv().is_err(), "no event for a failed update");
     }
 }
