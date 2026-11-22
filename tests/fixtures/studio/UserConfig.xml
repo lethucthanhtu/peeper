@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic EZVIZ Studio UserConfig.xml: fake names, serials and keys only. -->
+<UserData>
+	<Device Key="SENTINEL-7f3a9c-DO-NOT-LEAK" Name="Cổng trước" PermanentKey="SENTINEL-7f3a9c-DO-NOT-LEAK" Serial="FAKESN0001"/>
+	<Device Key="SENTINEL-7f3a9c-DO-NOT-LEAK" PermanentKey="SENTINEL-7f3a9c-DO-NOT-LEAK">
+		<Name>Sân sau &amp; cổng</Name>
+		<SerialNo>FAKESN0002</SerialNo>
+		<Key>SENTINEL-7f3a9c-DO-NOT-LEAK</Key>
+		<PermanentKey>SENTINEL-7f3a9c-DO-NOT-LEAK</PermanentKey>
+	</Device>
+	<Device Key="SENTINEL-7f3a9c-DO-NOT-LEAK" Name="No serial, skipped"/>
+	<Settings Name="Not a device" Serial="FAKESN9999"/>
+</UserData>
