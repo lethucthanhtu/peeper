@@ -1,5 +1,6 @@
 //! Decode paths: CPU (`cpu`) and D3D11VA (`hw`), both producing tile-sized BGRA frames.
 pub mod cpu;
+pub mod d3d11;
 pub(crate) mod ff;
 
 use crate::frame::{BufPool, DecodedFrame};
