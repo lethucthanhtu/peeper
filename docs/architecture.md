@@ -77,7 +77,7 @@ Eight packages; the cuts from the first draft are recorded in ADR-0011.
 | `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest` (no TLS features in v1), `diqwest`, `quick-xml`, `sha1`, `base64`, `rand`, `socket2`, `tokio`, `uuid`, `tracing` |
 | `camdeck-bridge` (`src/camdeck-bridge`) | lib | Module `proto`: `camdeck-bridge/1` message types, Content-Length framing codec, error codes, generated JSON Schema. Module `host` (default feature `host`): manifests, Job Object spawn, JSON-RPC client, supervisor, `BridgeProvider`. Third-party Rust bridges use `default-features = false` and get `proto` only. | core (only with `host`) | `serde`, `serde_json`, `tokio`, `thiserror`, `schemars`; with `host`: `windows`, `toml`, `tracing` |
 | `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring`, `quick-xml`, `tracing` |
-| `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single-instance mutex. The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
+| `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single instance (named mutex plus hidden top-level window). The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
 | `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
 | `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, device-loss fault injection, perf probes). | all | `wiremock`, `tokio` |
 
@@ -108,7 +108,7 @@ Dependency rules, enforced in CI with `cargo deny` bans and a workspace dep chec
 
 - No crate except `camdeck-app` depends on `eframe`/`egui`/`glow`.
 - `unsafe` is allowed only in `camdeck-media`, the `host::job` module of `camdeck-bridge`,
-  and the GL upload module plus the single-instance mutex in `camdeck-app`. Everywhere
+  and the GL upload module plus the single-instance module (mutex and hidden window) in `camdeck-app`. Everywhere
   else, `#![forbid(unsafe_code)]` (or `#[deny(unsafe_code)]` at module level).
 - `camdeck-bridge` with `default-features = false` depends on no other workspace crate.
 - No `rusqlite`, no TLS stack (`rustls`/`native-tls`) in the v1 dependency graph.
@@ -495,14 +495,15 @@ numbers for the CPU path. Results go to `docs/spikes/s1.md`.
 
 ### 4.7 Cold start (< 1 s to first painted window)
 
-- FFmpeg DLLs are **delay-loaded**: `/DELAYLOAD:avcodec-62.dll /DELAYLOAD:avformat-62.dll
-  /DELAYLOAD:avutil-60.dll /DELAYLOAD:swscale-9.dll` (exact names follow the pinned FFmpeg
-  build; linker flags do not accept wildcards) plus `delayimp.lib`. Before the first FFmpeg
+- FFmpeg DLLs are **delay-loaded**: `/DELAYLOAD:avcodec-63.dll /DELAYLOAD:avutil-61.dll
+  /DELAYLOAD:swscale-10.dll` (FFmpeg n9.0.2; linker flags do not accept wildcards) plus
+  `delayimp.lib`. `avformat` is not linked (retina demuxes). `swresample-7.dll` is not
+  imported by CamDeck but `avcodec-63.dll` imports it, so all four DLLs ship next to the exe. Before the first FFmpeg
   call the app checks that the DLLs exist next to the exe (`LoadLibraryExW` with
   `LOAD_LIBRARY_SEARCH_APPLICATION_DIR`); if they are missing, tiles show "FFmpeg missing"
   instead of a delay-load exception.
 - The D3D11 device is created lazily (§4.1), not before the first paint.
-- Startup order: single-instance mutex (§6.1), read `config.toml` and `layout.toml` (a few
+- Startup order: single-instance check (named mutex, then the hidden window, §6.1), read `config.toml` and `layout.toml` (a few
   KB), create the window and GL context, paint the grid skeleton with device names, then
   start the stream opens in the background.
 - Keyring reads happen per stream open, not at startup. Bridges spawn after the first paint.
@@ -661,7 +662,7 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
 
 | Path | Content | Writer |
 |---|---|---|
-| `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (`.tmp` + `ReplaceFileW`) |
+| `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (`.tmp` + `sync_all` + `std::fs::rename`, i.e. `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`) |
 | `<DataDir>\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
 | `<DataDir>\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
 | `<DataDir>\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` | tracing |
@@ -675,10 +676,14 @@ writes to `%APPDATA%` or `%LOCALAPPDATA%`; only the secrets live in Windows Cred
 Manager, which the OS manages. If `<DataDir>` is not writable, CamDeck shows an error naming
 the path and exits; it never falls back to C:. Reasons for TOML: ADR-0008.
 
-- **Single instance.** The app creates the named mutex
-  `Local\CamDeck-<first 16 hex of sha256(canonical CAMDECK_HOME)>`. If it already exists, the
-  second process finds the first window (by a window class name derived from the same hash),
-  restores it, brings it to the front and exits. Different `CAMDECK_HOME`s may run side by side.
+- **Single instance.** The app creates the named mutex `Local\CamDeck-<hash16>`, where
+  `<hash16>` is the first 16 hex of sha256(canonical `CAMDECK_HOME`). The primary also creates
+  a hidden **top-level** window of class `CamDeck-<hash16>` on its own thread (not an
+  `HWND_MESSAGE` window: `FindWindowW` cannot find those and they miss broadcasts). If the
+  mutex already exists, the second process finds that window with `FindWindowW`, posts
+  `WM_APP + 1` and exits; the primary then restores and focuses its own eframe window. The
+  same hidden window receives `WM_POWERBROADCAST` (`PBT_APMRESUMEAUTOMATIC`) for resume
+  handling. Different `CAMDECK_HOME`s may run side by side.
 - **Versioning and migration.** Each file has `version`. Load reads `version` first and runs
   the migration chain `migrate_v1_to_v2`, … up to the current version (a match on the number;
   v1 has none). A file whose version is newer than the app is opened read-only with a banner.
@@ -707,7 +712,7 @@ username = "admin"               # not secret
 decode = "auto"                  # "auto" | "cpu" (§4.2)
 
 [snapshots]
-dir = 'C:\Users\me\Pictures\CamDeck'   # default; importer may seed from Studio PhotoPath
+dir = 'E:\Applications\CamDeck\data\snapshots'   # default <DataDir>\snapshots; importer may seed from Studio PhotoPath (never C:)
 ```
 
 Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never code
@@ -728,7 +733,7 @@ template is the fallback when ONVIF is off. ONVIF over HTTPS is not supported in
 the tile is playing (not the tile-sized buffer): the decoder keeps the last decoded frame
 reference and, on request, converts it with swscale and encodes JPEG quality 90 with
 FFmpeg `mjpeg`. File name `<camera name, sanitised>_YYYYMMDD_HHMMSS.jpg`; default folder
-`%USERPROFILE%\Pictures\CamDeck`. If a device-side snapshot is probed (`device_side`) and
+`<DataDir>\snapshots` (nothing CamDeck writes goes on C:; C: paths are rejected). If a device-side snapshot is probed (`device_side`) and
 fails, the frame snapshot is used and one WARN is logged.
 
 ### 6.2 Secret store
