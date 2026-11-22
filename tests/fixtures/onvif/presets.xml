@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recorded-shape ONVIF PTZ GetPresets response. -->
+<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl">
+<env:Body>
+<tptz:GetPresetsResponse>
+<tptz:Preset token="1"><tt:Name>Cổng trước</tt:Name><tt:PTZPosition><tt:PanTilt x="0.1" y="-0.2" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"/></tt:PTZPosition></tptz:Preset>
+<tptz:Preset token="2"><tt:Name>Garage &amp; yard</tt:Name></tptz:Preset>
+<tptz:Preset token="3"/>
+</tptz:GetPresetsResponse>
+</env:Body>
+</env:Envelope>
