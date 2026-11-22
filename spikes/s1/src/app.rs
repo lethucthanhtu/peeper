@@ -225,7 +225,7 @@ impl S1App {
         }
         let (tex, _) = self.tiles[i].tex.unwrap();
         let need = f.stride as usize * (h as usize - 1) + w as usize * 4;
-        if f.stride % 4 != 0 || f.data.len() < need {
+        if !f.stride.is_multiple_of(4) || f.data.len() < need {
             return Err(anyhow!("frame buffer too small or misaligned"));
         }
         let t0 = Instant::now();
