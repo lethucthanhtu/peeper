@@ -1,0 +1,1 @@
+{"accountId":"acc-1","fields":{"username":"fake-user","password":"FAKE-TOKEN"},"streams":{"CAM-0001":{"main":"rtsp://127.0.0.1:8554/fake1-main","sub":"rtsp://127.0.0.1:8554/fake1-sub"}}}
