@@ -1,1 +1,435 @@
 //! Owner: T6. Load and save with corrupt-file backup.
+//!
+//! - Missing file: defaults.
+//! - Unparseable file (bad TOML, wrong types, bad `version`): renamed to
+//!   `<name>.bak-YYYYMMDD-HHMMSS` (UTC; `-2`, `-3`, … if taken), the newest 3 backups are kept,
+//!   defaults load and `backup` names the file for the banner.
+//! - Newer `version`: parsed best-effort and opened read-only; saving it is refused.
+//! - Unknown keys: tolerated, reported as one warning (and one WARN log line).
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::atomic::write_atomic;
+use crate::migrate::{MigrateError, migrate};
+pub use crate::model::{Config, Layout};
+use crate::paths::DataDir;
+
+const KEEP_BACKUPS: usize = 3;
+
+#[derive(Debug)]
+pub struct LoadOutcome<T> {
+    pub value: T,
+    /// The file was written by a newer CamDeck (or could not be read); saves are refused.
+    pub read_only: bool,
+    /// Where a corrupt file was moved to.
+    pub backup: Option<PathBuf>,
+    /// Human-readable notes, e.g. unknown keys that were ignored.
+    pub warnings: Vec<String>,
+}
+
+impl<T: Default> LoadOutcome<T> {
+    fn defaults() -> Self {
+        LoadOutcome {
+            value: T::default(),
+            read_only: false,
+            backup: None,
+            warnings: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("the file was written by a newer CamDeck and is open read-only")]
+    ReadOnly,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+#[derive(Debug)]
+pub struct ConfigStore {
+    dir: DataDir,
+    config_read_only: AtomicBool,
+    layout_read_only: AtomicBool,
+}
+
+impl ConfigStore {
+    pub fn new(dir: DataDir) -> ConfigStore {
+        ConfigStore {
+            dir,
+            config_read_only: AtomicBool::new(false),
+            layout_read_only: AtomicBool::new(false),
+        }
+    }
+
+    pub fn data_dir(&self) -> &DataDir {
+        &self.dir
+    }
+
+    pub fn load_config(&self) -> LoadOutcome<Config> {
+        load_file(&self.dir.config(), &self.config_read_only)
+    }
+
+    pub fn load_layout(&self) -> LoadOutcome<Layout> {
+        load_file(&self.dir.layout(), &self.layout_read_only)
+    }
+
+    pub fn save_config(&self, c: &Config) -> Result<(), SaveError> {
+        save_file(&self.dir, &self.dir.config(), &self.config_read_only, c)
+    }
+
+    pub fn save_layout(&self, l: &Layout) -> Result<(), SaveError> {
+        save_file(&self.dir, &self.dir.layout(), &self.layout_read_only, l)
+    }
+}
+
+enum Parsed<T> {
+    Ok { value: T, unknown: Vec<String> },
+    Newer { value: T, version: u32 },
+}
+
+fn parse<T: Serialize + DeserializeOwned + Default>(bytes: Vec<u8>) -> Result<Parsed<T>, String> {
+    let text = String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8".to_owned())?;
+    let table: toml::Table = toml::from_str(&text).map_err(|e| e.message().to_owned())?;
+    match migrate(table.clone()) {
+        Ok(migrated) => {
+            let input = toml::Value::Table(migrated);
+            let value: T = input
+                .clone()
+                .try_into()
+                .map_err(|e: toml::de::Error| e.message().to_owned())?;
+            let known = toml::Value::try_from(&value).map_err(|e| e.to_string())?;
+            let mut unknown = Vec::new();
+            unknown_keys(&input, &known, "", &mut unknown);
+            Ok(Parsed::Ok { value, unknown })
+        }
+        Err(MigrateError::Newer(version)) => {
+            let value = toml::Value::Table(table).try_into().unwrap_or_default();
+            Ok(Parsed::Newer { value, version })
+        }
+        Err(e @ MigrateError::InvalidVersion) => Err(e.to_string()),
+    }
+}
+
+/// Keys present in `input` but not produced by re-serializing the parsed value.
+fn unknown_keys(input: &toml::Value, known: &toml::Value, prefix: &str, out: &mut Vec<String>) {
+    match (input, known) {
+        (toml::Value::Table(i), toml::Value::Table(k)) => {
+            for (key, v) in i {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                match k.get(key) {
+                    Some(kv) => unknown_keys(v, kv, &path, out),
+                    None => out.push(path),
+                }
+            }
+        }
+        (toml::Value::Array(i), toml::Value::Array(k)) => {
+            for (n, (iv, kv)) in i.iter().zip(k).enumerate() {
+                unknown_keys(iv, kv, &format!("{prefix}[{n}]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn load_file<T: Serialize + DeserializeOwned + Default>(
+    path: &Path,
+    latch: &AtomicBool,
+) -> LoadOutcome<T> {
+    let outcome = load_inner(path);
+    latch.store(outcome.read_only, Ordering::SeqCst);
+    outcome
+}
+
+fn load_inner<T: Serialize + DeserializeOwned + Default>(path: &Path) -> LoadOutcome<T> {
+    let name = file_name(path);
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return LoadOutcome::defaults(),
+        Err(e) => {
+            // Never overwrite a file we could not read.
+            tracing::warn!(file = %name, error = %e, "cannot read file; opening read-only");
+            let mut o = LoadOutcome::defaults();
+            o.read_only = true;
+            o.warnings.push(format!("{name}: cannot read file: {e}"));
+            return o;
+        }
+    };
+    match parse::<T>(bytes) {
+        Ok(Parsed::Ok { value, unknown }) => {
+            let mut warnings = Vec::new();
+            if !unknown.is_empty() {
+                let keys = unknown.join(", ");
+                tracing::warn!(file = %name, keys = %keys, "unknown keys ignored");
+                warnings.push(format!("{name}: unknown keys ignored: {keys}"));
+            }
+            LoadOutcome {
+                value,
+                read_only: false,
+                backup: None,
+                warnings,
+            }
+        }
+        Ok(Parsed::Newer { value, version }) => {
+            tracing::warn!(file = %name, version, "file is from a newer CamDeck; opening read-only");
+            LoadOutcome {
+                value,
+                read_only: true,
+                backup: None,
+                warnings: Vec::new(),
+            }
+        }
+        Err(reason) => {
+            let mut o = LoadOutcome::defaults();
+            match backup_corrupt(path) {
+                Ok(bak) => {
+                    tracing::warn!(file = %name, reason = %reason, backup = %bak.display(),
+                        "corrupt file backed up; defaults loaded");
+                    o.backup = Some(bak);
+                }
+                Err(e) => {
+                    tracing::warn!(file = %name, error = %e, "corrupt file could not be backed up; opening read-only");
+                    o.read_only = true;
+                    o.warnings
+                        .push(format!("{name}: corrupt file could not be backed up: {e}"));
+                }
+            }
+            o
+        }
+    }
+}
+
+fn backup_corrupt(path: &Path) -> io::Result<PathBuf> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let prefix = format!("{}.bak-", file_name(path));
+    let fmt = time::macros::format_description!("[year][month][day]-[hour][minute][second]");
+    let stamp = time::OffsetDateTime::now_utc()
+        .format(&fmt)
+        .map_err(io::Error::other)?;
+    let base = format!("{prefix}{stamp}");
+    let mut bak = dir.join(&base);
+    let mut n = 2;
+    while bak.exists() {
+        bak = dir.join(format!("{base}-{n}"));
+        n += 1;
+    }
+    std::fs::rename(path, &bak)?;
+    prune_backups(dir, &prefix)?;
+    Ok(bak)
+}
+
+/// Keeps the newest [`KEEP_BACKUPS`], ordered by modified time, then name (a longer name is a
+/// later `-N` suffix within the same second).
+fn prune_backups(dir: &Path, prefix: &str) -> io::Result<()> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(prefix) {
+            let modified = entry.metadata()?.modified()?;
+            found.push((modified, name.len(), name, entry.path()));
+        }
+    }
+    found.sort();
+    let excess = found.len().saturating_sub(KEEP_BACKUPS);
+    for (_, _, _, p) in found.into_iter().take(excess) {
+        std::fs::remove_file(p)?;
+    }
+    Ok(())
+}
+
+fn save_file<T: Serialize>(
+    dir: &DataDir,
+    path: &Path,
+    latch: &AtomicBool,
+    value: &T,
+) -> Result<(), SaveError> {
+    if latch.load(Ordering::SeqCst) {
+        return Err(SaveError::ReadOnly);
+    }
+    let text = toml::to_string(value).map_err(io::Error::other)?;
+    std::fs::create_dir_all(dir.root())?;
+    write_atomic(path, text.as_bytes())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::CameraConfig;
+    use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+    use std::path::Path;
+
+    fn store() -> (tempfile::TempDir, ConfigStore) {
+        let t = tempfile::tempdir().unwrap();
+        let d = DataDir::resolve(Some(t.path().into()), Path::new("E:\\unused"));
+        (t, ConfigStore::new(d))
+    }
+
+    fn cam(name: &str) -> CameraConfig {
+        CameraConfig::new(
+            DeviceId::lan("6f1c"),
+            name,
+            ProviderId::from("lan"),
+            PresetKey::from("ezviz-h8c"),
+            "192.168.1.20",
+        )
+    }
+
+    fn backups(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("config.toml.bak-"))
+            .collect()
+    }
+
+    #[test]
+    fn missing_file_loads_defaults() {
+        let (_t, s) = store();
+        let o = s.load_config();
+        assert_eq!(o.value, Config::default());
+        assert!(!o.read_only && o.backup.is_none() && o.warnings.is_empty());
+        assert_eq!(s.load_layout().value, Layout::default());
+    }
+
+    #[test]
+    fn roundtrip_vietnamese_name() {
+        let (_t, s) = store();
+        let mut c = Config::default();
+        c.camera.push(cam("Cổng trước"));
+        s.save_config(&c).unwrap();
+        let s2 = ConfigStore::new(s.data_dir().clone());
+        let o = s2.load_config();
+        assert_eq!(o.value, c);
+        assert!(o.warnings.is_empty() && o.backup.is_none());
+    }
+
+    #[test]
+    fn layout_roundtrip() {
+        let (_t, s) = store();
+        let mut l = Layout::default();
+        l.pages[0][2] = Some(DeviceId::lan("6f1c"));
+        l.fullscreen = Some((0, 2));
+        s.save_layout(&l).unwrap();
+        let o = s.load_layout();
+        assert_eq!(o.value, l);
+        assert!(o.warnings.is_empty());
+    }
+
+    #[test]
+    fn corrupt_file_backed_up_keep_three() {
+        let (t, s) = store();
+        let mut last = None;
+        for _ in 0..4 {
+            std::fs::write(s.data_dir().config(), "not = [toml").unwrap();
+            let o = s.load_config();
+            assert_eq!(o.value, Config::default());
+            assert!(!o.read_only);
+            last = o.backup;
+            assert!(last.as_ref().is_some_and(|p| p.exists()));
+        }
+        let b = backups(t.path());
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert!(!s.data_dir().config().exists());
+        let last = last.unwrap();
+        let last = last.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(b.contains(&last), "{b:?} lacks {last}");
+    }
+
+    #[test]
+    fn wrong_type_is_corrupt() {
+        let (t, s) = store();
+        std::fs::write(s.data_dir().config(), "camera = 5\n").unwrap();
+        let o = s.load_config();
+        assert!(o.backup.is_some());
+        assert_eq!(backups(t.path()).len(), 1);
+    }
+
+    #[test]
+    fn newer_version_opens_read_only() {
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 99\nlog_level = \"debug\"\nshiny = true\n",
+        )
+        .unwrap();
+        let o = s.load_config();
+        assert!(o.read_only);
+        assert!(o.backup.is_none());
+        assert_eq!(o.value.log_level.as_deref(), Some("debug"));
+    }
+
+    #[test]
+    fn read_only_refuses_save() {
+        let (_t, s) = store();
+        let bytes = "version = 99\n[[camera]]\nfuture = 1\n";
+        std::fs::write(s.data_dir().config(), bytes).unwrap();
+        let o = s.load_config();
+        assert!(o.read_only);
+        assert!(matches!(
+            s.save_config(&Config::default()),
+            Err(SaveError::ReadOnly)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(s.data_dir().config()).unwrap(),
+            bytes
+        );
+        // The layout file has its own latch.
+        s.save_layout(&Layout::default()).unwrap();
+    }
+
+    #[test]
+    fn unknown_keys_are_not_corrupt() {
+        let (t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1\nfoo = 1\n\n[[camera]]\nid = \"lan:6f1c\"\nname = \"Cổng trước\"\n\
+             provider = \"lan\"\npreset = \"ezviz-h8c\"\nhost = \"192.168.1.20\"\nfoo = 2\n",
+        )
+        .unwrap();
+        let o = s.load_config();
+        assert!(o.backup.is_none() && !o.read_only);
+        assert!(backups(t.path()).is_empty());
+        assert_eq!(o.warnings.len(), 1, "{:?}", o.warnings);
+        assert!(o.warnings[0].contains("camera[0].foo"), "{:?}", o.warnings);
+        assert_eq!(o.value.camera[0].name, "Cổng trước");
+    }
+
+    #[test]
+    fn missing_optional_fields_default() {
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            "[[camera]]\nid = \"lan:6f1c\"\nname = \"x\"\nprovider = \"lan\"\n\
+             preset = \"ezviz-h8c\"\nhost = \"192.168.1.20\"\n",
+        )
+        .unwrap();
+        let o = s.load_config();
+        assert!(
+            o.warnings.is_empty() && o.backup.is_none(),
+            "{:?}",
+            o.warnings
+        );
+        let c = &o.value.camera[0];
+        assert_eq!((c.rtsp_port, c.onvif_port), (554, 80));
+        assert_eq!(c.username, None);
+        assert!(!c.needs_secret);
+        assert_eq!(o.value.version, 1);
+    }
+}
