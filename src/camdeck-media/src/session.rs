@@ -1,1 +1,1279 @@
-//! Owner: T10. Stream session state machine with backoff.
+//! Owner: T10. Tile session state machine (arch section 4.9) with reconnect backoff (4.5).
+//!
+//! [`Machine::next`] is a pure transition function: it never reads the clock and never does
+//! I/O. The runner (T17) feeds it events with the current time and a random number for
+//! jitter, and executes the returned [`Action`]s.
+
+use std::time::{Duration, Instant};
+
+use camdeck_core::backoff::Backoff;
+use camdeck_core::error::{Error, MediaError};
+
+/// No frame for this long while `Live` (or `Opening`) is a stall.
+pub const STALL: Duration = Duration::from_secs(10);
+/// Healthy playback for this long resets the reconnect backoff.
+pub const HEALTHY_RESET: Duration = Duration::from_secs(60);
+/// A refresh starts this long before the source's `expires_at`.
+pub const REFRESH_LEAD: Duration = Duration::from_secs(30);
+/// A make-before-break refresh that shows no first frame within this time is abandoned.
+pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
+/// A tile hidden for this long is paused and its stream closed.
+pub const HIDDEN_PAUSE: Duration = Duration::from_secs(10);
+/// Retry interval while the secret store is unavailable.
+pub const SECRET_RETRY: Duration = Duration::from_secs(60);
+/// Consecutive invalid-data decode errors before the Image Encryption hint.
+pub const INVALID_DATA_HINT: u32 = 5;
+/// Reconnect backoff: 1 s doubling to 30 s, ±20 % jitter.
+pub const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
+pub const BACKOFF_MAX: Duration = Duration::from_secs(30);
+pub const BACKOFF_JITTER: f64 = 0.2;
+
+/// The reconnect backoff every tile uses.
+pub fn default_backoff() -> Backoff {
+    Backoff::new(BACKOFF_INITIAL, BACKOFF_MAX, BACKOFF_JITTER)
+}
+
+/// Tile session state (arch section 4.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Opening {
+        since: Instant,
+    },
+    Live {
+        since: Instant,
+        healthy_since: Instant,
+    },
+    Refreshing {
+        deadline: Instant,
+    },
+    Reconnecting {
+        attempt: u32,
+        next_at: Instant,
+    },
+    AuthFailed,
+    SecretStoreUnavailable {
+        retry_at: Instant,
+    },
+    ProviderUnavailable,
+    DeviceLost,
+    Paused,
+    Closed,
+}
+
+/// A data-free copy of [`State`] for the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StateKind {
+    Opening,
+    Live,
+    Refreshing,
+    Reconnecting,
+    AuthFailed,
+    SecretStoreUnavailable,
+    ProviderUnavailable,
+    DeviceLost,
+    Paused,
+    Closed,
+}
+
+impl State {
+    pub fn kind(&self) -> StateKind {
+        match self {
+            State::Opening { .. } => StateKind::Opening,
+            State::Live { .. } => StateKind::Live,
+            State::Refreshing { .. } => StateKind::Refreshing,
+            State::Reconnecting { .. } => StateKind::Reconnecting,
+            State::AuthFailed => StateKind::AuthFailed,
+            State::SecretStoreUnavailable { .. } => StateKind::SecretStoreUnavailable,
+            State::ProviderUnavailable => StateKind::ProviderUnavailable,
+            State::DeviceLost => StateKind::DeviceLost,
+            State::Paused => StateKind::Paused,
+            State::Closed => StateKind::Closed,
+        }
+    }
+}
+
+/// Inputs to the machine (arch section 4.9). `Tick` is sent for every `ScheduleTick`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    OpenOk,
+    OpenErr(Error),
+    FirstFrame,
+    MediaError(MediaError),
+    Stall,
+    StreamEnded,
+    ExpiresSoon,
+    ProviderDown,
+    ProviderUp,
+    GpuLost,
+    GpuRestored,
+    Hidden,
+    Visible,
+    UserRetry,
+    Resume,
+    Close,
+    Tick,
+}
+
+/// User-facing hints the tile shows next to its state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hint {
+    ImageEncryption,
+    EnterPassword,
+    SecretStoreUnavailable,
+    ProviderUnavailable,
+    FfmpegMissing,
+}
+
+/// Work for the runner. `CloseSession` closes every session of the tile (also a pending
+/// refresh) and is a no-op when none is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Open,
+    CloseSession,
+    StartRefresh,
+    CommitRefresh,
+    AbortRefresh,
+    ScheduleTick(Instant),
+    ShowHint(Hint),
+    StopDecoder,
+    ResumeDecoder,
+}
+
+/// The per-tile machine: holds the backoff, the invalid-data streak and the hidden-since time.
+#[derive(Clone, Debug)]
+pub struct Machine {
+    backoff: Backoff,
+    invalid_streak: u32,
+    hidden_since: Option<Instant>,
+    /// `DeviceLost` was entered from `Live`, so `GpuRestored` resumes instead of reopening.
+    lost_from_live: bool,
+}
+
+impl Machine {
+    pub fn new(backoff: Backoff) -> Self {
+        Self {
+            backoff,
+            invalid_streak: 0,
+            hidden_since: None,
+            lost_from_live: false,
+        }
+    }
+
+    /// One transition. `rnd` in `0.0..=1.0` is the backoff jitter input (0.5 = none).
+    pub fn next(
+        &mut self,
+        state: State,
+        ev: Event,
+        now: Instant,
+        rnd: f64,
+    ) -> (State, Vec<Action>) {
+        // Visibility is tracked in every state; only the pausable ones arm the pause timer.
+        match ev {
+            Event::Hidden => {
+                if self.hidden_since.is_some() {
+                    return (state, vec![]);
+                }
+                self.hidden_since = Some(now);
+                let actions = if pausable(&state) {
+                    vec![Action::ScheduleTick(now + HIDDEN_PAUSE)]
+                } else {
+                    vec![]
+                };
+                return (state, actions);
+            }
+            Event::Visible => {
+                self.hidden_since = None;
+                if state == State::Paused {
+                    return self.open(now);
+                }
+                return (state, vec![]);
+            }
+            Event::Tick if pausable(&state) => {
+                if let Some(h) = self.hidden_since
+                    && now >= h + HIDDEN_PAUSE
+                {
+                    let actions = match &state {
+                        State::Opening { .. } => vec![Action::CloseSession],
+                        State::Live { healthy_since, .. } => {
+                            self.leave_live(*healthy_since, now);
+                            vec![Action::CloseSession]
+                        }
+                        State::Refreshing { .. } => {
+                            vec![Action::AbortRefresh, Action::CloseSession]
+                        }
+                        _ => vec![],
+                    };
+                    return (State::Paused, actions);
+                }
+            }
+            _ => {}
+        }
+
+        match state {
+            State::Opening { .. } => match ev {
+                Event::OpenErr(e) => self.fail(&e, false, now, rnd),
+                Event::FirstFrame => {
+                    self.invalid_streak = 0;
+                    (
+                        State::Live {
+                            since: now,
+                            healthy_since: now,
+                        },
+                        vec![],
+                    )
+                }
+                Event::MediaError(e) => self.fail(&Error::Media(e), true, now, rnd),
+                Event::Stall | Event::StreamEnded => self.fail(&Error::Timeout, true, now, rnd),
+                Event::ProviderDown => (
+                    State::ProviderUnavailable,
+                    vec![
+                        Action::CloseSession,
+                        Action::ShowHint(Hint::ProviderUnavailable),
+                    ],
+                ),
+                Event::GpuLost => {
+                    self.lost_from_live = false;
+                    (State::DeviceLost, vec![Action::StopDecoder])
+                }
+                Event::Resume => {
+                    self.backoff.reset();
+                    (state, vec![])
+                }
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
+            State::Live { healthy_since, .. } => match ev {
+                Event::MediaError(e) => {
+                    self.leave_live(healthy_since, now);
+                    self.fail(&Error::Media(e), true, now, rnd)
+                }
+                Event::Stall | Event::StreamEnded => {
+                    self.leave_live(healthy_since, now);
+                    self.fail(&Error::Timeout, true, now, rnd)
+                }
+                Event::ExpiresSoon => {
+                    let deadline = now + REFRESH_TIMEOUT;
+                    (
+                        State::Refreshing { deadline },
+                        vec![Action::StartRefresh, Action::ScheduleTick(deadline)],
+                    )
+                }
+                Event::GpuLost => {
+                    self.leave_live(healthy_since, now);
+                    self.lost_from_live = true;
+                    (State::DeviceLost, vec![Action::StopDecoder])
+                }
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
+            State::Refreshing { deadline } => {
+                let back_to_live = State::Live {
+                    since: now,
+                    healthy_since: now,
+                };
+                match ev {
+                    Event::FirstFrame => {
+                        self.invalid_streak = 0;
+                        (back_to_live, vec![Action::CommitRefresh])
+                    }
+                    Event::Tick if now >= deadline => (back_to_live, vec![Action::AbortRefresh]),
+                    Event::OpenErr(_) | Event::ProviderDown => {
+                        (back_to_live, vec![Action::AbortRefresh])
+                    }
+                    Event::MediaError(e) => {
+                        let (s, mut a) = self.fail(&Error::Media(e), true, now, rnd);
+                        a.insert(0, Action::AbortRefresh);
+                        (s, a)
+                    }
+                    Event::Stall | Event::StreamEnded => {
+                        let (s, mut a) = self.fail(&Error::Timeout, true, now, rnd);
+                        a.insert(0, Action::AbortRefresh);
+                        (s, a)
+                    }
+                    Event::GpuLost => {
+                        self.lost_from_live = false;
+                        (
+                            State::DeviceLost,
+                            vec![Action::AbortRefresh, Action::StopDecoder],
+                        )
+                    }
+                    Event::Close => (State::Closed, vec![Action::CloseSession]),
+                    _ => (state, vec![]),
+                }
+            }
+            State::Reconnecting { next_at, .. } => match ev {
+                Event::Tick if now >= next_at => self.open(now),
+                Event::UserRetry | Event::Resume => self.retry(now),
+                Event::ProviderDown => (
+                    State::ProviderUnavailable,
+                    vec![Action::ShowHint(Hint::ProviderUnavailable)],
+                ),
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
+            State::AuthFailed => match ev {
+                Event::UserRetry => self.retry(now),
+                Event::Close => (State::Closed, vec![]),
+                _ => (state, vec![]),
+            },
+            State::SecretStoreUnavailable { retry_at } => match ev {
+                Event::Tick if now >= retry_at => self.open(now),
+                Event::UserRetry | Event::Resume => self.retry(now),
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
+            State::ProviderUnavailable => match ev {
+                Event::ProviderUp | Event::UserRetry => self.retry(now),
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
+            State::DeviceLost => match ev {
+                Event::GpuRestored if self.lost_from_live => {
+                    self.lost_from_live = false;
+                    (
+                        State::Live {
+                            since: now,
+                            healthy_since: now,
+                        },
+                        vec![Action::ResumeDecoder],
+                    )
+                }
+                Event::GpuRestored => self.open(now),
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
+            State::Paused => match ev {
+                Event::Close => (State::Closed, vec![]),
+                _ => (state, vec![]),
+            },
+            State::Closed => (state, vec![]),
+        }
+    }
+
+    /// Leaving `Live`: playback that stayed healthy long enough resets the backoff.
+    fn leave_live(&mut self, healthy_since: Instant, now: Instant) {
+        if now.saturating_duration_since(healthy_since) >= HEALTHY_RESET {
+            self.backoff.reset();
+        }
+    }
+
+    /// Reopen now. While hidden, re-arm the pause timer so a hidden tile does not stay open.
+    fn open(&mut self, now: Instant) -> (State, Vec<Action>) {
+        let mut actions = vec![Action::Open];
+        if let Some(h) = self.hidden_since {
+            actions.push(Action::ScheduleTick((h + HIDDEN_PAUSE).max(now)));
+        }
+        (State::Opening { since: now }, actions)
+    }
+
+    /// A user- or system-driven retry: fresh backoff and streak, reopen now.
+    fn retry(&mut self, now: Instant) -> (State, Vec<Action>) {
+        self.backoff.reset();
+        self.invalid_streak = 0;
+        self.open(now)
+    }
+
+    /// Classify a failure. `had_session` adds `CloseSession` before the other actions.
+    fn fail(
+        &mut self,
+        e: &Error,
+        had_session: bool,
+        now: Instant,
+        rnd: f64,
+    ) -> (State, Vec<Action>) {
+        let mut actions = if had_session {
+            vec![Action::CloseSession]
+        } else {
+            vec![]
+        };
+        let mut min_delay = Duration::ZERO;
+        match e {
+            Error::Auth { .. } | Error::Media(MediaError::RtspStatus(401 | 403)) => {
+                actions.push(Action::ShowHint(Hint::EnterPassword));
+                return (State::AuthFailed, actions);
+            }
+            Error::SecretStoreUnavailable(_) => {
+                let retry_at = now + SECRET_RETRY;
+                actions.push(Action::ShowHint(Hint::SecretStoreUnavailable));
+                actions.push(Action::ScheduleTick(retry_at));
+                return (State::SecretStoreUnavailable { retry_at }, actions);
+            }
+            // Retrying cannot help: stop and say why instead of spinning.
+            Error::NotSupported { .. }
+            | Error::Incompatible { .. }
+            | Error::Protocol(_)
+            | Error::Media(MediaError::Unsupported) => {
+                actions.push(Action::ShowHint(Hint::ProviderUnavailable));
+                return (State::ProviderUnavailable, actions);
+            }
+            Error::Media(MediaError::FfmpegMissing) => {
+                actions.push(Action::ShowHint(Hint::FfmpegMissing));
+                return (State::ProviderUnavailable, actions);
+            }
+            Error::RateLimited { retry_after } => min_delay = *retry_after,
+            Error::Media(MediaError::InvalidData) => {
+                self.invalid_streak = self.invalid_streak.saturating_add(1);
+                if self.invalid_streak == INVALID_DATA_HINT {
+                    actions.push(Action::ShowHint(Hint::ImageEncryption));
+                }
+            }
+            Error::Media(_) => self.invalid_streak = 0,
+            Error::Offline { .. }
+            | Error::Timeout
+            | Error::Vendor { .. }
+            | Error::Io(_)
+            | Error::Internal(_) => {}
+        }
+        let delay = self.backoff.next_delay(rnd).max(min_delay);
+        let next_at = now + delay;
+        actions.push(Action::ScheduleTick(next_at));
+        (
+            State::Reconnecting {
+                attempt: self.backoff.attempt(),
+                next_at,
+            },
+            actions,
+        )
+    }
+}
+
+/// States in which a hidden tile is paused after [`HIDDEN_PAUSE`].
+fn pausable(state: &State) -> bool {
+    matches!(
+        state,
+        State::Opening { .. }
+            | State::Live { .. }
+            | State::Refreshing { .. }
+            | State::Reconnecting { .. }
+            | State::SecretStoreUnavailable { .. }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+    use camdeck_core::caps::CapabilityKind;
+
+    const S: Duration = Duration::from_secs(1);
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    fn m() -> Machine {
+        Machine::new(default_backoff())
+    }
+
+    fn reconnecting_1(t0: Instant) -> State {
+        State::Reconnecting {
+            attempt: 1,
+            next_at: t0 + S,
+        }
+    }
+
+    fn all_states(t0: Instant) -> Vec<State> {
+        vec![
+            State::Opening { since: t0 },
+            State::Live {
+                since: t0,
+                healthy_since: t0,
+            },
+            State::Refreshing {
+                deadline: t0 + REFRESH_TIMEOUT,
+            },
+            reconnecting_1(t0),
+            State::AuthFailed,
+            State::SecretStoreUnavailable {
+                retry_at: t0 + SECRET_RETRY,
+            },
+            State::ProviderUnavailable,
+            State::DeviceLost,
+            State::Paused,
+            State::Closed,
+        ]
+    }
+
+    fn all_events() -> Vec<Event> {
+        vec![
+            Event::OpenOk,
+            Event::OpenErr(Error::Offline { device: None }),
+            Event::FirstFrame,
+            Event::MediaError(MediaError::Decoder("eof".into())),
+            Event::Stall,
+            Event::StreamEnded,
+            Event::ExpiresSoon,
+            Event::ProviderDown,
+            Event::ProviderUp,
+            Event::GpuLost,
+            Event::GpuRestored,
+            Event::Hidden,
+            Event::Visible,
+            Event::UserRetry,
+            Event::Resume,
+            Event::Close,
+            Event::Tick,
+        ]
+    }
+
+    fn ev_name(ev: &Event) -> &'static str {
+        match ev {
+            Event::OpenOk => "OpenOk",
+            Event::OpenErr(_) => "OpenErr",
+            Event::FirstFrame => "FirstFrame",
+            Event::MediaError(_) => "MediaError",
+            Event::Stall => "Stall",
+            Event::StreamEnded => "StreamEnded",
+            Event::ExpiresSoon => "ExpiresSoon",
+            Event::ProviderDown => "ProviderDown",
+            Event::ProviderUp => "ProviderUp",
+            Event::GpuLost => "GpuLost",
+            Event::GpuRestored => "GpuRestored",
+            Event::Hidden => "Hidden",
+            Event::Visible => "Visible",
+            Event::UserRetry => "UserRetry",
+            Event::Resume => "Resume",
+            Event::Close => "Close",
+            Event::Tick => "Tick",
+        }
+    }
+
+    /// Every listed (state, event) pair with its expected result for a fresh machine at
+    /// `t0`, `rnd = 0.5`, no timer due. Every other pair must leave the state unchanged.
+    fn listed(t0: Instant) -> Vec<(StateKind, &'static str, State, Vec<Action>)> {
+        use StateKind as K;
+        let opening = State::Opening { since: t0 };
+        let live = State::Live {
+            since: t0,
+            healthy_since: t0,
+        };
+        let refreshing = State::Refreshing {
+            deadline: t0 + REFRESH_TIMEOUT,
+        };
+        let rc = reconnecting_1(t0);
+        let ssu = State::SecretStoreUnavailable {
+            retry_at: t0 + SECRET_RETRY,
+        };
+        let sched = ScheduleTick(t0 + S);
+        let hide = ScheduleTick(t0 + HIDDEN_PAUSE);
+        let pu = ShowHint(Hint::ProviderUnavailable);
+        vec![
+            (K::Opening, "OpenErr", rc.clone(), vec![sched.clone()]),
+            (K::Opening, "FirstFrame", live.clone(), vec![]),
+            (
+                K::Opening,
+                "MediaError",
+                rc.clone(),
+                vec![CloseSession, sched.clone()],
+            ),
+            (
+                K::Opening,
+                "Stall",
+                rc.clone(),
+                vec![CloseSession, sched.clone()],
+            ),
+            (
+                K::Opening,
+                "StreamEnded",
+                rc.clone(),
+                vec![CloseSession, sched.clone()],
+            ),
+            (
+                K::Opening,
+                "ProviderDown",
+                State::ProviderUnavailable,
+                vec![CloseSession, pu.clone()],
+            ),
+            (K::Opening, "GpuLost", State::DeviceLost, vec![StopDecoder]),
+            (K::Opening, "Hidden", opening.clone(), vec![hide.clone()]),
+            (K::Opening, "Close", State::Closed, vec![CloseSession]),
+            (
+                K::Live,
+                "MediaError",
+                rc.clone(),
+                vec![CloseSession, sched.clone()],
+            ),
+            (
+                K::Live,
+                "Stall",
+                rc.clone(),
+                vec![CloseSession, sched.clone()],
+            ),
+            (
+                K::Live,
+                "StreamEnded",
+                rc.clone(),
+                vec![CloseSession, sched.clone()],
+            ),
+            (
+                K::Live,
+                "ExpiresSoon",
+                refreshing.clone(),
+                vec![StartRefresh, ScheduleTick(t0 + REFRESH_TIMEOUT)],
+            ),
+            (K::Live, "GpuLost", State::DeviceLost, vec![StopDecoder]),
+            (K::Live, "Hidden", live.clone(), vec![hide.clone()]),
+            (K::Live, "Close", State::Closed, vec![CloseSession]),
+            (K::Refreshing, "OpenErr", live.clone(), vec![AbortRefresh]),
+            (
+                K::Refreshing,
+                "FirstFrame",
+                live.clone(),
+                vec![CommitRefresh],
+            ),
+            (
+                K::Refreshing,
+                "MediaError",
+                rc.clone(),
+                vec![AbortRefresh, CloseSession, sched.clone()],
+            ),
+            (
+                K::Refreshing,
+                "Stall",
+                rc.clone(),
+                vec![AbortRefresh, CloseSession, sched.clone()],
+            ),
+            (
+                K::Refreshing,
+                "StreamEnded",
+                rc.clone(),
+                vec![AbortRefresh, CloseSession, sched.clone()],
+            ),
+            (
+                K::Refreshing,
+                "ProviderDown",
+                live.clone(),
+                vec![AbortRefresh],
+            ),
+            (
+                K::Refreshing,
+                "GpuLost",
+                State::DeviceLost,
+                vec![AbortRefresh, StopDecoder],
+            ),
+            (
+                K::Refreshing,
+                "Hidden",
+                refreshing.clone(),
+                vec![hide.clone()],
+            ),
+            (K::Refreshing, "Close", State::Closed, vec![CloseSession]),
+            (
+                K::Reconnecting,
+                "ProviderDown",
+                State::ProviderUnavailable,
+                vec![pu.clone()],
+            ),
+            (K::Reconnecting, "Hidden", rc.clone(), vec![hide.clone()]),
+            (K::Reconnecting, "UserRetry", opening.clone(), vec![Open]),
+            (K::Reconnecting, "Resume", opening.clone(), vec![Open]),
+            (K::Reconnecting, "Close", State::Closed, vec![CloseSession]),
+            (K::AuthFailed, "UserRetry", opening.clone(), vec![Open]),
+            (K::AuthFailed, "Close", State::Closed, vec![]),
+            (
+                K::SecretStoreUnavailable,
+                "Hidden",
+                ssu.clone(),
+                vec![hide.clone()],
+            ),
+            (
+                K::SecretStoreUnavailable,
+                "UserRetry",
+                opening.clone(),
+                vec![Open],
+            ),
+            (
+                K::SecretStoreUnavailable,
+                "Resume",
+                opening.clone(),
+                vec![Open],
+            ),
+            (
+                K::SecretStoreUnavailable,
+                "Close",
+                State::Closed,
+                vec![CloseSession],
+            ),
+            (
+                K::ProviderUnavailable,
+                "ProviderUp",
+                opening.clone(),
+                vec![Open],
+            ),
+            (
+                K::ProviderUnavailable,
+                "UserRetry",
+                opening.clone(),
+                vec![Open],
+            ),
+            (
+                K::ProviderUnavailable,
+                "Close",
+                State::Closed,
+                vec![CloseSession],
+            ),
+            (K::DeviceLost, "GpuRestored", opening.clone(), vec![Open]),
+            (K::DeviceLost, "Close", State::Closed, vec![CloseSession]),
+            (K::Paused, "Visible", opening.clone(), vec![Open]),
+            (K::Paused, "Close", State::Closed, vec![]),
+        ]
+    }
+
+    #[test]
+    fn transition_table_covers_every_event_in_every_state() {
+        let t0 = Instant::now();
+        let table = listed(t0);
+        let mut used = 0;
+        for state in all_states(t0) {
+            for ev in all_events() {
+                let name = ev_name(&ev);
+                let got = m().next(state.clone(), ev, t0, 0.5);
+                let want = match table
+                    .iter()
+                    .find(|(k, e, _, _)| *k == state.kind() && *e == name)
+                {
+                    Some((_, _, s, a)) => {
+                        used += 1;
+                        (s.clone(), a.clone())
+                    }
+                    None => (state.clone(), vec![]),
+                };
+                assert_eq!(got, want, "{:?} + {name}", state.kind());
+            }
+        }
+        assert_eq!(used, table.len(), "table has an entry for an unknown pair");
+    }
+
+    fn live(t: Instant) -> State {
+        State::Live {
+            since: t,
+            healthy_since: t,
+        }
+    }
+
+    #[test]
+    fn open_err_auth_goes_auth_failed() {
+        let t0 = Instant::now();
+        let (s, a) = m().next(
+            State::Opening { since: t0 },
+            Event::OpenErr(Error::Auth { user_action: true }),
+            t0,
+            0.5,
+        );
+        assert_eq!(s, State::AuthFailed);
+        assert_eq!(a, vec![ShowHint(Hint::EnterPassword)]);
+    }
+
+    #[test]
+    fn secret_not_found_is_auth_failed_and_unavailable_retries_60s() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        // The provider maps SecretError::NotFound to Error::Auth { user_action: true }.
+        let (s, _) = mc.next(
+            State::Opening { since: t0 },
+            Event::OpenErr(Error::Auth { user_action: true }),
+            t0,
+            0.5,
+        );
+        assert_eq!(s.kind(), StateKind::AuthFailed);
+
+        let (s, a) = mc.next(
+            State::Opening { since: t0 },
+            Event::OpenErr(Error::SecretStoreUnavailable("0x5".into())),
+            t0,
+            0.5,
+        );
+        assert_eq!(
+            s,
+            State::SecretStoreUnavailable {
+                retry_at: t0 + secs(60)
+            }
+        );
+        assert_eq!(
+            a,
+            vec![
+                ShowHint(Hint::SecretStoreUnavailable),
+                ScheduleTick(t0 + secs(60))
+            ]
+        );
+        let (s2, a2) = mc.next(s.clone(), Event::Tick, t0 + secs(59), 0.5);
+        assert_eq!((s2, a2), (s.clone(), vec![]));
+        let (s3, a3) = mc.next(s, Event::Tick, t0 + secs(60), 0.5);
+        assert_eq!(
+            s3,
+            State::Opening {
+                since: t0 + secs(60)
+            }
+        );
+        assert_eq!(a3, vec![Open]);
+    }
+
+    /// Drives `Live → MediaError → Reconnecting → Tick → Opening → OpenOk → FirstFrame`
+    /// once and returns the `Reconnecting` state it passed through.
+    fn fail_once(mc: &mut Machine, t: Instant, rnd: f64) -> State {
+        let (s, _) = mc.next(
+            live(t),
+            Event::MediaError(MediaError::Decoder("x".into())),
+            t,
+            rnd,
+        );
+        s
+    }
+
+    #[test]
+    fn media_error_from_live_backs_off_1_2_4() {
+        let t = Instant::now();
+        let mut mc = m();
+        let mut got = vec![];
+        for _ in 0..7 {
+            match fail_once(&mut mc, t, 0.5) {
+                State::Reconnecting { attempt, next_at } => got.push((attempt, next_at - t)),
+                s => panic!("{s:?}"),
+            }
+        }
+        assert_eq!(
+            got,
+            vec![
+                (1, secs(1)),
+                (2, secs(2)),
+                (3, secs(4)),
+                (4, secs(8)),
+                (5, secs(16)),
+                (6, secs(30)),
+                (7, secs(30)),
+            ]
+        );
+        // Jitter is ±20 %.
+        let mut mc = m();
+        let State::Reconnecting { next_at, .. } = fail_once(&mut mc, t, 1.0) else {
+            panic!()
+        };
+        assert_eq!(next_at - t, Duration::from_millis(1200));
+    }
+
+    #[test]
+    fn healthy_60s_resets_backoff() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        for _ in 0..4 {
+            fail_once(&mut mc, t0, 0.5);
+        }
+        // Reopen and play for 61 s.
+        let (s, _) = mc.next(
+            State::Opening { since: t0 },
+            Event::FirstFrame,
+            t0 + secs(1),
+            0.5,
+        );
+        let t1 = t0 + secs(62);
+        let (s, _) = mc.next(
+            s,
+            Event::MediaError(MediaError::Decoder("x".into())),
+            t1,
+            0.5,
+        );
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t1 + secs(1)
+            }
+        );
+        // Less than 60 s healthy keeps counting.
+        let (s, _) = mc.next(State::Opening { since: t1 }, Event::FirstFrame, t1, 0.5);
+        let t2 = t1 + secs(59);
+        let (s, _) = mc.next(s, Event::Stall, t2, 0.5);
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 2,
+                next_at: t2 + secs(2)
+            }
+        );
+    }
+
+    #[test]
+    fn resume_resets_backoff_and_reopens_now() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let mut s = State::Opening { since: t0 };
+        for _ in 0..6 {
+            s = fail_once(&mut mc, t0, 0.5);
+        }
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 6,
+                next_at: t0 + secs(30)
+            }
+        );
+        let t1 = t0 + secs(2);
+        let (s, a) = mc.next(s, Event::Resume, t1, 0.5);
+        assert_eq!(s, State::Opening { since: t1 });
+        assert_eq!(a, vec![Open]);
+        // The next failure starts again at 1 s.
+        let (s, _) = mc.next(s, Event::OpenErr(Error::Timeout), t1, 0.5);
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t1 + secs(1)
+            }
+        );
+    }
+
+    #[test]
+    fn five_invalid_data_shows_encryption_hint_and_keeps_retrying() {
+        let t = Instant::now();
+        let mut mc = m();
+        let mut s = State::Opening { since: t };
+        for i in 1..=6 {
+            let (s1, _) = mc.next(s, Event::OpenOk, t, 0.5);
+            let (s2, a) = mc.next(s1, Event::MediaError(MediaError::InvalidData), t, 0.5);
+            assert_eq!(s2.kind(), StateKind::Reconnecting, "round {i}");
+            assert_eq!(
+                a.contains(&ShowHint(Hint::ImageEncryption)),
+                i == 5,
+                "round {i}: {a:?}"
+            );
+            assert!(a.iter().any(|x| matches!(x, ScheduleTick(_))));
+            let State::Reconnecting { next_at, .. } = s2 else {
+                unreachable!()
+            };
+            let (s3, a) = mc.next(s2, Event::Tick, next_at, 0.5);
+            assert_eq!(a, vec![Open]);
+            s = s3;
+        }
+        // A good frame breaks the streak.
+        let mut mc = m();
+        for _ in 0..4 {
+            mc.next(
+                State::Opening { since: t },
+                Event::MediaError(MediaError::InvalidData),
+                t,
+                0.5,
+            );
+        }
+        mc.next(State::Opening { since: t }, Event::FirstFrame, t, 0.5);
+        let (_, a) = mc.next(live(t), Event::MediaError(MediaError::InvalidData), t, 0.5);
+        assert!(!a.contains(&ShowHint(Hint::ImageEncryption)));
+    }
+
+    #[test]
+    fn rtsp_401_is_auth_failed() {
+        let t = Instant::now();
+        for code in [401, 403] {
+            let (s, a) = m().next(
+                live(t),
+                Event::MediaError(MediaError::RtspStatus(code)),
+                t,
+                0.5,
+            );
+            assert_eq!(s, State::AuthFailed);
+            assert_eq!(a, vec![CloseSession, ShowHint(Hint::EnterPassword)]);
+            let (s, a) = m().next(
+                State::Opening { since: t },
+                Event::OpenErr(Error::Media(MediaError::RtspStatus(code))),
+                t,
+                0.5,
+            );
+            assert_eq!(s, State::AuthFailed);
+            assert_eq!(a, vec![ShowHint(Hint::EnterPassword)]);
+            // No retry on time alone.
+            let (s, a) = m().next(State::AuthFailed, Event::Tick, t + secs(3600), 0.5);
+            assert_eq!((s, a), (State::AuthFailed, vec![]));
+        }
+        // Other RTSP statuses retry.
+        let (s, _) = m().next(
+            live(t),
+            Event::MediaError(MediaError::RtspStatus(503)),
+            t,
+            0.5,
+        );
+        assert_eq!(s.kind(), StateKind::Reconnecting);
+    }
+
+    #[test]
+    fn provider_down_open_err_then_up() {
+        let t = Instant::now();
+        let mut mc = m();
+        // The runner maps an open() error during ProviderHealth::Unavailable to ProviderDown.
+        let (s, a) = mc.next(State::Opening { since: t }, Event::ProviderDown, t, 0.5);
+        assert_eq!(s, State::ProviderUnavailable);
+        assert!(a.contains(&ShowHint(Hint::ProviderUnavailable)));
+        let (s, a) = mc.next(s, Event::Tick, t + secs(600), 0.5);
+        assert_eq!((s.clone(), a), (State::ProviderUnavailable, vec![]));
+        let t1 = t + secs(700);
+        let (s, a) = mc.next(s, Event::ProviderUp, t1, 0.5);
+        assert_eq!(s, State::Opening { since: t1 });
+        assert_eq!(a, vec![Open]);
+    }
+
+    #[test]
+    fn expires_soon_refresh_make_before_break() {
+        let t = Instant::now();
+        let mut mc = m();
+        let (s, a) = mc.next(live(t), Event::ExpiresSoon, t, 0.5);
+        assert_eq!(
+            s,
+            State::Refreshing {
+                deadline: t + REFRESH_TIMEOUT
+            }
+        );
+        assert_eq!(a, vec![StartRefresh, ScheduleTick(t + REFRESH_TIMEOUT)]);
+
+        // New session shows its first frame: commit.
+        let t1 = t + secs(2);
+        let (s1, a) = mc.next(s.clone(), Event::FirstFrame, t1, 0.5);
+        assert_eq!((s1, a), (live(t1), vec![CommitRefresh]));
+
+        // Tick before the deadline: nothing; at the deadline: abort, old session keeps playing.
+        let (s2, a) = mc.next(s.clone(), Event::Tick, t + secs(9), 0.5);
+        assert_eq!((s2, a), (s.clone(), vec![]));
+        let t2 = t + REFRESH_TIMEOUT;
+        let (s2, a) = mc.next(s.clone(), Event::Tick, t2, 0.5);
+        assert_eq!((s2, a), (live(t2), vec![AbortRefresh]));
+
+        // The old session ends during the refresh.
+        let (s3, a) = mc.next(s, Event::StreamEnded, t1, 0.5);
+        assert_eq!(s3.kind(), StateKind::Reconnecting);
+        assert_eq!(&a[..2], &[AbortRefresh, CloseSession]);
+    }
+
+    #[test]
+    fn hidden_ten_seconds_pauses() {
+        let t = Instant::now();
+        let mut mc = m();
+        let (s, a) = mc.next(live(t), Event::Hidden, t, 0.5);
+        assert_eq!(a, vec![ScheduleTick(t + HIDDEN_PAUSE)]);
+        let (s, a) = mc.next(s, Event::Tick, t + secs(9), 0.5);
+        assert_eq!((s.clone(), a), (live(t), vec![]));
+        let (s, a) = mc.next(s, Event::Tick, t + secs(10), 0.5);
+        assert_eq!((s.clone(), a), (State::Paused, vec![CloseSession]));
+        let t1 = t + secs(20);
+        let (s, a) = mc.next(s, Event::Visible, t1, 0.5);
+        assert_eq!((s, a), (State::Opening { since: t1 }, vec![Open]));
+    }
+
+    #[test]
+    fn hidden_pauses_from_reconnecting_and_refreshing() {
+        let t = Instant::now();
+        let mut mc = m();
+        let rc = State::Reconnecting {
+            attempt: 3,
+            next_at: t + secs(30),
+        };
+        let (s, _) = mc.next(rc, Event::Hidden, t, 0.5);
+        let (s, a) = mc.next(s, Event::Tick, t + secs(10), 0.5);
+        assert_eq!((s, a), (State::Paused, vec![]));
+
+        let mut mc = m();
+        let rf = State::Refreshing {
+            deadline: t + secs(20),
+        };
+        let (s, _) = mc.next(rf, Event::Hidden, t, 0.5);
+        let (s, a) = mc.next(s, Event::Tick, t + secs(10), 0.5);
+        assert_eq!((s, a), (State::Paused, vec![AbortRefresh, CloseSession]));
+    }
+
+    #[test]
+    fn hidden_then_visible_within_10s_stays_live() {
+        let t = Instant::now();
+        let mut mc = m();
+        let (s, _) = mc.next(live(t), Event::Hidden, t, 0.5);
+        let (s, a) = mc.next(s, Event::Visible, t + secs(5), 0.5);
+        assert_eq!((s.clone(), a), (live(t), vec![]));
+        let (s, a) = mc.next(s, Event::Tick, t + secs(15), 0.5);
+        assert_eq!((s, a), (live(t), vec![]));
+    }
+
+    #[test]
+    fn gpu_lost_and_restored() {
+        let t = Instant::now();
+        let mut mc = m();
+        let (s, a) = mc.next(live(t), Event::GpuLost, t, 0.5);
+        assert_eq!((s.clone(), a), (State::DeviceLost, vec![StopDecoder]));
+        let t1 = t + secs(3);
+        let (s, a) = mc.next(s, Event::GpuRestored, t1, 0.5);
+        assert_eq!((s, a), (live(t1), vec![ResumeDecoder]));
+    }
+
+    #[test]
+    fn gpu_lost_while_opening_or_refreshing() {
+        let t = Instant::now();
+        let mut mc = m();
+        let (s, a) = mc.next(State::Opening { since: t }, Event::GpuLost, t, 0.5);
+        assert_eq!((s.clone(), a), (State::DeviceLost, vec![StopDecoder]));
+        let (s, a) = mc.next(s, Event::GpuRestored, t, 0.5);
+        assert_eq!((s, a), (State::Opening { since: t }, vec![Open]));
+
+        let mut mc = m();
+        let (s, a) = mc.next(
+            State::Refreshing {
+                deadline: t + secs(10),
+            },
+            Event::GpuLost,
+            t,
+            0.5,
+        );
+        assert_eq!(
+            (s.clone(), a),
+            (State::DeviceLost, vec![AbortRefresh, StopDecoder])
+        );
+        let (s, a) = mc.next(s, Event::GpuRestored, t, 0.5);
+        assert_eq!((s, a), (State::Opening { since: t }, vec![Open]));
+    }
+
+    #[test]
+    fn close_from_any_state() {
+        let t = Instant::now();
+        for state in all_states(t) {
+            let kind = state.kind();
+            let (s, a) = m().next(state, Event::Close, t, 0.5);
+            assert_eq!(s, State::Closed, "{kind:?}");
+            let no_session = matches!(
+                kind,
+                StateKind::Closed | StateKind::Paused | StateKind::AuthFailed
+            );
+            let want = if no_session {
+                vec![]
+            } else {
+                vec![CloseSession]
+            };
+            assert_eq!(a, want, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn user_retry_from_terminal_states() {
+        let t = Instant::now();
+        for state in [
+            State::AuthFailed,
+            State::SecretStoreUnavailable {
+                retry_at: t + secs(60),
+            },
+            State::ProviderUnavailable,
+        ] {
+            let mut mc = m();
+            for _ in 0..5 {
+                fail_once(&mut mc, t, 0.5);
+            }
+            let kind = state.kind();
+            let (s, a) = mc.next(state, Event::UserRetry, t, 0.5);
+            assert_eq!(
+                (s.clone(), a),
+                (State::Opening { since: t }, vec![Open]),
+                "{kind:?}"
+            );
+            let (s, _) = mc.next(s, Event::OpenErr(Error::Timeout), t, 0.5);
+            assert_eq!(
+                s,
+                State::Reconnecting {
+                    attempt: 1,
+                    next_at: t + secs(1)
+                },
+                "{kind:?}: backoff was not reset"
+            );
+        }
+    }
+
+    #[test]
+    fn kind_matches_variant() {
+        let t = Instant::now();
+        for state in all_states(t) {
+            let dbg = format!("{state:?}");
+            let kind = format!("{:?}", state.kind());
+            assert!(
+                dbg == kind || dbg.starts_with(&format!("{kind} {{")),
+                "{dbg} vs {kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn not_supported_does_not_spin() {
+        let t = Instant::now();
+        let cases = [
+            (
+                Event::OpenErr(Error::NotSupported {
+                    capability: CapabilityKind::Live,
+                }),
+                Hint::ProviderUnavailable,
+            ),
+            (
+                Event::MediaError(MediaError::Unsupported),
+                Hint::ProviderUnavailable,
+            ),
+            (
+                Event::MediaError(MediaError::FfmpegMissing),
+                Hint::FfmpegMissing,
+            ),
+            (
+                Event::OpenErr(Error::Media(MediaError::FfmpegMissing)),
+                Hint::FfmpegMissing,
+            ),
+        ];
+        for (ev, hint) in cases {
+            let dbg = format!("{ev:?}");
+            // `OpenErr` only arrives while opening; media errors also from `Live`.
+            let starts = if matches!(ev, Event::OpenErr(_)) {
+                vec![State::Opening { since: t }]
+            } else {
+                vec![State::Opening { since: t }, live(t)]
+            };
+            for start in starts {
+                let mut mc = m();
+                let (s, a) = mc.next(start, ev.clone(), t, 0.5);
+                assert_ne!(s.kind(), StateKind::Reconnecting, "{dbg}");
+                assert!(a.contains(&ShowHint(hint)), "{dbg}: {a:?}");
+                assert!(!a.contains(&Open), "{dbg}");
+                for dt in [1, 30, 3600] {
+                    let (s2, a2) = mc.next(s.clone(), Event::Tick, t + secs(dt), 0.5);
+                    assert_eq!((s2, a2), (s.clone(), vec![]), "{dbg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn live_provider_down_stays_live() {
+        let t = Instant::now();
+        let (s, a) = m().next(live(t), Event::ProviderDown, t, 0.5);
+        assert_eq!((s, a), (live(t), vec![]));
+    }
+
+    #[test]
+    fn rate_limited_waits_at_least_retry_after() {
+        let t = Instant::now();
+        let (s, a) = m().next(
+            State::Opening { since: t },
+            Event::OpenErr(Error::RateLimited {
+                retry_after: secs(7),
+            }),
+            t,
+            0.5,
+        );
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t + secs(7)
+            }
+        );
+        assert_eq!(a, vec![ScheduleTick(t + secs(7))]);
+    }
+
+    #[test]
+    fn reconnect_tick_reopens_only_when_due() {
+        let t = Instant::now();
+        let mut mc = m();
+        let rc = State::Reconnecting {
+            attempt: 2,
+            next_at: t + secs(2),
+        };
+        let (s, a) = mc.next(rc.clone(), Event::Tick, t + secs(1), 0.5);
+        assert_eq!((s, a), (rc.clone(), vec![]));
+        let (s, a) = mc.next(rc, Event::Tick, t + secs(2), 0.5);
+        assert_eq!((s, a), (State::Opening { since: t + secs(2) }, vec![Open]));
+    }
+}
