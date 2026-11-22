@@ -25,8 +25,13 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
 ## Hard rules
 - Work only inside your assigned worktree/folder. Never merge, push, or touch
   `main` unless the coordinator tells you to.
-- Never modify anything under `E:\Applications\` (the original apps are read-only
-  evidence). Never run EzvizStudio.exe, its updater, or its installer.
+- Never modify `E:\Applications\Ezviz Studio` or `E:\Applications\Craft Anything`
+  (read-only evidence / tooling). Never run EzvizStudio.exe, its updater, or its
+  installer.
+- Every piece of software (toolchains, SDKs, CLIs, runtimes) MUST be installed on
+  the E: drive, never on C:. Tools go in their own folder under
+  `E:\Applications\<Tool>`; project-local binaries go in `tools/` (gitignored).
+  If an installer forces files onto C:, say so in your report.
 - Never print, log, commit or copy secrets: camera verification codes, cloud
   passwords, tokens, appKeys. Tests use fake credentials only. Real credentials
   come from the user secret store at runtime (Windows Credential Manager / DPAPI).
