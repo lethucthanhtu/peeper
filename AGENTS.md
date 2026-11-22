@@ -1,0 +1,35 @@
+# AGENTS.md — rules for every agent working on CamDeck
+
+CamDeck is a lightweight Windows desktop client for home security cameras. It
+replaces EZVIZ Studio (`E:\Applications\Ezviz Studio`, Qt4 + QtWebKit + CEF,
+32-bit, ~750 MB on disk) for the owner's own cameras (2x EZVIZ H8c), with the
+goals: less RAM, faster start, smoother video, and providers for more brands
+later (Imou/Dahua first).
+
+Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
+
+## Hard rules
+- Work only inside your assigned worktree/folder. Never merge, push, or touch
+  `main` unless the coordinator tells you to.
+- Never modify anything under `E:\Applications\` (the original apps are read-only
+  evidence). Never run EzvizStudio.exe, its updater, or its installer.
+- Never print, log, commit or copy secrets: camera verification codes, cloud
+  passwords, tokens, appKeys. Tests use fake credentials only. Real credentials
+  come from the user secret store at runtime (Windows Credential Manager / DPAPI).
+- No reimplementation of proprietary cloud/P2P protocols by reverse engineering.
+  Local, documented protocols (RTSP, ONVIF, ISAPI) and official open-platform
+  APIs only. Redistributing vendor DLLs from the original app is not allowed.
+- Code, identifiers, commit messages, docs: English. Talk to the owner in
+  Vietnamese.
+- Smallest complete change. No speculative abstractions beyond the provider
+  seams defined in `docs/architecture.md`.
+- Every behaviour change ships with tests (unit + integration where an I/O
+  boundary is crossed). Run the full test suite before reporting done and paste
+  the summary line.
+- Conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
+
+## Where things are
+- `docs/recon/` — findings about the original app and the camera protocols.
+- `docs/architecture.md` — module boundaries and provider contracts.
+- `docs/superpowers/specs/` — design docs; `docs/superpowers/plans/` — plans.
+- `src/` — production code; `tests/` — unit and integration tests.
