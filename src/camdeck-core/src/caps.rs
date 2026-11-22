@@ -1,1 +1,195 @@
 //! Owner: T2. Capability model shared by every provider.
+
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// A capability of a provider or device. `Other` covers methods that map to no
+/// known capability (a bare bridge -32601).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CapabilityKind {
+    Live,
+    Ptz,
+    Snapshot,
+    Audio,
+    Playback,
+    Discovery,
+    Events,
+    Other,
+}
+
+/// Which stream of a device. Serialized as a plain string: "main", "sub" or anything else.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum StreamId {
+    Main,
+    Sub,
+    Other(Arc<str>),
+}
+
+impl StreamId {
+    pub fn as_str(&self) -> &str {
+        match self {
+            StreamId::Main => "main",
+            StreamId::Sub => "sub",
+            StreamId::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for StreamId {
+    fn from(s: &str) -> Self {
+        match s {
+            "main" => StreamId::Main,
+            "sub" => StreamId::Sub,
+            other => StreamId::Other(other.into()),
+        }
+    }
+}
+
+impl Serialize for StreamId {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for StreamId {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d).map(|s| StreamId::from(s.as_str()))
+    }
+}
+
+/// Video codec. MJPEG is not supported in v1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Codec {
+    H264,
+    H265,
+}
+
+/// Decode-path preference, shared by config and media.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodeMode {
+    #[default]
+    Auto,
+    Cpu,
+}
+
+/// Reserved for v2 events; nothing in v1 produces it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    Motion,
+    Other(Arc<str>),
+}
+
+/// Reserved for v2 HTTP sources; nothing in v1 produces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HttpKind {
+    Mjpeg,
+    Flv,
+}
+
+/// What one device can do. Unprobed capabilities are absent, except `live`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub live: Option<LiveCaps>,
+    pub ptz: Option<PtzCaps>,
+    pub snapshot: Option<SnapshotCaps>,
+    /// v1: reported, not used by the UI.
+    pub audio: Option<AudioCaps>,
+    /// v1: always None for `lan`.
+    pub playback: Option<PlaybackCaps>,
+    /// v1: flag only.
+    pub events: Option<EventCaps>,
+    /// None = not probed yet; the UI then shows only Live.
+    pub probed_at: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveCaps {
+    pub streams: Vec<StreamInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamInfo {
+    pub id: StreamId,
+    pub codec: Option<Codec>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PtzCaps {
+    pub continuous: bool,
+    pub presets: bool,
+    pub absolute: bool,
+    pub relative: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SnapshotCaps {
+    /// false: core encodes a decoded frame.
+    pub device_side: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AudioCaps {
+    pub listen: bool,
+    pub talk: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaybackCaps {
+    pub sd: bool,
+    pub cloud: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventCaps {
+    pub kinds: Vec<EventKind>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub firmware: Option<String>,
+    pub online: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_id_serde_is_a_plain_string() {
+        assert_eq!(
+            serde_json::to_string(&StreamId::Other("ch3".into())).unwrap(),
+            r#""ch3""#
+        );
+        assert_eq!(
+            serde_json::from_str::<StreamId>(r#""sub""#).unwrap(),
+            StreamId::Sub
+        );
+        assert_eq!(
+            serde_json::from_str::<DecodeMode>(r#""cpu""#).unwrap(),
+            DecodeMode::Cpu
+        );
+    }
+
+    #[test]
+    fn main_and_codec_round_trip() {
+        assert_eq!(serde_json::to_string(&StreamId::Main).unwrap(), r#""main""#);
+        assert_eq!(
+            serde_json::from_str::<StreamId>(r#""ch3""#).unwrap(),
+            StreamId::Other("ch3".into())
+        );
+        assert_eq!(serde_json::to_string(&Codec::H265).unwrap(), r#""h265""#);
+        assert_eq!(
+            serde_json::to_string(&DecodeMode::default()).unwrap(),
+            r#""auto""#
+        );
+    }
+}
