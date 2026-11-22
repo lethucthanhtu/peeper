@@ -7,4 +7,6 @@ pub mod metrics;
 pub mod report;
 pub mod rtsp;
 pub mod source;
+pub mod summarize;
 pub mod tile;
+pub mod verdict;

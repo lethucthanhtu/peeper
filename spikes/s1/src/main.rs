@@ -15,7 +15,13 @@ enum Cmd {
     /// Print the D3D11 adapter and decoder profile support as JSON.
     Probe,
     /// Summarize reports and apply the ADR-0005 go/no-go table.
-    Summarize,
+    Summarize {
+        /// Directory with run reports (*.json).
+        dir: std::path::PathBuf,
+        /// Write the markdown here instead of stdout.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -106,10 +112,13 @@ fn main() -> ExitCode {
                 ExitCode::from(3)
             }
         },
-        Cmd::Summarize => {
-            eprintln!("not implemented");
-            ExitCode::from(2)
-        }
+        Cmd::Summarize { dir, out } => match summarize(&dir, out.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::from(1)
+            }
+        },
     }
 }
 
@@ -120,4 +129,30 @@ fn probe() -> anyhow::Result<String> {
         "adapter": &gpu.adapter,
         "profiles": profiles,
     }))?)
+}
+
+/// Reads every run report in `dir`; other JSON files (e.g. probe output) are skipped with a note.
+fn summarize(dir: &std::path::Path, out: Option<&std::path::Path>) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .with_context(|| format!("read {}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    paths.sort();
+    let mut reports = Vec::new();
+    for p in paths {
+        match s1::report::RunReport::read_json(&p) {
+            Ok(r) => reports.push(r),
+            Err(_) => eprintln!("skip (not a run report): {}", p.display()),
+        }
+    }
+    let md = s1::summarize::render_markdown(&s1::summarize::summarize(&reports));
+    match out {
+        Some(path) => {
+            std::fs::write(path, md).with_context(|| format!("write {}", path.display()))?
+        }
+        None => print!("{md}"),
+    }
+    Ok(())
 }
