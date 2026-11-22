@@ -33,13 +33,21 @@ pub fn temp_home() -> tempfile::TempDir {
 }
 
 /// Path of a binary built into the same target profile as this test.
+/// Searches `std::env::current_exe()` ancestors for `<name><EXE_SUFFIX>`.
 pub fn bin_path(name: &str) -> PathBuf {
+    let file_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let exe = std::env::current_exe().expect("current_exe");
-    let mut dir = exe.parent().expect("test exe has a parent").to_path_buf();
-    if dir.ends_with("deps") {
-        dir.pop();
-    }
-    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let path = exe
+        .ancestors()
+        .map(|dir| dir.join(&file_name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| {
+            let mut dir = exe.parent().expect("test exe has a parent").to_path_buf();
+            if dir.ends_with("deps") {
+                dir.pop();
+            }
+            dir.join(&file_name)
+        });
     assert!(
         path.is_file(),
         "{} not found; run `cargo build -p camdeck-bridge-testkit -p camdeck-app` first",

@@ -11,22 +11,15 @@ use camdeck_bridge::host::manifest::{MANIFEST_FILE, Manifest, load_manifest};
 use camdeck_bridge::host::spawner::Spawner;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// Finds the fake bridge next to this test or in an ancestor target folder. Newer cargo
-/// runs integration tests from `build\<pkg>\<hash>\out`, where `support::bin_path` misses it.
-fn fake_bridge_exe() -> std::path::PathBuf {
-    let name = format!("camdeck-bridge-fake{}", std::env::consts::EXE_SUFFIX);
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors()
-        .map(|dir| dir.join(&name))
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| support::bin_path("camdeck-bridge-fake"))
-}
-
 /// Copies the fake bridge into `<root>\fake` with a manifest and loads it.
 fn fake_manifest(root: &Path) -> Manifest {
     let dir = root.join("fake");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(fake_bridge_exe(), dir.join("camdeck-bridge-fake.exe")).unwrap();
+    std::fs::copy(
+        support::bin_path("camdeck-bridge-fake"),
+        dir.join("camdeck-bridge-fake.exe"),
+    )
+    .unwrap();
     std::fs::write(
         dir.join(MANIFEST_FILE),
         "id = \"fake\"\nname = \"Fake\"\nversion = \"1.0.0\"\n\
