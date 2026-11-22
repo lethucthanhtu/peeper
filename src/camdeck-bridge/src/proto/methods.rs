@@ -1,1 +1,948 @@
-//! Owner: T3. Typed params and results for every bridge method.
+//! Typed params and results for every camdeck-bridge/1 method (bp §4–§9).
+//!
+//! All structs use camelCase on the wire and ignore unknown fields (bp §3, §4.2).
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+// ---- Method names -----------------------------------------------------------------------
+
+/// `initialize` request (bp §4.1).
+pub const INITIALIZE: &str = "initialize";
+/// `initialized` notification.
+pub const INITIALIZED: &str = "initialized";
+/// `shutdown` request.
+pub const SHUTDOWN: &str = "shutdown";
+/// `exit` notification.
+pub const EXIT: &str = "exit";
+/// `$/ping` request (bp §9).
+pub const PING: &str = "$/ping";
+/// `login.start` request (bp §6.1).
+pub const LOGIN_START: &str = "login.start";
+/// `login.submit` request.
+pub const LOGIN_SUBMIT: &str = "login.submit";
+/// `login.cancel` request.
+pub const LOGIN_CANCEL: &str = "login.cancel";
+/// `account.connect` request (bp §6.2).
+pub const ACCOUNT_CONNECT: &str = "account.connect";
+/// `account.disconnect` request.
+pub const ACCOUNT_DISCONNECT: &str = "account.disconnect";
+/// `account.logout` request.
+pub const ACCOUNT_LOGOUT: &str = "account.logout";
+/// `account.state` notification.
+pub const ACCOUNT_STATE: &str = "account.state";
+/// `account.credentialsUpdated` notification.
+pub const ACCOUNT_CREDENTIALS_UPDATED: &str = "account.credentialsUpdated";
+/// `devices.list` request (bp §6.3).
+pub const DEVICES_LIST: &str = "devices.list";
+/// `devices.changed` notification.
+pub const DEVICES_CHANGED: &str = "devices.changed";
+/// `stream.open` request (bp §7.1).
+pub const STREAM_OPEN: &str = "stream.open";
+/// `stream.close` request (bp §7.2).
+pub const STREAM_CLOSE: &str = "stream.close";
+/// `stream.keepalive` request [reserved].
+pub const STREAM_KEEPALIVE: &str = "stream.keepalive";
+/// `stream.ended` notification.
+pub const STREAM_ENDED: &str = "stream.ended";
+/// `ptz.move` request (bp §8).
+pub const PTZ_MOVE: &str = "ptz.move";
+/// `ptz.stop` request.
+pub const PTZ_STOP: &str = "ptz.stop";
+/// `ptz.presets.list` request.
+pub const PTZ_PRESETS_LIST: &str = "ptz.presets.list";
+/// `ptz.presets.goto` request.
+pub const PTZ_PRESETS_GOTO: &str = "ptz.presets.goto";
+/// `ptz.presets.set` request [reserved].
+pub const PTZ_PRESETS_SET: &str = "ptz.presets.set";
+/// `ptz.presets.remove` request [reserved].
+pub const PTZ_PRESETS_REMOVE: &str = "ptz.presets.remove";
+/// `snapshot.get` request.
+pub const SNAPSHOT_GET: &str = "snapshot.get";
+/// `events.subscribe` request [reserved].
+pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
+/// `events.unsubscribe` request [reserved].
+pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";
+/// `event` notification [reserved].
+pub const EVENT: &str = "event";
+/// `audio.talk.open` request [reserved].
+pub const AUDIO_TALK_OPEN: &str = "audio.talk.open";
+/// `playback.list` request [reserved].
+pub const PLAYBACK_LIST: &str = "playback.list";
+/// `playback.open` request [reserved].
+pub const PLAYBACK_OPEN: &str = "playback.open";
+/// `$/fake.ptzState` notification, fake bridge only (bp §13 Check 9).
+pub const FAKE_PTZ_STATE: &str = "$/fake.ptzState";
+
+// ---- Common -----------------------------------------------------------------------------
+
+/// `{}`: params and result of `$/ping`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Empty {}
+
+/// A secret value; the only shape in which a secret may appear on the wire (bp §5).
+/// `Debug` never prints the value.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SecretValue {
+    /// The plaintext secret.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(r#"{"secret":"[REDACTED]"}"#)
+    }
+}
+
+/// Params naming one account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountIdParams {
+    /// Account id.
+    pub account_id: String,
+}
+
+/// Params naming one device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceIdParams {
+    /// Device id (`<bridgeId>:<vendorDeviceId>`).
+    pub device_id: String,
+}
+
+/// Params naming one stream session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionParams {
+    /// Session id.
+    pub session_id: String,
+}
+
+// ---- Initialize (bp §4.1) ---------------------------------------------------------------
+
+/// `initialize` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeParams {
+    /// Supported protocol versions, newest first.
+    pub protocol_versions: Vec<String>,
+    /// The core's name and version.
+    #[serde(default)]
+    pub core: CoreInfo,
+    /// UI locale, such as `vi-VN`.
+    #[serde(default)]
+    pub locale: String,
+    /// Per-bridge data directory.
+    #[serde(default)]
+    pub data_dir: String,
+    /// Log level for stderr.
+    #[serde(default)]
+    pub log_level: String,
+}
+
+/// Core identity in `initialize`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CoreInfo {
+    /// Product name.
+    pub name: String,
+    /// Version.
+    pub version: String,
+}
+
+/// `initialize` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeResult {
+    /// The negotiated version.
+    pub protocol_version: String,
+    /// Bridge identity.
+    pub bridge: BridgeInfo,
+    /// Upper bound of what any device of this bridge can do.
+    #[serde(default)]
+    pub capabilities: BridgeCapabilities,
+}
+
+/// Bridge identity in the `initialize` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BridgeInfo {
+    /// Bridge id; the prefix of every device id.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Version.
+    pub version: String,
+}
+
+/// `data` of the −32001 Incompatible error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IncompatibleData {
+    /// Versions the bridge supports.
+    pub supported: Vec<String>,
+}
+
+/// Bridge capabilities. An absent capability means "not supported".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeCapabilities {
+    /// Login and account support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AccountCaps>,
+    /// Device listing support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<DevicesCaps>,
+    /// Live stream descriptor kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveKindsCaps>,
+    /// PTZ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ptz: Option<PtzCaps>,
+    /// Snapshot.
+    #[serde(default)]
+    pub snapshot: bool,
+    /// Audio [reserved].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioCaps>,
+    /// Playback [reserved].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback: Option<PlaybackCaps>,
+    /// Events [reserved].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<EventCaps>,
+}
+
+/// Account capabilities.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountCaps {
+    /// Supported login flows, such as `user_input`.
+    #[serde(default)]
+    pub login_flows: Vec<String>,
+    /// Whether more than one account may be connected.
+    #[serde(default)]
+    pub multi_account: bool,
+}
+
+/// Device listing capabilities.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesCaps {
+    /// `devices.list` is supported.
+    #[serde(default)]
+    pub list: bool,
+    /// `devices.changed` is sent.
+    #[serde(default)]
+    pub change_notifications: bool,
+}
+
+/// Live descriptor kinds a bridge can return. Strings, so a newer MINOR kind is tolerated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LiveKindsCaps {
+    /// Kinds such as `rtsp`.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+}
+
+/// PTZ capabilities.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PtzCaps {
+    /// Continuous move.
+    #[serde(default)]
+    pub continuous: bool,
+    /// Presets.
+    #[serde(default)]
+    pub presets: bool,
+    /// Absolute move [reserved].
+    #[serde(default)]
+    pub absolute: bool,
+    /// Relative move [reserved].
+    #[serde(default)]
+    pub relative: bool,
+}
+
+/// Audio capabilities [reserved].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AudioCaps {
+    /// Listen.
+    #[serde(default)]
+    pub listen: bool,
+    /// Talk.
+    #[serde(default)]
+    pub talk: bool,
+}
+
+/// Playback capabilities [reserved].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlaybackCaps {
+    /// SD card playback.
+    #[serde(default)]
+    pub sd: bool,
+    /// Cloud playback.
+    #[serde(default)]
+    pub cloud: bool,
+}
+
+/// Event capabilities [reserved].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EventCaps {
+    /// Event kinds such as `motion`.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+}
+
+// ---- Login (bp §6.1) --------------------------------------------------------------------
+
+/// `login.start` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginStartParams {
+    /// Login flow, such as `user_input`.
+    pub flow: String,
+}
+
+/// `login.submit` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginSubmitParams {
+    /// Login id from the previous step.
+    pub login_id: String,
+    /// Field values; `secret` fields as [`SecretValue`].
+    pub values: BTreeMap<String, LoginValue>,
+}
+
+/// One submitted login field value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum LoginValue {
+    /// A `secret` field.
+    Secret(SecretValue),
+    /// A `text` field.
+    Text(String),
+}
+
+/// `login.cancel` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginCancelParams {
+    /// Login id.
+    pub login_id: String,
+}
+
+/// A login step: the result of `login.start` and `login.submit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "step",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum LoginStep {
+    /// Ask the user for field values.
+    UserInput {
+        /// Login id.
+        login_id: String,
+        /// Fields to show.
+        fields: Vec<LoginField>,
+        /// Error from the previous submit, if any.
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// Show a QR code, code or URL and wait [reserved].
+    DisplayAndWait {
+        /// Login id.
+        login_id: String,
+        /// What to show.
+        display: LoginDisplay,
+        /// When the display expires.
+        #[serde(default)]
+        expires_at: Option<String>,
+    },
+    /// Login finished.
+    Complete {
+        /// Login id.
+        login_id: String,
+        /// The new account's id.
+        account_id: String,
+        /// Display name, such as an e-mail address.
+        #[serde(default)]
+        display_name: Option<String>,
+        /// Credentials the core stores.
+        #[serde(default)]
+        credentials: BTreeMap<String, SecretValue>,
+    },
+}
+
+/// One login form field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginField {
+    /// Field name, the key in `login.submit` values.
+    pub name: String,
+    /// Label.
+    pub label: String,
+    /// Field kind.
+    pub kind: FieldKind,
+}
+
+/// Login field kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    /// Plain text.
+    Text,
+    /// Submitted as a [`SecretValue`].
+    Secret,
+}
+
+/// What a `display_and_wait` step shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginDisplay {
+    /// `qr`, `code` or `url`.
+    pub kind: String,
+    /// The value to show.
+    pub value: String,
+}
+
+// ---- Accounts (bp §6.2) -----------------------------------------------------------------
+
+/// `account.connect` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountConnectParams {
+    /// Account id.
+    pub account_id: String,
+    /// Stored credentials.
+    #[serde(default)]
+    pub credentials: BTreeMap<String, SecretValue>,
+}
+
+/// `account.disconnect` params.
+pub type AccountDisconnectParams = AccountIdParams;
+/// `account.logout` params.
+pub type AccountLogoutParams = AccountIdParams;
+
+/// `account.state` notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountState {
+    /// Account id.
+    pub account_id: String,
+    /// New state.
+    pub state: AccountStateKind,
+    /// Detail for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The core must not reconnect on its own.
+    #[serde(default)]
+    pub block_auto_reconnect: bool,
+}
+
+/// Account connection state (bp §6.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AccountStateKind {
+    /// Connecting.
+    Connecting,
+    /// Connected.
+    Connected,
+    /// Temporarily disconnected; the bridge retries.
+    TransientDisconnect,
+    /// Credentials rejected.
+    BadCredentials,
+    /// Logged out.
+    LoggedOut,
+    /// Anything else.
+    UnknownError,
+}
+
+/// `account.credentialsUpdated` notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialsUpdated {
+    /// Account id.
+    pub account_id: String,
+    /// Without `ref`: new account credentials. With `ref`: the named secret.
+    pub credentials: BTreeMap<String, SecretValue>,
+    /// Name of a stored secret, `[a-z0-9._-]{1,64}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#ref: Option<String>,
+}
+
+// ---- Devices (bp §5.1, §6.3) ------------------------------------------------------------
+
+/// `devices.list` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesListParams {
+    /// Limit to one account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+}
+
+/// `devices.list` result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DevicesList {
+    /// Devices.
+    pub devices: Vec<WireDevice>,
+}
+
+/// A device as the bridge reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WireDevice {
+    /// Device id (`<bridgeId>:<vendorDeviceId>`).
+    pub id: String,
+    /// Owning account.
+    pub account_id: String,
+    /// Display name.
+    pub name: String,
+    /// Manufacturer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manufacturer: Option<String>,
+    /// Model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Firmware version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<String>,
+    /// Serial number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+    /// Online now.
+    pub online: bool,
+    /// What this device can do; a subset of the bridge capabilities.
+    #[serde(default)]
+    pub capabilities: DeviceCapabilities,
+}
+
+/// Device capabilities. An absent capability means "not supported".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeviceCapabilities {
+    /// Live streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<DeviceLiveCaps>,
+    /// PTZ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ptz: Option<PtzCaps>,
+    /// Snapshot.
+    #[serde(default)]
+    pub snapshot: bool,
+    /// Audio [reserved].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioCaps>,
+    /// Playback [reserved].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback: Option<PlaybackCaps>,
+    /// Events [reserved].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<EventCaps>,
+}
+
+/// Live streams of a device.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeviceLiveCaps {
+    /// Streams.
+    #[serde(default)]
+    pub streams: Vec<WireStream>,
+}
+
+/// One stream of a device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WireStream {
+    /// `main`, `sub` or a device-specific name.
+    pub name: String,
+    /// Codec.
+    pub codec: WireCodec,
+    /// Width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Height in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+/// Video codec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WireCodec {
+    /// H.264.
+    H264,
+    /// H.265.
+    H265,
+    /// Motion JPEG.
+    Mjpeg,
+}
+
+/// `devices.changed` notification.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesChanged {
+    /// Account whose devices changed, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    /// New devices.
+    #[serde(default)]
+    pub added: Vec<WireDevice>,
+    /// Changed devices.
+    #[serde(default)]
+    pub updated: Vec<WireDevice>,
+    /// Removed device ids.
+    #[serde(default)]
+    pub removed: Vec<String>,
+}
+
+// ---- Streams (bp §7) --------------------------------------------------------------------
+
+/// `stream.open` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamOpenParams {
+    /// Device id.
+    pub device_id: String,
+    /// Stream name.
+    pub stream: String,
+    /// Descriptor kinds the core can play, best first.
+    pub prefer: Vec<StreamKind>,
+}
+
+/// Stream descriptor kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum StreamKind {
+    /// RTSP over TCP [v1].
+    #[serde(rename = "rtsp")]
+    Rtsp,
+    /// HLS [reserved].
+    #[serde(rename = "hls")]
+    Hls,
+    /// HTTP-FLV [reserved].
+    #[serde(rename = "flv")]
+    Flv,
+    /// WebRTC WHEP [reserved].
+    #[serde(rename = "webrtc-whep")]
+    WebrtcWhep,
+    /// Named pipe [reserved].
+    #[serde(rename = "pipe")]
+    Pipe,
+}
+
+/// `stream.open` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamOpenResult {
+    /// Session id.
+    pub session_id: String,
+    /// Descriptor kind, one of `prefer`.
+    pub kind: StreamKind,
+    /// URL without userinfo or secret query values.
+    pub url: String,
+    /// Credentials for `url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<WireAuth>,
+    /// Codec.
+    pub codec: WireCodec,
+    /// Reopen before this time (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+/// Credentials for a descriptor URL: `{username?, credentialRef}` or `{username?, secret}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WireAuth {
+    /// User name; not a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Short-lived secret, kept in memory only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<SecretValue>,
+    /// Reference to a secret the core holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_ref: Option<String>,
+}
+
+/// `stream.close` params.
+pub type StreamCloseParams = SessionParams;
+
+/// `stream.keepalive` result [reserved].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepaliveResult {
+    /// New expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+/// `stream.ended` notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamEnded {
+    /// Session id.
+    pub session_id: String,
+    /// `expired`, `offline`, `kicked` or `error`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Detail for logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+// ---- PTZ (bp §8) ------------------------------------------------------------------------
+
+fn default_timeout_ms() -> u64 {
+    1000
+}
+
+/// `ptz.move` params. Velocities are in `[-1, 1]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PtzMoveParams {
+    /// Device id.
+    pub device_id: String,
+    /// Pan velocity.
+    #[serde(default)]
+    pub pan: f64,
+    /// Tilt velocity.
+    #[serde(default)]
+    pub tilt: f64,
+    /// Zoom velocity.
+    #[serde(default)]
+    pub zoom: f64,
+    /// Stop after this many ms without a new `ptz.move`.
+    #[serde(default = "default_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+/// `ptz.stop` params.
+pub type PtzStopParams = DeviceIdParams;
+/// `ptz.presets.list` params.
+pub type PresetsListParams = DeviceIdParams;
+
+/// `ptz.presets.list` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PresetsList {
+    /// Presets.
+    pub presets: Vec<WirePreset>,
+}
+
+/// One PTZ preset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WirePreset {
+    /// Preset id.
+    pub id: String,
+    /// Name.
+    pub name: String,
+}
+
+/// `ptz.presets.goto` (and `ptz.presets.remove`) params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetGoto {
+    /// Device id.
+    pub device_id: String,
+    /// Preset id.
+    pub preset_id: String,
+}
+
+/// `ptz.presets.set` params [reserved].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetSetParams {
+    /// Device id.
+    pub device_id: String,
+    /// Preset to overwrite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    /// Name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `ptz.presets.set` result [reserved].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetSetResult {
+    /// Preset id.
+    pub preset_id: String,
+}
+
+/// `$/fake.ptzState` notification (fake bridge only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FakePtzState {
+    /// Device id.
+    pub device_id: String,
+    /// Whether the fake camera is moving.
+    pub moving: bool,
+    /// RFC 3339 time of the change.
+    pub at: String,
+}
+
+// ---- Snapshot (bp §8) -------------------------------------------------------------------
+
+/// `snapshot.get` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotGetParams {
+    /// Device id.
+    pub device_id: String,
+    /// Maximum width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<u32>,
+}
+
+/// `snapshot.get` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum SnapshotGetResult {
+    /// Image inline.
+    Inline {
+        /// MIME type.
+        mime: String,
+        /// Base64 image, at most 2 MB decoded.
+        data: String,
+    },
+    /// Image at a URL.
+    Url {
+        /// MIME type.
+        mime: String,
+        /// URL without userinfo.
+        url: String,
+        /// Credentials for `url`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth: Option<WireAuth>,
+    },
+}
+
+// ---- Events [reserved] (bp §8) ----------------------------------------------------------
+
+/// `events.subscribe` params [reserved].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsSubscribeParams {
+    /// Devices.
+    pub device_ids: Vec<String>,
+    /// Event kinds.
+    pub kinds: Vec<String>,
+}
+
+/// `events.subscribe` result [reserved].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionParams {
+    /// Subscription id.
+    pub subscription_id: String,
+}
+
+/// `event` notification [reserved].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    /// Subscription id.
+    pub subscription_id: String,
+    /// Device id.
+    pub device_id: String,
+    /// Event kind.
+    pub kind: String,
+    /// RFC 3339 time.
+    pub at: String,
+    /// Kind-specific data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_names_match_bridge_protocol() {
+        let v = serde_json::to_value(SnapshotGetResult::Inline {
+            mime: "image/jpeg".into(),
+            data: "AA==".into(),
+        })
+        .unwrap();
+        assert!(v.get("data").is_some() && v.get("dataBase64").is_none());
+        let u: CredentialsUpdated = serde_json::from_str(
+            r#"{"accountId":"a","credentials":{"token":{"secret":"FAKE-TOKEN"}}}"#,
+        )
+        .unwrap();
+        assert!(u.r#ref.is_none() && u.credentials.contains_key("token"));
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let r: StreamOpenResult = serde_json::from_str(
+            r#"{"sessionId":"s","kind":"rtsp","url":"rtsp://h/x","codec":"h264","extra":1}"#,
+        )
+        .unwrap();
+        assert_eq!(r.session_id, "s");
+    }
+
+    #[test]
+    fn secret_value_debug_redacted() {
+        assert!(
+            !format!(
+                "{:?}",
+                SecretValue {
+                    secret: "FAKE-TOKEN".into()
+                }
+            )
+            .contains("FAKE")
+        );
+    }
+
+    #[test]
+    fn bp_examples_parse() {
+        let r: InitializeResult = serde_json::from_str(
+            r#"{"protocolVersion":"1.0","bridge":{"id":"fake","name":"F","version":"1.0.0"},
+            "capabilities":{"account":{"loginFlows":["user_input"],"multiAccount":false},
+            "devices":{"list":true,"changeNotifications":true},"live":{"kinds":["rtsp"]},
+            "ptz":{"continuous":true,"presets":true,"absolute":false,"relative":false},
+            "snapshot":true,"audio":{"listen":false,"talk":false},
+            "playback":{"sd":false,"cloud":false},"events":{"kinds":["motion"]}}}"#,
+        )
+        .unwrap();
+        assert!(r.capabilities.snapshot);
+        let p: InitializeParams = serde_json::from_str(r#"{"protocolVersions":["1.0"]}"#).unwrap();
+        assert_eq!(p.protocol_versions, ["1.0"]);
+        let d: WireDevice = serde_json::from_str(
+            r#"{"id":"fake:CAM-0001","accountId":"acc-1","name":"Fake camera 1",
+            "manufacturer":"Fake","model":"FK-1","firmware":"1.0","online":true,
+            "capabilities":{"live":{"streams":[{"name":"main","codec":"h265","width":2560,"height":1440}]},
+            "ptz":{"continuous":true,"presets":true},"snapshot":true,"events":{"kinds":["motion"]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            d.capabilities.live.unwrap().streams[0].codec,
+            WireCodec::H265
+        );
+        let s: LoginStep = serde_json::from_str(
+            r#"{"loginId":"l1","step":"user_input","fields":[{"name":"password","label":"Password","kind":"secret"}],"error":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(s, LoginStep::UserInput { ref login_id, .. } if login_id == "l1"));
+        let c = serde_json::to_value(LoginStep::Complete {
+            login_id: "l1".into(),
+            account_id: "acc-1".into(),
+            display_name: None,
+            credentials: BTreeMap::new(),
+        })
+        .unwrap();
+        assert_eq!(c["step"], "complete");
+        assert_eq!(c["accountId"], "acc-1");
+        let sub: LoginSubmitParams = serde_json::from_str(
+            r#"{"loginId":"l1","values":{"username":"u","password":{"secret":"FAKE-CODE-123"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(sub.values["username"], LoginValue::Text("u".into()));
+        assert!(matches!(sub.values["password"], LoginValue::Secret(_)));
+        let st: AccountState =
+            serde_json::from_str(r#"{"accountId":"a","state":"TRANSIENT_DISCONNECT"}"#).unwrap();
+        assert_eq!(st.state, AccountStateKind::TransientDisconnect);
+        let m: PtzMoveParams =
+            serde_json::from_str(r#"{"deviceId":"d","pan":0.5,"tilt":0,"zoom":0}"#).unwrap();
+        assert_eq!(m.timeout_ms, 1000);
+        let k = serde_json::to_value(StreamKind::WebrtcWhep).unwrap();
+        assert_eq!(k, "webrtc-whep");
+        assert_eq!(serde_json::to_string(&Empty {}).unwrap(), "{}");
+    }
+}

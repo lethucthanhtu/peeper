@@ -1,0 +1,1914 @@
+{
+  "$defs": {
+    "AccountCaps": {
+      "description": "Account capabilities.",
+      "properties": {
+        "loginFlows": {
+          "default": [],
+          "description": "Supported login flows, such as `user_input`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "multiAccount": {
+          "default": false,
+          "description": "Whether more than one account may be connected.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "AccountConnectParams": {
+      "description": "`account.connect` params.",
+      "properties": {
+        "accountId": {
+          "description": "Account id.",
+          "type": "string"
+        },
+        "credentials": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SecretValue"
+          },
+          "default": {},
+          "description": "Stored credentials.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "accountId"
+      ],
+      "type": "object"
+    },
+    "AccountIdParams": {
+      "description": "Params naming one account.",
+      "properties": {
+        "accountId": {
+          "description": "Account id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "accountId"
+      ],
+      "type": "object"
+    },
+    "AccountState": {
+      "description": "`account.state` notification.",
+      "properties": {
+        "accountId": {
+          "description": "Account id.",
+          "type": "string"
+        },
+        "blockAutoReconnect": {
+          "default": false,
+          "description": "The core must not reconnect on its own.",
+          "type": "boolean"
+        },
+        "message": {
+          "description": "Detail for the user.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AccountStateKind",
+          "description": "New state."
+        }
+      },
+      "required": [
+        "accountId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AccountStateKind": {
+      "description": "Account connection state (bp §6.2).",
+      "oneOf": [
+        {
+          "const": "CONNECTING",
+          "description": "Connecting.",
+          "type": "string"
+        },
+        {
+          "const": "CONNECTED",
+          "description": "Connected.",
+          "type": "string"
+        },
+        {
+          "const": "TRANSIENT_DISCONNECT",
+          "description": "Temporarily disconnected; the bridge retries.",
+          "type": "string"
+        },
+        {
+          "const": "BAD_CREDENTIALS",
+          "description": "Credentials rejected.",
+          "type": "string"
+        },
+        {
+          "const": "LOGGED_OUT",
+          "description": "Logged out.",
+          "type": "string"
+        },
+        {
+          "const": "UNKNOWN_ERROR",
+          "description": "Anything else.",
+          "type": "string"
+        }
+      ]
+    },
+    "AudioCaps": {
+      "description": "Audio capabilities [reserved].",
+      "properties": {
+        "listen": {
+          "default": false,
+          "description": "Listen.",
+          "type": "boolean"
+        },
+        "talk": {
+          "default": false,
+          "description": "Talk.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "BridgeCapabilities": {
+      "description": "Bridge capabilities. An absent capability means \"not supported\".",
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccountCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Login and account support."
+        },
+        "audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audio [reserved]."
+        },
+        "devices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DevicesCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device listing support."
+        },
+        "events": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Events [reserved]."
+        },
+        "live": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveKindsCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Live stream descriptor kinds."
+        },
+        "playback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlaybackCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Playback [reserved]."
+        },
+        "ptz": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PtzCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PTZ."
+        },
+        "snapshot": {
+          "default": false,
+          "description": "Snapshot.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "BridgeInfo": {
+      "description": "Bridge identity in the `initialize` result.",
+      "properties": {
+        "id": {
+          "description": "Bridge id; the prefix of every device id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "CoreInfo": {
+      "description": "Core identity in `initialize`.",
+      "properties": {
+        "name": {
+          "description": "Product name.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "CredentialsUpdated": {
+      "description": "`account.credentialsUpdated` notification.",
+      "properties": {
+        "accountId": {
+          "description": "Account id.",
+          "type": "string"
+        },
+        "credentials": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SecretValue"
+          },
+          "description": "Without `ref`: new account credentials. With `ref`: the named secret.",
+          "type": "object"
+        },
+        "ref": {
+          "description": "Name of a stored secret, `[a-z0-9._-]{1,64}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "accountId",
+        "credentials"
+      ],
+      "type": "object"
+    },
+    "DeviceCapabilities": {
+      "description": "Device capabilities. An absent capability means \"not supported\".",
+      "properties": {
+        "audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audio [reserved]."
+        },
+        "events": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Events [reserved]."
+        },
+        "live": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceLiveCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Live streams."
+        },
+        "playback": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlaybackCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Playback [reserved]."
+        },
+        "ptz": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PtzCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PTZ."
+        },
+        "snapshot": {
+          "default": false,
+          "description": "Snapshot.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "DeviceIdParams": {
+      "description": "Params naming one device.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id (`<bridgeId>:<vendorDeviceId>`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "DeviceLiveCaps": {
+      "description": "Live streams of a device.",
+      "properties": {
+        "streams": {
+          "default": [],
+          "description": "Streams.",
+          "items": {
+            "$ref": "#/$defs/WireStream"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DevicesCaps": {
+      "description": "Device listing capabilities.",
+      "properties": {
+        "changeNotifications": {
+          "default": false,
+          "description": "`devices.changed` is sent.",
+          "type": "boolean"
+        },
+        "list": {
+          "default": false,
+          "description": "`devices.list` is supported.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "DevicesChanged": {
+      "description": "`devices.changed` notification.",
+      "properties": {
+        "accountId": {
+          "description": "Account whose devices changed, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "added": {
+          "default": [],
+          "description": "New devices.",
+          "items": {
+            "$ref": "#/$defs/WireDevice"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "default": [],
+          "description": "Removed device ids.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updated": {
+          "default": [],
+          "description": "Changed devices.",
+          "items": {
+            "$ref": "#/$defs/WireDevice"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DevicesList": {
+      "description": "`devices.list` result.",
+      "properties": {
+        "devices": {
+          "description": "Devices.",
+          "items": {
+            "$ref": "#/$defs/WireDevice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "type": "object"
+    },
+    "DevicesListParams": {
+      "description": "`devices.list` params.",
+      "properties": {
+        "accountId": {
+          "description": "Limit to one account.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Empty": {
+      "description": "`{}`: params and result of `$/ping`.",
+      "type": "object"
+    },
+    "ErrorResponse": {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "method"
+            ]
+          },
+          {
+            "required": [
+              "result"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/RpcError"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "error"
+      ],
+      "type": "object"
+    },
+    "Event": {
+      "description": "`event` notification [reserved].",
+      "properties": {
+        "at": {
+          "description": "RFC 3339 time.",
+          "type": "string"
+        },
+        "data": {
+          "description": "Kind-specific data."
+        },
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Event kind.",
+          "type": "string"
+        },
+        "subscriptionId": {
+          "description": "Subscription id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "deviceId",
+        "kind",
+        "at"
+      ],
+      "type": "object"
+    },
+    "EventCaps": {
+      "description": "Event capabilities [reserved].",
+      "properties": {
+        "kinds": {
+          "default": [],
+          "description": "Event kinds such as `motion`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "EventsSubscribeParams": {
+      "description": "`events.subscribe` params [reserved].",
+      "properties": {
+        "deviceIds": {
+          "description": "Devices.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kinds": {
+          "description": "Event kinds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "deviceIds",
+        "kinds"
+      ],
+      "type": "object"
+    },
+    "FakePtzState": {
+      "description": "`$/fake.ptzState` notification (fake bridge only).",
+      "properties": {
+        "at": {
+          "description": "RFC 3339 time of the change.",
+          "type": "string"
+        },
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "moving": {
+          "description": "Whether the fake camera is moving.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deviceId",
+        "moving",
+        "at"
+      ],
+      "type": "object"
+    },
+    "FieldKind": {
+      "description": "Login field kind.",
+      "oneOf": [
+        {
+          "const": "text",
+          "description": "Plain text.",
+          "type": "string"
+        },
+        {
+          "const": "secret",
+          "description": "Submitted as a [`SecretValue`].",
+          "type": "string"
+        }
+      ]
+    },
+    "Id": {
+      "anyOf": [
+        {
+          "description": "Integer id.",
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "description": "String id.",
+          "type": "string"
+        },
+        {
+          "description": "`null`.",
+          "type": "null"
+        }
+      ],
+      "description": "A JSON-RPC request id: an integer, a string, or `null` (only in error replies to\nunparseable input)."
+    },
+    "IncompatibleData": {
+      "description": "`data` of the −32001 Incompatible error.",
+      "properties": {
+        "supported": {
+          "description": "Versions the bridge supports.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "supported"
+      ],
+      "type": "object"
+    },
+    "InitializeParams": {
+      "description": "`initialize` params.",
+      "properties": {
+        "core": {
+          "$ref": "#/$defs/CoreInfo",
+          "default": {
+            "name": "",
+            "version": ""
+          },
+          "description": "The core's name and version."
+        },
+        "dataDir": {
+          "default": "",
+          "description": "Per-bridge data directory.",
+          "type": "string"
+        },
+        "locale": {
+          "default": "",
+          "description": "UI locale, such as `vi-VN`.",
+          "type": "string"
+        },
+        "logLevel": {
+          "default": "",
+          "description": "Log level for stderr.",
+          "type": "string"
+        },
+        "protocolVersions": {
+          "description": "Supported protocol versions, newest first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "protocolVersions"
+      ],
+      "type": "object"
+    },
+    "InitializeResult": {
+      "description": "`initialize` result.",
+      "properties": {
+        "bridge": {
+          "$ref": "#/$defs/BridgeInfo",
+          "description": "Bridge identity."
+        },
+        "capabilities": {
+          "$ref": "#/$defs/BridgeCapabilities",
+          "default": {
+            "snapshot": false
+          },
+          "description": "Upper bound of what any device of this bridge can do."
+        },
+        "protocolVersion": {
+          "description": "The negotiated version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "bridge"
+      ],
+      "type": "object"
+    },
+    "KeepaliveResult": {
+      "description": "`stream.keepalive` result [reserved].",
+      "properties": {
+        "expiresAt": {
+          "description": "New expiry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LiveKindsCaps": {
+      "description": "Live descriptor kinds a bridge can return. Strings, so a newer MINOR kind is tolerated.",
+      "properties": {
+        "kinds": {
+          "default": [],
+          "description": "Kinds such as `rtsp`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "LoginCancelParams": {
+      "description": "`login.cancel` params.",
+      "properties": {
+        "loginId": {
+          "description": "Login id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "loginId"
+      ],
+      "type": "object"
+    },
+    "LoginDisplay": {
+      "description": "What a `display_and_wait` step shows.",
+      "properties": {
+        "kind": {
+          "description": "`qr`, `code` or `url`.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value to show.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "LoginField": {
+      "description": "One login form field.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FieldKind",
+          "description": "Field kind."
+        },
+        "label": {
+          "description": "Label.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Field name, the key in `login.submit` values.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "LoginStartParams": {
+      "description": "`login.start` params.",
+      "properties": {
+        "flow": {
+          "description": "Login flow, such as `user_input`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "flow"
+      ],
+      "type": "object"
+    },
+    "LoginStep": {
+      "description": "A login step: the result of `login.start` and `login.submit`.",
+      "oneOf": [
+        {
+          "description": "Ask the user for field values.",
+          "properties": {
+            "error": {
+              "default": null,
+              "description": "Error from the previous submit, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "description": "Fields to show.",
+              "items": {
+                "$ref": "#/$defs/LoginField"
+              },
+              "type": "array"
+            },
+            "loginId": {
+              "description": "Login id.",
+              "type": "string"
+            },
+            "step": {
+              "const": "user_input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "loginId",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Show a QR code, code or URL and wait [reserved].",
+          "properties": {
+            "display": {
+              "$ref": "#/$defs/LoginDisplay",
+              "description": "What to show."
+            },
+            "expiresAt": {
+              "default": null,
+              "description": "When the display expires.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "loginId": {
+              "description": "Login id.",
+              "type": "string"
+            },
+            "step": {
+              "const": "display_and_wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "loginId",
+            "display"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Login finished.",
+          "properties": {
+            "accountId": {
+              "description": "The new account's id.",
+              "type": "string"
+            },
+            "credentials": {
+              "additionalProperties": {
+                "$ref": "#/$defs/SecretValue"
+              },
+              "default": {},
+              "description": "Credentials the core stores.",
+              "type": "object"
+            },
+            "displayName": {
+              "default": null,
+              "description": "Display name, such as an e-mail address.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "loginId": {
+              "description": "Login id.",
+              "type": "string"
+            },
+            "step": {
+              "const": "complete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "loginId",
+            "accountId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LoginSubmitParams": {
+      "description": "`login.submit` params.",
+      "properties": {
+        "loginId": {
+          "description": "Login id from the previous step.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LoginValue"
+          },
+          "description": "Field values; `secret` fields as [`SecretValue`].",
+          "type": "object"
+        }
+      },
+      "required": [
+        "loginId",
+        "values"
+      ],
+      "type": "object"
+    },
+    "LoginValue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SecretValue",
+          "description": "A `secret` field."
+        },
+        {
+          "description": "A `text` field.",
+          "type": "string"
+        }
+      ],
+      "description": "One submitted login field value."
+    },
+    "Notification": {
+      "not": {
+        "required": [
+          "id"
+        ]
+      },
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    "PlaybackCaps": {
+      "description": "Playback capabilities [reserved].",
+      "properties": {
+        "cloud": {
+          "default": false,
+          "description": "Cloud playback.",
+          "type": "boolean"
+        },
+        "sd": {
+          "default": false,
+          "description": "SD card playback.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PresetGoto": {
+      "description": "`ptz.presets.goto` (and `ptz.presets.remove`) params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "presetId": {
+          "description": "Preset id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "presetId"
+      ],
+      "type": "object"
+    },
+    "PresetSetParams": {
+      "description": "`ptz.presets.set` params [reserved].",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presetId": {
+          "description": "Preset to overwrite.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "PresetSetResult": {
+      "description": "`ptz.presets.set` result [reserved].",
+      "properties": {
+        "presetId": {
+          "description": "Preset id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "presetId"
+      ],
+      "type": "object"
+    },
+    "PresetsList": {
+      "description": "`ptz.presets.list` result.",
+      "properties": {
+        "presets": {
+          "description": "Presets.",
+          "items": {
+            "$ref": "#/$defs/WirePreset"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "presets"
+      ],
+      "type": "object"
+    },
+    "PtzCaps": {
+      "description": "PTZ capabilities.",
+      "properties": {
+        "absolute": {
+          "default": false,
+          "description": "Absolute move [reserved].",
+          "type": "boolean"
+        },
+        "continuous": {
+          "default": false,
+          "description": "Continuous move.",
+          "type": "boolean"
+        },
+        "presets": {
+          "default": false,
+          "description": "Presets.",
+          "type": "boolean"
+        },
+        "relative": {
+          "default": false,
+          "description": "Relative move [reserved].",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PtzMoveParams": {
+      "description": "`ptz.move` params. Velocities are in `[-1, 1]`.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "pan": {
+          "default": 0.0,
+          "description": "Pan velocity.",
+          "format": "double",
+          "type": "number"
+        },
+        "tilt": {
+          "default": 0.0,
+          "description": "Tilt velocity.",
+          "format": "double",
+          "type": "number"
+        },
+        "timeoutMs": {
+          "default": 1000,
+          "description": "Stop after this many ms without a new `ptz.move`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "zoom": {
+          "default": 0.0,
+          "description": "Zoom velocity.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "Request": {
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "method"
+      ],
+      "type": "object"
+    },
+    "Response": {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "method"
+            ]
+          },
+          {
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "result": true
+      },
+      "required": [
+        "jsonrpc",
+        "id",
+        "result"
+      ],
+      "type": "object"
+    },
+    "RpcError": {
+      "description": "A JSON-RPC error object. `message` is English and for logs only.",
+      "properties": {
+        "code": {
+          "description": "Error code, see [`crate::proto::codes`].",
+          "format": "int32",
+          "type": "integer"
+        },
+        "data": {
+          "description": "Structured details, per code (bp §10)."
+        },
+        "message": {
+          "description": "English message for logs.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "SecretValue": {
+      "description": "A secret value; the only shape in which a secret may appear on the wire (bp §5).\n`Debug` never prints the value.",
+      "properties": {
+        "secret": {
+          "description": "The plaintext secret.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "secret"
+      ],
+      "type": "object"
+    },
+    "SessionParams": {
+      "description": "Params naming one stream session.",
+      "properties": {
+        "sessionId": {
+          "description": "Session id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SnapshotGetParams": {
+      "description": "`snapshot.get` params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "maxWidth": {
+          "description": "Maximum width in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "SnapshotGetResult": {
+      "anyOf": [
+        {
+          "description": "Image inline.",
+          "properties": {
+            "data": {
+              "description": "Base64 image, at most 2 MB decoded.",
+              "type": "string"
+            },
+            "mime": {
+              "description": "MIME type.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mime",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Image at a URL.",
+          "properties": {
+            "auth": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WireAuth"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Credentials for `url`."
+            },
+            "mime": {
+              "description": "MIME type.",
+              "type": "string"
+            },
+            "url": {
+              "description": "URL without userinfo.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mime",
+            "url"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "`snapshot.get` result."
+    },
+    "StreamEnded": {
+      "description": "`stream.ended` notification.",
+      "properties": {
+        "message": {
+          "description": "Detail for logs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "`expired`, `offline`, `kicked` or `error`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "description": "Session id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "StreamKind": {
+      "description": "Stream descriptor kind.",
+      "oneOf": [
+        {
+          "const": "rtsp",
+          "description": "RTSP over TCP [v1].",
+          "type": "string"
+        },
+        {
+          "const": "hls",
+          "description": "HLS [reserved].",
+          "type": "string"
+        },
+        {
+          "const": "flv",
+          "description": "HTTP-FLV [reserved].",
+          "type": "string"
+        },
+        {
+          "const": "webrtc-whep",
+          "description": "WebRTC WHEP [reserved].",
+          "type": "string"
+        },
+        {
+          "const": "pipe",
+          "description": "Named pipe [reserved].",
+          "type": "string"
+        }
+      ]
+    },
+    "StreamOpenParams": {
+      "description": "`stream.open` params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "prefer": {
+          "description": "Descriptor kinds the core can play, best first.",
+          "items": {
+            "$ref": "#/$defs/StreamKind"
+          },
+          "type": "array"
+        },
+        "stream": {
+          "description": "Stream name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "stream",
+        "prefer"
+      ],
+      "type": "object"
+    },
+    "StreamOpenResult": {
+      "description": "`stream.open` result.",
+      "properties": {
+        "auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WireAuth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Credentials for `url`."
+        },
+        "codec": {
+          "$ref": "#/$defs/WireCodec",
+          "description": "Codec."
+        },
+        "expiresAt": {
+          "description": "Reopen before this time (RFC 3339).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/StreamKind",
+          "description": "Descriptor kind, one of `prefer`."
+        },
+        "sessionId": {
+          "description": "Session id.",
+          "type": "string"
+        },
+        "url": {
+          "description": "URL without userinfo or secret query values.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "kind",
+        "url",
+        "codec"
+      ],
+      "type": "object"
+    },
+    "SubscriptionParams": {
+      "description": "`events.subscribe` result [reserved].",
+      "properties": {
+        "subscriptionId": {
+          "description": "Subscription id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "WireAuth": {
+      "description": "Credentials for a descriptor URL: `{username?, credentialRef}` or `{username?, secret}`.",
+      "properties": {
+        "credentialRef": {
+          "description": "Reference to a secret the core holds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Short-lived secret, kept in memory only."
+        },
+        "username": {
+          "description": "User name; not a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WireCodec": {
+      "description": "Video codec.",
+      "oneOf": [
+        {
+          "const": "h264",
+          "description": "H.264.",
+          "type": "string"
+        },
+        {
+          "const": "h265",
+          "description": "H.265.",
+          "type": "string"
+        },
+        {
+          "const": "mjpeg",
+          "description": "Motion JPEG.",
+          "type": "string"
+        }
+      ]
+    },
+    "WireDevice": {
+      "description": "A device as the bridge reports it.",
+      "properties": {
+        "accountId": {
+          "description": "Owning account.",
+          "type": "string"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/DeviceCapabilities",
+          "default": {
+            "snapshot": false
+          },
+          "description": "What this device can do; a subset of the bridge capabilities."
+        },
+        "firmware": {
+          "description": "Firmware version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Device id (`<bridgeId>:<vendorDeviceId>`).",
+          "type": "string"
+        },
+        "manufacturer": {
+          "description": "Manufacturer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "Model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "online": {
+          "description": "Online now.",
+          "type": "boolean"
+        },
+        "serial": {
+          "description": "Serial number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "accountId",
+        "name",
+        "online"
+      ],
+      "type": "object"
+    },
+    "WirePreset": {
+      "description": "One PTZ preset.",
+      "properties": {
+        "id": {
+          "description": "Preset id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "WireStream": {
+      "description": "One stream of a device.",
+      "properties": {
+        "codec": {
+          "$ref": "#/$defs/WireCodec",
+          "description": "Codec."
+        },
+        "height": {
+          "description": "Height in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "`main`, `sub` or a device-specific name.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Width in pixels.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "codec"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Request"
+    },
+    {
+      "$ref": "#/$defs/Notification"
+    },
+    {
+      "$ref": "#/$defs/Response"
+    },
+    {
+      "$ref": "#/$defs/ErrorResponse"
+    }
+  ],
+  "description": "One camdeck-bridge/1 JSON-RPC 2.0 message (no batches).",
+  "title": "camdeck-bridge/1",
+  "x-camdeck-methods": {
+    "$/fake.ptzState": {
+      "direction": "bridge->core",
+      "kind": "notification",
+      "params": {
+        "$ref": "#/$defs/FakePtzState"
+      }
+    },
+    "$/ping": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "account.connect": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/AccountConnectParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "account.credentialsUpdated": {
+      "direction": "bridge->core",
+      "kind": "notification",
+      "params": {
+        "$ref": "#/$defs/CredentialsUpdated"
+      }
+    },
+    "account.disconnect": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/AccountIdParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "account.logout": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/AccountIdParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "account.state": {
+      "direction": "bridge->core",
+      "kind": "notification",
+      "params": {
+        "$ref": "#/$defs/AccountState"
+      }
+    },
+    "audio.talk.open": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": true,
+      "result": true
+    },
+    "devices.changed": {
+      "direction": "bridge->core",
+      "kind": "notification",
+      "params": {
+        "$ref": "#/$defs/DevicesChanged"
+      }
+    },
+    "devices.list": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/DevicesListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DevicesList"
+      }
+    },
+    "event": {
+      "direction": "bridge->core",
+      "kind": "notification",
+      "params": {
+        "$ref": "#/$defs/Event"
+      }
+    },
+    "events.subscribe": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/EventsSubscribeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionParams"
+      }
+    },
+    "events.unsubscribe": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/SubscriptionParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "exit": {
+      "direction": "core->bridge",
+      "kind": "notification",
+      "params": true
+    },
+    "initialize": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/InitializeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/InitializeResult"
+      }
+    },
+    "initialized": {
+      "direction": "core->bridge",
+      "kind": "notification",
+      "params": true
+    },
+    "login.cancel": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/LoginCancelParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "login.start": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/LoginStartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LoginStep"
+      }
+    },
+    "login.submit": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/LoginSubmitParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LoginStep"
+      }
+    },
+    "playback.list": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": true,
+      "result": true
+    },
+    "playback.open": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": true,
+      "result": true
+    },
+    "ptz.move": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/PtzMoveParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "ptz.presets.goto": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/PresetGoto"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "ptz.presets.list": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/DeviceIdParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PresetsList"
+      }
+    },
+    "ptz.presets.remove": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/PresetGoto"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "ptz.presets.set": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/PresetSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PresetSetResult"
+      }
+    },
+    "ptz.stop": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/DeviceIdParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "shutdown": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": true,
+      "result": {
+        "type": "null"
+      }
+    },
+    "snapshot.get": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/SnapshotGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SnapshotGetResult"
+      }
+    },
+    "stream.close": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/SessionParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "stream.ended": {
+      "direction": "bridge->core",
+      "kind": "notification",
+      "params": {
+        "$ref": "#/$defs/StreamEnded"
+      }
+    },
+    "stream.keepalive": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/SessionParams"
+      },
+      "result": {
+        "$ref": "#/$defs/KeepaliveResult"
+      }
+    },
+    "stream.open": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/StreamOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StreamOpenResult"
+      }
+    }
+  }
+}
