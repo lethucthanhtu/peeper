@@ -1,1 +1,161 @@
-//! Owner: T14. ONVIF PTZ service calls.
+//! Owner: T14. ONVIF PTZ: continuous move, stop, presets, and a per-device command queue.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use camdeck_core::caps::CapabilityKind;
+use camdeck_core::error::Error;
+use camdeck_core::ids::PresetId;
+use camdeck_core::traits::{BoxFuture, Preset, PtzVelocity};
+use tokio::sync::{mpsc, oneshot};
+use url::Url;
+
+use super::OnvifClient;
+use super::parse::parse_presets;
+use super::soap;
+
+const NO_PTZ: Error = Error::NotSupported {
+    capability: CapabilityKind::Ptz,
+};
+
+/// An "operation not supported" fault from the PTZ service means no PTZ.
+fn ptz_error(e: Error) -> Error {
+    match e {
+        Error::NotSupported { .. } => NO_PTZ,
+        e => e,
+    }
+}
+
+impl OnvifClient {
+    async fn ptz_endpoint(&self) -> Result<Url, Error> {
+        self.services().await?.ptz.clone().ok_or(NO_PTZ)
+    }
+
+    async fn ptz_call(&self, body: &str) -> Result<Vec<u8>, Error> {
+        let url = self.ptz_endpoint().await?;
+        self.call(&url, body).await.map_err(ptz_error)
+    }
+
+    /// Velocities are clamped to [-1, 1]; `timeout` is the device-side safety stop.
+    pub async fn continuous_move(
+        &self,
+        profile: &str,
+        v: PtzVelocity,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        let v = PtzVelocity::clamped(v.pan, v.tilt, v.zoom);
+        let body = soap::continuous_move(profile, v.pan, v.tilt, v.zoom, timeout);
+        self.ptz_call(&body).await.map(drop)
+    }
+
+    pub async fn stop(&self, profile: &str) -> Result<(), Error> {
+        self.ptz_call(&soap::stop(profile)).await.map(drop)
+    }
+
+    pub async fn get_presets(&self, profile: &str) -> Result<Vec<Preset>, Error> {
+        let bytes = self.ptz_call(&soap::get_presets(profile)).await?;
+        Ok(parse_presets(&bytes)
+            .into_iter()
+            .map(|p| Preset {
+                id: p.id,
+                name: p.name,
+            })
+            .collect())
+    }
+
+    pub async fn goto_preset(&self, profile: &str, preset: &PresetId) -> Result<(), Error> {
+        self.ptz_call(&soap::goto_preset(profile, preset))
+            .await
+            .map(drop)
+    }
+}
+
+/// Resolves the client and the PTZ profile token at the time a command runs.
+pub type PtzTarget =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<(Arc<OnvifClient>, String), Error>> + Send + Sync>;
+
+type Reply = oneshot::Sender<Result<(), Error>>;
+
+enum Cmd {
+    Move(PtzVelocity, Duration, Reply),
+    Stop(Reply),
+}
+
+/// Serialises PTZ commands for one device. Commands that pile up while the device is
+/// busy are collapsed: a stop supersedes every move queued before it, and only the
+/// newest move is sent. Superseded commands complete with `Ok`.
+#[derive(Debug)]
+pub struct PtzQueue {
+    tx: mpsc::UnboundedSender<Cmd>,
+}
+
+impl PtzQueue {
+    /// Starts the worker on the current tokio runtime. It ends when the queue is dropped.
+    pub fn spawn(target: PtzTarget) -> Result<Self, Error> {
+        let handle = tokio::runtime::Handle::try_current()
+            .map_err(|_| Error::Internal("PTZ queue needs a tokio runtime".into()))?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        handle.spawn(worker(rx, target));
+        Ok(Self { tx })
+    }
+
+    pub async fn continuous_move(&self, v: PtzVelocity, timeout: Duration) -> Result<(), Error> {
+        self.send(|r| Cmd::Move(v, timeout, r)).await
+    }
+
+    pub async fn stop(&self) -> Result<(), Error> {
+        self.send(Cmd::Stop).await
+    }
+
+    async fn send(&self, cmd: impl FnOnce(Reply) -> Cmd) -> Result<(), Error> {
+        let gone = || Error::Internal("PTZ worker stopped".into());
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(cmd(tx)).map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())?
+    }
+}
+
+async fn worker(mut rx: mpsc::UnboundedReceiver<Cmd>, target: PtzTarget) {
+    while let Some(first) = rx.recv().await {
+        let mut batch = vec![first];
+        while let Ok(c) = rx.try_recv() {
+            batch.push(c);
+        }
+        let last_stop = batch.iter().rposition(|c| matches!(c, Cmd::Stop(_)));
+        let last_move = batch.iter().rposition(|c| matches!(c, Cmd::Move(..)));
+        let live_move = last_move.filter(|m| last_stop.is_none_or(|s| m > &s));
+
+        let mut stops = Vec::new();
+        let mut next_move = None;
+        for (i, cmd) in batch.into_iter().enumerate() {
+            match cmd {
+                Cmd::Move(v, t, reply) if Some(i) == live_move => next_move = Some((v, t, reply)),
+                Cmd::Move(.., reply) => {
+                    let _ = reply.send(Ok(()));
+                }
+                Cmd::Stop(reply) => stops.push(reply),
+            }
+        }
+        if !stops.is_empty() {
+            let result = run(&target, |c, p| Box::pin(async move { c.stop(&p).await })).await;
+            for reply in stops {
+                let _ = reply.send(result.clone());
+            }
+        }
+        if let Some((v, t, reply)) = next_move {
+            let result = run(&target, move |c, p| {
+                Box::pin(async move { c.continuous_move(&p, v, t).await })
+            })
+            .await;
+            let _ = reply.send(result);
+        }
+    }
+}
+
+async fn run(
+    target: &PtzTarget,
+    op: impl FnOnce(Arc<OnvifClient>, String) -> BoxFuture<'static, Result<(), Error>>,
+) -> Result<(), Error> {
+    let (client, profile) = target().await?;
+    op(client, profile).await
+}
