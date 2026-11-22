@@ -1,10 +1,24 @@
 # AGENTS.md — rules for every agent working on CamDeck
 
-CamDeck is a lightweight Windows desktop client for home security cameras. It
-replaces EZVIZ Studio (`E:\Applications\Ezviz Studio`, Qt4 + QtWebKit + CEF,
-32-bit, ~750 MB on disk) for the owner's own cameras (2x EZVIZ H8c), with the
-goals: less RAM, faster start, smoother video, and providers for more brands
-later (Imou/Dahua first).
+CamDeck is "Beeper for cameras": ONE lightweight Windows desktop app that shows
+and controls cameras of EVERY brand. It replaces EZVIZ Studio
+(`E:\Applications\Ezviz Studio`, Qt4 + QtWebKit + CEF, 32-bit, ~750 MB on disk)
+for the owner's cameras (2x EZVIZ H8c), with the goals: less RAM, faster start,
+smoother video, and every brand in one place (Imou/Dahua next).
+
+Approved architecture (approach C, owner-approved 2026-11-22):
+- Language: Rust.
+- Standard protocols (RTSP, ONVIF, documented local HTTP APIs) run IN-PROCESS as
+  provider modules — this covers most cameras and keeps RAM low.
+- Proprietary / cloud brands run as OUT-OF-PROCESS "bridges" (like Beeper
+  bridges) speaking one stable, versioned CamDeck bridge protocol. A bridge may
+  be written in any language; a crashing bridge must never crash the app.
+- Both kinds implement the same capability model (live, ptz, snapshot, audio,
+  playback, discovery, events), so the UI never knows which brand it talks to.
+
+Decision policy: agents decide technical details themselves and record them
+(ADR in `docs/adr/`). Escalate to the owner only for: product scope/vision,
+money, legal/ToS risk, irreversible or outward-facing actions.
 
 Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
 
