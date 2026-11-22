@@ -14,10 +14,11 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
-    "MPL-2.0",
 ]
 exceptions = [
     { crate = "ffmpeg-sys-next", allow = ["WTFPL"] },
+    # jsonschema -> referencing -> fluent-uri; MIT-0 is MIT without the attribution clause.
+    { crate = "borrow-or-share", allow = ["MIT-0"] },
     # eframe's clipboard support.
     { crate = "error-code", allow = ["BSL-1.0"] },
     { crate = "clipboard-win", allow = ["BSL-1.0"] },
