@@ -1,3 +1,6 @@
 //! Spike S1: decode/render RAM gate. Throwaway crate; see docs/superpowers/plans/2026-11-22-s1-spike.md.
 pub mod datadir;
 pub mod frame;
+pub mod metrics;
+pub mod rtsp;
+pub mod source;
