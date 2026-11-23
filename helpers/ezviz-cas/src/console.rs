@@ -35,7 +35,7 @@ fn trim_eol(mut s: String) -> String {
     s
 }
 
-fn wipe(s: &mut String) {
+fn wipe(s: &mut str) {
     // SAFETY: zero bytes are valid UTF-8.
     for b in unsafe { s.as_bytes_mut() } {
         unsafe { std::ptr::write_volatile(b, 0) };
@@ -57,8 +57,12 @@ impl EchoOff {
             };
             let h = GetStdHandle(STD_INPUT_HANDLE);
             let mut mode = 0;
-            if GetConsoleMode(h, &mut mode) != 0 && SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT) != 0 {
-                return Self { restore: Some((h, mode)) };
+            if GetConsoleMode(h, &mut mode) != 0
+                && SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT) != 0
+            {
+                return Self {
+                    restore: Some((h, mode)),
+                };
             }
             Self { restore: None }
         }

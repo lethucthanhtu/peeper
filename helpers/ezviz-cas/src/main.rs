@@ -1,10 +1,13 @@
 //! `ezviz-cas` helper executable (i686). Subcommands:
 //!
-//! - `selftest`            load libCASClient in place, print version, InitLib/FiniLib.
-//! - `owner-test`          interactive owner-run test (login prompts, 10 s live, redacted report).
+//! - `selftest`: load libCASClient in place, print version, InitLib/FiniLib.
+//! - `owner-test`: interactive owner-run test (hidden login prompts, 10 s live, last SD
+//!   recording, redacted report). Options: `--out FILE`, `--seconds N`, `--no-records`,
+//!   `--no-playback`.
 //!
-//! Every subcommand except `low` relaunches itself at low integrity first, so the vendor DLLs
-//! cannot write into the Studio folder. Pass `--no-sandbox` only for debugging unit pieces.
+//! `selftest` relaunches itself at low integrity first, so the vendor DLLs cannot write into
+//! the Studio folder. `owner-test` loads no vendor DLL and runs at the caller's integrity.
+//! Pass `--no-sandbox` only for debugging unit pieces.
 
 #[cfg(windows)]
 fn main() {

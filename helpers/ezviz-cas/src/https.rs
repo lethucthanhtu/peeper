@@ -27,15 +27,32 @@ fn last(op: &str) -> String {
 }
 
 /// Sends one HTTPS request to `host:443`. `headers` are `Name: value` pairs.
-pub fn request(method: &str, host: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<Response, String> {
+pub fn request(
+    method: &str,
+    host: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<Response, String> {
     unsafe {
         let ua = wide("ezviz-cas/0.1");
-        let s = H(WinHttpOpen(ua.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0));
+        let s = H(WinHttpOpen(
+            ua.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            null(),
+            null(),
+            0,
+        ));
         if s.0.is_null() {
             return Err(last("WinHttpOpen"));
         }
         WinHttpSetTimeouts(s.0, 10_000, 10_000, 15_000, 20_000);
-        let c = H(WinHttpConnect(s.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT as u16, 0));
+        let c = H(WinHttpConnect(
+            s.0,
+            wide(host).as_ptr(),
+            INTERNET_DEFAULT_HTTPS_PORT,
+            0,
+        ));
         if c.0.is_null() {
             return Err(last("WinHttpConnect"));
         }
@@ -51,10 +68,26 @@ pub fn request(method: &str, host: &str, path: &str, headers: &[(&str, &str)], b
         if r.0.is_null() {
             return Err(last("WinHttpOpenRequest"));
         }
-        let hdr: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+        let hdr: String = headers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}\r\n"))
+            .collect();
         let hw = wide(&hdr);
-        let hlen = if hdr.is_empty() { 0 } else { (hw.len() - 1) as u32 };
-        if WinHttpSendRequest(r.0, hw.as_ptr(), hlen, body.as_ptr() as _, body.len() as u32, body.len() as u32, 0) == 0 {
+        let hlen = if hdr.is_empty() {
+            0
+        } else {
+            (hw.len() - 1) as u32
+        };
+        if WinHttpSendRequest(
+            r.0,
+            hw.as_ptr(),
+            hlen,
+            body.as_ptr() as _,
+            body.len() as u32,
+            body.len() as u32,
+            0,
+        ) == 0
+        {
             return Err(last("WinHttpSendRequest"));
         }
         if WinHttpReceiveResponse(r.0, std::ptr::null_mut()) == 0 {
@@ -100,7 +133,14 @@ pub use crate::urlenc::{enc, form};
 pub struct WinHttp;
 
 impl crate::cloud::Transport for WinHttp {
-    fn call(&self, method: &str, host: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u32, Vec<u8>), String> {
+    fn call(
+        &self,
+        method: &str,
+        host: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<(u32, Vec<u8>), String> {
         request(method, host, path, headers, body).map(|r| (r.status, r.body))
     }
 }

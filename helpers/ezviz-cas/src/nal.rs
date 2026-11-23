@@ -67,7 +67,11 @@ pub fn param_sets(codec: VideoCodec, au: &[u8]) -> Option<Vec<u8>> {
 pub fn sniff(au: &[u8]) -> Option<VideoCodec> {
     for n in split(au) {
         // H.265 header: forbidden bit 0, type 32..=34 for VPS/SPS/PPS, layer 0, tid 1.
-        if n.len() >= 2 && n[0] & 0x81 == 0 && (32..=34).contains(&((n[0] >> 1) & 0x3f)) && n[1] == 1 {
+        if n.len() >= 2
+            && n[0] & 0x81 == 0
+            && (32..=34).contains(&((n[0] >> 1) & 0x3f))
+            && n[1] == 1
+        {
             return Some(VideoCodec::H265);
         }
         if n[0] & 0x80 == 0 && matches!(n[0] & 0x1f, 7 | 8) {
@@ -81,19 +85,33 @@ pub fn sniff(au: &[u8]) -> Option<VideoCodec> {
 mod tests {
     use super::*;
 
-    const H264_AU: &[u8] = &[0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9];
-    const H265_AU: &[u8] = &[0, 0, 0, 1, 0x40, 1, 7, 0, 0, 0, 1, 0x42, 1, 8, 0, 0, 0, 1, 0x44, 1, 9, 0, 0, 1, 0x26, 1, 5];
+    const H264_AU: &[u8] = &[
+        0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9,
+    ];
+    const H265_AU: &[u8] = &[
+        0, 0, 0, 1, 0x40, 1, 7, 0, 0, 0, 1, 0x42, 1, 8, 0, 0, 0, 1, 0x44, 1, 9, 0, 0, 1, 0x26, 1, 5,
+    ];
 
     #[test]
     fn splits_three_and_four_byte_start_codes() {
         let n = split(H264_AU);
-        assert_eq!(n, vec![&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 9, 9][..]]);
+        assert_eq!(
+            n,
+            vec![&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 9, 9][..]]
+        );
     }
 
     #[test]
     fn extracts_h264_param_sets_and_keyframe() {
-        assert_eq!(param_sets(VideoCodec::H264, H264_AU).unwrap(), [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3]);
-        assert!(split(H264_AU).iter().any(|n| is_keyframe(VideoCodec::H264, n)));
+        assert_eq!(
+            param_sets(VideoCodec::H264, H264_AU).unwrap(),
+            [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3]
+        );
+        assert!(
+            split(H264_AU)
+                .iter()
+                .any(|n| is_keyframe(VideoCodec::H264, n))
+        );
         assert!(param_sets(VideoCodec::H264, &[0, 0, 1, 0x41, 1]).is_none());
     }
 
@@ -101,7 +119,11 @@ mod tests {
     fn extracts_h265_vps_sps_pps_and_irap() {
         let ps = param_sets(VideoCodec::H265, H265_AU).unwrap();
         assert_eq!(split(&ps).len(), 3);
-        assert!(split(H265_AU).iter().any(|n| is_keyframe(VideoCodec::H265, n)));
+        assert!(
+            split(H265_AU)
+                .iter()
+                .any(|n| is_keyframe(VideoCodec::H265, n))
+        );
     }
 
     #[test]

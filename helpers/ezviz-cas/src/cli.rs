@@ -13,7 +13,12 @@ pub struct Opts {
 }
 
 pub fn parse(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { studio: DEFAULT_STUDIO.into(), sandbox: true, cmd: String::new(), rest: vec![] };
+    let mut o = Opts {
+        studio: DEFAULT_STUDIO.into(),
+        sandbox: true,
+        cmd: String::new(),
+        rest: vec![],
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -24,7 +29,9 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         }
     }
     if o.cmd.is_empty() {
-        return Err("usage: ezviz-cas [--studio DIR] [--no-sandbox] <selftest|owner-test> ...".into());
+        return Err(
+            "usage: ezviz-cas [--studio DIR] [--no-sandbox] <selftest|owner-test> ...".into(),
+        );
     }
     Ok(o)
 }
@@ -38,7 +45,9 @@ pub fn main(args: Vec<String>) -> i32 {
         }
     };
     let rid = win::integrity_rid().unwrap_or(0);
-    if o.sandbox && rid > 0x1000 {
+    // Only commands that load vendor DLLs run at low integrity; owner-test is pure protocol
+    // and must write its result file next to the owner.
+    if o.sandbox && o.cmd == "selftest" && rid > 0x1000 {
         return match win::run_low_il(&args) {
             Ok(c) => c as i32,
             Err(e) => {

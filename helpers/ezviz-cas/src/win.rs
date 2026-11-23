@@ -10,14 +10,14 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HMODULE, LocalFree};
 use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows_sys::Win32::Security::{
-    DuplicateTokenEx, GetLengthSid, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
-    PSID, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+    DuplicateTokenEx, GetLengthSid, GetSidSubAuthority, GetSidSubAuthorityCount,
+    GetTokenInformation, PSID, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
     TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
     TokenPrimary,
 };
 use windows_sys::Win32::System::LibraryLoader::{
-    AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
-    LoadLibraryExW, SetDefaultDllDirectories,
+    AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW, SetDefaultDllDirectories,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken,
@@ -67,7 +67,13 @@ pub fn integrity_rid() -> Option<u32> {
         }
         let mut buf = [0u8; 256];
         let mut len = 0;
-        let ok = GetTokenInformation(tok, TokenIntegrityLevel, buf.as_mut_ptr().cast(), buf.len() as u32, &mut len);
+        let ok = GetTokenInformation(
+            tok,
+            TokenIntegrityLevel,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut len,
+        );
         CloseHandle(tok);
         if ok == 0 {
             return None;
@@ -92,20 +98,36 @@ pub fn run_low_il(args: &[String]) -> Result<u32, String> {
             TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY,
             &mut tok,
         ) == 0
-            || DuplicateTokenEx(tok, 0, null(), SecurityImpersonation, TokenPrimary, &mut dup) == 0
+            || DuplicateTokenEx(
+                tok,
+                0,
+                null(),
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut dup,
+            ) == 0
             || ConvertStringSidToSidW(wide("S-1-16-4096").as_ptr(), &mut sid) == 0
         {
             return Err(format!("token setup failed {}", GetLastError()));
         }
         CloseHandle(tok);
         let tml = TOKEN_MANDATORY_LABEL {
-            Label: windows_sys::Win32::Security::SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY },
+            Label: windows_sys::Win32::Security::SID_AND_ATTRIBUTES {
+                Sid: sid,
+                Attributes: SE_GROUP_INTEGRITY,
+            },
         };
         let size = size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid);
-        if SetTokenInformation(dup, TokenIntegrityLevel, (&tml as *const TOKEN_MANDATORY_LABEL).cast(), size) == 0 {
+        if SetTokenInformation(
+            dup,
+            TokenIntegrityLevel,
+            (&tml as *const TOKEN_MANDATORY_LABEL).cast(),
+            size,
+        ) == 0
+        {
             return Err(format!("set integrity failed {}", GetLastError()));
         }
-        LocalFree(sid as *mut c_void);
+        LocalFree(sid);
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut cmd = quote_arg(&exe.to_string_lossy());
         for a in args {
@@ -113,9 +135,25 @@ pub fn run_low_il(args: &[String]) -> Result<u32, String> {
             cmd.push_str(&quote_arg(a));
         }
         let mut cmdw = wide(&cmd);
-        let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..std::mem::zeroed() };
+        let si = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..std::mem::zeroed()
+        };
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
-        if CreateProcessAsUserW(dup, null(), cmdw.as_mut_ptr(), null(), null(), 1, 0, null(), null(), &si, &mut pi) == 0 {
+        if CreateProcessAsUserW(
+            dup,
+            null(),
+            cmdw.as_mut_ptr(),
+            null(),
+            null(),
+            1,
+            0,
+            null(),
+            null(),
+            &si,
+            &mut pi,
+        ) == 0
+        {
             return Err(format!("CreateProcessAsUser failed {}", GetLastError()));
         }
         CloseHandle(dup);
@@ -136,7 +174,11 @@ pub fn set_dll_dirs(dirs: &[&Path]) -> Result<(), String> {
         }
         for d in dirs {
             if AddDllDirectory(wide(d).as_ptr()).is_null() {
-                return Err(format!("AddDllDirectory {} failed {}", d.display(), GetLastError()));
+                return Err(format!(
+                    "AddDllDirectory {} failed {}",
+                    d.display(),
+                    GetLastError()
+                ));
             }
         }
     }
@@ -159,9 +201,19 @@ impl Dll {
             )
         };
         if h.is_null() {
-            return Err(format!("LoadLibraryEx {} failed {}", path.display(), unsafe { GetLastError() }));
+            return Err(format!(
+                "LoadLibraryEx {} failed {}",
+                path.display(),
+                unsafe { GetLastError() }
+            ));
         }
-        Ok(Self { h, name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() })
+        Ok(Self {
+            h,
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        })
     }
 
     /// Address of export `sym`, as an untyped pointer to transmute into the right fn type.
@@ -189,6 +241,9 @@ mod tests {
 
     #[test]
     fn current_integrity_is_known() {
-        assert!(matches!(integrity_rid(), Some(0x1000 | 0x2000 | 0x3000 | 0x4000)));
+        assert!(matches!(
+            integrity_rid(),
+            Some(0x1000 | 0x2000 | 0x3000 | 0x4000)
+        ));
     }
 }

@@ -110,7 +110,10 @@ impl PsDemux {
         match self.stream_type[id as usize] {
             0x1b => VideoCodec::H264,
             0x24 => VideoCodec::H265,
-            _ => self.video_hint.or_else(|| nal::sniff(data)).unwrap_or(VideoCodec::H264),
+            _ => self
+                .video_hint
+                .or_else(|| nal::sniff(data))
+                .unwrap_or(VideoCodec::H264),
         }
     }
 
@@ -131,7 +134,11 @@ impl PsDemux {
             let pts_us = pts.map_or(self.last_us, |p| self.clock.us(p));
             self.last_us = pts_us;
             let codec = self.video_codec(0xe0, &data);
-            self.out.push_back(Unit { kind: UnitKind::Video(codec), pts_us, data });
+            self.out.push_back(Unit {
+                kind: UnitKind::Video(codec),
+                pts_us,
+                data,
+            });
         }
     }
 
@@ -217,16 +224,24 @@ impl PsDemux {
         i += 2;
         let end = (i + map_len).min(u.len());
         while i + 4 <= end {
-            let (st, es, es_info) = (u[i], u[i + 1], u16::from_be_bytes([u[i + 2], u[i + 3]]) as usize);
+            let (st, es, es_info) = (
+                u[i],
+                u[i + 1],
+                u16::from_be_bytes([u[i + 2], u[i + 3]]) as usize,
+            );
             self.stream_type[es as usize] = st;
             i += 4 + es_info;
         }
     }
 
     fn video_pes(&mut self, u: &[u8]) {
-        let Some((pts, payload)) = pes_payload(u) else { return };
+        let Some((pts, payload)) = pes_payload(u) else {
+            return;
+        };
         match (&mut self.cur, pts) {
-            (Some((cur_pts, data)), Some(p)) if *cur_pts == Some(p) => data.extend_from_slice(payload),
+            (Some((cur_pts, data)), Some(p)) if *cur_pts == Some(p) => {
+                data.extend_from_slice(payload)
+            }
             (Some((_, data)), None) => data.extend_from_slice(payload),
             _ => {
                 self.finish_video();
@@ -236,13 +251,19 @@ impl PsDemux {
     }
 
     fn audio_pes(&mut self, u: &[u8]) {
-        let Some((pts, payload)) = pes_payload(u) else { return };
+        let Some((pts, payload)) = pes_payload(u) else {
+            return;
+        };
         if payload.is_empty() {
             return;
         }
         let pts_us = pts.map_or(self.last_us, |p| self.clock.us(p));
         let kind = UnitKind::Audio(self.audio_codec(u[3]));
-        self.out.push_back(Unit { kind, pts_us, data: payload.to_vec() });
+        self.out.push_back(Unit {
+            kind,
+            pts_us,
+            data: payload.to_vec(),
+        });
     }
 }
 
@@ -297,7 +318,9 @@ pub(crate) mod synth {
 
     pub fn pack() -> Vec<u8> {
         // MPEG-2 pack header with SCR 0, mux rate 1, 2 stuffing bytes.
-        vec![0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 0, 0, 3, 0xfa, 0xff, 0xff]
+        vec![
+            0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 0, 0, 3, 0xfa, 0xff, 0xff,
+        ]
     }
 
     pub fn psm(entries: &[(u8, u8)]) -> Vec<u8> {
@@ -342,7 +365,9 @@ mod tests {
     use super::synth::*;
     use super::*;
 
-    const IDR: &[u8] = &[0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 0xaa, 0xbb];
+    const IDR: &[u8] = &[
+        0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 0xaa, 0xbb,
+    ];
     const P: &[u8] = &[0, 0, 0, 1, 0x41, 0xcc];
 
     fn stream() -> Vec<u8> {
@@ -369,7 +394,14 @@ mod tests {
         let u = drain(&mut d);
         assert_eq!(u.len(), 3);
         assert_eq!(u[0].kind, UnitKind::Audio(AudioCodec::Alaw));
-        assert_eq!(u[1], Unit { kind: UnitKind::Video(VideoCodec::H264), pts_us: 0, data: IDR.to_vec() });
+        assert_eq!(
+            u[1],
+            Unit {
+                kind: UnitKind::Video(VideoCodec::H264),
+                pts_us: 0,
+                data: IDR.to_vec()
+            }
+        );
         assert_eq!(u[2].pts_us, 40_000, "3600 ticks at 90 kHz");
         assert_eq!(u[2].data, P);
         assert_eq!(d.skipped, 0);

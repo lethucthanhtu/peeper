@@ -13,14 +13,26 @@ pub const DEFAULT_STUDIO: &str = r"E:\Applications\Ezviz Studio";
 
 /// Exports that must never be resolved. [`Cas::sym`] refuses them.
 pub const FORBIDDEN: &[&str] = &[
-    "PtzCtrl", "PtzPresetCtrl", "FormatDisk", "DevUpgrade", "DevDefence", "DisplayCtrl",
-    "SetDevConfig", "DeleteRecord", "QueryGlintLight",
+    "PtzCtrl",
+    "PtzPresetCtrl",
+    "FormatDisk",
+    "DevUpgrade",
+    "DevDefence",
+    "DisplayCtrl",
+    "SetDevConfig",
+    "DeleteRecord",
+    "QueryGlintLight",
 ];
 
 pub fn is_forbidden(sym: &str) -> bool {
     let base = sym.trim_start_matches('_').trim_start_matches("CASClient_");
     let base = base.split('@').next().unwrap_or(base);
-    FORBIDDEN.iter().any(|f| base.eq_ignore_ascii_case(f) || base.to_ascii_lowercase().starts_with(&f.to_ascii_lowercase()))
+    FORBIDDEN.iter().any(|f| {
+        base.eq_ignore_ascii_case(f)
+            || base
+                .to_ascii_lowercase()
+                .starts_with(&f.to_ascii_lowercase())
+    })
 }
 
 pub struct Paths {
@@ -30,7 +42,10 @@ pub struct Paths {
 
 impl Paths {
     pub fn new(studio: &Path) -> Self {
-        Self { studio: studio.to_owned(), netstream: studio.join("hplugin").join("netstream") }
+        Self {
+            studio: studio.to_owned(),
+            netstream: studio.join("hplugin").join("netstream"),
+        }
     }
 }
 
@@ -48,7 +63,9 @@ impl Cas {
     /// libCASClient from the netstream folder so its copies of hpr/hlog get pinned first.
     pub fn load(p: &Paths) -> Result<Self, String> {
         set_dll_dirs(&[&p.netstream, &p.studio])?;
-        Ok(Self { dll: Dll::load(&p.netstream.join("libCASClient.dll"))? })
+        Ok(Self {
+            dll: Dll::load(&p.netstream.join("libCASClient.dll"))?,
+        })
     }
 
     pub fn sym(&self, name: &str) -> Result<*const std::ffi::c_void, String> {
@@ -96,10 +113,21 @@ mod tests {
 
     #[test]
     fn forbidden_symbols_are_refused_in_every_spelling() {
-        for s in ["CASClient_PtzCtrl", "_CASClient_PtzCtrl@384", "CASClient_PtzPresetCtrl", "CASClient_FormatDisk", "ptzctrl"] {
+        for s in [
+            "CASClient_PtzCtrl",
+            "_CASClient_PtzCtrl@384",
+            "CASClient_PtzPresetCtrl",
+            "CASClient_FormatDisk",
+            "ptzctrl",
+        ] {
             assert!(is_forbidden(s), "{s}");
         }
-        for s in ["CASClient_InitLib", "CASClient_InviteRealStreamStart", "CASClient_PlaybackSeek", "_CASClient_GetVersion@0"] {
+        for s in [
+            "CASClient_InitLib",
+            "CASClient_InviteRealStreamStart",
+            "CASClient_PlaybackSeek",
+            "_CASClient_GetVersion@0",
+        ] {
             assert!(!is_forbidden(s), "{s}");
         }
     }

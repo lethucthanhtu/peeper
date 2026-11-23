@@ -31,7 +31,12 @@ pub struct AuSink<W: Write> {
 
 impl<W: Write> AuSink<W> {
     pub fn new(out: W) -> Self {
-        Self { out, config: None, started: false, stats: Stats::default() }
+        Self {
+            out,
+            config: None,
+            started: false,
+            stats: Stats::default(),
+        }
     }
 
     pub fn push(&mut self, u: &Unit) -> io::Result<()> {
@@ -47,7 +52,9 @@ impl<W: Write> AuSink<W> {
             VideoCodec::H265 => RecordType::H265,
             VideoCodec::Other(_) => return Ok(()),
         };
-        let key = nal::split(&u.data).iter().any(|n| nal::is_keyframe(codec, n));
+        let key = nal::split(&u.data)
+            .iter()
+            .any(|n| nal::is_keyframe(codec, n));
         if let Some(ps) = nal::param_sets(codec, &u.data)
             && self.config.as_deref() != Some(&ps[..])
         {
@@ -102,14 +109,20 @@ impl<W: Write> AuSink<W> {
 /// Opens the core-created pipe `\\.\pipe\camdeck-...` as a client, retrying while it is busy.
 pub fn connect_pipe(name: &str, timeout: std::time::Duration) -> io::Result<std::fs::File> {
     if !name.starts_with(r"\\.\pipe\") {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a local pipe name"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a local pipe name",
+        ));
     }
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match std::fs::OpenOptions::new().write(true).open(name) {
             Ok(f) => return Ok(f),
             // 231 = ERROR_PIPE_BUSY, 2 = not created yet.
-            Err(e) if matches!(e.raw_os_error(), Some(231 | 2)) && std::time::Instant::now() < deadline => {
+            Err(e)
+                if matches!(e.raw_os_error(), Some(231 | 2))
+                    && std::time::Instant::now() < deadline =>
+            {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Err(e) => return Err(e),
@@ -123,11 +136,17 @@ mod tests {
     use crate::framing::read_record;
 
     fn h264(nals: &[&[u8]]) -> Vec<u8> {
-        nals.iter().flat_map(|n| [&[0, 0, 0, 1][..], n].concat()).collect()
+        nals.iter()
+            .flat_map(|n| [&[0, 0, 0, 1][..], n].concat())
+            .collect()
     }
 
     fn unit(data: Vec<u8>, pts_us: u64) -> Unit {
-        Unit { kind: UnitKind::Video(VideoCodec::H264), pts_us, data }
+        Unit {
+            kind: UnitKind::Video(VideoCodec::H264),
+            pts_us,
+            data,
+        }
     }
 
     #[test]
@@ -136,9 +155,15 @@ mod tests {
         s.push(&unit(h264(&[&[0x41, 1, 2]]), 0)).unwrap(); // P slice before any IDR
         let sps: &[u8] = &[0x67, 0x42, 0, 0x1e];
         let pps: &[u8] = &[0x68, 0xce, 0x3c, 0x80];
-        s.push(&unit(h264(&[sps, pps, &[0x65, 0x88, 0x84]]), 40_000)).unwrap();
+        s.push(&unit(h264(&[sps, pps, &[0x65, 0x88, 0x84]]), 40_000))
+            .unwrap();
         s.push(&unit(h264(&[&[0x41, 9]]), 80_000)).unwrap();
-        s.push(&Unit { kind: UnitKind::Audio(AudioCodec::Alaw), pts_us: 81_000, data: vec![0xd5; 160] }).unwrap();
+        s.push(&Unit {
+            kind: UnitKind::Audio(AudioCodec::Alaw),
+            pts_us: 81_000,
+            data: vec![0xd5; 160],
+        })
+        .unwrap();
         s.finish().unwrap();
         assert_eq!(s.stats.aus, 2);
         assert_eq!(s.stats.keyframes, 1);
@@ -149,7 +174,16 @@ mod tests {
         while let Some(rec) = read_record(&mut r, 1 << 20).unwrap() {
             tys.push((rec.ty, rec.pts_us));
         }
-        assert_eq!(tys, vec![(3, 40_000), (1, 40_000), (1, 80_000), (6, 81_000), (255, 80_000)]);
+        assert_eq!(
+            tys,
+            vec![
+                (3, 40_000),
+                (1, 40_000),
+                (1, 80_000),
+                (6, 81_000),
+                (255, 80_000)
+            ]
+        );
     }
 
     #[test]

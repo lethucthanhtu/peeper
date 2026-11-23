@@ -24,8 +24,14 @@ pub const DEFAULT_API_HOST: &str = "apiieu.ezvizlife.com";
 
 /// One HTTPS exchange. Implemented over WinHTTP in `https.rs`; tests use a scripted fake.
 pub trait Transport {
-    fn call(&self, method: &str, host: &str, path: &str, headers: &[(&str, &str)], body: &[u8])
-    -> Result<(u32, Vec<u8>), String>;
+    fn call(
+        &self,
+        method: &str,
+        host: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<(u32, Vec<u8>), String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +51,11 @@ impl fmt::Display for CloudError {
 }
 
 fn err(stage: &'static str, code: Option<i64>, reason: &'static str) -> CloudError {
-    CloudError { stage, code, reason }
+    CloudError {
+        stage,
+        code,
+        reason,
+    }
 }
 
 /// Fixed meaning of login result codes (pyEzvizApi `cloud/login.py`).
@@ -74,7 +84,11 @@ pub fn login_reason(code: i64) -> &'static str {
 
 /// MD5 hex of a MAC-style string `xx:xx:xx:xx:xx:xx`, as the app's `featureCode`.
 pub fn feature_code(mac: [u8; 6]) -> String {
-    let s = mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
+    let s = mac
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":");
     md5_hex(s.as_bytes())
 }
 
@@ -104,7 +118,9 @@ pub struct Contact {
 pub enum LoginOutcome {
     Ok(Session),
     /// Code 6002. `contact` is `None` when the account must confirm in the EZVIZ app.
-    NeedCode { contact: Option<Contact> },
+    NeedCode {
+        contact: Option<Contact>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,10 +145,15 @@ pub struct PageList {
 
 impl PageList {
     pub fn find(&self, serial: &str, channel: Option<u32>) -> Option<&Resource> {
-        self.resources.iter().find(|r| r.serial == serial && channel.is_none_or(|c| r.channel == c))
+        self.resources
+            .iter()
+            .find(|r| r.serial == serial && channel.is_none_or(|c| r.channel == c))
     }
     pub fn vtm_for(&self, resource_id: &str) -> Option<&VtmServer> {
-        self.vtm.iter().find(|(id, _)| id == resource_id).map(|(_, v)| v)
+        self.vtm
+            .iter()
+            .find(|(id, _)| id == resource_id)
+            .map(|(_, v)| v)
     }
 }
 
@@ -148,11 +169,21 @@ const FORM: &str = "application/x-www-form-urlencoded";
 
 impl<'t, T: Transport> Cloud<'t, T> {
     pub fn new(t: &'t T, feature_code: String) -> Self {
-        Self { t, feature_code, api_host: DEFAULT_API_HOST.into(), session: None }
+        Self {
+            t,
+            feature_code,
+            api_host: DEFAULT_API_HOST.into(),
+            session: None,
+        }
     }
 
     pub fn with_session(t: &'t T, feature_code: String, s: &Session) -> Self {
-        Self { t, feature_code, api_host: s.api_host.clone(), session: Some(s.session_id.clone()) }
+        Self {
+            t,
+            feature_code,
+            api_host: s.api_host.clone(),
+            session: Some(s.session_id.clone()),
+        }
     }
 
     fn headers(&self) -> Vec<(&str, &str)> {
@@ -168,12 +199,22 @@ impl<'t, T: Transport> Cloud<'t, T> {
             ("appId", "ys7"),
             ("language", "en_GB"),
             ("lang", "en"),
-            ("sessionId", self.session.as_ref().map_or("", |s| s.expose())),
+            (
+                "sessionId",
+                self.session.as_ref().map_or("", |s| s.expose()),
+            ),
             ("User-Agent", UA),
         ]
     }
 
-    fn json(&self, stage: &'static str, method: &str, host: &str, path: &str, form: Option<&str>) -> Result<Value, CloudError> {
+    fn json(
+        &self,
+        stage: &'static str,
+        method: &str,
+        host: &str,
+        path: &str,
+        form: Option<&str>,
+    ) -> Result<Value, CloudError> {
         let mut h = self.headers();
         if form.is_some() {
             h.push(("Content-Type", FORM));
@@ -190,7 +231,12 @@ impl<'t, T: Transport> Cloud<'t, T> {
 
     /// v5 login. `code` is the verification code on the second attempt, with the contact the
     /// code was sent to (its channel selects `msgType`).
-    pub fn login(&mut self, account: &str, password: &Secret, code: Option<(&Secret, u8)>) -> Result<LoginOutcome, CloudError> {
+    pub fn login(
+        &mut self,
+        account: &str,
+        password: &Secret,
+        code: Option<(&Secret, u8)>,
+    ) -> Result<LoginOutcome, CloudError> {
         let pw = Secret::new(md5_hex(password.expose().as_bytes()));
         for _ in 0..3 {
             let msg_type = code.map_or("0".to_string(), |(_, ch)| ch.to_string());
@@ -206,7 +252,13 @@ impl<'t, T: Transport> Cloud<'t, T> {
                 ("smsCode", code.map_or("", |(c, _)| c.expose())),
             ]));
             let host = self.api_host.clone();
-            let v = self.json("login", "POST", &host, "/v3/users/login/v5", Some(body.expose()))?;
+            let v = self.json(
+                "login",
+                "POST",
+                &host,
+                "/v3/users/login/v5",
+                Some(body.expose()),
+            )?;
             match parse_login(&v)? {
                 LoginStep::Redirect(h) => self.api_host = h,
                 LoginStep::Done(s) => {
@@ -214,7 +266,11 @@ impl<'t, T: Transport> Cloud<'t, T> {
                     self.session = Some(s.session_id.clone());
                     return Ok(LoginOutcome::Ok(s));
                 }
-                LoginStep::NeedCode(c) => return Ok(LoginOutcome::NeedCode { contact: c.or_else(|| email_fallback(account)) }),
+                LoginStep::NeedCode(c) => {
+                    return Ok(LoginOutcome::NeedCode {
+                        contact: c.or_else(|| email_fallback(account)),
+                    });
+                }
             }
         }
         Err(err("login", Some(1100), "too many region redirects"))
@@ -236,14 +292,27 @@ impl<'t, T: Transport> Cloud<'t, T> {
         } else {
             (
                 "/v3/sms/nologin/checkcode",
-                crate::urlenc::form(&[("from", contact.address.expose()), ("bizType", "TERMINAL_BIND")]),
+                crate::urlenc::form(&[
+                    ("from", contact.address.expose()),
+                    ("bizType", "TERMINAL_BIND"),
+                ]),
             )
         };
         let body = Secret::new(body);
-        let v = self.json("send-code", "POST", &self.api_host, path, Some(body.expose()))?;
+        let v = self.json(
+            "send-code",
+            "POST",
+            &self.api_host,
+            path,
+            Some(body.expose()),
+        )?;
         match meta_code(&v) {
             Some(200) => Ok(()),
-            c => Err(err("send-code", c, c.map_or("unexpected result", login_reason))),
+            c => Err(err(
+                "send-code",
+                c,
+                c.map_or("unexpected result", login_reason),
+            )),
         }
     }
 
@@ -260,9 +329,16 @@ impl<'t, T: Transport> Cloud<'t, T> {
 
     /// Relay tokens from `{region}auth.ezvizlife.com/vtdutoken2`.
     pub fn vtdu_tokens(&self) -> Result<Vec<Secret>, CloudError> {
-        let ssid = self.session.as_ref().ok_or(err("vtdutoken2", None, "not logged in"))?;
+        let ssid = self
+            .session
+            .as_ref()
+            .ok_or(err("vtdutoken2", None, "not logged in"))?;
         let host = auth_host(&self.api_host).ok_or(err("vtdutoken2", None, "unknown auth host"))?;
-        let sign = Secret::new(jwt_claim_s(ssid).ok_or(err("vtdutoken2", None, "session has no sign claim"))?);
+        let sign = Secret::new(jwt_claim_s(ssid).ok_or(err(
+            "vtdutoken2",
+            None,
+            "session has no sign claim",
+        ))?);
         let path = Secret::new(format!(
             "/vtdutoken2?ssid={}&sign={}",
             crate::urlenc::enc(ssid.expose()),
@@ -274,7 +350,10 @@ impl<'t, T: Transport> Cloud<'t, T> {
 
     /// Media key for `serial` (`/api/device/query/encryptkey`).
     pub fn encrypt_key(&self, serial: &str) -> Result<Secret, CloudError> {
-        let ssid = self.session.as_ref().ok_or(err("encryptkey", None, "not logged in"))?;
+        let ssid = self
+            .session
+            .as_ref()
+            .ok_or(err("encryptkey", None, "not logged in"))?;
         let fc = self.feature_code.clone();
         let body = Secret::new(crate::urlenc::form(&[
             ("serial", serial),
@@ -284,13 +363,26 @@ impl<'t, T: Transport> Cloud<'t, T> {
             ("featureCode", &fc),
             ("sessionId", ssid.expose()),
         ]));
-        let v = self.json("encryptkey", "POST", &self.api_host, "/api/device/query/encryptkey", Some(body.expose()))?;
+        let v = self.json(
+            "encryptkey",
+            "POST",
+            &self.api_host,
+            "/api/device/query/encryptkey",
+            Some(body.expose()),
+        )?;
         parse_encrypt_key(&v)
     }
 
     /// One `GET /v3/streaming/v2/records` page (SD-card index). Times are
     /// `YYYY-MM-DDTHH:MM:SS`; see [`crate::records`] for the window splitting around it.
-    pub fn search_records_v2(&self, serial: &str, channel: u32, start: &str, stop: &str, size: u32) -> Result<Value, CloudError> {
+    pub fn search_records_v2(
+        &self,
+        serial: &str,
+        channel: u32,
+        start: &str,
+        stop: &str,
+        size: u32,
+    ) -> Result<Value, CloudError> {
         let q = crate::urlenc::form(&[
             ("deviceSerial", serial),
             ("channelNo", &channel.to_string()),
@@ -300,8 +392,17 @@ impl<'t, T: Transport> Cloud<'t, T> {
             ("sortBy", "0"),
             ("requireLabel", "0"),
         ]);
-        let v = self.json("records", "GET", &self.api_host, &format!("/v3/streaming/v2/records?{q}"), None)?;
-        let ok = meta_code(&v) == Some(200) || v.get("resultCode").and_then(|c| c.as_i64().or_else(|| c.as_str()?.parse().ok())) == Some(0);
+        let v = self.json(
+            "records",
+            "GET",
+            &self.api_host,
+            &format!("/v3/streaming/v2/records?{q}"),
+            None,
+        )?;
+        let ok = meta_code(&v) == Some(200)
+            || v.get("resultCode")
+                .and_then(|c| c.as_i64().or_else(|| c.as_str()?.parse().ok()))
+                == Some(0);
         if !ok {
             return Err(err("records", meta_code(&v), "unexpected result"));
         }
@@ -332,7 +433,8 @@ fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
 pub fn valid_api_host(h: &str) -> bool {
     let h = h.trim().to_ascii_lowercase();
     (h.ends_with(".ezvizlife.com") || h.ends_with(".ezvizru.com"))
-        && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
 fn clean_host(h: &str) -> String {
@@ -344,16 +446,28 @@ fn clean_host(h: &str) -> String {
 pub fn parse_login(v: &Value) -> Result<LoginStep, CloudError> {
     match meta_code(v) {
         Some(200) => {
-            let sid = str_at(v, &["loginSession", "sessionId"]).ok_or(err("login", Some(200), "missing session"))?;
+            let sid = str_at(v, &["loginSession", "sessionId"]).ok_or(err(
+                "login",
+                Some(200),
+                "missing session",
+            ))?;
             let rf = str_at(v, &["loginSession", "rfSessionId"]).unwrap_or("");
-            let host = str_at(v, &["loginArea", "apiDomain"]).map(clean_host).unwrap_or_else(|| DEFAULT_API_HOST.into());
+            let host = str_at(v, &["loginArea", "apiDomain"])
+                .map(clean_host)
+                .unwrap_or_else(|| DEFAULT_API_HOST.into());
             if !valid_api_host(&host) {
                 return Err(err("login", Some(200), "unexpected api host"));
             }
-            Ok(LoginStep::Done(Session { api_host: host, session_id: Secret::new(sid), rf_session_id: Secret::new(rf) }))
+            Ok(LoginStep::Done(Session {
+                api_host: host,
+                session_id: Secret::new(sid),
+                rf_session_id: Secret::new(rf),
+            }))
         }
         Some(1100) => {
-            let host = str_at(v, &["loginArea", "apiDomain"]).map(clean_host).ok_or(err("login", Some(1100), "redirect without host"))?;
+            let host = str_at(v, &["loginArea", "apiDomain"])
+                .map(clean_host)
+                .ok_or(err("login", Some(1100), "redirect without host"))?;
             if !valid_api_host(&host) {
                 return Err(err("login", Some(1100), "unexpected api host"));
             }
@@ -374,18 +488,28 @@ fn mfa_contact(v: &Value) -> Option<Contact> {
             && !s.trim().is_empty()
             && !s.contains('*')
         {
-            return Some(Contact { channel: ch, address: Secret::new(s), from_metadata: true });
+            return Some(Contact {
+                channel: ch,
+                address: Secret::new(s),
+                from_metadata: true,
+            });
         }
     }
     None
 }
 
 fn email_fallback(account: &str) -> Option<Contact> {
-    account.contains('@').then(|| Contact { channel: 3, address: Secret::new(account), from_metadata: false })
+    account.contains('@').then(|| Contact {
+        channel: 3,
+        address: Secret::new(account),
+        from_metadata: false,
+    })
 }
 
 fn as_u32(v: &Value) -> Option<u32> {
-    v.as_u64().map(|x| x as u32).or_else(|| v.as_str()?.trim().parse().ok())
+    v.as_u64()
+        .map(|x| x as u32)
+        .or_else(|| v.as_str()?.trim().parse().ok())
 }
 
 pub fn parse_page_list(v: &Value) -> Result<PageList, CloudError> {
@@ -395,16 +519,27 @@ pub fn parse_page_list(v: &Value) -> Result<PageList, CloudError> {
         return Err(err("pagelist", Some(c), "unexpected result"));
     }
     let mut out = PageList::default();
-    for r in v.get("resourceInfos").and_then(Value::as_array).into_iter().flatten() {
-        let (Some(serial), Some(id)) = (r.get("deviceSerial").and_then(Value::as_str), r.get("resourceId").and_then(Value::as_str))
-        else {
+    for r in v
+        .get("resourceInfos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (Some(serial), Some(id)) = (
+            r.get("deviceSerial").and_then(Value::as_str),
+            r.get("resourceId").and_then(Value::as_str),
+        ) else {
             continue;
         };
         out.resources.push(Resource {
             serial: serial.into(),
             channel: r.get("localIndex").and_then(as_u32).unwrap_or(1),
             resource_id: id.into(),
-            stream_biz_url: r.get("streamBizUrl").and_then(Value::as_str).unwrap_or("").into(),
+            stream_biz_url: r
+                .get("streamBizUrl")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .into(),
         });
     }
     if let Some(m) = v.get("VTM").and_then(Value::as_object) {
@@ -414,9 +549,18 @@ pub fn parse_page_list(v: &Value) -> Result<PageList, CloudError> {
                 .filter_map(|k| s.get(*k).and_then(Value::as_str))
                 .map(str::trim)
                 .find(|h| !h.is_empty());
-            let port = s.get("port").and_then(as_u32).filter(|p| (1..=65535).contains(p));
+            let port = s
+                .get("port")
+                .and_then(as_u32)
+                .filter(|p| (1..=65535).contains(p));
             if let (Some(h), Some(p)) = (host, port) {
-                out.vtm.push((id.clone(), VtmServer { host: h.into(), port: p as u16 }));
+                out.vtm.push((
+                    id.clone(),
+                    VtmServer {
+                        host: h.into(),
+                        port: p as u16,
+                    },
+                ));
             }
         }
     }
@@ -424,7 +568,9 @@ pub fn parse_page_list(v: &Value) -> Result<PageList, CloudError> {
 }
 
 pub fn parse_vtdu_tokens(v: &Value) -> Result<Vec<Secret>, CloudError> {
-    let rc = v.get("retcode").and_then(|c| c.as_i64().or_else(|| c.as_str()?.parse().ok()));
+    let rc = v
+        .get("retcode")
+        .and_then(|c| c.as_i64().or_else(|| c.as_str()?.parse().ok()));
     if rc != Some(0) {
         return Err(err("vtdutoken2", rc, "unexpected result"));
     }
@@ -443,7 +589,11 @@ pub fn parse_vtdu_tokens(v: &Value) -> Result<Vec<Secret>, CloudError> {
 }
 
 pub fn parse_encrypt_key(v: &Value) -> Result<Secret, CloudError> {
-    let rc = v.get("resultCode").and_then(|c| c.as_str().and_then(|s| s.parse().ok()).or_else(|| c.as_i64()));
+    let rc = v.get("resultCode").and_then(|c| {
+        c.as_str()
+            .and_then(|s| s.parse().ok())
+            .or_else(|| c.as_i64())
+    });
     match rc {
         Some(0) => v
             .get("encryptkey")
@@ -459,8 +609,11 @@ pub fn parse_encrypt_key(v: &Value) -> Result<Secret, CloudError> {
 
 /// `apii{region}.ezvizlife.com` → `{region}auth.ezvizlife.com`.
 pub fn auth_host(api_host: &str) -> Option<String> {
-    let region = api_host.strip_prefix("apii")?.strip_suffix(".ezvizlife.com")?;
-    (!region.is_empty() && region.chars().all(|c| c.is_ascii_alphanumeric())).then(|| format!("{region}auth.ezvizlife.com"))
+    let region = api_host
+        .strip_prefix("apii")?
+        .strip_suffix(".ezvizlife.com")?;
+    (!region.is_empty() && region.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| format!("{region}auth.ezvizlife.com"))
 }
 
 /// Claim `s` of the session JWT payload (base64url, unverified).
@@ -507,11 +660,25 @@ pub fn live_url(server: &VtmServer, res: &Resource, token: &Secret, timestamp_ms
 /// SD-card playback selector (pyEzvizApi `build_vtm_playback_url`): the live parameters with
 /// `cln=3` and no `vip`, then `begin`/`end` (`YYYYMMDDTHHMMSSZ`, see [`vtm_time`]), `serial`,
 /// `etp=1`, `rnd` and an optional cloud segment id `lid`.
-pub fn playback_url(server: &VtmServer, res: &Resource, token: &Secret, begin: &str, end: &str, lid: Option<&str>, timestamp_ms: u64) -> Secret {
+pub fn playback_url(
+    server: &VtmServer,
+    res: &Resource,
+    token: &Secret,
+    begin: &str,
+    end: &str,
+    lid: Option<&str>,
+    timestamp_ms: u64,
+) -> Secret {
     let mut p = live_params(res, token, timestamp_ms, 3);
     p.retain(|(k, _)| k != "vip");
     let rnd = (timestamp_ms & 0x7fff_ffff).to_string();
-    let mut extra = vec![("begin", begin), ("end", end), ("serial", res.serial.as_str()), ("etp", "1"), ("rnd", rnd.as_str())];
+    let mut extra = vec![
+        ("begin", begin),
+        ("end", end),
+        ("serial", res.serial.as_str()),
+        ("etp", "1"),
+        ("rnd", rnd.as_str()),
+    ];
     if let Some(l) = lid {
         extra.push(("lid", l));
     }
@@ -519,7 +686,12 @@ pub fn playback_url(server: &VtmServer, res: &Resource, token: &Secret, begin: &
     ysproto(server, "playback", &p)
 }
 
-fn live_params(res: &Resource, token: &Secret, timestamp_ms: u64, client_type: u32) -> Vec<(String, String)> {
+fn live_params(
+    res: &Resource,
+    token: &Secret,
+    timestamp_ms: u64,
+    client_type: u32,
+) -> Vec<(String, String)> {
     let mut params: Vec<(String, String)> = parse_query(&res.stream_biz_url);
     let fixed = [
         ("dev", res.serial.clone()),
@@ -536,7 +708,10 @@ fn live_params(res: &Resource, token: &Secret, timestamp_ms: u64, client_type: u
     params
 }
 
-fn set_params<'a>(params: &mut Vec<(String, String)>, kv: impl IntoIterator<Item = (&'a str, String)>) {
+fn set_params<'a>(
+    params: &mut Vec<(String, String)>,
+    kv: impl IntoIterator<Item = (&'a str, String)>,
+) {
     for (k, v) in kv {
         match params.iter_mut().find(|(pk, _)| pk == k) {
             Some(p) => p.1 = v,
@@ -546,8 +721,16 @@ fn set_params<'a>(params: &mut Vec<(String, String)>, kv: impl IntoIterator<Item
 }
 
 fn ysproto(server: &VtmServer, path: &str, params: &[(String, String)]) -> Secret {
-    let host = if server.host.contains(':') && !server.host.starts_with('[') { format!("[{}]", server.host) } else { server.host.clone() };
-    let q = params.iter().map(|(k, v)| format!("{}={}", quote_plus(k), quote_plus(v))).collect::<Vec<_>>().join("&");
+    let host = if server.host.contains(':') && !server.host.starts_with('[') {
+        format!("[{}]", server.host)
+    } else {
+        server.host.clone()
+    };
+    let q = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", quote_plus(k), quote_plus(v)))
+        .collect::<Vec<_>>()
+        .join("&");
     Secret::new(format!("ysproto://{host}:{}/{path}?{q}", server.port))
 }
 
@@ -571,7 +754,14 @@ pub fn civil(unix: i64) -> (i64, u32, u32, u32, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d, (secs / 3600) as u32, (secs % 3600 / 60) as u32, (secs % 60) as u32)
+    (
+        y,
+        m,
+        d,
+        (secs / 3600) as u32,
+        (secs % 3600 / 60) as u32,
+        (secs % 60) as u32,
+    )
 }
 
 /// `(year, month, day, h, m, s)` UTC → Unix seconds (`days_from_civil`).
@@ -605,7 +795,9 @@ fn quote_plus(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                o.push(b as char)
+            }
             b' ' => o.push('+'),
             _ => o.push_str(&format!("%{b:02X}")),
         }
@@ -621,7 +813,8 @@ fn unquote_plus(s: &str) -> String {
         match b[i] {
             b'+' => o.push(b' '),
             b'%' if i + 2 < b.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16)
+                {
                     Ok(x) => {
                         o.push(x);
                         i += 2;
@@ -649,14 +842,33 @@ mod tests {
 
     impl Fake {
         fn new(r: &[(u32, Value)]) -> Self {
-            Self { replies: RefCell::new(r.iter().rev().map(|(s, v)| (*s, v.to_string())).collect()), seen: RefCell::default() }
+            Self {
+                replies: RefCell::new(r.iter().rev().map(|(s, v)| (*s, v.to_string())).collect()),
+                seen: RefCell::default(),
+            }
         }
     }
 
     impl Transport for Fake {
-        fn call(&self, m: &str, h: &str, p: &str, hd: &[(&str, &str)], b: &[u8]) -> Result<(u32, Vec<u8>), String> {
-            let hs = hd.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";");
-            self.seen.borrow_mut().push((format!("{m} {h}{p}"), hs, String::from_utf8_lossy(b).into(), String::new()));
+        fn call(
+            &self,
+            m: &str,
+            h: &str,
+            p: &str,
+            hd: &[(&str, &str)],
+            b: &[u8],
+        ) -> Result<(u32, Vec<u8>), String> {
+            let hs = hd
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(";");
+            self.seen.borrow_mut().push((
+                format!("{m} {h}{p}"),
+                hs,
+                String::from_utf8_lossy(b).into(),
+                String::new(),
+            ));
             let (s, body) = self.replies.borrow_mut().pop().ok_or("no reply")?;
             Ok((s, body.into_bytes()))
         }
@@ -667,19 +879,29 @@ mod tests {
             const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
             let mut o = String::new();
             for ch in b.chunks(3) {
-                let n = ch.iter().enumerate().fold(0u32, |a, (i, x)| a | (*x as u32) << (16 - 8 * i));
+                let n = ch
+                    .iter()
+                    .enumerate()
+                    .fold(0u32, |a, (i, x)| a | (*x as u32) << (16 - 8 * i));
                 for i in 0..=ch.len() {
                     o.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
                 }
             }
             o
         };
-        format!("{}.{}.sig", enc(b"{\"alg\":\"HS256\"}"), enc(claims.to_string().as_bytes()))
+        format!(
+            "{}.{}.sig",
+            enc(b"{\"alg\":\"HS256\"}"),
+            enc(claims.to_string().as_bytes())
+        )
     }
 
     #[test]
     fn feature_code_is_md5_of_mac_string() {
-        assert_eq!(feature_code([0, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e]), md5_hex(b"00:1a:2b:3c:4d:5e"));
+        assert_eq!(
+            feature_code([0, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e]),
+            md5_hex(b"00:1a:2b:3c:4d:5e")
+        );
         assert_eq!(md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
     }
 
@@ -687,40 +909,85 @@ mod tests {
     fn login_redirect_then_mfa_then_ok() {
         let sid = jwt(json!({"s": "SIGNVALUE", "aud": "x"}));
         let fake = Fake::new(&[
-            (200, json!({"meta": {"code": 1100}, "loginArea": {"apiDomain": "apiius.ezvizlife.com"}})),
-            (200, json!({"meta": {"code": 6002}, "loginUser": {"email": "owner@example.org", "phone": "+84***"}})),
+            (
+                200,
+                json!({"meta": {"code": 1100}, "loginArea": {"apiDomain": "apiius.ezvizlife.com"}}),
+            ),
+            (
+                200,
+                json!({"meta": {"code": 6002}, "loginUser": {"email": "owner@example.org", "phone": "+84***"}}),
+            ),
             (200, json!({"meta": {"code": 6002}})),
             (200, json!({"meta": {"code": 200}})),
-            (200, json!({"meta": {"code": 200}, "loginSession": {"sessionId": sid, "rfSessionId": "RF-SECRET"},
-                         "loginArea": {"apiDomain": "https://apiius.ezvizlife.com/"}})),
+            (
+                200,
+                json!({"meta": {"code": 200}, "loginSession": {"sessionId": sid, "rfSessionId": "RF-SECRET"},
+                         "loginArea": {"apiDomain": "https://apiius.ezvizlife.com/"}}),
+            ),
         ]);
         let mut c = Cloud::new(&fake, "fc".into());
         let pw = Secret::new("PASSWORD-SECRET");
-        let LoginOutcome::NeedCode { contact: Some(contact) } = c.login("owner@example.org", &pw, None).unwrap() else {
+        let LoginOutcome::NeedCode {
+            contact: Some(contact),
+        } = c.login("owner@example.org", &pw, None).unwrap()
+        else {
             panic!("expected code request")
         };
         assert_eq!((contact.channel, contact.from_metadata), (3, true));
         assert_eq!(c.api_host, "apiius.ezvizlife.com");
         // Second call: no metadata → falls back to the account e-mail.
-        let LoginOutcome::NeedCode { contact: Some(c2) } = c.login("owner@example.org", &pw, None).unwrap() else { panic!() };
+        let LoginOutcome::NeedCode { contact: Some(c2) } =
+            c.login("owner@example.org", &pw, None).unwrap()
+        else {
+            panic!()
+        };
         assert!(!c2.from_metadata);
         c.send_code(&contact).unwrap();
         let code = Secret::new("123456");
-        let LoginOutcome::Ok(s) = c.login("owner@example.org", &pw, Some((&code, contact.channel))).unwrap() else { panic!() };
+        let LoginOutcome::Ok(s) = c
+            .login("owner@example.org", &pw, Some((&code, contact.channel)))
+            .unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(s.api_host, "apiius.ezvizlife.com");
         assert_eq!(jwt_claim_s(&s.session_id).as_deref(), Some("SIGNVALUE"));
 
         let seen = fake.seen.borrow();
         assert_eq!(seen[0].0, "POST apiieu.ezvizlife.com/v3/users/login/v5");
         assert_eq!(seen[1].0, "POST apiius.ezvizlife.com/v3/users/login/v5");
-        assert!(seen[0].2.contains(&format!("password={}", md5_hex(b"PASSWORD-SECRET"))));
-        assert!(!seen[0].2.contains("PASSWORD-SECRET"), "plain password never sent");
-        assert!(seen[0].2.contains("msgType=0&bizType=&cuName=SGFzc2lv&smsCode="));
-        assert_eq!(seen[3].0, "POST apiius.ezvizlife.com/v3/users/checkcode/mt/unlogin/v5");
+        assert!(
+            seen[0]
+                .2
+                .contains(&format!("password={}", md5_hex(b"PASSWORD-SECRET")))
+        );
+        assert!(
+            !seen[0].2.contains("PASSWORD-SECRET"),
+            "plain password never sent"
+        );
+        assert!(
+            seen[0]
+                .2
+                .contains("msgType=0&bizType=&cuName=SGFzc2lv&smsCode=")
+        );
+        assert_eq!(
+            seen[3].0,
+            "POST apiius.ezvizlife.com/v3/users/checkcode/mt/unlogin/v5"
+        );
         assert!(seen[3].2.contains("bizType=TERMINAL_BIND&msgType=3"));
-        assert!(seen[4].2.contains("msgType=3&bizType=TERMINAL_BIND&cuName=SGFzc2lv&smsCode=123456"));
-        assert!(seen[0].1.contains("clientType=3") && seen[0].1.contains("User-Agent=okhttp/3.12.1"));
-        assert!(seen[0].1.contains("Content-Type=application/x-www-form-urlencoded"));
+        assert!(
+            seen[4]
+                .2
+                .contains("msgType=3&bizType=TERMINAL_BIND&cuName=SGFzc2lv&smsCode=123456")
+        );
+        assert!(
+            seen[0].1.contains("clientType=3") && seen[0].1.contains("User-Agent=okhttp/3.12.1")
+        );
+        assert!(
+            seen[0]
+                .1
+                .contains("Content-Type=application/x-www-form-urlencoded")
+        );
         // Nothing secret in Debug output of the session or contact.
         let dbg = format!("{s:?} {contact:?}");
         assert!(!dbg.contains("RF-SECRET") && !dbg.contains("owner@") && !dbg.contains(&sid));
@@ -728,16 +995,34 @@ mod tests {
 
     #[test]
     fn login_errors_are_fixed_text() {
-        let fake = Fake::new(&[(200, json!({"meta": {"code": 1014, "message": "bad pw for owner@example.org"}}))]);
-        let e = Cloud::new(&fake, "fc".into()).login("a", &Secret::new("p"), None).unwrap_err();
-        assert_eq!(e, CloudError { stage: "login", code: Some(1014), reason: "incorrect password" });
+        let fake = Fake::new(&[(
+            200,
+            json!({"meta": {"code": 1014, "message": "bad pw for owner@example.org"}}),
+        )]);
+        let e = Cloud::new(&fake, "fc".into())
+            .login("a", &Secret::new("p"), None)
+            .unwrap_err();
+        assert_eq!(
+            e,
+            CloudError {
+                stage: "login",
+                code: Some(1014),
+                reason: "incorrect password"
+            }
+        );
         assert!(!e.to_string().contains("owner@"));
     }
 
     #[test]
     fn redirect_to_foreign_host_rejected() {
         let v = json!({"meta": {"code": 1100}, "loginArea": {"apiDomain": "evil.example.com"}});
-        assert!(matches!(parse_login(&v), Err(CloudError { reason: "unexpected api host", .. })));
+        assert!(matches!(
+            parse_login(&v),
+            Err(CloudError {
+                reason: "unexpected api host",
+                ..
+            })
+        ));
         assert!(valid_api_host("api.ezvizru.com"));
         assert!(!valid_api_host("ezvizlife.com.evil.net"));
     }
@@ -756,7 +1041,13 @@ mod tests {
         let r = p.find("BC1234567", Some(1)).unwrap();
         assert!(p.find("BC1234567", Some(2)).is_none());
         let s = p.vtm_for("R1").unwrap();
-        assert_eq!(s, &VtmServer { host: "vtm.example".into(), port: 8554 });
+        assert_eq!(
+            s,
+            &VtmServer {
+                host: "vtm.example".into(),
+                port: 8554
+            }
+        );
         assert!(p.vtm_for("R2").is_none(), "invalid port dropped");
         let url = live_url(s, r, &Secret::new("TOK EN"), 1700000000000);
         assert_eq!(
@@ -764,7 +1055,15 @@ mod tests {
             "ysproto://vtm.example:8554/live?biz=4&chn=1&pd=a+b&dev=BC1234567&stream=1&cln=9&isp=0&auth=1&ssn=TOK+EN&vip=0&timestamp=1700000000000"
         );
         assert_eq!(format!("{url:?}"), "<redacted>");
-        let pb = playback_url(s, r, &Secret::new("T"), &vtm_time(1_700_000_000), &vtm_time(1_700_000_060), Some("L1"), 0x1_8000_0001);
+        let pb = playback_url(
+            s,
+            r,
+            &Secret::new("T"),
+            &vtm_time(1_700_000_000),
+            &vtm_time(1_700_000_060),
+            Some("L1"),
+            0x1_8000_0001,
+        );
         assert_eq!(
             pb.expose(),
             "ysproto://vtm.example:8554/playback?biz=4&chn=1&pd=a+b&dev=BC1234567&stream=1&cln=3&isp=0&auth=1&ssn=T\
@@ -787,12 +1086,20 @@ mod tests {
     fn vtdu_tokens_flow() {
         let sid = jwt(json!({"s": "abc/def"}));
         let fake = Fake::new(&[(200, json!({"retcode": "0", "tokens": ["T1", "T2"]}))]);
-        let s = Session { api_host: "apiieu.ezvizlife.com".into(), session_id: Secret::new(sid), rf_session_id: Secret::default() };
+        let s = Session {
+            api_host: "apiieu.ezvizlife.com".into(),
+            session_id: Secret::new(sid),
+            rf_session_id: Secret::default(),
+        };
         let c = Cloud::with_session(&fake, "fc".into(), &s);
         let t = c.vtdu_tokens().unwrap();
         assert_eq!(t[0].expose(), "T1");
         let seen = fake.seen.borrow();
-        assert!(seen[0].0.starts_with("GET euauth.ezvizlife.com/vtdutoken2?ssid="));
+        assert!(
+            seen[0]
+                .0
+                .starts_with("GET euauth.ezvizlife.com/vtdutoken2?ssid=")
+        );
         assert!(seen[0].0.ends_with("&sign=abc%2Fdef"));
         assert!(parse_vtdu_tokens(&json!({"retcode": 5})).is_err());
         assert!(parse_vtdu_tokens(&json!({"retcode": 0, "tokens": []})).is_err());
@@ -800,22 +1107,52 @@ mod tests {
 
     #[test]
     fn auth_host_derivation() {
-        assert_eq!(auth_host("apiieu.ezvizlife.com").as_deref(), Some("euauth.ezvizlife.com"));
-        assert_eq!(auth_host("apiisgp.ezvizlife.com").as_deref(), Some("sgpauth.ezvizlife.com"));
+        assert_eq!(
+            auth_host("apiieu.ezvizlife.com").as_deref(),
+            Some("euauth.ezvizlife.com")
+        );
+        assert_eq!(
+            auth_host("apiisgp.ezvizlife.com").as_deref(),
+            Some("sgpauth.ezvizlife.com")
+        );
         assert_eq!(auth_host("api.ezvizru.com"), None);
     }
 
     #[test]
     fn encrypt_key_codes() {
-        assert_eq!(parse_encrypt_key(&json!({"resultCode": "0", "encryptkey": "ABCDEF"})).unwrap().expose(), "ABCDEF");
-        assert_eq!(parse_encrypt_key(&json!({"resultCode": "20002"})).unwrap_err().code, Some(20002));
-        assert_eq!(parse_encrypt_key(&json!({"resultCode": "2009"})).unwrap_err().reason, "device unreachable");
+        assert_eq!(
+            parse_encrypt_key(&json!({"resultCode": "0", "encryptkey": "ABCDEF"}))
+                .unwrap()
+                .expose(),
+            "ABCDEF"
+        );
+        assert_eq!(
+            parse_encrypt_key(&json!({"resultCode": "20002"}))
+                .unwrap_err()
+                .code,
+            Some(20002)
+        );
+        assert_eq!(
+            parse_encrypt_key(&json!({"resultCode": "2009"}))
+                .unwrap_err()
+                .reason,
+            "device unreachable"
+        );
         let fake = Fake::new(&[(200, json!({"resultCode": "0", "encryptkey": "KEYKEY"}))]);
-        let s = Session { api_host: "apiieu.ezvizlife.com".into(), session_id: Secret::new("SID-SECRET"), rf_session_id: Secret::default() };
-        let k = Cloud::with_session(&fake, "fc".into(), &s).encrypt_key("BC1").unwrap();
+        let s = Session {
+            api_host: "apiieu.ezvizlife.com".into(),
+            session_id: Secret::new("SID-SECRET"),
+            rf_session_id: Secret::default(),
+        };
+        let k = Cloud::with_session(&fake, "fc".into(), &s)
+            .encrypt_key("BC1")
+            .unwrap();
         assert_eq!(k.expose(), "KEYKEY");
         let seen = fake.seen.borrow();
-        assert_eq!(seen[0].0, "POST apiieu.ezvizlife.com/api/device/query/encryptkey");
+        assert_eq!(
+            seen[0].0,
+            "POST apiieu.ezvizlife.com/api/device/query/encryptkey"
+        );
         assert!(seen[0].2.starts_with("serial=BC1&clientNo=web_site&clientType=3&netType=WIFI&featureCode=fc&sessionId=SID-SECRET"));
     }
 
@@ -824,7 +1161,14 @@ mod tests {
         assert_eq!(b64url_decode("aGk_").unwrap(), b"hi?");
         assert_eq!(b64url_decode("aGk"), Some(b"hi".to_vec()));
         assert!(b64url_decode("a!b").is_none());
-        assert_eq!(parse_query("a=1&b=%2F+x&c"), vec![("a".into(), "1".into()), ("b".into(), "/ x".into()), ("c".into(), "".into())]);
+        assert_eq!(
+            parse_query("a=1&b=%2F+x&c"),
+            vec![
+                ("a".into(), "1".into()),
+                ("b".into(), "/ x".into()),
+                ("c".into(), "".into())
+            ]
+        );
         assert_eq!(unquote_plus("%zz%4"), "%zz%4");
     }
 }

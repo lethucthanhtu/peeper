@@ -35,7 +35,12 @@ impl RecordType {
 pub const RECORD_OVERHEAD: usize = 1 + 8;
 
 /// Writes one record. Fails with `InvalidInput` when the payload cannot fit a u32 length.
-pub fn write_record<W: Write>(w: &mut W, ty: RecordType, pts_us: u64, payload: &[u8]) -> io::Result<()> {
+pub fn write_record<W: Write>(
+    w: &mut W,
+    ty: RecordType,
+    pts_us: u64,
+    payload: &[u8],
+) -> io::Result<()> {
     let len = u32::try_from(payload.len() + RECORD_OVERHEAD)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "record too large"))?;
     let mut head = [0u8; 4 + RECORD_OVERHEAD];
@@ -64,7 +69,10 @@ pub fn read_record<R: Read>(r: &mut R, max_len: u32) -> io::Result<Option<Record
     }
     let len = u32::from_le_bytes(len);
     if (len as usize) < RECORD_OVERHEAD || len > max_len {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "bad record length"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "bad record length",
+        ));
     }
     let mut head = [0u8; RECORD_OVERHEAD];
     r.read_exact(&mut head)?;
@@ -72,7 +80,11 @@ pub fn read_record<R: Read>(r: &mut R, max_len: u32) -> io::Result<Option<Record
     r.read_exact(&mut payload)?;
     let mut pts = [0u8; 8];
     pts.copy_from_slice(&head[1..]);
-    Ok(Some(Record { ty: head[0], pts_us: u64::from_le_bytes(pts), payload }))
+    Ok(Some(Record {
+        ty: head[0],
+        pts_us: u64::from_le_bytes(pts),
+        payload,
+    }))
 }
 
 #[cfg(test)]

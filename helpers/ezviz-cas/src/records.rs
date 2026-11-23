@@ -23,7 +23,15 @@ pub const PAGE_SIZE: u32 = 100;
 pub const MAX_QUERIES: u32 = 256;
 pub const MAX_RECORDS: usize = 10_000;
 const MAX_INFLATE: usize = 8 * 1024 * 1024;
-const LIST_KEYS: [&str; 7] = ["records", "record", "files", "fileList", "videos", "videoList", "data"];
+const LIST_KEYS: [&str; 7] = [
+    "records",
+    "record",
+    "files",
+    "fileList",
+    "videos",
+    "videoList",
+    "data",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordsError {
@@ -43,8 +51,12 @@ impl fmt::Display for RecordsError {
             RecordsError::Fetch(e) => write!(f, "records: {e}"),
             RecordsError::BadPayload => f.write_str("records: invalid index payload"),
             RecordsError::BadRecord => f.write_str("records: invalid record"),
-            RecordsError::SaturatedAtOneSecond => f.write_str("records: index saturated at one second"),
-            RecordsError::QueryBudget => f.write_str("records: query budget exhausted; narrow the range"),
+            RecordsError::SaturatedAtOneSecond => {
+                f.write_str("records: index saturated at one second")
+            }
+            RecordsError::QueryBudget => {
+                f.write_str("records: query budget exhausted; narrow the range")
+            }
             RecordsError::RecordBudget => f.write_str("records: record budget exhausted"),
         }
     }
@@ -73,7 +85,9 @@ pub fn decode_payload(s: &str) -> Result<Vec<Value>, RecordsError> {
         }
         match r.status {
             Ok(MZStatus::StreamEnd) => break,
-            Ok(_) if r.bytes_consumed == 0 && r.bytes_written == 0 => return Err(RecordsError::BadPayload),
+            Ok(_) if r.bytes_consumed == 0 && r.bytes_written == 0 => {
+                return Err(RecordsError::BadPayload);
+            }
             Ok(_) => {}
             Err(_) => return Err(RecordsError::BadPayload),
         }
@@ -93,9 +107,13 @@ pub fn index_records(v: &Value) -> Result<(Vec<Value>, bool), RecordsError> {
         Value::Array(a) => Ok((a.clone(), false)),
         Value::String(s) => Ok((decode_payload(s)?, false)),
         Value::Object(o) => {
-            let key = LIST_KEYS.iter().find(|k| o.contains_key(**k)).ok_or(RecordsError::BadPayload)?;
+            let key = LIST_KEYS
+                .iter()
+                .find(|k| o.contains_key(**k))
+                .ok_or(RecordsError::BadPayload)?;
             let (r, inc) = index_records(&o[*key])?;
-            let unfinished = matches!(o.get("isFinished"), Some(Value::Bool(false))) || o.get("isFinished").and_then(Value::as_i64) == Some(0);
+            let unfinished = matches!(o.get("isFinished"), Some(Value::Bool(false)))
+                || o.get("isFinished").and_then(Value::as_i64) == Some(0);
             Ok((r, inc || unfinished))
         }
         _ => Err(RecordsError::BadPayload),
@@ -113,17 +131,30 @@ pub fn record_time(v: &Value) -> Option<i64> {
             if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
                 return s.parse().ok().map(epoch);
             }
-            let digits: String = s.trim_end_matches('Z').chars().filter(char::is_ascii_digit).collect();
+            let digits: String = s
+                .trim_end_matches('Z')
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect();
             let shape_ok = match s.len() {
                 16 => s.as_bytes()[8] == b'T' && s.ends_with('Z'),
-                19 | 20 => matches!(s.as_bytes()[10], b'T' | b' ') && &s[4..5] == "-" && &s[13..14] == ":",
+                19 | 20 => {
+                    matches!(s.as_bytes()[10], b'T' | b' ') && &s[4..5] == "-" && &s[13..14] == ":"
+                }
                 _ => false,
             };
             if !shape_ok || digits.len() != 14 {
                 return None;
             }
             let n = |a: usize, b: usize| digits[a..b].parse::<u32>().ok();
-            let (y, mo, d, h, mi, se) = (n(0, 4)?, n(4, 6)?, n(6, 8)?, n(8, 10)?, n(10, 12)?, n(12, 14)?);
+            let (y, mo, d, h, mi, se) = (
+                n(0, 4)?,
+                n(4, 6)?,
+                n(6, 8)?,
+                n(8, 10)?,
+                n(10, 12)?,
+                n(12, 14)?,
+            );
             if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
                 return None;
             }
@@ -152,7 +183,11 @@ pub struct Stats {
 
 /// Recordings `(begin, end)` (Unix seconds, clipped to the range, sorted, deduplicated) in
 /// `[begin, end)`. `fetch(start_iso, stop_iso, size)` performs one index request.
-pub fn query<F>(mut fetch: F, begin: i64, end: i64) -> Result<(Vec<(i64, i64)>, Stats), RecordsError>
+pub fn query<F>(
+    mut fetch: F,
+    begin: i64,
+    end: i64,
+) -> Result<(Vec<(i64, i64)>, Stats), RecordsError>
 where
     F: FnMut(&str, &str, u32) -> Result<Value, String>,
 {
@@ -209,9 +244,16 @@ mod tests {
         const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut s = String::new();
         for c in b.chunks(3) {
-            let n = c.iter().enumerate().fold(0u32, |a, (i, &x)| a | (x as u32) << (16 - 8 * i));
+            let n = c
+                .iter()
+                .enumerate()
+                .fold(0u32, |a, (i, &x)| a | (x as u32) << (16 - 8 * i));
             for i in 0..4 {
-                s.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+                s.push(if i <= c.len() {
+                    A[(n >> (18 - 6 * i) & 63) as usize] as char
+                } else {
+                    '='
+                });
             }
         }
         s
@@ -226,22 +268,43 @@ mod tests {
     #[test]
     fn payload_decoding() {
         let list = json!([{"B": 1, "E": 2}]);
-        assert_eq!(decode_payload(&packed(&list, 31)).unwrap(), list.as_array().unwrap().clone());
+        assert_eq!(
+            decode_payload(&packed(&list, 31)).unwrap(),
+            list.as_array().unwrap().clone()
+        );
         let mut z = miniz_oxide::deflate::compress_to_vec_zlib(b"[]", 6);
         z.push(7);
-        assert_eq!(decode_payload(&b64(&z)), Err(RecordsError::BadPayload), "non-zero trailer");
-        assert_eq!(decode_payload(&packed(&json!({"a": 1}), 0)), Err(RecordsError::BadPayload));
+        assert_eq!(
+            decode_payload(&b64(&z)),
+            Err(RecordsError::BadPayload),
+            "non-zero trailer"
+        );
+        assert_eq!(
+            decode_payload(&packed(&json!({"a": 1}), 0)),
+            Err(RecordsError::BadPayload)
+        );
         assert_eq!(decode_payload("!!"), Err(RecordsError::BadPayload));
-        assert_eq!(decode_payload(&b64(b"\x78\x9c\x01")), Err(RecordsError::BadPayload), "truncated");
+        assert_eq!(
+            decode_payload(&b64(b"\x78\x9c\x01")),
+            Err(RecordsError::BadPayload),
+            "truncated"
+        );
         let bomb = vec![b' '; MAX_INFLATE + 10];
-        assert_eq!(decode_payload(&b64(&miniz_oxide::deflate::compress_to_vec_zlib(&bomb, 9))), Err(RecordsError::BadPayload));
+        assert_eq!(
+            decode_payload(&b64(&miniz_oxide::deflate::compress_to_vec_zlib(&bomb, 9))),
+            Err(RecordsError::BadPayload)
+        );
     }
 
     #[test]
     fn index_shapes() {
-        let (r, inc) = index_records(&json!({"meta": {"code": 200}, "records": [{"B": 1}], "isFinished": 0})).unwrap();
+        let (r, inc) =
+            index_records(&json!({"meta": {"code": 200}, "records": [{"B": 1}], "isFinished": 0}))
+                .unwrap();
         assert_eq!((r.len(), inc), (1, true));
-        let (r, inc) = index_records(&json!({"files": packed(&json!([1, 2]), 0), "isFinished": true})).unwrap();
+        let (r, inc) =
+            index_records(&json!({"files": packed(&json!([1, 2]), 0), "isFinished": true}))
+                .unwrap();
         assert_eq!((r.len(), inc), (2, false));
         assert!(index_records(&json!({"meta": {}})).is_err());
         assert!(index_records(&json!({"records": null})).is_err());
@@ -250,10 +313,22 @@ mod tests {
     #[test]
     fn record_time_formats() {
         let t = 1_700_000_000;
-        for v in [json!(t), json!(t * 1000), json!("1700000000000"), json!("20231114T221320Z"), json!("2023-11-14T22:13:20"), json!("2023-11-14 22:13:20")] {
+        for v in [
+            json!(t),
+            json!(t * 1000),
+            json!("1700000000000"),
+            json!("20231114T221320Z"),
+            json!("2023-11-14T22:13:20"),
+            json!("2023-11-14 22:13:20"),
+        ] {
             assert_eq!(record_time(&v), Some(t), "{v}");
         }
-        for v in [json!("2023-13-14T22:13:20"), json!("yesterday"), json!(null), json!("20231114T221320")] {
+        for v in [
+            json!("2023-13-14T22:13:20"),
+            json!("yesterday"),
+            json!(null),
+            json!("20231114T221320"),
+        ] {
             assert_eq!(record_time(&v), None, "{v}");
         }
         assert_eq!(iso(t), "2023-11-14T22:13:20");
@@ -280,7 +355,13 @@ mod tests {
             end,
         )
         .unwrap();
-        assert_eq!(st, Stats { queries: 4, splits: 1 });
+        assert_eq!(
+            st,
+            Stats {
+                queries: 4,
+                splits: 1
+            }
+        );
         assert_eq!(calls[0], (iso(begin), iso(begin + day)));
         assert_eq!(calls[1], (iso(begin), iso(begin + day / 2)));
         assert_eq!(calls[3], (iso(begin + day), iso(end)));
@@ -291,16 +372,41 @@ mod tests {
 
     #[test]
     fn failures_are_errors_not_partial_results() {
-        let full = |_: &str, _: &str, s: u32| Ok(json!({"records": vec![json!({"B": 0, "E": 1}); s as usize]}));
-        assert_eq!(query(full, 0, 1).unwrap_err(), RecordsError::SaturatedAtOneSecond);
-        assert_eq!(query(full, 0, 86_400).unwrap_err(), RecordsError::SaturatedAtOneSecond, "depth-first reaches 1 s first");
+        let full = |_: &str, _: &str, s: u32| {
+            Ok(json!({"records": vec![json!({"B": 0, "E": 1}); s as usize]}))
+        };
+        assert_eq!(
+            query(full, 0, 1).unwrap_err(),
+            RecordsError::SaturatedAtOneSecond
+        );
+        assert_eq!(
+            query(full, 0, 86_400).unwrap_err(),
+            RecordsError::SaturatedAtOneSecond,
+            "depth-first reaches 1 s first"
+        );
         let dense = |a: &str, b: &str, s: u32| {
-            let n = if record_time(&json!(b)).unwrap() - record_time(&json!(a)).unwrap() > 1 { s as usize } else { 0 };
+            let n = if record_time(&json!(b)).unwrap() - record_time(&json!(a)).unwrap() > 1 {
+                s as usize
+            } else {
+                0
+            };
             Ok(json!({"records": vec![json!({"B": 0, "E": 1}); n]}))
         };
-        assert_eq!(query(dense, 0, 86_400).unwrap_err(), RecordsError::QueryBudget);
-        assert_eq!(query(|_: &str, _: &str, _| Err("x".into()), 0, 10).unwrap_err(), RecordsError::Fetch("x".into()));
-        assert_eq!(query(|_: &str, _: &str, _| Ok(json!([{"B": 5, "E": 5}])), 0, 10).unwrap_err(), RecordsError::BadRecord);
-        assert_eq!(query(|_: &str, _: &str, _| Ok(json!([])), 10, 10).unwrap_err(), RecordsError::BadRange);
+        assert_eq!(
+            query(dense, 0, 86_400).unwrap_err(),
+            RecordsError::QueryBudget
+        );
+        assert_eq!(
+            query(|_: &str, _: &str, _| Err("x".into()), 0, 10).unwrap_err(),
+            RecordsError::Fetch("x".into())
+        );
+        assert_eq!(
+            query(|_: &str, _: &str, _| Ok(json!([{"B": 5, "E": 5}])), 0, 10).unwrap_err(),
+            RecordsError::BadRecord
+        );
+        assert_eq!(
+            query(|_: &str, _: &str, _| Ok(json!([])), 10, 10).unwrap_err(),
+            RecordsError::BadRange
+        );
     }
 }

@@ -31,7 +31,7 @@ impl StreamKey {
     /// and everything past `prefix` stay as they are.
     pub fn decrypt_prefix(&self, buf: &mut [u8], prefix: usize) {
         let end = buf.len().min(prefix) / 16 * 16;
-        for blk in buf[..end].chunks_exact_mut(16) {
+        for blk in buf[..end].as_chunks_mut::<16>().0 {
             self.cipher.decrypt_block(GenericArray::from_mut_slice(blk));
         }
     }
@@ -39,7 +39,7 @@ impl StreamKey {
     /// Inverse of [`Self::decrypt_prefix`]; used by tests to build fixtures.
     pub fn encrypt_prefix(&self, buf: &mut [u8], prefix: usize) {
         let end = buf.len().min(prefix) / 16 * 16;
-        for blk in buf[..end].chunks_exact_mut(16) {
+        for blk in buf[..end].as_chunks_mut::<16>().0 {
             self.cipher.encrypt_block(GenericArray::from_mut_slice(blk));
         }
     }
@@ -153,7 +153,8 @@ impl StreamKey {
     fn dec16(&self, b: &[u8]) -> [u8; 16] {
         let mut x = [0u8; 16];
         x.copy_from_slice(&b[..16]);
-        self.cipher.decrypt_block(GenericArray::from_mut_slice(&mut x));
+        self.cipher
+            .decrypt_block(GenericArray::from_mut_slice(&mut x));
         x
     }
 
@@ -270,7 +271,11 @@ pub struct VideoDecryptor {
 
 impl VideoDecryptor {
     pub fn new(key: StreamKey, mode: Option<HeaderMode>) -> Self {
-        Self { key, scores: ModeScores::default(), mode }
+        Self {
+            key,
+            scores: ModeScores::default(),
+            mode,
+        }
     }
 
     pub fn mode(&self) -> Option<HeaderMode> {
@@ -285,7 +290,10 @@ impl VideoDecryptor {
                 self.mode = self.scores.decide();
             }
         }
-        let mode = self.mode.or_else(|| self.scores.decide()).unwrap_or(HeaderMode::H265Clear);
+        let mode = self
+            .mode
+            .or_else(|| self.scores.decide())
+            .unwrap_or(HeaderMode::H265Clear);
         self.key.decrypt_video_au(au, mode);
     }
 
@@ -301,7 +309,9 @@ mod tests {
     #[test]
     fn fips197_vector() {
         // FIPS-197 C.1 with key 000102..0f is not ASCII; check the cipher via a raw key instead.
-        let c = Aes128::new(GenericArray::from_slice(&hex("000102030405060708090a0b0c0d0e0f")));
+        let c = Aes128::new(GenericArray::from_slice(&hex(
+            "000102030405060708090a0b0c0d0e0f",
+        )));
         let mut b = hex("00112233445566778899aabbccddeeff");
         c.encrypt_block(GenericArray::from_mut_slice(&mut b));
         assert_eq!(b, hex("69c4e0d86a7b0430d8cdb78070b4c55a"));
@@ -370,11 +380,19 @@ mod tests {
         let mut enc = plain.clone();
         k.encrypt_video_au(&mut enc, HeaderMode::H265Clear);
         assert_ne!(enc, plain);
-        assert_eq!(enc[enc.len() - 100..], plain[plain.len() - 100..], "tail past 4096 is clear");
+        assert_eq!(
+            enc[enc.len() - 100..],
+            plain[plain.len() - 100..],
+            "tail past 4096 is clear"
+        );
         let mut s = ModeScores::default();
         k.score_au(&enc, &mut s);
         assert_eq!(s.decide(), Some(HeaderMode::H265Clear));
-        assert_eq!(start_codes(&enc).len(), start_codes(&plain).len(), "fixture has no fake start code");
+        assert_eq!(
+            start_codes(&enc).len(),
+            start_codes(&plain).len(),
+            "fixture has no fake start code"
+        );
         let mut d = VideoDecryptor::new(key(), None);
         let mut x = enc.clone();
         d.video(&mut x);
@@ -419,7 +437,10 @@ mod tests {
         let n = plain.len();
         plain[n - 50..n - 46].copy_from_slice(&[0, 0, 1, 0x7e]);
         let mut enc = plain.clone();
-        let real: Vec<_> = start_codes(&plain).into_iter().filter(|&(p, _)| p < n - 50).collect();
+        let real: Vec<_> = start_codes(&plain)
+            .into_iter()
+            .filter(|&(p, _)| p < n - 50)
+            .collect();
         for (i, &(p, l)) in real.iter().enumerate() {
             let end = real.get(i + 1).map_or(n, |b| b.0);
             k.encrypt_prefix(&mut enc[p + l + 2..end], DEFAULT_PREFIX);
@@ -441,6 +462,9 @@ mod tests {
     }
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 }

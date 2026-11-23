@@ -48,7 +48,11 @@ impl Drop for Secret {
 /// everywhere; callers must not put such values into free text in the first place.
 pub fn scrub(text: &str, secrets: &[&Secret]) -> String {
     let mut out = text.to_owned();
-    let mut list: Vec<&str> = secrets.iter().map(|s| s.expose()).filter(|s| s.len() >= 4).collect();
+    let mut list: Vec<&str> = secrets
+        .iter()
+        .map(|s| s.expose())
+        .filter(|s| s.len() >= 4)
+        .collect();
     list.sort_by_key(|s| std::cmp::Reverse(s.len()));
     for s in list {
         out = out.replace(s, "<redacted>");
@@ -58,16 +62,42 @@ pub fn scrub(text: &str, secrets: &[&Secret]) -> String {
 
 /// Keys whose JSON string values are secrets in EZVIZ API responses and CAS structs.
 pub const SECRET_KEYS: &[&str] = &[
-    "password", "accesstoken", "access_token", "refreshtoken", "refresh_token", "sessionid",
-    "rfsessionid", "featurecode", "ticket", "token", "vtdutoken", "stoken", "operationcode",
-    "permanentkey", "key", "encryptkey", "verifycode", "validatecode", "smscode", "code",
-    "cookie", "authorization", "clientid", "hik_token",
+    "password",
+    "accesstoken",
+    "access_token",
+    "refreshtoken",
+    "refresh_token",
+    "sessionid",
+    "rfsessionid",
+    "featurecode",
+    "ticket",
+    "token",
+    "vtdutoken",
+    "stoken",
+    "operationcode",
+    "permanentkey",
+    "key",
+    "encryptkey",
+    "verifycode",
+    "validatecode",
+    "smscode",
+    "code",
+    "cookie",
+    "authorization",
+    "clientid",
+    "hik_token",
 ];
 
 /// Lower-cases and strips `_`/`-` so `vtdu_token`, `vtduToken` and `VTDU-TOKEN` match.
 pub fn is_secret_key(k: &str) -> bool {
-    let norm: String = k.chars().filter(|c| *c != '_' && *c != '-').flat_map(char::to_lowercase).collect();
-    SECRET_KEYS.iter().any(|s| s.replace('_', "") == norm) || norm.ends_with("token") || norm.ends_with("key")
+    let norm: String = k
+        .chars()
+        .filter(|c| *c != '_' && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect();
+    SECRET_KEYS.iter().any(|s| s.replace('_', "") == norm)
+        || norm.ends_with("token")
+        || norm.ends_with("key")
 }
 
 #[cfg(test)]
@@ -100,10 +130,24 @@ mod tests {
 
     #[test]
     fn secret_key_detection() {
-        for k in ["vtduToken", "VTDU_TOKEN", "sessionId", "permanentKey", "OperationCode", "password", "stoken"] {
+        for k in [
+            "vtduToken",
+            "VTDU_TOKEN",
+            "sessionId",
+            "permanentKey",
+            "OperationCode",
+            "password",
+            "stoken",
+        ] {
             assert!(is_secret_key(k), "{k}");
         }
-        for k in ["deviceSerial", "channelNo", "resultCode", "streamType", "casIp"] {
+        for k in [
+            "deviceSerial",
+            "channelNo",
+            "resultCode",
+            "streamType",
+            "casIp",
+        ] {
             assert!(!is_secret_key(k), "{k}");
         }
     }

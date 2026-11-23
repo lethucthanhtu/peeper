@@ -117,7 +117,15 @@ mod tests {
         assert_eq!(h.system, System::Ps);
         assert_eq!(h.video, VideoCodec::H265);
         assert_eq!(h.audio, AudioCodec::Alaw);
-        assert_eq!((h.audio_channels, h.audio_bits, h.audio_rate, h.audio_bitrate), (1, 16, 8000, 64000));
+        assert_eq!(
+            (
+                h.audio_channels,
+                h.audio_bits,
+                h.audio_rate,
+                h.audio_bitrate
+            ),
+            (1, 16, 8000, 64000)
+        );
         assert_eq!(h.version, 0x0102);
     }
 

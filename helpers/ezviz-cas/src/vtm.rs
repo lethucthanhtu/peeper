@@ -108,7 +108,12 @@ pub fn decode_header(h: &[u8]) -> Result<Header, VtmError> {
         return Err(VtmError::UnknownChannel(h[1]));
     }
     let be = |i: usize| u16::from_be_bytes([h[i], h[i + 1]]);
-    Ok(Header { channel: h[1], len: be(2), seq: be(4), code: be(6) })
+    Ok(Header {
+        channel: h[1],
+        len: be(2),
+        seq: be(4),
+        code: be(6),
+    })
 }
 
 // ---- minimal protobuf -------------------------------------------------------------------
@@ -175,7 +180,8 @@ pub mod pb {
                 1 => fixed(&mut i, 8)?,
                 5 => fixed(&mut i, 4)?,
                 2 => {
-                    let n = usize::try_from(read_varint(b, &mut i)?).map_err(|_| VtmError::Protobuf)?;
+                    let n =
+                        usize::try_from(read_varint(b, &mut i)?).map_err(|_| VtmError::Protobuf)?;
                     let end = i.checked_add(n).ok_or(VtmError::Protobuf)?;
                     let s = b.get(i..end).ok_or(VtmError::Protobuf)?;
                     i = end;
@@ -189,7 +195,11 @@ pub mod pb {
     }
 }
 
-pub fn stream_info_request(url: &Secret, vtm_stream_key: Option<&Secret>, timeout: Option<u32>) -> Vec<u8> {
+pub fn stream_info_request(
+    url: &Secret,
+    vtm_stream_key: Option<&Secret>,
+    timeout: Option<u32>,
+) -> Vec<u8> {
     let mut b = Vec::new();
     pb::bytes(&mut b, 1, url.expose().as_bytes());
     if let Some(k) = vtm_stream_key.filter(|k| !k.is_empty()) {
@@ -249,7 +259,10 @@ pub fn parse_stream_info(body: &[u8]) -> Result<StreamInfo, VtmError> {
 
 /// `host`, `port` of a `ysproto://host:port/...` URL.
 pub fn url_endpoint(url: &Secret) -> Result<(String, u16), VtmError> {
-    let rest = url.expose().strip_prefix("ysproto://").ok_or(VtmError::BadUrl)?;
+    let rest = url
+        .expose()
+        .strip_prefix("ysproto://")
+        .ok_or(VtmError::BadUrl)?;
     let auth = rest.split(['/', '?']).next().unwrap_or("");
     let (host, port) = if let Some(r) = auth.strip_prefix('[') {
         let (h, p) = r.split_once("]:").ok_or(VtmError::BadUrl)?;
@@ -289,7 +302,10 @@ pub struct Tcp {
 
 impl Default for Tcp {
     fn default() -> Self {
-        Self { connect_timeout: Duration::from_secs(10), poll: Duration::from_millis(250) }
+        Self {
+            connect_timeout: Duration::from_secs(10),
+            poll: Duration::from_millis(250),
+        }
     }
 }
 
@@ -362,7 +378,9 @@ impl<K: Connector> Client<K> {
         let p = encode_packet(channel, code, self.seq, body);
         self.seq = self.seq.wrapping_add(1);
         let c = self.conn.as_mut().ok_or(VtmError::Io)?;
-        c.write_all(&p).and_then(|_| c.flush()).map_err(|_| VtmError::Io)
+        c.write_all(&p)
+            .and_then(|_| c.flush())
+            .map_err(|_| VtmError::Io)
     }
 
     /// One packet, `Ok(None)` on a poll timeout, `Err(Truncated)`/`Ok(Some(None))`-style EOF
@@ -386,10 +404,16 @@ impl<K: Connector> Client<K> {
             let mut tmp = [0u8; 16384];
             match c.read(&mut tmp) {
                 Ok(0) => {
-                    return Err(if self.buf.is_empty() { ReadEnd::Eof } else { ReadEnd::Err(VtmError::Truncated) });
+                    return Err(if self.buf.is_empty() {
+                        ReadEnd::Eof
+                    } else {
+                        ReadEnd::Err(VtmError::Truncated)
+                    });
                 }
                 Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Ok(None),
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return Ok(None);
+                }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return Err(ReadEnd::Err(VtmError::Io)),
             }
@@ -398,17 +422,30 @@ impl<K: Connector> Client<K> {
 
     /// Connects, sends `STREAMINFO_REQ` and follows up to 3 redirects. `deadline` bounds the
     /// wait for each response.
-    pub fn start(&mut self, url: &Secret, timeout: Option<u32>, deadline: Duration) -> Result<&StreamInfo, VtmError> {
+    pub fn start(
+        &mut self,
+        url: &Secret,
+        timeout: Option<u32>,
+        deadline: Duration,
+    ) -> Result<&StreamInfo, VtmError> {
         let mut url = url.clone();
         let mut key: Option<Secret> = None;
         let mut redirects = 0;
         loop {
             let (host, port) = url_endpoint(&url)?;
             self.close();
-            self.conn = Some(self.connector.connect(&host, port).map_err(|_| VtmError::Connect)?);
+            self.conn = Some(
+                self.connector
+                    .connect(&host, port)
+                    .map_err(|_| VtmError::Connect)?,
+            );
             self.buf.clear();
             self.seq = 0;
-            self.send(chan::MESSAGE, code::STREAMINFO_REQ, &stream_info_request(&url, key.as_ref(), timeout))?;
+            self.send(
+                chan::MESSAGE,
+                code::STREAMINFO_REQ,
+                &stream_info_request(&url, key.as_ref(), timeout),
+            )?;
             let until = Instant::now() + deadline;
             let mut control = 0;
             let info = loop {
@@ -427,14 +464,15 @@ impl<K: Connector> Client<K> {
                     Err(ReadEnd::Err(e)) => return Err(e),
                 }
             };
-            if info.result != 0 && redirects < 3 {
-                if let (Some(u), Some(k)) = (&info.streamurl, &info.vtmstreamkey) {
-                    url = u.clone();
-                    key = Some(k.clone());
-                    redirects += 1;
-                    self.counters.redirects = redirects;
-                    continue;
-                }
+            if info.result != 0
+                && redirects < 3
+                && let (Some(u), Some(k)) = (&info.streamurl, &info.vtmstreamkey)
+            {
+                url = u.clone();
+                key = Some(k.clone());
+                redirects += 1;
+                self.counters.redirects = redirects;
+                continue;
             }
             if info.result != 0 {
                 return Err(VtmError::StreamInfo(info.result));
@@ -449,7 +487,7 @@ impl<K: Connector> Client<K> {
     }
 
     /// Next media chunk; sends periodic keepalives and answers the server's.
-    pub fn next(&mut self) -> Result<Event, VtmError> {
+    pub fn next_event(&mut self) -> Result<Event, VtmError> {
         loop {
             if self.last_keepalive.elapsed() >= self.keepalive {
                 if let Some(s) = self.ssn() {
@@ -548,19 +586,29 @@ mod tests {
 
     impl Conn for FakeConn {}
 
+    type ConnLog = (String, u16, Rc<RefCell<Vec<u8>>>);
+
     #[derive(Default)]
     struct FakeNet {
         scripts: VecDeque<Vec<io::Result<Vec<u8>>>>,
-        log: Rc<RefCell<Vec<(String, u16, Rc<RefCell<Vec<u8>>>)>>>,
+        log: Rc<RefCell<Vec<ConnLog>>>,
     }
 
     impl Connector for FakeNet {
         type C = FakeConn;
         fn connect(&mut self, host: &str, port: u16) -> io::Result<FakeConn> {
-            let reads = self.scripts.pop_front().ok_or_else(|| io::Error::other("refused"))?;
+            let reads = self
+                .scripts
+                .pop_front()
+                .ok_or_else(|| io::Error::other("refused"))?;
             let written = Rc::new(RefCell::new(Vec::new()));
-            self.log.borrow_mut().push((host.into(), port, written.clone()));
-            Ok(FakeConn { reads: reads.into(), written })
+            self.log
+                .borrow_mut()
+                .push((host.into(), port, written.clone()));
+            Ok(FakeConn {
+                reads: reads.into(),
+                written,
+            })
         }
     }
 
@@ -594,9 +642,23 @@ mod tests {
     fn header_roundtrip_and_rejects() {
         let p = encode_packet(chan::STREAM, 0x1234, 0xbeef, b"abc");
         assert_eq!(&p[..8], &[0x24, 1, 0, 3, 0xbe, 0xef, 0x12, 0x34]);
-        assert_eq!(decode_header(&p).unwrap(), Header { channel: 1, len: 3, seq: 0xbeef, code: 0x1234 });
-        assert_eq!(decode_header(&[0x23, 0, 0, 0, 0, 0, 0, 0]), Err(VtmError::BadMagic));
-        assert_eq!(decode_header(&[0x24, 9, 0, 0, 0, 0, 0, 0]), Err(VtmError::UnknownChannel(9)));
+        assert_eq!(
+            decode_header(&p).unwrap(),
+            Header {
+                channel: 1,
+                len: 3,
+                seq: 0xbeef,
+                code: 0x1234
+            }
+        );
+        assert_eq!(
+            decode_header(&[0x23, 0, 0, 0, 0, 0, 0, 0]),
+            Err(VtmError::BadMagic)
+        );
+        assert_eq!(
+            decode_header(&[0x24, 9, 0, 0, 0, 0, 0, 0]),
+            Err(VtmError::UnknownChannel(9))
+        );
     }
 
     #[test]
@@ -631,7 +693,10 @@ mod tests {
     fn url_endpoint_parses_hosts() {
         let e = |s: &str| url_endpoint(&Secret::new(s));
         assert_eq!(e(URL).unwrap(), ("vtm.example".into(), 8554));
-        assert_eq!(e("ysproto://[2001:db8::1]:8554/live").unwrap(), ("2001:db8::1".into(), 8554));
+        assert_eq!(
+            e("ysproto://[2001:db8::1]:8554/live").unwrap(),
+            ("2001:db8::1".into(), 8554)
+        );
         assert_eq!(e("rtsp://h:1/x"), Err(VtmError::BadUrl));
         assert_eq!(e("ysproto://h/x"), Err(VtmError::BadUrl));
     }
@@ -640,8 +705,19 @@ mod tests {
     fn start_follows_redirect_then_streams_and_answers_keepalive() {
         let mut net = FakeNet::default();
         net.scripts.push_back(vec![
-            Ok(encode_packet(chan::MESSAGE, code::STREAMINFO_NOTIFY, 0, b"")),
-            Ok(rsp(&[(7, "ysproto://vtm2.example:9000/live?ssn=T2"), (5, "KEY456")], 5)),
+            Ok(encode_packet(
+                chan::MESSAGE,
+                code::STREAMINFO_NOTIFY,
+                0,
+                b"",
+            )),
+            Ok(rsp(
+                &[
+                    (7, "ysproto://vtm2.example:9000/live?ssn=T2"),
+                    (5, "KEY456"),
+                ],
+                5,
+            )),
         ]);
         let mut media = encode_packet(chan::STREAM, 0, 0, &[0, 0, 1, 0xba]);
         media.extend(encode_packet(chan::MESSAGE, code::KEEPALIVE_REQ, 0, b""));
@@ -649,17 +725,24 @@ mod tests {
         media.extend(encode_packet(chan::STREAM, 0, 0, b"more"));
         // Split a packet across reads to check reassembly.
         let (a, b) = media.split_at(5);
-        net.scripts.push_back(vec![Ok(rsp(&[(4, "SSN789"), (3, "SU1LSA==")], 0)), Ok(a.to_vec()), timeout(), Ok(b.to_vec())]);
+        net.scripts.push_back(vec![
+            Ok(rsp(&[(4, "SSN789"), (3, "SU1LSA==")], 0)),
+            Ok(a.to_vec()),
+            timeout(),
+            Ok(b.to_vec()),
+        ]);
         let log = net.log.clone();
         let mut c = Client::new(net, false);
         c.keepalive = Duration::from_secs(3600);
-        let info = c.start(&Secret::new(URL), None, Duration::from_secs(5)).unwrap();
+        let info = c
+            .start(&Secret::new(URL), None, Duration::from_secs(5))
+            .unwrap();
         assert_eq!(info.streamhead.as_deref(), Some("SU1LSA=="));
         assert_eq!(c.counters.redirects, 1);
-        assert_eq!(c.next().unwrap(), Event::Idle);
-        assert_eq!(c.next().unwrap(), Event::Media(vec![0, 0, 1, 0xba]));
-        assert_eq!(c.next().unwrap(), Event::Media(b"more".to_vec()));
-        assert_eq!(c.next().unwrap(), Event::Eof);
+        assert_eq!(c.next_event().unwrap(), Event::Idle);
+        assert_eq!(c.next_event().unwrap(), Event::Media(vec![0, 0, 1, 0xba]));
+        assert_eq!(c.next_event().unwrap(), Event::Media(b"more".to_vec()));
+        assert_eq!(c.next_event().unwrap(), Event::Eof);
 
         let log = log.borrow();
         assert_eq!((log[0].0.as_str(), log[0].1), ("vtm.example", 8554));
@@ -668,14 +751,27 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].0.code, code::STREAMINFO_REQ);
         let req = pb::fields(&sent[0].1).unwrap();
-        assert_eq!(req[0], (1, pb::Val::Bytes(b"ysproto://vtm2.example:9000/live?ssn=T2".to_vec())));
+        assert_eq!(
+            req[0],
+            (
+                1,
+                pb::Val::Bytes(b"ysproto://vtm2.example:9000/live?ssn=T2".to_vec())
+            )
+        );
         assert_eq!(req[1], (2, pb::Val::Bytes(b"KEY456".to_vec())));
         assert_eq!((sent[1].0.code, sent[1].0.seq), (code::KEEPALIVE_RSP, 1));
         assert_eq!(sent[1].1, keepalive_body(&Secret::new("SSN789")));
         // Only the three allowed message codes ever leave the client.
         for (_, _, w) in log.iter() {
             for (h, _) in packets(&w.borrow()) {
-                assert!([code::STREAMINFO_REQ, code::KEEPALIVE_REQ, code::KEEPALIVE_RSP].contains(&h.code));
+                assert!(
+                    [
+                        code::STREAMINFO_REQ,
+                        code::KEEPALIVE_REQ,
+                        code::KEEPALIVE_RSP
+                    ]
+                    .contains(&h.code)
+                );
             }
         }
     }
@@ -683,12 +779,14 @@ mod tests {
     #[test]
     fn periodic_keepalive_is_sent() {
         let mut net = FakeNet::default();
-        net.scripts.push_back(vec![Ok(rsp(&[(4, "SSN789")], 0)), timeout()]);
+        net.scripts
+            .push_back(vec![Ok(rsp(&[(4, "SSN789")], 0)), timeout()]);
         let log = net.log.clone();
         let mut c = Client::new(net, false);
-        c.start(&Secret::new(URL), None, Duration::from_secs(5)).unwrap();
+        c.start(&Secret::new(URL), None, Duration::from_secs(5))
+            .unwrap();
         c.keepalive = Duration::ZERO;
-        assert_eq!(c.next().unwrap(), Event::Idle);
+        assert_eq!(c.next_event().unwrap(), Event::Idle);
         let sent = packets(&log.borrow()[0].2.borrow());
         assert_eq!(sent[1].0.code, code::KEEPALIVE_REQ);
         assert_eq!(c.counters.keepalives_sent, 1);
@@ -703,34 +801,51 @@ mod tests {
         s.push(Ok(m));
         net.scripts.push_back(s);
         let mut c = Client::new(net, true);
-        c.start(&Secret::new(URL), None, Duration::from_secs(5)).unwrap();
-        assert_eq!(c.next().unwrap(), Event::Media(b"pb".to_vec()));
-        assert_eq!(c.next().unwrap(), Event::Eof);
+        c.start(&Secret::new(URL), None, Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(c.next_event().unwrap(), Event::Media(b"pb".to_vec()));
+        assert_eq!(c.next_event().unwrap(), Event::Eof);
 
         // Failure result without redirect fields.
         let mut net = FakeNet::default();
         net.scripts.push_back(vec![Ok(rsp(&[], 2009))]);
         let mut c = Client::new(net, false);
-        assert_eq!(c.start(&Secret::new(URL), None, Duration::from_secs(5)).unwrap_err(), VtmError::StreamInfo(2009));
+        assert_eq!(
+            c.start(&Secret::new(URL), None, Duration::from_secs(5))
+                .unwrap_err(),
+            VtmError::StreamInfo(2009)
+        );
 
         // Close mid-packet; encrypted transport.
         let mut net = FakeNet::default();
-        net.scripts.push_back(vec![Ok(rsp(&[], 0)), Ok(encode_packet(chan::STREAM, 0, 0, b"abcdef")[..10].to_vec())]);
+        net.scripts.push_back(vec![
+            Ok(rsp(&[], 0)),
+            Ok(encode_packet(chan::STREAM, 0, 0, b"abcdef")[..10].to_vec()),
+        ]);
         let mut c = Client::new(net, false);
-        c.start(&Secret::new(URL), None, Duration::from_secs(5)).unwrap();
-        assert_eq!(c.next(), Err(VtmError::Truncated));
+        c.start(&Secret::new(URL), None, Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(c.next_event(), Err(VtmError::Truncated));
         let mut net = FakeNet::default();
-        net.scripts.push_back(vec![Ok(rsp(&[], 0)), Ok(encode_packet(chan::ENC_STREAM, 0, 0, b"x"))]);
+        net.scripts.push_back(vec![
+            Ok(rsp(&[], 0)),
+            Ok(encode_packet(chan::ENC_STREAM, 0, 0, b"x")),
+        ]);
         let mut c = Client::new(net, false);
-        c.start(&Secret::new(URL), None, Duration::from_secs(5)).unwrap();
-        assert_eq!(c.next(), Err(VtmError::EncryptedTransport));
+        c.start(&Secret::new(URL), None, Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(c.next_event(), Err(VtmError::EncryptedTransport));
     }
 
     #[test]
     fn stream_info_debug_redacts_session_fields() {
         let mut b = Vec::new();
         pb::uint(&mut b, 1, 0);
-        for (f, s) in [(4, "SSNSECRET"), (5, "KEYSECRET"), (7, "ysproto://h:1/x?ssn=TOKSECRET")] {
+        for (f, s) in [
+            (4, "SSNSECRET"),
+            (5, "KEYSECRET"),
+            (7, "ysproto://h:1/x?ssn=TOKSECRET"),
+        ] {
             pb::bytes(&mut b, f, s.as_bytes());
         }
         let d = format!("{:?}", parse_stream_info(&b).unwrap());

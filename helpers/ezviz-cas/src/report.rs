@@ -63,7 +63,9 @@ impl Report {
     pub fn write(&self, path: &Path, secrets: &[&Secret]) -> std::io::Result<()> {
         let text = self.to_json(secrets);
         if leaks(&text, secrets) {
-            return Err(std::io::Error::other("report still contains a secret; not written"));
+            return Err(std::io::Error::other(
+                "report still contains a secret; not written",
+            ));
         }
         std::fs::write(path, text)
     }
@@ -71,7 +73,9 @@ impl Report {
 
 /// True when a non-trivial secret occurs in `text`.
 pub fn leaks(text: &str, secrets: &[&Secret]) -> bool {
-    secrets.iter().any(|s| s.expose().len() >= 4 && text.contains(s.expose()))
+    secrets
+        .iter()
+        .any(|s| s.expose().len() >= 4 && text.contains(s.expose()))
 }
 
 #[cfg(test)]
@@ -84,7 +88,7 @@ mod tests {
         let tok = Secret::new("at.abcdefghijklmnop");
         let mut r = Report::default();
         r.step("login", "200");
-        r.note(format!("server said bad token at.abcdefghijklmnop for P@ssw0rd-owner"));
+        r.note("server said bad token at.abcdefghijklmnop for P@ssw0rd-owner".to_string());
         r.codec = Some("h264".into());
         r.aus = 250;
         let j = r.to_json(&[&pw, &tok]);
