@@ -1,0 +1,264 @@
+//! Serde shapes of the EZVIZ cloud JSON responses. Everything is optional and
+//! tolerant: a missing or oddly typed field degrades to "unknown", never a panic.
+//!
+//! No type here derives `Debug`: login and refresh payloads carry session ids.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+use serde::Deserialize;
+use serde::de::{DeserializeOwned, Deserializer};
+use serde_json::Value;
+
+/// Result code of a response: `meta.code`, or `resultCode` on the few calls that
+/// use it (where `0` means success and is reported as 200).
+pub(crate) fn meta_code(body: &Value) -> Option<i64> {
+    if let Some(code) = body
+        .get("meta")
+        .and_then(|m| m.get("code"))
+        .and_then(as_i64)
+    {
+        return Some(code);
+    }
+    match body.get("resultCode").and_then(as_i64)? {
+        0 => Some(200),
+        other => Some(other),
+    }
+}
+
+fn as_i64(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn lenient_i64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.as_ref().and_then(as_i64))
+}
+
+fn lenient_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::Bool(b)) => b,
+        Some(other) => as_i64(&other).is_some_and(|n| n != 0),
+        None => false,
+    })
+}
+
+fn lenient_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::String(s)) => Some(s),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+/// A list whose malformed items are skipped; anything but a list is empty.
+fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// A map whose malformed entries are skipped; anything but an object is empty.
+fn lenient_map<'de, D, T>(d: D) -> Result<HashMap<String, T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::Object(map)) => map
+            .into_iter()
+            .filter_map(|(k, v)| serde_json::from_value(v).ok().map(|t| (k, t)))
+            .collect(),
+        _ => HashMap::new(),
+    })
+}
+
+/// `loginArea.apiDomain`, present on login success and on the 1100 redirect.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct LoginArea {
+    #[serde(rename = "apiDomain", deserialize_with = "lenient_string")]
+    pub api_domain: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct LoginSession {
+    #[serde(rename = "sessionId", deserialize_with = "lenient_string")]
+    pub session_id: Option<String>,
+    #[serde(rename = "rfSessionId", deserialize_with = "lenient_string")]
+    pub refresh_session_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct LoginPayload {
+    #[serde(rename = "loginSession")]
+    pub login_session: Option<LoginSession>,
+    #[serde(rename = "loginArea")]
+    pub login_area: Option<LoginArea>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct SessionInfo {
+    #[serde(rename = "sessionId", deserialize_with = "lenient_string")]
+    pub session_id: Option<String>,
+    #[serde(rename = "refreshSessionId", deserialize_with = "lenient_string")]
+    pub refresh_session_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct RefreshPayload {
+    #[serde(rename = "sessionInfo")]
+    pub session_info: Option<SessionInfo>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct PageMeta {
+    #[serde(rename = "hasNext", deserialize_with = "lenient_bool")]
+    pub has_next: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct DeviceInfo {
+    #[serde(rename = "deviceSerial", deserialize_with = "lenient_string")]
+    pub serial: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub name: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub version: Option<String>,
+    #[serde(deserialize_with = "lenient_i64")]
+    pub status: Option<i64>,
+    #[serde(rename = "deviceType", deserialize_with = "lenient_string")]
+    pub device_type: Option<String>,
+    #[serde(rename = "deviceSubCategory", deserialize_with = "lenient_string")]
+    pub device_sub_category: Option<String>,
+    /// A JSON object, or a string holding one.
+    #[serde(rename = "supportExt")]
+    pub support_ext: Option<Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct WifiEntry {
+    #[serde(deserialize_with = "lenient_string")]
+    pub address: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct ConnectionEntry {
+    #[serde(rename = "localIp", deserialize_with = "lenient_string")]
+    pub local_ip: Option<String>,
+}
+
+/// One page of `/v3/userdevices/v1/resources/pagelist`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct PagelistPayload {
+    pub page: Option<PageMeta>,
+    #[serde(rename = "deviceInfos", deserialize_with = "lenient_vec")]
+    pub device_infos: Vec<DeviceInfo>,
+    #[serde(rename = "WIFI", deserialize_with = "lenient_map")]
+    pub wifi: HashMap<String, WifiEntry>,
+    #[serde(rename = "CONNECTION", deserialize_with = "lenient_map")]
+    pub connection: HashMap<String, ConnectionEntry>,
+}
+
+/// `supportExt` keys that mean "this camera has pan/tilt": SupportPtz (154),
+/// SupportPtzTopBottom (30) and SupportPtzLeftRight (31) in pyezvizapi's table.
+const PTZ_KEYS: [&str; 3] = ["154", "30", "31"];
+
+pub(crate) fn supports_ptz(support_ext: Option<&Value>) -> bool {
+    let parsed;
+    let map = match support_ext {
+        Some(Value::Object(map)) => map,
+        Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
+            Ok(Value::Object(map)) => {
+                parsed = map;
+                &parsed
+            }
+            _ => return false,
+        },
+        _ => return false,
+    };
+    PTZ_KEYS
+        .iter()
+        .any(|key| map.get(*key).and_then(as_i64).is_some_and(|n| n > 0))
+}
+
+/// A usable camera address: parses as an IP and is not the unspecified `0.0.0.0`.
+pub(crate) fn usable_ip(raw: Option<&str>) -> Option<String> {
+    let ip: IpAddr = raw?.trim().parse().ok()?;
+    (!ip.is_unspecified()).then(|| ip.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn meta_code_reads_meta_or_result_code() {
+        assert_eq!(meta_code(&json!({"meta": {"code": 200}})), Some(200));
+        assert_eq!(meta_code(&json!({"meta": {"code": "1100"}})), Some(1100));
+        assert_eq!(meta_code(&json!({"resultCode": "0"})), Some(200));
+        assert_eq!(meta_code(&json!({"resultCode": "-1"})), Some(-1));
+        assert_eq!(meta_code(&json!({"x": 1})), None);
+    }
+
+    #[test]
+    fn support_ext_accepts_object_or_string_and_needs_positive_value() {
+        assert!(supports_ptz(Some(&json!({"154": "1"}))));
+        assert!(supports_ptz(Some(&json!("{\"30\":1,\"7\":0}"))));
+        assert!(supports_ptz(Some(&json!({"31": 2}))));
+        assert!(!supports_ptz(Some(&json!({"154": "0", "7": "1"}))));
+        assert!(!supports_ptz(Some(&json!("not json"))));
+        assert!(!supports_ptz(None));
+    }
+
+    #[test]
+    fn usable_ip_rejects_unspecified_and_garbage() {
+        assert_eq!(
+            usable_ip(Some("192.168.1.20")).as_deref(),
+            Some("192.168.1.20")
+        );
+        assert_eq!(usable_ip(Some("0.0.0.0")), None);
+        assert_eq!(usable_ip(Some("")), None);
+        assert_eq!(usable_ip(Some("camera.local")), None);
+        assert_eq!(usable_ip(None), None);
+    }
+
+    #[test]
+    fn pagelist_tolerates_missing_and_malformed_sections() {
+        let p: PagelistPayload = serde_json::from_value(json!({
+            "deviceInfos": [{"deviceSerial": "FAKE0001", "status": "1"}, 7],
+            "WIFI": [],
+            "CONNECTION": {"FAKE0001": {"localIp": "10.0.0.2"}, "bad": 3}
+        }))
+        .unwrap();
+        assert_eq!(p.device_infos.len(), 1);
+        assert_eq!(p.device_infos[0].status, Some(1));
+        assert!(p.wifi.is_empty());
+        assert_eq!(
+            p.connection["FAKE0001"].local_ip.as_deref(),
+            Some("10.0.0.2")
+        );
+        assert!(p.page.is_none());
+    }
+}

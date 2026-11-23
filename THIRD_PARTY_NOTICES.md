@@ -19,6 +19,25 @@ libswresample) under the GNU Lesser General Public License version 2.1 or later.
   `d59078794d`.
 - License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
 
+## pyezvizapi (Apache-2.0)
+
+The EZVIZ bridge (`camdeck-bridge-ezviz`) calls the private EZVIZ cloud API. Its endpoint
+names and request parameters come from pyezvizapi by RenierM26,
+https://github.com/RenierM26/pyEzvizApi, licensed under the Apache License 2.0. CamDeck
+contains no pyezvizapi code; it is credited for the API knowledge.
+
+## rustls, ring, rustls-webpki, rustls-platform-verifier (EZVIZ bridge only)
+
+`camdeck-bridge-ezviz.exe` links a TLS stack (ADR-0012). `camdeck.exe` does not.
+
+- **rustls** (Apache-2.0 OR ISC OR MIT), https://github.com/rustls/rustls
+- **ring** (Apache-2.0 AND ISC), https://github.com/briansmith/ring. It contains code derived
+  from BoringSSL and OpenSSL, under their permissive terms (ISC, OpenSSL and SSLeay licences);
+  the full text is in the ring repository's `LICENSE` file.
+- **rustls-webpki** (ISC), https://github.com/rustls/webpki
+- **rustls-platform-verifier** (MIT OR Apache-2.0), https://github.com/rustls/rustls-platform-verifier.
+  It checks certificates against the Windows trust store, so no root certificate list is bundled.
+
 ## Development-only tools (not shipped)
 
 - **mediamtx** (MIT), https://github.com/bluenviron/mediamtx: a local RTSP server that the

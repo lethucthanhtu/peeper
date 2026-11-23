@@ -1,6 +1,6 @@
 # ADR-0011: Bridge crate consolidation and YAGNI cuts
 
-- Status: accepted
+- Status: accepted (amended 2026-11-24: ADR-0012 allows TLS in the EZVIZ bridge only)
 - Date: 2026-11-22 (design review)
 
 ## Context
@@ -14,7 +14,7 @@ The first design had nine crates. Two pairs only ever changed together: `camdeck
 - **The `Events` trait is removed.** Bridge login and account calls are inherent methods on `BridgeProvider`. A trait is added when a second implementor exists.
 - **The JSON Schema is generated** from the `proto` types with `schemars` and committed at `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json`. A test fails when the committed file is stale.
 - **No `rusqlite`.** The Studio importer reads INI/XML settings only and matches cameras to IPs by serial through WS-Discovery (architecture §6.3).
-- **No TLS stack.** HTTPS ONVIF is deferred; v1 speaks HTTP digest ONVIF only.
+- **No TLS stack.** HTTPS ONVIF is deferred; v1 speaks HTTP digest ONVIF only. *Amended by ADR-0012 (2026-11-24): one exception, a rustls/ring stack inside the EZVIZ bridge crate only. `camdeck.exe` and every other crate stay TLS-free, and HTTPS ONVIF is still deferred.*
 - **Added dependencies** that the design already needed: `sha1` and `base64` (WS-Security digest), `rand` (nonces), `socket2` (multicast on every NIC), `ffmpeg-sys-next` (D3D11VA and VideoProcessor FFI).
 - Tile sessions and GPU device loss are specified in architecture §4.8 and §4.9; they need no separate ADR.
 

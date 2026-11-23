@@ -449,3 +449,44 @@ in CI.
 ← {"jsonrpc":"2.0","id":7,"result":null}
 → {"jsonrpc":"2.0","method":"exit","params":null}
 ```
+
+---
+
+## Appendix A. Reference bridge: EZVIZ
+
+`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no method, no field and no error code, so the protocol stays at 1.x and the JSON Schema is not regenerated. This appendix only records the values it chooses within the protocol.
+
+Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<camdeck.exe dir>\bridges\ezviz\` (architecture §2.2).
+
+**Capabilities** (`initialize` result)
+
+| Area | Value |
+|---|---|
+| `account` | `loginFlows: ["user_input"]`, `multiAccount: true` |
+| `devices` | `list: true`, `changeNotifications: true` |
+| `ptz` | `continuous: true`, `presets: true` |
+| `snapshot` | `false` |
+| `live` | absent (video comes from the LAN, architecture §2.1) |
+
+**Login.** `login.start` with `flow: "user_input"` returns a `user_input` step with three fields:
+
+| Field | Label | Secret |
+|---|---|---|
+| `account` | Email hoặc số điện thoại | no |
+| `password` | Mật khẩu | yes |
+| `region` | Khu vực (để trống nếu không rõ) | no |
+
+When EZVIZ asks for a second factor, `login.submit` returns a second `user_input` step with one secret field, `smsCode`. A wrong code returns the same step again with `error` set.
+
+**Credentials.** The `complete` step carries the credential names `sessionId`, `refreshSessionId`, `apiDomain` and `featureCode`. The core stores them as in §6.1. The password is never stored. When the bridge refreshes the session it sends the new values with `account.credentialsUpdated`.
+
+**Ids.**
+
+- Account id: `ezv-` followed by the first 12 hex characters of the MD5 of the trimmed, lower-cased account name. The id is stable across logins and does not reveal the account name.
+- Device id: `ezviz:<SERIAL>`. The core does not parse it. The camera serial is in `WireDevice.serial`, and the app matches cloud and LAN cameras on it.
+
+**PTZ.** `ptz.move` follows §8 and keeps the safety rule: `timeoutMs` defaults to 1000 and is clamped to 100..=10000. The bridge sends the stop command itself when the timer ends. `ptz.stop` stops at once. The vector's dominant axis picks the direction, and its magnitude maps to EZVIZ speed 1..=10 (pyezvizapi's range).
+
+**Presets.** The bridge implements the preset methods, so `initialize` reports `presets: true`, but no public source documents a cloud preset endpoint. With the real cloud every device therefore reports `ptz.presets: false`, and the preset methods return `NOT_SUPPORTED`. Only `--fake` fixtures have presets.
+
+**`--fake`.** `camdeck-bridge-ezviz --stdio --fake` replaces the HTTPS client with a fixture (`src/camdeck-bridge-ezviz/fixtures/fake.json`), so the conformance runner (§13) exercises the real session, device and PTZ code. In this mode the bridge also sends the notification `$/fake.ptzState` with `{ deviceId, moving, at }` on every PTZ start and stop, so the runner can check that a missing stop ends the motion within 1500 ms. It is for tests only, and a normal run never sends it.

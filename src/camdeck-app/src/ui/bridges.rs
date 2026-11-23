@@ -18,8 +18,12 @@ use secrecy::SecretString;
 use camdeck_bridge::host::manifest::discover;
 use camdeck_bridge::host::supervisor::BridgeState;
 use camdeck_bridge::proto::methods::{FieldKind, LoginStep};
+use camdeck_config::model::CameraConfig;
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 
+use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
+use crate::wiring::serials_match;
 
 /// Looks up the live supervisor state of a bridge by id.
 pub type StateLookup = Arc<dyn Fn(&str) -> Option<BridgeState> + Send + Sync>;
@@ -52,6 +56,84 @@ pub fn installed(ctx: &egui::Context) -> bool {
 
 fn services(ctx: &egui::Context) -> Option<Arc<BridgesServices>> {
     ctx.data(|d| d.get_temp::<Arc<BridgesServices>>(services_id()))
+}
+
+/// A device a bridge lists, as the dialog shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudDeviceView {
+    pub bridge_id: String,
+    /// `bridge:<bridge>:<vendor id>`.
+    pub id: DeviceId,
+    pub name: String,
+    pub model: Option<String>,
+    pub serial: Option<String>,
+    pub online: bool,
+    pub ptz: bool,
+}
+
+/// A running LAN camera, for matching cloud devices against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanCamera {
+    pub id: DeviceId,
+    pub name: String,
+    pub serial: Option<String>,
+}
+
+/// What the bridges dialog shows besides the bridge rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudSnapshot {
+    pub devices: Vec<CloudDeviceView>,
+    pub lan: Vec<LanCamera>,
+}
+
+fn cloud_id() -> egui::Id {
+    egui::Id::unique("camdeck.bridges.cloud")
+}
+
+/// Hands the dialog the devices to list. `ui::draw` calls it every frame the dialog is open.
+pub fn provide_cloud(ctx: &egui::Context, snapshot: CloudSnapshot) {
+    ctx.data_mut(|d| d.insert_temp(cloud_id(), Arc::new(snapshot)));
+}
+
+fn cloud(ctx: &egui::Context) -> Arc<CloudSnapshot> {
+    ctx.data(|d| d.get_temp::<Arc<CloudSnapshot>>(cloud_id()))
+        .unwrap_or_default()
+}
+
+/// What a cloud device row offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloudRowState {
+    /// Not on the grid: offer "Thêm vào lưới".
+    Addable,
+    /// Already has a tile.
+    InGrid,
+    /// The same camera as this LAN camera: its video is the LAN one, so no add button.
+    MatchesLan(String),
+}
+
+/// A device that is the same camera as a LAN camera (same serial) never gets its own tile;
+/// else one that has a tile already is on the grid; else it can be added.
+pub fn cloud_row_state(serial: Option<&str>, in_grid: bool, lan: &[LanCamera]) -> CloudRowState {
+    let twin = serial.and_then(|s| {
+        lan.iter()
+            .find(|c| c.serial.as_deref().is_some_and(|l| serials_match(l, s)))
+    });
+    match twin {
+        Some(c) => CloudRowState::MatchesLan(c.name.clone()),
+        None if in_grid => CloudRowState::InGrid,
+        None => CloudRowState::Addable,
+    }
+}
+
+/// The camera that "Thêm vào lưới" adds: provider `bridge:<bridge>`, no host.
+fn cloud_camera(d: &CloudDeviceView) -> CameraConfig {
+    CameraConfig::new(
+        d.id.clone(),
+        d.name.clone(),
+        ProviderId::new(format!("bridge:{}", d.bridge_id)),
+        PresetKey::from("generic"),
+        "",
+    )
 }
 
 /// One text field of a login form.
@@ -162,6 +244,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let mem = &mut *guard;
     let mut msgs = Vec::new();
 
+    let cloud = cloud(&ctx);
     let rows = match &svc {
         Some(s) => {
             if mem.rows.is_none() {
@@ -191,7 +274,15 @@ pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     }
     for row in &rows {
         ui.separator();
-        bridge_row(ui, state, svc.as_deref(), &mut mem.buffers, row, &mut msgs);
+        bridge_row(
+            ui,
+            state,
+            svc.as_deref(),
+            &cloud,
+            &mut mem.buffers,
+            row,
+            &mut msgs,
+        );
     }
     msgs
 }
@@ -200,6 +291,7 @@ fn bridge_row(
     ui: &mut egui::Ui,
     state: &AppState,
     svc: Option<&BridgesServices>,
+    cloud: &CloudSnapshot,
     buffers: &mut HashMap<String, HashMap<String, String>>,
     row: &Row,
     msgs: &mut Vec<Msg>,
@@ -253,6 +345,8 @@ fn bridge_row(
             });
         }
 
+        cloud_devices(ui, state, cloud, &row.id, msgs);
+
         match svc {
             Some(s) => {
                 if ui.button("Đăng nhập").clicked() {
@@ -265,6 +359,44 @@ fn bridge_row(
             }
         }
     });
+}
+
+/// The devices of bridge `bridge_id`, each with what can be done with it.
+fn cloud_devices(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    cloud: &CloudSnapshot,
+    bridge_id: &str,
+    msgs: &mut Vec<Msg>,
+) {
+    for d in cloud.devices.iter().filter(|d| d.bridge_id == bridge_id) {
+        ui.push_id(d.id.as_str(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&d.name);
+                if let Some(model) = &d.model {
+                    ui.weak(model);
+                }
+                ui.label(i18n::cloud_online(d.online));
+                if d.ptz {
+                    ui.label(i18n::cloud_has_ptz());
+                }
+                let in_grid = state.camera(&d.id).is_some();
+                match cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan) {
+                    CloudRowState::Addable => {
+                        if ui.button(i18n::cloud_add()).clicked() {
+                            msgs.push(Msg::AddCamera(cloud_camera(d)));
+                        }
+                    }
+                    CloudRowState::InGrid => {
+                        ui.weak(i18n::cloud_in_grid());
+                    }
+                    CloudRowState::MatchesLan(name) => {
+                        ui.weak(i18n::cloud_matches_lan(&name));
+                    }
+                }
+            });
+        });
+    }
 }
 
 fn login_form(
@@ -387,6 +519,58 @@ mod tests {
         for s in [None, Some(BridgeState::Running), Some(BridgeState::Crashed)] {
             assert_eq!(log_path_if_disabled(logs, "demo", s), None);
         }
+    }
+
+    fn lan(name: &str, serial: Option<&str>) -> LanCamera {
+        LanCamera {
+            id: DeviceId::lan(name),
+            name: name.into(),
+            serial: serial.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn cloud_device_matching_lan_is_not_addable() {
+        let cams = [lan("Sân sau", Some("ABC123")), lan("Cổng", None)];
+        assert_eq!(
+            cloud_row_state(Some(" abc123 "), false, &cams),
+            CloudRowState::MatchesLan("Sân sau".into())
+        );
+        // The LAN match wins even when the cloud device already has a tile.
+        assert_eq!(
+            cloud_row_state(Some("ABC123"), true, &cams),
+            CloudRowState::MatchesLan("Sân sau".into())
+        );
+        assert_eq!(
+            cloud_row_state(Some("OTHER"), false, &cams),
+            CloudRowState::Addable
+        );
+        assert_eq!(cloud_row_state(None, false, &cams), CloudRowState::Addable);
+        assert_eq!(
+            cloud_row_state(Some("OTHER"), true, &cams),
+            CloudRowState::InGrid
+        );
+        assert_eq!(
+            cloud_row_state(Some("ABC123"), false, &[]),
+            CloudRowState::Addable
+        );
+    }
+
+    #[test]
+    fn added_cloud_camera_uses_the_bridge_provider_and_vendor_id() {
+        let d = CloudDeviceView {
+            bridge_id: "ezviz".into(),
+            id: DeviceId::bridge("ezviz", "FAKE-DEV-1"),
+            name: "Phòng khách".into(),
+            model: None,
+            serial: None,
+            online: true,
+            ptz: true,
+        };
+        let c = cloud_camera(&d);
+        assert_eq!(c.id.as_str(), "bridge:ezviz:FAKE-DEV-1");
+        assert_eq!(c.provider.as_str(), "bridge:ezviz");
+        assert_eq!(c.name, "Phòng khách");
     }
 
     #[test]

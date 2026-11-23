@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -48,6 +49,7 @@ use tokio::sync::{broadcast, watch};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Banner, BannerKind, Effect, Msg, PtzCmd};
 use crate::ui::TileSource;
+use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
 /// Device-side safety net of a continuous PTZ move; the UI always follows with a stop.
 pub const PTZ_TIMEOUT: Duration = Duration::from_secs(1);
@@ -88,6 +90,199 @@ pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
             needs_secret: c.needs_secret,
         })
         .collect()
+}
+
+// ---- Cloud devices and the LAN merge ----------------------------------------------------
+
+/// A cloud device as the LAN merge and the PTZ fallback see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudCandidate {
+    pub id: DeviceId,
+    pub serial: Option<String>,
+    pub ptz: bool,
+}
+
+/// Serials are equal ignoring case and surrounding space; an empty serial matches nothing.
+pub fn serials_match(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
+}
+
+/// The first cloud device with PTZ whose serial equals `serial`.
+pub fn match_cloud_by_serial(serial: &str, cloud: &[CloudCandidate]) -> Option<DeviceId> {
+    cloud
+        .iter()
+        .find(|c| {
+            c.ptz
+                && c.serial
+                    .as_deref()
+                    .is_some_and(|s| serials_match(s, serial))
+        })
+        .map(|c| c.id.clone())
+}
+
+/// Where the PTZ of a LAN tile goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PtzRoute {
+    /// The camera itself, over ONVIF.
+    Lan,
+    /// The cloud device with the same serial.
+    Cloud(DeviceId),
+}
+
+/// ONVIF PTZ wins whenever the probe found it. The cloud is used only for a probed camera
+/// without working ONVIF PTZ (none found, or the probe could not tell) whose serial matches a
+/// cloud device with PTZ. An unprobed camera stays on `Lan`: its probe will decide.
+pub fn ptz_route(
+    lan_caps: &Capabilities,
+    lan_probe_failed: bool,
+    lan_serial: Option<&str>,
+    cloud: &[CloudCandidate],
+) -> PtzRoute {
+    let lan_works = lan_caps.ptz.is_some() && !lan_probe_failed;
+    if lan_caps.probed_at.is_none() || lan_works {
+        return PtzRoute::Lan;
+    }
+    lan_serial
+        .and_then(|s| match_cloud_by_serial(s, cloud))
+        .map_or(PtzRoute::Lan, PtzRoute::Cloud)
+}
+
+/// Device lists keyed by bridge name.
+type DevicesByBridge = BTreeMap<String, Vec<Arc<dyn Device>>>;
+
+/// The devices of every running bridge, refreshed whenever a bridge reports a change.
+/// Cloning shares the list.
+#[derive(Clone, Default)]
+pub struct CloudDevices {
+    by_bridge: Arc<Mutex<DevicesByBridge>>,
+    version: Arc<AtomicU64>,
+}
+
+impl CloudDevices {
+    fn set(&self, bridge: &str, list: Vec<Arc<dyn Device>>) {
+        lock(&self.by_bridge).insert(bridge.to_owned(), list);
+        self.version.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn remove(&self, bridge: &str) {
+        lock(&self.by_bridge).remove(bridge);
+        self.version.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Changes with every refresh and removal.
+    fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    /// `(bridge id, device)` of every cloud device.
+    fn all(&self) -> Vec<(String, Arc<dyn Device>)> {
+        lock(&self.by_bridge)
+            .iter()
+            .flat_map(|(b, list)| list.iter().map(|d| (b.clone(), d.clone())))
+            .collect()
+    }
+
+    fn find(&self, id: &DeviceId) -> Option<Arc<dyn Device>> {
+        lock(&self.by_bridge)
+            .values()
+            .flatten()
+            .find(|d| d.id() == id)
+            .cloned()
+    }
+
+    fn candidates(&self) -> Vec<CloudCandidate> {
+        self.all()
+            .into_iter()
+            .map(|(_, d)| CloudCandidate {
+                id: d.id().clone(),
+                serial: d.info().serial,
+                ptz: d.capabilities().ptz.is_some(),
+            })
+            .collect()
+    }
+}
+
+/// Keeps `cloud` equal to the devices `provider` lists: once at start, then after every
+/// event that can change the list. Ends with the provider.
+async fn watch_cloud(
+    cloud: CloudDevices,
+    bridge_id: String,
+    provider: Arc<BridgeProvider>,
+    repaint: RepaintFn,
+) {
+    use broadcast::error::RecvError;
+    let mut events = provider.subscribe();
+    loop {
+        match provider.devices().await {
+            Ok(list) => {
+                cloud.set(&bridge_id, list);
+                repaint();
+            }
+            Err(e) => {
+                tracing::debug!(
+                    bridge = %bridge_id,
+                    error = i18n::error_kind(&e),
+                    "listing bridge devices failed"
+                );
+                cloud.remove(&bridge_id);
+                repaint();
+            }
+        }
+        loop {
+            match events.recv().await {
+                Ok(
+                    ProviderEvent::DevicesChanged
+                    | ProviderEvent::DeviceUpdated(_)
+                    | ProviderEvent::Health(ProviderHealth::Running),
+                )
+                | Err(RecvError::Lagged(_)) => break,
+                Ok(_) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+}
+
+/// Where the PTZ of LAN tile `dev` goes now: the cloud device that stands in for a LAN
+/// camera without ONVIF PTZ, else the tile's own device.
+fn ptz_device_of(lan: &LanDevice, dev: &Arc<TileDevice>, cloud: &CloudDevices) -> Arc<TileDevice> {
+    let route = ptz_route(
+        &lan.capabilities(),
+        lan.ptz_probe_failed(),
+        lan.info().serial.as_deref(),
+        &cloud.candidates(),
+    );
+    match route {
+        PtzRoute::Cloud(id) => cloud
+            .find(&id)
+            .map_or_else(|| dev.clone(), TileDevice::ready),
+        PtzRoute::Lan => dev.clone(),
+    }
+}
+
+/// Picks the device for one PTZ command. The route can change while a camera moves (a
+/// bridge list error, a new LAN probe), and a stop must reach the device that got the
+/// move. So a move pins the device it used, later moves reuse it, and a stop goes to the
+/// pinned device and releases it. `fresh` is the device the route picks now.
+fn pin_ptz<K: Clone + Eq + std::hash::Hash, V: Clone>(
+    pinned: &mut HashMap<K, V>,
+    id: &K,
+    cmd: &PtzCmd,
+    fresh: Option<V>,
+) -> Option<V> {
+    match cmd {
+        PtzCmd::Move(_) => match pinned.get(id) {
+            Some(v) => Some(v.clone()),
+            None => {
+                let v = fresh?;
+                pinned.insert(id.clone(), v.clone());
+                Some(v)
+            }
+        },
+        PtzCmd::Stop => pinned.remove(id).or(fresh),
+        PtzCmd::Goto(_) => fresh,
+    }
 }
 
 /// Bridge account metadata persisted in `Config.bridges`.
@@ -332,6 +527,12 @@ pub struct Tiles {
     devices: HashMap<DeviceId, Arc<TileDevice>>,
     /// LAN devices of running tiles, for their PTZ probe state.
     lan: HashMap<DeviceId, Arc<LanDevice>>,
+    /// Devices of the running bridges: the PTZ fallback of LAN tiles and the bridges dialog.
+    cloud: CloudDevices,
+    /// The PTZ device a moving tile uses, kept until its stop (see [`pin_ptz`]).
+    ptz_pinned: HashMap<DeviceId, Arc<TileDevice>>,
+    /// Serials of LAN tiles that ran before, so a stopped tile still hides its cloud twin.
+    lan_serials: HashMap<DeviceId, String>,
     ephemeral: HashMap<DeviceId, SecretString>,
     /// Tiles that cannot start because FFmpeg is missing; reported once.
     ffmpeg_missing: HashSet<DeviceId>,
@@ -377,7 +578,12 @@ impl Tiles {
         self.slots.remove(id);
         self.watches.remove(id);
         self.devices.remove(id);
-        self.lan.remove(id);
+        if let Some(lan) = self.lan.remove(id)
+            && let Some(serial) = lan.info().serial
+        {
+            self.lan_serials.insert(id.clone(), serial);
+        }
+        self.ptz_pinned.remove(id);
         self.ephemeral.remove(id);
         self.ffmpeg_missing.remove(id);
         self.ffmpeg_unreported.remove(id);
@@ -390,6 +596,31 @@ impl Tiles {
     fn mark_ffmpeg_missing(&mut self, id: DeviceId) {
         self.ffmpeg_missing.insert(id.clone());
         self.ffmpeg_unreported.insert(id);
+    }
+
+    /// The LAN tiles whose PTZ goes to a cloud device now.
+    fn cloud_ptz_tiles(&self) -> Vec<DeviceId> {
+        self.lan
+            .keys()
+            .filter(|id| self.ptz_via_cloud(id))
+            .cloned()
+            .collect()
+    }
+
+    /// The device that gets the PTZ of tile `id`: the matching cloud device for a LAN tile
+    /// without ONVIF PTZ, else the tile's own device.
+    /// The device a PTZ command of tile `id` goes to, pinned for the length of a move.
+    fn ptz_target(&mut self, id: &DeviceId, cmd: &PtzCmd) -> Option<Arc<TileDevice>> {
+        let fresh = self.ptz_device(id);
+        pin_ptz(&mut self.ptz_pinned, id, cmd, fresh)
+    }
+
+    fn ptz_device(&self, id: &DeviceId) -> Option<Arc<TileDevice>> {
+        let dev = self.devices.get(id)?;
+        Some(match self.lan.get(id) {
+            Some(lan) => ptz_device_of(lan, dev, &self.cloud),
+            None => dev.clone(),
+        })
     }
 
     /// The opener for `stream` of tile `id`, with its ephemeral secret if one was entered.
@@ -433,12 +664,71 @@ impl TileSource for Tiles {
         }
     }
 
+    /// The PTZ part is the cloud device's when the cloud stands in for the camera's PTZ.
     fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {
-        self.devices.get(id)?.cached().map(|d| d.capabilities())
+        let dev = self.devices.get(id)?;
+        let mut caps = dev.cached()?.capabilities();
+        if let Some(ptz) = self.ptz_device(id).filter(|p| !Arc::ptr_eq(p, dev)) {
+            caps.ptz = ptz.cached().and_then(|d| d.capabilities().ptz);
+        }
+        Some(caps)
     }
 
     fn ptz_probe_failed(&self, id: &DeviceId) -> bool {
         self.lan.get(id).is_some_and(|d| d.ptz_probe_failed())
+    }
+
+    fn ptz_via_cloud(&self, id: &DeviceId) -> bool {
+        self.ptz_device(id)
+            .zip(self.devices.get(id))
+            .is_some_and(|(p, d)| !Arc::ptr_eq(&p, d))
+    }
+
+    fn serial(&self, id: &DeviceId) -> Option<String> {
+        match self.lan.get(id) {
+            Some(lan) => lan
+                .info()
+                .serial
+                .or_else(|| self.lan_serials.get(id).cloned()),
+            None => self
+                .lan_serials
+                .get(id)
+                .cloned()
+                .or_else(|| self.cloud.find(id)?.info().serial),
+        }
+    }
+
+    fn cloud(&self) -> CloudSnapshot {
+        let devices = self
+            .cloud
+            .all()
+            .into_iter()
+            .map(|(bridge_id, d)| {
+                let info = d.info();
+                CloudDeviceView {
+                    bridge_id,
+                    id: d.id().clone(),
+                    name: info.name,
+                    model: info.model,
+                    serial: info.serial,
+                    online: info.online,
+                    ptz: d.capabilities().ptz.is_some(),
+                }
+            })
+            .collect();
+        let lan = self
+            .lan
+            .values()
+            .map(|d| {
+                let info = d.info();
+                LanCamera {
+                    id: d.id().clone(),
+                    name: info.name,
+                    serial: info.serial,
+                }
+            })
+            .collect();
+        CloudSnapshot { devices, lan }
     }
 }
 
@@ -449,6 +739,8 @@ pub struct BridgeRt {
     pub sup: SupervisorHandle,
     pub provider: Arc<BridgeProvider>,
     pub health: watch::Receiver<ProviderHealth>,
+    /// The task that keeps `Tiles::cloud` current.
+    cloud_task: tokio::task::AbortHandle,
 }
 
 /// A login waiting for its `user_input` fields.
@@ -484,6 +776,8 @@ pub struct Runtime {
     pub login_steps: Arc<Mutex<HashMap<String, LoginStep>>>,
     /// Supervisor state of every bridge started so far, by bridge id.
     bridge_states: Arc<Mutex<HashMap<String, watch::Receiver<BridgeState>>>>,
+    /// `CloudDevices::version` the PTZ presets were last refreshed for.
+    cloud_seen: AtomicU64,
 }
 
 impl Runtime {
@@ -516,6 +810,7 @@ impl Runtime {
             logins: Arc::new(Mutex::new(HashMap::new())),
             login_steps: Arc::new(Mutex::new(HashMap::new())),
             bridge_states: Arc::new(Mutex::new(HashMap::new())),
+            cloud_seen: AtomicU64::new(0),
         }
     }
 
@@ -531,7 +826,29 @@ impl Runtime {
 
     /// Messages produced by finished background work (snapshots, logins, bridge errors).
     pub fn drain_msgs(&self) -> Vec<Msg> {
+        self.refresh_cloud_presets();
         self.msgs_rx.try_iter().collect()
+    }
+
+    /// After the cloud devices changed, loads the presets of every LAN tile whose PTZ now goes
+    /// to a cloud device (the PTZ route is re-evaluated on every use; presets are not).
+    fn refresh_cloud_presets(&self) {
+        let v = self.tiles.cloud.version();
+        if self.cloud_seen.swap(v, Ordering::AcqRel) == v {
+            return;
+        }
+        let n = self.notifier();
+        for id in self.tiles.cloud_ptz_tiles() {
+            let Some(dev) = self.tiles.ptz_device(&id) else {
+                continue;
+            };
+            let n = n.clone();
+            self.handle.spawn(async move {
+                if let Some(list) = fetch_presets(dev).await {
+                    n.send(Msg::PresetsLoaded(id, list));
+                }
+            });
+        }
     }
 
     fn notifier(&self) -> Notifier {
@@ -596,12 +913,22 @@ impl Runtime {
         let health = health_watch(&self.handle, sup.state());
         lock(&self.bridge_states).insert(id.clone(), sup.state());
         tracing::info!(bridge = %id, "bridge started");
+        let cloud_task = self
+            .handle
+            .spawn(watch_cloud(
+                self.tiles.cloud.clone(),
+                id.clone(),
+                provider.clone(),
+                self.repaint.clone(),
+            ))
+            .abort_handle();
         self.bridges.insert(
             id.clone(),
             BridgeRt {
                 sup,
                 provider,
                 health,
+                cloud_task,
             },
         );
         let pid = format!("bridge:{id}");
@@ -756,6 +1083,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
                 id.clone(),
                 lan.clone(),
                 dev.clone(),
+                rt.tiles.cloud.clone(),
                 rt.notifier(),
             ));
         }
@@ -884,11 +1212,19 @@ pub(crate) fn needs_probe(caps: &Capabilities, ptz_probe_failed: bool) -> bool {
 }
 
 /// Probes a LAN camera, then loads its presets: the fetch made when the tile went live
-/// ran before the probe knew about PTZ. The device logs every failed step itself.
-async fn probe_lan(id: DeviceId, lan: Arc<LanDevice>, dev: Arc<TileDevice>, n: Notifier) {
-    if lan.probe().await.is_ok()
-        && let Some(list) = fetch_presets(dev).await
-    {
+/// ran before the probe knew about PTZ. The presets come from the cloud device when the probe
+/// found no working ONVIF PTZ and the camera's serial matches one. The device logs every
+/// failed step itself.
+async fn probe_lan(
+    id: DeviceId,
+    lan: Arc<LanDevice>,
+    dev: Arc<TileDevice>,
+    cloud: CloudDevices,
+    n: Notifier,
+) {
+    // A failed probe may still have set the PTZ-failed flag the route depends on.
+    let _ = lan.probe().await;
+    if let Some(list) = fetch_presets(ptz_device_of(&lan, &dev, &cloud)).await {
         n.send(Msg::PresetsLoaded(id, list));
         return;
     }
@@ -974,12 +1310,12 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             }
         }
         Effect::Ptz(id, cmd) => {
-            if let Some(dev) = rt.tiles.devices.get(&id).cloned() {
+            if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
                 rt.handle.spawn(ptz(dev, cmd));
             }
         }
         Effect::FetchPresets(id) => {
-            if let Some(dev) = rt.tiles.devices.get(&id).cloned() {
+            if let Some(dev) = rt.tiles.ptz_device(&id) {
                 rt.handle.spawn(async move {
                     if let Some(list) = fetch_presets(dev).await {
                         n.send(Msg::PresetsLoaded(id, list));
@@ -1023,6 +1359,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     n.banner(BannerKind::Warning, i18n::bridge_not_installed(&id));
                 }
             } else if let Some(b) = rt.bridges.remove(&id) {
+                b.cloud_task.abort();
+                rt.tiles.cloud.remove(&id);
                 rt.handle.spawn(async move { b.sup.shutdown().await });
             }
         }
@@ -1138,6 +1476,127 @@ mod tests {
         c.username = Some("admin".into());
         c.needs_secret = true;
         c
+    }
+
+    fn candidate(vendor: &str, serial: Option<&str>, ptz: bool) -> CloudCandidate {
+        CloudCandidate {
+            id: DeviceId::bridge("ezviz", vendor),
+            serial: serial.map(Into::into),
+            ptz,
+        }
+    }
+
+    fn caps(ptz: bool, probed: bool) -> Capabilities {
+        Capabilities {
+            ptz: ptz.then_some(camdeck_core::caps::PtzCaps {
+                continuous: true,
+                presets: true,
+                absolute: false,
+                relative: false,
+            }),
+            probed_at: probed.then(std::time::SystemTime::now),
+            ..Capabilities::default()
+        }
+    }
+
+    #[test]
+    fn match_cloud_by_serial_ignores_case_and_space() {
+        let cloud = [
+            candidate("A", Some("OTHER"), true),
+            candidate("B", Some("Abc123"), true),
+        ];
+        assert_eq!(
+            match_cloud_by_serial("  abc123 ", &cloud),
+            Some(DeviceId::bridge("ezviz", "B"))
+        );
+        assert_eq!(match_cloud_by_serial("nope", &cloud), None);
+        assert_eq!(match_cloud_by_serial("", &cloud), None);
+    }
+
+    #[test]
+    fn match_cloud_by_serial_skips_devices_without_ptz() {
+        let cloud = [
+            candidate("A", Some("ABC123"), false),
+            candidate("B", Some("ABC123"), true),
+            candidate("C", None, true),
+        ];
+        assert_eq!(
+            match_cloud_by_serial("ABC123", &cloud),
+            Some(DeviceId::bridge("ezviz", "B"))
+        );
+        assert_eq!(match_cloud_by_serial("ABC123", &cloud[..1]), None);
+    }
+
+    #[test]
+    fn ptz_stop_goes_to_the_device_that_got_the_move() {
+        use camdeck_core::traits::PtzVelocity;
+        let mv = PtzCmd::Move(PtzVelocity {
+            pan: 0.5,
+            tilt: 0.0,
+            zoom: 0.0,
+        });
+        let mut pinned = HashMap::new();
+        // The move goes to the cloud, then the route flips to the LAN mid-move.
+        assert_eq!(pin_ptz(&mut pinned, &1, &mv, Some("cloud")), Some("cloud"));
+        assert_eq!(pin_ptz(&mut pinned, &1, &mv, Some("lan")), Some("cloud"));
+        assert_eq!(
+            pin_ptz(&mut pinned, &1, &PtzCmd::Stop, Some("lan")),
+            Some("cloud")
+        );
+        // Released: the next move follows the current route.
+        assert_eq!(pin_ptz(&mut pinned, &1, &mv, Some("lan")), Some("lan"));
+        // A stop with no move in flight follows the route.
+        assert_eq!(
+            pin_ptz(&mut pinned, &2, &PtzCmd::Stop, Some("lan")),
+            Some("lan")
+        );
+        assert!(pin_ptz(&mut pinned, &3, &mv, None::<&str>).is_none());
+        assert!(!pinned.contains_key(&3));
+    }
+
+    #[test]
+    fn ptz_routes_to_cloud_when_onvif_ptz_missing() {
+        let cloud = [candidate("B", Some("ABC123"), true)];
+        let want = PtzRoute::Cloud(DeviceId::bridge("ezviz", "B"));
+        // Probed, no ONVIF PTZ.
+        assert_eq!(
+            ptz_route(&caps(false, true), false, Some("abc123"), &cloud),
+            want
+        );
+        // Probed, the PTZ step of the probe failed (caps may still claim PTZ).
+        assert_eq!(
+            ptz_route(&caps(true, true), true, Some("ABC123"), &cloud),
+            want
+        );
+        // No serial match: nothing to fall back to.
+        assert_eq!(
+            ptz_route(&caps(false, true), false, Some("OTHER"), &cloud),
+            PtzRoute::Lan
+        );
+        assert_eq!(
+            ptz_route(&caps(false, true), false, None, &cloud),
+            PtzRoute::Lan
+        );
+        // A cloud device without PTZ is no fallback.
+        let no_ptz = [candidate("B", Some("ABC123"), false)];
+        assert_eq!(
+            ptz_route(&caps(false, true), false, Some("ABC123"), &no_ptz),
+            PtzRoute::Lan
+        );
+    }
+
+    #[test]
+    fn ptz_stays_on_lan_when_onvif_ptz_works() {
+        let cloud = [candidate("B", Some("ABC123"), true)];
+        assert_eq!(
+            ptz_route(&caps(true, true), false, Some("ABC123"), &cloud),
+            PtzRoute::Lan
+        );
+        // Not probed yet: the probe decides, no flicker to the cloud meanwhile.
+        assert_eq!(
+            ptz_route(&caps(false, false), false, Some("ABC123"), &cloud),
+            PtzRoute::Lan
+        );
     }
 
     #[test]
@@ -1299,6 +1758,7 @@ mod ptz_login_tests {
                 manufacturer: None,
                 model: None,
                 firmware: None,
+                serial: None,
                 online: true,
             }
         }

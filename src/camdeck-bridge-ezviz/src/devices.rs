@@ -1,0 +1,361 @@
+//! The bridge's view of every connected account's cameras.
+//!
+//! The book keeps the last device list per account, in the order the accounts connected.
+//! A camera shared with a second account (the same serial) is reported once, under the
+//! account that connected first, so the core never sees duplicate device ids.
+//!
+//! The book is plain data: it does no I/O and takes no locks of its own. The account
+//! manager wraps it in a mutex.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use camdeck_bridge::proto::methods::{DeviceCapabilities, PtzCaps, WireDevice};
+use tokio::time::Instant;
+
+use crate::api::CloudDevice;
+
+/// A cached device list is reused for this long.
+pub const FRESH_FOR: Duration = Duration::from_secs(30);
+/// How often every connected account's list is refreshed in the background.
+pub const POLL_EVERY: Duration = Duration::from_secs(120);
+
+/// Prefix of every device id this bridge hands out.
+const ID_PREFIX: &str = "ezviz:";
+
+/// The device id for a camera serial.
+pub fn device_id(serial: &str) -> String {
+    format!("{ID_PREFIX}{serial}")
+}
+
+/// The camera serial inside a device id, or `None` when the id is not ours.
+pub fn serial_of(device_id: &str) -> Option<&str> {
+    device_id
+        .strip_prefix(ID_PREFIX)
+        .filter(|serial| !serial.is_empty())
+}
+
+/// A camera as the core sees it. No live stream and no snapshot: the cloud gives neither
+/// in this version.
+pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
+    WireDevice {
+        id: device_id(&d.serial),
+        account_id: account_id.to_string(),
+        name: d.name.clone(),
+        manufacturer: Some("EZVIZ".to_string()),
+        model: d.model.clone(),
+        firmware: d.firmware.clone(),
+        serial: Some(d.serial.clone()),
+        online: d.online,
+        capabilities: DeviceCapabilities {
+            ptz: d.ptz.then(|| PtzCaps {
+                continuous: true,
+                presets: d.presets,
+                ..PtzCaps::default()
+            }),
+            snapshot: false,
+            ..DeviceCapabilities::default()
+        },
+    }
+}
+
+/// What changed for one account between two states of the book.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Delta {
+    /// The account the change is reported under.
+    pub account_id: String,
+    /// Cameras that appeared.
+    pub added: Vec<WireDevice>,
+    /// Cameras whose data changed.
+    pub updated: Vec<WireDevice>,
+    /// Ids of cameras that went away.
+    pub removed: Vec<String>,
+}
+
+struct Entry {
+    fetched: Instant,
+    devices: Vec<CloudDevice>,
+}
+
+/// Per-account device lists.
+#[derive(Default)]
+pub struct DeviceBook {
+    /// Account ids in connection order.
+    order: Vec<String>,
+    cache: HashMap<String, Entry>,
+}
+
+impl DeviceBook {
+    /// An empty book.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a connected account. Reconnecting keeps its place in the order but drops
+    /// its cached list.
+    pub fn connect(&mut self, account_id: &str) {
+        if !self.order.iter().any(|a| a == account_id) {
+            self.order.push(account_id.to_string());
+        }
+        self.cache.remove(account_id);
+    }
+
+    /// Whether the account is registered.
+    pub fn knows(&self, account_id: &str) -> bool {
+        self.order.iter().any(|a| a == account_id)
+    }
+
+    /// Forgets an account and returns what disappeared (or moved to another account).
+    pub fn remove_account(&mut self, account_id: &str) -> Vec<Delta> {
+        let before = self.visible();
+        self.order.retain(|a| a != account_id);
+        self.cache.remove(account_id);
+        diff(&before, &self.visible())
+    }
+
+    /// Whether the account's list is younger than `max_age`.
+    pub fn is_fresh(&self, account_id: &str, max_age: Duration) -> bool {
+        self.cache
+            .get(account_id)
+            .is_some_and(|e| e.fetched.elapsed() < max_age)
+    }
+
+    /// Stores a fresh list and returns what changed in the deduplicated view. An account
+    /// that is not registered is ignored (it disconnected while the fetch was running).
+    pub fn update(&mut self, account_id: &str, devices: Vec<CloudDevice>) -> Vec<Delta> {
+        if !self.knows(account_id) {
+            return Vec::new();
+        }
+        let before = self.visible();
+        self.cache.insert(
+            account_id.to_string(),
+            Entry {
+                fetched: Instant::now(),
+                devices,
+            },
+        );
+        diff(&before, &self.visible())
+    }
+
+    /// The deduplicated devices, optionally of one account only.
+    pub fn list(&self, account_id: Option<&str>) -> Vec<WireDevice> {
+        self.visible_ordered()
+            .into_iter()
+            .filter(|d| account_id.is_none_or(|a| d.account_id == a))
+            .collect()
+    }
+
+    /// The account a serial is reported under.
+    pub fn owner(&self, serial: &str) -> Option<String> {
+        self.order.iter().find_map(|a| {
+            self.cache
+                .get(a)?
+                .devices
+                .iter()
+                .any(|d| d.serial == serial)
+                .then(|| a.clone())
+        })
+    }
+
+    /// Every serial the book knows, with the owning account.
+    fn visible_ordered(&self) -> Vec<WireDevice> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for account in &self.order {
+            let Some(entry) = self.cache.get(account) else {
+                continue;
+            };
+            for d in &entry.devices {
+                if seen.insert(d.serial.clone()) {
+                    out.push(to_wire(account, d));
+                }
+            }
+        }
+        out
+    }
+
+    fn visible(&self) -> BTreeMap<String, WireDevice> {
+        self.visible_ordered()
+            .into_iter()
+            .map(|d| (d.id.clone(), d))
+            .collect()
+    }
+}
+
+fn slot<'a>(per: &'a mut BTreeMap<String, Delta>, account: &str) -> &'a mut Delta {
+    per.entry(account.to_string()).or_insert_with(|| Delta {
+        account_id: account.to_string(),
+        ..Delta::default()
+    })
+}
+
+/// The per-account changes that turn `before` into `after`. Accounts with no change are
+/// left out; the result is sorted by account id.
+fn diff(before: &BTreeMap<String, WireDevice>, after: &BTreeMap<String, WireDevice>) -> Vec<Delta> {
+    let mut per: BTreeMap<String, Delta> = BTreeMap::new();
+    for (id, now) in after {
+        match before.get(id) {
+            None => slot(&mut per, &now.account_id).added.push(now.clone()),
+            Some(was) if was != now => slot(&mut per, &now.account_id).updated.push(now.clone()),
+            Some(_) => {}
+        }
+    }
+    for (id, was) in before {
+        if !after.contains_key(id) {
+            slot(&mut per, &was.account_id).removed.push(id.clone());
+        }
+    }
+    per.into_values().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cam(serial: &str, name: &str) -> CloudDevice {
+        CloudDevice {
+            serial: serial.into(),
+            name: name.into(),
+            model: Some("CS-H8c".into()),
+            firmware: None,
+            online: true,
+            ptz: true,
+            presets: true,
+            local_ip: None,
+        }
+    }
+
+    fn fixed(serial: &str) -> CloudDevice {
+        CloudDevice {
+            ptz: false,
+            presets: false,
+            ..cam(serial, "fixed")
+        }
+    }
+
+    #[test]
+    fn ids_round_trip() {
+        assert_eq!(device_id("ABC"), "ezviz:ABC");
+        assert_eq!(serial_of("ezviz:ABC"), Some("ABC"));
+        assert_eq!(serial_of("ezviz:"), None);
+        assert_eq!(serial_of("fake:ABC"), None);
+    }
+
+    #[test]
+    fn wire_device_fields() {
+        let w = to_wire("ezv-1", &cam("S1", "Hall"));
+        assert_eq!(w.id, "ezviz:S1");
+        assert_eq!(w.account_id, "ezv-1");
+        assert_eq!(w.manufacturer.as_deref(), Some("EZVIZ"));
+        assert_eq!(w.serial.as_deref(), Some("S1"));
+        let ptz = w.capabilities.ptz.expect("ptz caps");
+        assert!(ptz.continuous && ptz.presets);
+        assert!(!w.capabilities.snapshot);
+        assert!(w.capabilities.live.is_none());
+        let fixed = to_wire("ezv-1", &fixed("S2"));
+        assert!(fixed.capabilities.ptz.is_none());
+    }
+
+    #[test]
+    fn ptz_without_presets() {
+        let d = CloudDevice {
+            presets: false,
+            ..cam("S1", "x")
+        };
+        let ptz = to_wire("a", &d).capabilities.ptz.unwrap();
+        assert!(ptz.continuous && !ptz.presets);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn freshness_expires() {
+        let mut book = DeviceBook::new();
+        book.connect("a");
+        assert!(!book.is_fresh("a", FRESH_FOR));
+        book.update("a", vec![cam("S1", "x")]);
+        assert!(book.is_fresh("a", FRESH_FOR));
+        tokio::time::advance(Duration::from_secs(31)).await;
+        assert!(!book.is_fresh("a", FRESH_FOR));
+    }
+
+    #[tokio::test]
+    async fn a_serial_under_two_accounts_is_listed_once_under_the_first() {
+        let mut book = DeviceBook::new();
+        book.connect("first");
+        book.connect("second");
+        book.update("second", vec![cam("S1", "x"), cam("S2", "y")]);
+        book.update("first", vec![cam("S1", "x")]);
+        let all = book.list(None);
+        assert_eq!(all.len(), 2);
+        let s1 = all.iter().find(|d| d.id == "ezviz:S1").unwrap();
+        assert_eq!(s1.account_id, "first");
+        assert_eq!(book.list(Some("second")).len(), 1);
+        assert_eq!(book.owner("S1").as_deref(), Some("first"));
+        assert_eq!(book.owner("S2").as_deref(), Some("second"));
+        assert_eq!(book.owner("S9"), None);
+    }
+
+    #[tokio::test]
+    async fn update_reports_added_updated_removed() {
+        let mut book = DeviceBook::new();
+        book.connect("a");
+        let d = book.update("a", vec![cam("S1", "x"), cam("S2", "y")]);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].added.len(), 2);
+
+        // Same data again: nothing.
+        assert!(
+            book.update("a", vec![cam("S1", "x"), cam("S2", "y")])
+                .is_empty()
+        );
+
+        // S1 renamed, S2 gone, S3 new.
+        let d = book.update("a", vec![cam("S1", "renamed"), cam("S3", "z")]);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].account_id, "a");
+        assert_eq!(
+            d[0].added.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            ["ezviz:S3"]
+        );
+        assert_eq!(
+            d[0].updated
+                .iter()
+                .map(|w| w.name.as_str())
+                .collect::<Vec<_>>(),
+            ["renamed"]
+        );
+        assert_eq!(d[0].removed, vec!["ezviz:S2".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn removing_the_first_account_hands_a_shared_camera_to_the_second() {
+        let mut book = DeviceBook::new();
+        book.connect("first");
+        book.connect("second");
+        book.update("first", vec![cam("S1", "x")]);
+        book.update("second", vec![cam("S1", "x")]);
+        let d = book.remove_account("first");
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].account_id, "second");
+        assert_eq!(d[0].updated.len(), 1);
+        assert!(d[0].removed.is_empty());
+        assert_eq!(book.list(None)[0].account_id, "second");
+    }
+
+    #[tokio::test]
+    async fn removing_the_last_account_removes_its_cameras() {
+        let mut book = DeviceBook::new();
+        book.connect("a");
+        book.update("a", vec![cam("S1", "x")]);
+        let d = book.remove_account("a");
+        assert_eq!(d[0].removed, vec!["ezviz:S1".to_string()]);
+        assert!(book.list(None).is_empty());
+        assert!(!book.knows("a"));
+    }
+
+    #[tokio::test]
+    async fn update_for_an_unknown_account_is_ignored() {
+        let mut book = DeviceBook::new();
+        assert!(book.update("ghost", vec![cam("S1", "x")]).is_empty());
+        assert!(book.list(None).is_empty());
+    }
+}

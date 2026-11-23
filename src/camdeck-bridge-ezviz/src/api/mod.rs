@@ -1,0 +1,394 @@
+//! The EZVIZ cloud as the rest of the bridge sees it.
+//!
+//! [`CloudApi`] is the seam: `http` talks to the real cloud over TLS, `fake` is an
+//! in-memory stand-in used by `--fake` mode and by the tests. Nothing outside this
+//! module knows about HTTP.
+//!
+//! Secrets (`password`, session ids, SMS codes) are `SecretString`, whose `Debug`
+//! prints `[REDACTED]`, so the derives below cannot leak them.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+
+use camdeck_bridge::proto::codes;
+use camdeck_bridge::proto::methods::SecretValue;
+use md5::{Digest, Md5};
+use secrecy::{ExposeSecret, SecretString};
+
+pub mod fake;
+pub mod http;
+mod region;
+mod wire;
+
+pub use http::install_crypto_provider;
+
+/// A boxed, borrowed future; keeps [`CloudApi`] object safe without a macro crate.
+pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Lowest PTZ speed the cloud accepts.
+pub const PTZ_SPEED_MIN: u8 = 1;
+/// Highest PTZ speed the cloud accepts (pyezvizapi: 1..10, default 5).
+pub const PTZ_SPEED_MAX: u8 = 10;
+
+/// Credential key: session id.
+const KEY_SESSION_ID: &str = "sessionId";
+/// Credential key: refresh session id.
+const KEY_REFRESH_SESSION_ID: &str = "refreshSessionId";
+/// Credential key: API host the session belongs to.
+const KEY_API_DOMAIN: &str = "apiDomain";
+/// Credential key: client feature code.
+const KEY_FEATURE_CODE: &str = "featureCode";
+
+/// A signed-in cloud session. `Debug` shows only the API host.
+#[derive(Clone)]
+pub struct Session {
+    /// Short-lived session id.
+    pub session_id: SecretString,
+    /// Token that renews the session.
+    pub refresh_session_id: SecretString,
+    /// API host this session must be used against.
+    pub api_domain: String,
+    /// Per-install client id.
+    pub feature_code: String,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("api_domain", &self.api_domain)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// The credentials the core stores for this session.
+    pub fn to_credentials(&self) -> BTreeMap<String, SecretValue> {
+        let secret = |v: &str| SecretValue {
+            secret: v.to_string(),
+        };
+        BTreeMap::from([
+            (
+                KEY_SESSION_ID.to_string(),
+                secret(self.session_id.expose_secret()),
+            ),
+            (
+                KEY_REFRESH_SESSION_ID.to_string(),
+                secret(self.refresh_session_id.expose_secret()),
+            ),
+            (KEY_API_DOMAIN.to_string(), secret(&self.api_domain)),
+            (KEY_FEATURE_CODE.to_string(), secret(&self.feature_code)),
+        ])
+    }
+
+    /// Rebuilds a session from stored credentials. A missing key is [`ApiError::Auth`]:
+    /// the user has to sign in again.
+    pub fn from_credentials(c: &BTreeMap<String, SecretValue>) -> Result<Session, ApiError> {
+        let get = |k: &str| {
+            c.get(k)
+                .map(|v| v.secret.clone())
+                .filter(|v| !v.is_empty())
+                .ok_or(ApiError::Auth)
+        };
+        Ok(Session {
+            session_id: SecretString::from(get(KEY_SESSION_ID)?),
+            refresh_session_id: SecretString::from(get(KEY_REFRESH_SESSION_ID)?),
+            api_domain: get(KEY_API_DOMAIN)?,
+            feature_code: get(KEY_FEATURE_CODE)?,
+        })
+    }
+}
+
+/// What the user typed (plus the install's feature code) to sign in. `Debug` shows
+/// only the region.
+#[derive(Clone)]
+pub struct LoginRequest {
+    /// E-mail address or phone number.
+    pub account: String,
+    /// Password.
+    pub password: SecretString,
+    /// Region hint; `None` or empty lets the cloud pick.
+    pub region: Option<String>,
+    /// Verification code, once the cloud asked for one.
+    pub sms_code: Option<SecretString>,
+    /// Per-install client id.
+    pub feature_code: String,
+}
+
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("region", &self.region)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Result of a login call.
+#[derive(Clone, Debug)]
+pub enum LoginOutcome {
+    /// Signed in.
+    Session(Session),
+    /// The cloud wants a verification code first.
+    MfaRequired,
+}
+
+/// A camera as the cloud lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudDevice {
+    /// Serial number; the vendor device id.
+    pub serial: String,
+    /// Display name.
+    pub name: String,
+    /// Model, if known.
+    pub model: Option<String>,
+    /// Firmware version, if known.
+    pub firmware: Option<String>,
+    /// Online now.
+    pub online: bool,
+    /// Supports PTZ.
+    pub ptz: bool,
+    /// Supports presets.
+    pub presets: bool,
+    /// LAN address, if the cloud knows one.
+    pub local_ip: Option<String>,
+}
+
+/// A PTZ direction the cloud understands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PtzDirection {
+    /// Tilt up.
+    Up,
+    /// Tilt down.
+    Down,
+    /// Pan left.
+    Left,
+    /// Pan right.
+    Right,
+}
+
+/// Start or stop a PTZ movement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PtzAction {
+    /// Begin moving.
+    Start,
+    /// Stop moving.
+    Stop,
+}
+
+/// One PTZ preset on a camera.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudPreset {
+    /// Preset index.
+    pub index: u32,
+    /// Preset name.
+    pub name: String,
+}
+
+/// Everything that can go wrong talking to the cloud. Messages never carry a secret.
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    /// Wrong account or password.
+    #[error("account or password rejected")]
+    Auth,
+    /// A verification code is needed.
+    #[error("verification code required")]
+    MfaRequired,
+    /// The verification code was wrong.
+    #[error("verification code rejected")]
+    MfaWrong,
+    /// The session is no longer valid; refresh it.
+    #[error("session expired")]
+    SessionExpired,
+    /// The cloud could not be reached.
+    #[error("cloud unreachable: {0}")]
+    Offline(String),
+    /// The cloud did not answer in time.
+    #[error("cloud timed out")]
+    Timeout,
+    /// The cloud is throttling this client.
+    #[error("rate limited by cloud")]
+    RateLimited,
+    /// The camera is offline.
+    #[error("camera offline")]
+    DeviceOffline,
+    /// The camera or the cloud does not offer this.
+    #[error("not supported by this camera")]
+    NotSupported,
+    /// A vendor result code with no better mapping.
+    #[error("cloud error {code}")]
+    Vendor {
+        /// Vendor result code.
+        code: String,
+    },
+    /// The cloud answered with something unexpected.
+    #[error("unexpected cloud response: {0}")]
+    Protocol(String),
+}
+
+impl ApiError {
+    /// The camdeck-bridge/1 error code for this error.
+    pub fn rpc_code(&self) -> i32 {
+        match self {
+            ApiError::Auth
+            | ApiError::MfaWrong
+            | ApiError::MfaRequired
+            | ApiError::SessionExpired => codes::AUTH,
+            ApiError::Offline(_) | ApiError::DeviceOffline => codes::OFFLINE,
+            ApiError::Timeout => codes::TIMEOUT,
+            ApiError::RateLimited => codes::RATE_LIMITED,
+            ApiError::NotSupported => codes::NOT_SUPPORTED,
+            ApiError::Vendor { .. } | ApiError::Protocol(_) => codes::VENDOR,
+        }
+    }
+}
+
+/// The calls the bridge makes against the EZVIZ cloud.
+pub trait CloudApi: Send + Sync + 'static {
+    /// Signs in.
+    fn login<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<LoginOutcome, ApiError>>;
+    /// Asks the cloud to send a verification code.
+    fn send_mfa_code<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Renews a session.
+    fn refresh<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>>;
+    /// Ends a session.
+    fn logout<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Lists the account's cameras.
+    fn devices<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>>;
+    /// Starts or stops a PTZ movement; `speed` is in `PTZ_SPEED_MIN..=PTZ_SPEED_MAX`.
+    fn ptz<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        dir: PtzDirection,
+        action: PtzAction,
+        speed: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Lists a camera's presets.
+    fn presets<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>>;
+    /// Moves a camera to a preset.
+    fn goto_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>>;
+}
+
+/// Stable account id for a login name: `ezv-` plus the first 12 hex characters of the
+/// MD5 of the trimmed, lower-cased name. Not a security use of MD5; it only has to be
+/// stable and short.
+pub fn account_id_for(account: &str) -> String {
+    let digest = Md5::digest(account.trim().to_lowercase().as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("ezv-{}", &hex[..12])
+}
+
+/// A display form of the login name that does not reveal all of it.
+///
+/// `name@example.com` becomes `n***@example.com`; a long phone number keeps its first
+/// two and last two digits; anything else keeps its first character.
+pub fn mask_account(account: &str) -> String {
+    let a = account.trim();
+    if let Some((local, domain)) = a.split_once('@')
+        && let Some(first) = local.chars().next()
+    {
+        return format!("{first}***@{domain}");
+    }
+    let chars: Vec<char> = a.chars().collect();
+    let phone_like = chars.len() >= 8
+        && chars
+            .iter()
+            .all(|c| c.is_ascii_digit() || *c == '+' || *c == ' ');
+    if phone_like {
+        let head: String = chars[..2].iter().collect();
+        let tail: String = chars[chars.len() - 2..].iter().collect();
+        return format!("{head}****{tail}");
+    }
+    match chars.first() {
+        Some(first) => format!("{first}***"),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_id_is_pinned() {
+        // printf %s fake-user | md5sum
+        assert_eq!(account_id_for("fake-user"), "ezv-12b2ace6cd5e");
+    }
+
+    #[test]
+    fn account_id_ignores_case_and_padding() {
+        assert_eq!(account_id_for("  Fake-User "), account_id_for("fake-user"));
+        assert_ne!(account_id_for("a"), account_id_for("b"));
+    }
+
+    #[test]
+    fn mask_account_cases() {
+        assert_eq!(mask_account("tu@example.com"), "t***@example.com");
+        assert_eq!(mask_account("0912345678"), "09****78");
+        assert_eq!(mask_account("fake-user"), "f***");
+        assert_eq!(mask_account(""), "");
+    }
+
+    fn session() -> Session {
+        Session {
+            session_id: SecretString::from("sid-secret-1"),
+            refresh_session_id: SecretString::from("rsid-secret-2"),
+            api_domain: "apiieu.ezvizlife.com".into(),
+            feature_code: "feature-code-3".into(),
+        }
+    }
+
+    #[test]
+    fn session_credentials_round_trip() {
+        let s = session();
+        let back = Session::from_credentials(&s.to_credentials()).unwrap();
+        assert_eq!(back.session_id.expose_secret(), "sid-secret-1");
+        assert_eq!(back.refresh_session_id.expose_secret(), "rsid-secret-2");
+        assert_eq!(back.api_domain, s.api_domain);
+        assert_eq!(back.feature_code, s.feature_code);
+    }
+
+    #[test]
+    fn missing_credential_key_is_auth() {
+        let mut c = session().to_credentials();
+        c.remove("refreshSessionId");
+        assert!(matches!(Session::from_credentials(&c), Err(ApiError::Auth)));
+        assert!(matches!(
+            Session::from_credentials(&BTreeMap::new()),
+            Err(ApiError::Auth)
+        ));
+    }
+
+    #[test]
+    fn session_debug_is_redacted() {
+        let text = format!("{:?}", session());
+        assert!(!text.contains("sid-secret-1"));
+        assert!(!text.contains("rsid-secret-2"));
+    }
+
+    #[test]
+    fn rpc_codes() {
+        assert_eq!(ApiError::Auth.rpc_code(), codes::AUTH);
+        assert_eq!(ApiError::MfaWrong.rpc_code(), codes::AUTH);
+        assert_eq!(ApiError::SessionExpired.rpc_code(), codes::AUTH);
+        assert_eq!(ApiError::Offline("x".into()).rpc_code(), codes::OFFLINE);
+        assert_eq!(ApiError::DeviceOffline.rpc_code(), codes::OFFLINE);
+        assert_eq!(ApiError::Timeout.rpc_code(), codes::TIMEOUT);
+        assert_eq!(ApiError::RateLimited.rpc_code(), codes::RATE_LIMITED);
+        assert_eq!(ApiError::NotSupported.rpc_code(), codes::NOT_SUPPORTED);
+        assert_eq!(
+            ApiError::Vendor { code: "1".into() }.rpc_code(),
+            codes::VENDOR
+        );
+        assert_eq!(ApiError::Protocol("x".into()).rpc_code(), codes::VENDOR);
+    }
+}

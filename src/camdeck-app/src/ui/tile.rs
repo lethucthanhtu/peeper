@@ -32,10 +32,15 @@ pub struct TileInput<'a> {
     pub debug: bool,
     /// The last capability probe failed before it could detect PTZ.
     pub ptz_probe_failed: bool,
+    /// The PTZ controls drive the matching cloud device, not the camera's own ONVIF PTZ.
+    pub ptz_via_cloud: bool,
 }
 
 /// The PTZ hint of a tile, if any.
 pub fn ptz_hint(input: &TileInput<'_>) -> Option<&'static str> {
+    if input.ptz_via_cloud {
+        return Some(crate::i18n::ptz_via_cloud());
+    }
     input.ptz_probe_failed.then_some(PTZ_PROBE_FAILED)
 }
 
@@ -276,10 +281,13 @@ mod tests {
             caps: None,
             debug: false,
             ptz_probe_failed: false,
+            ptz_via_cloud: false,
         };
         assert_eq!(ptz_hint(&input), None);
         input.ptz_probe_failed = true;
         assert_eq!(ptz_hint(&input), Some("Không dò được PTZ"));
+        input.ptz_via_cloud = true;
+        assert_eq!(ptz_hint(&input), Some("PTZ qua đám mây EZVIZ"));
     }
 
     #[test]

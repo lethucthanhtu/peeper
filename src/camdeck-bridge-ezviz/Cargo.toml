@@ -1,0 +1,37 @@
+[package]
+name = "camdeck-bridge-ezviz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "camdeck_bridge_ezviz"
+path = "src/lib.rs"
+
+[[bin]]
+name = "camdeck-bridge-ezviz"
+path = "src/main.rs"
+
+[dependencies]
+camdeck-bridge = { workspace = true, default-features = false }
+md-5.workspace = true
+reqwest = { workspace = true, features = ["rustls-no-provider", "json", "form", "query"] }
+rustls.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
+uuid.workspace = true
+
+[dev-dependencies]
+camdeck-bridge = { workspace = true, features = ["host"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true

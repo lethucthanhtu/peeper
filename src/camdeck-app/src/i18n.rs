@@ -103,6 +103,40 @@ pub fn account_action_failed(e: &Error) -> String {
     format!("Thao tác tài khoản thất bại: {}.", error_kind(e))
 }
 
+/// Presence of a cloud device in the bridges dialog.
+pub fn cloud_online(online: bool) -> &'static str {
+    if online {
+        "Trực tuyến"
+    } else {
+        "Ngoại tuyến"
+    }
+}
+
+/// The cloud device can pan and tilt.
+pub fn cloud_has_ptz() -> &'static str {
+    "Có PTZ"
+}
+
+/// Button that puts a cloud device on the grid.
+pub fn cloud_add() -> &'static str {
+    "Thêm vào lưới"
+}
+
+/// A cloud device that already has a tile.
+pub fn cloud_in_grid() -> &'static str {
+    "Đã có trên lưới"
+}
+
+/// A cloud device that is the same camera as the LAN camera `lan_name`.
+pub fn cloud_matches_lan(lan_name: &str) -> String {
+    format!("Trùng camera LAN «{lan_name}»: dùng video LAN, PTZ qua đám mây khi cần")
+}
+
+/// Tile hint while a LAN camera's PTZ goes through the EZVIZ cloud.
+pub fn ptz_via_cloud() -> &'static str {
+    "PTZ qua đám mây EZVIZ"
+}
+
 /// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render. If it cannot be
 /// read, logs one warning and keeps egui's default fonts.
 pub fn install_fonts(ctx: &egui::Context) {
@@ -159,6 +193,20 @@ mod tests {
         };
         assert_eq!(error_kind(&e), "lỗi nhà sản xuất");
         assert!(!snapshot_failed(&e).contains("FAKE-PASSWORD"));
+    }
+
+    #[test]
+    fn cloud_labels_are_vietnamese() {
+        assert_eq!(cloud_online(true), "Trực tuyến");
+        assert_eq!(cloud_online(false), "Ngoại tuyến");
+        assert_eq!(cloud_has_ptz(), "Có PTZ");
+        assert_eq!(cloud_add(), "Thêm vào lưới");
+        assert_eq!(cloud_in_grid(), "Đã có trên lưới");
+        assert_eq!(
+            cloud_matches_lan("Sân sau"),
+            "Trùng camera LAN «Sân sau»: dùng video LAN, PTZ qua đám mây khi cần"
+        );
+        assert_eq!(ptz_via_cloud(), "PTZ qua đám mây EZVIZ");
     }
 
     /// Every banner the wiring shows: Vietnamese only, never an error's details.

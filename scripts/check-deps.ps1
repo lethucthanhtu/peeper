@@ -23,4 +23,15 @@ foreach ($feat in 'build', 'build-license-gpl', 'avformat', 'avdevice', 'avfilte
 $lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal')
 if ($lines | Where-Object { $_ -match '\bwgpu' }) { throw 'camdeck-app depends on wgpu' }
 
+# 4. TLS lives only in camdeck-bridge-ezviz (ADR-0012). The app's normal tree must have none.
+$lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
+$tls = '^(rustls|ring|aws-lc|native-tls|openssl|hyper-rustls|tokio-rustls|rustls-platform-verifier|webpki)[ -]'
+$bad = $lines | Where-Object { $_ -match $tls } | Sort-Object -Unique
+if ($bad) { throw "camdeck-app pulls in a TLS crate: $($bad -join ', ')" }
+
+# 5. The EZVIZ bridge is out-of-process and standalone: wire types only, no other camdeck crate.
+$lines = Get-Tree @('-p', 'camdeck-bridge-ezviz', '-e', 'normal', '--prefix', 'none')
+$bad = $lines | Where-Object { $_ -match '^camdeck-' -and $_ -notmatch '^camdeck-bridge-ezviz ' -and $_ -notmatch '^camdeck-bridge ' } | Sort-Object -Unique
+if ($bad) { throw "camdeck-bridge-ezviz pulls in: $($bad -join ', ')" }
+
 Write-Host 'check-deps: OK'
