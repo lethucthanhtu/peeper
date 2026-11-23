@@ -1,13 +1,781 @@
 //! Owner: T23. UI: import.
 //!
-//! Signature stub from T21: `ui/mod.rs` already calls `show`, so T23 fills in the body
-//! without touching `ui/mod.rs`.
+//! One-time import from EZVIZ Studio (arch §6.3). The Studio folder is read-only: only
+//! `find_studio_profile` and `import_profile` touch it, and nothing is ever written there.
+//!
+//! Flow of the dialog: read the profile once when it opens, show the cameras and layout,
+//! scan the LAN (3 s) and match the Studio serials to the found devices. Matched cameras get
+//! their address filled in; for the others the user types an IP. "Nhập" turns the cameras that
+//! have an address into LAN cameras (preset `ezviz-h8c`, `needs_secret = true`) and sends
+//! [`Msg::ImportCameras`]. The secret is never asked here: the camera tile asks for it later.
+//!
+//! The services (data folder, discovery, tokio handle) come from the composition root through
+//! [`install`], like the other T23 dialogs. Without them the dialog still shows the preview and
+//! accepts typed addresses.
+
+use std::ffi::OsString;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use eframe::egui;
 
+use camdeck_config::import::{
+    ImportResult, ImportedCamera, StudioProfile, default_search_roots, find_studio_profile,
+    import_profile,
+};
+use camdeck_config::import_done::{ImportDone, read_import_done};
+use camdeck_config::model::CameraConfig;
+use camdeck_config::paths::DataDir;
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_core::traits::{DiscoveredDevice, Discovery};
+use camdeck_lan::discovery::match_serials;
+
+use super::settings::{DirRejected, accept_dir};
 use crate::state::{AppState, Msg};
 
-/// Body of the Import dialog window. Empty until T23.
-pub fn show(_ui: &mut egui::Ui, _state: &AppState) -> Vec<Msg> {
-    Vec::new()
+/// Preset of every imported camera (they are EZVIZ H8c).
+const IMPORT_PRESET: &str = "ezviz-h8c";
+/// Format version written to `import-done.toml`.
+const IMPORT_DONE_VERSION: u32 = 1;
+/// How long one discovery scan listens.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
+/// Dev-only override of the Studio folder (ignored by release builds).
+const STUDIO_DIR_ENV: &str = "CAMDECK_STUDIO_DIR";
+
+// ---------------------------------------------------------------------------------------
+// Services
+// ---------------------------------------------------------------------------------------
+
+/// What the import dialog needs from the composition root.
+pub struct ImportServices {
+    /// Where `import-done.toml` lives; read to tell the user about an earlier import.
+    pub data_dir: DataDir,
+    /// `None` when no provider can scan; the user then types every address.
+    pub discovery: Option<Arc<dyn Discovery>>,
+    /// Runs the scan.
+    pub handle: tokio::runtime::Handle,
+}
+
+fn services_id() -> egui::Id {
+    egui::Id::unique("camdeck.import.services")
+}
+
+/// Makes `services` available to [`show`]. Call once at startup.
+pub fn install(ctx: &egui::Context, services: ImportServices) {
+    ctx.data_mut(|d| d.insert_temp(services_id(), Arc::new(services)));
+}
+
+fn services(ctx: &egui::Context) -> Option<Arc<ImportServices>> {
+    ctx.data(|d| d.get_temp::<Arc<ImportServices>>(services_id()))
+}
+
+// ---------------------------------------------------------------------------------------
+// Studio folder lookup
+// ---------------------------------------------------------------------------------------
+
+/// Folders searched for a Studio profile. Debug builds honour `CAMDECK_STUDIO_DIR` (one path
+/// that replaces the defaults); release builds always use [`default_search_roots`].
+pub fn studio_roots() -> Vec<PathBuf> {
+    studio_roots_with(
+        cfg!(debug_assertions),
+        std::env::var_os(STUDIO_DIR_ENV),
+        default_search_roots,
+    )
+}
+
+fn studio_roots_with(
+    debug: bool,
+    override_dir: Option<OsString>,
+    defaults: impl FnOnce() -> Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    match override_dir {
+        Some(dir) if debug && !dir.is_empty() => vec![PathBuf::from(dir)],
+        _ => defaults(),
+    }
+}
+
+/// The first root that holds a Studio profile, with that root.
+fn first_profile(roots: &[PathBuf]) -> Option<(PathBuf, StudioProfile)> {
+    roots
+        .iter()
+        .find_map(|root| find_studio_profile(root).map(|p| (root.clone(), p)))
+}
+
+/// The profile to offer on first start: only while `import-done.toml` does not exist yet.
+pub fn should_offer(roots: &[PathBuf], dir: &DataDir) -> Option<StudioProfile> {
+    if read_import_done(dir).is_some() {
+        return None;
+    }
+    first_profile(roots).map(|(_, profile)| profile)
+}
+
+/// What the dialog found in the Studio folder.
+enum Loaded {
+    NotFound,
+    Failed(String),
+    Ready { root: PathBuf, result: ImportResult },
+}
+
+fn load_studio(roots: &[PathBuf]) -> Loaded {
+    let Some((root, profile)) = first_profile(roots) else {
+        return Loaded::NotFound;
+    };
+    match import_profile(&profile) {
+        Ok(result) => Loaded::Ready { root, result },
+        Err(e) => Loaded::Failed(e.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------------------
+
+fn serial_key(s: &str) -> String {
+    s.trim().to_ascii_lowercase()
+}
+
+/// Imported cameras that have an address, as LAN cameras with preset `ezviz-h8c` that still
+/// need their secret.
+///
+/// `matches` maps serial -> IP (discovered or typed by the user). Serials compare trimmed and
+/// case-insensitively; a serial that appears twice is imported once; cameras without a match
+/// are skipped.
+pub fn imported_to_configs(r: &ImportResult, matches: &[(String, IpAddr)]) -> Vec<CameraConfig> {
+    let preset = PresetKey::new(IMPORT_PRESET);
+    let user = camdeck_lan::presets::preset(&preset).and_then(|p| p.default_user.clone());
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for cam in &r.cameras {
+        let key = serial_key(&cam.serial);
+        if key.is_empty() || seen.contains(&key) {
+            continue;
+        }
+        let Some((_, ip)) = matches.iter().find(|(s, _)| serial_key(s) == key) else {
+            continue;
+        };
+        seen.push(key);
+        let name = match cam.name.trim() {
+            "" => cam.serial.trim(),
+            n => n,
+        };
+        let mut cfg = CameraConfig::new(
+            DeviceId::lan(&uuid::Uuid::new_v4().to_string()),
+            name,
+            ProviderId::new("lan"),
+            preset.clone(),
+            ip.to_string(),
+        );
+        cfg.username.clone_from(&user);
+        cfg.needs_secret = true;
+        out.push(cfg);
+    }
+    out
+}
+
+/// What to do with the Studio `PhotoPath`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PhotoDir {
+    /// Studio had no photo folder.
+    None,
+    /// CamDeck may write there; it becomes the snapshot folder.
+    Accepted(PathBuf),
+    /// Not applied, and why.
+    Skipped(PathBuf, DirRejected),
+}
+
+/// The Studio photo folder if [`accept_dir`] allows it (not on C:, absolute).
+pub fn photo_dir(r: &ImportResult) -> PhotoDir {
+    match &r.photo_path {
+        None => PhotoDir::None,
+        Some(p) => match accept_dir(p) {
+            Ok(dir) => PhotoDir::Accepted(dir),
+            Err(why) => PhotoDir::Skipped(p.clone(), why),
+        },
+    }
+}
+
+fn skipped_reason(why: DirRejected) -> &'static str {
+    match why {
+        DirRejected::SystemDrive => "nằm trên ổ hệ thống (C:)",
+        DirRejected::NotAbsolute => "không phải đường dẫn tuyệt đối",
+    }
+}
+
+/// The IP of a discovered device, when its endpoint host is an IP address.
+fn endpoint_ip(d: &DiscoveredDevice) -> Option<IpAddr> {
+    d.endpoint.host_str()?.trim_matches(['[', ']']).parse().ok()
+}
+
+/// For each imported camera, the address of the discovered device with the same serial.
+fn found_ips(cameras: &[ImportedCamera], found: &[DiscoveredDevice]) -> Vec<Option<IpAddr>> {
+    let serials: Vec<&str> = cameras.iter().map(|c| c.serial.as_str()).collect();
+    match_serials(&serials, found)
+        .into_iter()
+        .map(|(_, hit)| hit.and_then(|j| found.get(j)).and_then(endpoint_ip))
+        .collect()
+}
+
+/// `(serial, ip)` for every camera that has an address: the discovered one, else the typed one
+/// if it parses as an IP.
+fn address_matches(
+    cameras: &[ImportedCamera],
+    discovered: &[Option<IpAddr>],
+    typed: &[String],
+) -> Vec<(String, IpAddr)> {
+    cameras
+        .iter()
+        .enumerate()
+        .filter_map(|(i, cam)| {
+            let ip = discovered
+                .get(i)
+                .copied()
+                .flatten()
+                .or_else(|| typed.get(i).and_then(|t| t.trim().parse::<IpAddr>().ok()))?;
+            Some((cam.serial.clone(), ip))
+        })
+        .collect()
+}
+
+fn now_rfc3339() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
+fn import_done(root: &Path, r: &ImportResult) -> ImportDone {
+    ImportDone {
+        version: IMPORT_DONE_VERSION,
+        imported_at: now_rfc3339(),
+        source_root: root.to_path_buf(),
+        serials: r.cameras.iter().map(|c| c.serial.clone()).collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Dialog memory
+// ---------------------------------------------------------------------------------------
+
+type ScanResult = Result<Vec<DiscoveredDevice>, String>;
+/// Filled by the scan task when it finishes.
+type ScanSlot = Arc<Mutex<Option<ScanResult>>>;
+
+/// What the dialog remembers between frames; reset when the dialog is reopened.
+#[derive(Default)]
+struct ImportMemory {
+    opened: bool,
+    /// `ctx.cumulative_pass_nr()` of the last frame that drew the dialog.
+    last_pass: u64,
+    loaded: Option<Loaded>,
+    /// `imported_at` of an earlier import, if `import-done.toml` exists.
+    previous: Option<String>,
+    /// Typed address per imported camera (same index as `ImportResult::cameras`).
+    ips: Vec<String>,
+    scan: Option<ScanSlot>,
+    found: Option<ScanResult>,
+}
+
+type Shared = Arc<Mutex<ImportMemory>>;
+
+fn memory(ctx: &egui::Context) -> Shared {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.import.memory"))
+            .clone()
+    })
+}
+
+fn open(mem: &mut ImportMemory, ctx: &egui::Context, svc: Option<&ImportServices>) {
+    mem.opened = true;
+    mem.previous = svc
+        .and_then(|s| read_import_done(&s.data_dir))
+        .map(|d| d.imported_at);
+    let loaded = load_studio(&studio_roots());
+    if let Loaded::Ready { result, .. } = &loaded {
+        mem.ips = vec![String::new(); result.cameras.len()];
+    }
+    let scan_wanted = matches!(&loaded, Loaded::Ready { result, .. } if !result.cameras.is_empty());
+    mem.loaded = Some(loaded);
+    if scan_wanted {
+        start_scan(mem, ctx, svc);
+    }
+}
+
+/// Starts a scan on the runtime; the result lands in `mem.found` via [`poll_scan`].
+fn start_scan(mem: &mut ImportMemory, ctx: &egui::Context, svc: Option<&ImportServices>) {
+    mem.scan = None;
+    mem.found = None;
+    let Some(svc) = svc else { return };
+    let Some(discovery) = svc.discovery.clone() else {
+        return;
+    };
+    let slot: ScanSlot = Arc::default();
+    let (out, ctx) = (slot.clone(), ctx.clone());
+    svc.handle.spawn(async move {
+        let result = discovery
+            .scan(SCAN_TIMEOUT)
+            .await
+            .map_err(|e| e.to_string());
+        *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        ctx.request_repaint();
+    });
+    mem.scan = Some(slot);
+}
+
+fn poll_scan(mem: &mut ImportMemory) {
+    if mem.found.is_some() {
+        return;
+    }
+    if let Some(slot) = &mem.scan
+        && let Some(result) = slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+    {
+        mem.found = Some(result);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------------------
+
+const RED: egui::Color32 = egui::Color32::from_rgb(220, 70, 70);
+
+/// Body of the Import dialog window.
+pub fn show(ui: &mut egui::Ui, _state: &AppState) -> Vec<Msg> {
+    let ctx = ui.ctx().clone();
+    let svc = services(&ctx);
+    let shared = memory(&ctx);
+    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mem = &mut *guard;
+
+    // The dialog is not drawn while closed, so a gap in pass numbers means it was reopened.
+    let pass = ctx.cumulative_pass_nr();
+    if mem.opened && pass.saturating_sub(mem.last_pass) > 1 {
+        *mem = ImportMemory::default();
+    }
+    mem.last_pass = pass;
+    if !mem.opened {
+        open(mem, &ctx, svc.as_deref());
+    }
+    poll_scan(mem);
+
+    let can_scan = svc.as_ref().is_some_and(|s| s.discovery.is_some());
+    if svc.is_none() {
+        ui.weak("Chưa có dịch vụ quét mạng; hãy nhập địa chỉ IP thủ công.");
+    } else if !can_scan {
+        ui.weak("Không có bộ quét mạng; hãy nhập địa chỉ IP thủ công.");
+    }
+
+    let (msgs, rescan) = draw(ui, mem, can_scan);
+    if rescan {
+        start_scan(mem, &ctx, svc.as_deref());
+    }
+    msgs
+}
+
+/// Draws the dialog; returns the messages and whether "Quét lại" was pressed.
+fn draw(ui: &mut egui::Ui, mem: &mut ImportMemory, can_scan: bool) -> (Vec<Msg>, bool) {
+    let mut msgs = Vec::new();
+    let mut rescan = false;
+    let ImportMemory {
+        loaded,
+        previous,
+        ips,
+        scan,
+        found,
+        ..
+    } = mem;
+    let scanning = scan.is_some() && found.is_none();
+
+    let (root, result) = match loaded {
+        Some(Loaded::Ready { root, result }) => (root, result),
+        other => {
+            match other {
+                Some(Loaded::Failed(e)) => {
+                    ui.colored_label(RED, format!("Không đọc được dữ liệu EZVIZ Studio: {e}"));
+                }
+                _ => {
+                    ui.label("Không tìm thấy dữ liệu EZVIZ Studio.");
+                }
+            }
+            if ui.button("Đóng").clicked() {
+                msgs.push(Msg::CloseDialog);
+            }
+            return (msgs, false);
+        }
+    };
+
+    ui.label(format!("Nguồn: {}", root.display()));
+    if let Some(at) = previous {
+        ui.weak(format!(
+            "Đã nhập lần trước lúc {at}. Nhập lại sẽ thêm camera mới."
+        ));
+    }
+    if result.cameras.is_empty() {
+        ui.label("Không có camera nào trong dữ liệu EZVIZ Studio.");
+        if ui.button("Đóng").clicked() {
+            msgs.push(Msg::CloseDialog);
+        }
+        return (msgs, false);
+    }
+
+    // Preview: names, serials and addresses.
+    ui.strong(format!("Camera ({})", result.cameras.len()));
+    let found_list: &[DiscoveredDevice] = match &*found {
+        Some(Ok(devices)) => devices,
+        _ => &[],
+    };
+    let discovered = found_ips(&result.cameras, found_list);
+    egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| {
+            egui::Grid::new("camdeck.import.cameras")
+                .num_columns(3)
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.strong("Tên");
+                    ui.strong("Số sê-ri");
+                    ui.strong("Địa chỉ IP");
+                    ui.end_row();
+                    for (i, cam) in result.cameras.iter().enumerate() {
+                        ui.label(&cam.name);
+                        ui.label(&cam.serial);
+                        match (discovered.get(i).copied().flatten(), ips.get_mut(i)) {
+                            (Some(ip), _) => {
+                                ui.label(format!("{ip} (đã tìm thấy)"));
+                            }
+                            (None, Some(buf)) => {
+                                let invalid =
+                                    !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
+                                ui.horizontal(|ui| {
+                                    let mut edit = egui::TextEdit::singleline(buf)
+                                        .hint_text("Địa chỉ IP")
+                                        .desired_width(140.0);
+                                    if invalid {
+                                        edit = edit.text_color(RED);
+                                    }
+                                    ui.add(edit);
+                                    if invalid {
+                                        ui.colored_label(RED, "không hợp lệ");
+                                    }
+                                });
+                            }
+                            (None, None) => {
+                                ui.label("—");
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+
+    if let Some(layout) = &result.layout {
+        ui.label(format!(
+            "Bố cục Studio: {} ô, {} camera được gán",
+            layout.layout_count,
+            layout.slots.len()
+        ));
+    }
+
+    let photo = photo_dir(result);
+    match &photo {
+        PhotoDir::None => {}
+        PhotoDir::Accepted(p) => {
+            ui.label(format!("Thư mục ảnh: {} (sẽ được áp dụng)", p.display()));
+        }
+        PhotoDir::Skipped(p, why) => {
+            ui.weak(format!(
+                "Bỏ qua thư mục ảnh {}: {}",
+                p.display(),
+                skipped_reason(*why)
+            ));
+        }
+    }
+
+    ui.horizontal(|ui| {
+        if scanning {
+            ui.spinner();
+            ui.label("Đang quét mạng...");
+        } else if let Some(Err(e)) = &*found {
+            ui.colored_label(
+                RED,
+                format!("Quét mạng thất bại: {e}. Hãy nhập địa chỉ IP thủ công."),
+            );
+        } else if found.is_some() {
+            ui.label(format!("Tìm thấy {} thiết bị trên mạng.", found_list.len()));
+        }
+        if ui
+            .add_enabled(can_scan && !scanning, egui::Button::new("Quét lại"))
+            .clicked()
+        {
+            rescan = true;
+        }
+    });
+
+    let matches = address_matches(&result.cameras, &discovered, ips);
+    let configs = imported_to_configs(result, &matches);
+    ui.label(format!(
+        "Sẽ nhập {} camera. Camera chưa có địa chỉ IP sẽ bị bỏ qua; mật khẩu nhập sau.",
+        configs.len()
+    ));
+    ui.horizontal(|ui| {
+        let ready = !configs.is_empty();
+        if ui
+            .add_enabled(ready, egui::Button::new("Nhập"))
+            .on_disabled_hover_text("Cần địa chỉ IP cho ít nhất một camera.")
+            .clicked()
+        {
+            msgs.push(Msg::ImportCameras(configs, import_done(root, result)));
+            if let PhotoDir::Accepted(p) = photo {
+                msgs.push(Msg::SetSnapshotDir(Some(p)));
+            }
+            msgs.push(Msg::CloseDialog);
+        }
+        if ui.button("Bỏ qua").clicked() {
+            msgs.push(Msg::CloseDialog);
+        }
+    });
+    (msgs, rescan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use camdeck_config::import::ImportedLayout;
+    use camdeck_config::import_done::write_import_done;
+
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/studio");
+
+    fn cam(name: &str, serial: &str) -> ImportedCamera {
+        ImportedCamera {
+            name: name.into(),
+            serial: serial.into(),
+        }
+    }
+
+    fn result(cameras: Vec<ImportedCamera>) -> ImportResult {
+        ImportResult {
+            cameras,
+            layout: None,
+            photo_path: None,
+        }
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn import_marks_cameras_needs_secret_and_h8c() {
+        let r = result(vec![
+            cam("Cổng trước", "FAKESN0001"),
+            cam("Sân sau", "FAKESN0002"),
+        ]);
+        let configs = imported_to_configs(&r, &[("FAKESN0001".into(), ip("192.168.1.50"))]);
+        assert_eq!(configs.len(), 1, "the unmatched camera is skipped");
+        let c = &configs[0];
+        assert_eq!(c.preset, PresetKey::new("ezviz-h8c"));
+        assert!(c.needs_secret);
+        assert_eq!(c.host, "192.168.1.50");
+        assert_eq!(c.provider, ProviderId::new("lan"));
+        assert!(c.id.as_str().starts_with("lan:"));
+        assert_eq!(c.name, "Cổng trước");
+        assert_eq!(c.username.as_deref(), Some("admin"));
+    }
+
+    #[test]
+    fn serial_match_is_trimmed_and_case_insensitive() {
+        let r = result(vec![cam("A", " fakesn0001 ")]);
+        let configs = imported_to_configs(&r, &[("FakeSN0001  ".into(), ip("10.0.0.7"))]);
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0].host, "10.0.0.7");
+    }
+
+    #[test]
+    fn duplicate_serials_are_imported_once_with_fresh_ids() {
+        let r = result(vec![
+            cam("A", "FAKESN0001"),
+            cam("A again", "fakesn0001"),
+            cam("B", "FAKESN0002"),
+        ]);
+        let m = [
+            ("FAKESN0001".to_owned(), ip("10.0.0.1")),
+            ("FAKESN0002".to_owned(), ip("10.0.0.2")),
+        ];
+        let configs = imported_to_configs(&r, &m);
+        assert_eq!(configs.len(), 2);
+        assert_ne!(configs[0].id, configs[1].id);
+        assert_eq!(configs[0].name, "A");
+    }
+
+    #[test]
+    fn blank_name_falls_back_to_serial_and_blank_serial_is_skipped() {
+        let r = result(vec![cam("  ", "FAKESN0003"), cam("No serial", "")]);
+        let m = [
+            ("FAKESN0003".to_owned(), ip("10.0.0.3")),
+            (String::new(), ip("10.0.0.4")),
+        ];
+        let configs = imported_to_configs(&r, &m);
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0].name, "FAKESN0003");
+    }
+
+    #[test]
+    fn typed_addresses_fill_in_only_when_valid() {
+        let cameras = vec![
+            cam("A", "FAKESN0001"),
+            cam("B", "FAKESN0002"),
+            cam("C", "FAKESN0003"),
+        ];
+        let discovered = vec![Some(ip("10.0.0.1")), None, None];
+        let typed = vec!["ignored".to_owned(), " 10.0.0.2 ".into(), "10.0.0".into()];
+        let m = address_matches(&cameras, &discovered, &typed);
+        assert_eq!(
+            m,
+            vec![
+                ("FAKESN0001".to_owned(), ip("10.0.0.1")),
+                ("FAKESN0002".to_owned(), ip("10.0.0.2")),
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn photo_dir_on_c_is_skipped_and_other_drive_accepted() {
+        let with = |p: &str| ImportResult {
+            photo_path: Some(PathBuf::from(p)),
+            ..ImportResult::default()
+        };
+        assert_eq!(
+            photo_dir(&with(r"C:\Users\x\Pictures")),
+            PhotoDir::Skipped(
+                PathBuf::from(r"C:\Users\x\Pictures"),
+                DirRejected::SystemDrive
+            )
+        );
+        assert_eq!(
+            photo_dir(&with(r"E:\Photos")),
+            PhotoDir::Accepted(PathBuf::from(r"E:\Photos"))
+        );
+        assert_eq!(photo_dir(&ImportResult::default()), PhotoDir::None);
+    }
+
+    #[test]
+    fn relative_photo_path_is_skipped() {
+        let r = ImportResult {
+            photo_path: Some(PathBuf::from("photos")),
+            ..ImportResult::default()
+        };
+        assert_eq!(
+            photo_dir(&r),
+            PhotoDir::Skipped(PathBuf::from("photos"), DirRejected::NotAbsolute)
+        );
+    }
+
+    #[test]
+    fn studio_dir_override_only_in_debug_and_when_non_empty() {
+        let defaults = || vec![PathBuf::from("default-root")];
+        let over = || Some(OsString::from("override-root"));
+        assert_eq!(
+            studio_roots_with(true, over(), defaults),
+            vec![PathBuf::from("override-root")]
+        );
+        assert_eq!(studio_roots_with(false, over(), defaults), defaults());
+        assert_eq!(
+            studio_roots_with(true, Some(OsString::new()), defaults),
+            defaults()
+        );
+        assert_eq!(studio_roots_with(true, None, defaults), defaults());
+    }
+
+    fn data_dir(t: &tempfile::TempDir) -> DataDir {
+        DataDir::resolve(Some(t.path().join("data").into()), Path::new("E:\\unused"))
+    }
+
+    /// A Studio folder built from the synthetic fixtures, inside `base`.
+    fn synthetic_studio(base: &Path) -> PathBuf {
+        let root = base.join("Ezviz Studio");
+        let config = root.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let fixtures = Path::new(FIXTURES);
+        for file in [
+            "AppConfig.ini",
+            "DevInfoConfig.ini",
+            "PlayScene_fakeuser.ini",
+        ] {
+            std::fs::copy(fixtures.join(file), config.join(file)).unwrap();
+        }
+        std::fs::copy(fixtures.join("UserConfig.xml"), root.join("UserConfig.xml")).unwrap();
+        root
+    }
+
+    #[test]
+    fn no_studio_folder_means_no_offer() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = data_dir(&t);
+        let roots = vec![t.path().join("missing"), t.path().to_path_buf()];
+        assert_eq!(should_offer(&roots, &dir), None);
+        assert_eq!(should_offer(&[], &dir), None);
+        assert!(matches!(load_studio(&roots), Loaded::NotFound));
+    }
+
+    #[test]
+    fn offer_only_until_import_done_is_written() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = data_dir(&t);
+        let root = synthetic_studio(t.path());
+        let roots = vec![t.path().join("missing"), root.clone()];
+
+        let profile = should_offer(&roots, &dir).expect("offered on first start");
+        assert_eq!(profile.config_dir, root.join("config"));
+
+        let done = ImportDone {
+            version: 1,
+            imported_at: "2026-11-22T10:00:00Z".into(),
+            source_root: root,
+            serials: vec!["FAKESN0001".into()],
+        };
+        write_import_done(&dir, &done).unwrap();
+        assert_eq!(should_offer(&roots, &dir), None);
+    }
+
+    #[test]
+    fn synthetic_studio_folder_imports_to_h8c_configs() {
+        let t = tempfile::tempdir().unwrap();
+        let root = synthetic_studio(t.path());
+        let Loaded::Ready {
+            root: found_root,
+            result,
+        } = load_studio(std::slice::from_ref(&root))
+        else {
+            panic!("fixture folder should load");
+        };
+        assert_eq!(found_root, root);
+        let serials: Vec<&str> = result.cameras.iter().map(|c| c.serial.as_str()).collect();
+        assert_eq!(serials, ["FAKESN0001", "FAKESN0002", "FAKESN0003"]);
+
+        let matches = [
+            ("FAKESN0001".to_owned(), ip("192.168.1.10")),
+            ("fakesn0003".to_owned(), ip("192.168.1.12")),
+        ];
+        let configs = imported_to_configs(&result, &matches);
+        assert_eq!(configs.len(), 2);
+        assert!(configs.iter().all(|c| c.needs_secret));
+
+        let done = import_done(&root, &result);
+        assert_eq!(done.version, IMPORT_DONE_VERSION);
+        assert_eq!(done.serials.len(), 3);
+        assert_eq!(done.source_root, root);
+        assert!(done.imported_at.ends_with('Z'), "{}", done.imported_at);
+        assert!(!format!("{done:?}").contains("SENTINEL"));
+    }
+
+    #[test]
+    fn layout_type_is_available_for_the_summary() {
+        let l = ImportedLayout {
+            layout_count: 4,
+            slots: vec![(0, "FAKESN0001".into())],
+        };
+        assert_eq!((l.layout_count, l.slots.len()), (4, 1));
+    }
 }

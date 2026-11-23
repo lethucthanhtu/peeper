@@ -1,13 +1,1161 @@
 //! Owner: T23. UI: add_camera.
 //!
-//! Signature stub from T21: `ui/mod.rs` already calls `show`, so T23 fills in the body
-//! without touching `ui/mod.rs`.
+//! The "Thêm camera" dialog: a WS-Discovery scan list, the manual form, a connection test,
+//! and the list of existing LAN cameras with edit, delete and "change password".
+//!
+//! `show` only gets `&AppState`, so the services it needs (secret store, discovery, runtime
+//! handle) are put into egui temp memory once by [`install`]. Everything the dialog remembers
+//! between frames lives in one `Arc<Mutex<Memory>>` in egui temp memory.
+//!
+//! The secret lives only in the form buffer. [`submit_new`] moves it into the `SecretStore`
+//! and clears the buffer; `AppState` and the messages never carry it.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use eframe::egui;
 
-use crate::state::{AppState, Msg};
+use camdeck_config::model::CameraConfig;
+use camdeck_core::caps::Capabilities;
+use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
+use camdeck_core::secret::{SecretStore, SecretString};
+use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice, Discovery};
+use camdeck_lan::device::LanDevice;
+use camdeck_lan::presets::{preset, presets, suggest_preset};
 
-/// Body of the Add camera dialog window. Empty until T23.
-pub fn show(_ui: &mut egui::Ui, _state: &AppState) -> Vec<Msg> {
-    Vec::new()
+use crate::state::{AppState, CameraView, Msg};
+
+/// How long one WS-Discovery scan listens.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
+
+const GENERIC: &str = "generic";
+const OK_COLOR: egui::Color32 = egui::Color32::from_rgb(90, 180, 110);
+const ERR_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 100, 100);
+
+/// What the dialog needs from the composition root.
+pub struct AddCameraServices {
+    pub store: Arc<dyn SecretStore>,
+    /// `None` hides the scan list.
+    pub discovery: Option<Arc<dyn Discovery>>,
+    /// Runs scans and probes.
+    pub handle: tokio::runtime::Handle,
+}
+
+fn services_id() -> egui::Id {
+    egui::Id::unique("camdeck.add_camera.services")
+}
+
+/// Makes the services available to [`show`]. Call once at startup.
+pub fn install(ctx: &egui::Context, services: AddCameraServices) {
+    let services = Arc::new(services);
+    ctx.data_mut(|d| d.insert_temp(services_id(), services));
+}
+
+fn services(ctx: &egui::Context) -> Option<Arc<AddCameraServices>> {
+    ctx.data(|d| d.get_temp::<Arc<AddCameraServices>>(services_id()))
+}
+
+// ---------------------------------------------------------------------------------------
+// Pure form logic
+// ---------------------------------------------------------------------------------------
+
+/// The text buffers of the form. Ports are text so a half-typed value is not lost.
+#[derive(Clone)]
+pub struct CameraForm {
+    pub name: String,
+    pub host: String,
+    pub rtsp_port: String,
+    pub onvif_port: String,
+    pub username: String,
+    /// Preset key, a `camdeck_lan::presets` key such as `ezviz-h8c` or `generic`.
+    pub preset: String,
+    /// Only used with the `generic` preset.
+    pub main_path: String,
+    pub sub_path: String,
+    /// Never leaves this buffer except into the `SecretStore`.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for CameraForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CameraForm")
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("preset", &self.preset)
+            .field("secret", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for CameraForm {
+    fn default() -> Self {
+        CameraForm {
+            name: String::new(),
+            host: String::new(),
+            rtsp_port: String::new(),
+            onvif_port: String::new(),
+            username: String::new(),
+            preset: presets()
+                .first()
+                .map_or_else(|| GENERIC.to_owned(), |p| p.key.as_str().to_owned()),
+            main_path: String::new(),
+            sub_path: String::new(),
+            secret: String::new(),
+        }
+    }
+}
+
+impl CameraForm {
+    /// Loads a saved camera for editing. The secret field stays empty.
+    pub fn from_view(v: &CameraView) -> Self {
+        CameraForm {
+            name: v.name.clone(),
+            host: v.host.clone(),
+            rtsp_port: v.rtsp_port.to_string(),
+            onvif_port: v.onvif_port.to_string(),
+            username: v.username.clone().unwrap_or_default(),
+            preset: v.preset.as_str().to_owned(),
+            main_path: v.main_path.clone().unwrap_or_default(),
+            sub_path: v.sub_path.clone().unwrap_or_default(),
+            secret: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FormError {
+    MissingName,
+    MissingHost,
+    /// The host holds characters that would change the meaning of a URL.
+    BadHost,
+    BadPort,
+    /// A change-password request with an empty buffer.
+    EmptySecret,
+    /// The secret store refused; the text never contains the secret.
+    Store(String),
+}
+
+impl std::fmt::Display for FormError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FormError::MissingName => f.write_str("Hãy nhập tên camera."),
+            FormError::MissingHost => f.write_str("Hãy nhập địa chỉ IP hoặc tên máy."),
+            FormError::BadHost => f.write_str("Địa chỉ không hợp lệ."),
+            FormError::BadPort => f.write_str("Cổng không hợp lệ (1-65535)."),
+            FormError::EmptySecret => f.write_str("Hãy nhập mật khẩu."),
+            FormError::Store(e) => write!(f, "Không lưu được mật khẩu: {e}"),
+        }
+    }
+}
+
+fn store_error(e: impl std::fmt::Display) -> FormError {
+    FormError::Store(e.to_string())
+}
+
+fn non_empty(s: &str) -> Option<String> {
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_owned())
+}
+
+/// Empty means "use the default".
+fn parse_port(s: &str) -> Result<Option<u16>, FormError> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    match s.parse::<u16>() {
+        Ok(p) if p > 0 => Ok(Some(p)),
+        _ => Err(FormError::BadPort),
+    }
+}
+
+/// Validates the form and builds the config. `needs_secret` is `false`; callers set it.
+fn build_config(
+    form: &CameraForm,
+    id: DeviceId,
+    require_name: bool,
+) -> Result<CameraConfig, FormError> {
+    let name = form.name.trim();
+    if require_name && name.is_empty() {
+        return Err(FormError::MissingName);
+    }
+    let host = form.host.trim();
+    if host.is_empty() {
+        return Err(FormError::MissingHost);
+    }
+    if host.contains(['@', '/', '?', '#', '\\']) || host.contains(char::is_whitespace) {
+        return Err(FormError::BadHost);
+    }
+    let key = form.preset.trim();
+    let key = if key.is_empty() { GENERIC } else { key };
+    let mut cfg = CameraConfig::new(id, name, ProviderId::new("lan"), PresetKey::from(key), host);
+    if let Some(p) = parse_port(&form.rtsp_port)? {
+        cfg.rtsp_port = p;
+    }
+    if let Some(p) = parse_port(&form.onvif_port)? {
+        cfg.onvif_port = p;
+    }
+    cfg.username = non_empty(&form.username);
+    if key == GENERIC {
+        cfg.main_path = non_empty(&form.main_path);
+        cfg.sub_path = non_empty(&form.sub_path);
+    }
+    Ok(cfg)
+}
+
+/// Validates the form, stores the secret under a fresh `CredentialRef::lan(uuid)` (only when
+/// it is not empty) and returns `Msg::AddCamera` with the id `lan:<uuid>`.
+///
+/// `needs_secret` is set when no secret was given. The secret buffer is cleared on success;
+/// on any error it is left alone so the user can retry. Nothing is stored on a validation
+/// error.
+pub fn submit_new(form: &mut CameraForm, store: &dyn SecretStore) -> Result<Msg, FormError> {
+    let uuid = uuid::Uuid::new_v4().to_string();
+    let mut cfg = build_config(form, DeviceId::lan(&uuid), true)?;
+    let has_secret = !form.secret.is_empty();
+    if has_secret {
+        store
+            .set(
+                &CredentialRef::lan(&uuid),
+                &SecretString::from(form.secret.as_str()),
+            )
+            .map_err(store_error)?;
+    }
+    form.secret.clear();
+    cfg.needs_secret = !has_secret;
+    Ok(Msg::AddCamera(cfg))
+}
+
+/// Builds `Msg::EditCamera` from the edited form. The id, provider and `needs_secret` of
+/// `original` stay, so a host change (DHCP) keeps the layout slot and the stored secret.
+pub fn submit_edit(form: &CameraForm, original: &CameraView) -> Result<Msg, FormError> {
+    let mut cfg = build_config(form, original.id.clone(), true)?;
+    cfg.provider = original.provider.clone();
+    cfg.needs_secret = original.needs_secret;
+    Ok(Msg::EditCamera(cfg))
+}
+
+/// Stores a new secret for an existing LAN camera and clears the buffer on success.
+pub fn change_secret(
+    id: &DeviceId,
+    buffer: &mut String,
+    store: &dyn SecretStore,
+) -> Result<(), FormError> {
+    let uuid = id
+        .as_str()
+        .strip_prefix("lan:")
+        .ok_or_else(|| FormError::Store("not a LAN camera".into()))?;
+    if buffer.is_empty() {
+        return Err(FormError::EmptySecret);
+    }
+    store
+        .set(
+            &CredentialRef::lan(uuid),
+            &SecretString::from(buffer.as_str()),
+        )
+        .map_err(store_error)?;
+    buffer.clear();
+    Ok(())
+}
+
+/// Messages after a successful [`change_secret`]: leave the "needs a secret" state, then
+/// retry the tile.
+fn secret_changed_msgs(original: &CameraView) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    if original.needs_secret {
+        let mut cfg = CameraConfig::from(original);
+        cfg.needs_secret = false;
+        msgs.push(Msg::EditCamera(cfg));
+    }
+    msgs.push(Msg::Retry(original.id.clone()));
+    msgs
+}
+
+/// Fills the form from a scan result: host, ONVIF port, preset and name.
+fn apply_discovered(form: &mut CameraForm, d: &DiscoveredDevice) {
+    if let Some(host) = d.endpoint.host_str() {
+        host.clone_into(&mut form.host);
+    }
+    form.onvif_port = d.endpoint.port().map(|p| p.to_string()).unwrap_or_default();
+    if let Some(key) = suggested(d) {
+        key.as_str().clone_into(&mut form.preset);
+    }
+    let name = d
+        .name
+        .as_deref()
+        .or(d.model.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(name) = name {
+        name.clone_into(&mut form.name);
+    }
+}
+
+/// The preset of a scan result: the one the scan chose, else from the manufacturer.
+fn suggested(d: &DiscoveredDevice) -> Option<PresetKey> {
+    d.suggested_preset
+        .clone()
+        .or_else(|| d.manufacturer.as_deref().and_then(suggest_preset))
+}
+
+/// Pre-fills the username from the preset when the preset just changed and the field is empty.
+fn sync_preset_user(form: &mut CameraForm, prev: &mut String) {
+    if *prev == form.preset {
+        return;
+    }
+    prev.clone_from(&form.preset);
+    if form.username.trim().is_empty()
+        && let Some(user) =
+            preset(&PresetKey::from(form.preset.as_str())).and_then(|p| p.default_user.as_deref())
+    {
+        user.clone_into(&mut form.username);
+    }
+}
+
+/// One line about what a probe found.
+pub fn capabilities_summary(c: &Capabilities) -> String {
+    let mut parts = Vec::new();
+    if let Some(live) = &c.live {
+        let streams: Vec<String> = live
+            .streams
+            .iter()
+            .map(|s| {
+                let mut t = s.id.as_str().to_owned();
+                if let (Some(w), Some(h)) = (s.width, s.height) {
+                    t += &format!(" {w}x{h}");
+                }
+                if let Some(codec) = s.codec {
+                    t += &format!(" {codec:?}");
+                }
+                t
+            })
+            .collect();
+        parts.push(if streams.is_empty() {
+            "Xem trực tiếp".to_owned()
+        } else {
+            format!("Xem trực tiếp ({})", streams.join(", "))
+        });
+    }
+    if c.ptz.is_some() {
+        parts.push("PTZ".to_owned());
+    }
+    if c.snapshot.is_some() {
+        parts.push("Chụp ảnh".to_owned());
+    }
+    if c.audio.is_some() {
+        parts.push("Âm thanh".to_owned());
+    }
+    if parts.is_empty() {
+        "Chưa phát hiện khả năng nào".to_owned()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn spec_of(cfg: &CameraConfig) -> DeviceSpec {
+    DeviceSpec {
+        name: cfg.name.clone(),
+        host: cfg.host.clone(),
+        rtsp_port: cfg.rtsp_port,
+        onvif_port: cfg.onvif_port,
+        username: cfg.username.clone(),
+        preset: cfg.preset.clone(),
+        main_path: cfg.main_path.clone(),
+        sub_path: cfg.sub_path.clone(),
+        secret: None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Background work: scan and test
+// ---------------------------------------------------------------------------------------
+
+type Slot<T> = Arc<Mutex<T>>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Clone, Default)]
+enum ScanState {
+    #[default]
+    Idle,
+    Running,
+    Done(Result<Vec<DiscoveredDevice>, String>),
+}
+
+/// The result text never holds the secret.
+#[derive(Clone, Default)]
+enum TestState {
+    #[default]
+    Idle,
+    Running,
+    Done(Result<String, String>),
+}
+
+/// Starts one scan on the runtime. A later scan replaces the slot, so an older one that
+/// finishes late writes into a slot nobody reads.
+fn start_scan(ctx: &egui::Context, svc: &AddCameraServices, mem: &mut Memory) {
+    let Some(discovery) = svc.discovery.clone() else {
+        return;
+    };
+    let slot: Slot<ScanState> = Arc::new(Mutex::new(ScanState::Running));
+    mem.scan = slot.clone();
+    let ctx = ctx.clone();
+    let task = svc.handle.spawn(async move {
+        let result = discovery
+            .scan(SCAN_TIMEOUT)
+            .await
+            .map_err(|e| e.to_string());
+        *lock(&slot) = ScanState::Done(result);
+        ctx.request_repaint();
+    });
+    drop(task);
+}
+
+/// Probes the camera of the form. For a new camera the secret goes into a temporary
+/// credential that is deleted when the probe ends; for an existing camera the stored secret
+/// is used and nothing is written.
+fn start_test(
+    ctx: &egui::Context,
+    svc: &AddCameraServices,
+    form: &CameraForm,
+    existing: Option<&DeviceId>,
+) -> Result<Slot<TestState>, FormError> {
+    let cfg = build_config(form, DeviceId::lan("test"), false)?;
+    let (uuid, temporary) = match existing {
+        Some(id) => (
+            id.as_str()
+                .strip_prefix("lan:")
+                .unwrap_or(id.as_str())
+                .to_owned(),
+            false,
+        ),
+        None => (uuid::Uuid::new_v4().to_string(), true),
+    };
+    let cred = CredentialRef::lan(&uuid);
+    if temporary && !form.secret.is_empty() {
+        svc.store
+            .set(&cred, &SecretString::from(form.secret.as_str()))
+            .map_err(store_error)?;
+    }
+    let spec = spec_of(&cfg);
+    let store = svc.store.clone();
+    let slot: Slot<TestState> = Arc::new(Mutex::new(TestState::Running));
+    let out = slot.clone();
+    let ctx = ctx.clone();
+    let task = svc.handle.spawn(async move {
+        let result = match LanDevice::new(&uuid, spec, store.clone()) {
+            Ok(device) => device
+                .probe()
+                .await
+                .map(|c| capabilities_summary(&c))
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if temporary {
+            // Blocking keyring call; the result does not matter (NotFound when no secret).
+            let _ = tokio::task::spawn_blocking(move || store.delete(&cred)).await;
+        }
+        *lock(&out) = TestState::Done(result);
+        ctx.request_repaint();
+    });
+    drop(task);
+    Ok(slot)
+}
+
+// ---------------------------------------------------------------------------------------
+// Dialog memory and drawing
+// ---------------------------------------------------------------------------------------
+
+struct Status {
+    ok: bool,
+    text: String,
+}
+
+impl Status {
+    fn ok(text: &str) -> Self {
+        Status {
+            ok: true,
+            text: text.to_owned(),
+        }
+    }
+
+    fn err(e: &FormError) -> Self {
+        Status {
+            ok: false,
+            text: e.to_string(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Memory {
+    /// `ctx.cumulative_pass_nr()` of the last frame that drew the dialog. A gap means the
+    /// dialog was closed in between, so everything starts over.
+    last_pass: Option<u64>,
+    scan_started: bool,
+    scan: Slot<ScanState>,
+    test: Slot<TestState>,
+    form: CameraForm,
+    prev_preset: String,
+    /// The camera being edited; `None` adds a new one.
+    editing: Option<DeviceId>,
+    /// Buffer of the "Đổi mật khẩu" field.
+    new_secret: String,
+    confirm_delete: Option<DeviceId>,
+    status: Option<Status>,
+}
+
+type Shared = Arc<Mutex<Memory>>;
+
+fn memory(ctx: &egui::Context) -> Shared {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.add_camera.memory"))
+            .clone()
+    })
+}
+
+/// Back to an empty "add" form. The scan result stays.
+fn reset_form(mem: &mut Memory) {
+    mem.form = CameraForm::default();
+    mem.prev_preset.clear();
+    mem.editing = None;
+    mem.new_secret.clear();
+    mem.confirm_delete = None;
+    mem.status = None;
+    mem.test = Slot::default();
+}
+
+fn begin_edit(mem: &mut Memory, cam: &CameraView) {
+    reset_form(mem);
+    mem.form = CameraForm::from_view(cam);
+    mem.prev_preset.clone_from(&mem.form.preset);
+    mem.editing = Some(cam.id.clone());
+}
+
+/// Body of the Add camera dialog window.
+pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+    let ctx = ui.ctx().clone();
+    let svc = services(&ctx);
+    let shared = memory(&ctx);
+    let mut guard = lock(&shared);
+    let mem = &mut *guard;
+    let mut msgs = Vec::new();
+
+    let pass = ctx.cumulative_pass_nr();
+    if mem.last_pass.is_none_or(|p| pass.saturating_sub(p) > 1) {
+        *mem = Memory::default();
+    }
+    mem.last_pass = Some(pass);
+    if !mem.scan_started
+        && let Some(svc) = &svc
+        && svc.discovery.is_some()
+    {
+        mem.scan_started = true;
+        start_scan(&ctx, svc, mem);
+    }
+    if mem
+        .editing
+        .as_ref()
+        .is_some_and(|id| state.camera(id).is_none())
+    {
+        reset_form(mem);
+    }
+
+    ui.set_min_width(440.0);
+    if svc.is_none() {
+        ui.weak("Chưa sẵn sàng");
+    }
+    camera_list(ui, state, mem, &mut msgs);
+    if mem.editing.is_none() {
+        scan_section(ui, &ctx, svc.as_deref(), mem);
+    }
+    form_section(ui, mem);
+    actions(ui, &ctx, state, svc.as_deref(), mem, &mut msgs);
+    if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
+        secret_section(ui, svc.as_deref(), original, mem, &mut msgs);
+    }
+    result_lines(ui, mem);
+    msgs
+}
+
+/// Existing LAN cameras with "Sửa" and "Xoá" (the second click confirms).
+fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut Memory, msgs: &mut Vec<Msg>) {
+    let cams: Vec<&CameraView> = state
+        .cameras
+        .iter()
+        .filter(|c| c.provider.as_str() == "lan")
+        .collect();
+    if cams.is_empty() {
+        return;
+    }
+    ui.strong("Camera đã thêm");
+    egui::ScrollArea::vertical()
+        .id_salt("camdeck.add_camera.list")
+        .max_height(120.0)
+        .show(ui, |ui| {
+            for cam in cams {
+                ui.horizontal(|ui| {
+                    ui.label(&cam.name);
+                    ui.weak(&cam.host);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);
+                        let label = if confirming {
+                            "Xác nhận xoá"
+                        } else {
+                            "Xoá"
+                        };
+                        if ui.button(label).clicked() {
+                            if confirming {
+                                msgs.push(Msg::RemoveCamera(cam.id.clone()));
+                                if mem.editing.as_ref() == Some(&cam.id) {
+                                    reset_form(mem);
+                                }
+                                mem.confirm_delete = None;
+                            } else {
+                                mem.confirm_delete = Some(cam.id.clone());
+                            }
+                        }
+                        if ui.button("Sửa").clicked() {
+                            begin_edit(mem, cam);
+                        }
+                    });
+                });
+            }
+        });
+    ui.separator();
+}
+
+fn scan_section(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    svc: Option<&AddCameraServices>,
+    mem: &mut Memory,
+) {
+    let Some(svc) = svc.filter(|s| s.discovery.is_some()) else {
+        return;
+    };
+    let scan = lock(&mem.scan).clone();
+    let running = matches!(scan, ScanState::Running);
+    ui.horizontal(|ui| {
+        ui.strong("Camera tìm thấy trên mạng");
+        if ui
+            .add_enabled(!running, egui::Button::new("Quét lại"))
+            .clicked()
+        {
+            start_scan(ctx, svc, mem);
+        }
+    });
+    let mut picked = None;
+    match &scan {
+        ScanState::Idle => {}
+        ScanState::Running => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Đang quét…");
+            });
+        }
+        ScanState::Done(Err(e)) => {
+            ui.colored_label(ERR_COLOR, format!("Quét thất bại: {e}"));
+        }
+        ScanState::Done(Ok(list)) if list.is_empty() => {
+            ui.weak("Không tìm thấy camera nào. Bạn có thể nhập tay bên dưới.");
+        }
+        ScanState::Done(Ok(list)) => {
+            egui::ScrollArea::vertical()
+                .id_salt("camdeck.add_camera.scan")
+                .max_height(140.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("camdeck.add_camera.scan_grid")
+                        .num_columns(5)
+                        .spacing([10.0, 4.0])
+                        .show(ui, |ui| {
+                            for (i, d) in list.iter().enumerate() {
+                                ui.label(d.manufacturer.as_deref().unwrap_or("?"));
+                                ui.label(d.model.as_deref().unwrap_or("?"));
+                                ui.label(d.endpoint.host_str().unwrap_or("?"));
+                                match suggested(d) {
+                                    Some(k) => ui.label(k.as_str()),
+                                    None => ui.weak("-"),
+                                };
+                                if ui.button("Chọn").clicked() {
+                                    picked = Some(i);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+        }
+    }
+    if let (Some(i), ScanState::Done(Ok(list))) = (picked, &scan)
+        && let Some(d) = list.get(i)
+    {
+        apply_discovered(&mut mem.form, d);
+    }
+    ui.separator();
+}
+
+fn text_row(ui: &mut egui::Ui, label: &str, buf: &mut String, width: f32) {
+    ui.label(label);
+    ui.add(egui::TextEdit::singleline(buf).desired_width(width));
+    ui.end_row();
+}
+
+fn form_section(ui: &mut egui::Ui, mem: &mut Memory) {
+    let editing = mem.editing.is_some();
+    ui.strong(if editing {
+        "Sửa camera"
+    } else {
+        "Thêm thủ công"
+    });
+    let form = &mut mem.form;
+    egui::Grid::new("camdeck.add_camera.form")
+        .num_columns(2)
+        .spacing([10.0, 6.0])
+        .show(ui, |ui| {
+            text_row(ui, "Tên", &mut form.name, 240.0);
+            text_row(ui, "Địa chỉ IP", &mut form.host, 240.0);
+            text_row(ui, "Cổng RTSP", &mut form.rtsp_port, 80.0);
+            text_row(ui, "Cổng ONVIF", &mut form.onvif_port, 80.0);
+            text_row(ui, "Tên đăng nhập", &mut form.username, 160.0);
+            ui.label("Loại camera");
+            egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
+                .selected_text(form.preset.as_str())
+                .show_ui(ui, |ui| {
+                    for p in presets() {
+                        ui.selectable_value(
+                            &mut form.preset,
+                            p.key.as_str().to_owned(),
+                            p.key.as_str(),
+                        );
+                    }
+                });
+            ui.end_row();
+            if form.preset == GENERIC {
+                text_row(ui, "Đường dẫn luồng chính", &mut form.main_path, 240.0);
+                text_row(ui, "Đường dẫn luồng phụ", &mut form.sub_path, 240.0);
+            }
+            if !editing {
+                ui.label("Mật khẩu / mã xác minh");
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.secret)
+                        .password(true)
+                        .desired_width(160.0),
+                );
+                ui.end_row();
+            }
+        });
+    sync_preset_user(&mut mem.form, &mut mem.prev_preset);
+    let hint =
+        preset(&PresetKey::from(mem.form.preset.as_str())).and_then(|p| p.hint_vi.as_deref());
+    if let Some(hint) = hint {
+        ui.label(egui::RichText::new(hint).italics());
+    }
+}
+
+fn actions(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    state: &AppState,
+    svc: Option<&AddCameraServices>,
+    mem: &mut Memory,
+    msgs: &mut Vec<Msg>,
+) {
+    let original = mem.editing.as_ref().and_then(|id| state.camera(id));
+    let testing = matches!(*lock(&mem.test), TestState::Running);
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(svc.is_some() && !testing, egui::Button::new("Thử"))
+            .clicked()
+            && let Some(svc) = svc
+        {
+            match start_test(ctx, svc, &mem.form, mem.editing.as_ref()) {
+                Ok(slot) => {
+                    mem.test = slot;
+                    mem.status = None;
+                }
+                Err(e) => mem.status = Some(Status::err(&e)),
+            }
+        }
+        match original {
+            Some(original) => {
+                if ui.button("Lưu").clicked() {
+                    match submit_edit(&mem.form, original) {
+                        Ok(msg) => {
+                            msgs.push(msg);
+                            msgs.push(Msg::CloseDialog);
+                            reset_form(mem);
+                        }
+                        Err(e) => mem.status = Some(Status::err(&e)),
+                    }
+                }
+                if ui.button("Huỷ sửa").clicked() {
+                    reset_form(mem);
+                }
+            }
+            None => {
+                if ui
+                    .add_enabled(svc.is_some(), egui::Button::new("Thêm"))
+                    .clicked()
+                    && let Some(svc) = svc
+                {
+                    match submit_new(&mut mem.form, svc.store.as_ref()) {
+                        Ok(msg) => {
+                            msgs.push(msg);
+                            msgs.push(Msg::CloseDialog);
+                            reset_form(mem);
+                        }
+                        Err(e) => mem.status = Some(Status::err(&e)),
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// "Đổi mật khẩu" for the camera being edited.
+fn secret_section(
+    ui: &mut egui::Ui,
+    svc: Option<&AddCameraServices>,
+    original: &CameraView,
+    mem: &mut Memory,
+    msgs: &mut Vec<Msg>,
+) {
+    ui.separator();
+    ui.strong("Đổi mật khẩu");
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut mem.new_secret)
+                .password(true)
+                .hint_text("Mật khẩu / mã xác minh mới")
+                .desired_width(200.0),
+        );
+        let can = svc.is_some() && !mem.new_secret.is_empty();
+        if ui
+            .add_enabled(can, egui::Button::new("Đổi mật khẩu"))
+            .clicked()
+            && let Some(svc) = svc
+        {
+            match change_secret(&original.id, &mut mem.new_secret, svc.store.as_ref()) {
+                Ok(()) => {
+                    msgs.extend(secret_changed_msgs(original));
+                    mem.status = Some(Status::ok("Đã lưu mật khẩu mới."));
+                }
+                Err(e) => mem.status = Some(Status::err(&e)),
+            }
+        }
+    });
+}
+
+/// The test result and the last status line.
+fn result_lines(ui: &mut egui::Ui, mem: &Memory) {
+    match lock(&mem.test).clone() {
+        TestState::Idle => {}
+        TestState::Running => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Đang thử kết nối…");
+            });
+        }
+        TestState::Done(Ok(summary)) => {
+            ui.colored_label(OK_COLOR, format!("Kết nối được. {summary}"));
+        }
+        TestState::Done(Err(e)) => {
+            ui.colored_label(ERR_COLOR, format!("Không kết nối được: {e}"));
+        }
+    }
+    if let Some(s) = &mem.status {
+        ui.colored_label(if s.ok { OK_COLOR } else { ERR_COLOR }, &s.text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use camdeck_config::model::{Config, Layout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_core::caps::{Codec, LiveCaps, PtzCaps, StreamId, StreamInfo};
+    use camdeck_core::secret::{InMemorySecretStore, SecretError};
+    use secrecy::ExposeSecret;
+
+    use super::*;
+    use crate::state::update;
+
+    const FAKE: &str = "FAKE-CODE-123";
+
+    fn form(secret: &str) -> CameraForm {
+        CameraForm {
+            name: "Cổng trước".into(),
+            host: "192.0.2.10".into(),
+            username: "admin".into(),
+            secret: secret.into(),
+            ..CameraForm::default()
+        }
+    }
+
+    fn view() -> CameraView {
+        CameraView {
+            id: DeviceId::lan("6f1c"),
+            name: "Cổng".into(),
+            provider: ProviderId::new("lan"),
+            preset: PresetKey::from("ezviz-h8c"),
+            host: "192.0.2.10".into(),
+            rtsp_port: 554,
+            onvif_port: 80,
+            username: Some("admin".into()),
+            main_path: None,
+            sub_path: None,
+            needs_secret: true,
+        }
+    }
+
+    fn config_of(msg: Msg) -> CameraConfig {
+        match msg {
+            Msg::AddCamera(c) | Msg::EditCamera(c) => c,
+            other => panic!("expected AddCamera or EditCamera, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn form_never_keeps_secret_in_state() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = DataDir::resolve(Some(tmp.path().as_os_str().to_owned()), tmp.path());
+        let mut state = AppState::new(&dir, &Config::default(), Layout::default());
+        let store = InMemorySecretStore::new();
+        let mut form = form(FAKE);
+
+        let msg = submit_new(&mut form, &store).expect("valid form");
+        assert!(
+            !format!("{msg:?}").contains(FAKE),
+            "message carries no secret"
+        );
+        let cfg = config_of(msg);
+        let id = cfg.id.clone();
+        assert!(!cfg.needs_secret, "a secret was given");
+        let _effects = update(&mut state, Msg::AddCamera(cfg));
+
+        assert!(
+            !format!("{state:?}").contains(FAKE),
+            "state carries no secret"
+        );
+        assert!(form.secret.is_empty(), "buffer cleared");
+        let uuid = id.as_str().strip_prefix("lan:").expect("lan id");
+        let stored = store.get(&CredentialRef::lan(uuid)).expect("stored");
+        assert_eq!(stored.expose_secret(), FAKE);
+        assert!(state.camera(&id).is_some());
+    }
+
+    #[test]
+    fn submit_new_without_secret_marks_needs_secret() {
+        let store = InMemorySecretStore::new();
+        let cfg = config_of(submit_new(&mut form(""), &store).expect("valid"));
+        assert!(cfg.needs_secret);
+        let uuid = cfg.id.as_str().strip_prefix("lan:").expect("lan id");
+        assert_eq!(
+            store.get(&CredentialRef::lan(uuid)).err(),
+            Some(SecretError::NotFound)
+        );
+    }
+
+    #[test]
+    fn submit_new_rejects_missing_name_and_host() {
+        let store = InMemorySecretStore::new();
+        let mut f = form(FAKE);
+        f.host = "  ".into();
+        assert_eq!(
+            submit_new(&mut f, &store).err(),
+            Some(FormError::MissingHost)
+        );
+        assert_eq!(f.secret, FAKE, "buffer kept for a retry");
+
+        let mut f = form(FAKE);
+        f.name.clear();
+        assert_eq!(
+            submit_new(&mut f, &store).err(),
+            Some(FormError::MissingName)
+        );
+    }
+
+    #[test]
+    fn submit_new_rejects_bad_ports_and_hosts() {
+        let store = InMemorySecretStore::new();
+        for port in ["abc", "0", "70000", "-1"] {
+            let mut f = form("");
+            f.rtsp_port = port.into();
+            assert_eq!(
+                submit_new(&mut f, &store).err(),
+                Some(FormError::BadPort),
+                "{port}"
+            );
+        }
+        let mut f = form("");
+        f.host = "http://192.0.2.10".into();
+        assert_eq!(submit_new(&mut f, &store).err(), Some(FormError::BadHost));
+    }
+
+    #[test]
+    fn submit_new_keeps_buffer_when_store_fails() {
+        let store = InMemorySecretStore::new();
+        store.set_unavailable(true);
+        let mut f = form(FAKE);
+        assert!(matches!(
+            submit_new(&mut f, &store),
+            Err(FormError::Store(_))
+        ));
+        assert_eq!(f.secret, FAKE);
+    }
+
+    #[test]
+    fn submit_new_defaults_ports_and_paths_only_for_generic() {
+        let store = InMemorySecretStore::new();
+        let mut f = form("");
+        f.main_path = "/ignored".into();
+        let cfg = config_of(submit_new(&mut f, &store).expect("valid"));
+        assert_eq!(cfg.rtsp_port, 554);
+        assert_eq!(cfg.onvif_port, 80);
+        assert_eq!(cfg.provider.as_str(), "lan");
+        assert!(cfg.main_path.is_none(), "paths only apply to generic");
+
+        let mut f = form("");
+        f.preset = "generic".into();
+        f.rtsp_port = " 8554 ".into();
+        f.main_path = "/live/main".into();
+        f.sub_path = "  ".into();
+        f.username.clear();
+        let cfg = config_of(submit_new(&mut f, &store).expect("valid"));
+        assert_eq!(cfg.rtsp_port, 8554);
+        assert_eq!(cfg.main_path.as_deref(), Some("/live/main"));
+        assert!(cfg.sub_path.is_none());
+        assert!(cfg.username.is_none());
+    }
+
+    #[test]
+    fn submit_edit_keeps_id_and_changes_host() {
+        let original = view();
+        let mut f = CameraForm::from_view(&original);
+        assert!(f.secret.is_empty(), "edit form has no secret");
+        f.host = "192.0.2.77".into();
+        let cfg = config_of(submit_edit(&f, &original).expect("valid"));
+        assert_eq!(cfg.id, original.id);
+        assert_eq!(cfg.provider, original.provider);
+        assert_eq!(cfg.host, "192.0.2.77");
+        assert!(cfg.needs_secret, "needs_secret stays as it was");
+    }
+
+    #[test]
+    fn change_secret_stores_and_clears_buffer() {
+        let store = InMemorySecretStore::new();
+        let id = DeviceId::lan("6f1c");
+        let mut buf = FAKE.to_owned();
+        change_secret(&id, &mut buf, &store).expect("stored");
+        assert!(buf.is_empty());
+        let stored = store.get(&CredentialRef::lan("6f1c")).expect("stored");
+        assert_eq!(stored.expose_secret(), FAKE);
+    }
+
+    #[test]
+    fn change_secret_rejects_empty_and_foreign_ids() {
+        let store = InMemorySecretStore::new();
+        let mut empty = String::new();
+        assert_eq!(
+            change_secret(&DeviceId::lan("6f1c"), &mut empty, &store),
+            Err(FormError::EmptySecret)
+        );
+        let mut buf = FAKE.to_owned();
+        let bridge = DeviceId::bridge("fake", "CAM-1");
+        assert!(matches!(
+            change_secret(&bridge, &mut buf, &store),
+            Err(FormError::Store(_))
+        ));
+        assert_eq!(buf, FAKE, "buffer kept on error");
+    }
+
+    #[test]
+    fn secret_changed_edits_only_when_needed() {
+        let needing = view();
+        let msgs = secret_changed_msgs(&needing);
+        assert_eq!(msgs.len(), 2);
+        assert!(matches!(&msgs[0], Msg::EditCamera(c) if !c.needs_secret && c.id == needing.id));
+        assert!(matches!(&msgs[1], Msg::Retry(id) if id == &needing.id));
+
+        let ready = CameraView {
+            needs_secret: false,
+            ..view()
+        };
+        let msgs = secret_changed_msgs(&ready);
+        assert_eq!(msgs.len(), 1);
+        assert!(matches!(&msgs[0], Msg::Retry(_)));
+    }
+
+    #[test]
+    fn username_prefills_from_preset_only_when_empty() {
+        let mut f = CameraForm::default();
+        let mut prev = String::new();
+        sync_preset_user(&mut f, &mut prev);
+        assert_eq!(f.username, "admin", "first frame fills the default user");
+
+        f.username.clear();
+        f.preset = "generic".into();
+        sync_preset_user(&mut f, &mut prev);
+        assert!(f.username.is_empty(), "generic has no default user");
+
+        f.preset = "dahua-imou".into();
+        sync_preset_user(&mut f, &mut prev);
+        assert_eq!(f.username, "admin");
+
+        f.username = "root".into();
+        f.preset = "ezviz-h8c".into();
+        sync_preset_user(&mut f, &mut prev);
+        assert_eq!(f.username, "root", "a typed user is kept");
+    }
+
+    #[test]
+    fn picking_a_scan_result_fills_the_form() {
+        let d = DiscoveredDevice {
+            endpoint: "http://192.0.2.5:8000/onvif/device_service"
+                .parse()
+                .expect("url"),
+            manufacturer: Some("EZVIZ".into()),
+            model: Some("CS-H8c".into()),
+            name: None,
+            serial: None,
+            suggested_preset: None,
+        };
+        let mut f = CameraForm::default();
+        apply_discovered(&mut f, &d);
+        assert_eq!(f.host, "192.0.2.5");
+        assert_eq!(f.onvif_port, "8000");
+        assert_eq!(f.preset, "ezviz-h8c", "preset from the manufacturer");
+        assert_eq!(f.name, "CS-H8c", "name falls back to the model");
+    }
+
+    #[test]
+    fn summary_lists_what_the_probe_found() {
+        let caps = Capabilities {
+            live: Some(LiveCaps {
+                streams: vec![StreamInfo {
+                    id: StreamId::Main,
+                    codec: Some(Codec::H264),
+                    width: Some(1920),
+                    height: Some(1080),
+                }],
+            }),
+            ptz: Some(PtzCaps::default()),
+            ..Capabilities::default()
+        };
+        let s = capabilities_summary(&caps);
+        assert!(s.contains("main 1920x1080 H264"), "{s}");
+        assert!(s.contains("PTZ"), "{s}");
+        assert!(!s.contains("Âm thanh"), "{s}");
+        assert_eq!(
+            capabilities_summary(&Capabilities::default()),
+            "Chưa phát hiện khả năng nào"
+        );
+    }
+
+    #[test]
+    fn debug_of_form_hides_the_secret() {
+        assert!(!format!("{:?}", form(FAKE)).contains(FAKE));
+    }
 }
