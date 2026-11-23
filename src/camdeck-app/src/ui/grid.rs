@@ -1,1 +1,393 @@
 //! Owner: T21. UI: grid.
+//!
+//! The 1/4/9/16 grid of the current page. It tells each tile its size in physical pixels,
+//! which tiles are visible and which stream to play, and uploads new frames to GL textures.
+//! Everything it remembers between frames lives in egui temp memory ([`GridMemory`]).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use eframe::egui;
+
+use camdeck_config::model::{Grid, Layout};
+use camdeck_core::caps::{Capabilities, StreamId};
+use camdeck_core::frame::TileSize;
+use camdeck_core::ids::DeviceId;
+use camdeck_media::path::{DecodePath, TileView};
+use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream};
+
+use super::{GAP, TileSource, tile};
+use crate::gl_upload::TileTextures;
+use crate::state::{AppState, CameraView, Msg};
+
+/// Smallest target size sent to a tile, so a collapsed window never asks for 0×0.
+const MIN_TARGET_PX: u32 = 16;
+
+/// The `choose_stream` layout for the grid, or `Fullscreen` when a tile fills the grid.
+pub fn layout_kind(grid: Grid, fullscreen: bool) -> LayoutKind {
+    match (fullscreen, grid) {
+        (true, _) => LayoutKind::Fullscreen,
+        (false, Grid::G1) => LayoutKind::One,
+        (false, Grid::G4) => LayoutKind::Four,
+        (false, Grid::G9) => LayoutKind::Nine,
+        (false, Grid::G16) => LayoutKind::Sixteen,
+    }
+}
+
+/// Visibility of every device in the layout: visible only when it sits on the current page,
+/// is not hidden behind a fullscreen tile, and the window is not minimised.
+pub fn visibility(
+    layout: &Layout,
+    page: usize,
+    fullscreen: Option<usize>,
+    minimized: bool,
+) -> HashMap<DeviceId, bool> {
+    let mut out = HashMap::new();
+    for (p, slots) in layout.pages.iter().enumerate() {
+        for (slot, id) in slots.iter().enumerate() {
+            let Some(id) = id else { continue };
+            let shown = !minimized && p == page && fullscreen.is_none_or(|f| f == slot);
+            *out.entry(id.clone()).or_insert(false) |= shown;
+        }
+    }
+    out
+}
+
+/// Screen rect of every drawn slot: the whole grid, or only the fullscreen slot.
+pub fn tile_rects(
+    area: egui::Rect,
+    grid: Grid,
+    fullscreen: Option<usize>,
+) -> Vec<(usize, egui::Rect)> {
+    let n = grid.tiles();
+    if let Some(slot) = fullscreen.filter(|s| *s < n) {
+        return vec![(slot, area)];
+    }
+    let cols = (n as f32).sqrt().round().max(1.0) as usize;
+    let rows = n.div_ceil(cols);
+    let w = ((area.width() - GAP * (cols as f32 - 1.0)) / cols as f32).max(0.0);
+    let h = ((area.height() - GAP * (rows as f32 - 1.0)) / rows as f32).max(0.0);
+    (0..n)
+        .map(|i| {
+            let (r, c) = (i / cols, i % cols);
+            let min = area.min + egui::vec2(c as f32 * (w + GAP), r as f32 * (h + GAP));
+            (i, egui::Rect::from_min_size(min, egui::vec2(w, h)))
+        })
+        .collect()
+}
+
+/// A tile rect in physical pixels.
+pub fn physical_size(rect: egui::Rect, pixels_per_point: f32) -> TileSize {
+    let px = |v: f32| ((v * pixels_per_point).round().max(0.0) as u32).max(MIN_TARGET_PX);
+    TileSize {
+        w: px(rect.width()),
+        h: px(rect.height()),
+    }
+}
+
+/// The stream a tile should play now. Capabilities win over the camera config when known.
+pub fn want_stream(
+    kind: LayoutKind,
+    tile_h_px: u32,
+    view: Option<&TileView>,
+    caps: Option<&Capabilities>,
+    camera: Option<&CameraView>,
+) -> StreamId {
+    let streams = caps.and_then(|c| c.live.as_ref()).map(|l| &l.streams);
+    let sub = streams.and_then(|s| s.iter().find(|i| i.id == StreamId::Sub));
+    let has_sub = match streams {
+        Some(_) => sub.is_some(),
+        None => camera.is_some_and(|c| c.sub_path.is_some()),
+    };
+    let path = view.and_then(|v| v.path).unwrap_or(DecodePath::Hw);
+    choose_stream(kind, tile_h_px, sub.and_then(|s| s.height), path, has_sub)
+}
+
+/// One [`StreamChooser`] per device; turns a stable change of choice into a message.
+#[derive(Debug, Default)]
+pub struct Choosers {
+    map: HashMap<DeviceId, StreamChooser>,
+}
+
+impl Choosers {
+    pub fn observe(&mut self, id: &DeviceId, want: StreamId, now: Instant) -> Option<Msg> {
+        let chooser = self.map.entry(id.clone()).or_default();
+        chooser
+            .observe(want, now)
+            .map(|s| Msg::StreamChosen(id.clone(), s))
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(&DeviceId) -> bool) {
+        self.map.retain(|id, _| keep(id));
+    }
+}
+
+/// What the grid remembers between frames.
+#[derive(Default)]
+pub struct GridMemory {
+    pub textures: TileTextures,
+    pub choosers: Choosers,
+    /// Last size and visibility sent per device, so the tile is told only on change.
+    targets: HashMap<DeviceId, TileSize>,
+    visible: HashMap<DeviceId, bool>,
+    /// F3 debug overlay.
+    pub debug: bool,
+    /// Session-password field buffers, cleared as soon as they are submitted.
+    passwords: HashMap<DeviceId, String>,
+}
+
+type Shared = Arc<Mutex<GridMemory>>;
+
+fn memory(ctx: &egui::Context) -> Shared {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.grid"))
+            .clone()
+    })
+}
+
+/// Per-tile overlay drawn on top of a tile (PTZ, snapshot), from `ui/mod.rs`.
+pub type Overlay<'a> =
+    dyn FnMut(&mut egui::Ui, &DeviceId, egui::Rect, Option<&Capabilities>) -> Vec<Msg> + 'a;
+
+/// Draws the grid with no per-tile overlay.
+pub fn show(
+    ui: &mut egui::Ui,
+    frame: &mut eframe::Frame,
+    state: &AppState,
+    tiles: &dyn TileSource,
+) -> Vec<Msg> {
+    show_with(ui, frame, state, tiles, &mut |_, _, _, _| Vec::new())
+}
+
+/// Draws the grid of the current page and returns the user's messages.
+pub fn show_with(
+    ui: &mut egui::Ui,
+    frame: &mut eframe::Frame,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    overlay: &mut Overlay<'_>,
+) -> Vec<Msg> {
+    let ctx = ui.ctx().clone();
+    let shared = memory(&ctx);
+    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mem = &mut *guard;
+    let mut msgs = Vec::new();
+
+    if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
+        mem.debug = !mem.debug;
+    }
+    let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+    let known = |id: &DeviceId| state.camera(id).is_some();
+
+    // Forget removed cameras.
+    mem.targets.retain(|id, _| known(id));
+    mem.visible.retain(|id, _| known(id));
+    mem.passwords.retain(|id, _| known(id));
+    mem.choosers.retain(known);
+    let gl = frame.gl().cloned();
+    if let Some(gl) = &gl {
+        mem.textures.retain(gl, known);
+    }
+
+    let vis = visibility(&state.layout, state.page, state.fullscreen, minimized);
+    for cam in &state.cameras {
+        let v = vis.get(&cam.id).copied().unwrap_or(false);
+        if mem.visible.get(&cam.id) != Some(&v) {
+            tiles.set_visible(&cam.id, v);
+            mem.visible.insert(cam.id.clone(), v);
+        }
+    }
+
+    let area = ui.available_rect_before_wrap();
+    let ppp = ctx.pixels_per_point();
+    let kind = layout_kind(state.layout.grid, state.fullscreen.is_some());
+    let now = Instant::now();
+    let slots = state.page_slots();
+    let mut any = false;
+    for (slot, rect) in tile_rects(area, state.layout.grid, state.fullscreen) {
+        let click = ui.interact(
+            rect,
+            ui.scope_id().with(("camdeck.tile", slot)),
+            egui::Sense::click(),
+        );
+        if click.double_clicked() {
+            msgs.push(Msg::ToggleFullscreen(slot));
+        }
+        let Some(id) = slots.get(slot).cloned().flatten() else {
+            tile::empty(ui, rect);
+            continue;
+        };
+        any = true;
+        if !minimized
+            && let (Some(gl), Some(f)) = (&gl, tiles.take_frame(&id))
+            && let Err(e) = mem.textures.upload(gl, frame, &id, &f)
+        {
+            tracing::debug!(device = %id.as_str(), "frame upload skipped: {e}");
+        }
+        let size = physical_size(rect, ppp);
+        if mem.targets.get(&id) != Some(&size) {
+            tiles.set_target(&id, size);
+            mem.targets.insert(id.clone(), size);
+        }
+        let view = tiles.view(&id).or_else(|| state.tiles.get(&id).cloned());
+        let caps = tiles.capabilities(&id);
+        let camera = state.camera(&id);
+        let want = want_stream(kind, size.h, view.as_ref(), caps.as_ref(), camera);
+        msgs.extend(mem.choosers.observe(&id, want, now));
+
+        let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
+        let input = tile::TileInput {
+            id: &id,
+            name: camera.map_or(id.as_str(), |c| c.name.as_str()),
+            view: view.as_ref(),
+            texture,
+            caps: caps.as_ref(),
+            debug: mem.debug,
+        };
+        let password = mem.passwords.entry(id.clone()).or_default();
+        msgs.extend(tile::show(ui, rect, &input, password));
+        msgs.extend(overlay(ui, &id, rect, caps.as_ref()));
+    }
+    ui.allocate_rect(area, egui::Sense::hover());
+    if any {
+        // Lets a pending stream choice become stable without other input.
+        ctx.request_repaint_after(STABLE_FOR);
+    }
+    msgs
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn dev(i: usize) -> DeviceId {
+        DeviceId::lan(&format!("cam-{i}"))
+    }
+
+    /// Two G4 pages filled with devices 0..8.
+    fn two_pages() -> Layout {
+        Layout {
+            grid: Grid::G4,
+            pages: vec![
+                (0..4).map(|i| Some(dev(i))).collect(),
+                (4..8).map(|i| Some(dev(i))).collect(),
+            ],
+            ..Layout::default()
+        }
+    }
+
+    fn visible(map: &HashMap<DeviceId, bool>) -> Vec<DeviceId> {
+        let mut v: Vec<DeviceId> = map
+            .iter()
+            .filter(|(_, v)| **v)
+            .map(|(id, _)| id.clone())
+            .collect();
+        v.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        v
+    }
+
+    #[test]
+    fn visible_set_for_page() {
+        let map = visibility(&two_pages(), 1, None, false);
+        assert_eq!(map.len(), 8, "every layout device gets a value");
+        assert_eq!(visible(&map), (4..8).map(dev).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn fullscreen_hides_others() {
+        let map = visibility(&two_pages(), 0, Some(2), false);
+        assert_eq!(visible(&map), vec![dev(2)]);
+    }
+
+    #[test]
+    fn minimised_hides_all() {
+        let map = visibility(&two_pages(), 0, None, true);
+        assert!(visible(&map).is_empty());
+    }
+
+    #[test]
+    fn device_on_two_pages_is_visible_if_either_is_shown() {
+        let mut layout = two_pages();
+        layout.pages[1][3] = Some(dev(0));
+        let map = visibility(&layout, 0, None, false);
+        assert_eq!(map.get(&dev(0)), Some(&true));
+    }
+
+    #[test]
+    fn stream_chooser_sends_only_on_change() {
+        let mut c = Choosers::default();
+        let id = dev(0);
+        let t0 = Instant::now();
+        let want = || want_stream(LayoutKind::Four, 300, None, None, None);
+        let mut sent = Vec::new();
+        for ms in [0, 600, 1200, 1800] {
+            sent.extend(c.observe(&id, want(), t0 + Duration::from_millis(ms)));
+        }
+        assert_eq!(sent.len(), 1, "same tile size gives one StreamChosen");
+        assert!(matches!(&sent[0], Msg::StreamChosen(d, StreamId::Main) if d == &id));
+
+        // A real change (9-up wants the sub stream) is sent once it is stable.
+        let has_sub = |kind| {
+            let cam = CameraView {
+                sub_path: Some("/sub".into()),
+                ..camera(&id)
+            };
+            want_stream(kind, 300, None, None, Some(&cam))
+        };
+        let t1 = t0 + Duration::from_secs(3);
+        assert!(c.observe(&id, has_sub(LayoutKind::Nine), t1).is_none());
+        let m = c.observe(&id, has_sub(LayoutKind::Nine), t1 + STABLE_FOR);
+        assert!(matches!(m, Some(Msg::StreamChosen(_, StreamId::Sub))));
+    }
+
+    #[test]
+    fn layout_kind_follows_grid_and_fullscreen() {
+        assert_eq!(layout_kind(Grid::G1, false), LayoutKind::One);
+        assert_eq!(layout_kind(Grid::G4, false), LayoutKind::Four);
+        assert_eq!(layout_kind(Grid::G9, false), LayoutKind::Nine);
+        assert_eq!(layout_kind(Grid::G16, false), LayoutKind::Sixteen);
+        assert_eq!(layout_kind(Grid::G16, true), LayoutKind::Fullscreen);
+    }
+
+    #[test]
+    fn tile_rects_cover_grid_or_fullscreen_slot() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(804.0, 604.0));
+        let r = tile_rects(area, Grid::G4, None);
+        assert_eq!(r.len(), 4);
+        assert_eq!(r[3].1.min, egui::pos2(404.0, 304.0));
+        assert_eq!(r[3].1.size(), egui::vec2(400.0, 300.0));
+        assert_eq!(tile_rects(area, Grid::G4, Some(1)), vec![(1, area)]);
+    }
+
+    #[test]
+    fn physical_size_scales_by_dpi() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        assert_eq!(physical_size(rect, 1.5), TileSize { w: 600, h: 450 });
+        assert_eq!(
+            physical_size(egui::Rect::NOTHING, 1.0),
+            TileSize {
+                w: MIN_TARGET_PX,
+                h: MIN_TARGET_PX
+            }
+        );
+    }
+
+    fn camera(id: &DeviceId) -> CameraView {
+        CameraView {
+            id: id.clone(),
+            name: "Cổng".into(),
+            provider: camdeck_core::ids::ProviderId::new("lan"),
+            preset: camdeck_core::ids::PresetKey::new("generic"),
+            host: "127.0.0.1".into(),
+            rtsp_port: 554,
+            onvif_port: 80,
+            username: None,
+            main_path: Some("/main".into()),
+            sub_path: None,
+            needs_secret: false,
+        }
+    }
+}
