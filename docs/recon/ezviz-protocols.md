@@ -352,3 +352,38 @@ Run these read-only probes on the LAN (substituting `<IP>` and `<CODE>`, never c
 4. **ISAPI & RTSP playback probe:** Test Digest-authenticated `GET http://<IP>:80/ISAPI/System/deviceInfo`, `POST http://<IP>:80/ISAPI/ContentMgmt/search`, and `ffprobe "rtsp://admin:<CODE>@<IP>:554/Streaming/tracks/101/?starttime=..."` to confirm whether ISAPI/playback is stripped on H8c `V5.3.8+`.
 5. **Discovery probe:** Send one SADP XML `Probe` to `239.255.255.250:37020`, one WS-Discovery `Probe` to `239.255.255.250:3702`, and check `dns-sd -B _services._dns-sd._udp` for any mDNS broadcasts.
 6. **GPU and driver characterisation (owner's viewing PC, before spike S1):** record GPU model, driver version and date and WDDM version from `dxdiag`; note whether the PC has a hybrid (integrated + discrete) GPU; list supported D3D11VA decoder profiles (H.264, HEVC Main, HEVC Main10) with DXVAChecker or `ffmpeg -hide_banner -init_hw_device d3d11va -hwaccels`. Added after design review; see design spec §11.
+
+---
+
+## 8. EZVIZ cloud login and stream bootstrap (spike S3)
+
+Added 2026-11-24 after the owner allowed private vendor APIs and reverse engineering
+(`AGENTS.md`, commit `6fba56e`); this supersedes takeaway 2 of §6 for the remote path only.
+LAN ONVIF/RTSP stays the primary path. Source: **pyEzvizApi** by RenierM26, Apache-2.0,
+commit `d6b15d0628954c1913f03a2b83f393394cb22a19`, read as reference only (no code
+executed). The Rust port in `helpers/ezviz-cas` keeps the attribution in its module docs.
+No account, token or key value is recorded here.
+
+| Step | Request | Notes |
+|---|---|---|
+| Region (optional) | `POST https://api.ezvizlife.com/api/area/domain` `{areaId}` → `areaDomain` | initial host `apiieu.ezvizlife.com` |
+| Login | `POST /v3/users/login/v5` form: `account`, `password` (MD5 hex), `featureCode`, `msgType`, `bizType`, `cuName`, `smsCode` | v6 wraps `"<md5>,<epoch>"` in RSA from `/v3/users/publickey` |
+| Region redirect | `meta.code` 1100 → retry on `loginArea.apiDomain` (≤ 2) | |
+| MFA | `meta.code` 6002 → `POST /v3/sms/nologin/checkcode` `{from, bizType=TERMINAL_BIND}` → resubmit login with `smsCode`, `bizType=TERMINAL_BIND` | |
+| Session | `loginSession.sessionId` (JWT), `loginArea.apiDomain` | sent as `sessionId` header afterwards |
+| Devices + relays | `GET /v3/userdevices/v1/resources/pagelist?filter=VTM&limit=50&groupId=-1&offset=0` | `resourceInfos[]` and `VTM{resourceId}` (host, port, public key) |
+| Relay server | `GET /v3/streaming/vtm/{serial}/{channel}` → `streamServerConfig` | optional refresh |
+| Relay token | `GET https://{region}auth.ezvizlife.com/vtdutoken2?ssid=<sessionId>&sign=<JWT claim s>` → `retcode`, `tokens[]` | |
+| Stream URL | `ysproto://{host}:{port}/live?dev=&chn=&stream=1&cln=9&isp=0&auth=1&ssn=<token>&vip=0&timestamp=<ms>&<streamBizUrl>` | |
+| Media key | `POST /api/device/query/encryptkey` form `serial`, `clientNo=web_site`, `clientType=3`, `netType=WIFI`, `featureCode`, `sessionId` → `encryptkey` | 20002 = needs MFA elevation |
+
+Common headers: `clientType: 3`, `clientNo: web_site`, `appId: ys7`, `customno: 1000001`,
+`netType: WIFI`, `language: en_GB`, `featureCode` (MD5 of a MAC-style string),
+`sessionId`, `User-Agent: okhttp/3.12.1`.
+
+Media: AES-128-ECB, key = `encryptkey` bytes zero-padded/truncated to 16, over whole blocks of
+the first 4096 bytes of each video NAL after its header (1 byte H.264, 2 bytes H.265).
+
+Never called by the helper (state-changing): `/v3/users/logout/v2`, defence-mode endpoints,
+`/v3/p2pbusiness/configurations/p2p`, `/v3/devconfig/v1/*/capture`, PTZ, OSD, light and
+detection settings.
