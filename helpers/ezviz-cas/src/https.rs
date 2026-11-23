@@ -94,28 +94,13 @@ pub fn request(method: &str, host: &str, path: &str, headers: &[(&str, &str)], b
     }
 }
 
-/// `application/x-www-form-urlencoded` encoding of key/value pairs.
-pub fn form(pairs: &[(&str, &str)]) -> String {
-    pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
-}
+pub use crate::urlenc::{enc, form};
 
-pub fn enc(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
-            _ => o.push_str(&format!("%{b:02X}")),
-        }
-    }
-    o
-}
+/// The real transport for [`crate::cloud::Cloud`].
+pub struct WinHttp;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn form_encoding() {
-        assert_eq!(form(&[("a b", "x&y=z"), ("k", "ü~")]), "a%20b=x%26y%3Dz&k=%C3%BC~");
+impl crate::cloud::Transport for WinHttp {
+    fn call(&self, method: &str, host: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u32, Vec<u8>), String> {
+        request(method, host, path, headers, body).map(|r| (r.status, r.body))
     }
 }

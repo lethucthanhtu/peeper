@@ -13,6 +13,8 @@ pub mod redact;
 pub mod report;
 pub mod sink;
 pub mod crypto;
+pub mod urlenc;
+pub mod cloud;
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
