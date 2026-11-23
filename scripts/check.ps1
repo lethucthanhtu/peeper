@@ -37,6 +37,14 @@ Invoke-Step 'third-party notices' {
     $text = Get-Content -Raw $path
     if ($text -notmatch 'FFmpeg' -or $text -notmatch 'LGPL-2\.1') { throw 'notice must mention FFmpeg LGPL-2.1' }
     if ($text -notmatch 'https://ffmpeg\.org/releases/ffmpeg-9\.0\.2\.tar\.xz') { throw 'notice must link the FFmpeg source' }
+    foreach ($needle in @('avcodec-63', 'avutil-61', 'swscale-10', 'swresample-7', 'mediamtx',
+            'LGPL-2.1-or-later', 'https://github.com/BtbN/FFmpeg-Builds')) {
+        if (-not $text.Contains($needle)) { throw "notice must mention $needle" }
+    }
+    $ffmpeg = Join-Path $env:FFMPEG_DIR 'bin\ffmpeg.exe'
+    if (-not (Test-Path $ffmpeg)) { throw "ffmpeg.exe not found at $ffmpeg" }
+    $buildconf = (& $ffmpeg -hide_banner -buildconf 2>&1 | Out-String)
+    if ($buildconf -match '--enable-gpl') { throw 'shipped FFmpeg build must not use --enable-gpl' }
     $global:LASTEXITCODE = 0
 }
 
