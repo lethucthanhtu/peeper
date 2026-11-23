@@ -310,6 +310,24 @@ async fn login_flow_stores_credentials_in_store() {
     rig.shutdown().await;
 }
 
+/// A finished sign-in connects the account right away, so its cameras show without a
+/// restart (owner bug 2026-11-24: "Đã đăng nhập" but no cloud cameras).
+#[tokio::test(flavor = "multi_thread")]
+async fn login_complete_connects_the_account() {
+    let rig = Rig::start("fake").await;
+    rig.login().await;
+
+    let connect = rig.sent_params("account.connect");
+    assert_eq!(
+        connect.len(),
+        1,
+        "login completion sends one account.connect"
+    );
+    assert_eq!(connect[0]["accountId"], "acc-1");
+    assert_eq!(connect[0]["credentials"]["token"]["secret"], "FAKE-TOKEN");
+    rig.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn devices_have_bridge_prefix_and_capabilities() {
     let rig = Rig::start("fake").await;

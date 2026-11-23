@@ -345,6 +345,16 @@ impl Inner {
                     credential_refs: refs,
                 };
                 self.accounts.save_account(&self.bridge_id, meta)?;
+                // Connect right away: the bridge only lists the cameras of connected
+                // accounts, and replay runs only when the bridge starts. A failed connect
+                // keeps the saved account; the user can retry with "Kết nối".
+                let params = AccountConnectParams {
+                    account_id: account_id.clone(),
+                    credentials: credentials.clone(),
+                };
+                if let Err(e) = self.call::<_, Value>(m::ACCOUNT_CONNECT, params).await {
+                    tracing::warn!(account = %account_id, error = %e, "account.connect after login failed");
+                }
                 Ok(LoginStep::Complete {
                     login_id,
                     account_id,
