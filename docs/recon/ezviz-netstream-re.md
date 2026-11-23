@@ -194,7 +194,13 @@ local time.
 `stream.rs` turns VTM media chunks into bridge-protocol §7.3 records:
 
 1. An optional 40-byte IMKH prefix gives the codec hints.
-2. The container is detected: MPEG-PS, or RTP. RTP is recognised but not yet depacketised.
+2. The container is detected: MPEG-PS, or RTP (one RTP packet per VTM media body, version 2,
+   not starting with an Annex B start code). RTP is depacketised by `rtp.rs`, ported from
+   pyEzvizApi `_parse_cloud_rtp_packet`: payload types 96/99 are video, 104 (AAC) is dropped.
+   H.264 single NAL, STAP-A and FU-A and H.265 single, AP and FU (including the EZVIZ
+   continuation without FU header) are supported. Duplicate or reordered packets are dropped,
+   a sequence gap discards the open fragment, and an AU ends on a timestamp change or the
+   marker bit. The 90 kHz clock is unwrapped and converted to microseconds.
 3. The PS is demuxed into AUs.
 4. Each AU is decrypted with AES-128-ECB over the first 4096 bytes of each NAL body. The key
    is the `encryptkey` or the verification code, zero-padded.
@@ -251,6 +257,8 @@ and the VTM host. `Report::write` refuses to write if any of them still appears.
 
 - Encrypted VTM transport (channels 0x0a/0x0b, ECDH) is refused. It is needed only if the
   server insists on it (`has_peer_key`).
-- RTP media container is not depacketised.
+- RTP audio (PT 104) is dropped.
+- RTP with an encrypted NAL header: the RTP NAL type byte may be ciphertext, so codec
+  sniffing then relies on the IMKH hint.
 - Reduced-AES (`cipher_select = 1`) media is not supported.
 - Record index timezone is pending the owner run.

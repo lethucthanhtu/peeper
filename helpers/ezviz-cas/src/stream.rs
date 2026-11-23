@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use crate::crypto::{HeaderMode, StreamKey, start_codes};
 use crate::imkh::{self, IMKH_LEN, MediaHeader};
 use crate::ps::{PsDemux, Unit, UnitKind};
+use crate::rtp::Depacketizer;
 use crate::sink::AuSink;
 
 /// Container of the VTM media payload.
@@ -20,7 +21,7 @@ use crate::sink::AuSink;
 pub enum Container {
     Unknown,
     Ps,
-    /// RTP (pyEzvizApi `streaming/media/rtp.py`); not depacketised yet.
+    /// RTP, one packet per VTM media body ([`crate::rtp`]).
     Rtp,
 }
 
@@ -66,6 +67,7 @@ pub fn clear_param_set(au: &[u8]) -> Option<bool> {
 
 pub struct Pipeline<W: Write> {
     demux: PsDemux,
+    rtp: Option<Depacketizer>,
     key: Option<StreamKey>,
     pub crypt: Crypt,
     pending: u32,
@@ -83,6 +85,7 @@ impl<W: Write> Pipeline<W> {
         let header = streamhead.and_then(imkh::parse);
         Self {
             demux: PsDemux::new(header.map(|h| h.video), header.map(|h| h.audio)),
+            rtp: None,
             key,
             crypt: Crypt::Pending,
             pending: 0,
@@ -95,11 +98,17 @@ impl<W: Write> Pipeline<W> {
         }
     }
 
+    /// Feeds one VTM media body. For RTP each body must be exactly one packet, which is how
+    /// the VTM client delivers them.
     pub fn push(&mut self, chunk: &[u8]) -> io::Result<()> {
         self.raw_bytes += chunk.len() as u64;
         match self.container {
             Container::Ps => self.demux.push(chunk),
-            Container::Rtp => return Ok(()),
+            Container::Rtp => {
+                if let Some(r) = self.rtp.as_mut() {
+                    r.push(chunk);
+                }
+            }
             Container::Unknown => {
                 self.head.extend_from_slice(chunk);
                 if self.head.starts_with(&imkh::IMKH_MAGIC) {
@@ -116,9 +125,12 @@ impl<W: Write> Pipeline<W> {
                     return Ok(());
                 }
                 let head = std::mem::take(&mut self.head);
-                if head[0] >> 6 == 2 && !head.starts_with(&[0, 0, 1]) {
+                if crate::rtp::parse(&head).is_some() && !head.starts_with(&[0, 0, 1]) {
                     self.container = Container::Rtp;
-                    return Ok(());
+                    let mut r = Depacketizer::new(self.header.map(|h| h.video));
+                    r.push(&head);
+                    self.rtp = Some(r);
+                    return self.drain();
                 }
                 self.container = Container::Ps;
                 self.demux.push(&head);
@@ -127,8 +139,19 @@ impl<W: Write> Pipeline<W> {
         self.drain()
     }
 
+    fn next_unit(&mut self) -> Option<Unit> {
+        match self.rtp.as_mut() {
+            Some(r) => r.pop(),
+            None => self.demux.pop(),
+        }
+    }
+
+    pub fn rtp_stats(&self) -> Option<crate::rtp::Stats> {
+        self.rtp.as_ref().map(|r| r.stats)
+    }
+
     fn drain(&mut self) -> io::Result<()> {
-        while let Some(mut u) = self.demux.pop() {
+        while let Some(mut u) = self.next_unit() {
             match u.kind {
                 UnitKind::Video(_) => {
                     if !self.video(&mut u) {
@@ -191,10 +214,16 @@ impl<W: Write> Pipeline<W> {
 
     /// Flushes the demuxer and writes the `End` record.
     pub fn finish(&mut self) -> io::Result<()> {
-        if self.container == Container::Ps {
-            self.demux.flush();
-            self.drain()?;
+        match self.container {
+            Container::Ps => self.demux.flush(),
+            Container::Rtp => {
+                if let Some(r) = self.rtp.as_mut() {
+                    r.flush();
+                }
+            }
+            Container::Unknown => {}
         }
+        self.drain()?;
         self.sink.finish()
     }
 }
@@ -323,13 +352,36 @@ mod tests {
     }
 
     #[test]
-    fn rtp_is_recognised_not_parsed() {
-        let (recs, _, cont) = run(
-            &[0x80, 0x60, 0, 1, 0, 0, 0, 0, 0x55, 0x66, 0x77, 0x88],
-            None,
-            3,
-        );
-        assert_eq!(cont, Container::Rtp);
-        assert_eq!(recs.len(), 1);
+    fn rtp_stream_is_depacketised_and_decrypted() {
+        use crate::rtp::synth::{h264_au, packet};
+        let key = || StreamKey::from_code(&Secret::new("ABCDEF"));
+        let clear = vec![idr(), p_frame(), p_frame()];
+        for k in [None, Some(HeaderMode::H264Clear)] {
+            let mut seq = 65_530;
+            let mut bodies = vec![packet(104, false, 1, 0, &[0xff, 0xf1])];
+            for (i, au) in clear.iter().enumerate() {
+                let mut a = au.clone();
+                if let Some(m) = k {
+                    key().encrypt_video_au(&mut a, m);
+                }
+                bodies.extend(h264_au(&a, &mut seq, 3600 * i as u32, 100));
+            }
+            let mut p = Pipeline::new(Vec::new(), None, k.map(|_| key()));
+            for b in &bodies {
+                p.push(b).unwrap();
+            }
+            p.finish().unwrap();
+            assert_eq!(p.container, Container::Rtp);
+            assert_eq!(p.crypt, k.map_or(Crypt::Clear, Crypt::Encrypted));
+            let st = p.rtp_stats().unwrap();
+            assert_eq!((st.non_video, st.gaps, st.discarded_fragments), (1, 0, 0));
+            let recs = records(&p.sink.into_inner());
+            let video: Vec<_> = recs
+                .iter()
+                .filter(|r| r.0 == RecordType::H264)
+                .map(|r| r.1.clone())
+                .collect();
+            assert_eq!(video, clear, "{k:?}");
+        }
     }
 }
