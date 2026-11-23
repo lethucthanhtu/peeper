@@ -44,8 +44,11 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
   load in place. Never modify, copy or redistribute vendor files, never run
   EzvizStudio.exe, its updater or installer, never let vendor DLLs write into
   their folder, never log in to the owner's real accounts or move a real camera
-  without asking. Prefer documented paths (RTSP, ONVIF, ISAPI, official SDKs)
-  when they do the job.
+  without asking. Reverse engineering is a normal, allowed tool here: static and
+  dynamic analysis of vendor binaries (Ghidra, rizin, debuggers), capturing and
+  decoding the traffic of the owner's own devices and apps, and re-implementing
+  vendor protocols. Do not stop at "undocumented"; dig in, and record findings
+  in `docs/recon/`.
 - Code, identifiers, commit messages, docs: English. Talk to the owner in
   Vietnamese.
 - Smallest complete change. No speculative abstractions beyond the provider

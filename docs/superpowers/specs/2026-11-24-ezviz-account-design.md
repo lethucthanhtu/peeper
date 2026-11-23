@@ -68,7 +68,7 @@ playback too); mobile clients.
 |---|---|---|
 | 1. Drive Studio's installed NetStream/PlayCtrl from a helper | fastest to parity incl. encrypted streams; undocumented 32-bit ABI; breaks if Studio updates; Studio must stay installed | **chosen**, spike first |
 | 2. EZOpenSDK (official) | documented; developer account; free 120 days, price after unknown | fallback |
-| 3. Re-implement the EZVIZ P2P/CAS protocol | no vendor dependency; weeks of work, highest risk | rejected for now |
+| 3. Re-implement the EZVIZ P2P/CAS protocol | no vendor dependency; weeks of work, highest risk | allowed (owner, 2026-11-24: reverse engineering is not banned) |
 
 Step 1 has one sensible approach: the private REST API as documented by the open-source
 pyezvizapi (Apache-2.0) — login, device list, PTZ. The official Open Platform was rejected
