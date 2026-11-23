@@ -30,6 +30,18 @@ pub trait TileSource {
     fn ptz_probe_failed(&self, _id: &DeviceId) -> bool {
         false
     }
+    /// The PTZ of this LAN tile goes to the matching cloud device.
+    fn ptz_via_cloud(&self, _id: &DeviceId) -> bool {
+        false
+    }
+    /// The vendor serial of a LAN camera or cloud device, once known.
+    fn serial(&self, _id: &DeviceId) -> Option<String> {
+        None
+    }
+    /// The devices of the running bridges and the LAN cameras, for the bridges dialog.
+    fn cloud(&self) -> bridges::CloudSnapshot {
+        bridges::CloudSnapshot::default()
+    }
 }
 
 /// Gap between tiles, in points.
@@ -51,6 +63,9 @@ pub fn draw(
 ) -> Vec<Msg> {
     let mut msgs = top_bar(ui, state);
     msgs.extend(banners(ui, state));
+    if state.dialogs.open == Some(Dialog::Bridges) {
+        bridges::provide_cloud(ui.ctx(), tiles.cloud());
+    }
     msgs.extend(dialog(ui.ctx(), state));
     let mut overlay =
         |ui: &mut egui::Ui, id: &DeviceId, rect: egui::Rect, caps: Option<&Capabilities>| {

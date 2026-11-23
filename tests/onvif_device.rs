@@ -541,6 +541,18 @@ async fn ezviz_h8c_services_reply_gives_ptz_after_probe() {
 }
 
 #[tokio::test]
+async fn lan_probe_fills_serial() {
+    let server = MockServer::start().await;
+    mount_h8c(&server, fixture("profiles_media2.xml")).await;
+    let (_provider, dev) = h8c_device(&server).await;
+    assert_eq!(dev.info().serial, None, "unknown before a probe");
+
+    dev.probe().await.unwrap();
+
+    assert_eq!(dev.info().serial.as_deref(), Some("FAKE-SERIAL-0001"));
+}
+
+#[tokio::test]
 async fn failed_profiles_step_flags_ptz_probe_and_warns_once() {
     let server = MockServer::start().await;
     Mock::given(body_string_contains("GetProfiles"))

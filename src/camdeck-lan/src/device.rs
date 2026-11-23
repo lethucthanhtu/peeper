@@ -299,6 +299,7 @@ impl LanDevice {
                 i.manufacturer = non_empty(info.manufacturer);
                 i.model = non_empty(info.model);
                 i.firmware = non_empty(info.firmware);
+                i.serial = Some(info.serial.trim().to_owned()).filter(|s| !s.is_empty());
             }
         }
         *lock(&self.inner.caps) = caps.clone();
@@ -515,6 +516,7 @@ fn default_info(spec: &DeviceSpec) -> DeviceInfo {
         manufacturer: None,
         model: None,
         firmware: None,
+        serial: None,
         online: false,
     }
 }

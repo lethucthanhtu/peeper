@@ -156,6 +156,9 @@ pub struct DeviceInfo {
     pub manufacturer: Option<String>,
     pub model: Option<String>,
     pub firmware: Option<String>,
+    /// Vendor serial number, runtime only (never written to config). The app matches a LAN
+    /// camera to the same camera reported by a cloud bridge by this value.
+    pub serial: Option<String>,
     pub online: bool,
 }
 

@@ -4,7 +4,7 @@
 //! which tiles are visible and which stream to play, and uploads new frames to GL textures.
 //! Everything it remembers between frames lives in egui temp memory ([`GridMemory`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -20,6 +20,7 @@ use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream
 use super::{GAP, TileSource, tile};
 use crate::gl_upload::TileTextures;
 use crate::state::{AppState, CameraView, Msg};
+use crate::wiring::serials_match;
 
 /// Smallest target size sent to a tile, so a collapsed window never asks for 0×0.
 const MIN_TARGET_PX: u32 = 16;
@@ -160,6 +161,31 @@ pub fn show(
     show_with(ui, frame, state, tiles, &mut |_, _, _, _| Vec::new())
 }
 
+/// A bridge camera is the same camera as a LAN one when their serials match.
+pub fn hidden_by_lan(bridge_serial: Option<&str>, lan_serials: &[String]) -> bool {
+    bridge_serial.is_some_and(|b| lan_serials.iter().any(|l| serials_match(l, b)))
+}
+
+/// The bridge cameras that are the same camera as a LAN camera of the grid.
+fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) -> HashSet<DeviceId> {
+    let lan: Vec<String> = state
+        .cameras
+        .iter()
+        .filter(|c| c.provider.as_str() == "lan")
+        .filter_map(|c| tiles.serial(&c.id))
+        .collect();
+    if lan.is_empty() {
+        return HashSet::new();
+    }
+    state
+        .cameras
+        .iter()
+        .filter(|c| c.provider.as_str().starts_with("bridge:"))
+        .filter(|c| hidden_by_lan(tiles.serial(&c.id).as_deref(), &lan))
+        .map(|c| c.id.clone())
+        .collect()
+}
+
 /// Draws the grid of the current page and returns the user's messages.
 pub fn show_with(
     ui: &mut egui::Ui,
@@ -191,8 +217,9 @@ pub fn show_with(
     }
 
     let vis = visibility(&state.layout, state.page, state.fullscreen, minimized);
+    let hidden = hidden_bridge_cameras(state, tiles);
     for cam in &state.cameras {
-        let v = vis.get(&cam.id).copied().unwrap_or(false);
+        let v = vis.get(&cam.id).copied().unwrap_or(false) && !hidden.contains(&cam.id);
         if mem.visible.get(&cam.id) != Some(&v) {
             tiles.set_visible(&cam.id, v);
             mem.visible.insert(cam.id.clone(), v);
@@ -218,6 +245,11 @@ pub fn show_with(
             tile::empty(ui, rect);
             continue;
         };
+        // The same camera as a LAN tile: the LAN tile shows it, so this slot stays empty.
+        if hidden.contains(&id) {
+            tile::empty(ui, rect);
+            continue;
+        }
         any = true;
         if !minimized
             && let (Some(gl), Some(f)) = (&gl, tiles.take_frame(&id))
@@ -245,6 +277,7 @@ pub fn show_with(
             caps: caps.as_ref(),
             debug: mem.debug,
             ptz_probe_failed: tiles.ptz_probe_failed(&id),
+            ptz_via_cloud: tiles.ptz_via_cloud(&id),
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password));
@@ -278,6 +311,18 @@ mod tests {
             ],
             ..Layout::default()
         }
+    }
+
+    #[test]
+    fn bridge_tile_hidden_when_serial_matches_lan() {
+        let lan = vec!["ABC123".to_string(), "  xyz9 ".to_string()];
+        assert!(hidden_by_lan(Some("abc123"), &lan));
+        assert!(hidden_by_lan(Some("XYZ9"), &lan));
+        assert!(!hidden_by_lan(Some("OTHER"), &lan));
+        // Unknown serial on either side never hides a tile.
+        assert!(!hidden_by_lan(None, &lan));
+        assert!(!hidden_by_lan(Some("ABC123"), &[]));
+        assert!(!hidden_by_lan(Some(""), &["".to_string()]));
     }
 
     fn visible(map: &HashMap<DeviceId, bool>) -> Vec<DeviceId> {

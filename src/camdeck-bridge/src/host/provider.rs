@@ -590,17 +590,12 @@ impl BridgeDevice {
     fn new(inner: Arc<Inner>, d: WireDevice) -> Result<Self, Error> {
         let id = inner.device_id(&d.id)?;
         let caps = map_caps(&d);
+        let info = map_info(&d);
         Ok(Self {
             inner,
             id,
             wire_id: d.id,
-            info: DeviceInfo {
-                name: d.name,
-                manufacturer: d.manufacturer,
-                model: d.model,
-                firmware: d.firmware,
-                online: d.online,
-            },
+            info,
             caps,
         })
     }
@@ -631,6 +626,17 @@ fn map_codec(c: &WireCodec) -> Option<Codec> {
         WireCodec::H264 => Some(Codec::H264),
         WireCodec::H265 => Some(Codec::H265),
         WireCodec::Mjpeg => None,
+    }
+}
+
+fn map_info(d: &WireDevice) -> DeviceInfo {
+    DeviceInfo {
+        name: d.name.clone(),
+        manufacturer: d.manufacturer.clone(),
+        model: d.model.clone(),
+        firmware: d.firmware.clone(),
+        serial: d.serial.clone(),
+        online: d.online,
     }
 }
 
@@ -985,6 +991,22 @@ mod tests {
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    #[test]
+    fn bridge_device_info_has_serial() {
+        let wire = |extra: &str| -> WireDevice {
+            serde_json::from_str(&format!(
+                r#"{{"id":"b:1","accountId":"a","name":"Cam","online":true{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let info = map_info(&wire(r#","serial":"FAKESN0001","model":"C6N""#));
+        assert_eq!(info.serial.as_deref(), Some("FAKESN0001"));
+        assert_eq!(info.model.as_deref(), Some("C6N"));
+        assert_eq!(info.name, "Cam");
+        assert!(info.online);
+        assert_eq!(map_info(&wire("")).serial, None);
     }
 
     #[test]
