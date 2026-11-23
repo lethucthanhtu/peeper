@@ -1,15 +1,25 @@
 //! Owner: T17. Integration tests: device_loss.
 //!
 //! GPU device loss while a tile decodes on the hardware path: the tile shows `DeviceLost`
-//! and is live again within 5 s of it. Needs `camdeck-media/fault-injection`, a hardware
-//! D3D11 adapter and MediaMTX; otherwise it prints `SKIPPED` and passes.
+//! and is live again within 5 s of it, and no D3D11 objects leak. Needs the `fault-injection`
+//! feature of this crate (`--features fault-injection`), a hardware D3D11 adapter and
+//! MediaMTX; otherwise it prints `SKIPPED` and passes. The leak check also needs the D3D11
+//! debug layer (Windows optional feature "Graphics Tools") and is skipped without it.
 //!
-//! `CAMDECK_FAULT` is read by `D3d11Factory::new`, and this crate forbids `unsafe` (so no
-//! `set_var`): the test re-runs its own binary with the variable set and checks the child.
+//! The decoder reports each hardware frame through `d3d::fault_tick()`; the factory from
+//! `D3d11Factory::with_fault_after` makes the first device fail after that many frames.
 #![forbid(unsafe_code)]
 
+#[cfg(not(feature = "fault-injection"))]
+#[test]
+fn device_lost_recovers_live_within_5s() {
+    println!("SKIPPED: build camdeck-tests with --features fault-injection");
+}
+
+#[cfg(feature = "fault-injection")]
 mod support;
 
+#[cfg(feature = "fault-injection")]
 mod fault {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,7 +32,7 @@ mod fault {
     use camdeck_core::secret::{InMemorySecretStore, SecretStore};
     use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
     use camdeck_core::traits::{BoxFuture, ProviderHealth, SourceOpener, StreamSession};
-    use camdeck_media::d3d::{D3d11Device, D3d11Factory, fault_frames, fault_tick};
+    use camdeck_media::d3d::{D3d11Device, D3d11Factory, fault_frames, live_object_count};
     use camdeck_media::device_manager::DeviceManager;
     use camdeck_media::path::{DecodePath, TileView};
     use camdeck_media::runner::TileRunner;
@@ -31,8 +41,6 @@ mod fault {
 
     use crate::support::mediamtx::{Fixture, MediaMtx};
 
-    const TEST: &str = "fault::device_lost_recovers_live_within_5s";
-    const FAULT: &str = "device_lost_after=50";
     const FRAMES: u64 = 50;
 
     /// Hands out the MediaMTX URL under fresh session ids.
@@ -89,29 +97,6 @@ mod fault {
 
     #[test]
     fn device_lost_recovers_live_within_5s() {
-        if std::env::var_os("CAMDECK_FAULT").is_some() {
-            child();
-            return;
-        }
-        let exe = std::env::current_exe().expect("test binary path");
-        let out = std::process::Command::new(exe)
-            .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
-            .env("CAMDECK_FAULT", FAULT)
-            .env_remove("CAMDECK_DECODE")
-            .output()
-            .expect("run the fault-injection child");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        println!("{stdout}");
-        eprintln!("{stderr}");
-        assert!(out.status.success(), "child failed: {}", out.status);
-        assert!(
-            stdout.contains("1 passed"),
-            "the child did not run the test"
-        );
-    }
-
-    fn child() {
         match D3d11Device::create() {
             Ok(d) if !d.adapter().is_software() => {}
             Ok(_) => {
@@ -136,7 +121,8 @@ mod fault {
     }
 
     async fn run(mtx: &MediaMtx) {
-        let gpu = DeviceManager::new(Arc::new(D3d11Factory::new()));
+        let objects_before = live_object_count();
+        let gpu = DeviceManager::new(Arc::new(D3d11Factory::with_fault_after(FRAMES)));
         let opener = Arc::new(FakeOpener {
             url: mtx.url("cam"),
             opens: AtomicUsize::new(0),
@@ -170,16 +156,8 @@ mod fault {
             return;
         }
 
-        // The decoder does not count frames itself; report the threshold here.
-        fault_tick();
-        if fault_frames() == 0 {
-            println!("SKIPPED: camdeck-media was built without the fault-injection feature");
-            handle.close();
-            return;
-        }
-        while fault_frames() < FRAMES {
-            fault_tick();
-        }
+        // The decoder counts hardware frames; the first device fails after FRAMES of them.
+        println!("hw frames so far: {}", fault_frames());
         let (_, lost_at) = wait_for(
             &mut rx,
             StateKind::DeviceLost,
@@ -201,6 +179,28 @@ mod fault {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(opener.opens.load(Ordering::SeqCst), 1, "no provider reopen");
+        assert!(fault_frames() >= FRAMES, "the decoder reported its frames");
+
         handle.close();
+        drop(handle);
+        // The runner drops the state sender (and its pipeline and device) when it ends.
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.changed().await.is_ok() {}
+        })
+        .await;
+        assert!(ended.is_ok(), "tile runner did not stop after close");
+
+        let Some(before) = objects_before else {
+            println!("SKIPPED leak check: D3D11 debug layer not installed");
+            return;
+        };
+        // FFmpeg and the recovery task release their references shortly after the runner.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut after = live_object_count();
+        while after != Some(before) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            after = live_object_count();
+        }
+        assert_eq!(after, Some(before), "live D3D11 objects before vs after");
     }
 }

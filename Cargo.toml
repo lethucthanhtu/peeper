@@ -64,7 +64,7 @@ hex = "0.4.3"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 uuid = { version = "1.29.3", features = ["v4"] }
-time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "local-offset"] }
 
 # Secrets.
 secrecy = "0.10.3"
