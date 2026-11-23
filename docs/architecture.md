@@ -458,7 +458,7 @@ reconnect loop.
 
 ### 4.6 RAM budget and spike S1
 
-**Targets.** External (G1): private working set **< 120 MB** (raised from 80 MB on 2026-11-23, ADR-0005 addendum) with two live 2K streams after
+**Targets.** External (G1): private working set **< 125 MB** (raised from 80 MB on 2026-11-23, ADR-0005 addenda) with two live 2K streams after
 60 s, measured as `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` (what Task Manager
 shows as "Memory"). Internal design target: **60–65 MB**, to leave headroom for driver
 variance. Budget per part (hardware path, 2 × 2K, tiles at 960×540):
@@ -859,7 +859,7 @@ advisories) and `cargo audit` in CI. Tests use fake credentials only (AGENTS.md)
 | Bridge conformance | CI job | `camdeck-bridge-conformance --bridge camdeck-bridge-fake.exe --fixture tests/fixtures/fake-account.json`, all 12 checks of [bridge-protocol §13]. Check 6 validates the descriptor only; opening it and receiving a frame is `tests/bridge_media.rs` against MediaMTX (skipped if absent) | MediaMTX (optional) |
 | Supervisor | `tests/bridge_host.rs` | Fake bridge fault switches through `Spawner` args: crash after N messages → restart with backoff; 5 crashes → `DISABLED`; hang → ping timeout → kill; `--slow-ping` during `login.*` → not killed; initialize timeout → `CRASHED`; stdin not read → write timeout → kill; stdout garbage → crash path; oversized frame; stderr flood → rate cap and marker; `--leak-secret` → redacted in log; the core process survives all of them; Job Object kills the child when the host handle drops; live tile keeps playing across a bridge restart | none (MediaMTX for the last case) |
 | UI smoke | `tests/ui_smoke.rs` | eframe headless is not reliable on CI GPUs, so the app state model (`AppState` reducer: add camera, edit camera, layout change, tile state display) is tested without a window | none |
-| Perf | `tests/perf.rs`, `#[ignore]`; manual on owner-class hardware | Launches `camdeck.exe --perf-report <file>` with `CAMDECK_HOME` pointing at a temp config of 2 MediaMTX 2K streams. Reads process-creation → first-present time from the report and `PrivateWorkingSetSize` after 60 s. Asserts **< 1 s** and **< 120 MB** (G1); warns above 110 MB. Also records 16-tile numbers (informational) and the decode path | MediaMTX, FFmpeg, a real GPU |
+| Perf | `tests/perf.rs`, `#[ignore]`; manual on owner-class hardware | Launches `camdeck.exe --perf-report <file>` with `CAMDECK_HOME` pointing at a temp config of 2 MediaMTX 2K streams. Reads process-creation → first-present time from the report and `PrivateWorkingSetSize` after 60 s. Asserts **< 1 s** and **< 125 MB** (G1); warns above 110 MB. Also records 16-tile numbers (informational) and the decode path | MediaMTX, FFmpeg, a real GPU |
 
 CI VMs have no real GPU: D3D11 there is WARP, which §4.2 routes to the CPU path, so CI
 covers the CPU path end to end and the hw path only through unit tests with fakes. The

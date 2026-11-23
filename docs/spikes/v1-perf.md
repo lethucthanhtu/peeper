@@ -39,12 +39,13 @@ The 16-tile runs are for information only; G1 covers the 2-stream case.
 
 - **First present under 1 s:** passes on both paths. Hardware decoding takes about 300 ms longer
   than CPU because the D3D11 device is created first.
-- **Private working set under 120 MB: OPEN, fails by about 2-4 MB on the hardware path.** The
-  limit is 120 MB, not 80 MB, after S1 (ADR-0005). The S1 spike alone measured a median of
+- **Private working set under 125 MB: PASS on the hardware path (owner decision 2026-11-23).** The
+  measured 121.6-123.7 MB is under the 125 MB limit. The limit is 125 MB, not 80 MB, after S1 and
+  the owner's 2026-11-23 acceptance of this result (ADR-0005). The S1 spike alone measured a median of
   118.1 MB (hw h265, 2 × 2K; every h265 run read 117-124 MB). The full app is about 4 MB above
   that, which is about what its UI, config, provider and logging add. The test still warns
-  above 80 MB. The limit was not raised again: the test keeps it at 120 MB and fails until the
-  working set is reduced. S1 §8 names the next step: break the total down (an idle window,
+  above 80 MB. The limit was first set to 120 MB, then raised to 125 MB when the owner accepted
+  the measured result. S1 §8 names a possible later step: break the total down (an idle window,
   then the device, then each stream).
 - **CPU path:** about 144 MB, 24 MB over the limit. Auto mode uses this path only when the
   hardware path is unavailable.

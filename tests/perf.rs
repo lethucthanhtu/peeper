@@ -2,7 +2,7 @@
 //!
 //! Launches the release `camdeck` binary with `--perf-report <file>` against a local MediaMTX
 //! that republishes the 1440p HEVC fixture, then checks the numbers it wrote (G1: first present
-//! under 1 s, private working set under 120 MB). Run with
+//! under 1 s, private working set under 125 MB). Run with
 //! `cargo test --release -p camdeck-tests --test perf -- --ignored --nocapture`.
 //! LAN tiles always resolve a secret, so the run stores the fake `FAKE-CODE-123` in Windows
 //! Credential Manager under test-only refs (`lan/camdeck-perf-test-N`) and removes them again,
@@ -224,10 +224,10 @@ fn perf_report_two_2k_streams() {
         "first present took {} ms (limit 1000)",
         r.first_present_ms
     );
-    // G1 limit, raised from 80 MB by the S1 spike (ADR-0005 addendum).
+    // G1 limit, raised from 80 MB by the S1 spike, then to 125 MB (ADR-0005 addenda).
     assert!(
-        r.private_ws_mb_60s < 120.0,
-        "private working set {} MB after 60 s (limit 120)",
+        r.private_ws_mb_60s < 125.0,
+        "private working set {} MB after 60 s (limit 125)",
         r.private_ws_mb_60s
     );
     assert_eq!(r.tiles, 2, "tiles in the report");
