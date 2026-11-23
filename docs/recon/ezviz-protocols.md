@@ -411,3 +411,41 @@ Paged by `page.hasNext` (capped at 50 pages, more is a `Protocol` error). Per en
 ### 8.6 Unverified against a live account
 
 Login v5 may be retired by the cloud (pyezvizapi 2.7.0 defaults to a newer version); the `status == 1` meaning of online; the exact semantics of the `supportExt` values; code 2009 on PTZ; the extra throttle codes; the e-mail channel (`msgType=3`) paired with the code endpoint. The first run on a real account (owner action, later step) must confirm these.
+
+---
+
+## 9. EZVIZ cloud login and stream bootstrap (spike S3)
+
+Added 2026-11-24 after the owner allowed private vendor APIs and reverse engineering
+(`AGENTS.md`, commit `6fba56e`); this supersedes takeaway 2 of §6 for the remote path only.
+LAN ONVIF/RTSP stays the primary path. Source: **pyEzvizApi** by RenierM26, Apache-2.0,
+commit `d6b15d0628954c1913f03a2b83f393394cb22a19`, read as reference only (no code
+executed). The Rust port in `helpers/ezviz-cas` keeps the attribution in its module docs.
+No account, token or key value is recorded here.
+
+| Step | Request | Notes |
+|---|---|---|
+| Region (optional) | `POST https://api.ezvizlife.com/api/area/domain` `{areaId}` → `areaDomain` | initial host `apiieu.ezvizlife.com` |
+| Login | `POST /v3/users/login/v5` form: `account`, `password` (MD5 hex), `featureCode`, `msgType`, `bizType`, `cuName`, `smsCode` | v6 wraps `"<md5>,<epoch>"` in RSA from `/v3/users/publickey` |
+| Region redirect | `meta.code` 1100 → retry on `loginArea.apiDomain` (≤ 2) | |
+| MFA | `meta.code` 6002 → `POST /v3/sms/nologin/checkcode` `{from, bizType=TERMINAL_BIND}` → resubmit login with `smsCode`, `bizType=TERMINAL_BIND` | |
+| Session | `loginSession.sessionId` (JWT), `loginArea.apiDomain` | sent as `sessionId` header afterwards |
+| Devices + relays | `GET /v3/userdevices/v1/resources/pagelist?filter=VTM&limit=50&groupId=-1&offset=0` | `resourceInfos[]` and `VTM{resourceId}` (host, port, public key) |
+| Relay server | `GET /v3/streaming/vtm/{serial}/{channel}` → `streamServerConfig` | optional refresh |
+| Relay token | `GET https://{region}auth.ezvizlife.com/vtdutoken2?ssid=<sessionId>&sign=<JWT claim s>` → `retcode`, `tokens[]` | |
+| Stream URL | `ysproto://{host}:{port}/live?dev=&chn=&stream=1&cln=9&isp=0&auth=1&ssn=<token>&vip=0&timestamp=<ms>&<streamBizUrl>` | |
+| Relay stream | `ysproto://` host:port over raw TCP: 8-byte header `24 ch len seq code`, `STREAMINFO_REQ` 0x13B to `STREAMINFO_RSP` 0x13C (protobuf), keepalive 0x132/0x133, media on channel 1 (live) / 2 (playback) | pyEzvizApi `streaming/cloud/protocol.py` |
+| SD playback | stream URL with `cln=3`, `begin`/`end` `YYYYMMDDTHHMMSSZ`, `serial`, `etp=1`, `rnd`, optional `lid`; ends with trailer `24 6b 69 68 04 03 02 01` | pyEzvizApi `playback.py` (from adirgan PR #266) |
+| SD index | `GET /v3/streaming/v2/records?deviceSerial=&channelNo=&startTime=&stopTime=&size=` (times `YYYY-MM-DDTHH:MM:SS`); zlib/base64 payloads; a full page means split the window | pyEzvizApi |
+| Media key | `POST /api/device/query/encryptkey` form `serial`, `clientNo=web_site`, `clientType=3`, `netType=WIFI`, `featureCode`, `sessionId` → `encryptkey` | 20002 = needs MFA elevation |
+
+Common headers: `clientType: 3`, `clientNo: web_site`, `appId: ys7`, `customno: 1000001`,
+`netType: WIFI`, `language: en_GB`, `featureCode` (MD5 of a MAC-style string),
+`sessionId`, `User-Agent: okhttp/3.12.1`.
+
+Media: AES-128-ECB, key = `encryptkey` bytes zero-padded/truncated to 16, over whole blocks of
+the first 4096 bytes of each video NAL after its header (1 byte H.264, 2 bytes H.265).
+
+Never called by the helper (state-changing): `/v3/users/logout/v2`, defence-mode endpoints,
+`/v3/p2pbusiness/configurations/p2p`, `/v3/devconfig/v1/*/capture`, PTZ, OSD, light and
+detection settings.

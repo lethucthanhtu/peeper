@@ -1,0 +1,387 @@
+//! VTM media chunks → §7.3 records: container detection, PS demux, per-AU decryption and the
+//! [`AuSink`]. Shared by live view, SD playback and the owner test.
+//!
+//! Whether a stream is encrypted is decided from the stream itself, since the out-of-band
+//! "IsEncrypt" session flag (docs §Crypto) is not part of the pure-protocol path: a parameter
+//! set whose body is valid in clear (H.264 SPS `profile_idc`, H.265 VPS reserved `0xffff`)
+//! means clear; one that becomes valid after decrypting in some header mode means encrypted
+//! in that mode. Until one of those is seen video AUs are dropped (they precede the first
+//! keyframe anyway).
+
+use std::io::{self, Write};
+
+use crate::crypto::{HeaderMode, StreamKey, start_codes};
+use crate::imkh::{self, IMKH_LEN, MediaHeader};
+use crate::ps::{PsDemux, Unit, UnitKind};
+use crate::rtp::Depacketizer;
+use crate::sink::AuSink;
+
+/// Container of the VTM media payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    Unknown,
+    Ps,
+    /// RTP, one packet per VTM media body ([`crate::rtp`]).
+    Rtp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crypt {
+    Pending,
+    Clear,
+    Encrypted(HeaderMode),
+    /// Parameter sets seen, but valid neither in clear nor after decryption (wrong key?).
+    Undecidable,
+}
+
+/// AUs inspected before giving up on the encryption decision.
+const MAX_PENDING: u32 = 64;
+
+const H264_PROFILES: [u8; 16] = [
+    66, 77, 88, 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135,
+];
+
+/// `Some(true)` if `au` holds an H.264 SPS or H.265 VPS whose body is valid in clear,
+/// `Some(false)` if it holds one that is not, `None` if it holds none.
+pub fn clear_param_set(au: &[u8]) -> Option<bool> {
+    let mut seen = None;
+    for (p, l) in start_codes(au) {
+        let h = p + l;
+        let b = &au[h..];
+        if b.len() >= 4 && b[0] & 0x9f == 0x07 && b[0] & 0x60 != 0 {
+            // H.264 SPS: profile_idc, then constraint flags with reserved_zero_2bits.
+            if H264_PROFILES.contains(&b[1]) && b[2] & 0x03 == 0 {
+                return Some(true);
+            }
+            seen = Some(false);
+        } else if b.len() >= 6 && b[0] == 0x40 && b[1] == 0x01 {
+            // H.265 VPS (type 32, layer 0, tid 1): vps_reserved_0xffff_16bits.
+            if b[4] == 0xff && b[5] == 0xff {
+                return Some(true);
+            }
+            seen = Some(false);
+        }
+    }
+    seen
+}
+
+pub struct Pipeline<W: Write> {
+    demux: PsDemux,
+    rtp: Option<Depacketizer>,
+    key: Option<StreamKey>,
+    pub crypt: Crypt,
+    pending: u32,
+    pub container: Container,
+    head: Vec<u8>,
+    pub header: Option<MediaHeader>,
+    pub raw_bytes: u64,
+    pub dropped_pending: u64,
+    pub sink: AuSink<W>,
+}
+
+impl<W: Write> Pipeline<W> {
+    /// `streamhead` is the decoded IMKH header from `STREAMINFO_RSP`, if any.
+    pub fn new(out: W, streamhead: Option<&[u8]>, key: Option<StreamKey>) -> Self {
+        let header = streamhead.and_then(imkh::parse);
+        Self {
+            demux: PsDemux::new(header.map(|h| h.video), header.map(|h| h.audio)),
+            rtp: None,
+            key,
+            crypt: Crypt::Pending,
+            pending: 0,
+            container: Container::Unknown,
+            head: Vec::new(),
+            header,
+            raw_bytes: 0,
+            dropped_pending: 0,
+            sink: AuSink::new(out),
+        }
+    }
+
+    /// Feeds one VTM media body. For RTP each body must be exactly one packet, which is how
+    /// the VTM client delivers them.
+    pub fn push(&mut self, chunk: &[u8]) -> io::Result<()> {
+        self.raw_bytes += chunk.len() as u64;
+        match self.container {
+            Container::Ps => self.demux.push(chunk),
+            Container::Rtp => {
+                if let Some(r) = self.rtp.as_mut() {
+                    r.push(chunk);
+                }
+            }
+            Container::Unknown => {
+                self.head.extend_from_slice(chunk);
+                if self.head.starts_with(&imkh::IMKH_MAGIC) {
+                    if self.head.len() < IMKH_LEN {
+                        return Ok(());
+                    }
+                    if let Some(h) = imkh::parse(&self.head) {
+                        self.header = Some(h);
+                        self.demux = PsDemux::new(Some(h.video), Some(h.audio));
+                    }
+                    self.head.drain(..IMKH_LEN);
+                }
+                if self.head.len() < 4 {
+                    return Ok(());
+                }
+                let head = std::mem::take(&mut self.head);
+                if crate::rtp::parse(&head).is_some() && !head.starts_with(&[0, 0, 1]) {
+                    self.container = Container::Rtp;
+                    let mut r = Depacketizer::new(self.header.map(|h| h.video));
+                    r.push(&head);
+                    self.rtp = Some(r);
+                    return self.drain();
+                }
+                self.container = Container::Ps;
+                self.demux.push(&head);
+            }
+        }
+        self.drain()
+    }
+
+    fn next_unit(&mut self) -> Option<Unit> {
+        match self.rtp.as_mut() {
+            Some(r) => r.pop(),
+            None => self.demux.pop(),
+        }
+    }
+
+    pub fn rtp_stats(&self) -> Option<crate::rtp::Stats> {
+        self.rtp.as_ref().map(|r| r.stats)
+    }
+
+    fn drain(&mut self) -> io::Result<()> {
+        while let Some(mut u) = self.next_unit() {
+            match u.kind {
+                UnitKind::Video(_) => {
+                    if !self.video(&mut u) {
+                        self.dropped_pending += 1;
+                        continue;
+                    }
+                }
+                UnitKind::Audio(imkh::AudioCodec::Aac) => match (&self.crypt, &self.key) {
+                    (Crypt::Encrypted(_), Some(k)) => k.decrypt_aac_au(&mut u.data),
+                    (Crypt::Clear, _) => {}
+                    _ => continue,
+                },
+                UnitKind::Audio(_) => {}
+            }
+            self.sink.push(&u)?;
+        }
+        Ok(())
+    }
+
+    /// Decrypts `u` in place if needed; false when it must be dropped.
+    fn video(&mut self, u: &mut Unit) -> bool {
+        if self.crypt == Crypt::Pending {
+            self.decide(&u.data);
+        }
+        match (self.crypt, &self.key) {
+            (Crypt::Clear, _) => true,
+            (Crypt::Encrypted(m), Some(k)) => {
+                k.decrypt_video_au(&mut u.data, m);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn decide(&mut self, au: &[u8]) {
+        let clear = clear_param_set(au);
+        if clear == Some(true) {
+            self.crypt = Crypt::Clear;
+            return;
+        }
+        if let Some(k) = &self.key {
+            for m in [
+                HeaderMode::Encrypted,
+                HeaderMode::H265Clear,
+                HeaderMode::H264Clear,
+            ] {
+                let mut c = au.to_vec();
+                k.decrypt_video_au(&mut c, m);
+                if clear_param_set(&c) == Some(true) {
+                    self.crypt = Crypt::Encrypted(m);
+                    return;
+                }
+            }
+        }
+        self.pending += 1;
+        if self.pending >= MAX_PENDING {
+            self.crypt = Crypt::Undecidable;
+        }
+    }
+
+    /// Flushes the demuxer and writes the `End` record.
+    pub fn finish(&mut self) -> io::Result<()> {
+        match self.container {
+            Container::Ps => self.demux.flush(),
+            Container::Rtp => {
+                if let Some(r) = self.rtp.as_mut() {
+                    r.flush();
+                }
+            }
+            Container::Unknown => {}
+        }
+        self.drain()?;
+        self.sink.finish()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::framing::{RecordType, read_record};
+    use crate::ps::synth::{pack, pes, psm};
+    use crate::redact::Secret;
+
+    const SPS: &[u8] = &[
+        0, 0, 0, 1, 0x67, 100, 0, 31, 0xac, 0xd9, 0x40, 0x50, 0x05, 0xbb, 0x01, 0x10, 0, 0, 3, 0,
+        0x10,
+    ];
+    const PPS: &[u8] = &[0, 0, 0, 1, 0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
+
+    pub(crate) fn idr() -> Vec<u8> {
+        let mut au = SPS.to_vec();
+        au.extend_from_slice(PPS);
+        au.extend_from_slice(&[0, 0, 0, 1, 0x65]);
+        au.extend((0..300u32).map(|i| (i * 7 % 251) as u8 | 1));
+        au
+    }
+
+    pub(crate) fn p_frame() -> Vec<u8> {
+        let mut au = vec![0, 0, 0, 1, 0x41];
+        au.extend((0..200u32).map(|i| (i * 13 % 241) as u8 | 1));
+        au
+    }
+
+    pub(crate) fn stream(aus: &[Vec<u8>]) -> Vec<u8> {
+        let mut s = pack();
+        s.extend(psm(&[(0x1b, 0xe0)]));
+        for (i, au) in aus.iter().enumerate() {
+            s.extend(pack());
+            s.extend(pes(0xe0, Some(90_000 + 3600 * i as u64), au));
+        }
+        s
+    }
+
+    pub(crate) fn records(out: &[u8]) -> Vec<(RecordType, Vec<u8>)> {
+        let mut r = out;
+        let mut v = Vec::new();
+        while let Some(rec) = read_record(&mut r, 1 << 24).unwrap() {
+            v.push((RecordType::from_u8(rec.ty).unwrap(), rec.payload));
+        }
+        v
+    }
+
+    fn run(
+        data: &[u8],
+        key: Option<StreamKey>,
+        chunk: usize,
+    ) -> (Vec<(RecordType, Vec<u8>)>, Crypt, Container) {
+        let mut p = Pipeline::new(Vec::new(), None, key);
+        for c in data.chunks(chunk) {
+            p.push(c).unwrap();
+        }
+        p.finish().unwrap();
+        let (crypt, cont) = (p.crypt, p.container);
+        (records(&p.sink.into_inner()), crypt, cont)
+    }
+
+    #[test]
+    fn param_set_signature() {
+        assert_eq!(clear_param_set(&idr()), Some(true));
+        assert_eq!(clear_param_set(&p_frame()), None);
+        assert_eq!(
+            clear_param_set(&[0, 0, 1, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01]),
+            Some(true)
+        );
+        assert_eq!(
+            clear_param_set(&[0, 0, 1, 0x67, 0x12, 0x34, 0x56]),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn clear_stream_passes_through() {
+        let aus = vec![idr(), p_frame(), p_frame()];
+        let (recs, crypt, cont) = run(&stream(&aus), None, 97);
+        assert_eq!((crypt, cont), (Crypt::Clear, Container::Ps));
+        let video: Vec<_> = recs
+            .iter()
+            .filter(|r| r.0 == RecordType::H264)
+            .map(|r| r.1.clone())
+            .collect();
+        assert_eq!(video, aus);
+        assert_eq!(recs.first().map(|r| r.0), Some(RecordType::Config));
+        assert_eq!(recs.last().map(|r| r.0), Some(RecordType::End));
+    }
+
+    #[test]
+    fn encrypted_stream_is_detected_and_decrypted() {
+        let key = || StreamKey::from_code(&Secret::new("ABCDEF"));
+        for mode in [HeaderMode::Encrypted, HeaderMode::H264Clear] {
+            let clear = vec![idr(), p_frame()];
+            let enc: Vec<_> = clear
+                .iter()
+                .map(|a| {
+                    let mut e = a.clone();
+                    key().encrypt_video_au(&mut e, mode);
+                    e
+                })
+                .collect();
+            assert_ne!(clear_param_set(&enc[0]), Some(true));
+            let mut data = b"IMKH".to_vec();
+            data.extend([0u8; 36]);
+            data.extend(stream(&enc));
+            let (recs, crypt, _) = run(&data, Some(key()), 1000);
+            assert_eq!(crypt, Crypt::Encrypted(mode));
+            let video: Vec<_> = recs
+                .iter()
+                .filter(|r| r.0 == RecordType::H264)
+                .map(|r| r.1.clone())
+                .collect();
+            assert_eq!(video, clear, "{mode:?}");
+        }
+        // Wrong or missing key: nothing is emitted but the End record.
+        let mut e = idr();
+        key().encrypt_video_au(&mut e, HeaderMode::Encrypted);
+        let (recs, crypt, _) = run(&stream(&[e]), None, 1000);
+        assert_eq!(crypt, Crypt::Pending);
+        assert_eq!(recs.len(), 1);
+    }
+
+    #[test]
+    fn rtp_stream_is_depacketised_and_decrypted() {
+        use crate::rtp::synth::{h264_au, packet};
+        let key = || StreamKey::from_code(&Secret::new("ABCDEF"));
+        let clear = vec![idr(), p_frame(), p_frame()];
+        for k in [None, Some(HeaderMode::H264Clear)] {
+            let mut seq = 65_530;
+            let mut bodies = vec![packet(104, false, 1, 0, &[0xff, 0xf1])];
+            for (i, au) in clear.iter().enumerate() {
+                let mut a = au.clone();
+                if let Some(m) = k {
+                    key().encrypt_video_au(&mut a, m);
+                }
+                bodies.extend(h264_au(&a, &mut seq, 3600 * i as u32, 100));
+            }
+            let mut p = Pipeline::new(Vec::new(), None, k.map(|_| key()));
+            for b in &bodies {
+                p.push(b).unwrap();
+            }
+            p.finish().unwrap();
+            assert_eq!(p.container, Container::Rtp);
+            assert_eq!(p.crypt, k.map_or(Crypt::Clear, Crypt::Encrypted));
+            let st = p.rtp_stats().unwrap();
+            assert_eq!((st.non_video, st.gaps, st.discarded_fragments), (1, 0, 0));
+            let recs = records(&p.sink.into_inner());
+            let video: Vec<_> = recs
+                .iter()
+                .filter(|r| r.0 == RecordType::H264)
+                .map(|r| r.1.clone())
+                .collect();
+            assert_eq!(video, clear, "{k:?}");
+        }
+    }
+}

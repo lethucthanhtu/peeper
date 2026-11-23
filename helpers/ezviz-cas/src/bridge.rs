@@ -1,0 +1,402 @@
+//! Non-interactive subcommands for the bridge: `live`, `playback`, `search`.
+//!
+//! The bridge passes the session on stdin as ONE JSON line, never on the command line (argv is
+//! visible to every process of the user):
+//!
+//! ```json
+//! {"api_host": "...", "session_id": "...", "feature_code": "...", "serial": "...",
+//!  "channel": 1, "key": "<encryptkey, optional>", "pipe": "\\\\.\\pipe\\camdeck-..."}
+//! ```
+//!
+//! - `live` writes §7.3 records to `pipe` (or stdout) until the stream ends or the pipe closes.
+//! - `playback --begin UNIX --end UNIX` does the same for an SD-card range. Seek is a new
+//!   `playback` with a new range, and stop means closing the pipe or ending the process, as the
+//!   VTM protocol has no in-stream seek (docs/recon/ezviz-netstream-re.md §VTM).
+//! - `search --begin UNIX --end UNIX` prints `{"records":[[begin,end],...],"queries":n}`.
+//!
+//! Errors go to stderr as fixed text; the exit code is 0 on a clean end.
+
+use std::io::{self, BufRead, Read, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+
+use crate::cloud::{
+    Cloud, Resource, Session, VtmServer, b64url_decode, live_url, playback_url, vtm_time,
+};
+use crate::crypto::StreamKey;
+use crate::https::WinHttp;
+use crate::redact::Secret;
+use crate::stream::Pipeline;
+use crate::vtm::{self, Event};
+
+/// Largest accepted stdin request line.
+const MAX_REQUEST: usize = 64 * 1024;
+
+pub struct Request {
+    pub session: Session,
+    pub feature_code: String,
+    pub serial: String,
+    pub channel: u32,
+    pub key: Option<Secret>,
+    pub pipe: Option<String>,
+}
+
+impl Request {
+    pub fn parse(line: &str) -> Result<Self, &'static str> {
+        let v: Value = serde_json::from_str(line).map_err(|_| "request is not JSON")?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let req = |k: &'static str| s(k).ok_or(k);
+        Ok(Self {
+            session: Session {
+                api_host: req("api_host")?.to_string(),
+                session_id: Secret::new(req("session_id")?),
+                rf_session_id: Secret::new(s("rf_session_id").unwrap_or("")),
+            },
+            feature_code: req("feature_code")?.to_string(),
+            serial: req("serial")?.to_string(),
+            channel: v
+                .get("channel")
+                .and_then(Value::as_u64)
+                .and_then(|c| u32::try_from(c).ok())
+                .unwrap_or(1),
+            key: s("key").map(Secret::new),
+            pipe: s("pipe").map(str::to_string),
+        })
+    }
+}
+
+pub struct Range {
+    pub begin: i64,
+    pub end: i64,
+}
+
+pub fn parse_range(rest: &[String]) -> Result<Range, String> {
+    let (mut begin, mut end) = (None, None);
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let v = it.next().and_then(|s| s.parse::<i64>().ok());
+        match a.as_str() {
+            "--begin" => begin = Some(v.ok_or("--begin needs a unix time")?),
+            "--end" => end = Some(v.ok_or("--end needs a unix time")?),
+            o => return Err(format!("unknown option {o}")),
+        }
+    }
+    match (begin, end) {
+        (Some(begin), Some(end)) if begin >= 0 && end > begin => Ok(Range { begin, end }),
+        _ => Err("need --begin < --end".into()),
+    }
+}
+
+/// `{"records":[[b,e],...],"queries":n,"splits":n}`.
+pub fn records_json(recs: &[(i64, i64)], queries: u32, splits: u32) -> String {
+    serde_json::json!({ "records": recs, "queries": queries, "splits": splits }).to_string()
+}
+
+fn read_request() -> Result<Request, String> {
+    let mut line = String::new();
+    io::stdin()
+        .lock()
+        .take(MAX_REQUEST as u64)
+        .read_line(&mut line)
+        .map_err(|_| "reading the request failed")?;
+    let r = Request::parse(line.trim()).map_err(|k| format!("bad request: {k}"));
+    crate::console::wipe(&mut line);
+    r
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn cloud_err(step: &str, e: crate::cloud::CloudError) -> String {
+    match e.code {
+        Some(c) => format!("{step}: {} ({c})", e.reason),
+        None => format!("{step}: {}", e.reason),
+    }
+}
+
+pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
+    let range = match cmd {
+        "live" => None,
+        _ => Some(parse_range(rest)?),
+    };
+    let req = read_request()?;
+    let http = WinHttp;
+    let cloud = Cloud::with_session(&http, req.feature_code.clone(), &req.session);
+
+    if cmd == "search" {
+        let r = range.ok_or("no range")?;
+        let (recs, st) = crate::records::query(
+            |a, b, size| {
+                cloud
+                    .search_records_v2(&req.serial, req.channel, a, b, size)
+                    .map_err(|e| e.reason.to_string())
+            },
+            r.begin,
+            r.end,
+        )
+        .map_err(|e| format!("search: {e}"))?;
+        println!("{}", records_json(&recs, st.queries, st.splits));
+        return Ok(());
+    }
+
+    let pl = cloud.page_list().map_err(|e| cloud_err("pagelist", e))?;
+    let res: Resource = pl
+        .find(&req.serial, Some(req.channel))
+        .cloned()
+        .ok_or("camera not on this account")?;
+    let server: VtmServer = pl
+        .vtm_for(&res.resource_id)
+        .cloned()
+        .ok_or("no VTM server")?;
+    let token = cloud
+        .vtdu_tokens()
+        .map_err(|e| cloud_err("vtdutoken2", e))?
+        .into_iter()
+        .next()
+        .ok_or("no VTDU token")?;
+    let key = match req.key.clone() {
+        Some(k) => Some(k),
+        None => cloud.encrypt_key(&res.serial).ok(),
+    };
+    let url = match &range {
+        None => live_url(&server, &res, &token, now_ms()),
+        Some(r) => playback_url(
+            &server,
+            &res,
+            &token,
+            &vtm_time(r.begin),
+            &vtm_time(r.end),
+            None,
+            now_ms(),
+        ),
+    };
+    let out: Box<dyn Write> = match &req.pipe {
+        Some(p) => Box::new(
+            crate::sink::connect_pipe(p, Duration::from_secs(10))
+                .map_err(|_| "pipe connect failed")?,
+        ),
+        None => Box::new(io::stdout()),
+    };
+    pump(
+        vtm::Tcp::default(),
+        out,
+        &url,
+        range.is_some(),
+        key.as_ref(),
+    )
+}
+
+/// Runs one VTM stream into `out` as §7.3 records. A write error means the reader (the
+/// bridge) closed the pipe, which is the normal way to stop: it ends cleanly.
+fn pump<K: vtm::Connector>(
+    connector: K,
+    out: Box<dyn Write>,
+    url: &Secret,
+    playback: bool,
+    key: Option<&Secret>,
+) -> Result<(), String> {
+    let mut client = vtm::Client::new(connector, playback);
+    let info = client
+        .start(url, None, Duration::from_secs(10))
+        .map_err(|e| e.to_string())?
+        .clone();
+    if info.result != 0 {
+        return Err(format!("vtm: result {}", info.result));
+    }
+    let head = info.streamhead.as_deref().and_then(b64url_decode);
+    let mut p = Pipeline::new(out, head.as_deref(), key.map(StreamKey::from_code));
+    let r = loop {
+        match client.next_event() {
+            Ok(Event::Media(b)) => {
+                if p.push(&b).is_err() {
+                    // The reader went away: that is how the bridge stops a stream.
+                    client.close();
+                    return Ok(());
+                }
+            }
+            Ok(Event::Idle) => {}
+            Ok(Event::Eof) => break Ok(()),
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    client.close();
+    let _ = p.finish();
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_parsing_keeps_secrets_out_of_debug() {
+        let r = Request::parse(
+            r#"{"api_host":"apiieu.ezvizlife.com","session_id":"sess-xyz","feature_code":"f","serial":"C1","channel":2,"key":"ABCDEF","pipe":"\\\\.\\pipe\\camdeck-1"}"#,
+        )
+        .unwrap();
+        assert_eq!((r.serial.as_str(), r.channel), ("C1", 2));
+        assert_eq!(r.pipe.as_deref(), Some(r"\\.\pipe\camdeck-1"));
+        assert_eq!(r.key.as_ref().map(Secret::expose), Some("ABCDEF"));
+        assert!(!format!("{:?}", r.session.session_id).contains("sess-xyz"));
+        assert_eq!(
+            Request::parse(r#"{"api_host":"a"}"#).err(),
+            Some("session_id")
+        );
+        assert_eq!(
+            Request::parse("not json").err(),
+            Some("request is not JSON")
+        );
+        let d =
+            Request::parse(r#"{"api_host":"a","session_id":"s","feature_code":"f","serial":"C"}"#)
+                .unwrap();
+        assert_eq!(
+            (d.channel, d.key.is_none(), d.pipe.is_none()),
+            (1, true, true)
+        );
+    }
+
+    #[test]
+    fn ranges_and_output() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let r = parse_range(&v(&["--begin", "100", "--end", "200"])).unwrap();
+        assert_eq!((r.begin, r.end), (100, 200));
+        assert!(parse_range(&v(&["--begin", "200", "--end", "100"])).is_err());
+        assert!(parse_range(&v(&["--begin", "x", "--end", "100"])).is_err());
+        assert!(parse_range(&v(&["--end", "100"])).is_err());
+        assert_eq!(
+            records_json(&[(1, 2)], 3, 0),
+            r#"{"queries":3,"records":[[1,2]],"splits":0}"#
+        );
+    }
+
+    use crate::framing::RecordType;
+    use crate::stream::tests::{idr, p_frame, records, stream};
+    use crate::vtm::fake::{FakeNet, rsp, timeout};
+    use crate::vtm::{PLAYBACK_TRAILER, chan, code, decode_header, encode_packet};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Shared output buffer; `fail_after` turns it into a pipe whose reader went away.
+    #[derive(Clone, Default)]
+    struct Out {
+        buf: Rc<RefCell<Vec<u8>>>,
+        fail_after: Option<usize>,
+    }
+
+    impl Write for Out {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            if self
+                .fail_after
+                .is_some_and(|n| self.buf.borrow().len() >= n)
+            {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            self.buf.borrow_mut().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    const URL: &str = "ysproto://vtm.example:8554/playback?dev=X&ssn=TOKEN123";
+
+    /// STREAMINFO_RSP, then the PS stream in 700-byte media packets on `channel` with a
+    /// server keepalive and an idle poll in between, then `tail`.
+    fn server(channel: u8, aus: &[Vec<u8>], tail: &[u8]) -> FakeNet {
+        let mut reads = vec![Ok(rsp(&[(4, "SSN")], 0)), timeout()];
+        for (i, c) in stream(aus).chunks(700).enumerate() {
+            reads.push(Ok(encode_packet(channel, 0x0100, i as u16, c)));
+            if i == 1 {
+                reads.push(Ok(encode_packet(
+                    chan::MESSAGE,
+                    code::KEEPALIVE_REQ,
+                    0,
+                    &[],
+                )));
+                reads.push(timeout());
+            }
+        }
+        reads.push(Ok(tail.to_vec()));
+        let mut net = FakeNet::default();
+        net.scripts.push_back(reads);
+        net
+    }
+
+    fn video(out: &Out) -> Vec<Vec<u8>> {
+        records(&out.buf.borrow())
+            .into_iter()
+            .filter(|(t, _)| matches!(t, RecordType::H264 | RecordType::H265))
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    fn url() -> Secret {
+        Secret::new(URL)
+    }
+
+    #[test]
+    fn playback_pump_frames_every_au_and_ends_on_the_trailer() {
+        let aus = vec![idr(), p_frame(), p_frame(), idr(), p_frame()];
+        let out = Out::default();
+        let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
+        let log = net.log.clone();
+        pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
+        let v = video(&out);
+        assert_eq!(v.len(), aus.len());
+        for (got, want) in v.iter().zip(&aus) {
+            assert!(got.ends_with(want), "AU payload mismatch");
+        }
+        // The client sent only STREAMINFO_REQ and the keepalive answer.
+        let sent = log.borrow()[0].2.borrow().clone();
+        let mut codes = Vec::new();
+        let mut b = &sent[..];
+        while b.len() >= 8 {
+            let h = decode_header(b).unwrap();
+            codes.push(h.code);
+            b = &b[8 + h.len as usize..];
+        }
+        assert_eq!(codes, vec![code::STREAMINFO_REQ, code::KEEPALIVE_RSP]);
+    }
+
+    #[test]
+    fn live_pump_ignores_playback_channel_and_ends_on_eof() {
+        let aus = vec![idr(), p_frame()];
+        let out = Out::default();
+        let net = server(chan::PLAYBACK, &aus, &[]);
+        pump(net, Box::new(out.clone()), &url(), false, None).unwrap();
+        assert!(video(&out).is_empty());
+    }
+
+    #[test]
+    fn closed_pipe_stops_cleanly_and_vtm_errors_are_reported() {
+        let aus: Vec<_> = (0..20)
+            .map(|i| if i % 5 == 0 { idr() } else { p_frame() })
+            .collect();
+        let out = Out {
+            fail_after: Some(600),
+            ..Out::default()
+        };
+        let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
+        pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
+        assert!(out.buf.borrow().len() < 2000);
+
+        let net = server(chan::ENC_STREAM, &aus, &[]);
+        let e = pump(net, Box::new(Out::default()), &url(), true, None).unwrap_err();
+        assert!(!e.is_empty() && !e.contains("TOKEN123"), "{e}");
+
+        let e = pump(
+            FakeNet::default(),
+            Box::new(Out::default()),
+            &url(),
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert!(!e.contains("TOKEN123"), "{e}");
+    }
+}
