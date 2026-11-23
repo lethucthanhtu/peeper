@@ -12,10 +12,13 @@ pub mod console;
 pub mod redact;
 pub mod report;
 pub mod sink;
+pub mod crypto;
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
 pub mod cas;
+#[cfg(windows)]
+pub mod https;
 #[cfg(windows)]
 pub mod cli;
 #[cfg(windows)]
