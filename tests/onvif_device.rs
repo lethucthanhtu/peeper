@@ -11,7 +11,8 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey};
 use camdeck_core::secret::{AuthSecret, InMemorySecretStore, SecretStore, SecretString};
 use camdeck_core::source::SourceDescriptor;
-use camdeck_core::traits::{BoxFuture, DeviceSpec, Provider, ProviderEvent};
+use camdeck_core::traits::{BoxFuture, Device, DeviceSpec, Provider, ProviderEvent};
+use camdeck_lan::device::LanDevice;
 use camdeck_lan::onvif::{DEFAULT_TIMEOUT, OnvifClient, SecretSource};
 use camdeck_lan::provider::LanProvider;
 use secrecy::ExposeSecret;
@@ -429,4 +430,264 @@ async fn single_profile_means_no_sub() {
             capability: CapabilityKind::Live
         }
     ));
+}
+
+// ---- T-PTZ: PTZ detection on the EZVIZ H8c ----------------------------------------------
+
+/// Collects formatted log lines so a test can check the WARN lines of a probe.
+#[derive(Clone, Default)]
+struct LogBuf(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl LogBuf {
+    /// Captures WARN and above on this thread until the guard drops (the tests run on a
+    /// current-thread runtime, so the probe logs here).
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        let buf = self.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || buf.clone())
+            .finish();
+        tracing::subscriber::set_default(sub)
+    }
+
+    fn warn_lines(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.0.lock().unwrap())
+            .lines()
+            .filter(|l| l.contains("WARN"))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// Mounts an H8c-shaped device: the real GetServices reply (its XAddrs name another host,
+/// which the client rebases), Media2 profiles and presets.
+async fn mount_h8c(server: &MockServer, profiles: String) {
+    let routes = [
+        ("GetSystemDateAndTime", fixture("system_date_and_time.xml")),
+        ("GetDeviceInformation", fixture("device_information.xml")),
+        ("GetServices", fixture("services_ezviz_h8c.xml")),
+        ("GetProfiles", profiles),
+        ("GetStreamUri", fixture("stream_uri_media2.xml")),
+        ("GetPresets", fixture("presets.xml")),
+    ];
+    for (action, response) in routes {
+        Mock::given(method("POST"))
+            .and(body_string_contains(action))
+            .respond_with(xml(response))
+            .mount(server)
+            .await;
+    }
+}
+
+async fn h8c_device(server: &MockServer) -> (LanProvider, Arc<LanDevice>) {
+    let provider = LanProvider::new(Arc::new(InMemorySecretStore::new()), None);
+    let dev = provider
+        .add_device(spec("127.0.0.1", port(server), "ezviz-h8c", Some(SECRET)))
+        .await
+        .unwrap();
+    let lan = provider.device(dev.id()).expect("device is loaded");
+    (provider, lan)
+}
+
+fn assert_no_url_or_secret(lines: &[String]) {
+    for l in lines {
+        assert!(
+            !l.contains("127.0.0.1") && !l.contains("http://"),
+            "URL in log: {l}"
+        );
+        assert!(!l.contains(SECRET), "secret in log");
+    }
+}
+
+#[tokio::test]
+async fn ezviz_h8c_services_reply_gives_ptz_after_probe() {
+    let server = MockServer::start().await;
+    mount_h8c(&server, fixture("profiles_media2.xml")).await;
+    let (_provider, dev) = h8c_device(&server).await;
+    assert!(dev.capabilities().ptz.is_none(), "unknown before a probe");
+    assert!(dev.ptz().is_none());
+
+    let logs = LogBuf::default();
+    let _guard = logs.capture();
+    let caps = dev.probe().await.unwrap();
+
+    let ptz = caps.ptz.expect("H8c GetServices lists the PTZ service");
+    assert!(ptz.continuous);
+    assert!(ptz.presets);
+    assert!(dev.capabilities().ptz.is_some(), "the probe result is kept");
+    assert!(dev.ptz().is_some());
+    assert!(!dev.ptz_probe_failed());
+    let reqs = server.received_requests().await.unwrap();
+    assert!(
+        reqs.iter()
+            .any(|r| r.url.path() == "/onvif/PTZ" && body(r).contains("GetPresets")),
+        "PTZ calls go to the rebased PTZ XAddr"
+    );
+    // Only the snapshot step fails here (no GetSnapshotUri route).
+    let lines = logs.warn_lines();
+    assert!(lines.iter().all(|l| l.contains("snapshot")), "{lines:?}");
+    assert_no_url_or_secret(&lines);
+}
+
+#[tokio::test]
+async fn failed_profiles_step_flags_ptz_probe_and_warns_once() {
+    let server = MockServer::start().await;
+    Mock::given(body_string_contains("GetProfiles"))
+        .respond_with(ResponseTemplate::new(400))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_h8c(&server, fixture("profiles_media2.xml")).await;
+    let (_provider, dev) = h8c_device(&server).await;
+
+    let logs = LogBuf::default();
+    let _guard = logs.capture();
+    let caps = dev.probe().await.unwrap();
+
+    assert!(caps.ptz.is_none());
+    assert!(dev.ptz_probe_failed());
+    let lines = logs.warn_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("step=\"profiles\""), "{lines:?}");
+    assert!(lines[0].contains("HTTP 400"), "{lines:?}");
+    assert_no_url_or_secret(&lines);
+}
+
+#[tokio::test]
+async fn rejected_probe_flags_ptz_probe_and_warns_once() {
+    let server = MockServer::start().await;
+    Mock::given(body_string_contains("GetSystemDateAndTime"))
+        .respond_with(xml(fixture("system_date_and_time.xml")))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(401))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let (_provider, dev) = h8c_device(&server).await;
+
+    let logs = LogBuf::default();
+    let _guard = logs.capture();
+    let err = dev.probe().await.unwrap_err();
+
+    assert!(matches!(err, Error::Auth { .. }), "{err:?}");
+    assert!(dev.ptz_probe_failed());
+    assert!(dev.capabilities().ptz.is_none());
+    let lines = logs.warn_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("capability probe failed"), "{lines:?}");
+    assert_no_url_or_secret(&lines);
+}
+
+#[tokio::test]
+async fn ptz_service_without_ptz_profile_is_flagged() {
+    let server = MockServer::start().await;
+    let profiles: String = fixture("profiles_media2.xml")
+        .lines()
+        .filter(|l| !l.contains("<tr2:PTZ"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    mount_h8c(&server, profiles).await;
+    let (_provider, dev) = h8c_device(&server).await;
+
+    let logs = LogBuf::default();
+    let _guard = logs.capture();
+    let caps = dev.probe().await.unwrap();
+
+    assert!(caps.ptz.is_none());
+    assert!(dev.ptz_probe_failed());
+    let lines = logs.warn_lines();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("no profile has a PTZ configuration")),
+        "{lines:?}"
+    );
+}
+
+/// Regression (T-PTZ): the app never probed LAN cameras, so their PTZ controls never
+/// appeared. Starting a tile must probe the camera and then load its presets.
+#[test]
+fn starting_a_lan_tile_probes_ptz_and_loads_presets() {
+    use camdeck_app::state::{AppState, Effect, Msg};
+    use camdeck_app::ui::TileSource;
+    use camdeck_app::wiring::{Runtime, apply};
+    use camdeck_config::model::{CameraConfig, Config};
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::ids::ProviderId;
+
+    let tokio = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = tokio.block_on(async {
+        let server = MockServer::start().await;
+        mount_h8c(&server, fixture("profiles_media2.xml")).await;
+        server
+    });
+    let home = tempfile::tempdir().unwrap();
+    let dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let lan = Arc::new(LanProvider::new(store.clone(), None));
+    let mut rt = Runtime::new(
+        tokio.handle().clone(),
+        Arc::new(ConfigStore::new(dir.clone())),
+        store,
+        lan,
+        home.path().join("bridges"),
+    );
+    let id = DeviceId::lan("h8c-1");
+    let mut cam = CameraConfig::new(
+        id.clone(),
+        "H8c",
+        ProviderId::new("lan"),
+        PresetKey::new("ezviz-h8c"),
+        "127.0.0.1",
+    );
+    cam.onvif_port = port(&server);
+    cam.rtsp_port = 9; // nothing listens: the stream fails, the probe still runs
+    let config = Config {
+        camera: vec![cam],
+        ..Config::default()
+    };
+    let state = AppState::new(&dir, &config, Default::default());
+    rt.sync_lan(&state);
+    assert!(rt.tiles.capabilities(&id).is_none(), "no tile yet");
+
+    apply(Effect::StartTile(id.clone()), &state, &mut rt);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let presets = loop {
+        let loaded = rt.drain_msgs().into_iter().find_map(|m| match m {
+            Msg::PresetsLoaded(d, list) if d == id => Some(list),
+            _ => None,
+        });
+        if let Some(list) = loaded {
+            break list;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "presets never loaded after the probe"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(!presets.is_empty());
+    let ptz = rt.tiles.capabilities(&id).and_then(|c| c.ptz);
+    assert!(ptz.is_some_and(|p| p.continuous && p.presets), "{ptz:?}");
+    assert!(!rt.tiles.ptz_probe_failed(&id));
+    rt.tiles.stop(&id);
 }

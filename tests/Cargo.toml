@@ -33,6 +33,8 @@ serde_json.workspace = true
 time.workspace = true
 url.workspace = true
 secrecy.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [[test]]
 name = "media_rtsp"

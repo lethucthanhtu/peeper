@@ -244,6 +244,7 @@ pub fn show_with(
             texture,
             caps: caps.as_ref(),
             debug: mem.debug,
+            ptz_probe_failed: tiles.ptz_probe_failed(&id),
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password));

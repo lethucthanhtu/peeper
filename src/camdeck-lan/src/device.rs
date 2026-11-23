@@ -67,6 +67,8 @@ struct Inner {
     caps: Mutex<Capabilities>,
     info: Mutex<DeviceInfo>,
     needs_secret: AtomicBool,
+    /// The last probe could not tell whether the camera has PTZ.
+    ptz_probe_failed: AtomicBool,
     ptz: OnceLock<PtzQueue>,
 }
 
@@ -100,6 +102,7 @@ impl LanDevice {
             conn: Mutex::new(conn),
             store,
             needs_secret: AtomicBool::new(false),
+            ptz_probe_failed: AtomicBool::new(false),
             ptz: OnceLock::new(),
         };
         Ok(Self {
@@ -128,6 +131,15 @@ impl LanDevice {
         self.inner.needs_secret.store(v, Ordering::Release);
     }
 
+    /// The last probe failed before it could tell whether the camera has PTZ.
+    pub fn ptz_probe_failed(&self) -> bool {
+        self.inner.ptz_probe_failed.load(Ordering::Acquire)
+    }
+
+    fn set_ptz_probe_failed(&self, v: bool) {
+        self.inner.ptz_probe_failed.store(v, Ordering::Release);
+    }
+
     /// New host, ports, paths or preset. The id and the stored secret stay.
     pub fn update(&self, spec: DeviceSpec) -> Result<(), Error> {
         let spec = DeviceSpec {
@@ -138,6 +150,7 @@ impl LanDevice {
         *lock(&self.inner.caps) = default_caps(&conn.spec);
         *lock(&self.inner.info) = default_info(&conn.spec);
         *lock(&self.inner.conn) = conn;
+        self.set_ptz_probe_failed(false);
         Ok(())
     }
 
@@ -154,7 +167,9 @@ impl LanDevice {
         Ok(p)
     }
 
-    fn mark_offline(&self, spec: &DeviceSpec) -> Capabilities {
+    fn mark_offline(&self, spec: &DeviceSpec, step: &str, e: &Error) -> Capabilities {
+        tracing::warn!(step, error = %e, "capability probe: camera unreachable");
+        self.set_ptz_probe_failed(true);
         let caps = Capabilities {
             probed_at: Some(SystemTime::now()),
             ..default_caps(spec)
@@ -164,22 +179,43 @@ impl LanDevice {
         caps
     }
 
+    /// Probes the camera. Every failed step logs one WARN line (step and error only; errors
+    /// never carry URLs or secrets) and a failure that hides PTZ sets [`Self::ptz_probe_failed`].
+    async fn probe_logged(&self) -> Result<Capabilities, Error> {
+        let r = self.do_probe().await;
+        if let Err(e) = &r {
+            tracing::warn!(error = %e, "capability probe failed");
+            self.set_ptz_probe_failed(true);
+        }
+        r
+    }
+
     async fn do_probe(&self) -> Result<Capabilities, Error> {
         let client = self.client()?;
         let spec = self.spec();
         let unreachable = |e: &Error| matches!(e, Error::Offline { .. } | Error::Timeout);
+        let mut ptz_failed = false;
 
         let info = match client.get_device_information().await {
             Ok(i) => Some(i),
-            Err(e) if unreachable(&e) => return Ok(self.mark_offline(&spec)),
+            Err(e) if unreachable(&e) => {
+                return Ok(self.mark_offline(&spec, "device information", &e));
+            }
             Err(e) if is_fatal(&e) => return Err(e),
-            Err(_) => None,
+            Err(e) => {
+                tracing::warn!(step = "device information", error = %e, "capability probe step failed");
+                None
+            }
         };
         let profiles = match client.profiles().await {
             Ok(p) => p,
-            Err(e) if unreachable(&e) => return Ok(self.mark_offline(&spec)),
+            Err(e) if unreachable(&e) => return Ok(self.mark_offline(&spec, "profiles", &e)),
             Err(e) if is_fatal(&e) => return Err(e),
-            Err(_) => Vec::new(),
+            Err(e) => {
+                tracing::warn!(step = "profiles", error = %e, "capability probe step failed");
+                ptz_failed = true;
+                Vec::new()
+            }
         };
         lock(&self.inner.conn).profiles = Some(profiles.clone());
 
@@ -198,18 +234,49 @@ impl LanDevice {
                 .collect()
         };
 
-        let has_ptz_service = client.services().await.is_ok_and(|s| s.ptz.is_some());
-        let ptz = match profiles.iter().find(|p| p.has_ptz) {
-            Some(p) if has_ptz_service => Some(PtzCaps {
-                continuous: true,
-                presets: client.get_presets(&p.token).await.is_ok(),
-                ..PtzCaps::default()
-            }),
+        let has_ptz_service = match client.services().await {
+            Ok(s) => s.ptz.is_some(),
+            Err(e) => {
+                tracing::warn!(step = "services", error = %e, "capability probe step failed");
+                ptz_failed = true;
+                false
+            }
+        };
+        let ptz_profile = profiles.iter().find(|p| p.has_ptz);
+        if has_ptz_service && ptz_profile.is_none() && !profiles.is_empty() {
+            tracing::warn!(
+                step = "profiles",
+                count = profiles.len(),
+                "capability probe: the camera has a PTZ service but no profile has a PTZ configuration"
+            );
+            ptz_failed = true;
+        }
+        let ptz = match ptz_profile {
+            Some(p) if has_ptz_service => {
+                let presets = match client.get_presets(&p.token).await {
+                    Ok(_) => true,
+                    Err(e) => {
+                        tracing::warn!(step = "presets", error = %e, "capability probe step failed");
+                        false
+                    }
+                };
+                Some(PtzCaps {
+                    continuous: true,
+                    presets,
+                    ..PtzCaps::default()
+                })
+            }
             _ => None,
         };
 
         let snapshot_url = match profiles.first() {
-            Some(p) => client.snapshot_uri(&p.token).await.ok().flatten(),
+            Some(p) => match client.snapshot_uri(&p.token).await {
+                Ok(u) => u,
+                Err(e) => {
+                    tracing::warn!(step = "snapshot", error = %e, "capability probe step failed");
+                    None
+                }
+            },
             None => None,
         };
         let snapshot = snapshot_url
@@ -235,6 +302,7 @@ impl LanDevice {
             }
         }
         *lock(&self.inner.caps) = caps.clone();
+        self.set_ptz_probe_failed(ptz_failed);
         Ok(caps)
     }
 
@@ -465,7 +533,7 @@ impl Device for LanDevice {
     }
 
     fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
-        Box::pin(self.do_probe())
+        Box::pin(self.probe_logged())
     }
 
     fn live(&self) -> Option<&dyn LiveStream> {

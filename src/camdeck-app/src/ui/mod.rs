@@ -26,6 +26,10 @@ pub trait TileSource {
     fn set_visible(&self, id: &DeviceId, visible: bool);
     fn set_target(&self, id: &DeviceId, size: TileSize);
     fn capabilities(&self, id: &DeviceId) -> Option<Capabilities>;
+    /// The last capability probe of the device failed before it could detect PTZ.
+    fn ptz_probe_failed(&self, _id: &DeviceId) -> bool {
+        false
+    }
 }
 
 /// Gap between tiles, in points.

@@ -18,6 +18,8 @@ const BG: egui::Color32 = egui::Color32::from_gray(24);
 const RETRY: &str = "Thử lại";
 const PASSWORD_HINT: &str = "Nhập mật khẩu cho phiên này";
 const SUBMIT: &str = "Xác nhận";
+/// Shown when the camera's capability probe could not tell whether it has PTZ.
+pub const PTZ_PROBE_FAILED: &str = "Không dò được PTZ";
 
 /// What the grid knows about one tile this frame.
 pub struct TileInput<'a> {
@@ -28,6 +30,13 @@ pub struct TileInput<'a> {
     pub texture: Option<(egui::TextureId, (u32, u32))>,
     pub caps: Option<&'a Capabilities>,
     pub debug: bool,
+    /// The last capability probe failed before it could detect PTZ.
+    pub ptz_probe_failed: bool,
+}
+
+/// The PTZ hint of a tile, if any.
+pub fn ptz_hint(input: &TileInput<'_>) -> Option<&'static str> {
+    input.ptz_probe_failed.then_some(PTZ_PROBE_FAILED)
 }
 
 /// States in which the tile offers a Retry button.
@@ -143,6 +152,21 @@ pub fn show(
         painter.galley(at, galley, egui::Color32::WHITE);
     }
 
+    if let Some(text) = ptz_hint(input) {
+        let galley = painter.layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(12.0),
+            egui::Color32::from_rgb(255, 200, 90),
+        );
+        let at = egui::pos2(rect.max.x - galley.size().x - 6.0, rect.min.y + 6.0);
+        painter.rect_filled(
+            egui::Rect::from_min_size(at, galley.size()).expand(3.0),
+            2.0,
+            egui::Color32::from_black_alpha(170),
+        );
+        painter.galley(at, galley, egui::Color32::WHITE);
+    }
+
     let Some(view) = input.view else {
         return msgs;
     };
@@ -239,6 +263,23 @@ mod tests {
             submit_password(&id, &mut buf).is_none(),
             "empty is not sent"
         );
+    }
+
+    #[test]
+    fn ptz_hint_only_when_the_probe_failed() {
+        let id = DeviceId::lan("cam-1");
+        let mut input = TileInput {
+            id: &id,
+            name: "Cam",
+            view: None,
+            texture: None,
+            caps: None,
+            debug: false,
+            ptz_probe_failed: false,
+        };
+        assert_eq!(ptz_hint(&input), None);
+        input.ptz_probe_failed = true;
+        assert_eq!(ptz_hint(&input), Some("Không dò được PTZ"));
     }
 
     #[test]

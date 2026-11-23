@@ -35,6 +35,7 @@ use camdeck_core::traits::{
     BoxFuture, Device, DeviceSpec, Image, Preset, Provider, ProviderEvent, ProviderHealth,
     Snapshot, SourceOpener, StreamSession,
 };
+use camdeck_lan::device::LanDevice;
 use camdeck_lan::provider::{LanDeviceConfig, LanProvider};
 use camdeck_media::d3d::D3d11Factory;
 use camdeck_media::device_manager::DeviceManager;
@@ -329,6 +330,8 @@ pub struct Tiles {
     pub slots: HashMap<DeviceId, Arc<FrameSlot>>,
     watches: HashMap<DeviceId, watch::Receiver<TileView>>,
     devices: HashMap<DeviceId, Arc<TileDevice>>,
+    /// LAN devices of running tiles, for their PTZ probe state.
+    lan: HashMap<DeviceId, Arc<LanDevice>>,
     ephemeral: HashMap<DeviceId, SecretString>,
     /// Tiles that cannot start because FFmpeg is missing; reported once.
     ffmpeg_missing: HashSet<DeviceId>,
@@ -374,6 +377,7 @@ impl Tiles {
         self.slots.remove(id);
         self.watches.remove(id);
         self.devices.remove(id);
+        self.lan.remove(id);
         self.ephemeral.remove(id);
         self.ffmpeg_missing.remove(id);
         self.ffmpeg_unreported.remove(id);
@@ -431,6 +435,10 @@ impl TileSource for Tiles {
 
     fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {
         self.devices.get(id)?.cached().map(|d| d.capabilities())
+    }
+
+    fn ptz_probe_failed(&self, id: &DeviceId) -> bool {
+        self.lan.get(id).is_some_and(|d| d.ptz_probe_failed())
     }
 }
 
@@ -711,11 +719,13 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         return;
     }
     let provider = cam.provider.as_str();
+    let mut lan_dev = None;
     let (dev, health, events): (_, _, broadcast::Receiver<ProviderEvent>) = if provider == "lan" {
         let Some(d) = rt.lan.device(&id) else {
             tracing::warn!("LAN camera is not loaded");
             return;
         };
+        lan_dev = Some(d.clone());
         let d: Arc<dyn Device> = d;
         (
             TileDevice::ready(d),
@@ -740,6 +750,17 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
     let gpu = rt.ensure_gpu(decode);
     let stream = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
     rt.tiles.devices.insert(id.clone(), dev.clone());
+    if let Some(lan) = lan_dev {
+        if needs_probe(&lan.capabilities(), lan.ptz_probe_failed()) {
+            rt.handle.spawn(probe_lan(
+                id.clone(),
+                lan.clone(),
+                dev.clone(),
+                rt.notifier(),
+            ));
+        }
+        rt.tiles.lan.insert(id.clone(), lan);
+    }
     let Some(opener) = rt.tiles.opener(&id, stream) else {
         return;
     };
@@ -854,6 +875,25 @@ fn on_login_step(maps: &LoginMaps, bridge_id: &str, step: Result<LoginStep, Erro
             n.banner(BannerKind::Error, i18n::login_failed(bridge_id, &e));
         }
     }
+}
+
+/// A LAN camera is probed when its tile starts unless an earlier probe already detected
+/// its capabilities; without a probe its PTZ controls never appear.
+pub(crate) fn needs_probe(caps: &Capabilities, ptz_probe_failed: bool) -> bool {
+    caps.probed_at.is_none() || ptz_probe_failed
+}
+
+/// Probes a LAN camera, then loads its presets: the fetch made when the tile went live
+/// ran before the probe knew about PTZ. The device logs every failed step itself.
+async fn probe_lan(id: DeviceId, lan: Arc<LanDevice>, dev: Arc<TileDevice>, n: Notifier) {
+    if lan.probe().await.is_ok()
+        && let Some(list) = fetch_presets(dev).await
+    {
+        n.send(Msg::PresetsLoaded(id, list));
+        return;
+    }
+    // The tile reads capabilities and the PTZ hint each frame.
+    (n.repaint)();
 }
 
 /// The presets of a tile's device; `None` without the presets capability or on error.
@@ -1332,6 +1372,21 @@ mod ptz_login_tests {
         assert_eq!(with.map(|l| l.len()), Some(1));
         let without = block_on(fetch_presets(TileDevice::ready(FakePtz::new(false))));
         assert!(without.is_none());
+    }
+
+    #[test]
+    fn lan_tile_probes_until_ptz_is_detected() {
+        let fresh = Capabilities::default();
+        assert!(needs_probe(&fresh, false), "never probed");
+        let probed = Capabilities {
+            probed_at: Some(std::time::SystemTime::now()),
+            ..Capabilities::default()
+        };
+        assert!(!needs_probe(&probed, false), "probed and PTZ step fine");
+        assert!(
+            needs_probe(&probed, true),
+            "the PTZ part of the probe failed"
+        );
     }
 
     fn user_input(login_id: &str) -> LoginStep {
