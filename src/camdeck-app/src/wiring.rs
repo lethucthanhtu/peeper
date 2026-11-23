@@ -102,10 +102,24 @@ pub struct CloudCandidate {
     pub ptz: bool,
 }
 
+/// Shortest serial that may match as the tail of a longer one.
+const MIN_SERIAL_TAIL: usize = 8;
+
 /// Serials are equal ignoring case and surrounding space; an empty serial matches nothing.
+/// Hikvision-family ONVIF reports `model + date + short serial` while the cloud knows only
+/// the short serial, so a long serial ending in a short one of at least
+/// [`MIN_SERIAL_TAIL`] characters also matches.
 pub fn serials_match(a: &str, b: &str) -> bool {
-    let (a, b) = (a.trim(), b.trim());
-    !a.is_empty() && a.eq_ignore_ascii_case(b)
+    let (a, b) = (a.trim().to_ascii_uppercase(), b.trim().to_ascii_uppercase());
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let (long, short) = if a.len() >= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    long == short || (short.len() >= MIN_SERIAL_TAIL && long.ends_with(short.as_str()))
 }
 
 /// The first cloud device with PTZ whose serial equals `serial`.
@@ -1511,6 +1525,22 @@ mod tests {
         );
         assert_eq!(match_cloud_by_serial("nope", &cloud), None);
         assert_eq!(match_cloud_by_serial("", &cloud), None);
+    }
+
+    #[test]
+    fn serials_match_full_onvif_serial_ending_in_cloud_serial() {
+        // Hikvision-family ONVIF reports model + date + short serial; the cloud has the short one.
+        assert!(serials_match(
+            "CS-H8c-R100-1K3WKFL20000101AAAAZZ0000009",
+            "ZZ0000009"
+        ));
+        assert!(serials_match(
+            "ZZ0000009",
+            "CS-H8C-R100-1K3WKFL20000101AAAAZZ0000009"
+        ));
+        // A short tail is too weak to mean the same camera.
+        assert!(!serials_match("CS-H8c-R100-1K3WKFL2000AAAA009", "139"));
+        assert!(!serials_match("XZZ0000009", "ZZ0000008"));
     }
 
     #[test]

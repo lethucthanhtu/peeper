@@ -127,6 +127,8 @@ pub enum Hint {
     EnterPassword,
     SecretStoreUnavailable,
     ProviderUnavailable,
+    /// The provider cannot stream live video at all (e.g. a cloud bridge without remote live).
+    LiveNotSupported,
     FfmpegMissing,
 }
 
@@ -423,8 +425,11 @@ impl Machine {
                 return (State::SecretStoreUnavailable { retry_at }, actions);
             }
             // Retrying cannot help: stop and say why instead of spinning.
-            Error::NotSupported { .. }
-            | Error::Incompatible { .. }
+            Error::NotSupported { .. } => {
+                actions.push(Action::ShowHint(Hint::LiveNotSupported));
+                return (State::ProviderUnavailable, actions);
+            }
+            Error::Incompatible { .. }
             | Error::Protocol(_)
             | Error::Media(MediaError::Unsupported) => {
                 actions.push(Action::ShowHint(Hint::ProviderUnavailable));
@@ -1236,6 +1241,10 @@ mod tests {
                 Event::OpenErr(Error::NotSupported {
                     capability: CapabilityKind::Live,
                 }),
+                Hint::LiveNotSupported,
+            ),
+            (
+                Event::OpenErr(Error::Incompatible { supported: vec![] }),
                 Hint::ProviderUnavailable,
             ),
             (

@@ -16,6 +16,9 @@ pub fn tile_text(view: &TileView) -> &'static str {
         Some(Hint::EnterPassword) => return "Nhập lại mật khẩu / mã xác minh",
         Some(Hint::SecretStoreUnavailable) => return "Không truy cập được kho mật khẩu",
         Some(Hint::ProviderUnavailable) => return "Cầu nối không khả dụng",
+        Some(Hint::LiveNotSupported) => {
+            return "Chưa hỗ trợ xem video từ xa (đang phát triển) — PTZ vẫn dùng được";
+        }
         None => {}
     }
     match view.state {
