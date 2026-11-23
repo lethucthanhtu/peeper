@@ -23,7 +23,7 @@ CamDeck is one Windows process (`camdeck.exe`). It holds:
   ([studio §0] RtspSupport=1, PtzSupport=1; [ezviz §6]; [imou §6 conclusion 1]).
 - **Out-of-process bridges** for proprietary or cloud brands. Each bridge is a separate
   executable that speaks `camdeck-bridge/1` over stdio, and the core supervises it
-  ([bridge §2]). v1 ships only the protocol, the supervisor and a reference fake bridge.
+  ([bridge §2]). v1 ships the protocol, the supervisor, a reference fake bridge and one real bridge, `ezviz` (§2.1).
 - **One media pipeline** that every live source flows into. A provider (in-process or
   bridge) only returns a *source descriptor*. The core does all demux and decode itself, so
   nothing is decoded twice ([bridge §1.3, §2.5]).
@@ -39,7 +39,7 @@ flowchart LR
     LAN["camdeck-lan<br/>Provider 'lan': ONVIF SOAP · WS-Discovery · URL presets"]
     BRIDGE["camdeck-bridge<br/>proto: JSON-RPC types · framing · schema<br/>host: supervisor · Job Object · BridgeProvider"]
   end
-  BR["bridge process(es)<br/>e.g. camdeck-bridge-fake.exe"]
+  BR["bridge process(es)<br/>camdeck-bridge-ezviz.exe · camdeck-bridge-fake.exe (tests)"]
   CAM["IP camera<br/>RTSP 554 · ONVIF 80"]
   KR[("Windows Credential Manager")]
   FS[("<DataDir><br/>config.toml · layout.toml")]
@@ -58,7 +58,7 @@ flowchart LR
   BRIDGE <-- "stdio JSON-RPC (control only)" --> BR
   LAN -- "SOAP/HTTP digest" --> CAM
   MEDIA -- "RTSP over TCP (media)" --> CAM
-  BR -. "vendor/cloud API (later)" .-> CLOUD[(vendor cloud)]
+  BR -- "HTTPS (rustls + ring), ezviz bridge only" --> CLOUD[(EZVIZ cloud)]
 ```
 
 ---
@@ -68,17 +68,19 @@ flowchart LR
 The repository root holds a virtual `Cargo.toml` workspace. Following AGENTS.md, production
 crates live in `src/<crate>/` and cross-crate integration tests live in `tests/`
 (a test-only package, `camdeck-tests`). Unit tests stay inline in `#[cfg(test)]` modules.
-Eight packages; the cuts from the first draft are recorded in ADR-0011.
+Nine packages; the cuts from the first draft are recorded in ADR-0011, and the ninth
+(`camdeck-bridge-ezviz`) in ADR-0012.
 
 | Crate (path) | Kind | Responsibility (one line) | Allowed workspace deps | Allowed external deps |
 |---|---|---|---|---|
 | `camdeck-core` (`src/camdeck-core`) | lib | Capability model (traits and types), ids, error model, `SecretString`, the `SecretStore` trait, `RtspAuth`, `SourceOpener`, `DecodedFrame`/`FrameSlot`, redaction helpers. **No I/O.** Feature `test-support` adds `InMemorySecretStore`. | — | `thiserror`, `serde`, `async-trait`, `futures-core`, `secrecy`, `url` |
 | `camdeck-media` (`src/camdeck-media`) | lib | Tile sessions (§4.9), RTSP demux with retina, decode with FFmpeg D3D11VA or CPU (§4.2), the D3D11 device manager (§4.8), frame hand-off into `FrameSlot`, full-resolution snapshots. **No egui, no GL.** | core | `retina`, `ffmpeg-next`, `ffmpeg-sys-next`, `tokio`, `windows`, `tracing` |
-| `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest` (no TLS features in v1), `diqwest`, `quick-xml`, `sha1`, `base64`, `rand`, `socket2`, `tokio`, `uuid`, `tracing` |
+| `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest` (no TLS features), `diqwest`, `quick-xml`, `sha1`, `base64`, `rand`, `socket2`, `tokio`, `uuid`, `tracing` |
 | `camdeck-bridge` (`src/camdeck-bridge`) | lib | Module `proto`: `camdeck-bridge/1` message types, Content-Length framing codec, error codes, generated JSON Schema. Module `host` (default feature `host`): manifests, Job Object spawn, JSON-RPC client, supervisor, `BridgeProvider`. Third-party Rust bridges use `default-features = false` and get `proto` only. | core (only with `host`) | `serde`, `serde_json`, `tokio`, `thiserror`, `schemars`; with `host`: `windows`, `toml`, `tracing` |
 | `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring`, `quick-xml`, `tracing` |
 | `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single instance (named mutex plus hidden top-level window). The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
 | `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
+| `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). The only crate with a TLS stack. `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`) | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
 | `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, device-loss fault injection, perf probes). | all | `wiremock`, `tokio` |
 
 Why this split and no finer one:
@@ -111,10 +113,85 @@ Dependency rules, enforced in CI with `cargo deny` bans and a workspace dep chec
   and the GL upload module plus the single-instance module (mutex and hidden window) in `camdeck-app`. Everywhere
   else, `#![forbid(unsafe_code)]` (or `#[deny(unsafe_code)]` at module level).
 - `camdeck-bridge` with `default-features = false` depends on no other workspace crate.
-- No `rusqlite`, no TLS stack (`rustls`/`native-tls`) in the v1 dependency graph.
+- No `rusqlite`. No TLS stack in any crate except `camdeck-bridge-ezviz` (§2.3, ADR-0012):
+  `cargo deny` allows `rustls` only below that crate and `reqwest`, and bans `native-tls`,
+  `openssl` and `aws-lc`. `camdeck-bridge-ezviz` depends on no workspace crate except
+  `camdeck-bridge` (`default-features = false`).
 - FFmpeg comes from `ffmpeg-sys-next` linked against a prebuilt LGPL shared build
   (`FFMPEG_DIR`), with the `build` feature off and `build-license-gpl` never set
   ([stack "License notes", "Build prerequisites"]).
+
+### 2.1 The `ezviz` bridge and the LAN merge
+
+`camdeck-bridge-ezviz` is a normal `camdeck-bridge/1` bridge. It signs in to an EZVIZ
+account, lists the account's cameras and sends PTZ commands through the EZVIZ cloud. It
+gives no live video (`live` is absent), so the video of a camera that is also on the LAN
+always comes from the LAN. Its wire details are in `docs/bridge-protocol.md`, Appendix A.
+
+Inside the crate:
+
+| Module | Job |
+|---|---|
+| `api` | The `CloudApi` trait, `HttpApi` (reqwest, the only TLS) and `FakeApi` (`--fake`, so conformance runs the real code above it). Endpoint names and parameters follow pyezvizapi (THIRD_PARTY_NOTICES.md). |
+| `session` | Login, MFA step, session refresh, region redirect (`apiDomain`), credential updates to the host. |
+| `devices` | Cloud device list, mapping to wire devices (`ezviz:<SERIAL>`), change notifications. |
+| `ptz` | Continuous move with the safety timer, stop, presets (the real cloud has no preset API, so only `--fake` devices offer them). |
+| `rpc` | The stdio JSON-RPC loop that dispatches protocol methods to the modules above. |
+
+**TLS boundary.** TLS exists only below `api::HttpApi` (policy in §2.3). Nothing above it,
+and no other crate, links a TLS library. `scripts/check-deps.ps1` and `cargo deny` enforce
+this (ADR-0012).
+
+**Merging a cloud camera with a LAN camera.** The same physical camera can be a LAN tile
+(RTSP, ONVIF) and an EZVIZ cloud device. The app matches them by serial number and shows
+one tile.
+
+- The LAN probe copies the ONVIF `GetDeviceInformation` `SerialNumber` into
+  `DeviceInfo.serial`. Bridge devices copy `WireDevice.serial`. Serials are runtime-only
+  and are never written to config.
+- Two serials match when they are equal after trimming and ASCII upper-casing
+  (`match_cloud_by_serial`). The device id (`ezviz:<SERIAL>`) is not parsed for this.
+- A cloud camera whose serial matches a LAN camera in the grid gets no tile of its own.
+  The LAN tile keeps the video. The LAN serial is learnt from the ONVIF probe and kept
+  after the tile stops, so a stopped tile still hides its cloud twin. A LAN camera that
+  was never probed in this run has no serial yet, so its cloud twin shows until it is.
+- **PTZ fallback.** Cloud PTZ is used only when ONVIF PTZ is not available on the LAN tile
+  (`capabilities.ptz` is none, or `ptz_probe_failed`) and the matching cloud device has PTZ.
+  Then the tile shows the PTZ overlay and sends move and stop commands to the
+  cloud device. `continuous_move` is re-sent as for LAN PTZ, and the bridge's safety timer
+  covers a lost stop. A move pins its route: the stop goes to the device that got the
+  move, even when a probe or `devices.changed` flips the route in between. When ONVIF PTZ works, LAN PTZ wins and the cloud device is not used.
+  The tile tooltip says "PTZ qua đám mây EZVIZ" while the fallback is active.
+- The state is evaluated again after each LAN probe and on each `devices.changed`
+  notification from the bridge.
+- The Bridges screen shows exactly one of these for each cloud camera row:
+  "Thêm vào lưới" (button), "Đã có trên lưới" (label), or
+  "Trùng camera LAN «<tên>»: dùng video LAN, PTZ qua đám mây khi cần" (label, no button).
+
+### 2.2 Packaging
+
+`scripts\package.ps1 [-Profile release|debug] [-NoBuild]` builds `camdeck-app` and
+`camdeck-bridge-ezviz` in two separate `cargo build` runs and copies the bridge next to
+the app:
+
+```text
+<target>\<profile>\camdeck.exe
+<target>\<profile>\bridges\ezviz\bridge.toml
+<target>\<profile>\bridges\ezviz\camdeck-bridge-ezviz.exe
+```
+
+The two runs are deliberate. Cargo unifies features inside one invocation, so a single
+`cargo build -p camdeck-app -p camdeck-bridge-ezviz` would compile rustls into
+`camdeck.exe`. `cargo tree -p camdeck-app` does not show that, so the rule lives in the
+packaging script and in `scripts\check.ps1` (ADR-0012).
+
+### 2.3 TLS policy
+
+TLS is rustls 0.23 with the ring provider, reached through `reqwest` with
+`rustls-no-provider`. The bridge installs the ring provider itself at start-up.
+Certificates are checked against the Windows trust store with `rustls-platform-verifier`.
+`aws-lc`, `native-tls` and `openssl` are banned. Only `camdeck-bridge-ezviz` may use any of
+this. See ADR-0012.
 
 ---
 
@@ -468,9 +545,9 @@ variance. Budget per part (hardware path, 2 × 2K, tiles at 960×540):
 | eframe/glow window, egui state | 31 | ~31 MB TM idle eframe/glow [stack "UI"] |
 | Fonts: Segoe UI subset with Vietnamese glyphs + atlas | 4 | Estimate; the default egui fonts lack some Vietnamese glyphs, so one system font is loaded |
 | D3D11 device + driver user-mode heaps | 12 | Estimate; vendor-dependent, S1 measures it |
-| tokio, reqwest (no TLS), tracing, config, `keyring` | 2 | Estimate |
+| tokio, reqwest (no TLS in `camdeck.exe`), tracing, config, `keyring` | 2 | Estimate |
 | FFmpeg DLL private pages (relocations, data) | 3 | DLL images are 30–40 MB but mostly shared/image pages, not private |
-| TLS stack | 0 | No TLS in v1 (HTTPS ONVIF deferred, ADR-0011) |
+| TLS stack | 0 | None in `camdeck.exe` (HTTPS ONVIF deferred, ADR-0011). The EZVIZ bridge has its own, in its own process (ADR-0012) |
 | Database | 0 | No sqlite (ADR-0011) |
 | Per stream ×2: decoder CPU-side state 2 + retina and 32-AU queue 2 + two tile BGRA buffers 4 | 16 | 2K H.265 at ≤ 4 Mbps: 32 AUs ≈ 1 MB; decoder surfaces are GPU-resident |
 | **Central estimate** | **≈ 68** | above the internal target, under the external one |
@@ -591,8 +668,9 @@ Normative wire format: `docs/bridge-protocol.md`. This section covers the core s
 ### 5.1 Finding and spawning
 
 - Bridges are found at `<camdeck.exe dir>\bridges\<id>\bridge.toml` (manifest, [bridge §2.2]).
-  A bridge runs only if `config.toml` has `[bridges.<id>] enabled = true`. v1 release builds
-  ship **no** bridges; the fake one exists for tests and dev builds only.
+  A bridge runs only if `config.toml` has `[bridges.<id>] enabled = true`. Release packages
+  ship one bridge, `ezviz` (`bridges\ezviz\bridge.toml` and `camdeck-bridge-ezviz.exe`,
+  laid out by `scripts\package.ps1`); the fake one exists for tests and dev builds only.
 - Spawn uses `CreateProcessW` with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, so the child is inside
   its Job Object from its first instruction (no spawn/assign race). Flags are
   `CREATE_NO_WINDOW` and `CREATE_UNICODE_ENVIRONMENT`. The command line is `<exec> --stdio`.

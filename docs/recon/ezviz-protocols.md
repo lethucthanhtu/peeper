@@ -352,3 +352,62 @@ Run these read-only probes on the LAN (substituting `<IP>` and `<CODE>`, never c
 4. **ISAPI & RTSP playback probe:** Test Digest-authenticated `GET http://<IP>:80/ISAPI/System/deviceInfo`, `POST http://<IP>:80/ISAPI/ContentMgmt/search`, and `ffprobe "rtsp://admin:<CODE>@<IP>:554/Streaming/tracks/101/?starttime=..."` to confirm whether ISAPI/playback is stripped on H8c `V5.3.8+`.
 5. **Discovery probe:** Send one SADP XML `Probe` to `239.255.255.250:37020`, one WS-Discovery `Probe` to `239.255.255.250:3702`, and check `dns-sd -B _services._dns-sd._udp` for any mDNS broadcasts.
 6. **GPU and driver characterisation (owner's viewing PC, before spike S1):** record GPU model, driver version and date and WDDM version from `dxdiag`; note whether the PC has a hybrid (integrated + discrete) GPU; list supported D3D11VA decoder profiles (H.264, HEVC Main, HEVC Main10) with DXVAChecker or `ffmpeg -hide_banner -init_hw_device d3d11va -hwaccels`. Added after design review; see design spec §11.
+
+---
+
+## 8. Cloud API used by camdeck-bridge-ezviz (step 1)
+
+**Status:** implemented in `src/camdeck-bridge-ezviz/src/api/` and tested only against a local mock server. No real EZVIZ server was contacted while writing it.
+
+**Scope and decision.** Sections 1-7 recommended local protocols only. On 2026-11-23 the owner chose option B (design `docs/superpowers/specs/2026-11-24-ezviz-account-design.md`, section 2): private, unofficial vendor cloud APIs are allowed while the app stays private. The bridge uses the account API for the device list and cloud PTZ. Video stays local (RTSP/ONVIF).
+
+**Source.** The request and response shapes were read from pyezvizapi 2.7.0 (<https://github.com/RenierM26/pyEzvizApi>, Apache-2.0) and re-written independently; no code was copied or executed. The app-level signing secret, the MQTT keys and the `featureCode` derivation of that library are deliberately NOT reproduced here or in the repo: the bridge sends a random per-install `featureCode` that the host generates and stores.
+
+### 8.1 Hosts
+
+Default `apiieu.ezvizlife.com`. Login answers result code 1100 with `loginArea.apiDomain` when the account lives in another region; the client repeats the login there (at most 3 attempts in total). A host from the server is used only if it ends in `.ezvizlife.com` or `.ezvizru.com`, has plain DNS labels, and carries no scheme, port, path, user-info or IP literal. The same check runs on `Session.api_domain` before every authorised call, so a hostile reply cannot make the client send a session id elsewhere.
+
+### 8.2 Common headers
+
+`clientType: 3`, `osVersion`, `clientVersion` (both empty), `netType: WIFI`, `customno: 1000001`, `ssid` (empty), `clientNo: web_site`, `appId: ys7`, `language: en_GB`, `featureCode`, and `sessionId` (empty before login). User agent `okhttp/3.12.1`. Timeouts: 10 s per request, 5 s to connect. Redirects are not followed.
+
+### 8.3 Endpoints
+
+| Call | Method and path | Form or query |
+|---|---|---|
+| Login | POST `/v3/users/login/v5` | `account`, `password` (lowercase hex MD5 of the password), `featureCode`, `msgType` (`0`; `3` when a code is sent), `bizType` (empty; `TERMINAL_BIND` with a code), `cuName`, `smsCode` (only with a code) |
+| Send verification code | POST `/v3/sms/nologin/checkcode` | `from` (account), `bizType=TERMINAL_BIND` |
+| Refresh session | PUT `/v3/apigateway/login` | `refreshSessionId`, `featureCode`; `sessionId` header |
+| Logout | DELETE `/v3/users/logout/v2` | `sessionId` header |
+| Device list | GET `/v3/userdevices/v1/resources/pagelist` | `groupId=-1`, `limit=30`, `offset=30*page`, `filter=CONNECTION,STATUS,WIFI` |
+| PTZ | PUT `/v3/devices/{serial}/ptzControl` | `command` (`UP`/`DOWN`/`LEFT`/`RIGHT`), `action` (`START`/`STOP`), `channelNo=1`, `speed`, `uuid` (fresh v4 per call), `serial` |
+
+Responses carry the result in `meta.code` (200 is success), or `resultCode` (`"0"` is success) on a few calls. Login success returns top-level `loginSession{sessionId, rfSessionId}` and `loginArea{apiDomain}`; refresh returns `sessionInfo{sessionId, refreshSessionId}` (the old refresh id is kept if none is returned).
+
+Cloud PTZ speed is 1..10 (`PTZ_SPEED_MIN`..`PTZ_SPEED_MAX`); a full stick deflection sends 10. Preset listing and "go to preset" are not offered by the cloud calls used here and answer `NotSupported`.
+
+### 8.4 Result codes to `ApiError`
+
+| Where | Code | Meaning |
+|---|---|---|
+| any | HTTP 429, or 1400/1041/1043/1006/1026 | `RateLimited` |
+| login | 6002 | `MfaRequired` |
+| login | 1011, 1012 | `MfaWrong` |
+| login | 1013, 1014, 1226 | `Auth` |
+| login | 1100 | region redirect, then `Protocol` after 3 attempts |
+| refresh | HTTP 401, 401, 403 | `Auth` |
+| authorised calls | HTTP 401, 401, 403 | `SessionExpired` |
+| PTZ | 2009 | `DeviceOffline` |
+| anything else | other code | `Vendor { code }` |
+| any | timeout / connect failure / dropped connection | `Timeout` / `Offline` |
+| any | no JSON body, missing result code or session | `Protocol` |
+
+Errors never contain URLs, response bodies, or any secret.
+
+### 8.5 Device list mapping
+
+Paged by `page.hasNext` (capped at 50 pages, more is a `Protocol` error). Per entry in `deviceInfos`: `deviceSerial` is the serial (entries without one are skipped); `name` falls back to the serial; `model` is `deviceType`, else `deviceSubCategory`; `firmware` is `version`; `online` is `status == 1`; `ptz` is true when `supportExt` (an object, or a string holding one) has a positive value under key `154`, `30` or `31`. `local_ip` comes from top-level `WIFI[serial].address`, else `CONNECTION[serial].localIp`; `0.0.0.0` and non-IP text are ignored.
+
+### 8.6 Unverified against a live account
+
+Login v5 may be retired by the cloud (pyezvizapi 2.7.0 defaults to a newer version); the `status == 1` meaning of online; the exact semantics of the `supportExt` values; code 2009 on PTZ; the extra throttle codes; the e-mail channel (`msgType=3`) paired with the code endpoint. The first run on a real account (owner action, later step) must confirm these.
