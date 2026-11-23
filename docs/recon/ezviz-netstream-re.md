@@ -132,3 +132,125 @@ a single wrong offset fails silently inside the library. **Judgment: the helper 
 protocol itself in Rust (port of pyEzvizApi, attributed), and keeps the libCASClient loader
 for the low-IL selftest and as a cross-check of the recovered layouts.** This also keeps all
 secrets in our process and removes the need to load Studio code for streaming at all.
+
+## VTM stream client (live and SD playback)
+
+Ported from pyEzvizApi (`streaming/cloud/protocol.py`, `playback.py`; Apache-2.0, commit
+`d6b15d06`) into `helpers/ezviz-cas/src/vtm.rs`.
+
+- **Transport.** Plain TCP to the VTM host/port from `pagelist` (`VTM{resourceId}`) or the
+  stream URL. Every packet has an 8-byte big-endian header
+  `[0x24, channel, len u16, seq u16, msgcode u16]` followed by the body.
+- **Channels.** 0x00 message, 0x01 stream, 0x02 playback, 0x0a/0x0b encrypted message/stream.
+  The encrypted channels are the ECDH transport. They are detected and refused
+  (`VtmError::EncryptedTransport`), never decrypted.
+- **Handshake.** `STREAMINFO_REQ` (0x13B) is a protobuf carrying the `ysproto://` URL, the
+  client version `v3.6.3.20221124`, an optional proxy key and a timeout. `STREAMINFO_RSP`
+  (0x13C) has these fields:
+  - 1 `result` (0 = ok)
+  - 2 `datakey`
+  - 3 `streamhead` (base64 IMKH)
+  - 4 `streamssn`
+  - 5 `vtmstreamkey`
+  - 7 `streamurl` (redirect)
+  - 9 aes-md5
+  - 11 peer public key
+
+  A redirect reconnects to the new URL with the returned key, up to 3 times.
+- **Keepalive.** `KEEPALIVE_REQ` (0x132) is sent periodically. A server `KEEPALIVE_REQ` is
+  answered with 0x133.
+- **Media.** Channel 0x01 for live, 0x02 for playback. Playback ends with the vendor trailer
+  `24 6b 69 68 04 03 02 01`, which the client turns into `Eof`.
+- **Message set.** The client sends nothing else: no PTZ, settings or command messages exist
+  in it.
+- **Playback URL.** It is the live URL with `cln=3`, without `vip`, plus
+  `begin`/`end` (`YYYYMMDDTHHMMSSZ`), `serial`, `etp=1`, `rnd` and an optional cloud segment
+  `lid`. Each seek opens a new stream for the new range, as pyEzvizApi does. Pausing means
+  stopping the read; a paused stream ends when the VTM session times out.
+
+## SD-card record index
+
+`GET /v3/streaming/v2/records` with these parameters:
+
+- `deviceSerial`
+- `channelNo`
+- `startTime`/`stopTime` (`YYYY-MM-DDTHH:MM:SS`)
+- `size`
+
+Payloads may be zlib-compressed and base64-encoded (`records.rs::decode_payload`). Inflation
+is capped at 8 MB, and trailing data is rejected.
+
+A full page (100 records) means the window was truncated. The window is split in half
+recursively, pyEzvizApi style. Results are de-duplicated and sorted.
+
+Budgets: 256 queries and 10 000 records. A window that is still full at 1 s is an error, not
+a silent partial result.
+
+Times are treated as UTC. This is unverified until the owner run: the camera may report
+local time.
+
+## Stream pipeline and encryption detection
+
+`stream.rs` turns VTM media chunks into bridge-protocol §7.3 records:
+
+1. An optional 40-byte IMKH prefix gives the codec hints.
+2. The container is detected: MPEG-PS, or RTP. RTP is recognised but not yet depacketised.
+3. The PS is demuxed into AUs.
+4. Each AU is decrypted with AES-128-ECB over the first 4096 bytes of each NAL body. The key
+   is the `encryptkey` or the verification code, zero-padded.
+5. The AUs go to `AuSink`.
+
+**Whether the stream is encrypted** is decided from the stream itself, because the pure
+protocol path has no `IsEncrypt` flag:
+
+- An H.264 SPS with a known `profile_idc` and zero reserved bits, or an H.265 VPS with
+  `vps_reserved_0xffff_16bits`, means the stream is clear.
+- A parameter set that only becomes valid after decrypting in one of the header modes
+  (`Encrypted`, `H264Clear`, `H265Clear`) means the stream is encrypted in that mode.
+
+Video AUs before the decision are dropped and counted. After 64 undecidable AUs the stream is
+marked `Undecidable` (wrong key). AAC is decrypted only when the stream is encrypted.
+
+## Owner-run test
+
+`ezviz-cas owner-test [--out FILE] [--seconds N] [--no-records] [--no-playback]` runs at the
+caller's integrity level, since it loads no vendor DLL.
+
+**Prompts.** The account, password and verification code are read with console echo off and
+held only in `Secret`s.
+
+**Feature code.** It is derived from `md5("camdeck-ezviz-cas:" + COMPUTERNAME)`, so the
+account sees one stable terminal.
+
+**Sequence:**
+
+1. Login, followed on MFA (6002) by `send_code` and a code login.
+2. `pagelist`.
+3. `vtdutoken2`.
+4. `encryptkey`.
+5. Live via VTM for N seconds. Media is decoded in memory and never written.
+6. The 24 h record index.
+7. Up to N seconds of the newest recording.
+
+**Output.** One JSON report with:
+
+- step codes
+- connection mode and redirects
+- raw, video and audio byte counts
+- codec
+- AU and keyframe counts
+- time to the first AU
+- encryption verdict
+- per-stream notes
+
+Every secret the run touched is scrubbed from the report: credentials, MD5 of the password,
+contact address, session ids, tokens, key, URLs, stream session fields, serials, resource ids
+and the VTM host. `Report::write` refuses to write if any of them still appears.
+
+## Open items
+
+- Encrypted VTM transport (channels 0x0a/0x0b, ECDH) is refused. It is needed only if the
+  server insists on it (`has_peer_key`).
+- RTP media container is not depacketised.
+- Reduced-AES (`cipher_select = 1`) media is not supported.
+- Record index timezone is pending the owner run.

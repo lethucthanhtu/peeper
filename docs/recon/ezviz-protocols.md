@@ -375,6 +375,9 @@ No account, token or key value is recorded here.
 | Relay server | `GET /v3/streaming/vtm/{serial}/{channel}` → `streamServerConfig` | optional refresh |
 | Relay token | `GET https://{region}auth.ezvizlife.com/vtdutoken2?ssid=<sessionId>&sign=<JWT claim s>` → `retcode`, `tokens[]` | |
 | Stream URL | `ysproto://{host}:{port}/live?dev=&chn=&stream=1&cln=9&isp=0&auth=1&ssn=<token>&vip=0&timestamp=<ms>&<streamBizUrl>` | |
+| Relay stream | `ysproto://` host:port over raw TCP: 8-byte header `24 ch len seq code`, `STREAMINFO_REQ` 0x13B to `STREAMINFO_RSP` 0x13C (protobuf), keepalive 0x132/0x133, media on channel 1 (live) / 2 (playback) | pyEzvizApi `streaming/cloud/protocol.py` |
+| SD playback | stream URL with `cln=3`, `begin`/`end` `YYYYMMDDTHHMMSSZ`, `serial`, `etp=1`, `rnd`, optional `lid`; ends with trailer `24 6b 69 68 04 03 02 01` | pyEzvizApi `playback.py` (from adirgan PR #266) |
+| SD index | `GET /v3/streaming/v2/records?deviceSerial=&channelNo=&startTime=&stopTime=&size=` (times `YYYY-MM-DDTHH:MM:SS`); zlib/base64 payloads; a full page means split the window | pyEzvizApi |
 | Media key | `POST /api/device/query/encryptkey` form `serial`, `clientNo=web_site`, `clientType=3`, `netType=WIFI`, `featureCode`, `sessionId` → `encryptkey` | 20002 = needs MFA elevation |
 
 Common headers: `clientType: 3`, `clientNo: web_site`, `appId: ys7`, `customno: 1000001`,
