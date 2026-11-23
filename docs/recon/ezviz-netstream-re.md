@@ -116,3 +116,19 @@ pyEzvizApi documents the cipher as AES-128-ECB over the first 4096 bytes of each
 `helpers/ezviz-cas/src/crypto.rs` implements that with the key source left selectable.
 Optional ECDH media encryption (`SetClientPublicAndPrivateKey`, `SupportEcdh`) exists; the
 helper does not enable it.
+
+## Decision update: protocol path for streaming
+
+pyEzvizApi (commit `d6b15d06`, Apache-2.0) now contains a complete pure-Python cloud stream
+path: app login with MFA, `/v3/streaming/vtm` bootstrap, VTM/VTDU framing for live view,
+SD-card playback relayed through VTM ("based on @adirgan's PR #266"), SD index discovery,
+IMKH parsing (`streaming/media/header.py`, identical to our `imkh.rs` layout), media key
+normalisation (`media_aes_key`: UTF-8 bytes, zero-padded/truncated to 16; AES-128-ECB) and
+MPEG-PS framing. It is tested against real devices by its users.
+
+Driving `CASClient_Start` instead needs the full 1456-byte `START_INFO` (server addresses,
+tokens, keys, NAT settings at undocumented offsets) to be right on the first owner run;
+a single wrong offset fails silently inside the library. **Judgment: the helper speaks the
+protocol itself in Rust (port of pyEzvizApi, attributed), and keeps the libCASClient loader
+for the low-IL selftest and as a cross-check of the recovered layouts.** This also keeps all
+secrets in our process and removes the need to load Studio code for streaming at all.
