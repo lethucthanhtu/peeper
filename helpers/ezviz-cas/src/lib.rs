@@ -5,6 +5,8 @@
 //! [`framing`] records on the bridge pipe (bridge-protocol §7.3).
 
 #[cfg(windows)]
+pub mod bridge;
+#[cfg(windows)]
 pub mod cas;
 #[cfg(windows)]
 pub mod cli;

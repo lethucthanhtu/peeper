@@ -4,6 +4,8 @@
 //! - `owner-test`: interactive owner-run test (hidden login prompts, 10 s live, last SD
 //!   recording, redacted report). Options: `--out FILE`, `--seconds N`, `--no-records`,
 //!   `--no-playback`.
+//! - `live`, `playback --begin T --end T`, `search --begin T --end T`: bridge commands; the
+//!   session arrives as one JSON line on stdin (see `bridge.rs`), media leaves as §7.3 records.
 //!
 //! `selftest` relaunches itself at low integrity first, so the vendor DLLs cannot write into
 //! the Studio folder. `owner-test` loads no vendor DLL and runs at the caller's integrity.

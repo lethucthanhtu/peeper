@@ -30,7 +30,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     }
     if o.cmd.is_empty() {
         return Err(
-            "usage: ezviz-cas [--studio DIR] [--no-sandbox] <selftest|owner-test> ...".into(),
+            "usage: ezviz-cas [--studio DIR] [--no-sandbox] <selftest|owner-test|live|playback|search> ...".into(),
         );
     }
     Ok(o)
@@ -60,6 +60,7 @@ pub fn main(args: Vec<String>) -> i32 {
     let r = match o.cmd.as_str() {
         "selftest" => selftest(&o),
         "owner-test" => crate::owner::run(&o),
+        "live" | "playback" | "search" => crate::bridge::run(&o.cmd, &o.rest),
         c => Err(format!("unknown command {c}")),
     };
     match r {
