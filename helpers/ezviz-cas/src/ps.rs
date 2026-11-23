@@ -1,0 +1,426 @@
+//! Streaming MPEG-2 program stream (ISO/IEC 13818-1 §2.5) demuxer: bytes in, access units out.
+//!
+//! Handles pack headers, system headers, the program stream map, and PES packets for video
+//! (0xE0..=0xEF), audio (0xC0..=0xDF) and private stream 1 (0xBD, ignored). A video access unit
+//! ends when a PES with a different PTS starts, so output lags input by one frame.
+
+use std::collections::VecDeque;
+
+use crate::imkh::{AudioCodec, VideoCodec};
+use crate::nal;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitKind {
+    Video(VideoCodec),
+    Audio(AudioCodec),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unit {
+    pub kind: UnitKind,
+    /// Microseconds since the first PTS of the stream (33-bit wrap removed).
+    pub pts_us: u64,
+    pub data: Vec<u8>,
+}
+
+/// Turns 33-bit 90 kHz timestamps into a monotonic µs clock starting at 0.
+#[derive(Default)]
+struct Clock {
+    first: Option<u64>,
+    last: u64,
+    ext: i64,
+}
+
+impl Clock {
+    fn us(&mut self, pts90: u64) -> u64 {
+        const WRAP: i64 = 1 << 33;
+        match self.first {
+            None => {
+                self.first = Some(pts90);
+                self.last = pts90;
+                self.ext = 0;
+            }
+            Some(_) => {
+                let mut d = pts90 as i64 - self.last as i64;
+                if d > WRAP / 2 {
+                    d -= WRAP;
+                } else if d < -WRAP / 2 {
+                    d += WRAP;
+                }
+                self.ext += d;
+                self.last = pts90;
+            }
+        }
+        (self.ext.max(0) as u64) * 100 / 9
+    }
+}
+
+pub struct PsDemux {
+    buf: Vec<u8>,
+    stream_type: [u8; 256],
+    video_hint: Option<VideoCodec>,
+    audio_hint: Option<AudioCodec>,
+    cur: Option<(Option<u64>, Vec<u8>)>,
+    clock: Clock,
+    last_us: u64,
+    out: VecDeque<Unit>,
+    /// Bytes skipped while resynchronising (diagnostics only).
+    pub skipped: u64,
+}
+
+const MAX_BUF: usize = 8 << 20;
+
+impl PsDemux {
+    /// `video`/`audio` come from the IMKH header when there is one; the PSM overrides them.
+    pub fn new(video: Option<VideoCodec>, audio: Option<AudioCodec>) -> Self {
+        Self {
+            buf: Vec::new(),
+            stream_type: [0; 256],
+            video_hint: video,
+            audio_hint: audio,
+            cur: None,
+            clock: Clock::default(),
+            last_us: 0,
+            out: VecDeque::new(),
+            skipped: 0,
+        }
+    }
+
+    pub fn push(&mut self, data: &[u8]) {
+        self.buf.extend_from_slice(data);
+        self.parse(false);
+        if self.buf.len() > MAX_BUF {
+            // Unparseable garbage: drop it rather than grow without bound.
+            self.skipped += self.buf.len() as u64;
+            self.buf.clear();
+        }
+    }
+
+    /// Emits the pending access unit; call at end of stream.
+    pub fn flush(&mut self) {
+        self.parse(true);
+        self.finish_video();
+    }
+
+    pub fn pop(&mut self) -> Option<Unit> {
+        self.out.pop_front()
+    }
+
+    fn video_codec(&self, id: u8, data: &[u8]) -> VideoCodec {
+        match self.stream_type[id as usize] {
+            0x1b => VideoCodec::H264,
+            0x24 => VideoCodec::H265,
+            _ => self.video_hint.or_else(|| nal::sniff(data)).unwrap_or(VideoCodec::H264),
+        }
+    }
+
+    fn audio_codec(&self, id: u8) -> AudioCodec {
+        match self.stream_type[id as usize] {
+            0x0f => AudioCodec::Aac,
+            0x90 => self.audio_hint.unwrap_or(AudioCodec::Alaw),
+            0x91 => AudioCodec::Mulaw,
+            _ => self.audio_hint.unwrap_or(AudioCodec::Other(0)),
+        }
+    }
+
+    fn finish_video(&mut self) {
+        if let Some((pts, data)) = self.cur.take() {
+            if data.is_empty() {
+                return;
+            }
+            let pts_us = pts.map_or(self.last_us, |p| self.clock.us(p));
+            self.last_us = pts_us;
+            let codec = self.video_codec(0xe0, &data);
+            self.out.push_back(Unit { kind: UnitKind::Video(codec), pts_us, data });
+        }
+    }
+
+    fn parse(&mut self, eof: bool) {
+        let mut buf = std::mem::take(&mut self.buf);
+        let mut p = 0;
+        loop {
+            let b = &buf[p..];
+            let Some(sc) = find_start(b) else {
+                let keep = b.len().min(3);
+                self.skipped += (b.len() - keep) as u64;
+                p += b.len() - keep;
+                break;
+            };
+            if sc > 0 {
+                self.skipped += sc as u64;
+                p += sc;
+                continue;
+            }
+            if b.len() < 4 {
+                break;
+            }
+            let id = b[3];
+            let used = match id {
+                0xba => pack_len(b),
+                0xb9 => Some(4),
+                0xbb..=0xff => self.pes_like(b, eof),
+                // Slice/other start codes inside a stray elementary stream: skip the start code.
+                _ => {
+                    self.skipped += 3;
+                    Some(3)
+                }
+            };
+            match used {
+                Some(n) => p += n,
+                None => break,
+            }
+        }
+        buf.drain(..p);
+        self.buf = buf;
+    }
+
+    /// Handles a length-prefixed unit; `None` when it is not complete yet.
+    fn pes_like(&mut self, b: &[u8], eof: bool) -> Option<usize> {
+        if b.len() < 6 {
+            return None;
+        }
+        let id = b[3];
+        let len = u16::from_be_bytes([b[4], b[5]]) as usize;
+        let total = if len == 0 && (0xe0..=0xef).contains(&id) {
+            // Unbounded video PES: runs to the next pack header.
+            match find_pack(&b[6..]) {
+                Some(i) => 6 + i,
+                None if eof => b.len(),
+                None => return None,
+            }
+        } else {
+            6 + len
+        };
+        if b.len() < total {
+            return None;
+        }
+        let unit = &b[..total];
+        match id {
+            0xbc => self.parse_psm(unit),
+            0xe0..=0xef => self.video_pes(unit),
+            0xc0..=0xdf => self.audio_pes(unit),
+            _ => {}
+        }
+        Some(total)
+    }
+
+    fn parse_psm(&mut self, u: &[u8]) {
+        if u.len() < 12 {
+            return;
+        }
+        let info = u16::from_be_bytes([u[8], u[9]]) as usize;
+        let mut i = 10 + info;
+        if u.len() < i + 2 {
+            return;
+        }
+        let map_len = u16::from_be_bytes([u[i], u[i + 1]]) as usize;
+        i += 2;
+        let end = (i + map_len).min(u.len());
+        while i + 4 <= end {
+            let (st, es, es_info) = (u[i], u[i + 1], u16::from_be_bytes([u[i + 2], u[i + 3]]) as usize);
+            self.stream_type[es as usize] = st;
+            i += 4 + es_info;
+        }
+    }
+
+    fn video_pes(&mut self, u: &[u8]) {
+        let Some((pts, payload)) = pes_payload(u) else { return };
+        match (&mut self.cur, pts) {
+            (Some((cur_pts, data)), Some(p)) if *cur_pts == Some(p) => data.extend_from_slice(payload),
+            (Some((_, data)), None) => data.extend_from_slice(payload),
+            _ => {
+                self.finish_video();
+                self.cur = Some((pts, payload.to_vec()));
+            }
+        }
+    }
+
+    fn audio_pes(&mut self, u: &[u8]) {
+        let Some((pts, payload)) = pes_payload(u) else { return };
+        if payload.is_empty() {
+            return;
+        }
+        let pts_us = pts.map_or(self.last_us, |p| self.clock.us(p));
+        let kind = UnitKind::Audio(self.audio_codec(u[3]));
+        self.out.push_back(Unit { kind, pts_us, data: payload.to_vec() });
+    }
+}
+
+fn find_start(b: &[u8]) -> Option<usize> {
+    b.windows(3).position(|w| w == [0, 0, 1])
+}
+
+fn find_pack(b: &[u8]) -> Option<usize> {
+    b.windows(4).position(|w| w == [0, 0, 1, 0xba])
+}
+
+fn pack_len(b: &[u8]) -> Option<usize> {
+    if b.len() < 5 {
+        return None;
+    }
+    let n = if b[4] & 0xc0 == 0x40 {
+        if b.len() < 14 {
+            return None;
+        }
+        14 + (b[13] & 7) as usize
+    } else {
+        12 // MPEG-1 pack header
+    };
+    (b.len() >= n).then_some(n)
+}
+
+fn read_ts(b: &[u8]) -> u64 {
+    ((b[0] as u64 >> 1) & 0x07) << 30
+        | (b[1] as u64) << 22
+        | ((b[2] as u64) >> 1) << 15
+        | (b[3] as u64) << 7
+        | (b[4] as u64) >> 1
+}
+
+/// Returns (PTS, payload) of an MPEG-2 PES packet.
+fn pes_payload(u: &[u8]) -> Option<(Option<u64>, &[u8])> {
+    if u.len() < 9 || u[6] & 0xc0 != 0x80 {
+        return None;
+    }
+    let flags = u[7];
+    let start = 9 + u[8] as usize;
+    if start > u.len() {
+        return None;
+    }
+    let pts = (flags & 0x80 != 0 && u.len() >= 14).then(|| read_ts(&u[9..14]));
+    Some((pts, &u[start..]))
+}
+
+#[cfg(test)]
+pub(crate) mod synth {
+    //! Builders for synthetic program streams used by the tests.
+
+    pub fn pack() -> Vec<u8> {
+        // MPEG-2 pack header with SCR 0, mux rate 1, 2 stuffing bytes.
+        vec![0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 0, 0, 3, 0xfa, 0xff, 0xff]
+    }
+
+    pub fn psm(entries: &[(u8, u8)]) -> Vec<u8> {
+        let mut map = Vec::new();
+        for &(st, es) in entries {
+            map.extend_from_slice(&[st, es, 0, 0]);
+        }
+        let mut body = vec![0xe0, 0xff, 0, 0];
+        body.extend_from_slice(&(map.len() as u16).to_be_bytes());
+        body.extend_from_slice(&map);
+        body.extend_from_slice(&[0, 0, 0, 0]); // CRC (not checked)
+        let mut out = vec![0, 0, 1, 0xbc];
+        out.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        out.extend_from_slice(&body);
+        out
+    }
+
+    pub fn pes(id: u8, pts: Option<u64>, payload: &[u8]) -> Vec<u8> {
+        let mut hdr = vec![0x80, 0, 0];
+        if let Some(p) = pts {
+            hdr[1] = 0x80;
+            hdr[2] = 5;
+            hdr.extend_from_slice(&[
+                0x21 | (((p >> 30) & 7) as u8) << 1,
+                (p >> 22) as u8,
+                (((p >> 15) & 0x7f) as u8) << 1 | 1,
+                (p >> 7) as u8,
+                ((p & 0x7f) as u8) << 1 | 1,
+            ]);
+        }
+        let len = hdr.len() + payload.len();
+        let mut out = vec![0, 0, 1, id];
+        out.extend_from_slice(&(len as u16).to_be_bytes());
+        out.extend_from_slice(&hdr);
+        out.extend_from_slice(payload);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synth::*;
+    use super::*;
+
+    const IDR: &[u8] = &[0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 0xaa, 0xbb];
+    const P: &[u8] = &[0, 0, 0, 1, 0x41, 0xcc];
+
+    fn stream() -> Vec<u8> {
+        let mut s = pack();
+        s.extend(psm(&[(0x1b, 0xe0), (0x90, 0xc0)]));
+        // Frame 1 split over two PES packets; only the first carries a PTS.
+        s.extend(pes(0xe0, Some(90_000), &IDR[..8]));
+        s.extend(pes(0xe0, None, &IDR[8..]));
+        s.extend(pes(0xc0, Some(90_000), &[0xd5; 160]));
+        s.extend(pack());
+        s.extend(pes(0xe0, Some(93_600), P));
+        s
+    }
+
+    fn drain(d: &mut PsDemux) -> Vec<Unit> {
+        std::iter::from_fn(|| d.pop()).collect()
+    }
+
+    #[test]
+    fn demuxes_video_aus_and_audio() {
+        let mut d = PsDemux::new(None, None);
+        d.push(&stream());
+        d.flush();
+        let u = drain(&mut d);
+        assert_eq!(u.len(), 3);
+        assert_eq!(u[0].kind, UnitKind::Audio(AudioCodec::Alaw));
+        assert_eq!(u[1], Unit { kind: UnitKind::Video(VideoCodec::H264), pts_us: 0, data: IDR.to_vec() });
+        assert_eq!(u[2].pts_us, 40_000, "3600 ticks at 90 kHz");
+        assert_eq!(u[2].data, P);
+        assert_eq!(d.skipped, 0);
+    }
+
+    #[test]
+    fn byte_by_byte_feed_gives_same_result() {
+        let mut d = PsDemux::new(None, None);
+        for b in stream() {
+            d.push(&[b]);
+        }
+        d.flush();
+        let u = drain(&mut d);
+        assert_eq!(u.len(), 3);
+        assert_eq!(u[1].data, IDR);
+    }
+
+    #[test]
+    fn resyncs_after_garbage() {
+        let mut s = vec![0x12, 0x34, 0x56, 0x00];
+        s.extend(stream());
+        let mut d = PsDemux::new(None, None);
+        d.push(&s);
+        d.flush();
+        assert_eq!(drain(&mut d).len(), 3);
+        assert_eq!(d.skipped, 4);
+    }
+
+    #[test]
+    fn h265_from_psm_or_hint() {
+        let h265 = [0, 0, 0, 1, 0x26, 1, 0xaf];
+        let mut s = pack();
+        s.extend(psm(&[(0x24, 0xe0)]));
+        s.extend(pes(0xe0, Some(0), &h265));
+        let mut d = PsDemux::new(None, None);
+        d.push(&s);
+        d.flush();
+        assert_eq!(d.pop().unwrap().kind, UnitKind::Video(VideoCodec::H265));
+
+        let mut s = pack();
+        s.extend(pes(0xe0, Some(0), &h265));
+        let mut d = PsDemux::new(Some(VideoCodec::H265), None);
+        d.push(&s);
+        d.flush();
+        assert_eq!(d.pop().unwrap().kind, UnitKind::Video(VideoCodec::H265));
+    }
+
+    #[test]
+    fn pts_wrap_stays_monotonic() {
+        let mut c = Clock::default();
+        assert_eq!(c.us((1 << 33) - 900), 0);
+        assert_eq!(c.us(2700), 40_000);
+    }
+}

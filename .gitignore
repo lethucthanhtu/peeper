@@ -5,3 +5,4 @@ target/
 *.log
 /target-local/
 /spikes/s2/scratch/
+/spikes/s3/scratch/
