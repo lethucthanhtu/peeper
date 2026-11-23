@@ -4,3 +4,4 @@ target/
 .env*
 *.log
 /target-local/
+/spikes/s2/scratch/
