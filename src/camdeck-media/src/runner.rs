@@ -18,7 +18,7 @@ use camdeck_core::frame::{FrameSlot, RepaintFn, TileSize};
 use camdeck_core::ids::SessionId;
 use camdeck_core::secret::SecretStore;
 use camdeck_core::source::SourceDescriptor;
-use camdeck_core::traits::{ProviderEvent, ProviderHealth, Snapshot, SourceOpener};
+use camdeck_core::traits::{ProviderEvent, ProviderHealth, Snapshot, SourceOpener, StreamSession};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -42,9 +42,15 @@ const DEFAULT_TARGET: TileSize = TileSize { w: 640, h: 360 };
 
 type JpegRx = oneshot::Receiver<Result<Vec<u8>, Error>>;
 
+/// The per-frame inputs from the UI. They travel in a `watch` channel, not the control queue:
+/// only the latest value matters, so a runner that is busy (a slow open) never lets them pile up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ui {
+    visible: bool,
+    target: TileSize,
+}
+
 enum Ctrl {
-    Visible(bool),
-    Target(TileSize),
     Switch(Arc<dyn SourceOpener>, Option<StreamId>),
     Retry,
     Resume,
@@ -71,6 +77,36 @@ impl TileRunner {
         slot: Arc<FrameSlot>,
         repaint: RepaintFn,
     ) -> TileHandle {
+        let (runner, handle) = Self::build(
+            opener,
+            store,
+            health,
+            gpu,
+            decode,
+            env_cpu,
+            events,
+            device_snapshot,
+            slot,
+            repaint,
+        );
+        tokio::spawn(runner.run());
+        handle
+    }
+
+    /// Everything `spawn` does except starting the task.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        opener: Arc<dyn SourceOpener>,
+        store: Arc<dyn SecretStore>,
+        health: watch::Receiver<ProviderHealth>,
+        gpu: Option<Arc<DeviceManager>>,
+        decode: DecodeMode,
+        env_cpu: bool,
+        events: broadcast::Receiver<ProviderEvent>,
+        device_snapshot: Option<Arc<dyn Snapshot>>,
+        slot: Arc<FrameSlot>,
+        repaint: RepaintFn,
+    ) -> (Runner, TileHandle) {
         let now = Instant::now();
         let initial = TileView {
             state: StateKind::Opening,
@@ -80,6 +116,10 @@ impl TileRunner {
         };
         let (view_tx, view) = watch::channel(initial);
         let (ctrl_tx, ctrl_rx) = mpsc::unbounded_channel();
+        let (ui_tx, ui_rx) = watch::channel(Ui {
+            visible: true,
+            target: DEFAULT_TARGET,
+        });
         let gpu_rx = gpu.as_ref().map(|g| g.subscribe());
         let gpu_gen = gpu.as_ref().and_then(|g| g.device()).map_or(0, |(_, g)| g);
         let health_up = is_up(&health.borrow());
@@ -112,21 +152,26 @@ impl TileRunner {
             stream: StreamId::Main,
             view_tx,
             ctrl: ctrl_rx,
+            ui: ui_rx,
+            ui_open: true,
             queue: VecDeque::new(),
+            deferred: VecDeque::new(),
             polls: 0,
         };
-        tokio::spawn(runner.run());
-        TileHandle {
+        let handle = TileHandle {
             ctrl: ctrl_tx,
+            ui: ui_tx,
             view,
             device_snapshot,
-        }
+        };
+        (runner, handle)
     }
 }
 
 /// The UI's side of a tile runner. Dropping it closes the tile.
 pub struct TileHandle {
     ctrl: mpsc::UnboundedSender<Ctrl>,
+    ui: watch::Sender<Ui>,
     view: watch::Receiver<TileView>,
     device_snapshot: Option<Arc<dyn Snapshot>>,
 }
@@ -138,11 +183,19 @@ impl TileHandle {
     }
 
     pub fn set_visible(&self, visible: bool) {
-        let _ = self.ctrl.send(Ctrl::Visible(visible));
+        self.ui.send_if_modified(|ui| {
+            let changed = ui.visible != visible;
+            ui.visible = visible;
+            changed
+        });
     }
 
     pub fn set_target(&self, target: TileSize) {
-        let _ = self.ctrl.send(Ctrl::Target(target));
+        self.ui.send_if_modified(|ui| {
+            let changed = ui.target != target;
+            ui.target = target;
+            changed
+        });
     }
 
     /// Switches to another stream of the same camera (main/sub), make-before-break while
@@ -221,6 +274,8 @@ struct Pending {
 
 enum Wake {
     Ctrl(Option<Ctrl>),
+    /// The UI's visibility or tile size changed (`false`: the handle is gone).
+    Ui(bool),
     Pipe(Role, Option<PipelineEvent>),
     Health(bool),
     Provider(Result<ProviderEvent, broadcast::error::RecvError>),
@@ -256,7 +311,12 @@ struct Runner {
     stream: StreamId,
     view_tx: watch::Sender<TileView>,
     ctrl: mpsc::UnboundedReceiver<Ctrl>,
+    ui: watch::Receiver<Ui>,
+    ui_open: bool,
     queue: VecDeque<Event>,
+    /// Stream switches that arrived while a make-before-break open was in flight; applied by
+    /// [`Runner::settle`] once it returns.
+    deferred: VecDeque<(Arc<dyn SourceOpener>, Option<StreamId>)>,
     polls: u64,
 }
 
@@ -291,11 +351,11 @@ async fn sleep_opt(at: Option<Instant>) {
 impl Runner {
     async fn run(mut self) {
         self.execute(Action::Open).await;
-        self.drain().await;
-        self.publish();
+        self.settle().await;
         let mut poll = tokio::time::interval(POLL);
         poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
+        // A Close that arrived during the first open has already closed the tile.
+        while self.state != State::Closed {
             let next = self.ticks.iter().copied().chain(self.expires_tick).min();
             let cur_rx = self
                 .cur
@@ -309,6 +369,7 @@ impl Runner {
                 .map(|p| &mut p.s.events);
             let wake = tokio::select! {
                 c = self.ctrl.recv() => Wake::Ctrl(c),
+                r = self.ui.changed(), if self.ui_open => Wake::Ui(r.is_ok()),
                 e = recv_opt(cur_rx) => Wake::Pipe(Role::Live, e),
                 e = recv_opt(pend_rx) => Wake::Pipe(Role::Pending, e),
                 r = self.health.changed(), if self.health_open => {
@@ -325,11 +386,7 @@ impl Runner {
             if !self.on_wake(wake).await {
                 break;
             }
-            self.drain().await;
-            self.publish();
-            if self.state == State::Closed {
-                break;
-            }
+            self.settle().await;
         }
         self.close_all();
         self.publish();
@@ -343,6 +400,10 @@ impl Runner {
                 self.queue.push_back(Event::Close);
             }
             Wake::Ctrl(Some(c)) => self.on_ctrl(c).await,
+            Wake::Ui(open) => {
+                self.ui_open = open;
+                self.apply_ui();
+            }
             Wake::Pipe(role, e) => self.on_pipe(role, e).await,
             Wake::Health(up) => {
                 if up != self.health_up {
@@ -392,24 +453,41 @@ impl Runner {
 
     async fn on_ctrl(&mut self, c: Ctrl) {
         match c {
-            Ctrl::Visible(v) => {
-                self.visible = v;
-                if let Some(s) = &self.cur {
-                    s.pipe.set_visible(v);
-                }
-                self.queue
-                    .push_back(if v { Event::Visible } else { Event::Hidden });
-            }
-            Ctrl::Target(t) => {
-                self.target = t;
-                if let Some(s) = &self.cur {
-                    s.pipe.set_target(t);
-                }
-                if let Some(p) = &self.pending {
-                    p.s.pipe.set_target(t);
-                }
-            }
             Ctrl::Switch(opener, stream) => self.switch(opener, stream).await,
+            c => self.apply_ctrl(c),
+        }
+    }
+
+    /// Applies the latest visibility and tile size, if either changed.
+    fn apply_ui(&mut self) {
+        let ui = *self.ui.borrow_and_update();
+        if ui.target != self.target {
+            self.target = ui.target;
+            if let Some(s) = &self.cur {
+                s.pipe.set_target(ui.target);
+            }
+            if let Some(p) = &self.pending {
+                p.s.pipe.set_target(ui.target);
+            }
+        }
+        if ui.visible != self.visible {
+            self.visible = ui.visible;
+            if let Some(s) = &self.cur {
+                s.pipe.set_visible(ui.visible);
+            }
+            self.queue.push_back(if ui.visible {
+                Event::Visible
+            } else {
+                Event::Hidden
+            });
+        }
+    }
+
+    /// Everything but a stream switch is cheap and synchronous, so it is also applied in place
+    /// while an open is in flight. A switch is deferred there.
+    fn apply_ctrl(&mut self, c: Ctrl) {
+        match c {
+            Ctrl::Switch(opener, stream) => self.deferred.push_back((opener, stream)),
             Ctrl::Retry => self.queue.push_back(Event::UserRetry),
             Ctrl::Resume => {
                 if let Some(g) = &self.gpu {
@@ -621,6 +699,23 @@ impl Runner {
             .is_some_and(|s| s.path == Some(DecodePath::Hw))
     }
 
+    /// Drains the event queue and applies deferred stream switches until both are empty, then
+    /// publishes the view.
+    async fn settle(&mut self) {
+        loop {
+            self.drain().await;
+            if self.state == State::Closed {
+                self.deferred.clear();
+                break;
+            }
+            let Some((opener, stream)) = self.deferred.pop_front() else {
+                break;
+            };
+            self.switch(opener, stream).await;
+        }
+        self.publish();
+    }
+
     /// Runs queued events through the machine until it settles, publishing every state.
     async fn drain(&mut self) {
         while let Some(ev) = self.queue.pop_front() {
@@ -649,7 +744,7 @@ impl Runner {
                         self.cur = Some(s);
                         self.queue.push_back(Event::OpenOk);
                     }
-                    Err(ev) => self.queue.push_back(ev),
+                    Err(ev) => self.queue.extend(ev),
                 }
             }
             Action::CloseSession => self.close_all(),
@@ -665,7 +760,7 @@ impl Runner {
                             kind: PendingKind::Refresh,
                         });
                     }
-                    Err(ev) => self.queue.push_back(ev),
+                    Err(ev) => self.queue.extend(ev),
                 }
             }
             Action::CommitRefresh => self.commit_pending(),
@@ -691,25 +786,70 @@ impl Runner {
     }
 
     /// Opens a session on `opener` and starts its pipeline. A `pending` pipeline decodes
-    /// without a slot. Errors come back as the machine event to feed.
+    /// without a slot. Errors come back as the machine event to feed; `Err(None)` means the
+    /// open was cancelled by a Close (already queued, ahead of the rest).
+    ///
+    /// The open can take [`OPEN_TIMEOUT`], so it races the control channel: Close cancels it,
+    /// a stream switch to a plain (non-pending) open restarts it on the new opener, and every
+    /// other message is applied in place or deferred ([`Self::apply_ctrl`]). If the open and a
+    /// Close are both ready, the open wins, so the session is known and gets closed with the
+    /// tile instead of being abandoned at the provider.
     async fn open_session(
         &mut self,
         opener: &Arc<dyn SourceOpener>,
         pending: bool,
-    ) -> Result<Session, Event> {
-        let opened = match tokio::time::timeout(OPEN_TIMEOUT, opener.open()).await {
-            Ok(r) => r,
-            Err(_) => Err(Error::Timeout),
+    ) -> Result<Session, Option<Event>> {
+        enum Step {
+            Done(Result<StreamSession, Error>),
+            Restart(Arc<dyn SourceOpener>),
+        }
+        let mut opener = opener.clone();
+        let opened = loop {
+            let step = {
+                let open = tokio::time::timeout(OPEN_TIMEOUT, opener.open());
+                tokio::pin!(open);
+                loop {
+                    tokio::select! {
+                        biased;
+                        r = &mut open => break Step::Done(r.unwrap_or(Err(Error::Timeout))),
+                        r = self.ui.changed(), if self.ui_open => {
+                            self.ui_open = r.is_ok();
+                            self.apply_ui();
+                        }
+                        c = self.ctrl.recv() => match c {
+                            None | Some(Ctrl::Close) => {
+                                self.queue.push_front(Event::Close);
+                                return Err(None);
+                            }
+                            Some(Ctrl::Switch(o, stream)) if !pending => {
+                                self.opener = o.clone();
+                                if let Some(s) = stream {
+                                    self.stream = s;
+                                }
+                                break Step::Restart(o);
+                            }
+                            Some(c) => self.apply_ctrl(c),
+                        },
+                    }
+                }
+            };
+            match step {
+                Step::Done(r) => break r,
+                Step::Restart(o) => {
+                    opener = o;
+                    self.publish();
+                }
+            }
         };
         let session = match opened {
             Ok(s) => s,
             Err(e) => {
                 // T10: while the provider is down an open error is a provider outage.
-                return Err(if is_up(&self.health.borrow()) {
+                return Err(Some(if is_up(&self.health.borrow()) {
                     Event::OpenErr(e)
                 } else {
                     Event::ProviderDown
-                });
+                }));
             }
         };
         let (auth, expires_at) = match &session.source {
@@ -723,7 +863,7 @@ impl Runner {
                 Ok(s) => s,
                 Err(e) => {
                     opener.close(&session.id).await;
-                    return Err(Event::OpenErr(e));
+                    return Err(Some(Event::OpenErr(e)));
                 }
             },
             None => None,
@@ -807,4 +947,296 @@ fn close_session(mut s: Session) {
     let opener = s.opener;
     let id = s.id;
     tokio::spawn(async move { opener.close(&id).await });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use camdeck_core::secret::InMemorySecretStore;
+    use camdeck_core::traits::{BoxFuture, StreamSession};
+
+    use super::*;
+
+    /// A fake provider side: `open` waits for the gate (or forever) and records what happened.
+    struct FakeOpener {
+        gate: Option<Arc<tokio::sync::Notify>>,
+        started: AtomicUsize,
+        /// `open` futures dropped before they finished.
+        cancelled: AtomicUsize,
+        closed: Mutex<Vec<SessionId>>,
+    }
+
+    impl FakeOpener {
+        fn hanging() -> Arc<Self> {
+            Self::new(None)
+        }
+
+        fn gated(gate: Arc<tokio::sync::Notify>) -> Arc<Self> {
+            Self::new(Some(gate))
+        }
+
+        fn new(gate: Option<Arc<tokio::sync::Notify>>) -> Arc<Self> {
+            Arc::new(Self {
+                gate,
+                started: AtomicUsize::new(0),
+                cancelled: AtomicUsize::new(0),
+                closed: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn closed(&self) -> Vec<SessionId> {
+            self.closed.lock().unwrap().clone()
+        }
+    }
+
+    struct CancelGuard<'a>(Option<&'a AtomicUsize>);
+
+    impl Drop for CancelGuard<'_> {
+        fn drop(&mut self) {
+            if let Some(n) = self.0 {
+                n.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    impl SourceOpener for FakeOpener {
+        fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+            Box::pin(async move {
+                self.started.fetch_add(1, Ordering::SeqCst);
+                let mut guard = CancelGuard(Some(&self.cancelled));
+                match &self.gate {
+                    Some(g) => g.notified().await,
+                    None => std::future::pending().await,
+                }
+                guard.0 = None;
+                Ok(StreamSession {
+                    id: SessionId::new("fake-session"),
+                    source: SourceDescriptor::Pipe {
+                        name: "fake".into(),
+                    },
+                })
+            })
+        }
+
+        fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.closed.lock().unwrap().push(session.clone());
+            })
+        }
+    }
+
+    /// Keeps the senders alive so the runner's health and provider-event inputs stay open.
+    struct Rig {
+        handle: TileHandle,
+        _health: watch::Sender<ProviderHealth>,
+        _events: broadcast::Sender<ProviderEvent>,
+    }
+
+    fn spawn_with(opener: Arc<dyn SourceOpener>) -> Rig {
+        let (health_tx, health) = watch::channel(ProviderHealth::Running);
+        let (events_tx, events) = broadcast::channel(8);
+        let handle = TileRunner::spawn(
+            opener,
+            Arc::new(InMemorySecretStore::new()),
+            health,
+            None,
+            DecodeMode::Cpu,
+            true,
+            events,
+            None,
+            Arc::new(FrameSlot::default()),
+            Arc::new(|| {}),
+        );
+        Rig {
+            handle,
+            _health: health_tx,
+            _events: events_tx,
+        }
+    }
+
+    async fn wait_closed(view: &mut watch::Receiver<TileView>, within: Duration) {
+        tokio::time::timeout(within, view.wait_for(|v| v.state == StateKind::Closed))
+            .await
+            .expect("the tile closes in time")
+            .expect("the runner keeps the view open");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn close_cancels_a_hanging_open_well_before_the_open_timeout() {
+        let opener = FakeOpener::hanging();
+        let rig = spawn_with(opener.clone());
+        let mut view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(opener.started.load(Ordering::SeqCst), 1);
+
+        let t0 = Instant::now();
+        rig.handle.close();
+        wait_closed(&mut view, Duration::from_secs(1)).await;
+
+        assert!(t0.elapsed() < Duration::from_secs(1));
+        assert_eq!(view.borrow().state, StateKind::Closed);
+        assert_eq!(opener.cancelled.load(Ordering::SeqCst), 1);
+        assert!(
+            opener.closed().is_empty(),
+            "nothing opened, nothing to close"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_the_handle_cancels_a_hanging_open() {
+        let opener = FakeOpener::hanging();
+        let rig = spawn_with(opener.clone());
+        let mut view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        let Rig {
+            handle,
+            _health,
+            _events,
+        } = rig;
+        drop(handle);
+        wait_closed(&mut view, Duration::from_secs(1)).await;
+        assert_eq!(opener.cancelled.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn other_messages_during_a_hanging_open_are_kept() {
+        let opener = FakeOpener::hanging();
+        let rig = spawn_with(opener.clone());
+        let mut view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        // A snapshot request is answered at once, not after the open finishes.
+        let snap = tokio::time::timeout(
+            Duration::from_secs(1),
+            rig.handle.snapshot("t", Path::new("unused")),
+        )
+        .await
+        .expect("snapshot is answered while the open hangs");
+        assert!(snap.is_err());
+
+        // A stream switch sent mid-open restarts the open on the new opener at once.
+        let second = FakeOpener::hanging();
+        rig.handle.switch_stream_to(second.clone(), StreamId::Sub);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(opener.cancelled.load(Ordering::SeqCst), 1);
+        assert_eq!(second.started.load(Ordering::SeqCst), 1);
+        assert_eq!(view.borrow().stream, StreamId::Sub);
+
+        rig.handle.close();
+        wait_closed(&mut view, Duration::from_secs(1)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_opens_as_close_arrives_is_closed_not_left_live() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let opener = FakeOpener::gated(gate.clone());
+        let rig = spawn_with(opener.clone());
+        let mut view = rig.handle.state();
+
+        // Both are ready before the runner first runs: the open wins, Close follows.
+        gate.notify_one();
+        rig.handle.close();
+        wait_closed(&mut view, Duration::from_secs(1)).await;
+
+        for _ in 0..50 {
+            if !opener.closed().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(opener.closed(), vec![SessionId::new("fake-session")]);
+        assert_eq!(view.borrow().state, StateKind::Closed);
+    }
+
+    /// A runner that is built but not spawned, for tests that call its methods directly. The
+    /// second part keeps the health and provider-event senders alive.
+    fn build_with(
+        opener: Arc<dyn SourceOpener>,
+    ) -> (
+        Runner,
+        TileHandle,
+        (
+            watch::Sender<ProviderHealth>,
+            broadcast::Sender<ProviderEvent>,
+        ),
+    ) {
+        let (health_tx, health) = watch::channel(ProviderHealth::Running);
+        let (events_tx, events) = broadcast::channel(8);
+        let (runner, handle) = TileRunner::build(
+            opener,
+            Arc::new(InMemorySecretStore::new()),
+            health,
+            None,
+            DecodeMode::Cpu,
+            true,
+            events,
+            None,
+            Arc::new(FrameSlot::default()),
+            Arc::new(|| {}),
+        );
+        (runner, handle, (health_tx, events_tx))
+    }
+
+    #[test]
+    fn target_and_visible_updates_do_not_queue_while_the_runner_is_blocked() {
+        let (mut runner, handle, _rig) = build_with(FakeOpener::hanging());
+        // The runner is not polled at all: it stands in for one stuck in a slow open.
+        for i in 0..10_000u32 {
+            handle.set_target(TileSize {
+                w: 100 + i,
+                h: 50 + i,
+            });
+            handle.set_visible(i % 2 == 0);
+        }
+        handle.set_target(TileSize { w: 1280, h: 720 });
+        handle.set_visible(false);
+
+        assert_eq!(runner.ctrl.len(), 0, "no per-frame message in the queue");
+        assert!(runner.queue.is_empty());
+
+        runner.apply_ui();
+        assert_eq!(runner.target, TileSize { w: 1280, h: 720 });
+        assert!(!runner.visible);
+        // The flapping visibility collapsed into the one change that matters.
+        assert_eq!(runner.queue, VecDeque::from([Event::Hidden]));
+
+        runner.apply_ui();
+        assert_eq!(runner.queue.len(), 1, "nothing new to apply");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ui_spam_during_a_hanging_open_does_not_block_close() {
+        let opener = FakeOpener::hanging();
+        let rig = spawn_with(opener.clone());
+        let mut view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        for i in 0..10_000u32 {
+            rig.handle.set_target(TileSize { w: i, h: i });
+            rig.handle.set_visible(i % 2 == 0);
+        }
+        rig.handle.close();
+        wait_closed(&mut view, Duration::from_secs(1)).await;
+        assert_eq!(opener.cancelled.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_switch_during_a_pending_open_is_deferred_and_close_still_cancels() {
+        let hanging = FakeOpener::hanging();
+        let (mut runner, handle, _rig) = build_with(hanging.clone());
+        let other = FakeOpener::hanging();
+        handle.switch_stream_to(other, StreamId::Sub);
+        handle.close();
+
+        let opener: Arc<dyn SourceOpener> = hanging.clone();
+        let r = runner.open_session(&opener, true).await;
+
+        assert!(matches!(r, Err(None)), "the open was cancelled");
+        assert_eq!(runner.deferred.len(), 1, "the switch is kept, not lost");
+        assert_eq!(runner.queue.front(), Some(&Event::Close));
+        assert_eq!(hanging.cancelled.load(Ordering::SeqCst), 1);
+    }
 }

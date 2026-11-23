@@ -21,7 +21,8 @@ pub const DAILY_CAP: u64 = 10_000_000;
 const CAP_NOTICE: &str = "[… daily stderr limit reached]\n";
 /// Line bytes allowed per day, leaving room for the notice inside [`DAILY_CAP`].
 const DAILY_DATA_LIMIT: u64 = DAILY_CAP - CAP_NOTICE.len() as u64;
-/// Bytes of one line kept in memory while reading; longer lines are discarded beyond this.
+/// Bytes of one line kept in memory while reading; longer lines are discarded beyond this
+/// (see [`Redactor::redact_cut`] for what happens to a secret that straddles the cut).
 const READ_LINE_CAP: usize = 64 * 1024;
 /// Lines queued between the async reader and the blocking file writer.
 const WRITE_QUEUE: usize = 256;
@@ -59,6 +60,28 @@ impl Redactor {
             // Longest first, so a secret that contains another is masked whole.
             secrets.sort_by_key(|x| std::cmp::Reverse(x.len()));
         }
+    }
+
+    /// Redacts a line that was cut after `cut` at an arbitrary byte, then drops a trailing
+    /// partial secret: the end of `cut` that equals the start of a registered value is what
+    /// is left of a secret split by the cut, and redaction cannot match half a value.
+    fn redact_cut(&self, cut: &[u8]) -> String {
+        let mut out = self.redact(&String::from_utf8_lossy(cut));
+        let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let partial = secrets
+            .iter()
+            .filter_map(|s| {
+                // Longest proper prefix of `s` that `out` ends with (the longest also covers
+                // every shorter one, which is a suffix of it).
+                (1..s.len())
+                    .rev()
+                    .filter(|&k| s.is_char_boundary(k))
+                    .find(|&k| out.ends_with(&s[..k]))
+            })
+            .max()
+            .unwrap_or(0);
+        out.truncate(out.len() - partial);
+        out
     }
 
     /// `line` with every `"secret":"…"` JSON value and every registered value masked.
@@ -235,6 +258,7 @@ impl StderrSink {
     /// back-pressures the child's stderr pipe instead of growing memory.
     pub async fn run<R: AsyncBufRead + Unpin>(self, mut r: R) -> io::Result<()> {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(WRITE_QUEUE);
+        let redactor = self.redactor.clone();
         let mut sink = self;
         let writer = tokio::task::spawn_blocking(move || {
             let mut res = Ok(());
@@ -246,7 +270,7 @@ impl StderrSink {
             }
             res.and_then(|()| sink.finish())
         });
-        let read = read_lines(&mut r, &tx).await;
+        let read = read_lines(&mut r, &tx, &redactor).await;
         drop(tx);
         let written = writer.await.map_err(io::Error::other)?;
         read.and(written)
@@ -349,12 +373,16 @@ impl StderrSink {
 async fn read_lines<R: AsyncBufRead + Unpin>(
     r: &mut R,
     tx: &tokio::sync::mpsc::Sender<Vec<u8>>,
+    redactor: &Redactor,
 ) -> io::Result<()> {
     let mut line = Vec::new();
     let mut overflow = false;
     loop {
         let buf = r.fill_buf().await?;
         if buf.is_empty() {
+            if overflow {
+                line = redactor.redact_cut(&line).into_bytes();
+            }
             if !line.is_empty() {
                 let _ = tx.send(line).await;
             }
@@ -374,6 +402,7 @@ async fn read_lines<R: AsyncBufRead + Unpin>(
         if newline.is_some() {
             if overflow {
                 tracing::debug!("bridge stderr line longer than {READ_LINE_CAP} bytes cut");
+                line = redactor.redact_cut(&line).into_bytes();
             }
             if tx.send(std::mem::take(&mut line)).await.is_err() {
                 return Ok(());
@@ -560,6 +589,56 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "one\ntwo [REDACTED]\nlast\n"
         );
+    }
+
+    /// Runs `input` through a sink that knows `secret` and returns the log text.
+    async fn run_with_secret(input: &[u8], secret: &str, reader_capacity: usize) -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let r = Redactor::default();
+        r.add_secret(&secret.into());
+        let reader = tokio::io::BufReader::with_capacity(reader_capacity, input);
+        StderrSink::new(path.clone(), r).run(reader).await.unwrap();
+        std::fs::read_to_string(&path).unwrap()
+    }
+
+    #[tokio::test]
+    async fn stderr_secret_straddling_the_read_cap_leaks_no_fragment() {
+        // 100-byte fake secret repeated: 64 KiB is not a multiple of 100, so the read cap
+        // lands inside a copy. Each copy shrinks to the 10-byte mask, so the logged line
+        // (cut at MAX_LINE after redaction) still reaches the point where the read was cut.
+        let secret = format!("FAKE-SECRET-{}", "x7Qz".repeat(22));
+        assert_eq!(secret.len(), 100);
+        assert_ne!(READ_LINE_CAP % secret.len(), 0);
+        let mut input = secret
+            .repeat(READ_LINE_CAP / secret.len() + 50)
+            .into_bytes();
+        input.push(b'\n');
+        let text = run_with_secret(&input, &secret, 8 * 1024).await;
+        assert!(text.contains("[REDACTED]"), "mask expected");
+        assert!(!text.contains("FAKE"), "secret fragment leaked at the cut");
+    }
+
+    #[tokio::test]
+    async fn stderr_secret_straddling_the_read_cap_without_newline_leaks_no_fragment() {
+        // Same, for a last line that ends at EOF and for a reader that yields tiny chunks.
+        let secret = format!("FAKE-SECRET-{}", "x7Qz".repeat(22));
+        let input = secret
+            .repeat(READ_LINE_CAP / secret.len() + 50)
+            .into_bytes();
+        let text = run_with_secret(&input, &secret, 7).await;
+        assert!(text.contains("[REDACTED]"), "mask expected");
+        assert!(!text.contains("FAKE"), "secret fragment leaked at the cut");
+    }
+
+    #[tokio::test]
+    async fn stderr_endless_line_stays_bounded_and_leaks_nothing() {
+        // 4 MiB with no newline: only READ_LINE_CAP is ever held, and no fragment is logged.
+        let secret = format!("FAKE-SECRET-{}", "x7Qz".repeat(22));
+        let input = secret.repeat(4 * 1024 * 1024 / secret.len()).into_bytes();
+        let text = run_with_secret(&input, &secret, 8 * 1024).await;
+        assert!(!text.contains("FAKE"), "secret fragment leaked at the cut");
+        assert!(text.len() <= MAX_LINE + 1, "{}", text.len());
     }
 
     #[tokio::test(flavor = "current_thread")]

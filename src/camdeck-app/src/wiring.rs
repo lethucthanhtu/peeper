@@ -50,6 +50,9 @@ use crate::ui::TileSource;
 
 /// Device-side safety net of a continuous PTZ move; the UI always follows with a stop.
 pub const PTZ_TIMEOUT: Duration = Duration::from_secs(1);
+/// Longest wait for all bridges together when the app closes: their grace period plus
+/// time to flush logs.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Login flow v1 offers.
 const LOGIN_FLOW: &str = "user_input";
 
@@ -346,11 +349,18 @@ impl Tiles {
     /// Every tile view that changed since the last call.
     pub fn drain_updates(&mut self) -> Vec<Msg> {
         let mut out = Vec::new();
-        for (id, rx) in &mut self.watches {
-            if rx.has_changed().unwrap_or(false) {
+        self.watches.retain(|id, rx| match rx.has_changed() {
+            Ok(true) => {
                 out.push(Msg::TileUpdate(id.clone(), rx.borrow_and_update().clone()));
+                true
             }
-        }
+            Ok(false) => true,
+            // The runner ended: report its last view once, then forget the receiver.
+            Err(_) => {
+                out.push(Msg::TileUpdate(id.clone(), rx.borrow().clone()));
+                false
+            }
+        });
         for id in self.ffmpeg_unreported.drain() {
             out.push(Msg::TileUpdate(id, ffmpeg_missing_view()));
         }
@@ -610,11 +620,26 @@ impl Runtime {
             self.tiles.stop(&id);
         }
         let bridges = std::mem::take(&mut self.bridges);
-        self.handle.block_on(async {
-            for (_, b) in bridges {
-                b.sup.shutdown().await;
-            }
-        });
+        self.handle.block_on(shutdown_all(
+            bridges
+                .into_values()
+                .map(|b| async move { b.sup.shutdown().await }),
+            SHUTDOWN_TIMEOUT,
+        ));
+    }
+}
+
+/// Runs every bridge shutdown at once and gives up on them together after `timeout`, so
+/// closing the app waits about one grace period however many bridges hang.
+async fn shutdown_all<F: std::future::Future<Output = ()>>(
+    stops: impl IntoIterator<Item = F>,
+    timeout: Duration,
+) {
+    if tokio::time::timeout(timeout, futures::future::join_all(stops))
+        .await
+        .is_err()
+    {
+        tracing::warn!("bridges did not stop in time");
     }
 }
 
@@ -670,24 +695,6 @@ impl Notifier {
             kind,
             text: text.into(),
         }));
-    }
-}
-
-/// A short, secret-free name for an error (never its `Display`, which may carry vendor text).
-fn error_kind(e: &Error) -> &'static str {
-    match e {
-        Error::NotSupported { .. } => "not supported",
-        Error::Auth { .. } => "authentication failed",
-        Error::Offline { .. } => "offline",
-        Error::Timeout => "timed out",
-        Error::RateLimited { .. } => "rate limited",
-        Error::Vendor { .. } => "vendor error",
-        Error::Incompatible { .. } => "incompatible",
-        Error::Protocol(_) => "protocol error",
-        Error::SecretStoreUnavailable(_) => "secret store unavailable",
-        Error::Media(_) => "media error",
-        Error::Io(_) => "I/O error",
-        Error::Internal(_) => "internal error",
     }
 }
 
@@ -774,14 +781,14 @@ fn save_config(state: &AppState, rt: &Runtime, n: &Notifier) {
     }
     if let Err(e) = rt.config.save_config(&config) {
         tracing::warn!(error = %e, "saving config.toml failed");
-        n.banner(BannerKind::Warning, "Settings could not be saved.");
+        n.banner(BannerKind::Warning, i18n::settings_save_failed());
     }
 }
 
 fn bridge(rt: &Runtime, id: &str, n: &Notifier) -> Option<Arc<BridgeProvider>> {
     let p = rt.bridges.get(id).map(|b| b.provider.clone());
     if p.is_none() {
-        n.banner(BannerKind::Warning, format!("Bridge {id} is not running."));
+        n.banner(BannerKind::Warning, i18n::bridge_not_running(id));
     }
     p
 }
@@ -833,24 +840,18 @@ fn on_login_step(maps: &LoginMaps, bridge_id: &str, step: Result<LoginStep, Erro
                 },
             );
             if error.is_some() {
-                n.banner(
-                    BannerKind::Warning,
-                    "Đăng nhập thất bại; hãy kiểm tra các trường.",
-                );
+                n.banner(BannerKind::Warning, i18n::login_check_fields());
             }
         }
         Ok(LoginStep::Complete { .. }) => {
             maps.forget(bridge_id);
             n.send(Msg::CloseDialog);
-            n.banner(BannerKind::Info, format!("Đã đăng nhập {bridge_id}."));
+            n.banner(BannerKind::Info, i18n::login_done(bridge_id));
         }
         Ok(_) => maps.forget(bridge_id),
         Err(e) => {
             maps.forget(bridge_id);
-            n.banner(
-                BannerKind::Error,
-                format!("Đăng nhập {bridge_id} thất bại: {}.", i18n::error_kind(&e)),
-            );
+            n.banner(BannerKind::Error, i18n::login_failed(bridge_id, &e));
         }
     }
 }
@@ -864,7 +865,7 @@ async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
     match dev.ptz()?.presets().await {
         Ok(list) => Some(list),
         Err(e) => {
-            tracing::warn!(error = error_kind(&e), "fetching PTZ presets failed");
+            tracing::warn!(error = i18n::error_kind(&e), "fetching PTZ presets failed");
             None
         }
     }
@@ -883,7 +884,7 @@ async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd) {
         PtzCmd::Goto(preset) => p.goto_preset(&preset).await,
     };
     if let Err(e) = r {
-        tracing::warn!(error = error_kind(&e), "PTZ command failed");
+        tracing::warn!(error = i18n::error_kind(&e), "PTZ command failed");
     }
 }
 
@@ -898,7 +899,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::SaveLayout => {
             if let Err(e) = rt.config.save_layout(&state.layout) {
                 tracing::warn!(error = %e, "saving layout.toml failed");
-                n.banner(BannerKind::Warning, "The layout could not be saved.");
+                n.banner(BannerKind::Warning, i18n::layout_save_failed());
             }
         }
         Effect::WriteImportDone(done) => {
@@ -979,10 +980,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 if let Some(m) = discover(&root, &|b| b == id).into_iter().next() {
                     rt.start_bridge(state, m);
                 } else {
-                    n.banner(
-                        BannerKind::Warning,
-                        format!("Bridge {id} is not installed."),
-                    );
+                    n.banner(BannerKind::Warning, i18n::bridge_not_installed(&id));
                 }
             } else if let Some(b) = rt.bridges.remove(&id) {
                 rt.handle.spawn(async move { b.sup.shutdown().await });
@@ -1006,7 +1004,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 return;
             };
             let Some(pending) = lock(&rt.logins).remove(&id) else {
-                n.banner(BannerKind::Warning, "The sign-in expired; start again.");
+                n.banner(BannerKind::Warning, i18n::login_expired());
                 return;
             };
             let values = fields
@@ -1056,10 +1054,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     AccountOp::Logout => p.account_logout(&account).await,
                 };
                 if let Err(e) = r {
-                    n.banner(
-                        BannerKind::Error,
-                        format!("Account action failed: {}.", error_kind(&e)),
-                    );
+                    n.banner(BannerKind::Error, i18n::account_action_failed(&e));
                 }
             });
         }
@@ -1149,6 +1144,48 @@ mod tests {
         assert!(tokio::runtime::Handle::try_current().is_err());
         assert!(rt.ensure_gpu(DecodeMode::Auto).is_some());
         assert!(rt.ensure_gpu(DecodeMode::Cpu).is_none());
+    }
+
+    /// Regression: the runner dropping its sender must not swallow the final view.
+    #[test]
+    fn drain_updates_keeps_the_final_view_of_a_closed_runner() {
+        let id = DeviceId::lan("6f1c");
+        let (tx, rx) = watch::channel(TileView {
+            state: StateKind::Opening,
+            path: None,
+            hint: None,
+            stream: StreamId::Main,
+        });
+        let mut tiles = Tiles::default();
+        tiles.watches.insert(id.clone(), rx);
+        tx.send_modify(|v| v.state = StateKind::Closed);
+        drop(tx);
+        let msgs = tiles.drain_updates();
+        assert!(
+            matches!(&msgs[..], [Msg::TileUpdate(i, v)] if *i == id && v.state == StateKind::Closed),
+            "final view lost"
+        );
+        assert!(tiles.drain_updates().is_empty(), "reported only once");
+        assert!(tiles.watches.is_empty(), "closed receiver dropped");
+    }
+
+    /// Bridges that ignore `shutdown` until their grace period runs out stop together.
+    #[tokio::test(start_paused = true)]
+    async fn bridges_shut_down_concurrently() {
+        let grace = Duration::from_secs(3);
+        let slow = (0..4).map(|_| tokio::time::sleep(grace));
+        let start = tokio::time::Instant::now();
+        shutdown_all(slow, SHUTDOWN_TIMEOUT).await;
+        assert_eq!(start.elapsed(), grace, "one grace period, not four");
+
+        let hung = (0..4).map(|_| std::future::pending::<()>());
+        let start = tokio::time::Instant::now();
+        shutdown_all(hung, SHUTDOWN_TIMEOUT).await;
+        assert_eq!(
+            start.elapsed(),
+            SHUTDOWN_TIMEOUT,
+            "bounded by one overall timeout"
+        );
     }
 
     #[test]
