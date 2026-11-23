@@ -253,6 +253,55 @@ Every secret the run touched is scrubbed from the report: credentials, MD5 of th
 contact address, session ids, tokens, key, URLs, stream session fields, serials, resource ids
 and the VTM host. `Report::write` refuses to write if any of them still appears.
 
+## Bridge commands
+
+`ezviz-cas live | playback --begin T --end T | search --begin T --end T` is the
+non-interactive surface the bridge would drive (`helpers/ezviz-cas/src/bridge.rs`).
+
+**Session on stdin.** The session arrives as one JSON line on stdin, up to 64 KiB: `api_host`,
+`session_id`, optional `rf_session_id`, `feature_code`, `serial`, `channel` (default 1),
+optional `key` and optional `pipe`. Nothing secret is ever on argv. The line buffer is wiped
+after parsing.
+
+**`live` and `playback`.** These run pagelist → vtdutoken2 → encryptkey (skipped if `key` was
+given) → VTM. They then write §7.3 records to the named pipe the core created (`pipeName` in
+`stream.open`), or to stdout when there is no pipe.
+
+**Seek and stop.**
+
+- Seek is a new `playback` with a new range, because VTM has no in-stream seek.
+- Stop is the reader closing the pipe. The resulting write error ends the pump with exit 0.
+
+**`search`.** This prints `{"records":[[b,e],...],"queries":n,"splits":n}`, which maps
+directly onto `playback.list` segments.
+
+**Offline proof.** End-to-end pump tests run over a scripted VTM server and assert:
+
+- every AU is framed, and the stream ends on the playback trailer
+- the client sends only STREAMINFO_REQ and the keepalive reply
+- live ignores the playback channel
+- a closed pipe stops cleanly
+- refused or encrypted transports produce errors that never contain the URL token
+
+## Path to a productised bridge
+
+The helper no longer loads any vendor DLL, so it does not have to stay i686. It can build x64,
+or move into `camdeck-bridge-ezviz`, which already links rustls; WinHTTP is used here only to
+avoid a new dependency.
+
+| Step | Estimate |
+|------|----------|
+| Wire `stream.open` (kind `pipe`, `pipeName`) to `live`; `playback.list` → `search`; `playback.open`/seek → `playback` restart; un-reserve §8 in bridge-protocol.md | 1–1.5 d |
+| Fixes from the owner run (encryption mode, PS vs RTP framing, record-index timezone) | 0.5–2 d |
+| Packaging (`package.ps1`, check-deps entry, signing) | 0.5 d |
+| RTP AAC audio (PT 104) to `RecordType::Aac` | 0.5 d |
+| **Total** | **≈ 2.5–4 d** |
+| ECDH-encrypted VTM transport, only if the server demands it | +2–3 d |
+
+The largest uncertainty is the owner run: until it reports the encryption verdict and the
+first-AU timing from a real camera, the stream pipeline is proved only against synthetic
+streams.
+
 ## Open items
 
 - Encrypted VTM transport (channels 0x0a/0x0b, ECDH) is refused. It is needed only if the
