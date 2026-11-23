@@ -1,1 +1,1100 @@
 //! Owner: T20b. Composition: config to providers to media.
+//!
+//! [`apply`] executes the reducer's [`Effect`]s against a [`Runtime`]: it saves config and
+//! layout, starts and stops tile runners, forwards PTZ, snapshot and bridge operations, and
+//! reports asynchronous outcomes back to the UI as [`Msg`]s.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use camdeck_bridge::host::job::JobSpawner;
+use camdeck_bridge::host::manifest::{Manifest, discover};
+use camdeck_bridge::host::provider::{
+    BridgeAccountMeta, BridgeAccountStore, BridgeAccounts, BridgeProvider,
+};
+use camdeck_bridge::host::supervisor::{
+    BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
+};
+use camdeck_bridge::proto::methods::{
+    FieldKind, LoginStartParams, LoginStep, LoginSubmitParams, LoginValue, SecretValue,
+};
+use camdeck_config::import_done::write_import_done;
+use camdeck_config::model::{AccountMeta, CameraConfig, Config};
+use camdeck_config::paths::DataDir;
+use camdeck_config::store::{ConfigStore, SaveError};
+use camdeck_core::caps::{Capabilities, CapabilityKind, DecodeMode, StreamId};
+use camdeck_core::error::Error;
+use camdeck_core::frame::{DecodedFrame, FrameSlot, RepaintFn, TileSize};
+use camdeck_core::ids::{DeviceId, SessionId};
+use camdeck_core::secret::{AuthSecret, RtspAuth, SecretStore, SecretString};
+use camdeck_core::source::SourceDescriptor;
+use camdeck_core::traits::{
+    BoxFuture, Device, DeviceSpec, Image, Provider, ProviderEvent, ProviderHealth, Snapshot,
+    SourceOpener, StreamSession,
+};
+use camdeck_lan::provider::{LanDeviceConfig, LanProvider};
+use camdeck_media::d3d::D3d11Factory;
+use camdeck_media::device_manager::DeviceManager;
+use camdeck_media::path::TileView;
+use camdeck_media::runner::{TileHandle, TileRunner};
+use camdeck_media::session::{Hint, StateKind};
+use secrecy::ExposeSecret;
+use tokio::sync::{broadcast, watch};
+
+use crate::state::{AccountOp, AppState, Banner, BannerKind, Effect, Msg, PtzCmd};
+use crate::ui::TileSource;
+
+/// Device-side safety net of a continuous PTZ move; the UI always follows with a stop.
+const PTZ_TIMEOUT: Duration = Duration::from_secs(5);
+/// Login flow v1 offers.
+const LOGIN_FLOW: &str = "user_input";
+
+/// Serialises read-modify-write cycles of `config.toml` between the UI thread
+/// ([`Effect::SaveConfig`]) and bridge account updates ([`ConfigAccounts`]).
+static CONFIG_WRITE: Mutex<()> = Mutex::new(());
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+// ---- Config to providers ----------------------------------------------------------------
+
+/// The LAN cameras of `cams` as [`LanProvider`] input. The secret is always `None`: it lives
+/// in the secret store under the device's credential ref.
+pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
+    cams.iter()
+        .filter(|c| c.provider.as_str() == "lan")
+        .map(|c| LanDeviceConfig {
+            id: c.id.clone(),
+            spec: DeviceSpec {
+                name: c.name.clone(),
+                host: c.host.clone(),
+                rtsp_port: c.rtsp_port,
+                onvif_port: c.onvif_port,
+                username: c.username.clone(),
+                preset: c.preset.clone(),
+                main_path: c.main_path.clone(),
+                sub_path: c.sub_path.clone(),
+                secret: None,
+            },
+            needs_secret: c.needs_secret,
+        })
+        .collect()
+}
+
+/// Bridge account metadata persisted in `Config.bridges`.
+#[derive(Debug)]
+pub struct ConfigAccounts(pub Arc<ConfigStore>);
+
+fn save_error(e: SaveError) -> Error {
+    match e {
+        SaveError::ReadOnly => Error::Io("config.toml is read-only".into()),
+        SaveError::Io(e) => Error::Io(e.kind().to_string()),
+    }
+}
+
+impl ConfigAccounts {
+    fn modify(&self, f: impl FnOnce(&mut Config)) -> Result<(), Error> {
+        let _w = lock(&CONFIG_WRITE);
+        let mut config = self.0.load_config().value;
+        f(&mut config);
+        self.0.save_config(&config).map_err(save_error)
+    }
+}
+
+impl BridgeAccountStore for ConfigAccounts {
+    fn accounts(&self, bridge_id: &str) -> Vec<BridgeAccountMeta> {
+        self.0
+            .load_config()
+            .value
+            .bridges
+            .get(bridge_id)
+            .map(|b| {
+                b.accounts
+                    .iter()
+                    .map(|a| BridgeAccountMeta {
+                        account_id: a.account_id.clone(),
+                        display_name: a.display_name.clone().unwrap_or_default(),
+                        credential_refs: a.credential_refs.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn save_account(&self, bridge_id: &str, meta: BridgeAccountMeta) -> Result<(), Error> {
+        self.modify(|c| {
+            let accounts = &mut c.bridges.entry(bridge_id.to_owned()).or_default().accounts;
+            let entry = AccountMeta {
+                account_id: meta.account_id,
+                display_name: (!meta.display_name.is_empty()).then_some(meta.display_name),
+                credential_refs: meta.credential_refs,
+            };
+            match accounts
+                .iter_mut()
+                .find(|a| a.account_id == entry.account_id)
+            {
+                Some(a) => *a = entry,
+                None => accounts.push(entry),
+            }
+        })
+    }
+
+    fn remove_account(&self, bridge_id: &str, account_id: &str) -> Result<(), Error> {
+        self.modify(|c| {
+            if let Some(b) = c.bridges.get_mut(bridge_id) {
+                b.accounts.retain(|a| a.account_id != account_id);
+            }
+        })
+    }
+}
+
+// ---- Openers ----------------------------------------------------------------------------
+
+fn not_live() -> Error {
+    Error::NotSupported {
+        capability: CapabilityKind::Live,
+    }
+}
+
+struct DeviceOpener {
+    device: Arc<dyn Device>,
+    stream: StreamId,
+}
+
+impl SourceOpener for DeviceOpener {
+    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            match self.device.live() {
+                Some(live) => live.open(self.stream.clone()).await,
+                None => Err(not_live()),
+            }
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(live) = self.device.live()
+                && live.close(session).await.is_err()
+            {
+                tracing::debug!("closing a stream session failed");
+            }
+        })
+    }
+}
+
+/// Opens `stream` of `device` for a tile runner.
+pub fn opener_for(device: Arc<dyn Device>, stream: StreamId) -> Arc<dyn SourceOpener> {
+    Arc::new(DeviceOpener { device, stream })
+}
+
+/// A tile's device: known up front (LAN) or looked up from its provider on first use
+/// (bridge devices only exist once the bridge lists them).
+pub struct TileDevice {
+    id: DeviceId,
+    provider: Option<Arc<dyn Provider>>,
+    cell: Mutex<Option<Arc<dyn Device>>>,
+}
+
+impl TileDevice {
+    pub fn ready(device: Arc<dyn Device>) -> Arc<Self> {
+        Arc::new(TileDevice {
+            id: device.id().clone(),
+            provider: None,
+            cell: Mutex::new(Some(device)),
+        })
+    }
+
+    pub fn lazy(id: DeviceId, provider: Arc<dyn Provider>) -> Arc<Self> {
+        Arc::new(TileDevice {
+            id,
+            provider: Some(provider),
+            cell: Mutex::new(None),
+        })
+    }
+
+    pub fn cached(&self) -> Option<Arc<dyn Device>> {
+        lock(&self.cell).clone()
+    }
+
+    pub async fn get(&self) -> Result<Arc<dyn Device>, Error> {
+        if let Some(d) = self.cached() {
+            return Ok(d);
+        }
+        let offline = || Error::Offline {
+            device: Some(self.id.clone()),
+        };
+        let provider = self.provider.as_ref().ok_or_else(offline)?;
+        let dev = provider
+            .devices()
+            .await?
+            .into_iter()
+            .find(|d| d.id() == &self.id)
+            .ok_or_else(offline)?;
+        *lock(&self.cell) = Some(dev.clone());
+        Ok(dev)
+    }
+}
+
+struct LazyOpener {
+    dev: Arc<TileDevice>,
+    stream: StreamId,
+}
+
+impl SourceOpener for LazyOpener {
+    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            let dev = self.dev.get().await?;
+            match dev.live() {
+                Some(live) => live.open(self.stream.clone()).await,
+                None => Err(not_live()),
+            }
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(dev) = self.dev.cached()
+                && let Some(live) = dev.live()
+                && live.close(session).await.is_err()
+            {
+                tracing::debug!("closing a stream session failed");
+            }
+        })
+    }
+}
+
+/// Uses a secret the user typed for this session only instead of the stored one.
+struct EphemeralOpener {
+    inner: Arc<dyn SourceOpener>,
+    secret: SecretString,
+}
+
+impl SourceOpener for EphemeralOpener {
+    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            let mut s = self.inner.open().await?;
+            if let SourceDescriptor::Rtsp { auth, .. } = &mut s.source {
+                let secret = AuthSecret::Ephemeral(self.secret.clone());
+                match auth {
+                    Some(a) => a.secret = secret,
+                    None => {
+                        *auth = Some(RtspAuth {
+                            username: None,
+                            secret,
+                        })
+                    }
+                }
+            }
+            Ok(s)
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
+        self.inner.close(session)
+    }
+}
+
+/// The device snapshot, when the device has one.
+struct DeviceSnapshot(Arc<TileDevice>);
+
+impl Snapshot for DeviceSnapshot {
+    fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>> {
+        Box::pin(async move {
+            let dev = self.0.get().await?;
+            match dev.snapshot() {
+                Some(s) => s.snapshot(max_width).await,
+                None => Err(Error::NotSupported {
+                    capability: CapabilityKind::Snapshot,
+                }),
+            }
+        })
+    }
+}
+
+// ---- Tiles ------------------------------------------------------------------------------
+
+/// What the UI sees of every running tile.
+#[derive(Default)]
+pub struct Tiles {
+    /// `Arc` so a snapshot can run on the runtime while the UI keeps the handle.
+    pub handles: HashMap<DeviceId, Arc<TileHandle>>,
+    pub slots: HashMap<DeviceId, Arc<FrameSlot>>,
+    watches: HashMap<DeviceId, watch::Receiver<TileView>>,
+    devices: HashMap<DeviceId, Arc<TileDevice>>,
+    ephemeral: HashMap<DeviceId, SecretString>,
+    /// Tiles that cannot start because FFmpeg is missing; reported once.
+    ffmpeg_missing: HashSet<DeviceId>,
+    ffmpeg_unreported: HashSet<DeviceId>,
+}
+
+/// The view of a tile that cannot play because FFmpeg is missing.
+pub fn ffmpeg_missing_view() -> TileView {
+    TileView {
+        state: StateKind::Closed,
+        path: None,
+        hint: Some(Hint::FfmpegMissing),
+        stream: StreamId::Main,
+    }
+}
+
+impl Tiles {
+    /// Every tile view that changed since the last call.
+    pub fn drain_updates(&mut self) -> Vec<Msg> {
+        let mut out = Vec::new();
+        for (id, rx) in &mut self.watches {
+            if rx.has_changed().unwrap_or(false) {
+                out.push(Msg::TileUpdate(id.clone(), rx.borrow_and_update().clone()));
+            }
+        }
+        for id in self.ffmpeg_unreported.drain() {
+            out.push(Msg::TileUpdate(id, ffmpeg_missing_view()));
+        }
+        out
+    }
+
+    pub fn stop(&mut self, id: &DeviceId) {
+        if let Some(h) = self.handles.remove(id) {
+            h.close();
+        }
+        self.slots.remove(id);
+        self.watches.remove(id);
+        self.devices.remove(id);
+        self.ephemeral.remove(id);
+        self.ffmpeg_missing.remove(id);
+        self.ffmpeg_unreported.remove(id);
+    }
+
+    pub fn ids(&self) -> Vec<DeviceId> {
+        self.handles.keys().cloned().collect()
+    }
+
+    fn mark_ffmpeg_missing(&mut self, id: DeviceId) {
+        self.ffmpeg_missing.insert(id.clone());
+        self.ffmpeg_unreported.insert(id);
+    }
+
+    /// The opener for `stream` of tile `id`, with its ephemeral secret if one was entered.
+    fn opener(&self, id: &DeviceId, stream: StreamId) -> Option<Arc<dyn SourceOpener>> {
+        let dev = self.devices.get(id)?.clone();
+        let base: Arc<dyn SourceOpener> = match dev.cached() {
+            Some(d) if dev.provider.is_none() => opener_for(d, stream),
+            _ => Arc::new(LazyOpener { dev, stream }),
+        };
+        Some(match self.ephemeral.get(id) {
+            Some(secret) => Arc::new(EphemeralOpener {
+                inner: base,
+                secret: secret.clone(),
+            }),
+            None => base,
+        })
+    }
+}
+
+impl TileSource for Tiles {
+    fn view(&self, id: &DeviceId) -> Option<TileView> {
+        if self.ffmpeg_missing.contains(id) {
+            return Some(ffmpeg_missing_view());
+        }
+        self.handles.get(id).map(|h| h.state().borrow().clone())
+    }
+
+    fn take_frame(&self, id: &DeviceId) -> Option<DecodedFrame> {
+        self.slots.get(id)?.take()
+    }
+
+    fn set_visible(&self, id: &DeviceId, visible: bool) {
+        if let Some(h) = self.handles.get(id) {
+            h.set_visible(visible);
+        }
+    }
+
+    fn set_target(&self, id: &DeviceId, size: TileSize) {
+        if let Some(h) = self.handles.get(id) {
+            h.set_target(size);
+        }
+    }
+
+    fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {
+        self.devices.get(id)?.cached().map(|d| d.capabilities())
+    }
+}
+
+// ---- Runtime ----------------------------------------------------------------------------
+
+/// One running bridge.
+pub struct BridgeRt {
+    pub sup: SupervisorHandle,
+    pub provider: Arc<BridgeProvider>,
+    pub health: watch::Receiver<ProviderHealth>,
+}
+
+/// A login waiting for its `user_input` fields.
+struct PendingLogin {
+    login_id: String,
+    secret_fields: HashSet<String>,
+}
+
+/// Everything effects act on, apart from [`AppState`].
+pub struct Runtime {
+    pub handle: tokio::runtime::Handle,
+    pub config: Arc<ConfigStore>,
+    pub store: Arc<dyn SecretStore>,
+    pub lan: Arc<LanProvider>,
+    lan_health: watch::Sender<ProviderHealth>,
+    pub bridges: BTreeMap<String, BridgeRt>,
+    /// Folder holding `<id>\bridge.toml`.
+    pub bridges_root: PathBuf,
+    pub tiles: Tiles,
+    /// Created on the first tile start unless decoding is forced onto the CPU.
+    pub gpu: Option<Arc<DeviceManager>>,
+    pub ffmpeg_ok: bool,
+    pub env_cpu: bool,
+    pub repaint: RepaintFn,
+    /// Brings the window to the front.
+    pub activate: Option<Box<dyn Fn()>>,
+    /// Extra arguments for every bridge process (tests use `--fake`).
+    pub bridge_args: Vec<String>,
+    msgs_tx: Sender<Msg>,
+    msgs_rx: Receiver<Msg>,
+    logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
+}
+
+impl Runtime {
+    pub fn new(
+        handle: tokio::runtime::Handle,
+        config: Arc<ConfigStore>,
+        store: Arc<dyn SecretStore>,
+        lan: Arc<LanProvider>,
+        bridges_root: PathBuf,
+    ) -> Runtime {
+        let (msgs_tx, msgs_rx) = std::sync::mpsc::channel();
+        let (lan_health, _) = watch::channel(ProviderHealth::Running);
+        Runtime {
+            handle,
+            config,
+            store,
+            lan,
+            lan_health,
+            bridges: BTreeMap::new(),
+            bridges_root,
+            tiles: Tiles::default(),
+            gpu: None,
+            ffmpeg_ok: true,
+            env_cpu: camdeck_media::path::env_forces_cpu(),
+            repaint: Arc::new(|| {}),
+            activate: None,
+            bridge_args: Vec::new(),
+            msgs_tx,
+            msgs_rx,
+            logins: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn data_dir(&self) -> &DataDir {
+        self.config.data_dir()
+    }
+
+    /// Messages produced by finished background work (snapshots, logins, bridge errors).
+    pub fn drain_msgs(&self) -> Vec<Msg> {
+        self.msgs_rx.try_iter().collect()
+    }
+
+    fn notifier(&self) -> Notifier {
+        Notifier {
+            tx: self.msgs_tx.clone(),
+            repaint: self.repaint.clone(),
+        }
+    }
+
+    /// Reloads the LAN provider from the cameras in `state`.
+    pub fn sync_lan(&self, state: &AppState) {
+        let cams = state.to_config().camera;
+        self.lan.load(lan_configs(&cams));
+    }
+
+    /// Starts a tile for every camera whose provider is up.
+    pub fn start_all(&mut self, state: &AppState) {
+        for cam in &state.cameras {
+            start_tile(state, self, cam.id.clone());
+        }
+    }
+
+    /// Starts every enabled bridge found under [`Self::bridges_root`], then the tiles of
+    /// their cameras.
+    pub fn start_bridges(&mut self, state: &AppState) {
+        let enabled = |id: &str| state.settings.bridges.get(id).is_some_and(|b| b.enabled);
+        for m in discover(&self.bridges_root, &enabled) {
+            self.start_bridge(state, m);
+        }
+    }
+
+    fn start_bridge(&mut self, state: &AppState, manifest: Manifest) {
+        let id = manifest.id.clone();
+        if self.bridges.contains_key(&id) {
+            return;
+        }
+        let _enter = self.handle.enter();
+        let accounts: Arc<dyn BridgeAccountStore> = Arc::new(ConfigAccounts(self.config.clone()));
+        let replay = Arc::new(BridgeAccounts::new(
+            id.clone(),
+            self.store.clone(),
+            accounts.clone(),
+        ));
+        let tuning = SupervisorTuning {
+            extra_args: self.bridge_args.clone(),
+            ..SupervisorTuning::default()
+        };
+        let sup = Supervisor::start(
+            manifest,
+            self.data_dir().bridge_data(&id),
+            Arc::new(JobSpawner::default()),
+            replay,
+            self.data_dir().logs(),
+            tuning,
+        );
+        let provider = Arc::new(BridgeProvider::new(
+            sup.clone(),
+            id.clone(),
+            self.store.clone(),
+            accounts,
+        ));
+        let health = health_watch(&self.handle, sup.state());
+        tracing::info!(bridge = %id, "bridge started");
+        self.bridges.insert(
+            id.clone(),
+            BridgeRt {
+                sup,
+                provider,
+                health,
+            },
+        );
+        let pid = format!("bridge:{id}");
+        for cam in state.cameras.iter().filter(|c| c.provider.as_str() == pid) {
+            start_tile(state, self, cam.id.clone());
+        }
+    }
+
+    fn ensure_gpu(&mut self, decode: DecodeMode) -> Option<Arc<DeviceManager>> {
+        if self.env_cpu || decode == DecodeMode::Cpu {
+            return None;
+        }
+        if self.gpu.is_none() {
+            self.gpu = Some(DeviceManager::new(Arc::new(D3d11Factory::new())));
+        }
+        self.gpu.clone()
+    }
+
+    /// Stops every tile and bridge.
+    pub fn shutdown(&mut self) {
+        for id in self.tiles.ids() {
+            self.tiles.stop(&id);
+        }
+        let bridges = std::mem::take(&mut self.bridges);
+        self.handle.block_on(async {
+            for (_, b) in bridges {
+                b.sup.shutdown().await;
+            }
+        });
+    }
+}
+
+/// Maps a bridge's lifecycle onto provider health for tile runners.
+pub fn health_watch(
+    handle: &tokio::runtime::Handle,
+    mut states: watch::Receiver<BridgeState>,
+) -> watch::Receiver<ProviderHealth> {
+    fn health(s: BridgeState) -> Option<ProviderHealth> {
+        match s {
+            BridgeState::Starting => None,
+            BridgeState::Running => Some(ProviderHealth::Running),
+            BridgeState::Incompatible => Some(ProviderHealth::Incompatible),
+            BridgeState::Disabled => Some(ProviderHealth::Disabled),
+            _ => Some(ProviderHealth::Unavailable {
+                reason: "bridge is not running".into(),
+            }),
+        }
+    }
+    let first = health(*states.borrow_and_update()).unwrap_or(ProviderHealth::Unavailable {
+        reason: "bridge is starting".into(),
+    });
+    let (tx, rx) = watch::channel(first);
+    handle.spawn(async move {
+        while states.changed().await.is_ok() {
+            let s = *states.borrow_and_update();
+            if let Some(h) = health(s)
+                && tx.send(h).is_err()
+            {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// Posts a message to the UI thread and wakes it.
+#[derive(Clone)]
+struct Notifier {
+    tx: Sender<Msg>,
+    repaint: RepaintFn,
+}
+
+impl Notifier {
+    fn send(&self, msg: Msg) {
+        if self.tx.send(msg).is_ok() {
+            (self.repaint)();
+        }
+    }
+
+    fn banner(&self, kind: BannerKind, text: impl Into<String>) {
+        self.send(Msg::Banner(Banner {
+            kind,
+            text: text.into(),
+        }));
+    }
+}
+
+/// A short, secret-free name for an error (never its `Display`, which may carry vendor text).
+fn error_kind(e: &Error) -> &'static str {
+    match e {
+        Error::NotSupported { .. } => "not supported",
+        Error::Auth { .. } => "authentication failed",
+        Error::Offline { .. } => "offline",
+        Error::Timeout => "timed out",
+        Error::RateLimited { .. } => "rate limited",
+        Error::Vendor { .. } => "vendor error",
+        Error::Incompatible { .. } => "incompatible",
+        Error::Protocol(_) => "protocol error",
+        Error::SecretStoreUnavailable(_) => "secret store unavailable",
+        Error::Media(_) => "media error",
+        Error::Io(_) => "I/O error",
+        Error::Internal(_) => "internal error",
+    }
+}
+
+// ---- Effects ----------------------------------------------------------------------------
+
+fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
+    rt.tiles.stop(&id);
+    let Some(cam) = state.camera(&id) else {
+        tracing::warn!("start requested for an unknown camera");
+        return;
+    };
+    if !rt.ffmpeg_ok {
+        rt.tiles.mark_ffmpeg_missing(id);
+        return;
+    }
+    let provider = cam.provider.as_str();
+    let (dev, health, events): (_, _, broadcast::Receiver<ProviderEvent>) = if provider == "lan" {
+        let Some(d) = rt.lan.device(&id) else {
+            tracing::warn!("LAN camera is not loaded");
+            return;
+        };
+        let d: Arc<dyn Device> = d;
+        (
+            TileDevice::ready(d),
+            rt.lan_health.subscribe(),
+            rt.lan.subscribe(),
+        )
+    } else if let Some(b) = provider
+        .strip_prefix("bridge:")
+        .and_then(|b| rt.bridges.get(b))
+    {
+        let p: Arc<dyn Provider> = b.provider.clone();
+        (
+            TileDevice::lazy(id.clone(), p),
+            b.health.clone(),
+            b.provider.subscribe(),
+        )
+    } else {
+        // The bridge is not running (yet); `start_bridge` starts its tiles.
+        return;
+    };
+    let decode = state.settings.decode;
+    let gpu = rt.ensure_gpu(decode);
+    let stream = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
+    rt.tiles.devices.insert(id.clone(), dev.clone());
+    let Some(opener) = rt.tiles.opener(&id, stream) else {
+        return;
+    };
+    let slot = Arc::new(FrameSlot::default());
+    let snap: Arc<dyn Snapshot> = Arc::new(DeviceSnapshot(dev));
+    let _enter = rt.handle.enter();
+    let handle = TileRunner::spawn(
+        opener,
+        rt.store.clone(),
+        health,
+        gpu,
+        decode,
+        rt.env_cpu,
+        events,
+        Some(snap),
+        slot.clone(),
+        rt.repaint.clone(),
+    );
+    rt.tiles.watches.insert(id.clone(), handle.state());
+    rt.tiles.slots.insert(id.clone(), slot);
+    rt.tiles.handles.insert(id, Arc::new(handle));
+}
+
+/// `config.toml` from `state`, keeping the bridge accounts already on disk: bridges save
+/// them directly through [`ConfigAccounts`], so the copy in `state` may be stale.
+fn save_config(state: &AppState, rt: &Runtime, n: &Notifier) {
+    let _w = lock(&CONFIG_WRITE);
+    let mut config = state.to_config();
+    let disk = rt.config.load_config().value;
+    for (id, b) in &mut config.bridges {
+        b.accounts = disk
+            .bridges
+            .get(id)
+            .map(|d| d.accounts.clone())
+            .unwrap_or_default();
+    }
+    for (id, d) in disk.bridges {
+        config.bridges.entry(id).or_insert(d);
+    }
+    if let Err(e) = rt.config.save_config(&config) {
+        tracing::warn!(error = %e, "saving config.toml failed");
+        n.banner(BannerKind::Warning, "Settings could not be saved.");
+    }
+}
+
+fn bridge(rt: &Runtime, id: &str, n: &Notifier) -> Option<Arc<BridgeProvider>> {
+    let p = rt.bridges.get(id).map(|b| b.provider.clone());
+    if p.is_none() {
+        n.banner(BannerKind::Warning, format!("Bridge {id} is not running."));
+    }
+    p
+}
+
+/// Reports a login step; a `user_input` step is remembered for the next submit.
+fn on_login_step(
+    logins: &Mutex<HashMap<String, PendingLogin>>,
+    bridge_id: &str,
+    step: Result<LoginStep, Error>,
+    n: &Notifier,
+) {
+    match step {
+        Ok(LoginStep::UserInput {
+            login_id,
+            fields,
+            error,
+        }) => {
+            let secret_fields = fields
+                .iter()
+                .filter(|f| f.kind == FieldKind::Secret)
+                .map(|f| f.name.clone())
+                .collect();
+            lock(logins).insert(
+                bridge_id.to_owned(),
+                PendingLogin {
+                    login_id,
+                    secret_fields,
+                },
+            );
+            if error.is_some() {
+                n.banner(BannerKind::Warning, "Sign-in failed; check the fields.");
+            }
+        }
+        Ok(LoginStep::Complete { .. }) => {
+            lock(logins).remove(bridge_id);
+            n.send(Msg::CloseDialog);
+            n.banner(BannerKind::Info, format!("Signed in to {bridge_id}."));
+        }
+        Ok(_) => {
+            lock(logins).remove(bridge_id);
+        }
+        Err(e) => {
+            lock(logins).remove(bridge_id);
+            n.banner(
+                BannerKind::Error,
+                format!("Sign-in to {bridge_id} failed: {}.", error_kind(&e)),
+            );
+        }
+    }
+}
+
+async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd) {
+    let Ok(dev) = dev.get().await else {
+        return;
+    };
+    let Some(p) = dev.ptz() else {
+        return;
+    };
+    let r = match cmd {
+        PtzCmd::Move(v) => p.continuous_move(v, PTZ_TIMEOUT).await,
+        PtzCmd::Stop => p.stop().await,
+        PtzCmd::Goto(preset) => p.goto_preset(&preset).await,
+    };
+    if let Err(e) = r {
+        tracing::warn!(error = error_kind(&e), "PTZ command failed");
+    }
+}
+
+/// Executes one effect of [`crate::state::update`].
+pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
+    let n = rt.notifier();
+    match effect {
+        Effect::SaveConfig => {
+            save_config(state, rt, &n);
+            rt.sync_lan(state);
+        }
+        Effect::SaveLayout => {
+            if let Err(e) = rt.config.save_layout(&state.layout) {
+                tracing::warn!(error = %e, "saving layout.toml failed");
+                n.banner(BannerKind::Warning, "The layout could not be saved.");
+            }
+        }
+        Effect::WriteImportDone(done) => {
+            if let Err(e) = write_import_done(rt.data_dir(), &done) {
+                tracing::warn!(error = %e, "writing import-done.json failed");
+            }
+        }
+        Effect::StartTile(id) => start_tile(state, rt, id),
+        Effect::StopTile(id) => rt.tiles.stop(&id),
+        Effect::SwitchStream(id, stream) => {
+            if let (Some(h), Some(o)) = (
+                rt.tiles.handles.get(&id),
+                rt.tiles.opener(&id, stream.clone()),
+            ) {
+                h.switch_stream_to(o, stream);
+            }
+        }
+        Effect::RetryTile(id) => {
+            if let Some(h) = rt.tiles.handles.get(&id) {
+                h.retry();
+            }
+        }
+        Effect::SetEphemeral(id, secret) => {
+            let Some(h) = rt.tiles.handles.get(&id).cloned() else {
+                return;
+            };
+            rt.tiles.ephemeral.insert(id.clone(), secret);
+            let stream = h.state().borrow().stream.clone();
+            if let Some(o) = rt.tiles.opener(&id, stream.clone()) {
+                h.switch_stream_to(o, stream);
+                h.retry();
+            }
+        }
+        Effect::Ptz(id, cmd) => {
+            if let Some(dev) = rt.tiles.devices.get(&id).cloned() {
+                rt.handle.spawn(ptz(dev, cmd));
+            }
+        }
+        Effect::Snapshot(id, dir) => {
+            let Some(h) = rt.tiles.handles.get(&id).cloned() else {
+                return;
+            };
+            let name = state
+                .camera(&id)
+                .map_or_else(String::new, |c| c.name.clone());
+            rt.handle.spawn(async move {
+                match snapshot(&h, &name, &dir).await {
+                    Ok(path) => n.banner(
+                        BannerKind::Info,
+                        format!("Snapshot saved: {}", path.display()),
+                    ),
+                    Err(e) => n.banner(
+                        BannerKind::Error,
+                        format!("Snapshot failed: {}.", error_kind(&e)),
+                    ),
+                }
+            });
+        }
+        Effect::ResumeAll => {
+            for h in rt.tiles.handles.values() {
+                h.resume();
+            }
+            if let Some(gpu) = &rt.gpu {
+                gpu.housekeeping();
+            }
+        }
+        Effect::ActivateWindow => {
+            if let Some(f) = &rt.activate {
+                f();
+            }
+        }
+        Effect::BridgeEnable(id, on) => {
+            if on {
+                let root = rt.bridges_root.clone();
+                if let Some(m) = discover(&root, &|b| b == id).into_iter().next() {
+                    rt.start_bridge(state, m);
+                } else {
+                    n.banner(
+                        BannerKind::Warning,
+                        format!("Bridge {id} is not installed."),
+                    );
+                }
+            } else if let Some(b) = rt.bridges.remove(&id) {
+                rt.handle.spawn(async move { b.sup.shutdown().await });
+            }
+        }
+        Effect::BridgeLoginStart(id) => {
+            let Some(p) = bridge(rt, &id, &n) else {
+                return;
+            };
+            let logins = rt.logins.clone();
+            rt.handle.spawn(async move {
+                let params = LoginStartParams {
+                    flow: LOGIN_FLOW.into(),
+                };
+                let step = p.login_start(params).await;
+                on_login_step(&logins, &id, step, &n);
+            });
+        }
+        Effect::BridgeLoginSubmit(id, fields) => {
+            let Some(p) = bridge(rt, &id, &n) else {
+                return;
+            };
+            let Some(pending) = lock(&rt.logins).remove(&id) else {
+                n.banner(BannerKind::Warning, "The sign-in expired; start again.");
+                return;
+            };
+            let values = fields
+                .into_iter()
+                .map(|(k, v)| {
+                    let v = if pending.secret_fields.contains(&k) {
+                        LoginValue::Secret(SecretValue {
+                            secret: v.expose_secret().to_owned(),
+                        })
+                    } else {
+                        LoginValue::Text(v.expose_secret().to_owned())
+                    };
+                    (k, v)
+                })
+                .collect();
+            let logins = rt.logins.clone();
+            rt.handle.spawn(async move {
+                let params = LoginSubmitParams {
+                    login_id: pending.login_id,
+                    values,
+                };
+                let step = p.login_submit(params).await;
+                on_login_step(&logins, &id, step, &n);
+            });
+        }
+        Effect::BridgeLoginCancel(id) => {
+            let Some(pending) = lock(&rt.logins).remove(&id) else {
+                return;
+            };
+            if let Some(p) = rt.bridges.get(&id).map(|b| b.provider.clone()) {
+                rt.handle.spawn(async move {
+                    if p.login_cancel(&pending.login_id).await.is_err() {
+                        tracing::debug!("cancelling a bridge login failed");
+                    }
+                });
+            }
+        }
+        Effect::BridgeAccount(id, account, op) => {
+            let Some(p) = bridge(rt, &id, &n) else {
+                return;
+            };
+            rt.handle.spawn(async move {
+                let r = match op {
+                    AccountOp::Connect => p.account_connect(&account).await,
+                    AccountOp::Disconnect => p.account_disconnect(&account).await,
+                    AccountOp::Logout => p.account_logout(&account).await,
+                };
+                if let Err(e) = r {
+                    n.banner(
+                        BannerKind::Error,
+                        format!("Account action failed: {}.", error_kind(&e)),
+                    );
+                }
+            });
+        }
+        Effect::BridgeRetry(id) => match rt.bridges.get(&id) {
+            Some(b) => b.sup.retry(),
+            None => {
+                let root = rt.bridges_root.clone();
+                if let Some(m) = discover(&root, &|b| b == id).into_iter().next() {
+                    rt.start_bridge(state, m);
+                }
+            }
+        },
+    }
+}
+
+async fn snapshot(h: &TileHandle, name: &str, dir: &Path) -> Result<PathBuf, Error> {
+    let dir = dir.to_path_buf();
+    let d = dir.clone();
+    tokio::task::spawn_blocking(move || std::fs::create_dir_all(&d))
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?
+        .map_err(|e| Error::Io(e.kind().to_string()))?;
+    h.snapshot(name, &dir).await
+}
+
+#[cfg(test)]
+mod tests {
+    use camdeck_config::paths::DataDir;
+    use camdeck_core::ids::{PresetKey, ProviderId};
+
+    use super::*;
+
+    fn cam(id: DeviceId, provider: &str) -> CameraConfig {
+        let mut c = CameraConfig::new(
+            id,
+            "Front",
+            ProviderId::new(provider),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        );
+        c.username = Some("admin".into());
+        c.needs_secret = true;
+        c
+    }
+
+    #[test]
+    fn lan_configs_never_carry_secret() {
+        let lan = DeviceId::lan("6f1c");
+        let cams = vec![
+            cam(lan.clone(), "lan"),
+            cam(DeviceId::bridge("fake", "CAM-0001"), "bridge:fake"),
+        ];
+        let out = lan_configs(&cams);
+        assert_eq!(out.len(), 1, "only LAN cameras");
+        let c = &out[0];
+        assert_eq!(c.id, lan);
+        assert!(c.spec.secret.is_none());
+        assert!(c.needs_secret);
+        assert_eq!(c.spec.host, "192.0.2.10");
+        assert_eq!(c.spec.username.as_deref(), Some("admin"));
+        assert_eq!(c.spec.rtsp_port, 554);
+    }
+
+    #[test]
+    fn config_accounts_roundtrip() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), home.path());
+        let store = Arc::new(ConfigStore::new(dir));
+        let accounts = ConfigAccounts(store.clone());
+        assert!(accounts.accounts("fake").is_empty());
+
+        let meta = BridgeAccountMeta {
+            account_id: "acc-1".into(),
+            display_name: "Fake user".into(),
+            credential_refs: vec!["bridge/fake/acc-1/token".into()],
+        };
+        accounts.save_account("fake", meta.clone()).expect("save");
+        assert_eq!(accounts.accounts("fake"), vec![meta.clone()]);
+
+        let renamed = BridgeAccountMeta {
+            display_name: String::new(),
+            ..meta.clone()
+        };
+        accounts
+            .save_account("fake", renamed.clone())
+            .expect("replace");
+        assert_eq!(accounts.accounts("fake"), vec![renamed]);
+        let on_disk = store.load_config().value;
+        assert_eq!(on_disk.bridges["fake"].accounts[0].display_name, None);
+
+        accounts.remove_account("fake", "acc-1").expect("remove");
+        assert!(accounts.accounts("fake").is_empty());
+        assert!(accounts.accounts("other").is_empty());
+    }
+}

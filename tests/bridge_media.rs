@@ -1,4 +1,249 @@
 //! Owner: T20b. Integration tests: bridge_media.
+//!
+//! The fake bridge hands out MediaMTX URLs; the app's opener and health mapping feed a real
+//! tile runner, which must reach Live and keep playing while the bridge process restarts.
 #![forbid(unsafe_code)]
 
 mod support;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use camdeck_app::wiring::{health_watch, opener_for};
+use camdeck_bridge::host::job::JobSpawner;
+use camdeck_bridge::host::manifest::{Manifest, load_manifest};
+use camdeck_bridge::host::provider::{BridgeAccounts, BridgeProvider, InMemoryBridgeAccounts};
+use camdeck_bridge::host::supervisor::{
+    AccountReplay, BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
+};
+use camdeck_core::caps::{DecodeMode, StreamId};
+use camdeck_core::frame::{FrameSlot, RepaintFn, TileSize};
+use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+use camdeck_core::traits::{Device, Provider};
+use camdeck_media::d3d::D3d11Factory;
+use camdeck_media::device_manager::DeviceManager;
+use camdeck_media::path::env_forces_cpu;
+use camdeck_media::runner::{TileHandle, TileRunner};
+use camdeck_media::session::StateKind;
+use tempfile::{TempDir, tempdir};
+
+use support::mediamtx::{Fixture, MediaMtx};
+
+const WAIT: Duration = Duration::from_secs(20);
+const TILE: TileSize = TileSize { w: 640, h: 360 };
+const CAM: &str = "bridge:fake:CAM-0001";
+
+/// Copies the fake bridge into `<root>/fake` with its manifest and loads it.
+fn fake_manifest(root: &Path) -> Manifest {
+    let dir = root.join("fake");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(
+        support::bin_path("camdeck-bridge-fake"),
+        dir.join("camdeck-bridge-fake.exe"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("bridge.toml"),
+        "id = \"fake\"\nname = \"Fake\"\nversion = \"1.0.0\"\n\
+         protocol = { min = \"1.0\", max = \"1.0\" }\n\
+         exec = \"camdeck-bridge-fake.exe\"\nbrands = [\"Fake\"]\nmemory_limit_mb = 128\n",
+    )
+    .unwrap();
+    load_manifest(&dir).unwrap()
+}
+
+/// A copy of `fake-account.json` whose stream URLs point at this test's MediaMTX.
+fn write_fixture(root: &Path, mtx: &MediaMtx) -> std::path::PathBuf {
+    let json = serde_json::json!({
+        "accountId": "acc-1",
+        "fields": {"username": "fake-user", "password": "FAKE-PASSWORD"},
+        "streams": {
+            "CAM-0001": {"main": mtx.url("fake1-main"), "sub": mtx.url("fake1-sub")}
+        }
+    });
+    let path = root.join("fake-account.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    path
+}
+
+struct Rig {
+    sup: SupervisorHandle,
+    provider: Arc<BridgeProvider>,
+    tile: TileHandle,
+    slot: Arc<FrameSlot>,
+    _mtx: MediaMtx,
+    _home: TempDir,
+}
+
+impl Rig {
+    /// `None` when MediaMTX or its fixtures are not installed.
+    async fn start(extra: &[&str]) -> Option<Rig> {
+        let mtx = MediaMtx::start(
+            &[
+                ("fake1-main", Fixture::H264_720p),
+                ("fake1-sub", Fixture::H264_720p),
+            ],
+            None,
+        )?;
+        let home = tempdir().unwrap();
+        let fixture = write_fixture(home.path(), &mtx);
+        let mut extra_args = vec![
+            "--fake".to_owned(),
+            "--fixture".to_owned(),
+            fixture.display().to_string(),
+        ];
+        extra_args.extend(extra.iter().map(|s| (*s).to_owned()));
+
+        let store = Arc::new(InMemorySecretStore::new());
+        let accounts = Arc::new(InMemoryBridgeAccounts::new());
+        let replay = Arc::new(BridgeAccounts::new(
+            "fake".to_owned(),
+            store.clone(),
+            accounts.clone(),
+        ));
+        let sup = Supervisor::start(
+            fake_manifest(home.path()),
+            home.path().join("data"),
+            Arc::new(JobSpawner::default()),
+            replay as Arc<dyn AccountReplay>,
+            home.path().join("logs"),
+            SupervisorTuning {
+                rand_unit: || 0.0,
+                extra_args,
+                ..SupervisorTuning::default()
+            },
+        );
+        let provider = Arc::new(BridgeProvider::new(
+            sup.clone(),
+            "fake".to_owned(),
+            store.clone(),
+            accounts,
+        ));
+        tokio::time::timeout(
+            WAIT,
+            sup.state().wait_for(|s| matches!(s, BridgeState::Running)),
+        )
+        .await
+        .expect("bridge reaches Running")
+        .expect("state channel open");
+
+        let device: Arc<dyn Device> = provider
+            .devices()
+            .await
+            .expect("devices")
+            .into_iter()
+            .find(|d| d.id().as_str() == CAM)
+            .expect("fake camera listed");
+
+        let env_cpu = env_forces_cpu();
+        let gpu = (!env_cpu).then(|| DeviceManager::new(Arc::new(D3d11Factory::new())));
+        let slot = Arc::new(FrameSlot::default());
+        let repaint: RepaintFn = Arc::new(|| {});
+        let secrets: Arc<dyn SecretStore> = store;
+        let tile = TileRunner::spawn(
+            opener_for(device, StreamId::Main),
+            secrets,
+            health_watch(&tokio::runtime::Handle::current(), sup.state()),
+            gpu,
+            DecodeMode::Auto,
+            env_cpu,
+            provider.subscribe(),
+            None,
+            slot.clone(),
+            repaint,
+        );
+        tile.set_visible(true);
+        tile.set_target(TILE);
+        Some(Rig {
+            sup,
+            provider,
+            tile,
+            slot,
+            _mtx: mtx,
+            _home: home,
+        })
+    }
+
+    async fn wait_live(&self) {
+        let mut state = self.tile.state();
+        tokio::time::timeout(WAIT, state.wait_for(|v| v.state == StateKind::Live))
+            .await
+            .expect("tile reaches Live")
+            .expect("tile state channel open");
+    }
+
+    /// Waits until a decoded frame arrives in the slot.
+    async fn wait_frame(&self, within: Duration) {
+        let deadline = Instant::now() + within;
+        loop {
+            if self.slot.take().is_some() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no frame within {within:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn shutdown(self) {
+        self.tile.close();
+        drop(self.provider);
+        self.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bridge_stream_plays() {
+    let Some(rig) = Rig::start(&[]).await else {
+        eprintln!("skipped: MediaMTX is not available");
+        return;
+    };
+    rig.wait_live().await;
+    rig.wait_frame(Duration::from_secs(5)).await;
+    let view = rig.tile.state().borrow().clone();
+    assert_eq!(view.stream, StreamId::Main);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_tile_survives_bridge_restart() {
+    let Some(rig) = Rig::start(&["--crash-after", "8"]).await else {
+        eprintln!("skipped: MediaMTX is not available");
+        return;
+    };
+    rig.wait_live().await;
+    rig.wait_frame(Duration::from_secs(5)).await;
+
+    // Keep the bridge busy until it crashes, then wait for the supervisor to bring it back.
+    let mut transitions = rig.sup.state();
+    let crashed = tokio::time::timeout(WAIT, async {
+        loop {
+            if !matches!(*transitions.borrow_and_update(), BridgeState::Running) {
+                return;
+            }
+            let _ = rig.provider.devices().await;
+            tokio::select! {
+                _ = transitions.changed() => {}
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(crashed.is_ok(), "bridge never left Running");
+    tokio::time::timeout(
+        WAIT,
+        rig.sup
+            .state()
+            .wait_for(|s| matches!(s, BridgeState::Running)),
+    )
+    .await
+    .expect("bridge restarts")
+    .expect("state channel open");
+
+    // The RTSP session goes straight to MediaMTX, so the tile never stopped playing.
+    assert_eq!(rig.tile.state().borrow().state, StateKind::Live);
+    rig.wait_frame(Duration::from_secs(2)).await;
+    rig.wait_frame(Duration::from_secs(2)).await;
+    assert_eq!(rig.tile.state().borrow().state, StateKind::Live);
+    rig.shutdown().await;
+}
