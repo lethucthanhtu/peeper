@@ -1,1 +1,536 @@
 //! Owner: T20a. App state and effects.
+//!
+//! [`update`] is a pure reducer: it changes [`AppState`] and returns the [`Effect`]s the
+//! composition root (`wiring::apply`, T20b) executes. It does no I/O. Secrets pass through
+//! as effects only and are never stored in the state.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use camdeck_config::import_done::ImportDone;
+use camdeck_config::model::{BridgeConfig, CameraConfig, Config, Grid, Layout};
+use camdeck_config::paths::DataDir;
+use camdeck_core::caps::{DecodeMode, StreamId};
+use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
+use camdeck_core::secret::SecretString;
+use camdeck_core::traits::PtzVelocity;
+use camdeck_media::path::TileView;
+
+/// A PTZ preset token; core calls it [`PresetId`].
+pub type PresetToken = PresetId;
+
+/// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CameraView {
+    pub id: DeviceId,
+    pub name: String,
+    pub provider: ProviderId,
+    pub preset: PresetKey,
+    pub host: String,
+    pub rtsp_port: u16,
+    pub onvif_port: u16,
+    pub username: Option<String>,
+    pub main_path: Option<String>,
+    pub sub_path: Option<String>,
+    pub needs_secret: bool,
+}
+
+impl From<CameraConfig> for CameraView {
+    fn from(c: CameraConfig) -> Self {
+        CameraView {
+            id: c.id,
+            name: c.name,
+            provider: c.provider,
+            preset: c.preset,
+            host: c.host,
+            rtsp_port: c.rtsp_port,
+            onvif_port: c.onvif_port,
+            username: c.username,
+            main_path: c.main_path,
+            sub_path: c.sub_path,
+            needs_secret: c.needs_secret,
+        }
+    }
+}
+
+impl From<&CameraView> for CameraConfig {
+    fn from(v: &CameraView) -> Self {
+        CameraConfig {
+            id: v.id.clone(),
+            name: v.name.clone(),
+            provider: v.provider.clone(),
+            preset: v.preset.clone(),
+            host: v.host.clone(),
+            rtsp_port: v.rtsp_port,
+            onvif_port: v.onvif_port,
+            username: v.username.clone(),
+            main_path: v.main_path.clone(),
+            sub_path: v.sub_path.clone(),
+            needs_secret: v.needs_secret,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BannerKind {
+    Info,
+    Warning,
+    Error,
+}
+
+/// A message across the top of the window (config backup, read-only config, FFmpeg missing…).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Banner {
+    pub kind: BannerKind,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    Settings,
+    AddCamera,
+    Import,
+    Bridges,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dialogs {
+    pub open: Option<Dialog>,
+}
+
+/// Settings that are saved to `config.toml`, plus the default snapshot folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsView {
+    pub decode: DecodeMode,
+    pub snapshot_dir: Option<PathBuf>,
+    pub log_level: Option<String>,
+    pub bridges: BTreeMap<String, BridgeConfig>,
+    /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
+    pub snapshots_default: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PtzCmd {
+    Move(PtzVelocity),
+    Stop,
+    Goto(PresetToken),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountOp {
+    Connect,
+    Disconnect,
+    Logout,
+}
+
+/// Every v1 user or runtime input.
+#[derive(Debug)]
+pub enum Msg {
+    AddCamera(CameraConfig),
+    EditCamera(CameraConfig),
+    RemoveCamera(DeviceId),
+    ImportCameras(Vec<CameraConfig>, ImportDone),
+    SetGrid(Grid),
+    AssignTile {
+        page: usize,
+        slot: usize,
+        device: Option<DeviceId>,
+    },
+    ToggleFullscreen(usize),
+    NextPage,
+    PrevPage,
+    TileUpdate(DeviceId, TileView),
+    StreamChosen(DeviceId, StreamId),
+    Retry(DeviceId),
+    EphemeralSecret(DeviceId, SecretString),
+    Ptz(DeviceId, PtzCmd),
+    Snapshot(DeviceId),
+    OpenSettings,
+    OpenAddCamera,
+    OpenImport,
+    OpenBridges,
+    CloseDialog,
+    SetDecodeMode(DecodeMode),
+    SetSnapshotDir(Option<PathBuf>),
+    SetLogLevel(Option<String>),
+    BridgeEnable(String, bool),
+    BridgeLoginStart(String),
+    BridgeLoginSubmit(String, BTreeMap<String, SecretString>),
+    BridgeLoginCancel(String),
+    BridgeAccount(String, String, AccountOp),
+    BridgeRetry(String),
+    Banner(Banner),
+    /// Index into `AppState::banners`.
+    DismissBanner(usize),
+    ShellActivate,
+    Resumed,
+}
+
+/// Work for the composition root. Not `PartialEq`: it can carry secrets.
+#[derive(Debug)]
+pub enum Effect {
+    SaveConfig,
+    SaveLayout,
+    WriteImportDone(ImportDone),
+    StartTile(DeviceId),
+    StopTile(DeviceId),
+    SwitchStream(DeviceId, StreamId),
+    RetryTile(DeviceId),
+    SetEphemeral(DeviceId, SecretString),
+    Ptz(DeviceId, PtzCmd),
+    /// Device and the snapshot folder.
+    Snapshot(DeviceId, PathBuf),
+    ResumeAll,
+    ActivateWindow,
+    BridgeEnable(String, bool),
+    BridgeLoginStart(String),
+    BridgeLoginSubmit(String, BTreeMap<String, SecretString>),
+    BridgeLoginCancel(String),
+    BridgeAccount(String, String, AccountOp),
+    BridgeRetry(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct AppState {
+    pub cameras: Vec<CameraView>,
+    pub layout: Layout,
+    /// Current page of `layout.pages`.
+    pub page: usize,
+    /// Fullscreen slot on the current page.
+    pub fullscreen: Option<usize>,
+    pub banners: Vec<Banner>,
+    pub tiles: HashMap<DeviceId, TileView>,
+    pub dialogs: Dialogs,
+    pub settings: SettingsView,
+    /// Last stream sent per device, so `StreamChosen` switches only on change.
+    pub chosen: HashMap<DeviceId, StreamId>,
+}
+
+impl AppState {
+    pub fn new(dir: &DataDir, config: &Config, layout: Layout) -> AppState {
+        let mut s = AppState {
+            cameras: config
+                .camera
+                .iter()
+                .cloned()
+                .map(CameraView::from)
+                .collect(),
+            layout,
+            page: 0,
+            fullscreen: None,
+            banners: Vec::new(),
+            tiles: HashMap::new(),
+            dialogs: Dialogs::default(),
+            settings: SettingsView {
+                decode: config.media.decode,
+                snapshot_dir: config.snapshots.dir.clone(),
+                log_level: config.log_level.clone(),
+                bridges: config.bridges.clone(),
+                snapshots_default: dir.snapshots_default(),
+            },
+            chosen: HashMap::new(),
+        };
+        s.normalize_layout();
+        if let Some((page, slot)) = s.layout.fullscreen
+            && page < s.layout.pages.len()
+        {
+            s.page = page;
+            s.fullscreen = Some(slot);
+        }
+        s
+    }
+
+    /// The config to save for `Effect::SaveConfig`.
+    pub fn to_config(&self) -> Config {
+        let mut c = Config {
+            log_level: self.settings.log_level.clone(),
+            camera: self.cameras.iter().map(CameraConfig::from).collect(),
+            bridges: self.settings.bridges.clone(),
+            ..Config::default()
+        };
+        c.media.decode = self.settings.decode;
+        c.snapshots.dir = self.settings.snapshot_dir.clone();
+        c
+    }
+
+    pub fn camera(&self, id: &DeviceId) -> Option<&CameraView> {
+        self.cameras.iter().find(|c| &c.id == id)
+    }
+
+    /// Devices on the current page, by slot.
+    pub fn page_slots(&self) -> &[Option<DeviceId>] {
+        self.layout.pages.get(self.page).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn snapshot_dir(&self) -> PathBuf {
+        self.settings
+            .snapshot_dir
+            .clone()
+            .unwrap_or_else(|| self.settings.snapshots_default.clone())
+    }
+
+    /// Every page has exactly `grid.tiles()` slots and there is at least one page.
+    /// Unknown devices are dropped from the layout.
+    fn normalize_layout(&mut self) {
+        let n = self.layout.grid.tiles();
+        let known: Vec<DeviceId> = self.cameras.iter().map(|c| c.id.clone()).collect();
+        for page in &mut self.layout.pages {
+            page.resize(n, None);
+            for slot in page.iter_mut() {
+                if slot.as_ref().is_some_and(|d| !known.contains(d)) {
+                    *slot = None;
+                }
+            }
+        }
+        if self.layout.pages.is_empty() {
+            self.layout.pages.push(vec![None; n]);
+        }
+        self.page = self.page.min(self.layout.pages.len() - 1);
+    }
+
+    /// Puts `id` into the first empty slot, adding a page when all are full.
+    fn place(&mut self, id: DeviceId) {
+        if self
+            .layout
+            .pages
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|d| d == &id)
+        {
+            return;
+        }
+        let n = self.layout.grid.tiles();
+        for page in &mut self.layout.pages {
+            if let Some(slot) = page.iter_mut().find(|s| s.is_none()) {
+                *slot = Some(id);
+                return;
+            }
+        }
+        let mut page = vec![None; n];
+        page[0] = Some(id);
+        self.layout.pages.push(page);
+    }
+
+    fn set_fullscreen(&mut self, slot: Option<usize>) {
+        self.fullscreen = slot;
+        self.layout.fullscreen = slot.map(|s| (self.page, s));
+    }
+
+    fn reflow(&mut self, grid: Grid) {
+        let n = grid.tiles();
+        let devices: Vec<DeviceId> = self
+            .layout
+            .pages
+            .iter()
+            .flatten()
+            .flatten()
+            .cloned()
+            .collect();
+        let mut pages: Vec<Vec<Option<DeviceId>>> = devices
+            .chunks(n)
+            .map(|c| {
+                let mut p: Vec<Option<DeviceId>> = c.iter().cloned().map(Some).collect();
+                p.resize(n, None);
+                p
+            })
+            .collect();
+        if pages.is_empty() {
+            pages.push(vec![None; n]);
+        }
+        self.layout.grid = grid;
+        self.layout.pages = pages;
+        self.page = self.page.min(self.layout.pages.len() - 1);
+        self.set_fullscreen(None);
+    }
+}
+
+pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
+    match msg {
+        Msg::AddCamera(cam) => {
+            let id = cam.id.clone();
+            let existed = state.camera(&id).is_some();
+            state.cameras.retain(|c| c.id != id);
+            state.cameras.push(cam.into());
+            state.place(id.clone());
+            let mut fx = vec![Effect::SaveConfig, Effect::SaveLayout];
+            if existed {
+                fx.push(Effect::StopTile(id.clone()));
+            }
+            fx.push(Effect::StartTile(id));
+            fx
+        }
+        Msg::EditCamera(cam) => {
+            let id = cam.id.clone();
+            let Some(slot) = state.cameras.iter_mut().find(|c| c.id == id) else {
+                return Vec::new();
+            };
+            *slot = cam.into();
+            state.chosen.remove(&id);
+            vec![
+                Effect::SaveConfig,
+                Effect::StopTile(id.clone()),
+                Effect::StartTile(id),
+            ]
+        }
+        Msg::RemoveCamera(id) => {
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            state.cameras.retain(|c| c.id != id);
+            for slot in state.layout.pages.iter_mut().flatten() {
+                if slot.as_ref() == Some(&id) {
+                    *slot = None;
+                }
+            }
+            if state
+                .fullscreen
+                .is_some_and(|s| state.page_slots().get(s).is_some_and(Option::is_none))
+            {
+                state.set_fullscreen(None);
+            }
+            state.tiles.remove(&id);
+            state.chosen.remove(&id);
+            vec![Effect::StopTile(id), Effect::SaveConfig, Effect::SaveLayout]
+        }
+        Msg::ImportCameras(cams, done) => {
+            let mut fx = Vec::new();
+            for cam in cams {
+                if state.camera(&cam.id).is_some() {
+                    continue;
+                }
+                let id = cam.id.clone();
+                state.cameras.push(cam.into());
+                state.place(id.clone());
+                fx.push(Effect::StartTile(id));
+            }
+            let mut out = vec![
+                Effect::SaveConfig,
+                Effect::SaveLayout,
+                Effect::WriteImportDone(done),
+            ];
+            out.extend(fx);
+            out
+        }
+        Msg::SetGrid(grid) => {
+            if grid == state.layout.grid {
+                return Vec::new();
+            }
+            state.reflow(grid);
+            vec![Effect::SaveLayout]
+        }
+        Msg::AssignTile { page, slot, device } => {
+            let n = state.layout.grid.tiles();
+            if slot >= n || page > state.layout.pages.len() {
+                return Vec::new();
+            }
+            if device.as_ref().is_some_and(|d| state.camera(d).is_none()) {
+                return Vec::new();
+            }
+            if page == state.layout.pages.len() {
+                state.layout.pages.push(vec![None; n]);
+            }
+            if let Some(d) = &device {
+                for s in state.layout.pages.iter_mut().flatten() {
+                    if s.as_ref() == Some(d) {
+                        *s = None;
+                    }
+                }
+            }
+            state.layout.pages[page][slot] = device;
+            vec![Effect::SaveLayout]
+        }
+        Msg::ToggleFullscreen(slot) => {
+            if slot >= state.layout.grid.tiles() {
+                return Vec::new();
+            }
+            let next = (state.fullscreen != Some(slot)).then_some(slot);
+            state.set_fullscreen(next);
+            vec![Effect::SaveLayout]
+        }
+        Msg::NextPage => {
+            if state.page + 1 < state.layout.pages.len() {
+                state.page += 1;
+                state.set_fullscreen(None);
+            }
+            Vec::new()
+        }
+        Msg::PrevPage => {
+            if state.page > 0 {
+                state.page -= 1;
+                state.set_fullscreen(None);
+            }
+            Vec::new()
+        }
+        Msg::TileUpdate(id, view) => {
+            if state.camera(&id).is_some() {
+                state.tiles.insert(id, view);
+            }
+            Vec::new()
+        }
+        Msg::StreamChosen(id, stream) => {
+            if state.chosen.get(&id) == Some(&stream) {
+                return Vec::new();
+            }
+            state.chosen.insert(id.clone(), stream.clone());
+            vec![Effect::SwitchStream(id, stream)]
+        }
+        Msg::Retry(id) => vec![Effect::RetryTile(id)],
+        Msg::EphemeralSecret(id, secret) => vec![Effect::SetEphemeral(id, secret)],
+        Msg::Ptz(id, cmd) => vec![Effect::Ptz(id, cmd)],
+        Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
+        Msg::OpenSettings => open(state, Dialog::Settings),
+        Msg::OpenAddCamera => open(state, Dialog::AddCamera),
+        Msg::OpenImport => open(state, Dialog::Import),
+        Msg::OpenBridges => open(state, Dialog::Bridges),
+        Msg::CloseDialog => {
+            state.dialogs.open = None;
+            Vec::new()
+        }
+        Msg::SetDecodeMode(mode) => {
+            state.settings.decode = mode;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetSnapshotDir(dir) => {
+            state.settings.snapshot_dir = dir;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetLogLevel(level) => {
+            state.settings.log_level = level;
+            vec![Effect::SaveConfig]
+        }
+        Msg::BridgeEnable(bridge, on) => {
+            state
+                .settings
+                .bridges
+                .entry(bridge.clone())
+                .or_default()
+                .enabled = on;
+            vec![Effect::SaveConfig, Effect::BridgeEnable(bridge, on)]
+        }
+        Msg::BridgeLoginStart(b) => vec![Effect::BridgeLoginStart(b)],
+        Msg::BridgeLoginSubmit(b, fields) => vec![Effect::BridgeLoginSubmit(b, fields)],
+        Msg::BridgeLoginCancel(b) => vec![Effect::BridgeLoginCancel(b)],
+        Msg::BridgeAccount(b, account, op) => vec![Effect::BridgeAccount(b, account, op)],
+        Msg::BridgeRetry(b) => vec![Effect::BridgeRetry(b)],
+        Msg::Banner(b) => {
+            if !state.banners.contains(&b) {
+                state.banners.push(b);
+            }
+            Vec::new()
+        }
+        Msg::DismissBanner(i) => {
+            if i < state.banners.len() {
+                state.banners.remove(i);
+            }
+            Vec::new()
+        }
+        Msg::ShellActivate => vec![Effect::ActivateWindow],
+        Msg::Resumed => vec![Effect::ResumeAll],
+    }
+}
+
+fn open(state: &mut AppState, d: Dialog) -> Vec<Effect> {
+    state.dialogs.open = Some(d);
+    Vec::new()
+}
