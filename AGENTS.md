@@ -38,9 +38,14 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
 - Never print, log, commit or copy secrets: camera verification codes, cloud
   passwords, tokens, appKeys. Tests use fake credentials only. Real credentials
   come from the user secret store at runtime (Windows Credential Manager / DPAPI).
-- No reimplementation of proprietary cloud/P2P protocols by reverse engineering.
-  Local, documented protocols (RTSP, ONVIF, ISAPI) and official open-platform
-  APIs only. Redistributing vendor DLLs from the original app is not allowed.
+- The app stays private, so the owner allows (2026-11-23/24) private, unofficial
+  vendor cloud APIs and reverse engineering of vendor protocols and of the DLLs
+  installed in `E:\Applications\Ezviz Studio`, which a separate bridge process may
+  load in place. Never modify, copy or redistribute vendor files, never run
+  EzvizStudio.exe, its updater or installer, never let vendor DLLs write into
+  their folder, never log in to the owner's real accounts or move a real camera
+  without asking. Prefer documented paths (RTSP, ONVIF, ISAPI, official SDKs)
+  when they do the job.
 - Code, identifiers, commit messages, docs: English. Talk to the owner in
   Vietnamese.
 - Smallest complete change. No speculative abstractions beyond the provider
