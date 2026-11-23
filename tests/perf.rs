@@ -4,7 +4,7 @@
 //! that republishes the 1440p HEVC fixture, then checks the numbers it wrote (G1: first present
 //! under 1 s, private working set under 125 MB). Run with
 //! `cargo test --release -p camdeck-tests --test perf -- --ignored --nocapture`.
-//! LAN tiles always resolve a secret, so the run stores the fake `FAKE-CODE-123` in Windows
+//! The run stores the fake `FAKE-CODE-123` in Windows
 //! Credential Manager under test-only refs (`lan/camdeck-perf-test-N`) and removes them again,
 //! even on panic. The value is never printed.
 #![forbid(unsafe_code)]

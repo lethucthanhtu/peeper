@@ -325,6 +325,52 @@ mod tests {
         );
     }
 
+    fn no_secret_client(server: &wiremock::MockServer) -> OnvifClient {
+        let secret: SecretSource = Arc::new(|| Box::pin(async { Err(SecretError::NotFound) }));
+        let url = Url::parse(&format!("{}/onvif/device_service", server.uri())).unwrap();
+        OnvifClient::new(url, Some("admin".into()), secret, DEFAULT_TIMEOUT).unwrap()
+    }
+
+    #[tokio::test]
+    async fn no_secret_sends_no_auth() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Body/></s:Envelope>",
+            ))
+            .mount(&server)
+            .await;
+        let c = no_secret_client(&server);
+        c.call(c.device_url(), &soap::get_device_information())
+            .await
+            .expect("an auth-less camera answers");
+        let reqs = server.received_requests().await.expect("recorded");
+        assert!(!reqs.is_empty());
+        for r in &reqs {
+            assert!(!r.headers.contains_key("authorization"), "no HTTP auth");
+            let body = String::from_utf8_lossy(&r.body);
+            assert!(!body.contains("UsernameToken"), "no WS-Security token");
+        }
+    }
+
+    #[tokio::test]
+    async fn no_secret_on_auth_camera_is_auth_error() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let c = no_secret_client(&server);
+        let got = c
+            .call(c.device_url(), &soap::get_device_information())
+            .await;
+        assert_eq!(got, Err(Error::Auth { user_action: true }));
+    }
+
     #[test]
     fn debug_hides_path_and_user() {
         let s = format!("{:?}", client());

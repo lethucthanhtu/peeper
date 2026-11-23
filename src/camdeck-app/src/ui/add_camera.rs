@@ -7,8 +7,10 @@
 //! handle) are put into egui temp memory once by [`install`]. Everything the dialog remembers
 //! between frames lives in one `Arc<Mutex<Memory>>` in egui temp memory.
 //!
-//! The secret lives only in the form buffer. [`submit_new`] moves it into the `SecretStore`
-//! and clears the buffer; `AppState` and the messages never carry it.
+//! The secret is optional (a LAN camera may have no password). It lives only in the form
+//! buffer. [`submit_new`] moves it into the `SecretStore` and clears the buffer; `AppState`
+//! and the messages never carry it. Editing a camera never touches the stored secret unless
+//! the user asks: [`change_secret`] replaces it, [`clear_secret`] deletes it.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -18,7 +20,7 @@ use eframe::egui;
 use camdeck_config::model::CameraConfig;
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
-use camdeck_core::secret::{SecretStore, SecretString};
+use camdeck_core::secret::{SecretError, SecretStore, SecretString};
 use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice, Discovery};
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::presets::{preset, presets, suggest_preset};
@@ -211,14 +213,14 @@ fn build_config(
 /// Validates the form, stores the secret under a fresh `CredentialRef::lan(uuid)` (only when
 /// it is not empty) and returns `Msg::AddCamera` with the id `lan:<uuid>`.
 ///
-/// `needs_secret` is set when no secret was given. The secret buffer is cleared on success;
-/// on any error it is left alone so the user can retry. Nothing is stored on a validation
-/// error.
+/// The password is optional: with an empty field nothing is stored and `needs_secret` stays
+/// `false`. A camera that does need one reports an auth failure from the stream, and the tile
+/// then asks for it. The secret buffer is cleared on success; on any error it is left alone so
+/// the user can retry. Nothing is stored on a validation error.
 pub fn submit_new(form: &mut CameraForm, store: &dyn SecretStore) -> Result<Msg, FormError> {
     let uuid = uuid::Uuid::new_v4().to_string();
-    let mut cfg = build_config(form, DeviceId::lan(&uuid), true)?;
-    let has_secret = !form.secret.is_empty();
-    if has_secret {
+    let cfg = build_config(form, DeviceId::lan(&uuid), true)?;
+    if !form.secret.is_empty() {
         store
             .set(
                 &CredentialRef::lan(&uuid),
@@ -227,7 +229,6 @@ pub fn submit_new(form: &mut CameraForm, store: &dyn SecretStore) -> Result<Msg,
             .map_err(store_error)?;
     }
     form.secret.clear();
-    cfg.needs_secret = !has_secret;
     Ok(Msg::AddCamera(cfg))
 }
 
@@ -263,8 +264,20 @@ pub fn change_secret(
     Ok(())
 }
 
-/// Messages after a successful [`change_secret`]: leave the "needs a secret" state, then
-/// retry the tile.
+/// Deletes the stored secret of an existing LAN camera. A missing secret is not an error.
+pub fn clear_secret(id: &DeviceId, store: &dyn SecretStore) -> Result<(), FormError> {
+    let uuid = id
+        .as_str()
+        .strip_prefix("lan:")
+        .ok_or_else(|| FormError::Store("not a LAN camera".into()))?;
+    match store.delete(&CredentialRef::lan(uuid)) {
+        Ok(()) | Err(SecretError::NotFound) => Ok(()),
+        Err(e) => Err(store_error(e)),
+    }
+}
+
+/// Messages after a successful [`change_secret`] or [`clear_secret`]: leave the "needs a
+/// secret" state, then retry the tile.
 fn secret_changed_msgs(original: &CameraView) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if original.needs_secret {
@@ -742,11 +755,12 @@ fn form_section(ui: &mut egui::Ui, mem: &mut Memory) {
                 text_row(ui, "Đường dẫn luồng phụ", &mut form.sub_path, 240.0);
             }
             if !editing {
-                ui.label("Mật khẩu / mã xác minh");
+                ui.label("Mật khẩu / mã xác minh (không bắt buộc)");
                 ui.add(
                     egui::TextEdit::singleline(&mut form.secret)
                         .password(true)
-                        .desired_width(160.0),
+                        .hint_text("Để trống nếu camera không đặt mật khẩu.")
+                        .desired_width(240.0),
                 );
                 ui.end_row();
             }
@@ -851,6 +865,19 @@ fn secret_section(
                 Err(e) => mem.status = Some(Status::err(&e)),
             }
         }
+        if ui
+            .add_enabled(svc.is_some(), egui::Button::new("Xoá mật khẩu đã lưu"))
+            .clicked()
+            && let Some(svc) = svc
+        {
+            match clear_secret(&original.id, svc.store.as_ref()) {
+                Ok(()) => {
+                    msgs.extend(secret_changed_msgs(original));
+                    mem.status = Some(Status::ok("Đã xoá mật khẩu đã lưu."));
+                }
+                Err(e) => mem.status = Some(Status::err(&e)),
+            }
+        }
     });
 }
 
@@ -881,7 +908,7 @@ mod tests {
     use camdeck_config::model::{Config, Layout};
     use camdeck_config::paths::DataDir;
     use camdeck_core::caps::{Codec, LiveCaps, PtzCaps, StreamId, StreamInfo};
-    use camdeck_core::secret::{InMemorySecretStore, SecretError};
+    use camdeck_core::secret::InMemorySecretStore;
     use secrecy::ExposeSecret;
 
     use super::*;
@@ -952,10 +979,12 @@ mod tests {
     }
 
     #[test]
-    fn submit_new_without_secret_marks_needs_secret() {
+    fn submit_new_with_empty_code_stores_no_secret() {
         let store = InMemorySecretStore::new();
-        let cfg = config_of(submit_new(&mut form(""), &store).expect("valid"));
-        assert!(cfg.needs_secret);
+        let msg = submit_new(&mut form(""), &store).expect("valid");
+        assert!(matches!(msg, Msg::AddCamera(_)));
+        let cfg = config_of(msg);
+        assert!(!cfg.needs_secret, "the password is optional");
         let uuid = cfg.id.as_str().strip_prefix("lan:").expect("lan id");
         assert_eq!(
             store.get(&CredentialRef::lan(uuid)).err(),
@@ -1074,6 +1103,31 @@ mod tests {
             Err(FormError::Store(_))
         ));
         assert_eq!(buf, FAKE, "buffer kept on error");
+    }
+
+    #[test]
+    fn clear_secret_deletes_and_tolerates_missing() {
+        let store = InMemorySecretStore::new();
+        let id = DeviceId::lan("6f1c");
+        store
+            .set(&CredentialRef::lan("6f1c"), &SecretString::from(FAKE))
+            .expect("set");
+        clear_secret(&id, &store).expect("cleared");
+        assert_eq!(
+            store.get(&CredentialRef::lan("6f1c")).err(),
+            Some(SecretError::NotFound)
+        );
+        clear_secret(&id, &store).expect("clearing a missing secret is fine");
+    }
+
+    #[test]
+    fn clear_secret_rejects_foreign_ids() {
+        let store = InMemorySecretStore::new();
+        let bridge = DeviceId::bridge("fake", "CAM-1");
+        assert!(matches!(
+            clear_secret(&bridge, &store),
+            Err(FormError::Store(_))
+        ));
     }
 
     #[test]

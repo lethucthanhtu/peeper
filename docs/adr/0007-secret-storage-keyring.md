@@ -1,6 +1,6 @@
 # ADR-0007: Secrets in Windows Credential Manager via keyring
 
-- Status: accepted
+- Status: accepted (amended 2026-11-23: LAN secrets are optional)
 - Date: 2026-11-22
 
 ## Context
@@ -32,6 +32,17 @@ Option 1 ([rust-stack "Secrets"]):
 
 - Good: the OS manages the secrets per user, and they survive a reinstall. Nothing secret is stored in `<DataDir>`.
 - Bad: Credential Manager entries do not follow a config copied to another PC, so the user must re-enter the codes.
+
+## Amendment 2026-11-23: LAN secrets are optional
+
+Some LAN cameras have no password. A LAN camera therefore may have no stored secret:
+
+- A missing `lan/<uuid>` secret is not an error. The RTSP stream and ONVIF calls connect without credentials (no `Authorization` header, no WS-Security token).
+- If the camera answers 401/403, the result is the existing `Error::Auth { user_action: true }` and the tile asks for the password ("Nhập lại mật khẩu").
+- Adding a camera with an empty password field stores nothing and does not mark it "needs password". The field is labelled optional with the hint "Để trống nếu camera không đặt mật khẩu."
+- Editing a camera never deletes a stored secret. Only the explicit "Xoá mật khẩu đã lưu" action in the edit dialog does.
+- Bridge credentials (`bridge/...`) still require their secret; a missing one is `Error::Auth { user_action: true }`.
+- Redaction and the no-secret-in-logs rules are unchanged.
 
 ## Sources
 

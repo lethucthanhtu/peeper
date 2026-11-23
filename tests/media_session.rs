@@ -26,6 +26,7 @@ use camdeck_media::device_manager::DeviceManager;
 use camdeck_media::path::{TileView, env_forces_cpu};
 use camdeck_media::runner::{TileHandle, TileRunner};
 use camdeck_media::session::{Hint, StateKind};
+use secrecy::SecretString;
 use tokio::sync::{broadcast, watch};
 
 use support::mediamtx::{Fixture, MediaMtx};
@@ -432,6 +433,78 @@ async fn secret_store_unavailable_state() {
         opener.closes() >= 1
     })
     .await;
+    tile.handle.close();
+}
+
+/// A tile whose source points at a LAN credential ref, with `store` behind it.
+fn lan_tile(mtx: &MediaMtx, store: Arc<InMemorySecretStore>) -> Tile {
+    let mut fake = FakeOpener::new(mtx.url("cam"), "s");
+    fake.auth = Some(RtspAuth {
+        username: Some("fake-user".into()),
+        secret: AuthSecret::Ref(CredentialRef::lan("fake-cam")),
+    });
+    spawn(
+        Arc::new(fake),
+        Opts {
+            store,
+            ..Opts::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn lan_without_secret_opens_authless_camera() {
+    let Some(mtx) = MediaMtx::start(&[("cam", Fixture::H264_720p)], None) else {
+        return;
+    };
+    let tile = lan_tile(&mtx, Arc::new(InMemorySecretStore::new()));
+    tile.log
+        .wait(0, StateKind::Live, Duration::from_secs(10))
+        .await;
+    assert!(
+        !tile.log.states().contains(&StateKind::AuthFailed),
+        "no stored secret is not an auth failure"
+    );
+    tile.handle.close();
+}
+
+#[tokio::test]
+async fn lan_without_secret_on_auth_camera_asks_for_password() {
+    let Some(mtx) = MediaMtx::start(
+        &[("cam", Fixture::H264_720p)],
+        Some(("fake-user", "FAKE-PASS")),
+    ) else {
+        return;
+    };
+    let tile = lan_tile(&mtx, Arc::new(InMemorySecretStore::new()));
+    let i = tile
+        .log
+        .wait(0, StateKind::AuthFailed, Duration::from_secs(10))
+        .await;
+    let view = tile.log.0.lock().expect("log")[i].1.clone();
+    assert_eq!(view.hint, Some(Hint::EnterPassword));
+    tile.handle.close();
+}
+
+#[tokio::test]
+async fn lan_with_secret_authenticates_as_before() {
+    let Some(mtx) = MediaMtx::start(
+        &[("cam", Fixture::H264_720p)],
+        Some(("fake-user", "FAKE-PASS")),
+    ) else {
+        return;
+    };
+    let store = Arc::new(InMemorySecretStore::new());
+    store
+        .set(
+            &CredentialRef::lan("fake-cam"),
+            &SecretString::from("FAKE-PASS".to_owned()),
+        )
+        .expect("set");
+    let tile = lan_tile(&mtx, store);
+    tile.log
+        .wait(0, StateKind::Live, Duration::from_secs(10))
+        .await;
     tile.handle.close();
 }
 

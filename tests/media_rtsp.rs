@@ -340,7 +340,18 @@ fn resolve_secret_maps_errors() {
             secret: AuthSecret::Ref(cref.clone()),
         };
 
-        let missing = resolve(store.clone(), &by_ref).await;
+        // A LAN camera may have no password: no stored secret means "connect without one".
+        let missing = resolve(store.clone(), &by_ref)
+            .await
+            .expect("no secret is fine");
+        assert!(missing.is_none());
+
+        // Bridges keep requiring theirs.
+        let bridge = RtspAuth {
+            username: None,
+            secret: AuthSecret::Ref(CredentialRef::bridge("fake", "acc-1", "token")),
+        };
+        let missing = resolve(store.clone(), &bridge).await;
         assert!(matches!(missing, Err(Error::Auth { user_action: true })));
 
         mem.set(&cref, &SecretString::from("FAKE-PASS".to_owned()))
