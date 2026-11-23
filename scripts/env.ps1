@@ -11,8 +11,11 @@ if (-not $camdeckRepo) { throw 'env.ps1: not inside a git checkout' }
 if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = 'E:\Applications\Rust\rustup' }
 if (-not $env:CARGO_HOME) { $env:CARGO_HOME = 'E:\Applications\Rust\cargo' }
 
-if (-not $env:CARGO_TARGET_DIR) {
-    $env:CARGO_TARGET_DIR = Join-Path 'E:\Applications\CargoTarget\camdeck' (Split-Path -Leaf $camdeckRepo)
+# Always one target dir per worktree, so parallel workers never share or lock one, and the
+# coordinator can delete it after merging. A user-level CARGO_TARGET_DIR (shared by other
+# projects) is ignored here on purpose; set CAMDECK_TARGET_DIR to override.
+$env:CARGO_TARGET_DIR = if ($env:CAMDECK_TARGET_DIR) { $env:CAMDECK_TARGET_DIR } else {
+    Join-Path 'E:\Applications\CargoTarget\camdeck' (Split-Path -Leaf $camdeckRepo)
 }
 
 $env:TMP = Join-Path $env:CARGO_TARGET_DIR 'tmp'
