@@ -241,7 +241,7 @@ impl Rig {
             (
                 "password".to_owned(),
                 LoginValue::Secret(SecretValue {
-                    secret: "FAKE-TOKEN".into(),
+                    secret: "FAKE-PASSWORD".into(),
                 }),
             ),
         ]);

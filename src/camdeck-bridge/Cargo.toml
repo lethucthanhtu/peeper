@@ -13,6 +13,7 @@ workspace = true
 default = ["host"]
 # The bridge host. Without it this crate depends on no workspace crate.
 host = [
+    "dep:base64",
     "dep:camdeck-core",
     "dep:fastrand",
     "dep:futures",
@@ -41,6 +42,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
+base64 = { workspace = true, optional = true }
 camdeck-core = { workspace = true, optional = true }
 fastrand = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
