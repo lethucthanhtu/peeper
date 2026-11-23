@@ -1,4 +1,144 @@
-//! Owner: T20b. CamDeck entry point.
+//! CamDeck entry point: data dir, single instance, logging, config, then the window.
 #![deny(unsafe_code)]
+#![windows_subsystem = "windows"]
 
-fn main() {}
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use camdeck_app::app::CamDeckApp;
+use camdeck_app::single_instance::{self, Instance};
+use camdeck_app::state::AppState;
+use camdeck_app::wiring::Runtime;
+use camdeck_app::{i18n, logging, paths};
+use camdeck_config::keyring_store::KeyringSecretStore;
+use camdeck_config::store::ConfigStore;
+use camdeck_core::secret::SecretStore;
+use camdeck_lan::discovery::{Targets, WsDiscovery};
+use camdeck_lan::provider::LanProvider;
+use clap::Parser;
+use eframe::egui;
+
+#[derive(Parser, Debug)]
+#[command(name = "camdeck", version, about = "CamDeck camera viewer")]
+struct Args {
+    /// Write frame-time measurements to this file (filled in by the perf task).
+    #[arg(long, value_name = "FILE")]
+    perf_report: Option<PathBuf>,
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+
+    // 1. Data directory.
+    let dir = match paths::data_dir() {
+        Ok(d) => d,
+        Err(paths::StartupError::DataDir { path, .. }) => {
+            paths::show_data_dir_error(&path);
+            return ExitCode::from(2);
+        }
+    };
+
+    // 2. Single instance.
+    let hash16 = dir.canonical_hash16();
+    let shell = match single_instance::acquire(&hash16) {
+        Instance::Primary(g) => g,
+        Instance::Secondary => {
+            single_instance::signal_existing(&hash16);
+            return ExitCode::SUCCESS;
+        }
+    };
+
+    // 3. Logging (the level from config is read cheaply before the store is shared).
+    let store = ConfigStore::new(dir.clone());
+    let loaded = store.load_config();
+    let _log = logging::init(&dir, loaded.value.log_level.as_deref());
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "CamDeck starting");
+    if args.perf_report.is_some() {
+        tracing::info!("--perf-report is not available in this build");
+    }
+
+    match run(dir, store, loaded, shell) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "CamDeck stopped with an error");
+            single_instance::message_box_error("CamDeck", &format!("CamDeck could not start: {e}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(
+    dir: camdeck_config::paths::DataDir,
+    store: ConfigStore,
+    loaded: camdeck_config::store::LoadOutcome<camdeck_config::model::Config>,
+    shell: single_instance::Guard,
+) -> anyhow::Result<()> {
+    // 4. Config and layout.
+    if loaded.read_only {
+        tracing::warn!("config.toml is read-only for this session");
+    }
+    for w in &loaded.warnings {
+        tracing::warn!(note = %w, "config.toml");
+    }
+    let layout = store.load_layout().value;
+    let state = AppState::new(&dir, &loaded.value, layout);
+
+    let tokio = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("camdeck-rt")
+        .enable_all()
+        .build()
+        .context("starting the async runtime")?;
+    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
+    let discovery = Arc::new(WsDiscovery::new(Targets::Multicast));
+    let lan = Arc::new(LanProvider::new(secrets.clone(), Some(discovery)));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut rt = Runtime::new(
+        tokio.handle().clone(),
+        Arc::new(store),
+        secrets,
+        lan,
+        exe_dir.join("bridges"),
+    );
+
+    // 5. Window.
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
+        viewport: egui::ViewportBuilder::default()
+            .with_title("CamDeck")
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([640.0, 400.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "CamDeck",
+        options,
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            i18n::install_fonts(&ctx);
+            let wake = ctx.clone();
+            shell.set_wake(Box::new(move || wake.request_repaint()));
+            let repaint = ctx.clone();
+            rt.repaint = Arc::new(move || repaint.request_repaint());
+            let front = ctx.clone();
+            rt.activate = Some(Box::new(move || {
+                front.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                front.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }));
+            // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
+            Ok(Box::new(CamDeckApp::new(
+                state,
+                rt,
+                Some(tokio),
+                Some(shell),
+                exe_dir,
+            )))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("window: {e}"))
+}
