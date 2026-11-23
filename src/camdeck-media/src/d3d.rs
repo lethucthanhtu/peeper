@@ -9,6 +9,9 @@
 //! With the `fault-injection` feature, `CAMDECK_FAULT=device_lost_after=N` makes the first
 //! device created by a [`D3d11Factory`] report `DXGI_ERROR_DEVICE_REMOVED` once the decoder
 //! has reported `N` hardware frames through [`fault_tick`]. The recreated device is healthy.
+//! Tests can set the threshold directly with [`D3d11Factory::with_fault_after`]. Under the
+//! same feature devices are created with the D3D11 debug layer when it is installed, so
+//! [`live_object_count`] can see leaked objects.
 
 use std::fmt;
 use std::sync::Arc;
@@ -17,18 +20,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use camdeck_core::caps::Codec;
 use camdeck_core::error::Error;
 use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_NULL;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_DECODER_PROFILE_H264_VLD_NOFGT, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
-    D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, D3D11_SDK_VERSION, D3D11_VIDEO_DECODER_DESC,
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11VideoDevice,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_DEBUG, D3D11_CREATE_DEVICE_FLAG,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
+    D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, D3D11_SDK_VERSION,
+    D3D11_VIDEO_DECODER_DESC, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+    ID3D11VideoDevice,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
-    IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1,
+    CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_DEBUG_ALL,
+    DXGI_DEBUG_RLO_DETAIL, DXGI_DEBUG_RLO_IGNORE_INTERNAL, DXGI_ERROR_NOT_FOUND,
+    DXGI_INFO_QUEUE_MESSAGE, DXGIGetDebugInterface1, IDXGIAdapter, IDXGIAdapter1, IDXGIDebug1,
+    IDXGIFactory1, IDXGIInfoQueue,
 };
 use windows::core::{GUID, Interface};
 
@@ -79,6 +86,118 @@ fn pick_adapter() -> Result<(IDXGIAdapter1, AdapterInfo), Error> {
     Err(Error::Internal("no hardware DXGI adapter".into()))
 }
 
+/// `D3D11CreateDevice` on `adapter` with `flags`; returns the device and its immediate context.
+fn create_device(
+    adapter: &IDXGIAdapter,
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut context: Option<ID3D11DeviceContext> = None;
+    // SAFETY: `adapter` is a live adapter (driver type UNKNOWN requires it) and the out
+    // pointers refer to locals that outlive the call.
+    unsafe {
+        D3D11CreateDevice(
+            Some(adapter),
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            flags,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }?;
+    match (device, context) {
+        (Some(d), Some(c)) => Ok((d, c)),
+        _ => Err(windows::core::Error::from(
+            windows::Win32::Foundation::E_POINTER,
+        )),
+    }
+}
+
+/// `true` when the D3D11 debug layer (the optional "Graphics Tools" feature) is installed.
+/// Checked once with a NULL-driver debug device, the documented probe for the SDK layers.
+fn debug_layer_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        // SAFETY: no adapter, no out pointers; the call only reports success or failure.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_NULL,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_DEBUG,
+                None,
+                D3D11_SDK_VERSION,
+                None,
+                None,
+                None,
+            )
+        }
+        .is_ok()
+    })
+}
+
+/// Live D3D11/DXGI objects that the debug layer tracks (devices created with
+/// `D3D11_CREATE_DEVICE_DEBUG`, which `fault-injection` builds use when they can). `None`
+/// when the debug layer is not installed. Compare two counts; the absolute value includes
+/// whatever DXGI keeps alive for the process.
+pub fn live_object_count() -> Option<u64> {
+    if !debug_layer_available() {
+        return None;
+    }
+    // SAFETY: plain interface queries with no pointer arguments.
+    let debug: IDXGIDebug1 = unsafe { DXGIGetDebugInterface1(0) }.ok()?;
+    // SAFETY: as above.
+    let queue: IDXGIInfoQueue = unsafe { DXGIGetDebugInterface1(0) }.ok()?;
+    // SAFETY: `queue` and `debug` are live COM interfaces; the GUID is passed by value.
+    unsafe {
+        queue.ClearStoredMessages(DXGI_DEBUG_ALL);
+        debug
+            .ReportLiveObjects(
+                DXGI_DEBUG_ALL,
+                DXGI_DEBUG_RLO_DETAIL | DXGI_DEBUG_RLO_IGNORE_INTERNAL,
+            )
+            .ok()?;
+    }
+    // SAFETY: `queue` is a live COM interface.
+    let stored = unsafe { queue.GetNumStoredMessages(DXGI_DEBUG_ALL) };
+    let mut live = 0u64;
+    for i in 0..stored {
+        let mut len = 0usize;
+        // SAFETY: a null message pointer asks for the size only; `len` outlives the call.
+        if unsafe { queue.GetMessage(DXGI_DEBUG_ALL, i, None, &mut len) }.is_err() || len == 0 {
+            continue;
+        }
+        // u64 storage keeps the buffer aligned for `DXGI_INFO_QUEUE_MESSAGE`.
+        let mut buf = vec![0u64; len.div_ceil(8)];
+        let msg = buf.as_mut_ptr().cast::<DXGI_INFO_QUEUE_MESSAGE>();
+        // SAFETY: `buf` holds at least `len` bytes, suitably aligned, as the call requires.
+        if unsafe { queue.GetMessage(DXGI_DEBUG_ALL, i, Some(msg), &mut len) }.is_err() {
+            continue;
+        }
+        // SAFETY: on success the queue filled `msg`; `pDescription` points into `buf` and
+        // holds `DescriptionByteLength` bytes (NUL included).
+        let text = unsafe {
+            let m = &*msg;
+            if m.pDescription.is_null() {
+                continue;
+            }
+            std::slice::from_raw_parts(m.pDescription, m.DescriptionByteLength)
+        };
+        let text = String::from_utf8_lossy(text);
+        // One "Live <Interface> at 0x..., Refcount: N" line per object; summaries have no
+        // refcount.
+        if text.contains("Live ") && text.contains("Refcount") {
+            live += 1;
+        }
+    }
+    // SAFETY: `queue` is a live COM interface.
+    unsafe { queue.ClearStoredMessages(DXGI_DEBUG_ALL) };
+    Some(live)
+}
+
 /// The shared D3D11 device on the first hardware adapter.
 pub struct D3d11Device {
     device: ID3D11Device,
@@ -114,28 +233,16 @@ impl D3d11Device {
         let (adapter, info) = pick_adapter()?;
         // `IDXGIAdapter1` derefs to `IDXGIAdapter`.
         let adapter_base: &IDXGIAdapter = &adapter;
-        let mut device: Option<ID3D11Device> = None;
-        let mut context: Option<ID3D11DeviceContext> = None;
-        // SAFETY: `adapter_base` is a live adapter (driver type UNKNOWN requires it) and the
-        // out pointers refer to locals that outlive the call.
-        unsafe {
-            D3D11CreateDevice(
-                Some(adapter_base),
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )
-        }
-        .map_err(|e| internal("D3D11CreateDevice", &e))?;
-        let device =
-            device.ok_or_else(|| Error::Internal("D3D11CreateDevice returned no device".into()))?;
-        let context = context
-            .ok_or_else(|| Error::Internal("D3D11CreateDevice returned no context".into()))?;
+        let base = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        // Under fault injection, prefer the debug layer so `live_object_count` sees leaks;
+        // it is an optional Windows feature, so fall back to a plain device without it.
+        let created = if cfg!(feature = "fault-injection") && debug_layer_available() {
+            create_device(adapter_base, base | D3D11_CREATE_DEVICE_DEBUG)
+                .or_else(|_| create_device(adapter_base, base))
+        } else {
+            create_device(adapter_base, base)
+        };
+        let (device, context) = created.map_err(|e| internal("D3D11CreateDevice", &e))?;
 
         let multithread: ID3D10Multithread = device
             .cast()
@@ -208,6 +315,18 @@ impl D3d11Factory {
                 .ok()
                 .and_then(|spec| parse_fault(&spec)),
             #[cfg(feature = "fault-injection")]
+            fault_pending: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+
+#[cfg(feature = "fault-injection")]
+impl D3d11Factory {
+    /// Like [`D3d11Factory::new`], but the first device reports loss after `n` frames
+    /// regardless of `CAMDECK_FAULT` (tests that cannot set environment variables).
+    pub fn with_fault_after(n: u64) -> Self {
+        Self {
+            fault_after: Some(n),
             fault_pending: std::sync::atomic::AtomicBool::new(true),
         }
     }

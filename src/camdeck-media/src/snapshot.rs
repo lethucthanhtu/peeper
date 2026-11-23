@@ -69,11 +69,10 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or(first)
 }
 
-/// The current time as `(year, month, day, hour, min, sec)`.
-///
-/// UTC: the workspace builds `time` without `local-offset`, so local time is not available.
+/// The current local time as `(year, month, day, hour, min, sec)`; UTC only if the local
+/// offset cannot be determined.
 pub fn now_parts() -> (u16, u8, u8, u8, u8, u8) {
-    let t = time::OffsetDateTime::now_utc();
+    let t = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     (
         u16::try_from(t.year()).unwrap_or(0),
         u8::from(t.month()),
@@ -172,6 +171,23 @@ mod tests {
     use tracing::{Event, Level, Metadata, Subscriber};
 
     use super::*;
+
+    /// `now_parts` is wall-clock local time (the offset is always known on Windows).
+    #[test]
+    fn now_parts_is_local_time() {
+        let local = time::OffsetDateTime::now_local().expect("local offset");
+        let (y, mo, d, h, mi, s) = now_parts();
+        let parts = time::PrimitiveDateTime::new(
+            time::Date::from_calendar_date(i32::from(y), time::Month::try_from(mo).unwrap(), d)
+                .unwrap(),
+            time::Time::from_hms(h, mi, s).unwrap(),
+        );
+        let local = time::PrimitiveDateTime::new(local.date(), local.time());
+        assert!(
+            (parts - local).abs() < time::Duration::seconds(2),
+            "{parts} is not local time {local}"
+        );
+    }
 
     const AT: (u16, u8, u8, u8, u8, u8) = (2026, 11, 22, 9, 5, 7);
 
