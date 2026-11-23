@@ -31,6 +31,8 @@ if (-not $env:CAMDECK_TOOLS) {
 $env:FFMPEG_DIR = Join-Path $env:CAMDECK_TOOLS 'ffmpeg'
 if (-not $env:LIBCLANG_PATH) { $env:LIBCLANG_PATH = 'E:\Applications\LLVM\bin' }
 $env:CAMDECK_DECODE = 'cpu'
+# Incremental caches are the largest part of target/ and workers build each worktree once.
+if (-not $env:CARGO_INCREMENTAL) { $env:CARGO_INCREMENTAL = '0' }
 
 foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_HOME', 'RUSTUP_HOME', 'TMP', 'TEMP', 'FFMPEG_DIR') {
     $value = [Environment]::GetEnvironmentVariable($name)

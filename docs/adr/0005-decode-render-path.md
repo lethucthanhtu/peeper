@@ -1,6 +1,6 @@
 # ADR-0005: Decode and render: FFmpeg D3D11VA, tile-sized readback, glow upload, CPU fallback
 
-- Status: accepted (with spike gate S1); revised 2026-11-22 after design review
+- Status: accepted (with spike gate S1); revised 2026-11-22 after design review; amended 2026-11-23 (G1 raised to 120 MB, see Addendum)
 - Date: 2026-11-22
 
 ## Context
@@ -40,6 +40,10 @@ Main/sub selection by tile size keeps layouts with many tiles on sub streams.
 - Good: GPU device loss is contained in media; the app's GL textures are plain CPU-filled textures and are unaffected (architecture §4.8).
 - Bad: one copy per frame per tile (readback + upload), costing some CPU; S1 measures it.
 - Bad: `camdeck-media` contains `unsafe` D3D11 code, and GPU vendor differences need testing on the owner's hardware.
+
+## Addendum 2026-11-23: S1 result and owner decision
+
+S1 measured the hw path at 118.1 MB (2 x 2K H.265, knob 3) and 114.0 MB (H.264), against the 80 MB gate; every RAM knob together saved under 2 MB (`docs/spikes/s1-results.md`). The owner chose to **raise G1 to 120 MB** private working set (two 2K streams, after 60 s) instead of option 5. The design above stands unchanged. Two optimisations are recorded as later, non-blocking work: decode the sub stream for small tiles, and share textures through WGL_NV_DX_interop2 (option 2). Wherever this ADR, the architecture or the plan says 80 MB as the gate, read 120 MB.
 
 ## Sources
 

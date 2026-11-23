@@ -15,7 +15,7 @@ The goal is a small, fast Windows viewer for the owner's IP cameras (EZVIZ H8c t
 
 | # | Goal | Measure |
 |---|---|---|
-| G1 | Low memory | Private working set under 80 MB with 2 live 2K streams after 60 s |
+| G1 | Low memory | Private working set under 120 MB with 2 live 2K streams after 60 s (raised from 80 MB on 2026-11-23 after S1, ADR-0005 addendum) |
 | G2 | Fast start | Under 1 s from process start to the first presented window |
 | G3 | Isolation | A bridge that crashes, hangs or floods its output never takes down `camdeck.exe` (supervisor tests) |
 | G4 | Standard protocols | Live view, PTZ and discovery work on the H8c and on Imou/Dahua using only RTSP, ONVIF and WS-Discovery |
