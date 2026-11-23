@@ -9,7 +9,8 @@ CamDeck uses libraries from the FFmpeg project (libavcodec, libavutil, libswscal
 libswresample) under the GNU Lesser General Public License version 2.1 or later.
 
 - CamDeck links FFmpeg **dynamically**. The DLLs ship unmodified next to `camdeck.exe`
-  and can be replaced with any ABI-compatible build.
+  and can be replaced with any ABI-compatible build: `avcodec-63.dll`, `avutil-61.dll`,
+  `swscale-10.dll` and `swresample-7.dll`.
 - Version: FFmpeg n9.0.2 (build `n9.0.2-61-gd59078794d`).
 - Binary build: BtbN FFmpeg-Builds, `win64-lgpl-shared` variant,
   https://github.com/BtbN/FFmpeg-Builds (no GPL or non-free components).
@@ -17,6 +18,13 @@ libswresample) under the GNU Lesser General Public License version 2.1 or later.
   https://git.ffmpeg.org/ffmpeg.git (tag `n9.0.2`). The exact BtbN commit is
   `d59078794d`.
 - License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+## Development-only tools (not shipped)
+
+- **mediamtx** (MIT), https://github.com/bluenviron/mediamtx: a local RTSP server that the
+  integration tests, perf tests and `scripts/dev-mtx.ps1` use to replay fixture streams. It is
+  not part of the CamDeck package.
+- **ffmpeg.exe** from the same LGPL build: used only to make and publish test fixtures.
 
 ## ffmpeg-sys-next (WTFPL)
 

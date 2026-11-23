@@ -11,7 +11,7 @@ use camdeck_app::app::CamDeckApp;
 use camdeck_app::single_instance::{self, Instance};
 use camdeck_app::state::AppState;
 use camdeck_app::wiring::Runtime;
-use camdeck_app::{i18n, logging, paths};
+use camdeck_app::{i18n, logging, paths, perf};
 use camdeck_config::keyring_store::KeyringSecretStore;
 use camdeck_config::store::ConfigStore;
 use camdeck_core::secret::SecretStore;
@@ -23,7 +23,7 @@ use eframe::egui;
 #[derive(Parser, Debug)]
 #[command(name = "camdeck", version, about = "CamDeck camera viewer")]
 struct Args {
-    /// Write frame-time measurements to this file (filled in by the perf task).
+    /// Run for 60 s, write a JSON perf report to this file, then exit.
     #[arg(long, value_name = "FILE")]
     perf_report: Option<PathBuf>,
 }
@@ -55,11 +55,7 @@ fn main() -> ExitCode {
     let loaded = store.load_config();
     let _log = logging::init(&dir, loaded.value.log_level.as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "CamDeck starting");
-    if args.perf_report.is_some() {
-        tracing::info!("--perf-report is not available in this build");
-    }
-
-    match run(dir, store, loaded, shell) {
+    match run(dir, store, loaded, shell, args.perf_report) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "CamDeck stopped with an error");
@@ -74,6 +70,7 @@ fn run(
     store: ConfigStore,
     loaded: camdeck_config::store::LoadOutcome<camdeck_config::model::Config>,
     shell: single_instance::Guard,
+    perf_report: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     // 4. Config and layout.
     if loaded.read_only {
@@ -131,13 +128,11 @@ fn run(
                 front.send_viewport_cmd(egui::ViewportCommand::Focus);
             }));
             // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
-            Ok(Box::new(CamDeckApp::new(
-                state,
-                rt,
-                Some(tokio),
-                Some(shell),
-                exe_dir,
-            )))
+            let app = CamDeckApp::new(state, rt, Some(tokio), Some(shell), exe_dir);
+            Ok(match perf_report {
+                Some(path) => Box::new(perf::start(path, app)),
+                None => Box::new(app),
+            })
         }),
     )
     .map_err(|e| anyhow::anyhow!("window: {e}"))

@@ -583,6 +583,8 @@ impl Runtime {
             return None;
         }
         if self.gpu.is_none() {
+            // Called on the UI thread; DeviceManager::new needs a runtime context.
+            let _enter = self.handle.enter();
             self.gpu = Some(DeviceManager::new(Arc::new(D3d11Factory::new())));
         }
         self.gpu.clone()
@@ -1064,6 +1066,34 @@ mod tests {
         assert_eq!(c.spec.host, "192.0.2.10");
         assert_eq!(c.spec.username.as_deref(), Some("admin"));
         assert_eq!(c.spec.rtsp_port, 554);
+    }
+
+    /// Regression (T24): the UI thread is not a tokio thread, and `DeviceManager::new` needs
+    /// a runtime context. Without a D3D11 device the manager falls back to the CPU path
+    /// instead of failing, so this runs on any machine.
+    #[test]
+    fn ensure_gpu_works_outside_the_runtime() {
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), home.path());
+        let store: Arc<dyn SecretStore> =
+            Arc::new(camdeck_core::secret::InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let mut rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.path().join("bridges"),
+        );
+        rt.env_cpu = false; // scripts/env.ps1 forces CPU for the suite
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        assert!(rt.ensure_gpu(DecodeMode::Auto).is_some());
+        assert!(rt.ensure_gpu(DecodeMode::Cpu).is_none());
     }
 
     #[test]
