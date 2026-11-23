@@ -229,7 +229,7 @@ impl<W: Write> Pipeline<W> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::framing::{RecordType, read_record};
     use crate::ps::synth::{pack, pes, psm};
@@ -241,7 +241,7 @@ mod tests {
     ];
     const PPS: &[u8] = &[0, 0, 0, 1, 0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
 
-    fn idr() -> Vec<u8> {
+    pub(crate) fn idr() -> Vec<u8> {
         let mut au = SPS.to_vec();
         au.extend_from_slice(PPS);
         au.extend_from_slice(&[0, 0, 0, 1, 0x65]);
@@ -249,13 +249,13 @@ mod tests {
         au
     }
 
-    fn p_frame() -> Vec<u8> {
+    pub(crate) fn p_frame() -> Vec<u8> {
         let mut au = vec![0, 0, 0, 1, 0x41];
         au.extend((0..200u32).map(|i| (i * 13 % 241) as u8 | 1));
         au
     }
 
-    fn stream(aus: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn stream(aus: &[Vec<u8>]) -> Vec<u8> {
         let mut s = pack();
         s.extend(psm(&[(0x1b, 0xe0)]));
         for (i, au) in aus.iter().enumerate() {
@@ -265,7 +265,7 @@ mod tests {
         s
     }
 
-    fn records(out: &[u8]) -> Vec<(RecordType, Vec<u8>)> {
+    pub(crate) fn records(out: &[u8]) -> Vec<(RecordType, Vec<u8>)> {
         let mut r = out;
         let mut v = Vec::new();
         while let Some(rec) = read_record(&mut r, 1 << 24).unwrap() {

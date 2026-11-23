@@ -181,16 +181,25 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         ),
         None => Box::new(io::stdout()),
     };
-    pump(out, &url, range.is_some(), key.as_ref())
+    pump(
+        vtm::Tcp::default(),
+        out,
+        &url,
+        range.is_some(),
+        key.as_ref(),
+    )
 }
 
-fn pump(
+/// Runs one VTM stream into `out` as §7.3 records. A write error means the reader (the
+/// bridge) closed the pipe, which is the normal way to stop: it ends cleanly.
+fn pump<K: vtm::Connector>(
+    connector: K,
     out: Box<dyn Write>,
     url: &Secret,
     playback: bool,
     key: Option<&Secret>,
 ) -> Result<(), String> {
-    let mut client = vtm::Client::new(vtm::Tcp::default(), playback);
+    let mut client = vtm::Client::new(connector, playback);
     let info = client
         .start(url, None, Duration::from_secs(10))
         .map_err(|e| e.to_string())?
@@ -262,5 +271,132 @@ mod tests {
             records_json(&[(1, 2)], 3, 0),
             r#"{"queries":3,"records":[[1,2]],"splits":0}"#
         );
+    }
+
+    use crate::framing::RecordType;
+    use crate::stream::tests::{idr, p_frame, records, stream};
+    use crate::vtm::fake::{FakeNet, rsp, timeout};
+    use crate::vtm::{PLAYBACK_TRAILER, chan, code, decode_header, encode_packet};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Shared output buffer; `fail_after` turns it into a pipe whose reader went away.
+    #[derive(Clone, Default)]
+    struct Out {
+        buf: Rc<RefCell<Vec<u8>>>,
+        fail_after: Option<usize>,
+    }
+
+    impl Write for Out {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            if self
+                .fail_after
+                .is_some_and(|n| self.buf.borrow().len() >= n)
+            {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            self.buf.borrow_mut().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    const URL: &str = "ysproto://vtm.example:8554/playback?dev=X&ssn=TOKEN123";
+
+    /// STREAMINFO_RSP, then the PS stream in 700-byte media packets on `channel` with a
+    /// server keepalive and an idle poll in between, then `tail`.
+    fn server(channel: u8, aus: &[Vec<u8>], tail: &[u8]) -> FakeNet {
+        let mut reads = vec![Ok(rsp(&[(4, "SSN")], 0)), timeout()];
+        for (i, c) in stream(aus).chunks(700).enumerate() {
+            reads.push(Ok(encode_packet(channel, 0x0100, i as u16, c)));
+            if i == 1 {
+                reads.push(Ok(encode_packet(
+                    chan::MESSAGE,
+                    code::KEEPALIVE_REQ,
+                    0,
+                    &[],
+                )));
+                reads.push(timeout());
+            }
+        }
+        reads.push(Ok(tail.to_vec()));
+        let mut net = FakeNet::default();
+        net.scripts.push_back(reads);
+        net
+    }
+
+    fn video(out: &Out) -> Vec<Vec<u8>> {
+        records(&out.buf.borrow())
+            .into_iter()
+            .filter(|(t, _)| matches!(t, RecordType::H264 | RecordType::H265))
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    fn url() -> Secret {
+        Secret::new(URL)
+    }
+
+    #[test]
+    fn playback_pump_frames_every_au_and_ends_on_the_trailer() {
+        let aus = vec![idr(), p_frame(), p_frame(), idr(), p_frame()];
+        let out = Out::default();
+        let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
+        let log = net.log.clone();
+        pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
+        let v = video(&out);
+        assert_eq!(v.len(), aus.len());
+        for (got, want) in v.iter().zip(&aus) {
+            assert!(got.ends_with(want), "AU payload mismatch");
+        }
+        // The client sent only STREAMINFO_REQ and the keepalive answer.
+        let sent = log.borrow()[0].2.borrow().clone();
+        let mut codes = Vec::new();
+        let mut b = &sent[..];
+        while b.len() >= 8 {
+            let h = decode_header(b).unwrap();
+            codes.push(h.code);
+            b = &b[8 + h.len as usize..];
+        }
+        assert_eq!(codes, vec![code::STREAMINFO_REQ, code::KEEPALIVE_RSP]);
+    }
+
+    #[test]
+    fn live_pump_ignores_playback_channel_and_ends_on_eof() {
+        let aus = vec![idr(), p_frame()];
+        let out = Out::default();
+        let net = server(chan::PLAYBACK, &aus, &[]);
+        pump(net, Box::new(out.clone()), &url(), false, None).unwrap();
+        assert!(video(&out).is_empty());
+    }
+
+    #[test]
+    fn closed_pipe_stops_cleanly_and_vtm_errors_are_reported() {
+        let aus: Vec<_> = (0..20)
+            .map(|i| if i % 5 == 0 { idr() } else { p_frame() })
+            .collect();
+        let out = Out {
+            fail_after: Some(600),
+            ..Out::default()
+        };
+        let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
+        pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
+        assert!(out.buf.borrow().len() < 2000);
+
+        let net = server(chan::ENC_STREAM, &aus, &[]);
+        let e = pump(net, Box::new(Out::default()), &url(), true, None).unwrap_err();
+        assert!(!e.is_empty() && !e.contains("TOKEN123"), "{e}");
+
+        let e = pump(
+            FakeNet::default(),
+            Box::new(Out::default()),
+            &url(),
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert!(!e.contains("TOKEN123"), "{e}");
     }
 }

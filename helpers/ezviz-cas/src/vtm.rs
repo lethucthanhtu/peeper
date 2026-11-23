@@ -544,17 +544,18 @@ enum ReadEnd {
     Err(VtmError),
 }
 
+/// Scripted VTM server for tests here and in [`crate::bridge`].
 #[cfg(test)]
-mod tests {
+pub(crate) mod fake {
     use super::*;
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::rc::Rc;
 
     /// Scripted server: each connection replays a list of reads and records what was written.
-    struct FakeConn {
-        reads: VecDeque<io::Result<Vec<u8>>>,
-        written: Rc<RefCell<Vec<u8>>>,
+    pub struct FakeConn {
+        pub reads: VecDeque<io::Result<Vec<u8>>>,
+        pub written: Rc<RefCell<Vec<u8>>>,
     }
 
     impl Read for FakeConn {
@@ -586,12 +587,12 @@ mod tests {
 
     impl Conn for FakeConn {}
 
-    type ConnLog = (String, u16, Rc<RefCell<Vec<u8>>>);
+    pub type ConnLog = (String, u16, Rc<RefCell<Vec<u8>>>);
 
     #[derive(Default)]
-    struct FakeNet {
-        scripts: VecDeque<Vec<io::Result<Vec<u8>>>>,
-        log: Rc<RefCell<Vec<ConnLog>>>,
+    pub struct FakeNet {
+        pub scripts: VecDeque<Vec<io::Result<Vec<u8>>>>,
+        pub log: Rc<RefCell<Vec<ConnLog>>>,
     }
 
     impl Connector for FakeNet {
@@ -612,7 +613,7 @@ mod tests {
         }
     }
 
-    fn rsp(fields: &[(u32, &str)], result: u64) -> Vec<u8> {
+    pub fn rsp(fields: &[(u32, &str)], result: u64) -> Vec<u8> {
         let mut b = Vec::new();
         pb::uint(&mut b, 1, result);
         for (f, s) in fields {
@@ -621,9 +622,15 @@ mod tests {
         encode_packet(chan::MESSAGE, code::STREAMINFO_RSP, 0, &b)
     }
 
-    fn timeout() -> io::Result<Vec<u8>> {
+    pub fn timeout() -> io::Result<Vec<u8>> {
         Err(io::Error::new(ErrorKind::TimedOut, "poll"))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::*;
+    use super::*;
 
     fn packets(mut b: &[u8]) -> Vec<(Header, Vec<u8>)> {
         let mut v = Vec::new();
