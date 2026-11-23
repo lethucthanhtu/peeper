@@ -15,6 +15,8 @@ pub mod sink;
 pub mod crypto;
 pub mod urlenc;
 pub mod cloud;
+pub mod vtm;
+pub mod records;
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]

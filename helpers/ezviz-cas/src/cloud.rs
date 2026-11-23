@@ -287,6 +287,26 @@ impl<'t, T: Transport> Cloud<'t, T> {
         let v = self.json("encryptkey", "POST", &self.api_host, "/api/device/query/encryptkey", Some(body.expose()))?;
         parse_encrypt_key(&v)
     }
+
+    /// One `GET /v3/streaming/v2/records` page (SD-card index). Times are
+    /// `YYYY-MM-DDTHH:MM:SS`; see [`crate::records`] for the window splitting around it.
+    pub fn search_records_v2(&self, serial: &str, channel: u32, start: &str, stop: &str, size: u32) -> Result<Value, CloudError> {
+        let q = crate::urlenc::form(&[
+            ("deviceSerial", serial),
+            ("channelNo", &channel.to_string()),
+            ("startTime", start),
+            ("stopTime", stop),
+            ("size", &size.to_string()),
+            ("sortBy", "0"),
+            ("requireLabel", "0"),
+        ]);
+        let v = self.json("records", "GET", &self.api_host, &format!("/v3/streaming/v2/records?{q}"), None)?;
+        let ok = meta_code(&v) == Some(200) || v.get("resultCode").and_then(|c| c.as_i64().or_else(|| c.as_str()?.parse().ok())) == Some(0);
+        if !ok {
+            return Err(err("records", meta_code(&v), "unexpected result"));
+        }
+        Ok(v)
+    }
 }
 
 pub enum LoginStep {
@@ -481,27 +501,89 @@ pub fn b64url_decode(s: &str) -> Option<Vec<u8>> {
 /// `ysproto://host:port/live?...` for the VTM stream-info request. Parameters from
 /// `streamBizUrl` come first; the fixed keys override them in place (Python dict order).
 pub fn live_url(server: &VtmServer, res: &Resource, token: &Secret, timestamp_ms: u64) -> Secret {
+    ysproto(server, "live", &live_params(res, token, timestamp_ms, 9))
+}
+
+/// SD-card playback selector (pyEzvizApi `build_vtm_playback_url`): the live parameters with
+/// `cln=3` and no `vip`, then `begin`/`end` (`YYYYMMDDTHHMMSSZ`, see [`vtm_time`]), `serial`,
+/// `etp=1`, `rnd` and an optional cloud segment id `lid`.
+pub fn playback_url(server: &VtmServer, res: &Resource, token: &Secret, begin: &str, end: &str, lid: Option<&str>, timestamp_ms: u64) -> Secret {
+    let mut p = live_params(res, token, timestamp_ms, 3);
+    p.retain(|(k, _)| k != "vip");
+    let rnd = (timestamp_ms & 0x7fff_ffff).to_string();
+    let mut extra = vec![("begin", begin), ("end", end), ("serial", res.serial.as_str()), ("etp", "1"), ("rnd", rnd.as_str())];
+    if let Some(l) = lid {
+        extra.push(("lid", l));
+    }
+    set_params(&mut p, extra.into_iter().map(|(k, v)| (k, v.to_string())));
+    ysproto(server, "playback", &p)
+}
+
+fn live_params(res: &Resource, token: &Secret, timestamp_ms: u64, client_type: u32) -> Vec<(String, String)> {
     let mut params: Vec<(String, String)> = parse_query(&res.stream_biz_url);
     let fixed = [
         ("dev", res.serial.clone()),
         ("chn", res.channel.to_string()),
         ("stream", "1".into()),
-        ("cln", "9".into()),
+        ("cln", client_type.to_string()),
         ("isp", "0".into()),
         ("auth", "1".into()),
         ("ssn", token.expose().to_string()),
         ("vip", "0".into()),
         ("timestamp", timestamp_ms.to_string()),
     ];
-    for (k, v) in fixed {
+    set_params(&mut params, fixed);
+    params
+}
+
+fn set_params<'a>(params: &mut Vec<(String, String)>, kv: impl IntoIterator<Item = (&'a str, String)>) {
+    for (k, v) in kv {
         match params.iter_mut().find(|(pk, _)| pk == k) {
             Some(p) => p.1 = v,
             None => params.push((k.into(), v)),
         }
     }
+}
+
+fn ysproto(server: &VtmServer, path: &str, params: &[(String, String)]) -> Secret {
     let host = if server.host.contains(':') && !server.host.starts_with('[') { format!("[{}]", server.host) } else { server.host.clone() };
     let q = params.iter().map(|(k, v)| format!("{}={}", quote_plus(k), quote_plus(v))).collect::<Vec<_>>().join("&");
-    Secret::new(format!("ysproto://{host}:{}/live?{q}", server.port))
+    Secret::new(format!("ysproto://{host}:{}/{path}?{q}", server.port))
+}
+
+/// Unix seconds → `YYYYMMDDTHHMMSSZ` (UTC), the playback selector time format.
+pub fn vtm_time(unix: i64) -> String {
+    let (y, m, d, hh, mm, ss) = civil(unix);
+    format!("{y:04}{m:02}{d:02}T{hh:02}{mm:02}{ss:02}Z")
+}
+
+/// Unix seconds → `(year, month, day, hour, minute, second)` in UTC (Howard Hinnant's
+/// `civil_from_days`).
+pub fn civil(unix: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = unix.div_euclid(86_400);
+    let secs = unix.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d, (secs / 3600) as u32, (secs % 3600 / 60) as u32, (secs % 60) as u32)
+}
+
+/// `(year, month, day, h, m, s)` UTC → Unix seconds (`days_from_civil`).
+pub fn unix_from_civil(y: i64, m: u32, d: u32, hh: u32, mm: u32, ss: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = m as i64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days * 86_400 + (hh as i64) * 3600 + (mm as i64) * 60 + ss as i64
 }
 
 fn parse_query(u: &str) -> Vec<(String, String)> {
@@ -682,6 +764,23 @@ mod tests {
             "ysproto://vtm.example:8554/live?biz=4&chn=1&pd=a+b&dev=BC1234567&stream=1&cln=9&isp=0&auth=1&ssn=TOK+EN&vip=0&timestamp=1700000000000"
         );
         assert_eq!(format!("{url:?}"), "<redacted>");
+        let pb = playback_url(s, r, &Secret::new("T"), &vtm_time(1_700_000_000), &vtm_time(1_700_000_060), Some("L1"), 0x1_8000_0001);
+        assert_eq!(
+            pb.expose(),
+            "ysproto://vtm.example:8554/playback?biz=4&chn=1&pd=a+b&dev=BC1234567&stream=1&cln=3&isp=0&auth=1&ssn=T\
+             &timestamp=6442450945&begin=20231114T221320Z&end=20231114T221420Z&serial=BC1234567&etp=1&rnd=1&lid=L1"
+        );
+    }
+
+    #[test]
+    fn civil_time_roundtrip() {
+        assert_eq!(vtm_time(0), "19700101T000000Z");
+        assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
+        assert_eq!(civil(-1), (1969, 12, 31, 23, 59, 59));
+        for t in [0i64, 951_782_400, 1_700_000_000, 4_102_444_799, -86_401] {
+            let (y, m, d, h, mi, s) = civil(t);
+            assert_eq!(unix_from_civil(y, m, d, h, mi, s), t);
+        }
     }
 
     #[test]
