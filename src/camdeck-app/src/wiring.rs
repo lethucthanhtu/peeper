@@ -32,8 +32,8 @@ use camdeck_core::ids::{DeviceId, SessionId};
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretStore, SecretString};
 use camdeck_core::source::SourceDescriptor;
 use camdeck_core::traits::{
-    BoxFuture, Device, DeviceSpec, Image, Provider, ProviderEvent, ProviderHealth, Snapshot,
-    SourceOpener, StreamSession,
+    BoxFuture, Device, DeviceSpec, Image, Preset, Provider, ProviderEvent, ProviderHealth,
+    Snapshot, SourceOpener, StreamSession,
 };
 use camdeck_lan::provider::{LanDeviceConfig, LanProvider};
 use camdeck_media::d3d::D3d11Factory;
@@ -44,11 +44,12 @@ use camdeck_media::session::{Hint, StateKind};
 use secrecy::ExposeSecret;
 use tokio::sync::{broadcast, watch};
 
+use crate::i18n;
 use crate::state::{AccountOp, AppState, Banner, BannerKind, Effect, Msg, PtzCmd};
 use crate::ui::TileSource;
 
 /// Device-side safety net of a continuous PTZ move; the UI always follows with a stop.
-const PTZ_TIMEOUT: Duration = Duration::from_secs(5);
+pub const PTZ_TIMEOUT: Duration = Duration::from_secs(1);
 /// Login flow v1 offers.
 const LOGIN_FLOW: &str = "user_input";
 
@@ -461,6 +462,10 @@ pub struct Runtime {
     msgs_tx: Sender<Msg>,
     msgs_rx: Receiver<Msg>,
     logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
+    /// `user_input` login steps for the bridges dialog, by bridge id.
+    pub login_steps: Arc<Mutex<HashMap<String, LoginStep>>>,
+    /// Supervisor state of every bridge started so far, by bridge id.
+    bridge_states: Arc<Mutex<HashMap<String, watch::Receiver<BridgeState>>>>,
 }
 
 impl Runtime {
@@ -491,7 +496,15 @@ impl Runtime {
             msgs_tx,
             msgs_rx,
             logins: Arc::new(Mutex::new(HashMap::new())),
+            login_steps: Arc::new(Mutex::new(HashMap::new())),
+            bridge_states: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Live supervisor state of a bridge by id, for the bridges dialog.
+    pub fn bridge_states(&self) -> crate::ui::bridges::StateLookup {
+        let states = self.bridge_states.clone();
+        Arc::new(move |id: &str| lock(&states).get(id).map(|rx| *rx.borrow()))
     }
 
     pub fn data_dir(&self) -> &DataDir {
@@ -563,6 +576,7 @@ impl Runtime {
             accounts,
         ));
         let health = health_watch(&self.handle, sup.state());
+        lock(&self.bridge_states).insert(id.clone(), sup.state());
         tracing::info!(bridge = %id, "bridge started");
         self.bridges.insert(
             id.clone(),
@@ -772,13 +786,34 @@ fn bridge(rt: &Runtime, id: &str, n: &Notifier) -> Option<Arc<BridgeProvider>> {
     p
 }
 
-/// Reports a login step; a `user_input` step is remembered for the next submit.
-fn on_login_step(
-    logins: &Mutex<HashMap<String, PendingLogin>>,
-    bridge_id: &str,
-    step: Result<LoginStep, Error>,
-    n: &Notifier,
-) {
+/// The login state shared by the effects and the bridges dialog.
+#[derive(Clone)]
+struct LoginMaps {
+    pending: Arc<Mutex<HashMap<String, PendingLogin>>>,
+    steps: Arc<Mutex<HashMap<String, LoginStep>>>,
+}
+
+impl LoginMaps {
+    fn of(rt: &Runtime) -> LoginMaps {
+        LoginMaps {
+            pending: rt.logins.clone(),
+            steps: rt.login_steps.clone(),
+        }
+    }
+
+    fn forget(&self, bridge_id: &str) {
+        lock(&self.pending).remove(bridge_id);
+        lock(&self.steps).remove(bridge_id);
+    }
+}
+
+/// Reports a login step; a `user_input` step is remembered for the next submit and handed
+/// to the bridges dialog, which shows its fields.
+fn on_login_step(maps: &LoginMaps, bridge_id: &str, step: Result<LoginStep, Error>, n: &Notifier) {
+    if let Ok(s @ LoginStep::UserInput { .. }) = &step {
+        lock(&maps.steps).insert(bridge_id.to_owned(), s.clone());
+    }
+    let logins = &maps.pending;
     match step {
         Ok(LoginStep::UserInput {
             login_id,
@@ -798,23 +833,39 @@ fn on_login_step(
                 },
             );
             if error.is_some() {
-                n.banner(BannerKind::Warning, "Sign-in failed; check the fields.");
+                n.banner(
+                    BannerKind::Warning,
+                    "Đăng nhập thất bại; hãy kiểm tra các trường.",
+                );
             }
         }
         Ok(LoginStep::Complete { .. }) => {
-            lock(logins).remove(bridge_id);
+            maps.forget(bridge_id);
             n.send(Msg::CloseDialog);
-            n.banner(BannerKind::Info, format!("Signed in to {bridge_id}."));
+            n.banner(BannerKind::Info, format!("Đã đăng nhập {bridge_id}."));
         }
-        Ok(_) => {
-            lock(logins).remove(bridge_id);
-        }
+        Ok(_) => maps.forget(bridge_id),
         Err(e) => {
-            lock(logins).remove(bridge_id);
+            maps.forget(bridge_id);
             n.banner(
                 BannerKind::Error,
-                format!("Sign-in to {bridge_id} failed: {}.", error_kind(&e)),
+                format!("Đăng nhập {bridge_id} thất bại: {}.", i18n::error_kind(&e)),
             );
+        }
+    }
+}
+
+/// The presets of a tile's device; `None` without the presets capability or on error.
+async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
+    let dev = dev.get().await.ok()?;
+    if !dev.capabilities().ptz.is_some_and(|p| p.presets) {
+        return None;
+    }
+    match dev.ptz()?.presets().await {
+        Ok(list) => Some(list),
+        Err(e) => {
+            tracing::warn!(error = error_kind(&e), "fetching PTZ presets failed");
+            None
         }
     }
 }
@@ -886,6 +937,15 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 rt.handle.spawn(ptz(dev, cmd));
             }
         }
+        Effect::FetchPresets(id) => {
+            if let Some(dev) = rt.tiles.devices.get(&id).cloned() {
+                rt.handle.spawn(async move {
+                    if let Some(list) = fetch_presets(dev).await {
+                        n.send(Msg::PresetsLoaded(id, list));
+                    }
+                });
+            }
+        }
         Effect::Snapshot(id, dir) => {
             let Some(h) = rt.tiles.handles.get(&id).cloned() else {
                 return;
@@ -895,14 +955,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 .map_or_else(String::new, |c| c.name.clone());
             rt.handle.spawn(async move {
                 match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(
-                        BannerKind::Info,
-                        format!("Snapshot saved: {}", path.display()),
-                    ),
-                    Err(e) => n.banner(
-                        BannerKind::Error,
-                        format!("Snapshot failed: {}.", error_kind(&e)),
-                    ),
+                    Ok(path) => n.banner(BannerKind::Info, i18n::snapshot_saved(&path)),
+                    Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
                 }
             });
         }
@@ -938,13 +992,13 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let Some(p) = bridge(rt, &id, &n) else {
                 return;
             };
-            let logins = rt.logins.clone();
+            let maps = LoginMaps::of(rt);
             rt.handle.spawn(async move {
                 let params = LoginStartParams {
                     flow: LOGIN_FLOW.into(),
                 };
                 let step = p.login_start(params).await;
-                on_login_step(&logins, &id, step, &n);
+                on_login_step(&maps, &id, step, &n);
             });
         }
         Effect::BridgeLoginSubmit(id, fields) => {
@@ -968,17 +1022,18 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     (k, v)
                 })
                 .collect();
-            let logins = rt.logins.clone();
+            let maps = LoginMaps::of(rt);
             rt.handle.spawn(async move {
                 let params = LoginSubmitParams {
                     login_id: pending.login_id,
                     values,
                 };
                 let step = p.login_submit(params).await;
-                on_login_step(&logins, &id, step, &n);
+                on_login_step(&maps, &id, step, &n);
             });
         }
         Effect::BridgeLoginCancel(id) => {
+            lock(&rt.login_steps).remove(&id);
             let Some(pending) = lock(&rt.logins).remove(&id) else {
                 return;
             };
@@ -1126,5 +1181,162 @@ mod tests {
         accounts.remove_account("fake", "acc-1").expect("remove");
         assert!(accounts.accounts("fake").is_empty());
         assert!(accounts.accounts("other").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ptz_login_tests {
+    use std::sync::mpsc;
+
+    use camdeck_bridge::proto::methods::LoginField;
+    use camdeck_core::caps::{DeviceInfo, PtzCaps};
+    use camdeck_core::ids::PresetId;
+    use camdeck_core::traits::{Ptz, PtzVelocity};
+
+    use super::*;
+
+    /// A PTZ camera that records the timeout of every continuous move.
+    struct FakePtz {
+        id: DeviceId,
+        presets: bool,
+        timeouts: Mutex<Vec<Duration>>,
+    }
+
+    impl FakePtz {
+        fn new(presets: bool) -> Arc<FakePtz> {
+            Arc::new(FakePtz {
+                id: DeviceId::new("lan:fake-ptz"),
+                presets,
+                timeouts: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl Device for FakePtz {
+        fn id(&self) -> &DeviceId {
+            &self.id
+        }
+        fn info(&self) -> DeviceInfo {
+            DeviceInfo {
+                name: "Fake".into(),
+                manufacturer: None,
+                model: None,
+                firmware: None,
+                online: true,
+            }
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                ptz: Some(PtzCaps {
+                    continuous: true,
+                    presets: self.presets,
+                    ..PtzCaps::default()
+                }),
+                ..Capabilities::default()
+            }
+        }
+        fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
+            Box::pin(async move { Ok(self.capabilities()) })
+        }
+        fn ptz(&self) -> Option<&dyn Ptz> {
+            Some(self)
+        }
+    }
+
+    impl Ptz for FakePtz {
+        fn continuous_move(
+            &self,
+            _v: PtzVelocity,
+            timeout: Duration,
+        ) -> BoxFuture<'_, Result<(), Error>> {
+            lock(&self.timeouts).push(timeout);
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self) -> BoxFuture<'_, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>> {
+            Box::pin(async {
+                Ok(vec![Preset {
+                    id: PresetId::new("1"),
+                    name: "Cổng".into(),
+                }])
+            })
+        }
+        fn goto_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(f)
+    }
+
+    #[test]
+    fn ptz_timeout_is_one_second() {
+        assert_eq!(PTZ_TIMEOUT, Duration::from_secs(1));
+        let cam = FakePtz::new(false);
+        let v = PtzVelocity {
+            pan: 0.5,
+            tilt: 0.0,
+            zoom: 0.0,
+        };
+        block_on(ptz(TileDevice::ready(cam.clone()), PtzCmd::Move(v)));
+        assert_eq!(*lock(&cam.timeouts), vec![Duration::from_secs(1)]);
+    }
+
+    #[test]
+    fn presets_fetched_only_with_capability() {
+        let with = block_on(fetch_presets(TileDevice::ready(FakePtz::new(true))));
+        assert_eq!(with.map(|l| l.len()), Some(1));
+        let without = block_on(fetch_presets(TileDevice::ready(FakePtz::new(false))));
+        assert!(without.is_none());
+    }
+
+    fn user_input(login_id: &str) -> LoginStep {
+        LoginStep::UserInput {
+            login_id: login_id.into(),
+            fields: vec![LoginField {
+                name: "password".into(),
+                label: "Mật khẩu".into(),
+                kind: FieldKind::Secret,
+            }],
+            error: None,
+        }
+    }
+
+    #[test]
+    fn login_step_is_shared_with_the_dialog() {
+        let maps = LoginMaps {
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            steps: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let (tx, rx) = mpsc::channel();
+        let n = Notifier {
+            tx,
+            repaint: Arc::new(|| {}),
+        };
+        on_login_step(&maps, "fake", Ok(user_input("L1")), &n);
+        assert!(matches!(
+            lock(&maps.steps).get("fake"),
+            Some(LoginStep::UserInput { login_id, .. }) if login_id == "L1"
+        ));
+        assert!(lock(&maps.pending).contains_key("fake"));
+
+        let done = LoginStep::Complete {
+            login_id: "L1".into(),
+            account_id: "acc-1".into(),
+            display_name: None,
+            credentials: Default::default(),
+        };
+        on_login_step(&maps, "fake", Ok(done), &n);
+        assert!(lock(&maps.steps).is_empty());
+        assert!(lock(&maps.pending).is_empty());
+        let msgs: Vec<Msg> = rx.try_iter().collect();
+        assert!(msgs.iter().any(|m| matches!(m, Msg::CloseDialog)));
     }
 }

@@ -247,3 +247,63 @@ async fn live_tile_survives_bridge_restart() {
     assert_eq!(rig.tile.state().borrow().state, StateKind::Live);
     rig.shutdown().await;
 }
+
+/// The bridges dialog shows the fields of a `user_input` step: starting a login through the
+/// app's effects must leave that step in the runtime's shared `login_steps` map.
+#[test]
+fn login_step_reaches_the_bridges_dialog() {
+    use camdeck_app::state::{AppState, Effect};
+    use camdeck_app::wiring::{Runtime, apply};
+    use camdeck_bridge::proto::methods::LoginStep;
+    use camdeck_config::model::{BridgeConfig, Config};
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_lan::provider::LanProvider;
+
+    let tokio = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let home = tempdir().unwrap();
+    let bridges_root = home.path().join("bridges");
+    fake_manifest(&bridges_root);
+    let dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let lan = Arc::new(LanProvider::new(store.clone(), None));
+    let mut rt = Runtime::new(
+        tokio.handle().clone(),
+        Arc::new(ConfigStore::new(dir.clone())),
+        store,
+        lan,
+        bridges_root,
+    );
+    rt.bridge_args = vec!["--fake".into()];
+    let mut config = Config::default();
+    config.bridges.insert(
+        "fake".into(),
+        BridgeConfig {
+            enabled: true,
+            accounts: Vec::new(),
+        },
+    );
+    let state = AppState::new(&dir, &config, Default::default());
+    rt.start_bridges(&state);
+
+    let running = rt.bridge_states();
+    let deadline = Instant::now() + WAIT;
+    while running("fake") != Some(BridgeState::Running) {
+        assert!(Instant::now() < deadline, "fake bridge never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    apply(Effect::BridgeLoginStart("fake".into()), &state, &mut rt);
+    let step = loop {
+        if let Some(step) = rt.login_steps.lock().unwrap().get("fake").cloned() {
+            break step;
+        }
+        assert!(Instant::now() < deadline, "no user_input step");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(matches!(step, LoginStep::UserInput { fields, .. } if !fields.is_empty()));
+    rt.shutdown();
+}

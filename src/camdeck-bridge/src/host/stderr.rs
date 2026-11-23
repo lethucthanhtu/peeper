@@ -23,6 +23,8 @@ const CAP_NOTICE: &str = "[… daily stderr limit reached]\n";
 const DAILY_DATA_LIMIT: u64 = DAILY_CAP - CAP_NOTICE.len() as u64;
 /// Bytes of one line kept in memory while reading; longer lines are discarded beyond this.
 const READ_LINE_CAP: usize = 64 * 1024;
+/// Lines queued between the async reader and the blocking file writer.
+const WRITE_QUEUE: usize = 256;
 
 const MASK: &str = "[REDACTED]";
 
@@ -226,37 +228,28 @@ impl StderrSink {
     }
 
     /// Copies `r` line by line until EOF, then writes any pending drop marker.
-    pub async fn run<R: AsyncBufRead + Unpin>(mut self, mut r: R) -> io::Result<()> {
-        let mut line = Vec::new();
-        let mut overflow = false;
-        loop {
-            let buf = r.fill_buf().await?;
-            if buf.is_empty() {
-                if !line.is_empty() {
-                    self.write_bytes(&line)?;
+    ///
+    /// Reading stays on the async task; the blocking file writes run on a
+    /// `spawn_blocking` thread fed through a bounded channel (BR-13), so a slow disk
+    /// never stalls the executor. When the queue is full the reader waits, which
+    /// back-pressures the child's stderr pipe instead of growing memory.
+    pub async fn run<R: AsyncBufRead + Unpin>(self, mut r: R) -> io::Result<()> {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(WRITE_QUEUE);
+        let mut sink = self;
+        let writer = tokio::task::spawn_blocking(move || {
+            let mut res = Ok(());
+            while let Some(line) = rx.blocking_recv() {
+                // After a write error keep draining so the reader (and the child) never block.
+                if res.is_ok() {
+                    res = sink.write_bytes(&line);
                 }
-                return self.finish();
             }
-            let (chunk, newline) = match buf.iter().position(|&b| b == b'\n') {
-                Some(i) => (&buf[..i], Some(i + 1)),
-                None => (buf, None),
-            };
-            let room = READ_LINE_CAP.saturating_sub(line.len());
-            if chunk.len() > room {
-                overflow = true;
-            }
-            line.extend_from_slice(&chunk[..chunk.len().min(room)]);
-            let used = newline.unwrap_or(buf.len());
-            r.consume(used);
-            if newline.is_some() {
-                if overflow {
-                    tracing::debug!("bridge stderr line longer than {READ_LINE_CAP} bytes cut");
-                }
-                self.write_bytes(&line)?;
-                line.clear();
-                overflow = false;
-            }
-        }
+            res.and_then(|()| sink.finish())
+        });
+        let read = read_lines(&mut r, &tx).await;
+        drop(tx);
+        let written = writer.await.map_err(io::Error::other)?;
+        read.and(written)
     }
 
     fn write_bytes(&mut self, raw: &[u8]) -> io::Result<()> {
@@ -343,11 +336,57 @@ impl StderrSink {
                     .open(&self.path)?,
             );
         }
+        #[cfg(test)]
+        WRITES_HERE.with(|n| n.set(n.get() + 1));
         match self.file.as_mut() {
             Some(f) => f.write_all(text.as_bytes()),
             None => Ok(()),
         }
     }
+}
+
+/// Splits `r` into lines (each cut to [`READ_LINE_CAP`]) and queues them for the writer.
+async fn read_lines<R: AsyncBufRead + Unpin>(
+    r: &mut R,
+    tx: &tokio::sync::mpsc::Sender<Vec<u8>>,
+) -> io::Result<()> {
+    let mut line = Vec::new();
+    let mut overflow = false;
+    loop {
+        let buf = r.fill_buf().await?;
+        if buf.is_empty() {
+            if !line.is_empty() {
+                let _ = tx.send(line).await;
+            }
+            return Ok(());
+        }
+        let (chunk, newline) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (&buf[..i], Some(i + 1)),
+            None => (buf, None),
+        };
+        let room = READ_LINE_CAP.saturating_sub(line.len());
+        if chunk.len() > room {
+            overflow = true;
+        }
+        line.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        let used = newline.unwrap_or(buf.len());
+        r.consume(used);
+        if newline.is_some() {
+            if overflow {
+                tracing::debug!("bridge stderr line longer than {READ_LINE_CAP} bytes cut");
+            }
+            if tx.send(std::mem::take(&mut line)).await.is_err() {
+                return Ok(());
+            }
+            overflow = false;
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// File writes made on the current thread, so a test can see where writes run.
+    static WRITES_HERE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -520,6 +559,27 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "one\ntwo [REDACTED]\nlast\n"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stderr_file_writes_run_off_the_async_executor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let input: &[u8] = b"one
+two
+";
+        StderrSink::new(path.clone(), Redactor::default())
+            .run(input)
+            .await
+            .unwrap();
+        // The executor thread made no file write; the lines still reached the file.
+        assert_eq!(WRITES_HERE.with(std::cell::Cell::get), 0);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "one
+two
+"
         );
     }
 }

@@ -51,6 +51,11 @@ pub fn install(ctx: &egui::Context, services: AddCameraServices) {
     ctx.data_mut(|d| d.insert_temp(services_id(), services));
 }
 
+/// Whether [`install`] ran for this context.
+pub fn installed(ctx: &egui::Context) -> bool {
+    services(ctx).is_some()
+}
+
 fn services(ctx: &egui::Context) -> Option<Arc<AddCameraServices>> {
     ctx.data(|d| d.get_temp::<Arc<AddCameraServices>>(services_id()))
 }

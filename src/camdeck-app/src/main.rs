@@ -7,14 +7,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use camdeck_app::app::CamDeckApp;
+use camdeck_app::app::{self, CamDeckApp};
 use camdeck_app::single_instance::{self, Instance};
 use camdeck_app::state::AppState;
+use camdeck_app::ui::import;
 use camdeck_app::wiring::Runtime;
 use camdeck_app::{i18n, logging, paths, perf};
 use camdeck_config::keyring_store::KeyringSecretStore;
 use camdeck_config::store::ConfigStore;
 use camdeck_core::secret::SecretStore;
+use camdeck_core::traits::Discovery;
 use camdeck_lan::discovery::{Targets, WsDiscovery};
 use camdeck_lan::provider::LanProvider;
 use clap::Parser;
@@ -90,7 +92,7 @@ fn run(
         .context("starting the async runtime")?;
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
     let discovery = Arc::new(WsDiscovery::new(Targets::Multicast));
-    let lan = Arc::new(LanProvider::new(secrets.clone(), Some(discovery)));
+    let lan = Arc::new(LanProvider::new(secrets.clone(), Some(discovery.clone())));
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
@@ -127,8 +129,10 @@ fn run(
                 front.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 front.send_viewport_cmd(egui::ViewportCommand::Focus);
             }));
+            app::install_dialogs(&ctx, &rt, Some(discovery as Arc<dyn Discovery>));
             // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
-            let app = CamDeckApp::new(state, rt, Some(tokio), Some(shell), exe_dir);
+            let mut app = CamDeckApp::new(state, rt, Some(tokio), Some(shell), exe_dir);
+            app.offer_import(&import::studio_roots());
             Ok(match perf_report {
                 Some(path) => Box::new(perf::start(path, app)),
                 None => Box::new(app),

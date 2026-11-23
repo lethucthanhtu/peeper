@@ -4,15 +4,65 @@
 //! become [`Msg::TileUpdate`], the UI adds its own, the reducer turns them into effects and
 //! [`apply`] executes them. Tiles start on the first frame; bridges after the first painted
 //! frame so the window appears before any bridge process launches.
+//!
+//! At startup the composition root installs the dialog services with [`install_dialogs`]
+//! and offers the Studio import once with [`CamDeckApp::offer_import`].
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use eframe::egui;
 
+use camdeck_config::paths::DataDir;
+use camdeck_core::traits::Discovery;
+
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
-use crate::ui;
+use crate::ui::{self, add_camera, bridges, import, settings};
 use crate::wiring::{Runtime, apply};
+
+/// Installs the services of the settings, add-camera, import and bridges dialogs; without
+/// them each dialog shows "Chưa sẵn sàng".
+pub fn install_dialogs(ctx: &egui::Context, rt: &Runtime, discovery: Option<Arc<dyn Discovery>>) {
+    let dir = rt.config.data_dir().clone();
+    settings::install(
+        ctx,
+        settings::SettingsServices {
+            data_dir: dir.root().to_path_buf(),
+        },
+    );
+    add_camera::install(
+        ctx,
+        add_camera::AddCameraServices {
+            store: rt.store.clone(),
+            discovery: discovery.clone(),
+            handle: rt.handle.clone(),
+        },
+    );
+    bridges::install(
+        ctx,
+        bridges::BridgesServices {
+            bridges_root: rt.bridges_root.clone(),
+            logs_dir: dir.logs(),
+            states: rt.bridge_states(),
+            login_steps: rt.login_steps.clone(),
+        },
+    );
+    import::install(
+        ctx,
+        import::ImportServices {
+            data_dir: dir,
+            discovery,
+            handle: rt.handle.clone(),
+        },
+    );
+}
+
+/// `Msg::OpenImport` on first start: a Studio profile is found under `roots` and no import
+/// was recorded in `dir` yet.
+pub fn first_start_dialog(roots: &[PathBuf], dir: &DataDir) -> Option<Msg> {
+    import::should_offer(roots, dir).map(|_| Msg::OpenImport)
+}
 
 /// Startup progress across the first frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +99,13 @@ impl CamDeckApp {
             shell,
             exe_dir,
             phase: Phase::Skeleton,
+        }
+    }
+
+    /// Opens the import dialog when [`first_start_dialog`] offers it.
+    pub fn offer_import(&mut self, roots: &[PathBuf]) {
+        if let Some(msg) = first_start_dialog(roots, self.rt.config.data_dir()) {
+            self.dispatch(vec![msg]);
         }
     }
 
@@ -109,5 +166,97 @@ impl eframe::App for CamDeckApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.rt.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use camdeck_config::model::Config;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_lan::provider::LanProvider;
+
+    use super::*;
+    use crate::state::Dialog;
+
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/studio");
+
+    fn runtime(tokio: &tokio::runtime::Runtime, home: &Path) -> Runtime {
+        let dir = DataDir::resolve(Some(home.join("data").into()), Path::new("E:\\unused"));
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.join("bridges"),
+        )
+    }
+
+    fn tokio_rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime")
+    }
+
+    /// A fake Studio folder from the synthetic fixtures, inside `base`.
+    fn fake_studio(base: &Path) -> PathBuf {
+        let root = base.join("Ezviz Studio");
+        let config = root.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let fixtures = Path::new(FIXTURES);
+        for file in [
+            "AppConfig.ini",
+            "DevInfoConfig.ini",
+            "PlayScene_fakeuser.ini",
+        ] {
+            std::fs::copy(fixtures.join(file), config.join(file)).unwrap();
+        }
+        std::fs::copy(fixtures.join("UserConfig.xml"), root.join("UserConfig.xml")).unwrap();
+        root
+    }
+
+    fn app(tokio: &tokio::runtime::Runtime, home: &Path) -> CamDeckApp {
+        let rt = runtime(tokio, home);
+        let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
+        CamDeckApp::new(state, rt, None, None, home.to_path_buf())
+    }
+
+    #[test]
+    fn dialogs_are_installed_at_startup() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let rt = runtime(&tokio, home.path());
+        let ctx = egui::Context::default();
+        assert!(!settings::installed(&ctx));
+        install_dialogs(&ctx, &rt, None);
+        assert!(settings::installed(&ctx));
+        assert!(add_camera::installed(&ctx));
+        assert!(import::installed(&ctx));
+        assert!(bridges::installed(&ctx));
+    }
+
+    #[test]
+    fn first_start_opens_import_when_studio_found() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let studio = fake_studio(home.path());
+        let mut app = app(&tokio, home.path());
+        app.offer_import(&[home.path().join("missing"), studio]);
+        assert_eq!(app.state.dialogs.open, Some(Dialog::Import));
+    }
+
+    #[test]
+    fn no_studio_means_no_import_dialog() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app(&tokio, home.path());
+        app.offer_import(&[home.path().join("missing")]);
+        assert_eq!(app.state.dialogs.open, None);
     }
 }

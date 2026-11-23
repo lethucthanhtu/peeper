@@ -1,7 +1,10 @@
 //! Owner: T20a. Vietnamese UI strings.
 
+use std::path::Path;
+
 use eframe::egui;
 
+use camdeck_core::error::Error;
 use camdeck_media::path::TileView;
 use camdeck_media::session::{Hint, StateKind};
 
@@ -25,6 +28,34 @@ pub fn tile_text(view: &TileView) -> &'static str {
         StateKind::Paused => "Tạm dừng",
         StateKind::Closed => "Ngoại tuyến",
     }
+}
+
+/// A short Vietnamese name of an error kind; carries no error details, so no secrets.
+pub fn error_kind(e: &Error) -> &'static str {
+    match e {
+        Error::NotSupported { .. } => "không hỗ trợ",
+        Error::Auth { .. } => "xác thực thất bại",
+        Error::Offline { .. } => "ngoại tuyến",
+        Error::Timeout => "hết thời gian chờ",
+        Error::RateLimited { .. } => "bị giới hạn tần suất",
+        Error::Vendor { .. } => "lỗi nhà sản xuất",
+        Error::Incompatible { .. } => "không tương thích",
+        Error::Protocol(_) => "lỗi giao thức",
+        Error::SecretStoreUnavailable(_) => "không truy cập được kho mật khẩu",
+        Error::Media(_) => "lỗi phương tiện",
+        Error::Io(_) => "lỗi đọc ghi",
+        Error::Internal(_) => "lỗi nội bộ",
+    }
+}
+
+/// Banner after a snapshot was saved.
+pub fn snapshot_saved(path: &Path) -> String {
+    format!("Đã lưu ảnh: {}", path.display())
+}
+
+/// Banner after a snapshot failed.
+pub fn snapshot_failed(e: &Error) -> String {
+    format!("Chụp ảnh thất bại: {}.", error_kind(e))
 }
 
 /// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render. If it cannot be
@@ -56,4 +87,32 @@ pub fn install_fonts(ctx: &egui::Context) {
         .or_default()
         .push("segoeui".to_owned());
     ctx.set_fonts(defs);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_banners_are_vietnamese() {
+        let path = Path::new("E:/snaps/cam.jpg");
+        assert_eq!(
+            snapshot_saved(path),
+            format!("Đã lưu ảnh: {}", path.display())
+        );
+        assert_eq!(
+            snapshot_failed(&Error::Timeout),
+            "Chụp ảnh thất bại: hết thời gian chờ."
+        );
+    }
+
+    #[test]
+    fn error_kind_hides_details() {
+        let e = Error::Vendor {
+            code: "1".into(),
+            message: "FAKE-PASSWORD".into(),
+        };
+        assert_eq!(error_kind(&e), "lỗi nhà sản xuất");
+        assert!(!snapshot_failed(&e).contains("FAKE-PASSWORD"));
+    }
 }

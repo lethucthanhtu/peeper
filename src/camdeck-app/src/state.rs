@@ -13,8 +13,9 @@ use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{DecodeMode, StreamId};
 use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
-use camdeck_core::traits::PtzVelocity;
+use camdeck_core::traits::{Preset, PtzVelocity};
 use camdeck_media::path::TileView;
+use camdeck_media::session::StateKind;
 
 /// A PTZ preset token; core calls it [`PresetId`].
 pub type PresetToken = PresetId;
@@ -140,6 +141,8 @@ pub enum Msg {
     NextPage,
     PrevPage,
     TileUpdate(DeviceId, TileView),
+    /// PTZ presets fetched for a device after its tile went live.
+    PresetsLoaded(DeviceId, Vec<Preset>),
     StreamChosen(DeviceId, StreamId),
     Retry(DeviceId),
     EphemeralSecret(DeviceId, SecretString),
@@ -174,6 +177,8 @@ pub enum Effect {
     WriteImportDone(ImportDone),
     StartTile(DeviceId),
     StopTile(DeviceId),
+    /// Fetch the PTZ presets of a device that just went live.
+    FetchPresets(DeviceId),
     SwitchStream(DeviceId, StreamId),
     RetryTile(DeviceId),
     SetEphemeral(DeviceId, SecretString),
@@ -204,6 +209,8 @@ pub struct AppState {
     pub settings: SettingsView,
     /// Last stream sent per device, so `StreamChosen` switches only on change.
     pub chosen: HashMap<DeviceId, StreamId>,
+    /// PTZ presets per device, fetched when its tile goes live.
+    pub presets: HashMap<DeviceId, Vec<Preset>>,
 }
 
 impl AppState {
@@ -229,6 +236,7 @@ impl AppState {
                 snapshots_default: dir.snapshots_default(),
             },
             chosen: HashMap::new(),
+            presets: HashMap::new(),
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen
@@ -367,6 +375,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             };
             *slot = cam.into();
             state.chosen.remove(&id);
+            state.presets.remove(&id);
             vec![
                 Effect::SaveConfig,
                 Effect::StopTile(id.clone()),
@@ -391,6 +400,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.tiles.remove(&id);
             state.chosen.remove(&id);
+            state.presets.remove(&id);
             vec![Effect::StopTile(id), Effect::SaveConfig, Effect::SaveLayout]
         }
         Msg::ImportCameras(cams, done) => {
@@ -463,8 +473,24 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::TileUpdate(id, view) => {
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            let was_live = state
+                .tiles
+                .get(&id)
+                .is_some_and(|v| v.state == StateKind::Live);
+            let live = view.state == StateKind::Live;
+            state.tiles.insert(id.clone(), view);
+            if live && !was_live {
+                vec![Effect::FetchPresets(id)]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::PresetsLoaded(id, list) => {
             if state.camera(&id).is_some() {
-                state.tiles.insert(id, view);
+                state.presets.insert(id, list);
             }
             Vec::new()
         }

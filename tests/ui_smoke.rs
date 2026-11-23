@@ -215,3 +215,34 @@ fn tile_update_shows_vietnamese_text() {
     assert_eq!(tile_text(&view(StateKind::Closed)), "Ngoại tuyến");
     assert_eq!(tile_text(&view(StateKind::Live)), "");
 }
+
+#[test]
+fn presets_fetched_once_when_tile_goes_live() {
+    use camdeck_core::ids::PresetId;
+    use camdeck_core::traits::Preset;
+
+    let mut s = with(&["a"]);
+    let fetches = |fx: &[Effect]| {
+        fx.iter()
+            .filter(|e| matches!(e, Effect::FetchPresets(id) if id == &did("a")))
+            .count()
+    };
+    let fx = update(&mut s, Msg::TileUpdate(did("a"), view(StateKind::Opening)));
+    assert_eq!(fetches(&fx), 0);
+    let fx = update(&mut s, Msg::TileUpdate(did("a"), view(StateKind::Live)));
+    assert_eq!(fetches(&fx), 1);
+    let fx = update(&mut s, Msg::TileUpdate(did("a"), view(StateKind::Live)));
+    assert_eq!(fetches(&fx), 0, "staying live does not refetch");
+
+    let list = vec![Preset {
+        id: PresetId::new("1"),
+        name: "Cổng".into(),
+    }];
+    update(&mut s, Msg::PresetsLoaded(did("a"), list.clone()));
+    assert_eq!(s.presets.get(&did("a")), Some(&list));
+    update(&mut s, Msg::PresetsLoaded(did("gone"), list));
+    assert!(!s.presets.contains_key(&did("gone")));
+
+    update(&mut s, Msg::RemoveCamera(did("a")));
+    assert!(s.presets.is_empty());
+}

@@ -11,7 +11,7 @@ use eframe::egui;
 
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::DeviceId;
-use camdeck_core::traits::PtzVelocity;
+use camdeck_core::traits::{Preset, PtzVelocity};
 
 use crate::state::{AppState, Msg, PtzCmd};
 
@@ -99,14 +99,17 @@ struct PtzMemory {
 /// PTZ overlay of one tile, drawn over the tile rect.
 pub fn show(
     ui: &mut egui::Ui,
-    _state: &AppState,
+    state: &AppState,
     id: &DeviceId,
     caps: Option<&Capabilities>,
 ) -> Vec<Msg> {
     let controls = caps.map(ptz_controls).unwrap_or_default();
     let mut msgs = Vec::new();
     if controls.presets {
-        presets(ui, id);
+        let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
+        if let Some(p) = presets(ui, id, list) {
+            msgs.push(preset_goto(id, p));
+        }
     }
     if !controls.arrows {
         return msgs;
@@ -195,20 +198,35 @@ fn arrows(ui: &mut egui::Ui, id: &DeviceId) -> HeldKeys {
     held
 }
 
-/// The presets dropdown. `AppState` carries no preset list yet (wiring does not fetch
-/// `Ptz::presets`), so it shows a disabled placeholder until one is available.
-fn presets(ui: &mut egui::Ui, id: &DeviceId) {
+/// The message that moves a camera to a preset picked in the dropdown.
+pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
+    Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
+}
+
+/// The presets dropdown, filled by wiring when the tile goes live; returns the preset
+/// picked this frame. A disabled placeholder shows while the list is empty.
+fn presets<'a>(ui: &mut egui::Ui, id: &DeviceId, list: &'a [Preset]) -> Option<&'a Preset> {
+    let mut picked = None;
     egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
         .selected_text("Điểm đặt")
         .show_ui(ui, |ui| {
-            ui.add_enabled(false, egui::Label::new("Chưa có điểm đặt"));
+            if list.is_empty() {
+                ui.add_enabled(false, egui::Label::new("Chưa có điểm đặt"));
+            }
+            for p in list {
+                if ui.selectable_label(false, &p.name).clicked() {
+                    picked = Some(p);
+                }
+            }
         });
+    picked
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use camdeck_core::caps::PtzCaps;
+    use camdeck_core::ids::PresetId;
 
     fn moved(cmd: Option<PtzCmd>) -> bool {
         matches!(cmd, Some(PtzCmd::Move(_)))
@@ -294,6 +312,19 @@ mod tests {
                 presets: true
             }
         );
+    }
+
+    #[test]
+    fn picking_a_preset_sends_goto() {
+        let id = DeviceId::new("cam-1");
+        let p = Preset {
+            id: PresetId::new("7"),
+            name: "Cổng".into(),
+        };
+        assert!(matches!(
+            preset_goto(&id, &p),
+            Msg::Ptz(d, PtzCmd::Goto(t)) if d == id && t == PresetId::new("7")
+        ));
     }
 
     #[test]

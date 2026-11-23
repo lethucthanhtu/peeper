@@ -67,6 +67,11 @@ pub fn install(ctx: &egui::Context, services: ImportServices) {
     ctx.data_mut(|d| d.insert_temp(services_id(), Arc::new(services)));
 }
 
+/// Whether [`install`] ran for this context.
+pub fn installed(ctx: &egui::Context) -> bool {
+    services(ctx).is_some()
+}
+
 fn services(ctx: &egui::Context) -> Option<Arc<ImportServices>> {
     ctx.data(|d| d.get_temp::<Arc<ImportServices>>(services_id()))
 }
