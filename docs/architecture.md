@@ -3,6 +3,7 @@
 Status: accepted for v1 (2026-11-22), revised after the design reviews
 (`docs/reviews/`). Design: `docs/superpowers/specs/2026-11-22-camdeck-design.md`.
 Decisions: `docs/adr/`. Bridge wire format: `docs/bridge-protocol.md`.
+Diagrams: `docs/diagrams/README.md`.
 
 This document fixes the module boundaries and the provider seams. AGENTS.md forbids
 abstractions beyond the seams defined here, so anything not listed below is an
