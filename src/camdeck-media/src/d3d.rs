@@ -1,1 +1,432 @@
 //! Owner: T11. D3D11 helpers.
+//!
+//! The real GPU side of the decode path: first non-software DXGI adapter, a D3D11 device
+//! with video and BGRA support (multithread protected), the decoder profile probe behind
+//! [`D3d11Probe`], and the [`D3d11Factory`] that the `DeviceManager` uses to (re)create the
+//! shared device. The FFmpeg hardware device context is not built here; the pipeline builds
+//! it from the raw `ID3D11Device` (see [`GpuDevice::d3d11_device`]).
+//!
+//! With the `fault-injection` feature, `CAMDECK_FAULT=device_lost_after=N` makes the first
+//! device created by a [`D3d11Factory`] report `DXGI_ERROR_DEVICE_REMOVED` once the decoder
+//! has reported `N` hardware frames through [`fault_tick`]. The recreated device is healthy.
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use camdeck_core::caps::Codec;
+use camdeck_core::error::Error;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_DECODER_PROFILE_H264_VLD_NOFGT, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
+    D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, D3D11_SDK_VERSION, D3D11_VIDEO_DECODER_DESC,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11VideoDevice,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
+    IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1,
+};
+use windows::core::{GUID, Interface};
+
+use crate::device_manager::{DeviceFactory, GpuDevice};
+use crate::path::{AdapterInfo, GpuProbe, Profile, WARP_VENDOR_ID};
+
+/// `true` for WARP / the Microsoft Basic Render Driver and anything flagged as a software
+/// adapter (`DXGI_ADAPTER_FLAG_SOFTWARE`).
+pub fn is_software_adapter(dxgi_flags: u32, vendor_id: u32) -> bool {
+    (dxgi_flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0 || vendor_id == WARP_VENDOR_ID
+}
+
+fn internal(context: &str, e: &windows::core::Error) -> Error {
+    Error::Internal(format!("{context}: {e}"))
+}
+
+/// First non-software adapter in DXGI enumeration order.
+fn pick_adapter() -> Result<(IDXGIAdapter1, AdapterInfo), Error> {
+    // SAFETY: plain factory creation call with no pointer arguments.
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }
+        .map_err(|e| internal("DXGI factory", &e))?;
+
+    for index in 0u32.. {
+        // SAFETY: `factory` is a live COM interface; `index` is a plain value.
+        let adapter = match unsafe { factory.EnumAdapters1(index) } {
+            Ok(a) => a,
+            Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
+            Err(e) => return Err(internal("DXGI adapter enumeration", &e)),
+        };
+        // SAFETY: `adapter` is a live COM interface; `GetDesc1` takes no arguments.
+        let desc: DXGI_ADAPTER_DESC1 =
+            unsafe { adapter.GetDesc1() }.map_err(|e| internal("DXGI adapter description", &e))?;
+        if is_software_adapter(desc.Flags, desc.VendorId) {
+            continue;
+        }
+        let len = desc
+            .Description
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(desc.Description.len());
+        let info = AdapterInfo {
+            vendor_id: desc.VendorId,
+            software: false,
+            name: String::from_utf16_lossy(&desc.Description[..len]),
+        };
+        return Ok((adapter, info));
+    }
+    Err(Error::Internal("no hardware DXGI adapter".into()))
+}
+
+/// The shared D3D11 device on the first hardware adapter.
+pub struct D3d11Device {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    adapter: AdapterInfo,
+    /// Report device removal once `fault_frames() >= n`.
+    #[cfg(feature = "fault-injection")]
+    fault_after: Option<u64>,
+}
+
+// SAFETY: multithread protection is enabled on the device at creation, and D3D11 devices
+// are free-threaded; the COM pointers can be used and released from any thread.
+unsafe impl Send for D3d11Device {}
+// SAFETY: see the `Send` impl above.
+unsafe impl Sync for D3d11Device {}
+
+impl fmt::Debug for D3d11Device {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("D3d11Device")
+            .field("adapter", &self.adapter)
+            .finish_non_exhaustive()
+    }
+}
+
+impl D3d11Device {
+    /// Creates the device on the first non-software adapter (video and BGRA support,
+    /// multithread protected).
+    pub fn create() -> Result<Arc<Self>, Error> {
+        Self::build().map(Arc::new)
+    }
+
+    fn build() -> Result<Self, Error> {
+        let (adapter, info) = pick_adapter()?;
+        // `IDXGIAdapter1` derefs to `IDXGIAdapter`.
+        let adapter_base: &IDXGIAdapter = &adapter;
+        let mut device: Option<ID3D11Device> = None;
+        let mut context: Option<ID3D11DeviceContext> = None;
+        // SAFETY: `adapter_base` is a live adapter (driver type UNKNOWN requires it) and the
+        // out pointers refer to locals that outlive the call.
+        unsafe {
+            D3D11CreateDevice(
+                Some(adapter_base),
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        }
+        .map_err(|e| internal("D3D11CreateDevice", &e))?;
+        let device =
+            device.ok_or_else(|| Error::Internal("D3D11CreateDevice returned no device".into()))?;
+        let context = context
+            .ok_or_else(|| Error::Internal("D3D11CreateDevice returned no context".into()))?;
+
+        let multithread: ID3D10Multithread = device
+            .cast()
+            .map_err(|e| internal("ID3D10Multithread", &e))?;
+        // SAFETY: `multithread` is a live COM interface; the call only flips a device flag.
+        // The returned previous state is not needed.
+        let _ = unsafe { multithread.SetMultithreadProtected(true) };
+
+        tracing::info!(
+            adapter = %info.name,
+            vendor_id = info.vendor_id,
+            "D3D11 device created"
+        );
+        Ok(Self {
+            device,
+            context,
+            adapter: info,
+            #[cfg(feature = "fault-injection")]
+            fault_after: None,
+        })
+    }
+
+    pub fn device(&self) -> &ID3D11Device {
+        &self.device
+    }
+
+    pub fn context(&self) -> &ID3D11DeviceContext {
+        &self.context
+    }
+
+    pub fn adapter(&self) -> &AdapterInfo {
+        &self.adapter
+    }
+}
+
+impl GpuDevice for D3d11Device {
+    fn removed_reason(&self) -> Option<i32> {
+        #[cfg(feature = "fault-injection")]
+        if self.fault_after.is_some_and(|n| fault_frames() >= n) {
+            return Some(windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED.0);
+        }
+        // SAFETY: `device` is a live COM interface; the call takes no arguments.
+        match unsafe { self.device.GetDeviceRemovedReason() } {
+            Ok(()) => None,
+            Err(e) => Some(e.code().0),
+        }
+    }
+
+    fn d3d11_device(&self) -> Option<ID3D11Device> {
+        Some(self.device.clone())
+    }
+}
+
+/// Creates [`D3d11Device`]s. Under `fault-injection` it reads `CAMDECK_FAULT` once in
+/// [`D3d11Factory::new`] and applies the threshold to the first device only.
+#[derive(Debug)]
+pub struct D3d11Factory {
+    #[cfg(feature = "fault-injection")]
+    fault_after: Option<u64>,
+    /// `true` until the first device has consumed the threshold.
+    #[cfg(feature = "fault-injection")]
+    fault_pending: std::sync::atomic::AtomicBool,
+}
+
+impl D3d11Factory {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(feature = "fault-injection")]
+            fault_after: std::env::var("CAMDECK_FAULT")
+                .ok()
+                .and_then(|spec| parse_fault(&spec)),
+            #[cfg(feature = "fault-injection")]
+            fault_pending: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+
+impl Default for D3d11Factory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DeviceFactory for D3d11Factory {
+    #[cfg(not(feature = "fault-injection"))]
+    fn create(&self) -> Result<Arc<dyn GpuDevice>, Error> {
+        let device: Arc<dyn GpuDevice> = D3d11Device::create()?;
+        Ok(device)
+    }
+
+    #[cfg(feature = "fault-injection")]
+    fn create(&self) -> Result<Arc<dyn GpuDevice>, Error> {
+        let take = self.fault_after.is_some()
+            && self
+                .fault_pending
+                .swap(false, std::sync::atomic::Ordering::SeqCst);
+        let mut device = match D3d11Device::build() {
+            Ok(d) => d,
+            Err(e) => {
+                if take {
+                    // Nothing was created; the next attempt is still the first device.
+                    self.fault_pending
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                return Err(e);
+            }
+        };
+        if take {
+            device.fault_after = self.fault_after;
+            tracing::warn!(after = ?self.fault_after, "fault injection: this device will report loss");
+        }
+        let device: Arc<dyn GpuDevice> = Arc::new(device);
+        Ok(device)
+    }
+}
+
+/// Parses `device_lost_after=N` (the `CAMDECK_FAULT` value).
+#[cfg(feature = "fault-injection")]
+fn parse_fault(spec: &str) -> Option<u64> {
+    spec.trim()
+        .strip_prefix("device_lost_after=")?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Hardware frames reported by the decoder since start (or the last [`fault_reset`]).
+static FAULT_FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// The decoder calls this once per decoded hardware frame. Counts only under the
+/// `fault-injection` feature.
+#[cfg(feature = "fault-injection")]
+#[inline]
+pub fn fault_tick() {
+    FAULT_FRAMES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The decoder calls this once per decoded hardware frame. Counts only under the
+/// `fault-injection` feature.
+#[cfg(not(feature = "fault-injection"))]
+#[inline]
+pub fn fault_tick() {}
+
+/// Frames counted by [`fault_tick`]; always 0 without the `fault-injection` feature.
+pub fn fault_frames() -> u64 {
+    FAULT_FRAMES.load(Ordering::Relaxed)
+}
+
+/// Resets the frame counter (tests).
+#[cfg(feature = "fault-injection")]
+pub fn fault_reset() {
+    FAULT_FRAMES.store(0, Ordering::Relaxed);
+}
+
+/// D3D11 decoder profile GUID and output format that serve this codec and profile.
+/// H.264 `Other` (Baseline, Main) uses the same VLD decoder as High.
+fn decoder_profile(codec: Codec, profile: Profile) -> Option<(GUID, DXGI_FORMAT)> {
+    match (codec, profile) {
+        (Codec::H264, Profile::H264High | Profile::Other) => {
+            Some((D3D11_DECODER_PROFILE_H264_VLD_NOFGT, DXGI_FORMAT_NV12))
+        }
+        (Codec::H265, Profile::HevcMain) => {
+            Some((D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, DXGI_FORMAT_NV12))
+        }
+        (Codec::H265, Profile::HevcMain10) => {
+            Some((D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, DXGI_FORMAT_P010))
+        }
+        _ => None,
+    }
+}
+
+/// The real [`GpuProbe`]: asks the D3D11 video device what it can decode.
+#[derive(Clone, Debug)]
+pub struct D3d11Probe {
+    device: Option<Arc<D3d11Device>>,
+}
+
+impl D3d11Probe {
+    /// `None` means the device could not be created: no adapter, nothing supported.
+    pub fn new(device: Option<Arc<D3d11Device>>) -> Self {
+        Self { device }
+    }
+}
+
+impl GpuProbe for D3d11Probe {
+    fn adapter(&self) -> Result<AdapterInfo, Error> {
+        match &self.device {
+            Some(d) => Ok(d.adapter().clone()),
+            None => Err(Error::Internal("no D3D11 device".into())),
+        }
+    }
+
+    fn supports(&self, codec: Codec, profile: Profile, w: u32, h: u32) -> bool {
+        let Some(dev) = &self.device else {
+            return false;
+        };
+        let Some((guid, format)) = decoder_profile(codec, profile) else {
+            return false;
+        };
+        let Ok(video) = dev.device().cast::<ID3D11VideoDevice>() else {
+            return false;
+        };
+        // SAFETY: `video` is a live COM interface; `&guid` points to a valid GUID for the
+        // duration of the call.
+        let format_ok = unsafe { video.CheckVideoDecoderFormat(&guid, format) }
+            .is_ok_and(|supported| supported.as_bool());
+        if !format_ok {
+            return false;
+        }
+        let desc = D3D11_VIDEO_DECODER_DESC {
+            Guid: guid,
+            SampleWidth: w,
+            SampleHeight: h,
+            OutputFormat: format,
+        };
+        // SAFETY: `video` is a live COM interface; `&desc` points to a valid descriptor for
+        // the duration of the call.
+        unsafe { video.GetVideoDecoderConfigCount(&desc) }.is_ok_and(|count| count > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn software_adapter_detection() {
+        let soft = DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32;
+        assert!(is_software_adapter(soft, 0x10DE));
+        assert!(is_software_adapter(0, 0x1414));
+        assert!(!is_software_adapter(0, 0x10DE));
+    }
+
+    #[test]
+    fn decoder_profile_mapping() {
+        let nv12 = DXGI_FORMAT_NV12;
+        let h264 = Some((D3D11_DECODER_PROFILE_H264_VLD_NOFGT, nv12));
+        assert_eq!(decoder_profile(Codec::H264, Profile::H264High), h264);
+        assert_eq!(decoder_profile(Codec::H264, Profile::Other), h264);
+        assert_eq!(
+            decoder_profile(Codec::H265, Profile::HevcMain),
+            Some((D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, nv12))
+        );
+        assert_eq!(
+            decoder_profile(Codec::H265, Profile::HevcMain10),
+            Some((D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, DXGI_FORMAT_P010))
+        );
+        assert_eq!(decoder_profile(Codec::H264, Profile::HevcMain), None);
+        assert_eq!(decoder_profile(Codec::H264, Profile::HevcMain10), None);
+        assert_eq!(decoder_profile(Codec::H265, Profile::H264High), None);
+        assert_eq!(decoder_profile(Codec::H265, Profile::Other), None);
+    }
+
+    #[cfg(feature = "fault-injection")]
+    #[test]
+    fn parse_fault_specs() {
+        assert_eq!(parse_fault("device_lost_after=30"), Some(30));
+        assert_eq!(parse_fault(" device_lost_after=0 "), Some(0));
+        assert_eq!(parse_fault(""), None);
+        assert_eq!(parse_fault("foo"), None);
+        assert_eq!(parse_fault("device_lost_after="), None);
+        assert_eq!(parse_fault("device_lost_after=x"), None);
+        assert_eq!(parse_fault("device_lost_after=-1"), None);
+    }
+
+    #[test]
+    fn probe_without_device_supports_nothing() {
+        let probe = D3d11Probe::new(None);
+        assert!(matches!(probe.adapter(), Err(Error::Internal(_))));
+        for (codec, profile) in [
+            (Codec::H264, Profile::H264High),
+            (Codec::H264, Profile::Other),
+            (Codec::H265, Profile::HevcMain),
+            (Codec::H265, Profile::HevcMain10),
+        ] {
+            assert!(!probe.supports(codec, profile, 1920, 1080));
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a real GPU"]
+    fn real_gpu_smoke() {
+        let device = D3d11Device::create().expect("device");
+        assert!(!device.adapter().is_software());
+        assert!(!device.adapter().name.is_empty());
+        assert!(device.removed_reason().is_none());
+        assert!(device.d3d11_device().is_some());
+        let probe = D3d11Probe::new(Some(device));
+        assert!(probe.adapter().is_ok());
+        // Capability depends on the GPU; just make sure the probe runs.
+        let h264 = probe.supports(Codec::H264, Profile::H264High, 1920, 1080);
+        println!("H.264 High 1080p hardware decode: {h264}");
+    }
+}
