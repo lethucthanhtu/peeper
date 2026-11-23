@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "label": "hw-h265-k0",
+  "decode_requested": "hw",
+  "knobs": {
+    "level": 0,
+    "bufs_per_tile": 2,
+    "queue_depth": 32,
+    "extra_hw_frames": 2,
+    "cpu_threads": 2
+  },
+  "adapter": {
+    "description": "NVIDIA GeForce RTX 5070",
+    "vendor_id": 4318,
+    "device_id": 12036,
+    "driver_version": "32.0.16.2124",
+    "dedicated_video_memory_mb": 11943,
+    "is_software": false
+  },
+  "logical_cores": 20,
+  "tiles": [
+    {
+      "source": "rtsp://127.0.0.1:8554/s1-h265",
+      "codec": "h265",
+      "width": 2560,
+      "height": 1440,
+      "decode_used": "d3d11va",
+      "time_to_first_frame_ms": 3110,
+      "frames_presented": 150,
+      "frames_decoded": 150,
+      "frames_dropped_slot": 0,
+      "frames_dropped_nobuf": 0,
+      "aus_skipped": 29,
+      "decode_errors": 0,
+      "fps_live": 14.755157472189993,
+      "error": null
+    },
+    {
+      "source": "rtsp://127.0.0.1:8554/s1-h265",
+      "codec": "h265",
+      "width": 2560,
+      "height": 1440,
+      "decode_used": "d3d11va",
+      "time_to_first_frame_ms": 3111,
+      "frames_presented": 150,
+      "frames_decoded": 150,
+      "frames_dropped_slot": 0,
+      "frames_dropped_nobuf": 0,
+      "aus_skipped": 29,
+      "decode_errors": 0,
+      "fps_live": 14.755157472189993,
+      "error": null
+    }
+  ],
+  "samples": [
+    {
+      "t_live_s": 0.0037687,
+      "private_ws_mb": 131.15234375,
+      "working_set_mb": 189.0078125,
+      "cpu_pct": 0.0,
+      "gpu_local_mb": 320.5078125
+    },
+    {
+      "t_live_s": 1.0252977,
+      "private_ws_mb": 169.81640625,
+      "working_set_mb": 227.7109375,
+      "cpu_pct": 1.6045489629369118,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 2.0199259,
+      "private_ws_mb": 170.08203125,
+      "working_set_mb": 227.98046875,
+      "cpu_pct": 0.5496575313208053,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 3.0299543,
+      "private_ws_mb": 166.51953125,
+      "working_set_mb": 224.421875,
+      "cpu_pct": 0.15472562764388964,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 4.0228369,
+      "private_ws_mb": 166.63671875,
+      "working_set_mb": 224.5390625,
+      "cpu_pct": 1.1811592661799541,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 5.0184355,
+      "private_ws_mb": 166.63671875,
+      "working_set_mb": 224.54296875,
+      "cpu_pct": 0.23532767703494054,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 6.0294352,
+      "private_ws_mb": 166.71875,
+      "working_set_mb": 224.62890625,
+      "cpu_pct": 0.07722972980320233,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 7.0212407,
+      "private_ws_mb": 166.71875,
+      "working_set_mb": 224.62890625,
+      "cpu_pct": 0.9458280156780452,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 8.0191349,
+      "private_ws_mb": 165.72265625,
+      "working_set_mb": 223.6328125,
+      "cpu_pct": 0.1565672208461564,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 9.0221883,
+      "private_ws_mb": 165.72265625,
+      "working_set_mb": 223.6328125,
+      "cpu_pct": 0.7009970533448663,
+      "gpu_local_mb": 322.5078125
+    },
+    {
+      "t_live_s": 10.098164,
+      "private_ws_mb": 165.73828125,
+      "working_set_mb": 223.6484375,
+      "cpu_pct": 0.14531797572664334,
+      "gpu_local_mb": 322.5078125
+    }
+  ],
+  "time_to_first_window_ms": 1094,
+  "time_to_live_ms": 3111,
+  "private_ws_mb_at_60s": null,
+  "private_ws_growth_mb_30_60": null,
+  "peak_private_ws_mb": 170.08203125,
+  "cpu_pct_30_60": null,
+  "copy_cpu_pct": null,
+  "copy_core_pct": null,
+  "gpu_local_mb_at_60s": null,
+  "latency_present_ms": {
+    "p50": 3.999,
+    "p95": 5.349,
+    "p99": 5.97,
+    "max": 6.912
+  },
+  "latency_decode_ms": {
+    "p50": 3.112,
+    "p95": 3.715,
+    "p99": 3.951,
+    "max": 4.374
+  },
+  "error": null
+}

@@ -1,0 +1,1 @@
+{"adapter":{"dedicated_video_memory_mb":11943,"description":"NVIDIA GeForce RTX 5070","device_id":12036,"driver_version":"32.0.16.2124","is_software":false,"vendor_id":4318},"profiles":[["h264_vld_nofgt",true],["hevc_vld_main",true],["hevc_vld_main10",true]]}

@@ -484,7 +484,7 @@ owner's PC (the 2 H8c cameras, or two MediaMTX 2K test streams if the cameras ar
 ready), after the owner's GPU characterisation (design spec §11). It builds the thinnest
 slice: retina → FFmpeg D3D11VA → VideoProcessor → readback → egui, two tiles. It records
 PrivateWorkingSetSize after 60 s, CPU %, GPU memory, the decode path chosen, and the same
-numbers for the CPU path. Results go to `docs/spikes/s1.md`.
+numbers for the CPU path. Results go to `docs/spikes/s1-results.md`.
 
 | S1 result (hw path, 2 × 2K, after 60 s) | Decision |
 |---|---|
