@@ -1,0 +1,613 @@
+//! HTTP client for the EZVIZ cloud API (`CloudApi` over reqwest + rustls/ring).
+//!
+//! Secrets: the password is sent only as lowercase MD5 hex, session ids travel in
+//! a sensitive header, and no error text ever carries a URL, a form body or a
+//! response body. Every host that receives a session id passed the EZVIZ-domain
+//! check in `region.rs`.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use md5::{Digest, Md5};
+use reqwest::header::HeaderValue;
+use reqwest::{Client, Method, RequestBuilder, StatusCode, redirect};
+use secrecy::{ExposeSecret, SecretString};
+use serde::Deserialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::region;
+use super::wire::{
+    LoginPayload, PagelistPayload, RefreshPayload, meta_code, supports_ptz, usable_ip,
+};
+use super::{
+    ApiError, BoxFut, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest,
+    PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
+};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const USER_AGENT: &str = "okhttp/3.12.1";
+
+/// Region redirects (code 1100) followed during one login.
+const MAX_LOGIN_ATTEMPTS: usize = 3;
+const PAGE_LIMIT: u32 = 30;
+const MAX_PAGES: u32 = 50;
+
+/// `msgType` of a login that carries a verification code. pyezvizapi pairs the
+/// `/v3/sms/nologin/checkcode` endpoint with channel 3 (code sent by e-mail).
+const MFA_LOGIN_CHANNEL: &str = "3";
+/// Base64 of "Hassio", the client name pyezvizapi sends as `cuName`.
+const CU_NAME: &str = "SGFzc2lv";
+
+const LOGIN_PATH: &str = "/v3/users/login/v5";
+const SEND_CODE_PATH: &str = "/v3/sms/nologin/checkcode";
+const REFRESH_PATH: &str = "/v3/apigateway/login";
+const LOGOUT_PATH: &str = "/v3/users/logout/v2";
+const PAGELIST_PATH: &str = "/v3/userdevices/v1/resources/pagelist";
+
+/// Headers the official client sends on every call (`sessionId` and
+/// `featureCode` are added separately).
+const COMMON_HEADERS: [(&str, &str); 9] = [
+    ("clientType", "3"),
+    ("osVersion", ""),
+    ("clientVersion", ""),
+    ("netType", "WIFI"),
+    ("customno", "1000001"),
+    ("ssid", ""),
+    ("clientNo", "web_site"),
+    ("appId", "ys7"),
+    ("language", "en_GB"),
+];
+
+/// Installs the `ring` crypto provider for rustls. Idempotent: a provider that is
+/// already installed is kept.
+pub fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+enum Base {
+    /// `https://{host}{path}` with the host chosen per account.
+    Cloud,
+    /// `{base}{path}` for every call (tests).
+    Fixed(String),
+}
+
+pub struct HttpApi {
+    client: Client,
+    base: Base,
+    /// Host each account's login ended on, so `send_mfa_code` reaches the region
+    /// found by a redirect. Keyed by lowercase account.
+    login_hosts: Mutex<HashMap<String, String>>,
+}
+
+impl HttpApi {
+    /// Talks to the real EZVIZ hosts.
+    pub fn new() -> Result<Self, ApiError> {
+        Self::build(Base::Cloud, REQUEST_TIMEOUT)
+    }
+
+    /// Sends every request to `base` (for example a wiremock server), keeping the
+    /// request paths. No real host is contacted.
+    pub fn with_base_url(base: &str) -> Result<Self, ApiError> {
+        Self::with_base_url_and_timeout(base, REQUEST_TIMEOUT)
+    }
+
+    /// Like [`HttpApi::with_base_url`] with a custom request timeout.
+    pub fn with_base_url_and_timeout(base: &str, timeout: Duration) -> Result<Self, ApiError> {
+        let base = base.trim().trim_end_matches('/');
+        if !(base.starts_with("http://") || base.starts_with("https://")) {
+            return Err(ApiError::Protocol(
+                "base URL must start with http:// or https://".into(),
+            ));
+        }
+        Self::build(Base::Fixed(base.to_string()), timeout)
+    }
+
+    fn build(base: Base, timeout: Duration) -> Result<Self, ApiError> {
+        install_crypto_provider();
+        let client = Client::builder()
+            .tls_backend_rustls()
+            .user_agent(USER_AGENT)
+            .timeout(timeout)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(redirect::Policy::none())
+            .build()
+            .map_err(|_| ApiError::Protocol("HTTP client could not be built".into()))?;
+        Ok(Self {
+            client,
+            base,
+            login_hosts: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn builder(
+        &self,
+        method: Method,
+        host: &str,
+        path: &str,
+        feature_code: &str,
+        session_id: Option<&SecretString>,
+    ) -> Result<RequestBuilder, ApiError> {
+        let url = match &self.base {
+            Base::Cloud => format!("https://{host}{path}"),
+            Base::Fixed(base) => format!("{base}{path}"),
+        };
+        let mut session_header = match session_id {
+            Some(id) => HeaderValue::from_str(id.expose_secret())
+                .map_err(|_| ApiError::Protocol("session id is not a valid header value".into()))?,
+            None => HeaderValue::from_static(""),
+        };
+        session_header.set_sensitive(true);
+        let mut rb = self
+            .client
+            .request(method, url)
+            .header("featureCode", feature_code)
+            .header("sessionId", session_header);
+        for (name, value) in COMMON_HEADERS {
+            rb = rb.header(name, value);
+        }
+        Ok(rb)
+    }
+
+    /// Host that receives a session's calls. Re-checked on every call so a
+    /// tampered stored `api_domain` cannot send the session id to a foreign host.
+    fn session_host(session: &Session) -> Result<String, ApiError> {
+        region::validated_host(&session.api_domain)
+            .ok_or_else(|| ApiError::Protocol("session API domain is not an EZVIZ host".into()))
+    }
+
+    fn remember_login_host(&self, account: &str, host: &str) {
+        let mut hosts = self.login_hosts.lock().unwrap_or_else(|e| e.into_inner());
+        hosts.insert(account.trim().to_lowercase(), host.to_string());
+    }
+
+    fn login_host(&self, req: &LoginRequest) -> String {
+        let hosts = self.login_hosts.lock().unwrap_or_else(|e| e.into_inner());
+        match hosts.get(&req.account.trim().to_lowercase()) {
+            Some(host) => host.clone(),
+            None => region::host_for(req.region.as_deref()),
+        }
+    }
+
+    async fn exec(&self, rb: RequestBuilder) -> Result<Reply, ApiError> {
+        let response = rb.send().await.map_err(transport_error)?;
+        let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(ApiError::RateLimited);
+        }
+        let bytes = response.bytes().await.map_err(transport_error)?;
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        Ok(Reply { status, body })
+    }
+
+    /// An authorised call: HTTP 401 or result code 401/403 is `SessionExpired`,
+    /// any other non-200 code is mapped by [`map_code`]. Returns the JSON body.
+    async fn authorised(&self, rb: RequestBuilder) -> Result<Value, ApiError> {
+        let reply = self.exec(rb).await?;
+        if reply.status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::SessionExpired);
+        }
+        match reply.code()? {
+            200 => Ok(reply.body),
+            401 | 403 => Err(ApiError::SessionExpired),
+            other => Err(map_code(other)),
+        }
+    }
+
+    async fn login_once(&self, host: &str, req: &LoginRequest) -> Result<Reply, ApiError> {
+        let password_hash = md5_hex(req.password.expose_secret());
+        let sms_code = req.sms_code.as_ref().map(|c| c.expose_secret());
+        let mut form = vec![
+            ("account", req.account.as_str()),
+            ("password", password_hash.as_str()),
+            ("featureCode", req.feature_code.as_str()),
+            (
+                "msgType",
+                if sms_code.is_some() {
+                    MFA_LOGIN_CHANNEL
+                } else {
+                    "0"
+                },
+            ),
+            (
+                "bizType",
+                if sms_code.is_some() {
+                    "TERMINAL_BIND"
+                } else {
+                    ""
+                },
+            ),
+            ("cuName", CU_NAME),
+        ];
+        if let Some(code) = sms_code {
+            form.push(("smsCode", code));
+        }
+        let rb = self
+            .builder(Method::POST, host, LOGIN_PATH, &req.feature_code, None)?
+            .form(&form);
+        self.exec(rb).await
+    }
+
+    async fn login_impl(&self, req: &LoginRequest) -> Result<LoginOutcome, ApiError> {
+        let mut host = region::host_for(req.region.as_deref());
+        for _ in 0..MAX_LOGIN_ATTEMPTS {
+            self.remember_login_host(&req.account, &host);
+            let reply = self.login_once(&host, req).await?;
+            match reply.code()? {
+                200 => {
+                    return session_from_login(reply.body, &host, &req.feature_code)
+                        .map(LoginOutcome::Session);
+                }
+                1100 => host = redirect_host(reply.body)?,
+                6002 => return Ok(LoginOutcome::MfaRequired),
+                1011 | 1012 => return Err(ApiError::MfaWrong),
+                1013 | 1014 | 1226 => return Err(ApiError::Auth),
+                other => return Err(map_code(other)),
+            }
+        }
+        Err(ApiError::Protocol("too many region redirects".into()))
+    }
+
+    async fn send_mfa_code_impl(&self, req: &LoginRequest) -> Result<(), ApiError> {
+        let host = self.login_host(req);
+        let rb = self
+            .builder(Method::POST, &host, SEND_CODE_PATH, &req.feature_code, None)?
+            .form(&[("from", req.account.as_str()), ("bizType", "TERMINAL_BIND")]);
+        let reply = self.exec(rb).await?;
+        match reply.code()? {
+            200 => Ok(()),
+            other => Err(map_code(other)),
+        }
+    }
+
+    async fn refresh_impl(&self, session: &Session) -> Result<Session, ApiError> {
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::PUT,
+                &host,
+                REFRESH_PATH,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .form(&[
+                (
+                    "refreshSessionId",
+                    session.refresh_session_id.expose_secret(),
+                ),
+                ("featureCode", session.feature_code.as_str()),
+            ]);
+        let reply = self.exec(rb).await?;
+        if reply.status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::Auth);
+        }
+        match reply.code()? {
+            200 => {}
+            401 | 403 => return Err(ApiError::Auth),
+            other => return Err(map_code(other)),
+        }
+        let payload = RefreshPayload::deserialize(reply.body)
+            .map_err(|_| ApiError::Protocol("unreadable refresh response".into()))?;
+        let info = payload.session_info.unwrap_or_default();
+        let Some(session_id) = non_empty(info.session_id) else {
+            return Err(ApiError::Protocol(
+                "refresh response without session".into(),
+            ));
+        };
+        // The cloud rotates the refresh id; keep the old one if it is not repeated.
+        let refresh_session_id = match non_empty(info.refresh_session_id) {
+            Some(id) => SecretString::from(id),
+            None => session.refresh_session_id.clone(),
+        };
+        Ok(Session {
+            session_id: SecretString::from(session_id),
+            refresh_session_id,
+            api_domain: session.api_domain.clone(),
+            feature_code: session.feature_code.clone(),
+        })
+    }
+
+    async fn logout_impl(&self, session: &Session) -> Result<(), ApiError> {
+        let host = Self::session_host(session)?;
+        let rb = self.builder(
+            Method::DELETE,
+            &host,
+            LOGOUT_PATH,
+            &session.feature_code,
+            Some(&session.session_id),
+        )?;
+        let reply = self.exec(rb).await?;
+        // A session that is already gone is as good as logged out.
+        if reply.status == StatusCode::UNAUTHORIZED {
+            return Ok(());
+        }
+        match reply.code()? {
+            200 | 401 | 403 => Ok(()),
+            other => Err(map_code(other)),
+        }
+    }
+
+    async fn devices_impl(&self, session: &Session) -> Result<Vec<CloudDevice>, ApiError> {
+        let host = Self::session_host(session)?;
+        let mut devices = Vec::new();
+        for page_no in 0..MAX_PAGES {
+            let offset = (page_no * PAGE_LIMIT).to_string();
+            let limit = PAGE_LIMIT.to_string();
+            let rb = self
+                .builder(
+                    Method::GET,
+                    &host,
+                    PAGELIST_PATH,
+                    &session.feature_code,
+                    Some(&session.session_id),
+                )?
+                .query(&[
+                    ("groupId", "-1"),
+                    ("limit", limit.as_str()),
+                    ("offset", offset.as_str()),
+                    ("filter", "CONNECTION,STATUS,WIFI"),
+                ]);
+            let body = self.authorised(rb).await?;
+            let page = PagelistPayload::deserialize(body)
+                .map_err(|_| ApiError::Protocol("unreadable device list".into()))?;
+            let has_next = page.page.as_ref().is_some_and(|p| p.has_next);
+            for info in page.device_infos {
+                let Some(serial) = non_empty(info.serial) else {
+                    continue;
+                };
+                let local_ip = page
+                    .wifi
+                    .get(&serial)
+                    .and_then(|w| usable_ip(w.address.as_deref()))
+                    .or_else(|| {
+                        page.connection
+                            .get(&serial)
+                            .and_then(|c| usable_ip(c.local_ip.as_deref()))
+                    });
+                devices.push(CloudDevice {
+                    name: non_empty(info.name).unwrap_or_else(|| serial.clone()),
+                    model: non_empty(info.device_type)
+                        .or_else(|| non_empty(info.device_sub_category)),
+                    firmware: non_empty(info.version),
+                    online: info.status == Some(1),
+                    ptz: supports_ptz(info.support_ext.as_ref()),
+                    // Preset support is not read from the cloud in step 1.
+                    presets: false,
+                    local_ip,
+                    serial,
+                });
+            }
+            if !has_next {
+                return Ok(devices);
+            }
+        }
+        Err(ApiError::Protocol(format!(
+            "device list is longer than {MAX_PAGES} pages"
+        )))
+    }
+
+    async fn ptz_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        dir: PtzDirection,
+        action: PtzAction,
+        speed: u8,
+    ) -> Result<(), ApiError> {
+        if !valid_serial(serial) {
+            return Err(ApiError::Protocol("invalid device serial".into()));
+        }
+        let host = Self::session_host(session)?;
+        let command = match dir {
+            PtzDirection::Up => "UP",
+            PtzDirection::Down => "DOWN",
+            PtzDirection::Left => "LEFT",
+            PtzDirection::Right => "RIGHT",
+        };
+        let action = match action {
+            PtzAction::Start => "START",
+            PtzAction::Stop => "STOP",
+        };
+        let speed = speed.clamp(PTZ_SPEED_MIN, PTZ_SPEED_MAX).to_string();
+        let uuid = Uuid::new_v4().to_string();
+        let path = format!("/v3/devices/{serial}/ptzControl");
+        let rb = self
+            .builder(
+                Method::PUT,
+                &host,
+                &path,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .form(&[
+                ("command", command),
+                ("action", action),
+                ("channelNo", "1"),
+                ("speed", speed.as_str()),
+                ("uuid", uuid.as_str()),
+                ("serial", serial),
+            ]);
+        match self.authorised(rb).await {
+            Ok(_) => Ok(()),
+            // 2009 is "device not reachable" on the other device calls.
+            Err(ApiError::Vendor { code }) if code == "2009" => Err(ApiError::DeviceOffline),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl CloudApi for HttpApi {
+    fn login<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<LoginOutcome, ApiError>> {
+        Box::pin(self.login_impl(req))
+    }
+
+    fn send_mfa_code<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.send_mfa_code_impl(req))
+    }
+
+    fn refresh<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>> {
+        Box::pin(self.refresh_impl(s))
+    }
+
+    fn logout<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.logout_impl(s))
+    }
+
+    fn devices<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>> {
+        Box::pin(self.devices_impl(s))
+    }
+
+    fn ptz<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        dir: PtzDirection,
+        action: PtzAction,
+        speed: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.ptz_impl(s, serial, dir, action, speed))
+    }
+
+    fn presets<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
+    fn goto_preset<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+        _index: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+}
+
+struct Reply {
+    status: StatusCode,
+    body: Value,
+}
+
+impl Reply {
+    fn code(&self) -> Result<i64, ApiError> {
+        meta_code(&self.body).ok_or_else(|| {
+            ApiError::Protocol(if self.body.is_null() {
+                format!("HTTP {} without a JSON body", self.status.as_u16())
+            } else {
+                "response without a result code".into()
+            })
+        })
+    }
+}
+
+/// Maps a reqwest error without its Display text, which contains the URL.
+fn transport_error(e: reqwest::Error) -> ApiError {
+    if e.is_timeout() {
+        ApiError::Timeout
+    } else if e.is_connect() {
+        ApiError::Offline("connection failed".into())
+    } else if e.is_builder() {
+        ApiError::Protocol("request could not be built".into())
+    } else {
+        ApiError::Offline("connection lost".into())
+    }
+}
+
+/// Result codes shared by every call. 1400 is the login throttle; the others are
+/// the verification-code throttles pyezvizapi lists.
+fn map_code(code: i64) -> ApiError {
+    match code {
+        1400 | 1041 | 1043 | 1006 | 1026 => ApiError::RateLimited,
+        other => ApiError::Vendor {
+            code: other.to_string(),
+        },
+    }
+}
+
+fn md5_hex(input: &str) -> String {
+    Md5::digest(input.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.is_empty())
+}
+
+/// Device serials go into a URL path, so only plain identifier characters pass.
+fn valid_serial(serial: &str) -> bool {
+    !serial.is_empty()
+        && serial.len() <= 64
+        && serial
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The host a code-1100 login answer points to.
+fn redirect_host(body: Value) -> Result<String, ApiError> {
+    let payload = LoginPayload::deserialize(body)
+        .map_err(|_| ApiError::Protocol("unreadable region redirect".into()))?;
+    payload
+        .login_area
+        .and_then(|a| a.api_domain)
+        .and_then(|d| region::validated_host(&d))
+        .ok_or_else(|| ApiError::Protocol("region redirect without an EZVIZ host".into()))
+}
+
+fn session_from_login(body: Value, host: &str, feature_code: &str) -> Result<Session, ApiError> {
+    let payload = LoginPayload::deserialize(body)
+        .map_err(|_| ApiError::Protocol("unreadable login response".into()))?;
+    let login = payload.login_session.unwrap_or_default();
+    let (Some(session_id), Some(refresh_session_id)) = (
+        non_empty(login.session_id),
+        non_empty(login.refresh_session_id),
+    ) else {
+        return Err(ApiError::Protocol("login response without session".into()));
+    };
+    let api_domain = match payload.login_area.and_then(|a| a.api_domain) {
+        Some(domain) => region::validated_host(&domain)
+            .ok_or_else(|| ApiError::Protocol("login response names a non-EZVIZ host".into()))?,
+        None => host.to_string(),
+    };
+    Ok(Session {
+        session_id: SecretString::from(session_id),
+        refresh_session_id: SecretString::from(refresh_session_id),
+        api_domain,
+        feature_code: feature_code.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn md5_hex_is_lowercase_and_matches_known_vector() {
+        assert_eq!(md5_hex("password"), "5f4dcc3b5aa765d61d8327deb882cf99");
+        assert_eq!(md5_hex(""), "d41d8cd98f00b204e9800998ecf8427e");
+    }
+
+    #[test]
+    fn serial_must_be_a_plain_identifier() {
+        assert!(valid_serial("F12345678"));
+        assert!(valid_serial("AB-12_cd"));
+        assert!(!valid_serial(""));
+        assert!(!valid_serial("../etc"));
+        assert!(!valid_serial("a/b"));
+        assert!(!valid_serial("a?b=c"));
+        assert!(!valid_serial(&"A".repeat(65)));
+    }
+
+    #[test]
+    fn rate_limit_codes_map_and_others_become_vendor() {
+        assert!(matches!(map_code(1400), ApiError::RateLimited));
+        assert!(matches!(map_code(1043), ApiError::RateLimited));
+        assert!(matches!(map_code(1015), ApiError::Vendor { code } if code == "1015"));
+    }
+}

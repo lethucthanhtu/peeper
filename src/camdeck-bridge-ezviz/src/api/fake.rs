@@ -1,0 +1,569 @@
+//! An in-memory EZVIZ cloud for `--fake` mode and the tests.
+//!
+//! It never opens a socket. It records every call so tests can assert on what the bridge
+//! asked the cloud to do (most importantly the PTZ start/stop sequence), and it can make
+//! the session expire or the refresh fail on demand.
+//!
+//! Session ids are `fake-sid-NNNN`. Only the id issued last is valid, so
+//! [`FakeApi::expire_session`] invalidates the current one and a refresh issues the next.
+
+use std::sync::{Mutex, MutexGuard};
+
+use secrecy::{ExposeSecret, SecretString};
+use serde::Deserialize;
+
+use super::{
+    ApiError, BoxFut, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest, PtzAction,
+    PtzDirection, Session,
+};
+
+/// The verification code a fixture with `mfa: true` expects when it names none.
+const DEFAULT_SMS_CODE: &str = "123456";
+/// API host reported by fake sessions. Never contacted.
+const FAKE_API_DOMAIN: &str = "fake-api.invalid";
+
+/// What a fixture file says the login form values are.
+#[derive(Clone, Deserialize)]
+pub struct FakeFields {
+    /// Login name.
+    pub account: String,
+    /// Password.
+    pub password: String,
+    /// Region; empty means none.
+    #[serde(default)]
+    pub region: String,
+}
+
+/// A preset on a fake camera.
+#[derive(Clone, Debug, Deserialize)]
+pub struct FakePresetDef {
+    /// Preset index.
+    pub index: u32,
+    /// Preset name.
+    pub name: String,
+}
+
+/// A fake camera.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FakeDevice {
+    /// Serial number.
+    pub serial: String,
+    /// Display name.
+    pub name: String,
+    /// Model.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Firmware version.
+    #[serde(default)]
+    pub firmware: Option<String>,
+    /// Online now.
+    #[serde(default = "yes")]
+    pub online: bool,
+    /// Supports PTZ.
+    #[serde(default)]
+    pub ptz: bool,
+    /// Presets; a camera with any supports presets.
+    #[serde(default)]
+    pub presets: Vec<FakePresetDef>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A fixture file for `--fake --fixture <path>`.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FakeFixture {
+    /// The account id the conformance runner expects (informational; the bridge derives
+    /// it from the login name).
+    #[serde(default)]
+    pub account_id: String,
+    /// Login form values the fake accepts.
+    pub fields: FakeFields,
+    /// Ask for a verification code after the password.
+    #[serde(default)]
+    pub mfa: bool,
+    /// The verification code accepted; defaults to `123456`.
+    #[serde(default)]
+    pub sms_code: Option<String>,
+    /// Cameras; two defaults when absent.
+    #[serde(default)]
+    pub devices: Option<Vec<FakeDevice>>,
+}
+
+impl FakeFixture {
+    /// `fake-user` / `FAKE-PASSWORD`, no verification code, default cameras.
+    pub fn standard() -> Self {
+        FakeFixture {
+            account_id: super::account_id_for("fake-user"),
+            fields: FakeFields {
+                account: "fake-user".into(),
+                password: "FAKE-PASSWORD".into(),
+                region: String::new(),
+            },
+            mfa: false,
+            sms_code: None,
+            devices: None,
+        }
+    }
+
+    /// Like [`FakeFixture::standard`], but asks for the code `123456`.
+    pub fn with_mfa() -> Self {
+        FakeFixture {
+            mfa: true,
+            ..Self::standard()
+        }
+    }
+
+    /// Parses a fixture file.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        serde_json::from_str(text).map_err(|e| format!("bad fixture: {e}"))
+    }
+}
+
+/// The cameras used when a fixture lists none: one PTZ camera with two presets and one
+/// fixed camera.
+pub fn default_devices() -> Vec<FakeDevice> {
+    vec![
+        FakeDevice {
+            serial: "FAKE0000001".into(),
+            name: "Phòng khách".into(),
+            model: Some("CS-H8c".into()),
+            firmware: Some("V5.3.0".into()),
+            online: true,
+            ptz: true,
+            presets: vec![
+                FakePresetDef {
+                    index: 1,
+                    name: "Cửa".into(),
+                },
+                FakePresetDef {
+                    index: 2,
+                    name: "Sân".into(),
+                },
+            ],
+        },
+        FakeDevice {
+            serial: "FAKE0000002".into(),
+            name: "Cổng".into(),
+            model: Some("CS-C6N".into()),
+            firmware: None,
+            online: true,
+            ptz: false,
+            presets: Vec::new(),
+        },
+    ]
+}
+
+/// One call the bridge made, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FakeCall {
+    /// `login`.
+    Login,
+    /// `send_mfa_code`.
+    SendMfaCode,
+    /// `refresh`.
+    Refresh,
+    /// `logout`.
+    Logout,
+    /// `devices`.
+    Devices,
+    /// `ptz`.
+    Ptz {
+        /// Camera serial.
+        serial: String,
+        /// Direction.
+        dir: PtzDirection,
+        /// Start or stop.
+        action: PtzAction,
+        /// Speed sent.
+        speed: u8,
+    },
+    /// `presets`.
+    Presets {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `goto_preset`.
+    GotoPreset {
+        /// Camera serial.
+        serial: String,
+        /// Preset index.
+        index: u32,
+    },
+}
+
+struct State {
+    calls: Vec<FakeCall>,
+    seq: u32,
+    valid_sid: String,
+    valid_refresh: String,
+    reject_refresh: bool,
+}
+
+/// The in-memory cloud.
+pub struct FakeApi {
+    fixture: FakeFixture,
+    devices: Vec<FakeDevice>,
+    state: Mutex<State>,
+}
+
+impl FakeApi {
+    /// Builds the fake from a fixture.
+    pub fn from_fixture(fixture: FakeFixture) -> Self {
+        let devices = fixture.devices.clone().unwrap_or_else(default_devices);
+        FakeApi {
+            fixture,
+            devices,
+            state: Mutex::new(State {
+                calls: Vec::new(),
+                seq: 0,
+                valid_sid: String::new(),
+                valid_refresh: String::new(),
+                reject_refresh: false,
+            }),
+        }
+    }
+
+    fn st(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every call made so far.
+    pub fn calls(&self) -> Vec<FakeCall> {
+        self.st().calls.clone()
+    }
+
+    /// The PTZ calls made so far as `(action, direction, speed)`.
+    pub fn ptz_calls(&self) -> Vec<(PtzAction, PtzDirection, u8)> {
+        self.st()
+            .calls
+            .iter()
+            .filter_map(|c| match c {
+                FakeCall::Ptz {
+                    dir, action, speed, ..
+                } => Some((*action, *dir, *speed)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Makes the current session id invalid: the next authorised call gets
+    /// `SessionExpired` until the bridge refreshes.
+    pub fn expire_session(&self) {
+        self.st().valid_sid.clear();
+    }
+
+    /// Makes every later `refresh` fail with `Auth` (the refresh token was revoked).
+    pub fn reject_refresh(&self) {
+        self.st().reject_refresh = true;
+    }
+
+    fn issue(&self, st: &mut State, feature_code: &str) -> Session {
+        st.seq += 1;
+        st.valid_sid = format!("fake-sid-{:04}", st.seq);
+        st.valid_refresh = format!("fake-rsid-{:04}", st.seq);
+        Session {
+            session_id: SecretString::from(st.valid_sid.clone()),
+            refresh_session_id: SecretString::from(st.valid_refresh.clone()),
+            api_domain: FAKE_API_DOMAIN.to_string(),
+            feature_code: feature_code.to_string(),
+        }
+    }
+
+    fn check(&self, st: &State, s: &Session) -> Result<(), ApiError> {
+        if !st.valid_sid.is_empty() && s.session_id.expose_secret() == st.valid_sid {
+            Ok(())
+        } else {
+            Err(ApiError::SessionExpired)
+        }
+    }
+
+    fn device(&self, serial: &str) -> Result<&FakeDevice, ApiError> {
+        self.devices
+            .iter()
+            .find(|d| d.serial == serial)
+            .ok_or_else(|| ApiError::Vendor {
+                code: "2003".into(),
+            })
+    }
+
+    fn login_sync(&self, req: &LoginRequest) -> Result<LoginOutcome, ApiError> {
+        let mut st = self.st();
+        st.calls.push(FakeCall::Login);
+        let f = &self.fixture.fields;
+        let same_account = req.account.trim().eq_ignore_ascii_case(f.account.trim());
+        if !same_account || req.password.expose_secret() != f.password {
+            return Err(ApiError::Auth);
+        }
+        if self.fixture.mfa {
+            let want = self.fixture.sms_code.as_deref().unwrap_or(DEFAULT_SMS_CODE);
+            match &req.sms_code {
+                None => return Ok(LoginOutcome::MfaRequired),
+                Some(code) if code.expose_secret() != want => return Err(ApiError::MfaWrong),
+                Some(_) => {}
+            }
+        }
+        Ok(LoginOutcome::Session(
+            self.issue(&mut st, &req.feature_code),
+        ))
+    }
+
+    fn devices_sync(&self, s: &Session) -> Result<Vec<CloudDevice>, ApiError> {
+        let mut st = self.st();
+        st.calls.push(FakeCall::Devices);
+        self.check(&st, s)?;
+        Ok(self
+            .devices
+            .iter()
+            .map(|d| CloudDevice {
+                serial: d.serial.clone(),
+                name: d.name.clone(),
+                model: d.model.clone(),
+                firmware: d.firmware.clone(),
+                online: d.online,
+                ptz: d.ptz,
+                presets: !d.presets.is_empty(),
+                local_ip: None,
+            })
+            .collect())
+    }
+}
+
+impl CloudApi for FakeApi {
+    fn login<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<LoginOutcome, ApiError>> {
+        Box::pin(async move { self.login_sync(req) })
+    }
+
+    fn send_mfa_code<'a>(&'a self, _req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            self.st().calls.push(FakeCall::SendMfaCode);
+            Ok(())
+        })
+    }
+
+    fn refresh<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Refresh);
+            if st.reject_refresh || s.refresh_session_id.expose_secret() != st.valid_refresh {
+                return Err(ApiError::Auth);
+            }
+            Ok(self.issue(&mut st, &s.feature_code))
+        })
+    }
+
+    fn logout<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Logout);
+            self.check(&st, s)?;
+            st.valid_sid.clear();
+            Ok(())
+        })
+    }
+
+    fn devices<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>> {
+        Box::pin(async move { self.devices_sync(s) })
+    }
+
+    fn ptz<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        dir: PtzDirection,
+        action: PtzAction,
+        speed: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            if !d.ptz {
+                return Err(ApiError::NotSupported);
+            }
+            if !d.online {
+                return Err(ApiError::DeviceOffline);
+            }
+            st.calls.push(FakeCall::Ptz {
+                serial: serial.to_string(),
+                dir,
+                action,
+                speed,
+            });
+            Ok(())
+        })
+    }
+
+    fn presets<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Presets {
+                serial: serial.to_string(),
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            if d.presets.is_empty() {
+                return Err(ApiError::NotSupported);
+            }
+            Ok(d.presets
+                .iter()
+                .map(|p| CloudPreset {
+                    index: p.index,
+                    name: p.name.clone(),
+                })
+                .collect())
+        })
+    }
+
+    fn goto_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::GotoPreset {
+                serial: serial.to_string(),
+                index,
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            if !d.presets.iter().any(|p| p.index == index) {
+                return Err(ApiError::NotSupported);
+            }
+            if !d.online {
+                return Err(ApiError::DeviceOffline);
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(password: &str, sms: Option<&str>) -> LoginRequest {
+        LoginRequest {
+            account: "fake-user".into(),
+            password: SecretString::from(password.to_string()),
+            region: None,
+            sms_code: sms.map(|c| SecretString::from(c.to_string())),
+            feature_code: "feature-code".into(),
+        }
+    }
+
+    async fn signed_in(api: &FakeApi) -> Session {
+        match api.login(&req("FAKE-PASSWORD", None)).await.unwrap() {
+            LoginOutcome::Session(s) => s,
+            LoginOutcome::MfaRequired => panic!("unexpected MFA"),
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_password_is_auth() {
+        let api = FakeApi::from_fixture(FakeFixture::standard());
+        assert!(matches!(
+            api.login(&req("nope", None)).await,
+            Err(ApiError::Auth)
+        ));
+    }
+
+    #[tokio::test]
+    async fn mfa_flow_asks_then_checks_the_code() {
+        let api = FakeApi::from_fixture(FakeFixture::with_mfa());
+        assert!(matches!(
+            api.login(&req("FAKE-PASSWORD", None)).await,
+            Ok(LoginOutcome::MfaRequired)
+        ));
+        assert!(matches!(
+            api.login(&req("FAKE-PASSWORD", Some("000000"))).await,
+            Err(ApiError::MfaWrong)
+        ));
+        assert!(matches!(
+            api.login(&req("FAKE-PASSWORD", Some("123456"))).await,
+            Ok(LoginOutcome::Session(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn expired_session_needs_a_refresh() {
+        let api = FakeApi::from_fixture(FakeFixture::standard());
+        let s = signed_in(&api).await;
+        assert_eq!(api.devices(&s).await.unwrap().len(), 2);
+        api.expire_session();
+        assert!(matches!(
+            api.devices(&s).await,
+            Err(ApiError::SessionExpired)
+        ));
+        let fresh = api.refresh(&s).await.unwrap();
+        assert!(api.devices(&fresh).await.is_ok());
+        assert_ne!(
+            fresh.session_id.expose_secret(),
+            s.session_id.expose_secret()
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_refresh_is_auth() {
+        let api = FakeApi::from_fixture(FakeFixture::standard());
+        let s = signed_in(&api).await;
+        api.reject_refresh();
+        assert!(matches!(api.refresh(&s).await, Err(ApiError::Auth)));
+    }
+
+    #[tokio::test]
+    async fn ptz_is_recorded_and_checked() {
+        let api = FakeApi::from_fixture(FakeFixture::standard());
+        let s = signed_in(&api).await;
+        api.ptz(&s, "FAKE0000001", PtzDirection::Left, PtzAction::Start, 4)
+            .await
+            .unwrap();
+        assert_eq!(
+            api.ptz_calls(),
+            vec![(PtzAction::Start, PtzDirection::Left, 4)]
+        );
+        assert!(matches!(
+            api.ptz(&s, "FAKE0000002", PtzDirection::Up, PtzAction::Start, 1)
+                .await,
+            Err(ApiError::NotSupported)
+        ));
+        assert_eq!(api.ptz_calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn presets_list_and_goto() {
+        let api = FakeApi::from_fixture(FakeFixture::standard());
+        let s = signed_in(&api).await;
+        let presets = api.presets(&s, "FAKE0000001").await.unwrap();
+        assert_eq!(presets.len(), 2);
+        assert!(api.goto_preset(&s, "FAKE0000001", 2).await.is_ok());
+        assert!(matches!(
+            api.goto_preset(&s, "FAKE0000001", 9).await,
+            Err(ApiError::NotSupported)
+        ));
+        assert!(matches!(
+            api.presets(&s, "FAKE0000002").await,
+            Err(ApiError::NotSupported)
+        ));
+    }
+
+    #[test]
+    fn fixture_file_parses() {
+        let f = FakeFixture::from_json(
+            r#"{"accountId":"ezv-12b2ace6cd5e","fields":{"account":"fake-user","password":"FAKE-PASSWORD","region":""}}"#,
+        )
+        .unwrap();
+        assert!(!f.mfa);
+        assert!(f.devices.is_none());
+        assert_eq!(f.fields.account, "fake-user");
+    }
+}

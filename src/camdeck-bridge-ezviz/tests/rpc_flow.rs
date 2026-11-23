@@ -1,0 +1,439 @@
+//! The bridge's JSON-RPC surface, driven in-process over `tokio::io::duplex` against the
+//! fake cloud. Fake credentials only.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use camdeck_bridge::proto::codes::{AUTH, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_SUPPORTED};
+use camdeck_bridge::proto::framing::{read_frame, write_frame};
+use camdeck_bridge::proto::message::{Id, Message};
+use camdeck_bridge::proto::methods as m;
+use camdeck_bridge_ezviz::api::CloudApi;
+use camdeck_bridge_ezviz::api::fake::{FakeApi, FakeCall, FakeFixture};
+use camdeck_bridge_ezviz::rpc::{ServeOpts, serve};
+use serde_json::{Value, json};
+use tokio::io::{AsyncWriteExt, BufReader, DuplexStream};
+use tokio::task::JoinHandle;
+
+const ACCOUNT_ID: &str = "ezv-12b2ace6cd5e";
+const PTZ_CAM: &str = "ezviz:FAKE0000001";
+const FIXED_CAM: &str = "ezviz:FAKE0000002";
+
+struct Client {
+    w: DuplexStream,
+    r: BufReader<DuplexStream>,
+    next: i64,
+    notes: Vec<(String, Value)>,
+}
+
+type RpcResult = Result<Value, (i32, String)>;
+
+fn start(api: &Arc<FakeApi>) -> (Client, JoinHandle<()>) {
+    let (c2s_w, s_r) = tokio::io::duplex(1 << 16);
+    let (s_w, s2c_r) = tokio::io::duplex(1 << 16);
+    let dyn_api: Arc<dyn CloudApi> = api.clone();
+    let handle = tokio::spawn(serve(s_r, s_w, dyn_api, ServeOpts::default()));
+    let client = Client {
+        w: c2s_w,
+        r: BufReader::new(s2c_r),
+        next: 0,
+        notes: Vec::new(),
+    };
+    (client, handle)
+}
+
+impl Client {
+    async fn send(&mut self, v: Value) {
+        write_frame(&mut self.w, v.to_string().as_bytes())
+            .await
+            .expect("write to the bridge");
+    }
+
+    async fn read_msg(&mut self) -> Message {
+        let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut self.r))
+            .await
+            .expect("timed out waiting for the bridge")
+            .expect("readable frame")
+            .expect("the bridge closed its output");
+        Message::parse(&frame).expect("the bridge sent a valid message")
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> RpcResult {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        loop {
+            match self.read_msg().await {
+                Message::Response {
+                    id: Id::Num(n),
+                    result,
+                } if n == id => return Ok(result),
+                Message::ErrorResponse {
+                    id: Id::Num(n),
+                    error,
+                } if n == id => return Err((error.code, error.message)),
+                Message::Notification { method, params } => {
+                    self.notes.push((method, params.unwrap_or(Value::Null)));
+                }
+                other => panic!("unexpected message: {other:?}"),
+            }
+        }
+    }
+
+    /// The next notification named `method`, waiting for it if it has not arrived.
+    async fn note(&mut self, method: &str) -> Value {
+        loop {
+            if let Some(i) = self.notes.iter().position(|(n, _)| n == method) {
+                return self.notes.remove(i).1;
+            }
+            match self.read_msg().await {
+                Message::Notification { method, params } => {
+                    self.notes.push((method, params.unwrap_or(Value::Null)));
+                }
+                other => panic!("unexpected message: {other:?}"),
+            }
+        }
+    }
+
+    async fn submit(&mut self, login_id: &Value, values: Value) -> Value {
+        self.call(
+            m::LOGIN_SUBMIT,
+            json!({"loginId": login_id, "values": values}),
+        )
+        .await
+        .expect("login.submit succeeds")
+    }
+
+    async fn login_start(&mut self) -> Value {
+        self.call(m::LOGIN_START, json!({"flow": "user_input"}))
+            .await
+            .expect("login.start succeeds")
+    }
+
+    /// Signs in as `fake-user`, expecting no verification code.
+    async fn sign_in(&mut self) -> Value {
+        let start = self.login_start().await;
+        self.submit(&start["loginId"], good_password()).await
+    }
+
+    /// Connects the account of a `complete` step and waits until it is CONNECTED.
+    async fn connect(&mut self, done: &Value) {
+        let reply = self
+            .call(
+                m::ACCOUNT_CONNECT,
+                json!({"accountId": done["accountId"], "credentials": done["credentials"]}),
+            )
+            .await
+            .expect("account.connect succeeds");
+        assert!(reply.is_null());
+        assert_eq!(self.note(m::ACCOUNT_STATE).await["state"], "CONNECTING");
+        assert_eq!(self.note(m::ACCOUNT_STATE).await["state"], "CONNECTED");
+    }
+}
+
+fn good_password() -> Value {
+    json!({"account": "fake-user", "password": {"secret": "FAKE-PASSWORD"}, "region": ""})
+}
+
+fn field_names(step: &Value) -> Vec<&str> {
+    step["fields"]
+        .as_array()
+        .expect("fields array")
+        .iter()
+        .map(|f| f["name"].as_str().expect("field name"))
+        .collect()
+}
+
+#[tokio::test]
+async fn login_without_mfa_completes() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+
+    let first = c.login_start().await;
+    assert_eq!(first["step"], "user_input");
+    assert_eq!(field_names(&first), ["account", "password", "region"]);
+    assert!(first.get("error").is_none_or(Value::is_null));
+
+    let done = c.submit(&first["loginId"], good_password()).await;
+    assert_eq!(done["step"], "complete");
+    assert_eq!(done["loginId"], first["loginId"]);
+    assert_eq!(done["accountId"], ACCOUNT_ID);
+    assert_eq!(done["displayName"], "f***");
+    let sid = done["credentials"]["sessionId"]["secret"].as_str().unwrap();
+    assert!(sid.starts_with("fake-sid-"));
+    assert!(done["credentials"]["refreshSessionId"]["secret"].is_string());
+}
+
+#[tokio::test]
+async fn login_with_mfa_asks_for_code_then_completes() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::with_mfa()));
+    let (mut c, _) = start(&api);
+
+    let first = c.login_start().await;
+    let ask = c.submit(&first["loginId"], good_password()).await;
+    assert_eq!(ask["step"], "user_input");
+    assert_eq!(ask["loginId"], first["loginId"]);
+    assert_eq!(field_names(&ask), ["smsCode"]);
+    assert!(api.calls().contains(&FakeCall::SendMfaCode));
+
+    let done = c
+        .submit(&first["loginId"], json!({"smsCode": {"secret": "123456"}}))
+        .await;
+    assert_eq!(done["step"], "complete");
+    assert_eq!(done["accountId"], ACCOUNT_ID);
+}
+
+#[tokio::test]
+async fn wrong_mfa_code_reprompts() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::with_mfa()));
+    let (mut c, _) = start(&api);
+
+    let first = c.login_start().await;
+    c.submit(&first["loginId"], good_password()).await;
+    let again = c
+        .submit(&first["loginId"], json!({"smsCode": {"secret": "000000"}}))
+        .await;
+    assert_eq!(again["step"], "user_input");
+    assert_eq!(again["error"], "Mã xác minh không đúng");
+    assert_eq!(field_names(&again), ["smsCode"]);
+
+    let done = c
+        .submit(&first["loginId"], json!({"smsCode": {"secret": "123456"}}))
+        .await;
+    assert_eq!(done["step"], "complete");
+}
+
+#[tokio::test]
+async fn wrong_password_reprompts_step_one() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+
+    let first = c.login_start().await;
+    let again = c
+        .submit(
+            &first["loginId"],
+            json!({"account": "fake-user", "password": {"secret": "wrong"}, "region": ""}),
+        )
+        .await;
+    assert_eq!(again["step"], "user_input");
+    assert_eq!(again["error"], "Sai tài khoản hoặc mật khẩu");
+    assert_eq!(field_names(&again), ["account", "password", "region"]);
+
+    // The same loginId still works with the right password.
+    let done = c.submit(&first["loginId"], good_password()).await;
+    assert_eq!(done["step"], "complete");
+
+    // A finished sign-in is gone.
+    let gone = c
+        .call(
+            m::LOGIN_SUBMIT,
+            json!({"loginId": first["loginId"], "values": good_password()}),
+        )
+        .await;
+    assert_eq!(gone.unwrap_err().0, INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn connect_lists_devices() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let list = c.call(m::DEVICES_LIST, json!({})).await.unwrap();
+    let devices = list["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 2);
+    let ptz = devices.iter().find(|d| d["id"] == PTZ_CAM).unwrap();
+    assert_eq!(ptz["accountId"], ACCOUNT_ID);
+    assert_eq!(ptz["name"], "Phòng khách");
+    assert_eq!(ptz["manufacturer"], "EZVIZ");
+    assert_eq!(ptz["online"], true);
+    assert_eq!(ptz["capabilities"]["ptz"]["continuous"], true);
+    assert_eq!(ptz["capabilities"]["ptz"]["presets"], true);
+    let fixed = devices.iter().find(|d| d["id"] == FIXED_CAM).unwrap();
+    assert!(fixed["capabilities"].get("ptz").is_none_or(|p| p.is_null()));
+
+    // A second list inside 30 s is answered from the cache.
+    let before = api.calls().len();
+    c.call(m::DEVICES_LIST, json!({"accountId": ACCOUNT_ID}))
+        .await
+        .unwrap();
+    assert_eq!(api.calls().len(), before);
+}
+
+#[tokio::test]
+async fn expired_session_refreshes_and_emits_credentials_updated() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    let old_sid = done["credentials"]["sessionId"]["secret"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    api.expire_session();
+    let reply = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .expect("the call succeeds after a refresh");
+    assert_eq!(reply["presets"].as_array().unwrap().len(), 2);
+
+    let update = c.note(m::ACCOUNT_CREDENTIALS_UPDATED).await;
+    assert_eq!(update["accountId"], ACCOUNT_ID);
+    let new_sid = update["credentials"]["sessionId"]["secret"]
+        .as_str()
+        .unwrap();
+    assert!(new_sid.starts_with("fake-sid-"));
+    assert_ne!(new_sid, old_sid);
+    let refreshes = api
+        .calls()
+        .iter()
+        .filter(|c| **c == FakeCall::Refresh)
+        .count();
+    assert_eq!(refreshes, 1);
+}
+
+#[tokio::test]
+async fn refresh_rejected_marks_bad_credentials() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    api.expire_session();
+    api.reject_refresh();
+    let err = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, AUTH);
+
+    let state = c.note(m::ACCOUNT_STATE).await;
+    assert_eq!(state["accountId"], ACCOUNT_ID);
+    assert_eq!(state["state"], "BAD_CREDENTIALS");
+    assert_eq!(state["blockAutoReconnect"], true);
+    assert_eq!(
+        state["message"],
+        "Phiên đăng nhập hết hạn, hãy đăng nhập lại"
+    );
+
+    // No retry storm: the next call fails at once without another refresh.
+    let refreshes = || {
+        api.calls()
+            .iter()
+            .filter(|c| **c == FakeCall::Refresh)
+            .count()
+    };
+    assert_eq!(refreshes(), 1);
+    let err = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, AUTH);
+    assert_eq!(refreshes(), 1);
+}
+
+#[tokio::test]
+async fn presets_list_and_goto() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let list = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .unwrap();
+    assert_eq!(
+        list["presets"],
+        json!([{"id": "1", "name": "Cửa"}, {"id": "2", "name": "Sân"}])
+    );
+
+    let ok = c
+        .call(
+            m::PTZ_PRESETS_GOTO,
+            json!({"deviceId": PTZ_CAM, "presetId": "2"}),
+        )
+        .await
+        .unwrap();
+    assert!(ok.is_null());
+    assert!(api.calls().contains(&FakeCall::GotoPreset {
+        serial: "FAKE0000001".into(),
+        index: 2
+    }));
+
+    let bad = c
+        .call(
+            m::PTZ_PRESETS_GOTO,
+            json!({"deviceId": PTZ_CAM, "presetId": "not-a-number"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad.0, INVALID_PARAMS);
+
+    // A camera without PTZ has no presets.
+    let none = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": FIXED_CAM}))
+        .await
+        .unwrap_err();
+    assert_eq!(none.0, NOT_SUPPORTED);
+
+    // An id that is not ours is a parameter error.
+    let unknown = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": "other:xyz"}))
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.0, INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn snapshot_and_stream_not_supported() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    for method in [
+        m::SNAPSHOT_GET,
+        m::STREAM_OPEN,
+        m::STREAM_CLOSE,
+        m::PTZ_PRESETS_SET,
+        m::EVENTS_SUBSCRIBE,
+    ] {
+        let err = c
+            .call(method, json!({"deviceId": PTZ_CAM}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, NOT_SUPPORTED, "{method}");
+    }
+
+    let err = c.call("no.such.method", json!({})).await.unwrap_err();
+    assert_eq!(err.0, METHOD_NOT_FOUND);
+
+    // The bridge still answers afterwards.
+    c.call(m::PING, json!({})).await.unwrap();
+}
+
+#[tokio::test]
+async fn initialize_then_exit_ends_serve() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, handle) = start(&api);
+    let init = c
+        .call(
+            m::INITIALIZE,
+            json!({"protocolVersions": ["1.0"], "core": {"name": "test", "version": "0"}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(init["protocolVersion"], "1.0");
+    assert_eq!(init["bridge"]["id"], "ezviz");
+    c.call(m::SHUTDOWN, json!({})).await.unwrap();
+    c.send(json!({"jsonrpc": "2.0", "method": m::EXIT})).await;
+    tokio::time::timeout(Duration::from_secs(3), handle)
+        .await
+        .expect("serve returns after exit")
+        .expect("serve does not panic");
+    let _ = c.w.shutdown().await;
+}

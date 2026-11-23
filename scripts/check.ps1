@@ -26,8 +26,29 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 Invoke-Step 'fmt' { cargo fmt --all -- --check }
 Invoke-Step 'clippy' { cargo clippy --workspace --all-targets --all-features -- -D warnings }
 Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-default-features }
-Invoke-Step 'build test binaries' { cargo build -p camdeck-bridge-testkit -p camdeck-app }
-Invoke-Step 'nextest' { cargo nextest run --workspace --all-features }
+# The EZVIZ bridge is built in its own cargo run: one run with camdeck-app would unify the
+# reqwest features and put rustls into camdeck.exe (ADR-0012). Both `cargo build -p` runs build
+# the crates' bins (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck, camdeck-bridge-ezviz).
+Invoke-Step 'build test binaries' {
+    cargo build -p camdeck-bridge-testkit -p camdeck-app
+    if ($LASTEXITCODE -ne 0) { return }
+    cargo build -p camdeck-bridge-ezviz
+}
+Invoke-Step 'package layout (debug)' { & (Join-Path $PSScriptRoot 'package.ps1') -Profile debug -NoBuild; $global:LASTEXITCODE = 0 }
+Invoke-Step 'ezviz conformance' {
+    $debugDir = Join-Path $env:CARGO_TARGET_DIR 'debug'
+    & (Join-Path $debugDir 'camdeck-bridge-conformance.exe') `
+        --bridge (Join-Path $debugDir 'bridges\ezviz\camdeck-bridge-ezviz.exe') `
+        --fixture (Join-Path $repo 'src\camdeck-bridge-ezviz\fixtures\fake.json')
+}
+# camdeck-lan also uses reqwest. Building the EZVIZ bridge in the same cargo run would turn on
+# reqwest's rustls-no-provider for camdeck-lan too, and its HTTP client would then panic for lack
+# of a crypto provider (ADR-0012). So the bridge is tested in its own run.
+Invoke-Step 'nextest' { cargo nextest run --workspace --all-features --exclude camdeck-bridge-ezviz }
+Invoke-Step 'nextest ezviz bridge' {
+    $env:CAMDECK_REQUIRE_CONFORMANCE = '1'
+    cargo nextest run -p camdeck-bridge-ezviz --all-features
+}
 Invoke-Step 'deny' { cargo deny check }
 Invoke-Step 'audit' { cargo audit }
 Invoke-Step 'check-deps' { & (Join-Path $PSScriptRoot 'check-deps.ps1'); $global:LASTEXITCODE = 0 }
