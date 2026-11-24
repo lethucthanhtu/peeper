@@ -1061,8 +1061,7 @@ mod tests {
         let ui_dir = manifest_dir.join("src").join("ui");
         let mut violations = Vec::new();
 
-        // ui/bridges.rs and ui/record.rs are allow-listed because they are maintained by concurrent workers.
-        let allow_list = ["theme.rs", "bridges.rs", "record.rs"];
+        let allow_list = ["theme.rs"];
 
         for entry in std::fs::read_dir(&ui_dir).expect("read ui dir") {
             let entry = entry.expect("dir entry");
@@ -1077,6 +1076,10 @@ mod tests {
 
             let content = std::fs::read_to_string(&path).expect("read file");
             for (line_no, line) in content.lines().enumerate() {
+                // Decoding pixels into an image is not a colour literal.
+                if line.contains("ColorImage::from_rgba") {
+                    continue;
+                }
                 if line.contains("Color32::")
                     || line.contains("from_rgb")
                     || line.contains("from_rgba")

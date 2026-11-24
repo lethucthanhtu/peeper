@@ -2,7 +2,7 @@
 //!
 //! One row per bridge manifest: enable switch, state, accounts and the login form.
 //!
-//! Secrets typed in the login form live in dialog memory only until "Gửi" or "Huỷ", then they
+//! Secrets typed in the login form live in dialog memory only until Submit or Cancel, then they
 //! are moved into the message (or dropped) and the buffers are emptied.
 
 use std::collections::{BTreeMap, HashMap};
@@ -23,7 +23,7 @@ use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
 
 use super::DialogContext;
-use super::theme::{self, ButtonKind, DialogAction, color, radius, space};
+use super::theme::{self, ButtonKind, DialogAction, radius, space};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
 use crate::wiring::serials_match;
@@ -81,7 +81,7 @@ pub fn cloud_row_state(serial: Option<&str>, in_grid: bool, lan: &[LanCamera]) -
     }
 }
 
-/// The camera that "Thêm vào lưới" adds: provider `bridge:<bridge>`, no host.
+/// The camera that the cloud "Add" button adds: provider `bridge:<bridge>`, no host.
 fn cloud_camera(d: &CloudDeviceView) -> CameraConfig {
     CameraConfig::new(
         d.id.clone(),
@@ -212,14 +212,15 @@ fn log_path_if_disabled(logs: &Path, id: &str, s: Option<BridgeState>) -> Option
 }
 
 fn state_label(s: Option<BridgeState>) -> String {
+    use i18n::Key;
     match s {
-        None => "Chưa chạy".to_owned(),
-        Some(BridgeState::Starting) => "Đang khởi động".to_owned(),
-        Some(BridgeState::Running) => "Đang chạy".to_owned(),
-        Some(BridgeState::Incompatible) => "Không tương thích".to_owned(),
-        Some(BridgeState::Crashed) => "Đã dừng do lỗi".to_owned(),
-        Some(BridgeState::Backoff(d)) => format!("Thử lại sau {} s", d.as_secs()),
-        Some(BridgeState::Disabled) => "Đã tắt".to_owned(),
+        None => i18n::t(Key::BridgeStateNotRunning).to_owned(),
+        Some(BridgeState::Starting) => i18n::t(Key::BridgeStateStarting).to_owned(),
+        Some(BridgeState::Running) => i18n::t(Key::BridgeStateRunning).to_owned(),
+        Some(BridgeState::Incompatible) => i18n::t(Key::BridgeStateIncompatible).to_owned(),
+        Some(BridgeState::Crashed) => i18n::t(Key::BridgeStateCrashed).to_owned(),
+        Some(BridgeState::Backoff(d)) => i18n::bridge_backoff(d.as_secs()),
+        Some(BridgeState::Disabled) => i18n::t(Key::BridgeStateDisabled).to_owned(),
     }
 }
 
@@ -294,14 +295,15 @@ pub fn show(
     if mem.rows.is_none() {
         mem.rows = Some(scan(dialogs.bridges_root));
     }
-    let refresh = theme::add_button(ui, ButtonKind::Secondary, "Làm mới", true);
+    ui.weak(i18n::t(i18n::Key::BridgesHelper));
+    let refresh = theme::add_button(ui, ButtonKind::Secondary, i18n::t(i18n::Key::Refresh), true);
     if refresh.clicked() {
         mem.rows = Some(scan(dialogs.bridges_root));
     }
     let rows = mem.rows.clone().unwrap_or_default();
     if rows.is_empty() {
         theme::focus_if(ui, &refresh, std::mem::take(&mut mem.focus_first));
-        ui.weak("Không tìm thấy cầu nối nào.");
+        ui.weak(i18n::t(i18n::Key::BridgesNone));
     }
     for row in &rows {
         ui.separator();
@@ -345,8 +347,9 @@ fn bridge_row(
 
         if let Some(path) = log_path_if_disabled(&dialogs.data_dir.logs(), &row.id, bridge_state) {
             ui.horizontal(|ui| {
-                ui.label(format!("Nhật ký: {}", path.display()));
-                if theme::add_button(ui, ButtonKind::Secondary, "Thử lại", true).clicked() {
+                ui.label(i18n::t(i18n::Key::BridgeDisabledHint))
+                    .on_hover_text(i18n::bridge_log_tooltip(&path));
+                if theme::add_button(ui, ButtonKind::Secondary, i18n::retry(), true).clicked() {
                     msgs.push(Msg::BridgeRetry(row.id.clone()));
                 }
             });
@@ -362,9 +365,21 @@ fn bridge_row(
                             .unwrap_or(&account.account_id),
                     );
                     for (kind, label, op) in [
-                        (ButtonKind::Secondary, "Kết nối", AccountOp::Connect),
-                        (ButtonKind::Secondary, "Ngắt kết nối", AccountOp::Disconnect),
-                        (ButtonKind::Danger, "Đăng xuất", AccountOp::Logout),
+                        (
+                            ButtonKind::Secondary,
+                            i18n::t(i18n::Key::BridgeConnect),
+                            AccountOp::Connect,
+                        ),
+                        (
+                            ButtonKind::Secondary,
+                            i18n::t(i18n::Key::BridgeDisconnect),
+                            AccountOp::Disconnect,
+                        ),
+                        (
+                            ButtonKind::Danger,
+                            i18n::t(i18n::Key::BridgeSignOut),
+                            AccountOp::Logout,
+                        ),
                     ] {
                         if theme::add_button(ui, kind, label, true).clicked() {
                             msgs.push(Msg::BridgeAccount(
@@ -380,7 +395,14 @@ fn bridge_row(
 
         cloud_devices(ui, state, cloud, &row.id, &mut msgs);
 
-        if theme::add_button(ui, ButtonKind::Secondary, "Đăng nhập", true).clicked() {
+        if theme::add_button(
+            ui,
+            ButtonKind::Secondary,
+            i18n::t(i18n::Key::BridgeSignIn),
+            true,
+        )
+        .clicked()
+        {
             msgs.push(Msg::BridgeLoginStart(row.id.clone()));
         }
         login_form(ui, dialogs, mem, &row.id, popup_was_open, &mut msgs);
@@ -395,21 +417,36 @@ fn cloud_devices(
     bridge_id: &str,
     msgs: &mut Vec<Msg>,
 ) {
-    for d in cloud.devices.iter().filter(|d| d.bridge_id == bridge_id) {
-        ui.push_id(d.id.as_str(), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(&d.name);
-                if let Some(model) = &d.model {
-                    ui.weak(model);
-                }
-                ui.label(i18n::cloud_online(d.online));
-                if d.ptz {
-                    ui.label(i18n::cloud_has_ptz());
-                }
+    let mut devices = cloud
+        .devices
+        .iter()
+        .filter(|d| d.bridge_id == bridge_id)
+        .peekable();
+    if devices.peek().is_none() {
+        return;
+    }
+    egui::Grid::new("camdeck.bridges.cloud")
+        .num_columns(3)
+        .spacing([space::MD, space::XS])
+        .show(ui, |ui| {
+            for d in devices {
+                ui.horizontal(|ui| {
+                    ui.label(&d.name);
+                    if let Some(model) = &d.model {
+                        ui.weak(model);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(i18n::cloud_online(d.online));
+                    if d.ptz {
+                        ui.weak(i18n::cloud_has_ptz());
+                    }
+                });
                 let in_grid = state.camera(&d.id).is_some();
                 match cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan) {
                     CloudRowState::Addable => {
                         if theme::add_button(ui, ButtonKind::Secondary, i18n::cloud_add(), true)
+                            .on_hover_text(i18n::cloud_add_tooltip())
                             .clicked()
                         {
                             msgs.push(Msg::AddCamera(cloud_camera(d)));
@@ -419,12 +456,13 @@ fn cloud_devices(
                         ui.weak(i18n::cloud_in_grid());
                     }
                     CloudRowState::MatchesLan(name) => {
-                        ui.weak(i18n::cloud_matches_lan(&name));
+                        ui.weak(i18n::cloud_matches_lan(&name))
+                            .on_hover_text(i18n::cloud_matches_lan_tooltip());
                     }
                 }
-            });
+                ui.end_row();
+            }
         });
-    }
 }
 
 fn login_form(
@@ -452,51 +490,72 @@ fn login_form(
     if should_focus_login {
         mem.focused_login.insert(id.to_owned(), login_id.clone());
     }
+    let pictures: Vec<Option<Option<egui::TextureHandle>>> = fields
+        .iter()
+        .map(|f| {
+            f.image
+                .as_ref()
+                .map(|image| captcha_texture(ui.ctx(), &mut mem.captcha, id, login_id, image))
+        })
+        .collect();
     let bufs = mem.buffers.entry(id.to_owned()).or_default();
     let mut field_enter = false;
     let mut refresh = false;
-    for (i, f) in fields.iter().enumerate() {
-        if let Some(image) = &f.image {
-            let texture = captcha_texture(ui.ctx(), &mut mem.captcha, id, login_id, image);
-            ui.horizontal(|ui| {
-                match texture {
-                    Some(t) => {
-                        ui.add(
-                            egui::Image::new(&t)
-                                .fit_to_original_size(1.5)
-                                .alt_text(i18n::captcha_alt()),
-                        );
-                    }
-                    None => {
-                        ui.weak(i18n::captcha_unreadable());
-                    }
-                }
-                refresh |=
-                    theme::add_button(ui, ButtonKind::Secondary, i18n::captcha_refresh(), true)
+    egui::Grid::new(("camdeck.bridges.login", id))
+        .num_columns(2)
+        .spacing([space::SM, space::SM])
+        .show(ui, |ui| {
+            for (i, (f, picture)) in fields.iter().zip(pictures).enumerate() {
+                if let Some(texture) = picture {
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        match texture {
+                            Some(t) => {
+                                ui.add(
+                                    egui::Image::new(&t)
+                                        .fit_to_original_size(1.5)
+                                        .alt_text(i18n::captcha_alt()),
+                                );
+                            }
+                            None => {
+                                ui.weak(i18n::captcha_unreadable());
+                            }
+                        }
+                        refresh |= theme::add_button(
+                            ui,
+                            ButtonKind::Secondary,
+                            i18n::captcha_refresh(),
+                            true,
+                        )
                         .clicked();
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.label(&f.label);
-            let buf = bufs.entry(f.name.clone()).or_default();
-            let edit = ui.add(egui::TextEdit::singleline(buf).password(f.secret));
-            if i == 0 {
-                theme::focus_if(ui, &edit, should_focus_login);
+                    });
+                    ui.end_row();
+                }
+                ui.label(&f.label);
+                let buf = bufs.entry(f.name.clone()).or_default();
+                let edit = ui.add(egui::TextEdit::singleline(buf).password(f.secret));
+                if i == 0 {
+                    theme::focus_if(ui, &edit, should_focus_login);
+                }
+                field_enter |= theme::text_edit_enter(ui, &edit);
+                ui.end_row();
             }
-            field_enter |= theme::text_edit_enter(ui, &edit);
         });
-    }
     if let Some(e) = error {
+        let p = theme::palette();
         egui::Frame::new()
-            .fill(color::DANGER_BG)
-            .stroke(egui::Stroke::new(1.0, color::DANGER))
+            .fill(p.danger_bg)
+            .stroke(egui::Stroke::new(1.0, p.danger))
             .corner_radius(radius::MD)
             .inner_margin(egui::Margin::same(space::SM as i8))
             .show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(e).color(color::TEXT)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(e).color(p.text)).wrap());
             });
     }
-    let actions = [DialogAction::secondary("Huỷ"), DialogAction::primary("Gửi")];
+    let actions = [
+        DialogAction::secondary(i18n::cancel()),
+        DialogAction::primary(i18n::t(i18n::Key::Submit)),
+    ];
     let clicked = theme::dialog_actions(ui, &actions);
     if clicked == Some(0) {
         bufs.values_mut().for_each(String::clear);
@@ -659,13 +718,22 @@ mod tests {
     }
 
     #[test]
-    fn state_labels_are_vietnamese() {
-        assert_eq!(state_label(None), "Chưa chạy");
+    fn state_labels_come_from_the_catalogue() {
+        use i18n::Key;
+        assert_eq!(state_label(None), i18n::t(Key::BridgeStateNotRunning));
+        assert_eq!(
+            state_label(Some(BridgeState::Running)),
+            i18n::t(Key::BridgeStateRunning)
+        );
         assert_eq!(
             state_label(Some(BridgeState::Backoff(Duration::from_secs(8)))),
-            "Thử lại sau 8 s"
+            i18n::bridge_backoff(8)
         );
-        assert_eq!(state_label(Some(BridgeState::Disabled)), "Đã tắt");
+        assert!(i18n::bridge_backoff(8).contains('8'));
+        assert_eq!(
+            state_label(Some(BridgeState::Disabled)),
+            i18n::t(Key::BridgeStateDisabled)
+        );
     }
 
     #[test]
