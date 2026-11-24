@@ -1,7 +1,8 @@
 # camdeck-bridge/1 — bridge protocol specification
 
-Status: normative, version **1.1** (1.0 on 2026-11-22, revised after design review; 1.1 adds
-device audio capabilities and the `events` capability, see §4.2). Source:
+Status: normative, version **1.2** (1.0 on 2026-11-22, revised after design review; 1.1 adds
+device audio capabilities and the `events` capability; 1.2 adds the capability v2 flags and
+`settings.get`/`settings.set`, see §4.2 and ADR-0017). Source:
 [prior-art-and-bridge-protocol §2] (`docs/recon/prior-art-and-bridge-protocol.md`), adopted by
 ADR-0003, ADR-0010 and ADR-0011.
 Machine-readable form: `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json`
@@ -41,7 +42,7 @@ Each bridge lives in `<camdeck.exe dir>\bridges\<id>\` with a `bridge.toml`:
 id = "fake"                       # [a-z0-9-]{1,32}, unique, used in device ids
 name = "CamDeck fake bridge"
 version = "1.0.0"                 # bridge's own semver
-protocol = { min = "1.0", max = "1.1" }
+protocol = { min = "1.0", max = "1.2" }
 exec = "camdeck-bridge-fake.exe"  # relative to the manifest directory
 brands = ["Fake"]                 # display only
 memory_limit_mb = 128             # optional; the core caps it at 256
@@ -105,7 +106,7 @@ Request params:
 
 ```json
 {
-  "protocolVersions": ["1.1", "1.0"],
+  "protocolVersions": ["1.2", "1.1", "1.0"],
   "core": { "name": "CamDeck", "version": "0.1.0" },
   "locale": "vi-VN",
   "dataDir": "E:\\Applications\\CamDeck\\data\\bridges\\fake",
@@ -120,7 +121,7 @@ Result:
 
 ```json
 {
-  "protocolVersion": "1.1",
+  "protocolVersion": "1.2",
   "bridge": { "id": "fake", "name": "CamDeck fake bridge", "version": "1.0.0" },
   "capabilities": {
     "account": { "loginFlows": ["user_input"], "multiAccount": false },
@@ -130,7 +131,9 @@ Result:
     "snapshot": true,
     "audio": { "listen": true, "talk": false },
     "playback": { "sd": false, "cloud": false },
-    "events": { "kinds": ["motion"] }
+    "events": { "kinds": ["motion"] },
+    "privacy": true,
+    "nightVision": true
   }
 }
 ```
@@ -163,6 +166,11 @@ happens anyway.
   no alarms reports no `events` capability and answers every `events.*` method with −32010,
   which the core treats as "this account has no alarms", the same fallback shape as `audio`
   above.
+- **1.2** adds the capability v2 flags (§5.2) and `settings.get`/`settings.set` (§8.1),
+  ADR-0017. Every new flag is optional and defaults to `false`, so a 1.1 message is a valid
+  1.2 message and a 1.1 bridge simply reports none of them.
+  **Compatibility:** a core offers `["1.2", "1.1", "1.0"]`. The core MUST NOT call
+  `settings.*` on a device whose flag for that key is absent, which covers every 1.1 bridge.
 
 ## 5. Common types
 
@@ -198,6 +206,31 @@ happens anyway.
 ```
 
 An absent capability means "not supported". `codec` is one of `h264`, `h265`, `mjpeg`.
+
+### 5.2 Capability v2 flags (1.2)
+
+`initialize` capabilities (the bridge's upper bound) and each device's `capabilities` MAY
+carry these flags next to the 1.1 objects. Each is optional; absent means `false`. A receiver
+MUST ignore a flag it does not know, so a later MINOR can add more.
+
+| Flag | Shape | Meaning | Setting key (§8.1) |
+|---|---|---|---|
+| `audio.listen` / `audio.talk` | bool | as in 1.1 | — |
+| `events` | object | as in 1.1 | — |
+| `ptz.presets` / `ptz.tapToPoint` | bool | presets as in 1.0; `tapToPoint`: the camera can centre on a point of the picture | — |
+| `playback.sd` / `playback.cloud` | bool | as in 1.0 | — |
+| `privacy` | bool | lens cover / privacy mode | `privacy` |
+| `siren` | bool | sound the siren | `siren` |
+| `alarmLight` | bool | strobe or white light | `alarmLight` |
+| `imageFlip` | bool | flip the picture | `imageFlip` |
+| `nightVision` | bool | night vision mode | `nightVision` |
+| `detectionSensitivity` | bool | motion detection sensitivity | `detectionSensitivity` |
+| `defenceMode` | bool | arm/disarm or a defence schedule mode | `defenceMode` |
+| `tracking` | bool | motion tracking | `tracking` |
+| `deviceSettings` | `{ reboot?, storage?, statusLed? }` | device maintenance | `statusLed` |
+| `clipExport` | bool | export a recorded clip | — |
+
+The v2 flags only add fields: `audio`, `ptz`, `playback` and `events` keep their 1.1 shape.
 
 ## 6. Accounts and devices
 
@@ -352,6 +385,8 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved]: `audio.talk` stays `false` in every bridge, so it is never called |
 | `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |
 | `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName?, key? }` → descriptor like `stream.open` | [v1] |
+| `settings.get` | `{ deviceId, key }` → `{ key, value }` | [v1] (1.2, §8.1) |
+| `settings.set` | `{ deviceId, key, value }` → `{ key, value }`, the value now in effect | [v1] (1.2, §8.1) |
 
 An `Alarm` is `{ id, deviceId, kind, at, hasPicture }`. `kind` is one of `motion`, `person`,
 `vehicle`, `sound`, `doorbell`, or another vendor string the core does not yet name (shown as
@@ -375,6 +410,23 @@ is no seek method. When the range has been played the bridge sends `stream.ended
 
 The core sends `ptz.move` again every 500 ms while the user holds a control, and `ptz.stop`
 on release. The bridge's own timeout is only the safety net.
+
+### 8.1 Settings (1.2)
+
+`settings.get` and `settings.set` read and change one device setting. `key` is one of a closed
+set; a new setting is a new key (a MINOR), not a new method. The value's JSON type is fixed
+by the key:
+
+| Key | Value | Flag |
+|---|---|---|
+| `privacy`, `siren`, `alarmLight`, `imageFlip`, `tracking`, `statusLed` | boolean (on/off) | the flag of the same name; `statusLed` is `deviceSettings.statusLed` |
+| `detectionSensitivity` | integer ≥ 0, vendor scale | `detectionSensitivity` |
+| `nightVision`, `defenceMode` | string, vendor mode name | the flag of the same name |
+
+The core MUST NOT send a key whose flag the device does not report, nor a value of the wrong
+JSON type; it checks both before sending. A bridge answers −32010 for a key it does not
+support on that device and −32602 for a wrong value. `settings.set` returns the value the
+camera now uses, which MAY differ from the one sent (for example a clamped level).
 
 ## 9. Health
 
@@ -514,7 +566,7 @@ in CI.
 
 ## Appendix A. Reference bridge: EZVIZ
 
-`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no field and no error code of its own; it needs protocol 1.1 only to report `audio.listen` (§4.2). It implements the `pipe` descriptor (§7.3), `stream.*` and `playback.*`. This appendix only records the values it chooses within the protocol.
+`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no field and no error code of its own; it needs protocol 1.1 to report `audio.listen` (§4.2) and answers 1.2, but reports no v2 control flags yet, so the core never sends it `settings.*`. It implements the `pipe` descriptor (§7.3), `stream.*` and `playback.*`. This appendix only records the values it chooses within the protocol.
 
 Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<camdeck.exe dir>\bridges\ezviz\` (architecture §2.2).
 

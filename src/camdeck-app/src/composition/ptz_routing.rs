@@ -188,8 +188,7 @@ mod tests {
             ptz: ptz.then_some(PtzCaps {
                 continuous: true,
                 presets: true,
-                absolute: false,
-                relative: false,
+                ..PtzCaps::default()
             }),
             probed_at: probed.then(std::time::SystemTime::now),
             ..Capabilities::default()

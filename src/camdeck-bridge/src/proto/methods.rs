@@ -77,6 +77,10 @@ pub const AUDIO_TALK_OPEN: &str = "audio.talk.open";
 pub const PLAYBACK_LIST: &str = "playback.list";
 /// `playback.open` request.
 pub const PLAYBACK_OPEN: &str = "playback.open";
+/// `settings.get` request (v1.2).
+pub const SETTINGS_GET: &str = "settings.get";
+/// `settings.set` request (v1.2).
+pub const SETTINGS_SET: &str = "settings.set";
 /// `$/fake.ptzState` notification, fake bridge only (bp §13 Check 9).
 pub const FAKE_PTZ_STATE: &str = "$/fake.ptzState";
 
@@ -214,6 +218,9 @@ pub struct BridgeCapabilities {
     /// Events [reserved].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<EventCaps>,
+    /// Capability v2 flags (v1.2), flattened into this object.
+    #[serde(flatten)]
+    pub controls: ControlCaps,
 }
 
 /// Account capabilities.
@@ -263,6 +270,9 @@ pub struct PtzCaps {
     /// Relative move [reserved].
     #[serde(default)]
     pub relative: bool,
+    /// Tap a point of the picture to turn the camera towards it (v1.2).
+    #[serde(default, rename = "tapToPoint", skip_serializing_if = "is_false")]
+    pub tap_to_point: bool,
 }
 
 /// Audio capabilities [reserved].
@@ -293,6 +303,64 @@ pub struct EventCaps {
     /// Event kinds such as `motion`, `person`, `vehicle`, `sound`, `doorbell`.
     #[serde(default)]
     pub kinds: Vec<String>,
+}
+
+// Serde `skip_serializing_if` passes a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Capability v2 flags (bp §5, v1.2). A flag is false when absent; unknown flags are
+/// ignored. Every flag except `clipExport` and `reboot`/`storage` has a [`SettingKey`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlCaps {
+    /// Privacy mode (lens cover).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub privacy: bool,
+    /// Siren.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub siren: bool,
+    /// Alarm light (strobe or spotlight).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub alarm_light: bool,
+    /// Image flip.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub image_flip: bool,
+    /// Night vision mode.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub night_vision: bool,
+    /// Motion detection sensitivity.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub detection_sensitivity: bool,
+    /// Defence (arm/disarm) mode.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub defence_mode: bool,
+    /// Auto tracking.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tracking: bool,
+    /// Device housekeeping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_settings: Option<DeviceSettingsCaps>,
+    /// Export a recorded clip to a file.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub clip_export: bool,
+}
+
+/// Device housekeeping capabilities (v1.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettingsCaps {
+    /// Remote reboot.
+    #[serde(default)]
+    pub reboot: bool,
+    /// Storage status and format.
+    #[serde(default)]
+    pub storage: bool,
+    /// Status LED on/off.
+    #[serde(default)]
+    pub status_led: bool,
 }
 
 // ---- Login (bp §6.1) --------------------------------------------------------------------
@@ -562,6 +630,9 @@ pub struct DeviceCapabilities {
     /// Events [reserved].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<EventCaps>,
+    /// Capability v2 flags (v1.2), flattened into this object.
+    #[serde(flatten)]
+    pub controls: ControlCaps,
 }
 
 /// Live streams of a device.
@@ -993,6 +1064,133 @@ pub struct EventsPictureParams {
     pub alarm_id: String,
 }
 
+// ---- Settings (bp §8, v1.2) ----------------------------------------------------------------
+
+/// A device setting `settings.get` / `settings.set` reads or changes. A closed set: a new
+/// setting is a new member and a protocol MINOR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingKey {
+    /// Privacy mode; a switch.
+    Privacy,
+    /// Siren; a switch.
+    Siren,
+    /// Alarm light; a switch.
+    AlarmLight,
+    /// Image flip; a switch.
+    ImageFlip,
+    /// Night vision; a mode such as `auto`, `on`, `off`, `smart`.
+    NightVision,
+    /// Detection sensitivity; a level from 0 (off) upwards.
+    DetectionSensitivity,
+    /// Defence mode; a mode such as `home`, `away`, `sleep`, `off`.
+    DefenceMode,
+    /// Auto tracking; a switch.
+    Tracking,
+    /// Status LED; a switch.
+    StatusLed,
+}
+
+/// The value type a [`SettingKey`] takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingType {
+    /// `true` / `false`.
+    Switch,
+    /// A non-negative integer.
+    Level,
+    /// A short string from a vendor list.
+    Mode,
+}
+
+impl SettingKey {
+    /// The value type this key takes.
+    #[must_use]
+    pub fn value_type(self) -> SettingType {
+        match self {
+            Self::NightVision | Self::DefenceMode => SettingType::Mode,
+            Self::DetectionSensitivity => SettingType::Level,
+            Self::Privacy
+            | Self::Siren
+            | Self::AlarmLight
+            | Self::ImageFlip
+            | Self::Tracking
+            | Self::StatusLed => SettingType::Switch,
+        }
+    }
+
+    /// Whether `caps` advertises this setting.
+    #[must_use]
+    pub fn supported_by(self, caps: &ControlCaps) -> bool {
+        match self {
+            Self::Privacy => caps.privacy,
+            Self::Siren => caps.siren,
+            Self::AlarmLight => caps.alarm_light,
+            Self::ImageFlip => caps.image_flip,
+            Self::NightVision => caps.night_vision,
+            Self::DetectionSensitivity => caps.detection_sensitivity,
+            Self::DefenceMode => caps.defence_mode,
+            Self::Tracking => caps.tracking,
+            Self::StatusLed => caps.device_settings.as_ref().is_some_and(|d| d.status_led),
+        }
+    }
+}
+
+/// A setting value. Its JSON type picks the variant: boolean, integer or string.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum SettingValue {
+    /// A switch.
+    Switch(bool),
+    /// A level.
+    Level(u32),
+    /// A mode.
+    Mode(String),
+}
+
+impl SettingValue {
+    /// This value's type.
+    #[must_use]
+    pub fn value_type(&self) -> SettingType {
+        match self {
+            Self::Switch(_) => SettingType::Switch,
+            Self::Level(_) => SettingType::Level,
+            Self::Mode(_) => SettingType::Mode,
+        }
+    }
+}
+
+/// `settings.get` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsGetParams {
+    /// Device id.
+    pub device_id: String,
+    /// The setting.
+    pub key: SettingKey,
+}
+
+/// `settings.set` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSetParams {
+    /// Device id.
+    pub device_id: String,
+    /// The setting.
+    pub key: SettingKey,
+    /// The value; its type must match [`SettingKey::value_type`].
+    pub value: SettingValue,
+}
+
+/// `settings.get` and `settings.set` result: the value now in effect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingResult {
+    /// The setting.
+    pub key: SettingKey,
+    /// The value now in effect.
+    pub value: SettingValue,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1065,6 +1263,74 @@ mod tests {
                 talk: false
             })
         );
+    }
+
+    #[test]
+    fn capability_v2_flags_parse_and_unknown_flags_are_ignored() {
+        let d: DeviceCapabilities = serde_json::from_str(
+            r#"{"ptz":{"continuous":true,"tapToPoint":true},"privacy":true,"siren":true,
+            "nightVision":true,"deviceSettings":{"reboot":true,"statusLed":true},
+            "clipExport":true,"hologram":true}"#,
+        )
+        .unwrap();
+        assert!(d.ptz.as_ref().is_some_and(|p| p.tap_to_point && !p.presets));
+        assert!(d.controls.privacy && d.controls.siren && d.controls.night_vision);
+        assert!(d.controls.clip_export && !d.controls.tracking);
+        let ds = d.controls.device_settings.clone().unwrap();
+        assert!(ds.reboot && ds.status_led && !ds.storage);
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["privacy"], true);
+        assert_eq!(v["ptz"]["tapToPoint"], true);
+        assert!(v.get("hologram").is_none() && v.get("tracking").is_none());
+        // A 1.1 device without v2 flags serializes exactly as before.
+        let old: DeviceCapabilities =
+            serde_json::from_str(r#"{"ptz":{"continuous":true},"snapshot":true}"#).unwrap();
+        assert_eq!(old.controls, ControlCaps::default());
+        assert_eq!(
+            serde_json::to_value(&old).unwrap(),
+            serde_json::json!({"ptz":{"continuous":true,"presets":false,"absolute":false,
+                "relative":false},"snapshot":true})
+        );
+        let b: BridgeCapabilities =
+            serde_json::from_str(r#"{"snapshot":true,"defenceMode":true}"#).unwrap();
+        assert!(b.controls.defence_mode);
+    }
+
+    #[test]
+    fn settings_values_are_typed_by_json_type() {
+        let p: SettingsSetParams =
+            serde_json::from_str(r#"{"deviceId":"x:1","key":"detectionSensitivity","value":3}"#)
+                .unwrap();
+        assert_eq!(p.key, SettingKey::DetectionSensitivity);
+        assert_eq!(p.value, SettingValue::Level(3));
+        assert_eq!(p.value.value_type(), p.key.value_type());
+        let s: SettingResult = serde_json::from_str(r#"{"key":"privacy","value":true}"#).unwrap();
+        assert_eq!(s.value, SettingValue::Switch(true));
+        let m: SettingResult =
+            serde_json::from_str(r#"{"key":"nightVision","value":"auto"}"#).unwrap();
+        assert_eq!(m.value, SettingValue::Mode("auto".into()));
+        assert_eq!(SettingKey::NightVision.value_type(), SettingType::Mode);
+        assert_eq!(
+            serde_json::to_value(SettingKey::StatusLed).unwrap(),
+            serde_json::json!("statusLed")
+        );
+        // The key set is closed.
+        assert!(serde_json::from_str::<SettingKey>(r#""warpDrive""#).is_err());
+    }
+
+    #[test]
+    fn setting_keys_map_to_capability_flags() {
+        let caps = ControlCaps {
+            siren: true,
+            device_settings: Some(DeviceSettingsCaps {
+                status_led: true,
+                ..DeviceSettingsCaps::default()
+            }),
+            ..ControlCaps::default()
+        };
+        assert!(SettingKey::Siren.supported_by(&caps));
+        assert!(SettingKey::StatusLed.supported_by(&caps));
+        assert!(!SettingKey::Privacy.supported_by(&caps));
     }
 
     #[test]

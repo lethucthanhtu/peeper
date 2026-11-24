@@ -89,6 +89,8 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                     .map(str::to_string)
                     .collect(),
             }),
+            // No v2 control flags yet: the core never sends this bridge `settings.*`.
+            controls: camdeck_bridge::proto::methods::ControlCaps::default(),
         },
     }
 }

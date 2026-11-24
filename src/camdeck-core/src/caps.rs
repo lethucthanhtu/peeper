@@ -135,6 +135,8 @@ pub struct Capabilities {
     pub playback: Option<PlaybackCaps>,
     /// ADR-0016: a device with alarms also implements the `Events` trait.
     pub events: Option<EventCaps>,
+    /// Capability v2 flags (ADR-0017): device controls a bridge may report.
+    pub controls: ControlCaps,
     /// None = not probed yet; the UI then shows only Live.
     pub probed_at: Option<SystemTime>,
 }
@@ -158,6 +160,8 @@ pub struct PtzCaps {
     pub presets: bool,
     pub absolute: bool,
     pub relative: bool,
+    /// Tap a point of the picture to turn the camera towards it.
+    pub tap_to_point: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -181,6 +185,28 @@ pub struct PlaybackCaps {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EventCaps {
     pub kinds: Vec<EventKind>,
+}
+
+/// Capability v2 flags (ADR-0017). All false by default; the LAN provider reports none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlCaps {
+    pub privacy: bool,
+    pub siren: bool,
+    pub alarm_light: bool,
+    pub image_flip: bool,
+    pub night_vision: bool,
+    pub detection_sensitivity: bool,
+    pub defence_mode: bool,
+    pub tracking: bool,
+    pub device_settings: Option<DeviceSettingsCaps>,
+    pub clip_export: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceSettingsCaps {
+    pub reboot: bool,
+    pub storage: bool,
+    pub status_led: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

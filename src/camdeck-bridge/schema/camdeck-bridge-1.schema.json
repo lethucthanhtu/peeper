@@ -148,6 +148,10 @@
           ],
           "description": "Login and account support."
         },
+        "alarmLight": {
+          "description": "Alarm light (strobe or spotlight).",
+          "type": "boolean"
+        },
         "audio": {
           "anyOf": [
             {
@@ -158,6 +162,29 @@
             }
           ],
           "description": "Audio [reserved]."
+        },
+        "clipExport": {
+          "description": "Export a recorded clip to a file.",
+          "type": "boolean"
+        },
+        "defenceMode": {
+          "description": "Defence (arm/disarm) mode.",
+          "type": "boolean"
+        },
+        "detectionSensitivity": {
+          "description": "Motion detection sensitivity.",
+          "type": "boolean"
+        },
+        "deviceSettings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceSettingsCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device housekeeping."
         },
         "devices": {
           "anyOf": [
@@ -181,6 +208,10 @@
           ],
           "description": "Events [reserved]."
         },
+        "imageFlip": {
+          "description": "Image flip.",
+          "type": "boolean"
+        },
         "live": {
           "anyOf": [
             {
@@ -191,6 +222,10 @@
             }
           ],
           "description": "Live stream descriptor kinds."
+        },
+        "nightVision": {
+          "description": "Night vision mode.",
+          "type": "boolean"
         },
         "playback": {
           "anyOf": [
@@ -203,6 +238,10 @@
           ],
           "description": "Playback."
         },
+        "privacy": {
+          "description": "Privacy mode (lens cover).",
+          "type": "boolean"
+        },
         "ptz": {
           "anyOf": [
             {
@@ -214,9 +253,17 @@
           ],
           "description": "PTZ."
         },
+        "siren": {
+          "description": "Siren.",
+          "type": "boolean"
+        },
         "snapshot": {
           "default": false,
           "description": "Snapshot.",
+          "type": "boolean"
+        },
+        "tracking": {
+          "description": "Auto tracking.",
           "type": "boolean"
         }
       },
@@ -294,6 +341,10 @@
     "DeviceCapabilities": {
       "description": "Device capabilities. An absent capability means \"not supported\".",
       "properties": {
+        "alarmLight": {
+          "description": "Alarm light (strobe or spotlight).",
+          "type": "boolean"
+        },
         "audio": {
           "anyOf": [
             {
@@ -304,6 +355,29 @@
             }
           ],
           "description": "Audio [reserved]."
+        },
+        "clipExport": {
+          "description": "Export a recorded clip to a file.",
+          "type": "boolean"
+        },
+        "defenceMode": {
+          "description": "Defence (arm/disarm) mode.",
+          "type": "boolean"
+        },
+        "detectionSensitivity": {
+          "description": "Motion detection sensitivity.",
+          "type": "boolean"
+        },
+        "deviceSettings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceSettingsCaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device housekeeping."
         },
         "events": {
           "anyOf": [
@@ -316,6 +390,10 @@
           ],
           "description": "Events [reserved]."
         },
+        "imageFlip": {
+          "description": "Image flip.",
+          "type": "boolean"
+        },
         "live": {
           "anyOf": [
             {
@@ -326,6 +404,10 @@
             }
           ],
           "description": "Live streams."
+        },
+        "nightVision": {
+          "description": "Night vision mode.",
+          "type": "boolean"
         },
         "playback": {
           "anyOf": [
@@ -338,6 +420,10 @@
           ],
           "description": "Playback."
         },
+        "privacy": {
+          "description": "Privacy mode (lens cover).",
+          "type": "boolean"
+        },
         "ptz": {
           "anyOf": [
             {
@@ -349,9 +435,17 @@
           ],
           "description": "PTZ."
         },
+        "siren": {
+          "description": "Siren.",
+          "type": "boolean"
+        },
         "snapshot": {
           "default": false,
           "description": "Snapshot.",
+          "type": "boolean"
+        },
+        "tracking": {
+          "description": "Auto tracking.",
           "type": "boolean"
         }
       },
@@ -380,6 +474,27 @@
             "$ref": "#/$defs/WireStream"
           },
           "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DeviceSettingsCaps": {
+      "description": "Device housekeeping capabilities (v1.2).",
+      "properties": {
+        "reboot": {
+          "default": false,
+          "description": "Remote reboot.",
+          "type": "boolean"
+        },
+        "statusLed": {
+          "default": false,
+          "description": "Status LED on/off.",
+          "type": "boolean"
+        },
+        "storage": {
+          "default": false,
+          "description": "Storage status and format.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -1293,6 +1408,10 @@
           "default": false,
           "description": "Relative move [reserved].",
           "type": "boolean"
+        },
+        "tapToPoint": {
+          "description": "Tap a point of the picture to turn the camera towards it (v1.2).",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -1431,6 +1550,134 @@
       },
       "required": [
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "SettingKey": {
+      "description": "A device setting `settings.get` / `settings.set` reads or changes. A closed set: a new\nsetting is a new member and a protocol MINOR.",
+      "oneOf": [
+        {
+          "const": "privacy",
+          "description": "Privacy mode; a switch.",
+          "type": "string"
+        },
+        {
+          "const": "siren",
+          "description": "Siren; a switch.",
+          "type": "string"
+        },
+        {
+          "const": "alarmLight",
+          "description": "Alarm light; a switch.",
+          "type": "string"
+        },
+        {
+          "const": "imageFlip",
+          "description": "Image flip; a switch.",
+          "type": "string"
+        },
+        {
+          "const": "nightVision",
+          "description": "Night vision; a mode such as `auto`, `on`, `off`, `smart`.",
+          "type": "string"
+        },
+        {
+          "const": "detectionSensitivity",
+          "description": "Detection sensitivity; a level from 0 (off) upwards.",
+          "type": "string"
+        },
+        {
+          "const": "defenceMode",
+          "description": "Defence mode; a mode such as `home`, `away`, `sleep`, `off`.",
+          "type": "string"
+        },
+        {
+          "const": "tracking",
+          "description": "Auto tracking; a switch.",
+          "type": "string"
+        },
+        {
+          "const": "statusLed",
+          "description": "Status LED; a switch.",
+          "type": "string"
+        }
+      ]
+    },
+    "SettingResult": {
+      "description": "`settings.get` and `settings.set` result: the value now in effect.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/SettingKey",
+          "description": "The setting."
+        },
+        "value": {
+          "$ref": "#/$defs/SettingValue",
+          "description": "The value now in effect."
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "SettingValue": {
+      "anyOf": [
+        {
+          "description": "A switch.",
+          "type": "boolean"
+        },
+        {
+          "description": "A level.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "description": "A mode.",
+          "type": "string"
+        }
+      ],
+      "description": "A setting value. Its JSON type picks the variant: boolean, integer or string."
+    },
+    "SettingsGetParams": {
+      "description": "`settings.get` params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/SettingKey",
+          "description": "The setting."
+        }
+      },
+      "required": [
+        "deviceId",
+        "key"
+      ],
+      "type": "object"
+    },
+    "SettingsSetParams": {
+      "description": "`settings.set` params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/SettingKey",
+          "description": "The setting."
+        },
+        "value": {
+          "$ref": "#/$defs/SettingValue",
+          "description": "The value; its type must match [`SettingKey::value_type`]."
+        }
+      },
+      "required": [
+        "deviceId",
+        "key",
+        "value"
       ],
       "type": "object"
     },
@@ -2147,6 +2394,26 @@
       },
       "result": {
         "type": "null"
+      }
+    },
+    "settings.get": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/SettingsGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SettingResult"
+      }
+    },
+    "settings.set": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/SettingsSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SettingResult"
       }
     },
     "shutdown": {

@@ -132,6 +132,14 @@ pub fn schema_json() -> String {
             request::<PlaybackOpenParams, StreamOpenResult>(&mut g),
         ),
         (
+            SETTINGS_GET,
+            request::<SettingsGetParams, SettingResult>(&mut g),
+        ),
+        (
+            SETTINGS_SET,
+            request::<SettingsSetParams, SettingResult>(&mut g),
+        ),
+        (
             FAKE_PTZ_STATE,
             notification::<FakePtzState>(&mut g, BRIDGE_TO_CORE),
         ),

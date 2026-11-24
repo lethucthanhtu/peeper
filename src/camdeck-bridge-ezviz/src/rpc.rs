@@ -41,7 +41,7 @@ use crate::stream::{HelperCmd, StreamManager};
 
 /// The newest protocol version this bridge speaks. 1.1 adds the `audio` capability; a core
 /// that offers only 1.0 is answered with 1.0 and ignores the extra field.
-pub const PROTOCOL_VERSION: &str = "1.1";
+pub const PROTOCOL_VERSION: &str = "1.2";
 /// The only login flow this bridge offers.
 const LOGIN_FLOW: &str = "user_input";
 
@@ -418,7 +418,7 @@ fn initialize(p: &Value) -> Result<Value, RpcError> {
     }
     let Some(best) = best else {
         let mut e = RpcError::new(INCOMPATIBLE, "no common protocol version");
-        e.data = Some(json!({"supported": [PROTOCOL_VERSION, "1.0"]}));
+        e.data = Some(json!({"supported": [PROTOCOL_VERSION, "1.1", "1.0"]}));
         return Err(e);
     };
     let chosen = if best <= ours { best } else { ours };
@@ -444,11 +444,13 @@ mod tests {
 
     #[test]
     fn initialize_picks_the_highest_common_version() {
+        let r = initialize(&json!({"protocolVersions": ["1.2", "1.1", "1.0"]})).unwrap();
+        assert_eq!(r["protocolVersion"], "1.2");
         let r = initialize(&json!({"protocolVersions": ["1.1", "1.0"]})).unwrap();
-        assert_eq!(r["protocolVersion"], "1.1");
-        let r = initialize(&json!({"protocolVersions": ["1.2", "1.0"]})).unwrap();
+        assert_eq!(r["protocolVersion"], "1.1", "a 1.1 core still works");
+        let r = initialize(&json!({"protocolVersions": ["1.3", "1.0"]})).unwrap();
         assert_eq!(
-            r["protocolVersion"], "1.1",
+            r["protocolVersion"], "1.2",
             "the lower of the offer and ours"
         );
         let r = initialize(&json!({"protocolVersions": ["1.0"]})).unwrap();
@@ -471,7 +473,7 @@ mod tests {
     fn initialize_rejects_another_major() {
         let e = initialize(&json!({"protocolVersions": ["2.0"]})).unwrap_err();
         assert_eq!(e.code, INCOMPATIBLE);
-        assert_eq!(e.data.unwrap()["supported"], json!(["1.1", "1.0"]));
+        assert_eq!(e.data.unwrap()["supported"], json!(["1.2", "1.1", "1.0"]));
         let e = initialize(&json!({})).unwrap_err();
         assert_eq!(e.code, INVALID_PARAMS);
     }

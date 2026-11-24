@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use camdeck_core::caps::{
-    AudioCaps, Capabilities, CapabilityKind, Codec, DeviceInfo, EventCaps, EventKind, LiveCaps,
-    PlaybackCaps, PtzCaps, SnapshotCaps, StreamId, StreamInfo,
+    AudioCaps, Capabilities, CapabilityKind, Codec, ControlCaps, DeviceInfo, DeviceSettingsCaps,
+    EventCaps, EventKind, LiveCaps, PlaybackCaps, PtzCaps, SnapshotCaps, StreamId, StreamInfo,
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
@@ -38,9 +38,9 @@ use crate::proto::methods::{
     DevicesList, DevicesListParams, EventAlarm, EventsListParams, EventsListResult,
     EventsPictureParams, EventsSubscribeParams, LoginCancelParams, LoginStartParams,
     LoginSubmitParams, LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams,
-    PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams, SnapshotGetParams,
-    SnapshotGetResult, StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm,
-    WireCodec, WireDevice,
+    PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams, SettingKey, SettingResult,
+    SettingValue, SettingsGetParams, SettingsSetParams, SnapshotGetParams, SnapshotGetResult,
+    StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm, WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -685,6 +685,8 @@ pub struct BridgeDevice {
     wire_id: String,
     info: DeviceInfo,
     caps: Capabilities,
+    /// The wire flags, for `settings.get` / `settings.set` checks.
+    controls: m::ControlCaps,
 }
 
 impl BridgeDevice {
@@ -698,7 +700,35 @@ impl BridgeDevice {
             wire_id: d.id,
             info,
             caps,
+            controls: d.capabilities.controls,
         })
+    }
+
+    /// `settings.get` (bp §8, v1.2): the current value of one setting.
+    pub async fn setting_get(&self, key: SettingKey) -> Result<SettingValue, Error> {
+        check_setting(&self.controls, key, None)?;
+        let params = SettingsGetParams {
+            device_id: self.wire_id.clone(),
+            key,
+        };
+        let r: SettingResult = self.call(m::SETTINGS_GET, params).await?;
+        Ok(r.value)
+    }
+
+    /// `settings.set` (bp §8, v1.2): changes one setting and returns the value in effect.
+    pub async fn setting_set(
+        &self,
+        key: SettingKey,
+        value: SettingValue,
+    ) -> Result<SettingValue, Error> {
+        check_setting(&self.controls, key, Some(&value))?;
+        let params = SettingsSetParams {
+            device_id: self.wire_id.clone(),
+            key,
+            value,
+        };
+        let r: SettingResult = self.call(m::SETTINGS_SET, params).await?;
+        Ok(r.value)
     }
 
     fn device_params(&self) -> DeviceIdParams {
@@ -720,6 +750,30 @@ impl BridgeDevice {
             e => e,
         })
     }
+}
+
+/// Refuses a setting the device does not advertise, or a value of the wrong type, before
+/// it reaches the bridge.
+fn check_setting(
+    controls: &m::ControlCaps,
+    key: SettingKey,
+    value: Option<&SettingValue>,
+) -> Result<(), Error> {
+    if !key.supported_by(controls) {
+        return Err(Error::NotSupported {
+            capability: CapabilityKind::Other,
+        });
+    }
+    if let Some(v) = value
+        && v.value_type() != key.value_type()
+    {
+        return Err(Error::Protocol(format!(
+            "setting {key:?} takes {:?}, got {:?}",
+            key.value_type(),
+            v.value_type()
+        )));
+    }
+    Ok(())
 }
 
 fn map_codec(c: &WireCodec) -> Option<Codec> {
@@ -761,6 +815,7 @@ fn map_caps(d: &WireDevice) -> Capabilities {
             presets: p.presets,
             absolute: p.absolute,
             relative: p.relative,
+            tap_to_point: p.tap_to_point,
         }),
         snapshot: c.snapshot.then_some(SnapshotCaps { device_side: true }),
         audio: c.audio.as_ref().map(|a| AudioCaps {
@@ -778,7 +833,27 @@ fn map_caps(d: &WireDevice) -> Capabilities {
                 .map(|k| EventKind::from(k.as_str()))
                 .collect(),
         }),
+        controls: map_controls(&c.controls),
         probed_at: Some(SystemTime::now()),
+    }
+}
+
+fn map_controls(c: &m::ControlCaps) -> ControlCaps {
+    ControlCaps {
+        privacy: c.privacy,
+        siren: c.siren,
+        alarm_light: c.alarm_light,
+        image_flip: c.image_flip,
+        night_vision: c.night_vision,
+        detection_sensitivity: c.detection_sensitivity,
+        defence_mode: c.defence_mode,
+        tracking: c.tracking,
+        device_settings: c.device_settings.as_ref().map(|d| DeviceSettingsCaps {
+            reboot: d.reboot,
+            storage: d.storage,
+            status_led: d.status_led,
+        }),
+        clip_export: c.clip_export,
     }
 }
 
@@ -1515,5 +1590,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(map_caps(&old).audio, None);
+    }
+
+    #[test]
+    fn capability_v2_flags_are_mapped_and_absent_flags_stay_false() {
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"ptz":{"continuous":true,"tapToPoint":true},"siren":true,"tracking":true,"deviceSettings":{"statusLed":true},"clipExport":true}}"#,
+        )
+        .unwrap();
+        let caps = map_caps(&w);
+        assert!(caps.ptz.is_some_and(|p| p.tap_to_point));
+        assert!(caps.controls.siren && caps.controls.tracking && caps.controls.clip_export);
+        assert!(!caps.controls.privacy && !caps.controls.night_vision);
+        assert_eq!(
+            caps.controls.device_settings,
+            Some(DeviceSettingsCaps {
+                status_led: true,
+                ..DeviceSettingsCaps::default()
+            })
+        );
+        let old: WireDevice = serde_json::from_str(
+            r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(map_caps(&old).controls, ControlCaps::default());
+    }
+
+    #[test]
+    fn settings_are_checked_against_flags_and_value_type() {
+        let controls = m::ControlCaps {
+            privacy: true,
+            detection_sensitivity: true,
+            ..m::ControlCaps::default()
+        };
+        assert!(check_setting(&controls, SettingKey::Privacy, None).is_ok());
+        assert!(
+            check_setting(
+                &controls,
+                SettingKey::DetectionSensitivity,
+                Some(&SettingValue::Level(2))
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            check_setting(&controls, SettingKey::Siren, None),
+            Err(Error::NotSupported { .. })
+        ));
+        assert!(matches!(
+            check_setting(
+                &controls,
+                SettingKey::Privacy,
+                Some(&SettingValue::Level(1))
+            ),
+            Err(Error::Protocol(_))
+        ));
     }
 }

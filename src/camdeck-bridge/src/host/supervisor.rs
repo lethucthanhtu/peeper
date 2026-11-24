@@ -85,9 +85,10 @@ const BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
 const BACKOFF_JITTER: f64 = 0.2;
 /// How long shutdown waits for the stderr log to be flushed.
 const LOG_FLUSH: Duration = Duration::from_secs(2);
-/// Versions offered in `initialize`, newest first. 1.1 adds the device `audio` capability;
-/// a bridge that only speaks 1.0 answers 1.0 and simply omits the field.
-const PROTOCOL_VERSIONS: [&str; 2] = ["1.1", "1.0"];
+/// Versions offered in `initialize`, newest first. 1.1 adds the device `audio` capability,
+/// 1.2 the capability v2 flags and `settings.*`; an older bridge answers its own version
+/// and simply omits the newer fields.
+const PROTOCOL_VERSIONS: [&str; 3] = ["1.2", "1.1", "1.0"];
 const STATE_HISTORY: usize = 64;
 const NOTE_BUFFER: usize = 256;
 
@@ -1141,7 +1142,7 @@ mod tests {
         ];
         assert_eq!(p.methods(), order);
         let seen = p.seen.lock().unwrap().clone();
-        assert_eq!(seen[0].1["protocolVersions"], json!(["1.1", "1.0"]));
+        assert_eq!(seen[0].1["protocolVersions"], json!(["1.2", "1.1", "1.0"]));
         assert_eq!(
             seen[2].1,
             json!({"accountId": "acc-1", "credentials": {"token": {"secret": "FAKE-TOKEN"}}})
