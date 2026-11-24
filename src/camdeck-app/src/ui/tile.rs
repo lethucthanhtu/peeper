@@ -243,7 +243,6 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
     Some(o)
 }
 
-/// The PTZ hint of a tile, if any.
 pub fn ptz_hint(input: &TileInput<'_>) -> Option<&'static str> {
     if input.ptz_via_cloud {
         return Some(crate::i18n::ptz_via_cloud());
@@ -251,7 +250,6 @@ pub fn ptz_hint(input: &TileInput<'_>) -> Option<&'static str> {
     input.ptz_probe_failed.then_some(PTZ_PROBE_FAILED)
 }
 
-/// States in which the tile offers a Retry button.
 pub fn needs_retry(state: StateKind) -> bool {
     matches!(
         state,
@@ -259,7 +257,6 @@ pub fn needs_retry(state: StateKind) -> bool {
     )
 }
 
-/// The tile asks for a password for this session only.
 pub fn needs_password(view: &TileView) -> bool {
     view.state == StateKind::SecretStoreUnavailable
         || view.hint == Some(Hint::SecretStoreUnavailable)
@@ -383,7 +380,6 @@ fn scrim(painter: &egui::Painter, rect: Rect, dark: Color32, down: bool) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// A small rounded label.
 fn pill(painter: &egui::Painter, at: egui::Pos2, label: &str, fg: Color32, bg: Color32) -> Rect {
     let galley = painter.layout_no_wrap(label.to_owned(), theme_font(text::CAPTION), fg);
     let r = Rect::from_min_size(at, galley.size() + egui::vec2(12.0, 4.0));
@@ -498,7 +494,6 @@ pub fn show(
     msgs
 }
 
-/// The state card in the middle of the tile.
 fn card(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -521,7 +516,6 @@ fn card(
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-            // Centre the column vertically.
             let est = if compact { 70.0 } else { 120.0 } + if o.password { 36.0 } else { 0.0 };
             ui.add_space(((area.height() - est) / 2.0).max(0.0));
             ui.spacing_mut().item_spacing.y = space::SM;

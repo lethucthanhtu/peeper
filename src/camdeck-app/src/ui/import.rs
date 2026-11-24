@@ -33,11 +33,8 @@ use super::DialogContext;
 use super::settings::{DirRejected, accept_dir};
 use crate::state::{AppState, Msg};
 
-/// Preset of every imported camera (they are EZVIZ H8c).
 const IMPORT_PRESET: &str = "ezviz-h8c";
-/// Format version written to `import-done.toml`.
 const IMPORT_DONE_VERSION: u32 = 1;
-/// How long one discovery scan listens.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Dev-only override of the Studio folder (ignored by release builds).
 const STUDIO_DIR_ENV: &str = "CAMDECK_STUDIO_DIR";
@@ -145,18 +142,13 @@ pub fn imported_to_configs(r: &ImportResult, matches: &[(String, IpAddr)]) -> Ve
     out
 }
 
-/// What to do with the Studio `PhotoPath`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhotoDir {
-    /// Studio had no photo folder.
     None,
-    /// CamDeck may write there; it becomes the snapshot folder.
     Accepted(PathBuf),
-    /// Not applied, and why.
     Skipped(PathBuf, DirRejected),
 }
 
-/// The Studio photo folder if [`accept_dir`] allows it (not on C:, absolute).
 pub fn photo_dir(r: &ImportResult) -> PhotoDir {
     match &r.photo_path {
         None => PhotoDir::None,
@@ -174,12 +166,10 @@ fn skipped_reason(why: DirRejected) -> &'static str {
     }
 }
 
-/// The IP of a discovered device, when its endpoint host is an IP address.
 fn endpoint_ip(d: &DiscoveredDevice) -> Option<IpAddr> {
     d.endpoint.host_str()?.trim_matches(['[', ']']).parse().ok()
 }
 
-/// For each imported camera, the address of the discovered device with the same serial.
 fn found_ips(cameras: &[ImportedCamera], found: &[DiscoveredDevice]) -> Vec<Option<IpAddr>> {
     let serials: Vec<&str> = cameras.iter().map(|c| c.serial.as_str()).collect();
     match_serials(&serials, found)
@@ -302,7 +292,6 @@ fn poll_scan(mem: &mut ImportState) {
 
 const RED: egui::Color32 = egui::Color32::from_rgb(220, 70, 70);
 
-/// Body of the Import dialog window.
 pub fn show(
     ui: &mut egui::Ui,
     _state: &AppState,
@@ -374,7 +363,6 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
         return (msgs, false);
     }
 
-    // Preview: names, serials and addresses.
     ui.strong(format!("Camera ({})", result.cameras.len()));
     let found_list: &[DiscoveredDevice] = match &*found {
         Some(Ok(devices)) => devices,

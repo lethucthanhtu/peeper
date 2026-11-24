@@ -15,12 +15,9 @@ use camdeck_core::caps::DecodeMode;
 use super::DialogContext;
 use crate::state::{AppState, Msg};
 
-/// Why [`accept_dir`] refused a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirRejected {
-    /// The folder is on the system drive (C:).
     SystemDrive,
-    /// The path is not absolute.
     NotAbsolute,
 }
 
@@ -35,7 +32,6 @@ impl fmt::Display for DirRejected {
 
 impl std::error::Error for DirRejected {}
 
-/// True when the drive letter `d` is `C` or the letter of the `SystemDrive` environment variable.
 fn is_system_drive(d: u8) -> bool {
     let env_letter = std::env::var("SystemDrive")
         .ok()
@@ -57,7 +53,6 @@ pub fn accept_dir(p: &Path) -> Result<PathBuf, DirRejected> {
     Ok(p.to_path_buf())
 }
 
-/// The message for the text typed in the snapshot folder field.
 fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
     accept_dir(Path::new(input.trim())).map(|p| Msg::SetSnapshotDir(Some(p)))
 }
@@ -69,10 +64,8 @@ fn rejected_text(e: DirRejected) -> &'static str {
     }
 }
 
-/// Dialog-local state for Settings.
 #[derive(Debug, Default)]
 pub struct SettingsState {
-    /// Text in the snapshot folder field; reloaded from the state while `loaded` is false.
     input: String,
     loaded: bool,
     error: Option<DirRejected>,
@@ -86,7 +79,6 @@ impl SettingsState {
 
 const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
-/// Body of the Settings dialog window.
 pub fn show(
     ui: &mut egui::Ui,
     state: &AppState,

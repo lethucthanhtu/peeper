@@ -76,7 +76,6 @@ pub fn tile_rects(
         .collect()
 }
 
-/// A tile rect in physical pixels.
 pub fn physical_size(rect: egui::Rect, pixels_per_point: f32) -> TileSize {
     let px = |v: f32| ((v * pixels_per_point).round().max(0.0) as u32).max(MIN_TARGET_PX);
     TileSize {
@@ -155,7 +154,6 @@ pub struct OverlayCtx {
 pub type Overlay<'a> =
     dyn FnMut(&mut egui::Ui, &DeviceId, &OverlayCtx, Option<&Capabilities>) -> Vec<Msg> + 'a;
 
-/// Draws the grid with no per-tile overlay.
 pub fn show(
     ui: &mut egui::Ui,
     frame: &mut eframe::Frame,
@@ -191,7 +189,6 @@ pub(crate) fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) ->
         .collect()
 }
 
-/// Draws the grid of the current page and returns the user's messages.
 pub fn show_with(
     ui: &mut egui::Ui,
     frame: &mut eframe::Frame,
@@ -209,7 +206,6 @@ pub fn show_with(
     let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
     let known = |id: &DeviceId| state.camera(id).is_some();
 
-    // Forget removed cameras.
     mem.targets.retain(|id, _| known(id));
     mem.visible.retain(|id, _| known(id));
     mem.passwords.retain(|id, _| known(id));

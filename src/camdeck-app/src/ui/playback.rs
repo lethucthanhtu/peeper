@@ -83,7 +83,6 @@ fn shift_day_with_offset(
     (out, day_start_with_offset(out, offset))
 }
 
-/// Formats a calendar day as `DD/MM/YYYY`.
 pub fn format_day(day: (i32, u8, u8)) -> String {
     format!("{:02}/{:02}/{:04}", day.2, day.1, day.0)
 }
@@ -695,7 +694,6 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = space::XS;
 
-                // Row 1: segment count + currently playing range.
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(i18n::playback_segments_count(pb.segments.len()))
@@ -719,13 +717,11 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                     }
                 });
 
-                // Row 2: 24-hour ruler ticks.
                 let track_w = ui.available_width();
                 let (ruler_rect, _) =
                     ui.allocate_exact_size(egui::vec2(track_w, 16.0), Sense::hover());
                 paint_ruler(ui.painter(), ruler_rect);
 
-                // Row 3: clickable 24-hour segment track.
                 let (track_rect, mut resp) =
                     ui.allocate_exact_size(egui::vec2(track_w, TRACK_H), Sense::click());
                 paint_track(ui.painter(), track_rect, pb);
@@ -756,7 +752,6 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                     }
                 }
 
-                // Row 4: horizontal scrollable strip of segment chips.
                 egui::ScrollArea::horizontal()
                     .id_salt("camdeck.playback.chips")
                     .auto_shrink([false, true])
@@ -910,26 +905,21 @@ mod tests {
     #[test]
     fn seek_target_handles_inside_snap_and_far_gaps() {
         let base = 1_700_000_000;
-        // One segment from 06:00 to 07:00 (fraction 0.25 .. 0.29166...)
         let seg = (base + 6 * 3600, base + 7 * 3600);
         let segs = [seg];
 
-        // Inside segment at 06:30 (fraction = 6.5 / 24): seeks from 06:30 to 07:00.
         let mid_frac = 6.5 / 24.0;
         assert_eq!(
             seek_target_at(&segs, base, mid_frac),
             Some((base + 6 * 3600 + 1800, seg.1))
         );
 
-        // 2 minutes before segment start (within 5 min snap): snaps to full segment.
         let near_before = (6.0 * 3600.0 - 120.0) / DAY_SECS as f32;
         assert_eq!(seek_target_at(&segs, base, near_before), Some(seg));
 
-        // 4 minutes after segment end (within 5 min snap): snaps to full segment.
         let near_after = (7.0 * 3600.0 + 240.0) / DAY_SECS as f32;
         assert_eq!(seek_target_at(&segs, base, near_after), Some(seg));
 
-        // Far gap at 12:00 (5 hours away): None.
         assert_eq!(seek_target_at(&segs, base, 0.5), None);
     }
 
@@ -938,16 +928,13 @@ mod tests {
         let base = 1_700_000_000;
         let track = Rect::from_min_size(Pos2::new(100.0, 0.0), egui::vec2(864.0, 20.0));
 
-        // Normal 6-hour segment: 06:00..12:00 => 25%..50%.
         let (x0, x1) = segment_bar_x(track, base, base + 6 * 3600, base + 12 * 3600);
         assert!((x0 - (100.0 + 216.0)).abs() < 0.01);
         assert!((x1 - (100.0 + 432.0)).abs() < 0.01);
 
-        // Tiny 1-second segment still gets MIN_BAR_W.
         let (x0, x1) = segment_bar_x(track, base, base + 1000, base + 1001);
         assert!((x1 - x0 - MIN_BAR_W).abs() < 0.01);
 
-        // Out-of-range segment clamps to track bounds and preserves min width at right edge.
         let (x0, x1) = segment_bar_x(track, base, base + DAY_SECS, base + DAY_SECS + 10);
         assert!((x1 - track.right()).abs() < 0.01);
         assert!((x1 - x0 - MIN_BAR_W).abs() < 0.01);

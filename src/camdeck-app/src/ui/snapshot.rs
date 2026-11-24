@@ -19,12 +19,10 @@ pub fn snapshot_enabled(view: Option<&TileView>) -> bool {
     view.is_some_and(|v| matches!(v.state, StateKind::Live | StateKind::Refreshing))
 }
 
-/// Snapshot button of one tile (toolbar size).
 pub fn show(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<Msg> {
     show_sized(ui, state, id, size::ICON_BUTTON)
 }
 
-/// Snapshot button with a given side, for the tile's hover bar.
 pub fn show_sized(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, side: f32) -> Vec<Msg> {
     let enabled = snapshot_enabled(state.tiles.get(id));
     let tip = if enabled {

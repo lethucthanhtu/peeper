@@ -77,7 +77,6 @@ impl PtzSpeed {
         }
     }
 
-    /// The next speed of the pill: slow, medium, fast, slow…
     pub fn next(self) -> PtzSpeed {
         match self {
             PtzSpeed::Slow => PtzSpeed::Medium,
@@ -121,14 +120,12 @@ pub fn pad_direction(offset: Vec2, radius: f32) -> HeldKeys {
     }
 }
 
-/// Which PTZ controls a tile shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PtzControls {
     pub arrows: bool,
     pub presets: bool,
 }
 
-/// Arrows only with continuous PTZ; presets only with presets.
 pub fn ptz_controls(caps: &Capabilities) -> PtzControls {
     caps.ptz.map_or_else(PtzControls::default, |p| PtzControls {
         arrows: p.continuous,
@@ -287,7 +284,6 @@ fn keyboard(ctx: &egui::Context) -> HeldKeys {
     })
 }
 
-/// Radius of the round pad for a tile.
 pub fn pad_radius(tile: Rect) -> f32 {
     (tile.width().min(tile.height()) * 0.22).clamp(28.0, 48.0)
 }
@@ -417,7 +413,6 @@ fn pad(
     held
 }
 
-/// The message that moves a camera to a preset picked in the dropdown.
 pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }

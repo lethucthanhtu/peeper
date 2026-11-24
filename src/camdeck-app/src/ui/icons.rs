@@ -32,7 +32,6 @@ pub enum Icon {
     Video,
 }
 
-/// Paints `icon` centred in `rect` with `fg`.
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
     let side = rect.width().min(rect.height());
     let s = side / 16.0;

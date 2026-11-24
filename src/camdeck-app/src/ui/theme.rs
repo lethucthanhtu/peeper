@@ -82,17 +82,12 @@ pub mod text {
     pub const DISPLAY: f32 = 22.0;
 }
 
-/// Fixed sizes of the chrome.
 pub mod size {
-    /// Height of the top toolbar.
     pub const TOOLBAR_H: f32 = 44.0;
-    /// Width of the camera sidebar when open.
     pub const SIDEBAR_W: f32 = 232.0;
     /// Square icon button; meets the 24 px minimum target with room to spare.
     pub const ICON_BUTTON: f32 = 30.0;
-    /// Height of the name bar at the top of a tile.
     pub const TILE_BAR_H: f32 = 30.0;
-    /// Gap between tiles.
     pub const TILE_GAP: f32 = 4.0;
 }
 

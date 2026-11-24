@@ -25,7 +25,6 @@ use camdeck_lan::presets::{preset, presets, suggest_preset};
 use super::DialogContext;
 use crate::state::{AppState, CameraView, Msg};
 
-/// How long one WS-Discovery scan listens.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const GENERIC: &str = "generic";
@@ -259,7 +258,6 @@ fn secret_changed_msgs(original: &CameraView) -> Vec<Msg> {
     msgs
 }
 
-/// Fills the form from a scan result: host, ONVIF port, preset and name.
 fn apply_discovered(form: &mut CameraForm, d: &DiscoveredDevice) {
     if let Some(host) = d.endpoint.host_str() {
         host.clone_into(&mut form.host);
@@ -279,7 +277,6 @@ fn apply_discovered(form: &mut CameraForm, d: &DiscoveredDevice) {
     }
 }
 
-/// The preset of a scan result: the one the scan chose, else from the manufacturer.
 fn suggested(d: &DiscoveredDevice) -> Option<PresetKey> {
     d.suggested_preset
         .clone()
@@ -300,7 +297,6 @@ fn sync_preset_user(form: &mut CameraForm, prev: &mut String) {
     }
 }
 
-/// One line about what a probe found.
 pub fn capabilities_summary(c: &Capabilities) -> String {
     let mut parts = Vec::new();
     if let Some(live) = &c.live {
@@ -524,7 +520,6 @@ fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
     mem.editing = Some(cam.id.clone());
 }
 
-/// Body of the Add camera dialog window.
 pub fn show(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -788,7 +783,6 @@ fn actions(
     });
 }
 
-/// "Đổi mật khẩu" for the camera being edited.
 fn secret_section(
     ui: &mut egui::Ui,
     dialogs: &DialogContext<'_>,
@@ -832,7 +826,6 @@ fn secret_section(
     });
 }
 
-/// The test result and the last status line.
 fn result_lines(ui: &mut egui::Ui, mem: &AddCameraState) {
     match lock(&mem.test).clone() {
         TestState::Idle => {}

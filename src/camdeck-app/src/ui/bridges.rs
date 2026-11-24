@@ -56,14 +56,11 @@ pub struct CloudSnapshot {
     pub lan: Vec<LanCamera>,
 }
 
-/// What a cloud device row offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloudRowState {
-    /// Not on the grid: offer "Thêm vào lưới".
     Addable,
-    /// Already has a tile.
     InGrid,
-    /// The same camera as this LAN camera: its video is the LAN one, so no add button.
+    /// Matched to an existing LAN camera by serial, so its video stays on the LAN tile.
     MatchesLan(String),
 }
 
@@ -92,7 +89,6 @@ fn cloud_camera(d: &CloudDeviceView) -> CameraConfig {
     )
 }
 
-/// One text field of a login form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoginFormField {
     pub name: String,
@@ -100,7 +96,6 @@ pub struct LoginFormField {
     pub secret: bool,
 }
 
-/// The fields and the previous error of a `UserInput` step; `None` for any other step.
 pub fn login_form_fields(step: &LoginStep) -> Option<(Vec<LoginFormField>, Option<String>)> {
     let LoginStep::UserInput { fields, error, .. } = step else {
         return None;
@@ -150,7 +145,6 @@ fn state_label(s: Option<BridgeState>) -> String {
     }
 }
 
-/// A bridge as listed in the dialog.
 #[derive(Clone)]
 struct Row {
     id: String,
@@ -169,12 +163,9 @@ fn scan(root: &Path) -> Vec<Row> {
         .collect()
 }
 
-/// Dialog-local state for Bridges.
 #[derive(Default)]
 pub struct BridgesState {
-    /// Manifests found on disk; `None` until the first scan.
     rows: Option<Vec<Row>>,
-    /// Login form buffers: bridge id, then field name.
     buffers: HashMap<String, HashMap<String, String>>,
 }
 
@@ -198,7 +189,6 @@ impl BridgesState {
     }
 }
 
-/// Body of the Bridges dialog window.
 pub fn show(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -290,7 +280,6 @@ fn bridge_row(
     });
 }
 
-/// The devices of bridge `bridge_id`, each with what can be done with it.
 fn cloud_devices(
     ui: &mut egui::Ui,
     state: &AppState,

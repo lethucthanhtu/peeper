@@ -159,12 +159,10 @@ pub trait TileSource {
     }
 }
 
-/// Gap between tiles, in points.
 pub(crate) const GAP: f32 = size::TILE_GAP;
 
 const GRIDS: [(Grid, u8); 4] = [(Grid::G1, 1), (Grid::G4, 4), (Grid::G9, 9), (Grid::G16, 16)];
 
-/// Side of the icon buttons in a tile's hover bar.
 const TILE_ACTION: f32 = 26.0;
 
 /// The filled accent button: one per surface, for the main action.
@@ -1014,11 +1012,9 @@ mod tests {
         dialogs.verify_code.buf = "FAKE-VERIFY-CODE".into();
         assert!(!format!("{:?}", dialogs.verify_code).contains("FAKE-VERIFY-CODE"));
 
-        // Staying on the same dialog preserves the typed buffer.
         dialogs.sync_open(Some(&Dialog::VerifyCode(id)));
         assert_eq!(dialogs.verify_code.buf, "FAKE-VERIFY-CODE");
 
-        // Closing clears it immediately.
         dialogs.sync_open(None);
         assert!(dialogs.verify_code.buf.is_empty());
     }
