@@ -6,7 +6,7 @@
 //! [`SecretStore`] under `bridge/<bridge>/<account>/<key>`; only their refs are saved in the
 //! [`BridgeAccountStore`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -35,11 +35,37 @@ use super::rpc::{RpcClient, default_timeout};
 use super::supervisor::{AccountReplay, BridgeState, SupervisorHandle};
 use crate::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, CredentialsUpdated, DeviceIdParams,
-    DevicesList, DevicesListParams, LoginCancelParams, LoginStartParams, LoginStep,
-    LoginSubmitParams, PlaybackListParams, PlaybackListResult, PlaybackOpenParams, PresetGoto,
+    DevicesList, DevicesListParams, LoginCancelParams, LoginStartParams, LoginSubmitParams,
+    LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams, PresetGoto,
     PresetsList, PtzMoveParams, SecretValue, SessionParams, SnapshotGetParams, SnapshotGetResult,
     StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireCodec, WireDevice,
 };
+
+/// The login steps and fields [`BridgeProvider`]'s login methods deal in.
+pub use crate::proto::methods::{FieldKind, LoginField, LoginStep};
+
+/// The login flow v1 offers.
+const LOGIN_FLOW: &str = "user_input";
+
+/// `values` as `login.submit` values: the fields in `secret_fields` as secrets, the others
+/// as text.
+fn login_values(
+    values: BTreeMap<String, SecretString>,
+    secret_fields: &HashSet<String>,
+) -> BTreeMap<String, LoginValue> {
+    values
+        .into_iter()
+        .map(|(k, v)| {
+            let v = v.expose_secret().to_owned();
+            let v = if secret_fields.contains(&k) {
+                LoginValue::Secret(SecretValue { secret: v })
+            } else {
+                LoginValue::Text(v)
+            };
+            (k, v)
+        })
+        .collect()
+}
 
 /// Capacity of the provider event channel.
 const EVENT_CAPACITY: usize = 64;
@@ -209,6 +235,29 @@ impl BridgeProvider {
     pub async fn login_submit(&self, params: LoginSubmitParams) -> Result<LoginStep, Error> {
         let step = self.inner.call(m::LOGIN_SUBMIT, params).await?;
         self.inner.login_step(step).await
+    }
+
+    /// Starts the `user_input` login flow, the one v1 offers.
+    pub async fn start_login(&self) -> Result<LoginStep, Error> {
+        self.login_start(LoginStartParams {
+            flow: LOGIN_FLOW.into(),
+        })
+        .await
+    }
+
+    /// Submits the field values of a `user_input` step; the fields named in `secret_fields`
+    /// go to the bridge as secrets, the others as text.
+    pub async fn submit_login(
+        &self,
+        login_id: &str,
+        values: BTreeMap<String, SecretString>,
+        secret_fields: &HashSet<String>,
+    ) -> Result<LoginStep, Error> {
+        self.login_submit(LoginSubmitParams {
+            login_id: login_id.to_owned(),
+            values: login_values(values, secret_fields),
+        })
+        .await
     }
 
     pub async fn login_cancel(&self, login_id: &str) -> Result<(), Error> {
@@ -1188,6 +1237,25 @@ mod tests {
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    #[test]
+    fn login_values_send_only_secret_fields_as_secrets() {
+        let values = BTreeMap::from([
+            ("user".to_owned(), SecretString::from("alice")),
+            ("password".to_owned(), SecretString::from("fake-pass")),
+        ]);
+        let secret_fields = HashSet::from(["password".to_owned()]);
+
+        let got = login_values(values, &secret_fields);
+
+        assert_eq!(got["user"], LoginValue::Text("alice".into()));
+        assert_eq!(
+            got["password"],
+            LoginValue::Secret(SecretValue {
+                secret: "fake-pass".into()
+            })
+        );
     }
 
     #[test]

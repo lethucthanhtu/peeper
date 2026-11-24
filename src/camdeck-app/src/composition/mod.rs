@@ -11,9 +11,6 @@ use std::time::{Duration, SystemTime};
 
 use camdeck_bridge::host::manifest::discover;
 use camdeck_bridge::host::provider::{BridgeProvider, device_key_ref};
-use camdeck_bridge::proto::methods::{
-    LoginStartParams, LoginSubmitParams, LoginValue, SecretValue,
-};
 use camdeck_config::import_done::write_import_done;
 use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
@@ -26,15 +23,11 @@ use camdeck_core::traits::{
 };
 use camdeck_lan::device::LanDevice;
 use camdeck_media::runner::{TileHandle, TileRunner};
-use secrecy::ExposeSecret;
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, PtzCmd};
 use crate::ui::TileSource;
-
-/// Login flow v1 offers.
-const LOGIN_FLOW: &str = "user_input";
 
 mod cloud;
 mod ptz_routing;
@@ -345,10 +338,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             };
             let maps = LoginMaps::of(rt);
             rt.handle.spawn(async move {
-                let params = LoginStartParams {
-                    flow: LOGIN_FLOW.into(),
-                };
-                let step = p.login_start(params).await;
+                let step = p.start_login().await;
                 on_login_step(&maps, &id, step, &n);
             });
         }
@@ -360,26 +350,11 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 n.banner(BannerKind::Warning, i18n::login_expired());
                 return;
             };
-            let values = fields
-                .into_iter()
-                .map(|(k, v)| {
-                    let v = if pending.secret_fields.contains(&k) {
-                        LoginValue::Secret(SecretValue {
-                            secret: v.expose_secret().to_owned(),
-                        })
-                    } else {
-                        LoginValue::Text(v.expose_secret().to_owned())
-                    };
-                    (k, v)
-                })
-                .collect();
             let maps = LoginMaps::of(rt);
             rt.handle.spawn(async move {
-                let params = LoginSubmitParams {
-                    login_id: pending.login_id,
-                    values,
-                };
-                let step = p.login_submit(params).await;
+                let step = p
+                    .submit_login(&pending.login_id, fields, &pending.secret_fields)
+                    .await;
                 on_login_step(&maps, &id, step, &n);
             });
         }
@@ -622,7 +597,7 @@ mod ptz_login_tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use camdeck_bridge::proto::methods::{FieldKind, LoginField, LoginStep};
+    use camdeck_bridge::host::provider::{FieldKind, LoginField, LoginStep};
     use camdeck_core::caps::{DeviceInfo, PtzCaps};
     use camdeck_core::ids::PresetId;
     use camdeck_core::traits::{BoxFuture, Ptz, PtzVelocity};
