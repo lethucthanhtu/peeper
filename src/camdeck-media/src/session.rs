@@ -38,6 +38,30 @@ pub fn default_backoff() -> Backoff {
     Backoff::new(BACKOFF_INITIAL, BACKOFF_MAX, BACKOFF_JITTER)
 }
 
+/// The timing constants a [`Machine`] and its [`crate::runner::TileRunner`] use. Production
+/// code always gets [`SessionTuning::default`] (the module constants above); tests inject
+/// millisecond values so wall-clock sleeps do not dominate the suite (ADR-U04).
+#[derive(Clone, Copy, Debug)]
+pub struct SessionTuning {
+    pub hidden_pause: Duration,
+    pub stall: Duration,
+    pub healthy_reset: Duration,
+    pub refresh_lead: Duration,
+    pub refresh_timeout: Duration,
+}
+
+impl Default for SessionTuning {
+    fn default() -> Self {
+        Self {
+            hidden_pause: HIDDEN_PAUSE,
+            stall: STALL,
+            healthy_reset: HEALTHY_RESET,
+            refresh_lead: REFRESH_LEAD,
+            refresh_timeout: REFRESH_TIMEOUT,
+        }
+    }
+}
+
 /// Tile session state (arch section 4.9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -158,15 +182,21 @@ pub struct Machine {
     hidden_since: Option<Instant>,
     /// `DeviceLost` was entered from `Live`, so `GpuRestored` resumes instead of reopening.
     lost_from_live: bool,
+    tuning: SessionTuning,
 }
 
 impl Machine {
     pub fn new(backoff: Backoff) -> Self {
+        Self::new_with_tuning(backoff, SessionTuning::default())
+    }
+
+    pub fn new_with_tuning(backoff: Backoff, tuning: SessionTuning) -> Self {
         Self {
             backoff,
             invalid_streak: 0,
             hidden_since: None,
             lost_from_live: false,
+            tuning,
         }
     }
 
@@ -186,7 +216,7 @@ impl Machine {
                 }
                 self.hidden_since = Some(now);
                 let actions = if pausable(&state) {
-                    vec![Action::ScheduleTick(now + HIDDEN_PAUSE)]
+                    vec![Action::ScheduleTick(now + self.tuning.hidden_pause)]
                 } else {
                     vec![]
                 };
@@ -201,7 +231,7 @@ impl Machine {
             }
             Event::Tick if pausable(&state) => {
                 if let Some(h) = self.hidden_since
-                    && now >= h + HIDDEN_PAUSE
+                    && now >= h + self.tuning.hidden_pause
                 {
                     let actions = match &state {
                         State::Opening { .. } => vec![Action::CloseSession],
@@ -264,7 +294,7 @@ impl Machine {
                     self.fail(&Error::Timeout, true, now, rnd)
                 }
                 Event::ExpiresSoon => {
-                    let deadline = now + REFRESH_TIMEOUT;
+                    let deadline = now + self.tuning.refresh_timeout;
                     (
                         State::Refreshing {
                             deadline,
@@ -357,7 +387,9 @@ impl Machine {
                     // The pause tick armed before the reset was ignored in `DeviceLost`;
                     // re-arm it so a tile that is still hidden is not left decoding.
                     if let Some(h) = self.hidden_since {
-                        actions.push(Action::ScheduleTick((h + HIDDEN_PAUSE).max(now)));
+                        actions.push(Action::ScheduleTick(
+                            (h + self.tuning.hidden_pause).max(now),
+                        ));
                     }
                     (
                         State::Live {
@@ -381,7 +413,7 @@ impl Machine {
 
     /// Leaving `Live`: playback that stayed healthy long enough resets the backoff.
     fn leave_live(&mut self, healthy_since: Instant, now: Instant) {
-        if now.saturating_duration_since(healthy_since) >= HEALTHY_RESET {
+        if now.saturating_duration_since(healthy_since) >= self.tuning.healthy_reset {
             self.backoff.reset();
         }
     }
@@ -390,7 +422,9 @@ impl Machine {
     fn open(&mut self, now: Instant) -> (State, Vec<Action>) {
         let mut actions = vec![Action::Open];
         if let Some(h) = self.hidden_since {
-            actions.push(Action::ScheduleTick((h + HIDDEN_PAUSE).max(now)));
+            actions.push(Action::ScheduleTick(
+                (h + self.tuning.hidden_pause).max(now),
+            ));
         }
         (State::Opening { since: now }, actions)
     }

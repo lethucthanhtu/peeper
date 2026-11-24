@@ -26,7 +26,7 @@ use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
 use crate::path::{DecodePath, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
 use crate::session::{
-    Action, Event, Hint, Machine, REFRESH_LEAD, STALL, State, StateKind, default_backoff,
+    Action, Event, Hint, Machine, SessionTuning, State, StateKind, default_backoff,
 };
 use crate::snapshot;
 
@@ -77,6 +77,37 @@ impl TileRunner {
         slot: Arc<FrameSlot>,
         repaint: RepaintFn,
     ) -> TileHandle {
+        Self::spawn_with_tuning(
+            opener,
+            store,
+            health,
+            gpu,
+            decode,
+            env_cpu,
+            events,
+            device_snapshot,
+            slot,
+            repaint,
+            SessionTuning::default(),
+        )
+    }
+
+    /// [`Self::spawn`] with an explicit [`SessionTuning`]; tests inject millisecond values so
+    /// pause/stall/refresh timers do not need real wall-clock sleeps (ADR-U04).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_with_tuning(
+        opener: Arc<dyn SourceOpener>,
+        store: Arc<dyn SecretStore>,
+        health: watch::Receiver<ProviderHealth>,
+        gpu: Option<Arc<DeviceManager>>,
+        decode: DecodeMode,
+        env_cpu: bool,
+        events: broadcast::Receiver<ProviderEvent>,
+        device_snapshot: Option<Arc<dyn Snapshot>>,
+        slot: Arc<FrameSlot>,
+        repaint: RepaintFn,
+        tuning: SessionTuning,
+    ) -> TileHandle {
         let (runner, handle) = Self::build(
             opener,
             store,
@@ -88,6 +119,7 @@ impl TileRunner {
             device_snapshot,
             slot,
             repaint,
+            tuning,
         );
         tokio::spawn(runner.run());
         handle
@@ -106,6 +138,7 @@ impl TileRunner {
         device_snapshot: Option<Arc<dyn Snapshot>>,
         slot: Arc<FrameSlot>,
         repaint: RepaintFn,
+        tuning: SessionTuning,
     ) -> (Runner, TileHandle) {
         let now = Instant::now();
         let initial = TileView {
@@ -124,10 +157,11 @@ impl TileRunner {
         let gpu_gen = gpu.as_ref().and_then(|g| g.device()).map_or(0, |(_, g)| g);
         let health_up = is_up(&health.borrow());
         let runner = Runner {
-            machine: Machine::new(default_backoff()),
+            machine: Machine::new_with_tuning(default_backoff(), tuning),
             state: State::Opening {
                 since: now.into_std(),
             },
+            tuning,
             opener,
             store,
             health,
@@ -286,6 +320,7 @@ enum Wake {
 
 struct Runner {
     machine: Machine,
+    tuning: SessionTuning,
     state: State,
     opener: Arc<dyn SourceOpener>,
     store: Arc<dyn SecretStore>,
@@ -684,7 +719,7 @@ impl Runner {
             if frames != s.frames_seen {
                 s.frames_seen = frames;
                 s.last_progress = now;
-            } else if watching && now.duration_since(s.last_progress) >= STALL {
+            } else if watching && now.duration_since(s.last_progress) >= self.tuning.stall {
                 s.last_progress = now;
                 stalled = true;
             }
@@ -907,13 +942,13 @@ impl Runner {
         })
     }
 
-    /// ExpiresSoon fires [`REFRESH_LEAD`] before `expires_at`.
+    /// ExpiresSoon fires [`SessionTuning::refresh_lead`] before `expires_at`.
     fn arm_expiry(&mut self, expires_at: Option<SystemTime>) {
         self.expires_tick = expires_at.map(|at| {
             let left = at
                 .duration_since(SystemTime::now())
                 .unwrap_or(Duration::ZERO);
-            Instant::now() + left.saturating_sub(REFRESH_LEAD)
+            Instant::now() + left.saturating_sub(self.tuning.refresh_lead)
         });
     }
 
@@ -1188,6 +1223,7 @@ mod tests {
             None,
             Arc::new(FrameSlot::default()),
             Arc::new(|| {}),
+            SessionTuning::default(),
         );
         (runner, handle, (health_tx, events_tx))
     }

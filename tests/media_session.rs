@@ -25,7 +25,7 @@ use camdeck_media::d3d::D3d11Factory;
 use camdeck_media::device_manager::DeviceManager;
 use camdeck_media::path::{TileView, env_forces_cpu};
 use camdeck_media::runner::{TileHandle, TileRunner};
-use camdeck_media::session::{Hint, StateKind};
+use camdeck_media::session::{Hint, SessionTuning, StateKind};
 use secrecy::SecretString;
 use tokio::sync::{broadcast, watch};
 
@@ -226,6 +226,7 @@ struct Opts {
     store: Arc<InMemorySecretStore>,
     health: ProviderHealth,
     device_snapshot: Option<Arc<dyn Snapshot>>,
+    tuning: SessionTuning,
 }
 
 impl Default for Opts {
@@ -234,6 +235,7 @@ impl Default for Opts {
             store: Arc::new(InMemorySecretStore::new()),
             health: ProviderHealth::Running,
             device_snapshot: None,
+            tuning: SessionTuning::default(),
         }
     }
 }
@@ -247,7 +249,7 @@ fn spawn(opener: Arc<FakeOpener>, opts: Opts) -> Tile {
     let slot = Arc::new(FrameSlot::default());
     let repaint: RepaintFn = Arc::new(|| {});
     let store: Arc<dyn SecretStore> = opts.store;
-    let handle = TileRunner::spawn(
+    let handle = TileRunner::spawn_with_tuning(
         opener,
         store,
         health_rx,
@@ -258,6 +260,7 @@ fn spawn(opener: Arc<FakeOpener>, opts: Opts) -> Tile {
         opts.device_snapshot,
         slot.clone(),
         repaint,
+        opts.tuning,
     );
     handle.set_target(TILE);
     let log = Log::record(handle.state());
@@ -547,8 +550,18 @@ async fn hidden_pauses_after_10s() {
     let Some(mtx) = MediaMtx::start(&[("cam", Fixture::H264_720p)], None) else {
         return;
     };
+    let hidden_pause = Duration::from_millis(100);
     let opener = Arc::new(FakeOpener::new(mtx.url("cam"), "s"));
-    let tile = spawn(opener.clone(), Opts::default());
+    let tile = spawn(
+        opener.clone(),
+        Opts {
+            tuning: SessionTuning {
+                hidden_pause,
+                ..SessionTuning::default()
+            },
+            ..Opts::default()
+        },
+    );
     let live = tile
         .log
         .wait(0, StateKind::Live, Duration::from_secs(10))
@@ -557,18 +570,18 @@ async fn hidden_pauses_after_10s() {
     let hidden_at = Instant::now();
     tile.handle.set_visible(false);
     // Hidden frames are still decoded, so a hidden tile does not stall into Reconnecting.
-    tokio::time::sleep(Duration::from_secs(9)).await;
+    tokio::time::sleep(hidden_pause - Duration::from_millis(10)).await;
     assert_eq!(
         tile.log.last().state,
         StateKind::Live,
-        "not paused before 10 s"
+        "not paused before hidden_pause"
     );
     assert_eq!(opener.closes(), 0);
     let paused = tile
         .log
         .wait(live, StateKind::Paused, Duration::from_secs(3))
         .await;
-    assert!(hidden_at.elapsed() >= Duration::from_secs(10));
+    assert!(hidden_at.elapsed() >= hidden_pause);
     wait_until("session closed", Duration::from_secs(2), || {
         opener.closes() == 1
     })

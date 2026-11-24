@@ -248,14 +248,14 @@ async fn slow_ping_during_login_not_killed() {
     // (stops reading stdin after `initialize`) which keeps the login.start call outstanding
     // on RpcClient for the full timeout window.
     //
-    // Faithful variant: --hang + fast ping (200ms) + short login timeout (3s).
+    // Faithful variant: --hang + fast ping (50ms) + short login timeout (300ms).
     // While the spawned login.start is outstanding, ping misses should be suppressed.
-    // After the login times out (3s), liveness resumes and the bridge is killed.
+    // After the login times out (300ms), liveness resumes and the bridge is killed.
     let tuning = SupervisorTuning {
-        ping_every: Duration::from_millis(200),
-        ping_timeout: Duration::from_millis(200),
+        ping_every: Duration::from_millis(50),
+        ping_timeout: Duration::from_millis(50),
         write_timeout: Duration::from_secs(5),
-        shutdown_grace: Duration::from_millis(500),
+        shutdown_grace: Duration::from_millis(100),
         rand_unit: camdeck_core::backoff::rand_unit,
         extra_args: vec!["--hang".into()],
     };
@@ -280,14 +280,14 @@ async fn slow_ping_during_login_not_killed() {
             .call::<_, Value>(
                 "login.start",
                 json!({"method": "qr"}),
-                Duration::from_secs(3), // short timeout so we can observe the transition
+                Duration::from_millis(300), // short timeout so we can observe the transition
             )
             .await
     });
 
-    // Wait a few seconds (3s should be enough for 3 pings if they were counted).
+    // Wait less than the login timeout but more than a few ping cycles (50ms each).
     // If misses were counted, bridge would be Crashed by now.
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
 
     // Bridge should still be Running because login_outstanding() is true.
     let current = *sup.state().borrow();
@@ -301,7 +301,7 @@ async fn slow_ping_during_login_not_killed() {
     let states = wait_for_state(
         &mut rx,
         |s| *s == BridgeState::Crashed,
-        Duration::from_secs(10),
+        Duration::from_secs(5),
     )
     .await;
     assert_eq!(states.last(), Some(&BridgeState::Crashed));
