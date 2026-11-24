@@ -89,6 +89,9 @@ const LOG_FLUSH: Duration = Duration::from_secs(2);
 /// 1.2 the capability v2 flags and `settings.*`; an older bridge answers its own version
 /// and simply omits the newer fields.
 const PROTOCOL_VERSIONS: [&str; 3] = ["1.2", "1.1", "1.0"];
+
+/// Optional features offered in `initialize` (bp §4.3).
+const CORE_FEATURES: [&str; 1] = [m::FEATURE_SETTINGS];
 const STATE_HISTORY: usize = 64;
 const NOTE_BUFFER: usize = 256;
 
@@ -109,6 +112,7 @@ impl Supervisor {
             state: watch::Sender::new(BridgeState::Starting),
             transitions: broadcast::channel(STATE_HISTORY).0,
             client: Mutex::new(None),
+            features: Mutex::new(Vec::new()),
             notes: broadcast::channel(NOTE_BUFFER).0,
             generation: AtomicU64::new(0),
             redactor: Redactor::default(),
@@ -170,6 +174,16 @@ impl SupervisorHandle {
         self.0.shared.client().clone()
     }
 
+    /// The features negotiated with the running process (bp §4.3); empty otherwise.
+    pub fn features(&self) -> Vec<String> {
+        self.0.shared.features().clone()
+    }
+
+    /// Whether the running process negotiated `feature`.
+    pub fn has_feature(&self, feature: &str) -> bool {
+        self.0.shared.features().iter().any(|f| f == feature)
+    }
+
     /// Notifications from the bridge as `(method, params)`.
     pub fn notifications(&self) -> broadcast::Receiver<(String, Value)> {
         self.0.shared.notes.subscribe()
@@ -215,6 +229,7 @@ struct Shared {
     state: watch::Sender<BridgeState>,
     transitions: broadcast::Sender<BridgeState>,
     client: Mutex<Option<Arc<RpcClient>>>,
+    features: Mutex<Vec<String>>,
     notes: broadcast::Sender<(String, Value)>,
     generation: AtomicU64,
     redactor: Redactor,
@@ -230,6 +245,19 @@ impl Shared {
     fn client(&self) -> std::sync::MutexGuard<'_, Option<Arc<RpcClient>>> {
         self.client.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn features(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.features.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The features of an `initialize` result that the core offered; anything else is dropped.
+fn accepted_features(result: &Value) -> Vec<String> {
+    let echoed: Vec<String> = result
+        .get("features")
+        .and_then(|f| serde_json::from_value(f.clone()).ok())
+        .unwrap_or_default();
+    m::negotiate_features(&echoed, &CORE_FEATURES)
 }
 
 /// How one process ended.
@@ -421,13 +449,18 @@ impl Actor {
             locale: "vi-VN".to_owned(),
             data_dir: self.data_dir.to_string_lossy().into_owned(),
             log_level: "info".to_owned(),
+            features: CORE_FEATURES.map(str::to_owned).to_vec(),
         };
+        self.shared.features().clear();
         let init = rpc.call::<_, Value>(m::INITIALIZE, params, default_timeout(m::INITIALIZE));
         tokio::pin!(init);
         loop {
             tokio::select! {
                 res = &mut init => match res {
-                    Ok(_) => break,
+                    Ok(result) => {
+                        *self.shared.features() = accepted_features(&result);
+                        break;
+                    }
                     Err(Error::Incompatible { supported }) => {
                         tracing::warn!(bridge = %id, ?supported, "bridge protocol incompatible");
                         return Outcome::Incompatible;
@@ -801,7 +834,8 @@ mod tests {
                                 let result = json!({
                                     "protocolVersion": "1.0",
                                     "bridge": {"id": "fake", "name": "F", "version": "1.0.0"},
-                                    "capabilities": {}
+                                    "capabilities": {},
+                                    "features": ["settings", "not-offered"]
                                 });
                                 peer.send(Message::Response { id, result }).await;
                                 if let Some(d) = script.exit_after {
@@ -1143,6 +1177,13 @@ mod tests {
         assert_eq!(p.methods(), order);
         let seen = p.seen.lock().unwrap().clone();
         assert_eq!(seen[0].1["protocolVersions"], json!(["1.2", "1.1", "1.0"]));
+        assert_eq!(seen[0].1["features"], json!(["settings"]));
+        assert_eq!(
+            r.sup.features(),
+            ["settings"],
+            "a feature not offered is dropped"
+        );
+        assert!(r.sup.has_feature(m::FEATURE_SETTINGS));
         assert_eq!(
             seen[2].1,
             json!({"accountId": "acc-1", "credentials": {"token": {"secret": "FAKE-TOKEN"}}})

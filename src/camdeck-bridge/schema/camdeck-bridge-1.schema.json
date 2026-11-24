@@ -841,6 +841,13 @@
           "description": "Per-bridge data directory.",
           "type": "string"
         },
+        "features": {
+          "description": "Optional features the core understands (v1.2, bp §4.3). Absent means none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "locale": {
           "default": "",
           "description": "UI locale, such as `vi-VN`.",
@@ -877,6 +884,13 @@
             "snapshot": false
           },
           "description": "Upper bound of what any device of this bridge can do."
+        },
+        "features": {
+          "description": "The subset of the offered features the bridge will use (v1.2, bp §4.3).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "protocolVersion": {
           "description": "The negotiated version.",

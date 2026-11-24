@@ -706,6 +706,7 @@ impl BridgeDevice {
 
     /// `settings.get` (bp §8, v1.2): the current value of one setting.
     pub async fn setting_get(&self, key: SettingKey) -> Result<SettingValue, Error> {
+        self.check_settings_feature()?;
         check_setting(&self.controls, key, None)?;
         let params = SettingsGetParams {
             device_id: self.wire_id.clone(),
@@ -721,6 +722,7 @@ impl BridgeDevice {
         key: SettingKey,
         value: SettingValue,
     ) -> Result<SettingValue, Error> {
+        self.check_settings_feature()?;
         check_setting(&self.controls, key, Some(&value))?;
         let params = SettingsSetParams {
             device_id: self.wire_id.clone(),
@@ -729,6 +731,17 @@ impl BridgeDevice {
         };
         let r: SettingResult = self.call(m::SETTINGS_SET, params).await?;
         Ok(r.value)
+    }
+
+    /// `settings.*` needs the `settings` feature (bp §4.3), not only the device flags.
+    fn check_settings_feature(&self) -> Result<(), Error> {
+        if self.inner.sup.has_feature(m::FEATURE_SETTINGS) {
+            Ok(())
+        } else {
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })
+        }
     }
 
     fn device_params(&self) -> DeviceIdParams {

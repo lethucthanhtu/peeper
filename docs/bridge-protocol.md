@@ -110,7 +110,8 @@ Request params:
   "core": { "name": "CamDeck", "version": "0.1.0" },
   "locale": "vi-VN",
   "dataDir": "E:\\Applications\\CamDeck\\data\\bridges\\fake",
-  "logLevel": "info"
+  "logLevel": "info",
+  "features": ["settings"]
 }
 ```
 
@@ -134,7 +135,8 @@ Result:
     "events": { "kinds": ["motion"] },
     "privacy": true,
     "nightVision": true
-  }
+  },
+  "features": ["settings"]
 }
 ```
 
@@ -171,6 +173,22 @@ happens anyway.
   1.2 message and a 1.1 bridge simply reports none of them.
   **Compatibility:** a core offers `["1.2", "1.1", "1.0"]`. The core MUST NOT call
   `settings.*` on a device whose flag for that key is absent, which covers every 1.1 bridge.
+
+### 4.3 Features (1.2)
+
+`initialize` params MAY carry `features`, the optional features the core understands, and the
+result MAY carry `features`, the subset the bridge will use. An absent or empty list means
+none. The bridge MUST echo only features the core offered, and the core ignores any other.
+A bridge MUST NOT send a method, notification or field gated by a feature that was not
+negotiated, and the core MUST NOT call one either. Features are not versions: they let a
+bridge opt in to optional work without a protocol MINOR per bridge.
+
+| Feature | Gates |
+|---|---|
+| `settings` | `settings.get`, `settings.set` (§8.1) |
+
+Behaviour from 1.0 and 1.1 (audio records, `event.alarm`) stays gated by the negotiated
+version and the capabilities, not by a feature.
 
 ## 5. Common types
 
@@ -423,7 +441,8 @@ by the key:
 | `detectionSensitivity` | integer ≥ 0, vendor scale | `detectionSensitivity` |
 | `nightVision`, `defenceMode` | string, vendor mode name | the flag of the same name |
 
-The core MUST NOT send a key whose flag the device does not report, nor a value of the wrong
+The core sends `settings.*` only when `settings` was negotiated (§4.3). It MUST NOT send a
+key whose flag the device does not report, nor a value of the wrong
 JSON type; it checks both before sending. A bridge answers −32010 for a key it does not
 support on that device and −32602 for a wrong value. `settings.set` returns the value the
 camera now uses, which MAY differ from the one sent (for example a clamped level).

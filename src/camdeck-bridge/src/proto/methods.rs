@@ -148,6 +148,9 @@ pub struct InitializeParams {
     /// Log level for stderr.
     #[serde(default)]
     pub log_level: String,
+    /// Optional features the core understands (v1.2, bp §4.3). Absent means none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 /// Core identity in `initialize`.
@@ -170,6 +173,25 @@ pub struct InitializeResult {
     /// Upper bound of what any device of this bridge can do.
     #[serde(default)]
     pub capabilities: BridgeCapabilities,
+    /// The subset of the offered features the bridge will use (v1.2, bp §4.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+}
+
+/// Feature `settings` (v1.2): the bridge answers `settings.get`/`settings.set`.
+pub const FEATURE_SETTINGS: &str = "settings";
+
+/// The features both sides use: those in `offered` that `supported` also names, in the
+/// order offered, without duplicates. Each side runs it, so a peer that echoes a feature
+/// nobody offered gains nothing.
+pub fn negotiate_features<S: AsRef<str>>(offered: &[S], supported: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for f in offered.iter().map(AsRef::as_ref) {
+        if supported.contains(&f) && !out.iter().any(|o| o == f) {
+            out.push(f.to_owned());
+        }
+    }
+    out
 }
 
 /// Bridge identity in the `initialize` result.
@@ -1457,5 +1479,24 @@ mod tests {
         assert_eq!(j["deviceId"], "ezviz:CAM1");
         assert_eq!(j["key"]["secret"], "FAKE-KEY");
         assert!(!format!("{pb_open:?}").contains("FAKE-KEY"));
+    }
+
+    #[test]
+    fn features_are_negotiated_and_absent_means_none() {
+        let offered = ["settings", "later", "settings"];
+        assert_eq!(negotiate_features(&offered, &["settings"]), ["settings"]);
+        assert!(negotiate_features(&offered, &[]).is_empty());
+        assert!(negotiate_features::<&str>(&[], &["settings"]).is_empty());
+
+        let p: InitializeParams = serde_json::from_str(r#"{"protocolVersions":["1.1"]}"#).unwrap();
+        assert!(p.features.is_empty(), "a 1.1 core offers none");
+        let j = serde_json::to_value(&p).unwrap();
+        assert!(j.get("features").is_none(), "an empty list is not sent");
+
+        let r: InitializeResult = serde_json::from_str(
+            r#"{"protocolVersion":"1.2","bridge":{"id":"x","name":"X","version":"1"},"features":["settings"]}"#,
+        )
+        .unwrap();
+        assert_eq!(r.features, ["settings"]);
     }
 }
