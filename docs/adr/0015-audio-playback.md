@@ -55,7 +55,7 @@ Requirements:
   - A minimised window stops the video clock, so audio stops too.
   - The speaker button is hidden when the stream has no audio. The volume slider (0–100 %) sits in the tile's overflow menu.
 - **Recording.** `recorder.rs` muxes **AAC** as a second fMP4 track (time base 1/sample rate, 1024 samples per frame). **G.711 is not muxed**: MP4 has no widely played G.711 sample entry, and transcoding would add an encoder. G.711 cameras record video only.
-- **Talk.** Not shipped; the `talk` cap stays `false`.
+- **Talk.** Not shipped here; the `talk` cap stays `false`. Superseded for LAN cameras by ADR-0017 (ONVIF backchannel push-to-talk).
   - The H8c's ONVIF profile does not confirm a backchannel offline.
   - retina 0.4 can describe sending streams, so a LAN backchannel is a later, isolated change if a camera advertises it.
   - Cloud talk (EZVIZ talk service) needs its own protocol work; the estimate is in `docs/recon/ezviz-talk.md`.

@@ -82,3 +82,14 @@ Building cloud talk directly in CamDeck requires a full stack from Windows audio
 2. If RTSP backchannel responds with `a=sendonly`, what audio payload types are offered (`PCMU/8000/1` vs `PCMA` vs `AAC`)?
 3. When Studio initiates talk on this specific H8c, which transport does it select: CAS VTDU relay (`TALK_VTDU`), CAS P2P (`CASClient_StartP2PVoiceTalk`), or TLS TTS (`TTSCLN_StartTalkByTls`)?
 4. Does the camera speaker play back G.711 µ-law audio without audible stutter or dropped frames under typical Wi-Fi jitter?
+
+## Follow-up: LAN backchannel shipped (ADR-0017)
+
+CamDeck v3.1 ships push-to-talk over the LAN ONVIF RTSP backchannel (ADR-0017). It covers the LAN path in the estimate above: WASAPI capture, G.711 encoding, push-to-talk UI, and RTP interleaved over RTSP TCP. The cloud path still needs the protocol work, the `ezviz-cas` helper and the bridge pipe.
+
+What the owner test now decides:
+
+- Run `camdeck --probe-talk <name>` against the H8c with RTSP enabled. It sends the read-only DESCRIBE with the backchannel `Require` header and prints the offered payloads, never the URL or credentials. This answers open questions 1 and 2.
+- **H8c offers `PCMU` or `PCMA` `sendonly`:** the mic button appears and LAN talk works without the cloud. Cloud talk is then only needed away from home, which makes it a lower priority. The core audio capture/encode and UI rows of the estimate are done, so the remaining cloud work is about 7.5–12 engineer-days (protocol RE, helper, bridge pipe, hardware test), or 3–5 weeks in calendar time.
+- **H8c answers 551, offers no `sendonly` track, or offers only AAC/G.726:** LAN talk is not possible on this camera without a new encoder (AAC was rejected in ADR-0017). Cloud talk (VTDU/TTS through `ezviz-cas`, about 3–5 weeks) becomes the only path for the H8c. Its audio capture, G.711 encoder and push-to-talk UI can reuse the v3.1 code; the cloud work adds a new sender behind the same `TalkState`.
+- The probe result does not tell us which cloud transport Studio uses (open question 3). That still needs a separate capture.

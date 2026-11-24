@@ -207,8 +207,9 @@ sub-flags probed per device) and [bridge §2.3] (provider capabilities are an up
 and each device reports its own subset). These are the provider seams. In v1 the UI uses
 `Live`, `Ptz`, `Snapshot`, `Playback` and, since the notification feature, `Events`
 (ADR-0016). `Discovery` is used by `lan` only. `Audio` still has only a capability flag and
-no trait (talk/listen UI is not built yet; adding the trait now would be speculative,
-ADR-0011).
+no trait (ADR-0011). Listen plays the tile's own stream (ADR-0015). Talk is set app-side:
+providers report `talk = false`, and a LAN tile gets `talk = true` only when its ONVIF
+backchannel probe finds a PCMU or PCMA `sendonly` track (ADR-0017).
 
 ```rust
 // camdeck-core — signatures only. All futures are Send. Traits are object-safe via BoxFuture (no async-trait).
