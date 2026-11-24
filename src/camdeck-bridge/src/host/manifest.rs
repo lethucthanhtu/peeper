@@ -16,6 +16,53 @@ pub struct ProtocolRange {
     pub max: String,
 }
 
+/// How the user signs in to a bridge (manifest v2, bp §2.1). The app shows the sign-in
+/// entry and the extra steps from this, never from the bridge id.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginKind {
+    /// No account: the bridge finds its cameras by itself.
+    None,
+    /// User name and password.
+    #[default]
+    Password,
+    /// Password, then a CAPTCHA picture and an SMS code when the cloud asks for them.
+    CaptchaSms,
+    /// An application key and secret from the vendor's developer console.
+    AppKey,
+}
+
+impl LoginKind {
+    /// The bridge has accounts, so the app offers a sign-in entry.
+    pub fn has_accounts(self) -> bool {
+        self != Self::None
+    }
+
+    /// The sign-in may show a CAPTCHA picture.
+    pub fn shows_captcha(self) -> bool {
+        self == Self::CaptchaSms
+    }
+}
+
+/// How to read a camera serial from a vendor device id (the part after `<bridge>:`), for
+/// matching a cloud device with its LAN twin when `devices.list` has no `serial`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SerialRule {
+    /// Removed from the front of the vendor id; the rest is the serial.
+    #[serde(default)]
+    pub strip_prefix: String,
+}
+
+impl SerialRule {
+    /// The serial inside `vendor_id`, or `None` when the prefix is missing or nothing is left.
+    pub fn serial_of<'a>(&self, vendor_id: &'a str) -> Option<&'a str> {
+        vendor_id
+            .strip_prefix(self.strip_prefix.as_str())
+            .filter(|s| !s.is_empty())
+    }
+}
+
 /// A validated bridge manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -27,6 +74,13 @@ pub struct Manifest {
     pub exec: PathBuf,
     pub brands: Vec<String>,
     pub memory_limit_mb: Option<u32>,
+    /// The brand name shown in the UI ("Sign in to …"); `name` when the manifest has none.
+    pub display_name: String,
+    /// An optional i18n catalogue key for the bridge name; the app falls back to
+    /// `display_name` when it does not know the key.
+    pub i18n_key: Option<String>,
+    pub serial: Option<SerialRule>,
+    pub login: LoginKind,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +108,11 @@ struct RawManifest {
     #[serde(default)]
     brands: Vec<String>,
     memory_limit_mb: Option<u32>,
+    display_name: Option<String>,
+    i18n_key: Option<String>,
+    serial: Option<SerialRule>,
+    #[serde(default)]
+    login: LoginKind,
 }
 
 /// Reads and validates `<dir>\bridge.toml`.
@@ -83,6 +142,10 @@ pub fn load_manifest(dir: &Path) -> Result<Manifest, ManifestError> {
     if !exec.starts_with(&root) || exec == root {
         return Err(ManifestError::ExecOutsideDir);
     }
+    let display_name = raw
+        .display_name
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| raw.name.clone());
     Ok(Manifest {
         id: raw.id,
         name: raw.name,
@@ -91,6 +154,10 @@ pub fn load_manifest(dir: &Path) -> Result<Manifest, ManifestError> {
         exec: strip_verbatim(exec),
         brands: raw.brands,
         memory_limit_mb: raw.memory_limit_mb,
+        display_name,
+        i18n_key: raw.i18n_key,
+        serial: raw.serial,
+        login: raw.login,
     })
 }
 
@@ -177,6 +244,89 @@ mod tests {
         assert_eq!(m.protocol.min, "1.0");
         assert!(m.exec.is_absolute() && m.exec.ends_with("b.exe"));
         assert!(!m.exec.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn v1_manifest_gets_v2_defaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = bridge_dir(tmp.path(), "fake");
+        write_manifest(&dir, "fake", "b.exe", "");
+        let m = load_manifest(&dir).unwrap();
+        assert_eq!(m.display_name, "Fake");
+        assert_eq!(m.i18n_key, None);
+        assert_eq!(m.serial, None);
+        assert_eq!(m.login, LoginKind::Password);
+        assert!(m.login.has_accounts() && !m.login.shows_captcha());
+    }
+
+    #[test]
+    fn v2_manifest_fields_parse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = bridge_dir(tmp.path(), "fake");
+        write_manifest(
+            &dir,
+            "fake",
+            "b.exe",
+            "display_name = \"Fake Cloud\"
+i18n_key = \"bridge.fake\"
+             login = \"captcha_sms\"
+serial = { strip_prefix = \"fake:\" }
+",
+        );
+        let m = load_manifest(&dir).unwrap();
+        assert_eq!(m.display_name, "Fake Cloud");
+        assert_eq!(m.i18n_key.as_deref(), Some("bridge.fake"));
+        assert_eq!(m.login, LoginKind::CaptchaSms);
+        assert!(m.login.shows_captcha());
+        let rule = m.serial.unwrap();
+        assert_eq!(rule.serial_of("fake:FAKESN0001"), Some("FAKESN0001"));
+        assert_eq!(rule.serial_of("fake:"), None);
+        assert_eq!(rule.serial_of("other"), None);
+        assert_eq!(
+            SerialRule::default().serial_of("FAKESN0001"),
+            Some("FAKESN0001")
+        );
+        for (text, kind) in [("none", LoginKind::None), ("app_key", LoginKind::AppKey)] {
+            write_manifest(
+                &dir,
+                "fake",
+                "b.exe",
+                &format!(
+                    "login = \"{text}\"
+"
+                ),
+            );
+            assert_eq!(load_manifest(&dir).unwrap().login, kind);
+        }
+        assert!(!LoginKind::None.has_accounts());
+    }
+
+    #[test]
+    fn v2_manifest_rejects_unknown_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = bridge_dir(tmp.path(), "fake");
+        for extra in [
+            "login = \"oauth\"
+",
+            "serial = { regex = \".*\" }
+",
+            "unknown_key = 1
+",
+        ] {
+            write_manifest(&dir, "fake", "b.exe", extra);
+            assert!(
+                matches!(load_manifest(&dir), Err(ManifestError::Parse(_))),
+                "{extra:?}"
+            );
+        }
+        write_manifest(
+            &dir,
+            "fake",
+            "b.exe",
+            "display_name = \" \"
+",
+        );
+        assert_eq!(load_manifest(&dir).unwrap().display_name, "Fake");
     }
 
     #[test]

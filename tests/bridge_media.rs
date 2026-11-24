@@ -119,6 +119,7 @@ impl Rig {
             "fake".to_owned(),
             store.clone(),
             accounts,
+            None,
         ));
         tokio::time::timeout(
             WAIT,

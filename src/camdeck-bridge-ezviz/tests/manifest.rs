@@ -1,6 +1,6 @@
 //! The shipped `bridge.toml` is a valid manifest for the core's bridge discovery.
 
-use camdeck_bridge::host::manifest::discover;
+use camdeck_bridge::host::manifest::{LoginKind, discover};
 
 #[test]
 fn bridge_manifest_is_discovered() {
@@ -19,6 +19,10 @@ fn bridge_manifest_is_discovered() {
     assert_eq!(manifest.brands, ["EZVIZ"]);
     assert_eq!(manifest.protocol.min, "1.0");
     assert_eq!(manifest.protocol.max, "1.2");
+    assert_eq!(manifest.display_name, "EZVIZ");
+    assert_eq!(manifest.login, LoginKind::CaptchaSms);
+    let rule = manifest.serial.as_ref().expect("serial rule");
+    assert_eq!(rule.serial_of("FAKESN0001"), Some("FAKESN0001"));
     assert_eq!(
         manifest.exec.file_name().and_then(|n| n.to_str()),
         Some("camdeck-bridge-ezviz.exe")

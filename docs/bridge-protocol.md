@@ -46,9 +46,23 @@ protocol = { min = "1.0", max = "1.2" }
 exec = "camdeck-bridge-fake.exe"  # relative to the manifest directory
 brands = ["Fake"]                 # display only
 memory_limit_mb = 128             # optional; the core caps it at 256
+
+# Manifest v2, all optional; a v1 manifest loads with the defaults.
+display_name = "Fake"             # shown in the app; defaults to `name`
+i18n_key = "fake"                 # reserved; the app catalogue is closed, not read yet
+serial = { strip_prefix = "" }    # vendor id -> camera serial (LAN/cloud twin matching)
+login = "password"                # none | password (default) | captcha_sms | app_key
 ```
 
 The core MUST reject a manifest whose `exec` resolves outside the manifest directory.
+Unknown keys and unknown `login` values are rejected.
+
+The app builds every brand-specific string from these fields: the bridge list title, the
+"Sign in to {display_name}" entry (shown when exactly one installed bridge has
+`login != "none"`) and the "PTZ via {display_name} cloud" tile hint. `login = "none"`
+hides the sign-in button; only `captcha_sms` shows captcha images in the login form.
+`serial` is used only when `devices.list` gives no `serial`: the vendor id, minus
+`strip_prefix`, is the serial; an empty remainder means none.
 
 ### 2.2 Process
 

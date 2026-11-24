@@ -15,7 +15,7 @@ use secrecy::SecretString;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use camdeck_bridge::host::manifest::discover;
+use camdeck_bridge::host::manifest::{LoginKind, discover};
 use camdeck_bridge::host::provider::{FieldKind, LoginImage, LoginStep};
 use camdeck_bridge::host::supervisor::BridgeState;
 use camdeck_config::model::CameraConfig;
@@ -227,8 +227,20 @@ fn state_label(s: Option<BridgeState>) -> String {
 #[derive(Clone)]
 struct Row {
     id: String,
+    /// The manifest's `display_name`.
     name: String,
     version: String,
+    login: LoginKind,
+}
+
+/// The label of the main sign-in entry: the bridge's name when exactly one installed bridge
+/// has accounts, a generic label otherwise.
+fn sign_in_label(rows: &[Row]) -> String {
+    let mut with_accounts = rows.iter().filter(|r| r.login.has_accounts());
+    match (with_accounts.next(), with_accounts.next()) {
+        (Some(only), None) => i18n::sign_in_to(&only.name),
+        _ => i18n::sign_in_cloud().to_owned(),
+    }
 }
 
 fn scan(root: &Path) -> Vec<Row> {
@@ -236,8 +248,9 @@ fn scan(root: &Path) -> Vec<Row> {
         .into_iter()
         .map(|m| Row {
             id: m.id,
-            name: m.name,
+            name: m.display_name,
             version: m.version,
+            login: m.login,
         })
         .collect()
 }
@@ -261,6 +274,11 @@ impl std::fmt::Debug for BridgesState {
 }
 
 impl BridgesState {
+    /// The label of the empty-state sign-in button; scans `root` once, like the dialog.
+    pub fn sign_in_label(&mut self, root: &Path) -> String {
+        sign_in_label(self.rows.get_or_insert_with(|| scan(root)))
+    }
+
     pub fn request_focus(&mut self) {
         self.focus_first = true;
     }
@@ -423,6 +441,9 @@ fn bridge_row(
 
         cloud_devices(ui, state, cloud, &row.id, &mut msgs);
 
+        if !row.login.has_accounts() {
+            return;
+        }
         if theme::add_button(
             ui,
             ButtonKind::Secondary,
@@ -433,7 +454,15 @@ fn bridge_row(
         {
             msgs.push(Msg::BridgeLoginStart(row.id.clone()));
         }
-        login_form(ui, dialogs, mem, &row.id, popup_was_open, &mut msgs);
+        login_form(
+            ui,
+            dialogs,
+            mem,
+            &row.id,
+            row.login,
+            popup_was_open,
+            &mut msgs,
+        );
     });
     msgs
 }
@@ -498,6 +527,7 @@ fn login_form(
     dialogs: &DialogContext<'_>,
     mem: &mut BridgesState,
     id: &str,
+    login: LoginKind,
     popup_was_open: bool,
     msgs: &mut Vec<Msg>,
 ) {
@@ -523,6 +553,7 @@ fn login_form(
         .map(|f| {
             f.image
                 .as_ref()
+                .filter(|_| login.shows_captcha())
                 .map(|image| captcha_texture(ui.ctx(), &mut mem.captcha, id, login_id, image))
         })
         .collect();
@@ -619,6 +650,28 @@ mod tests {
             kind,
             image: None,
         }
+    }
+
+    #[test]
+    fn sign_in_label_names_the_only_bridge_with_accounts() {
+        let row = |id: &str, name: &str, login| Row {
+            id: id.into(),
+            name: name.into(),
+            version: "1.0".into(),
+            login,
+        };
+        crate::i18n::set_lang(crate::i18n::Lang::Vi);
+        let one = [
+            row("a", "Alpha", LoginKind::CaptchaSms),
+            row("n", "Nolog", LoginKind::None),
+        ];
+        assert_eq!(sign_in_label(&one), "Đăng nhập Alpha");
+        let two = [
+            row("a", "Alpha", LoginKind::CaptchaSms),
+            row("b", "Beta", LoginKind::Password),
+        ];
+        assert_eq!(sign_in_label(&two), "Đăng nhập tài khoản đám mây");
+        assert_eq!(sign_in_label(&[]), "Đăng nhập tài khoản đám mây");
     }
 
     #[test]
@@ -813,6 +866,7 @@ mod tests {
                 id: "ezviz".into(),
                 name: "EZVIZ".into(),
                 version: "1.0".into(),
+                login: LoginKind::CaptchaSms,
             }]),
             ..BridgesState::default()
         };
@@ -917,6 +971,7 @@ mod tests {
                 id: "ezviz".into(),
                 name: "EZVIZ".into(),
                 version: "1.0".into(),
+                login: LoginKind::CaptchaSms,
             }]),
             buffers: HashMap::from([(
                 "ezviz".to_owned(),

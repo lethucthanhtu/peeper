@@ -357,7 +357,7 @@ pub fn show_with(
             caps: caps.as_ref(),
             debug: mem.debug,
             ptz_probe_failed: tiles.ptz_probe_failed(&id),
-            ptz_via_cloud: tiles.ptz_via_cloud(&id),
+            ptz_cloud: tiles.ptz_cloud_name(&id),
             source: camera.map_or(tile::Source::Lan, |c| tile::Source::of(&c.provider)),
             selected: ctx_tile.selected,
             recording: state.recordings.get(&id).map(|t| t.elapsed()),

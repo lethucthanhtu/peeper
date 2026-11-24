@@ -900,6 +900,10 @@ mod tests {
             exec: "camdeck-bridge-fake.exe".into(),
             brands: vec!["Fake".into()],
             memory_limit_mb: Some(128),
+            display_name: "Fake".into(),
+            i18n_key: None,
+            serial: None,
+            login: crate::host::manifest::LoginKind::Password,
         }
     }
 

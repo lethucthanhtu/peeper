@@ -183,6 +183,10 @@ pub trait TileSource {
     fn ptz_via_cloud(&self, _id: &DeviceId) -> bool {
         false
     }
+    /// The display name of the bridge that takes this LAN tile's PTZ, when it goes there.
+    fn ptz_cloud_name(&self, _id: &DeviceId) -> Option<String> {
+        None
+    }
     /// The vendor serial of a LAN camera or cloud device, once known.
     fn serial(&self, _id: &DeviceId) -> Option<String> {
         None
@@ -320,7 +324,8 @@ pub fn draw(
                 }
             }
             if state.cameras.is_empty() {
-                msgs.extend(empty_state(ui, &mut ui_state.empty_row_width));
+                let sign_in = ui_state.dialogs.bridges.sign_in_label(dialogs.bridges_root);
+                msgs.extend(empty_state(ui, &mut ui_state.empty_row_width, &sign_in));
                 return;
             }
             ui_state.ptz.retain(|id| state.camera(id).is_some());
@@ -904,7 +909,7 @@ fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
 }
 
 /// First run: no camera yet. Three ways in, the LAN one first.
-fn empty_state(ui: &mut egui::Ui, row_width: &mut f32) -> Vec<Msg> {
+fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg> {
     let pal = theme::palette();
     let mut msgs = Vec::new();
     let area = ui.available_rect_before_wrap();
@@ -956,14 +961,7 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32) -> Vec<Msg> {
                 {
                     msgs.push(Msg::OpenImport);
                 }
-                if theme::add_button(
-                    ui,
-                    theme::ButtonKind::Secondary,
-                    i18n::sign_in_ezviz(),
-                    true,
-                )
-                .clicked()
-                {
+                if theme::add_button(ui, theme::ButtonKind::Secondary, sign_in, true).clicked() {
                     msgs.push(Msg::OpenBridges);
                 }
                 *row_width = ui.min_rect().right() - start;

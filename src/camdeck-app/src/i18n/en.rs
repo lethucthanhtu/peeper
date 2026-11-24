@@ -41,7 +41,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TilePasswordHint => "Session password",
         Key::TileSubmit => "Confirm",
         Key::PtzProbeFailed => "PTZ unavailable",
-        Key::PtzViaCloud => "PTZ via EZVIZ cloud",
+        Key::PtzViaCloud => "PTZ via {brand} cloud",
 
         // Error kinds
         Key::ErrNotSupported => "not supported",
@@ -145,7 +145,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::EmptyDetail => {
             "Add a LAN camera, import from EZVIZ Studio, or sign in to view cloud cameras."
         }
-        Key::SignInEzviz => "Sign in to EZVIZ",
+        Key::SignInTo => "Sign in to {brand}",
+        Key::SignInCloud => "Sign in to a cloud account",
 
         // PTZ
         Key::PtzZoomIn => "Zoom in (+)",
@@ -183,7 +184,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackLoading => "Loading recordings…",
         Key::PlaybackUnsupportedTitle => "Playback unavailable",
         Key::PlaybackUnsupportedDetail => {
-            "LAN cameras do not support playback yet. Sign in to EZVIZ to view SD card recordings."
+            "LAN cameras do not support playback yet. Sign in to a cloud account to view SD card recordings."
         }
         Key::PlaybackEmptyTitle => "No recordings for this day",
         Key::PlaybackEmptyDetail => "Choose another date above to check.",

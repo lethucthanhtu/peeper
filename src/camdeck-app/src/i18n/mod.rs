@@ -219,7 +219,8 @@ define_keys! {
     Submit,
     EmptyTitle,
     EmptyDetail,
-    SignInEzviz,
+    SignInTo,
+    SignInCloud,
 
     // PTZ
     PtzZoomIn,
@@ -671,8 +672,9 @@ pub fn cloud_matches_lan_tooltip() -> &'static str {
     t(Key::CloudMatchesLanTooltip)
 }
 
-pub fn ptz_via_cloud() -> &'static str {
-    t(Key::PtzViaCloud)
+/// The tile hint when PTZ goes to the cloud twin; `brand` is the bridge's display name.
+pub fn ptz_via_cloud(brand: &str) -> String {
+    fmt1(current(), Key::PtzViaCloud, "{brand}", brand)
 }
 
 pub fn ptz_probe_failed() -> &'static str {
@@ -1039,8 +1041,14 @@ pub fn empty_detail() -> &'static str {
     t(Key::EmptyDetail)
 }
 
-pub fn sign_in_ezviz() -> &'static str {
-    t(Key::SignInEzviz)
+/// The sign-in entry of one bridge; `brand` is its display name.
+pub fn sign_in_to(brand: &str) -> String {
+    fmt1(current(), Key::SignInTo, "{brand}", brand)
+}
+
+/// The sign-in entry when several bridges are installed (or none).
+pub fn sign_in_cloud() -> &'static str {
+    t(Key::SignInCloud)
 }
 
 pub fn ptz_zoom_in() -> &'static str {
@@ -1397,7 +1405,8 @@ mod tests {
         assert_eq!(cloud_add(), "Thêm");
         assert_eq!(cloud_in_grid(), "Trên lưới");
         assert!(cloud_matches_lan("Sân sau").contains("Sân sau"));
-        assert_eq!(ptz_via_cloud(), "PTZ qua đám mây EZVIZ");
+        assert_eq!(ptz_via_cloud("Fake"), "PTZ qua đám mây Fake");
+        assert_eq!(sign_in_to("Fake"), "Đăng nhập Fake");
 
         set_lang(Lang::En);
         assert_eq!(cloud_online(true), "Online");
@@ -1405,7 +1414,8 @@ mod tests {
         assert_eq!(cloud_add(), "Add");
         assert_eq!(cloud_in_grid(), "In grid");
         assert!(cloud_matches_lan("Backyard").contains("Backyard"));
-        assert_eq!(ptz_via_cloud(), "PTZ via EZVIZ cloud");
+        assert_eq!(ptz_via_cloud("Fake"), "PTZ via Fake cloud");
+        assert_eq!(sign_in_to("Fake"), "Sign in to Fake");
         set_lang(Lang::Vi);
     }
 

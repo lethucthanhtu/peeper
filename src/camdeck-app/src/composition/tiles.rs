@@ -305,6 +305,8 @@ pub struct Tiles {
     pub(super) playback_ffmpeg_missing: bool,
     /// Tiles whose recording outcome is not reported yet; kept past the tile's stop.
     recorders: Vec<(DeviceId, Arc<TileHandle>)>,
+    /// Display names of the started bridges (manifest `display_name`), by bridge id.
+    pub(super) bridge_names: HashMap<String, String>,
 }
 
 /// The view of a tile that cannot play because FFmpeg is missing.
@@ -554,6 +556,20 @@ impl TileSource for Tiles {
         self.ptz_device(id)
             .zip(self.devices.get(id))
             .is_some_and(|(p, d)| !Arc::ptr_eq(&p, d))
+    }
+
+    fn ptz_cloud_name(&self, id: &DeviceId) -> Option<String> {
+        let ptz = self.ptz_device(id)?;
+        if Arc::ptr_eq(&ptz, self.devices.get(id)?) {
+            return None;
+        }
+        let (bridge, _) = ptz.id.bridge_parts()?;
+        Some(
+            self.bridge_names
+                .get(bridge)
+                .cloned()
+                .unwrap_or_else(|| bridge.to_owned()),
+        )
     }
 
     fn serial(&self, id: &DeviceId) -> Option<String> {

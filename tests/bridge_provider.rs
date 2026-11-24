@@ -157,6 +157,7 @@ impl Rig {
             bridge_id.to_owned(),
             store.clone(),
             accounts.clone(),
+            None,
         );
         let rig = Rig {
             sup,

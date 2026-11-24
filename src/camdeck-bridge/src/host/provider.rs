@@ -31,6 +31,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
+use super::manifest::SerialRule;
 use super::rpc::{RpcClient, default_timeout};
 use super::supervisor::{AccountReplay, BridgeState, SupervisorHandle};
 use crate::proto::methods::{
@@ -189,6 +190,8 @@ struct Inner {
     store: Arc<dyn SecretStore>,
     accounts: Arc<dyn BridgeAccountStore>,
     events: broadcast::Sender<ProviderEvent>,
+    /// The manifest's serial rule, for devices listed without a `serial`.
+    serial: Option<SerialRule>,
 }
 
 /// A [`Provider`] whose devices live behind a supervised bridge process.
@@ -204,12 +207,14 @@ impl Drop for BridgeProvider {
 }
 
 impl BridgeProvider {
-    /// Must be called inside a Tokio runtime: it spawns the notification task.
+    /// Must be called inside a Tokio runtime: it spawns the notification task. `serial` is
+    /// the manifest's serial rule (bp §2.1).
     pub fn new(
         sup: SupervisorHandle,
         bridge_id: String,
         store: Arc<dyn SecretStore>,
         accounts: Arc<dyn BridgeAccountStore>,
+        serial: Option<SerialRule>,
     ) -> Self {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let inner = Arc::new(Inner {
@@ -219,6 +224,7 @@ impl BridgeProvider {
             store,
             accounts,
             events,
+            serial,
         });
         // Subscribe before spawning so nothing sent after `new` returns is missed.
         let notes = inner.sup.notifications();
@@ -507,6 +513,10 @@ impl Inner {
         })
     }
 
+    fn vendor_serial(&self, wire_id: &str) -> Option<String> {
+        vendor_serial(&self.bridge_id, self.serial.as_ref(), wire_id)
+    }
+
     fn device_id(&self, wire_id: &str) -> Result<DeviceId, Error> {
         wire_id
             .strip_prefix(&self.bridge_id)
@@ -693,7 +703,10 @@ impl BridgeDevice {
     fn new(inner: Arc<Inner>, d: WireDevice) -> Result<Self, Error> {
         let id = inner.device_id(&d.id)?;
         let caps = map_caps(&d);
-        let info = map_info(&d);
+        let mut info = map_info(&d);
+        if info.serial.is_none() {
+            info.serial = inner.vendor_serial(&d.id);
+        }
         Ok(Self {
             inner,
             id,
@@ -795,6 +808,14 @@ fn map_codec(c: &WireCodec) -> Option<Codec> {
         WireCodec::H265 => Some(Codec::H265),
         WireCodec::Mjpeg => None,
     }
+}
+
+/// The serial `rule` reads from the vendor part of a `<bridge>:<vendor>` wire id.
+fn vendor_serial(bridge_id: &str, rule: Option<&SerialRule>, wire_id: &str) -> Option<String> {
+    let vendor = wire_id
+        .strip_prefix(bridge_id)
+        .and_then(|r| r.strip_prefix(':'))?;
+    rule?.serial_of(vendor).map(str::to_owned)
 }
 
 fn map_info(d: &WireDevice) -> DeviceInfo {
@@ -1442,6 +1463,25 @@ mod tests {
         assert_eq!(info.name, "Cam");
         assert!(info.online);
         assert_eq!(map_info(&wire("")).serial, None);
+    }
+
+    #[test]
+    fn serial_rule_reads_the_vendor_id() {
+        let rule = SerialRule {
+            strip_prefix: "cam-".into(),
+        };
+        assert_eq!(
+            vendor_serial("b", Some(&rule), "b:cam-FAKESN0001").as_deref(),
+            Some("FAKESN0001")
+        );
+        assert_eq!(vendor_serial("b", Some(&rule), "b:FAKESN0001"), None);
+        assert_eq!(vendor_serial("b", Some(&rule), "other:cam-X"), None);
+        assert_eq!(vendor_serial("b", None, "b:cam-FAKESN0001"), None);
+        let plain = SerialRule::default();
+        assert_eq!(
+            vendor_serial("b", Some(&plain), "b:FAKESN0001").as_deref(),
+            Some("FAKESN0001")
+        );
     }
 
     #[test]

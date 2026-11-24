@@ -231,6 +231,10 @@ impl Runtime {
             extra_args: self.bridge_args.clone(),
             ..SupervisorTuning::default()
         };
+        let serial = manifest.serial.clone();
+        self.tiles
+            .bridge_names
+            .insert(id.clone(), manifest.display_name.clone());
         let sup = Supervisor::start(
             manifest,
             self.data_dir().bridge_data(&id),
@@ -244,6 +248,7 @@ impl Runtime {
             id.clone(),
             self.store.clone(),
             accounts,
+            serial,
         ));
         let health = health_watch(&self.handle, sup.state());
         lock(&self.bridge_states).insert(id.clone(), sup.state());

@@ -41,7 +41,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TilePasswordHint => "Mật khẩu cho phiên này",
         Key::TileSubmit => "Xác nhận",
         Key::PtzProbeFailed => "Không dò được PTZ",
-        Key::PtzViaCloud => "PTZ qua đám mây EZVIZ",
+        Key::PtzViaCloud => "PTZ qua đám mây {brand}",
 
         // Error kinds
         Key::ErrNotSupported => "không hỗ trợ",
@@ -140,10 +140,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::Skip => "Bỏ qua",
         Key::Submit => "Gửi",
         Key::EmptyTitle => "Chưa có camera nào",
-        Key::EmptyDetail => {
-            "Thêm camera LAN, nhập từ tệp, hoặc đăng nhập EZVIZ để xem camera đám mây."
-        }
-        Key::SignInEzviz => "Đăng nhập EZVIZ",
+        Key::EmptyDetail => "Thêm camera LAN, nhập từ tệp, hoặc đăng nhập để xem camera đám mây.",
+        Key::SignInTo => "Đăng nhập {brand}",
+        Key::SignInCloud => "Đăng nhập tài khoản đám mây",
 
         // PTZ
         Key::PtzZoomIn => "Phóng to (+)",
@@ -181,7 +180,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackLoading => "Đang tải danh sách bản ghi…",
         Key::PlaybackUnsupportedTitle => "Chưa hỗ trợ xem lại",
         Key::PlaybackUnsupportedDetail => {
-            "Camera LAN chưa hỗ trợ xem lại. Đăng nhập EZVIZ để xem thẻ nhớ từ xa."
+            "Camera LAN chưa hỗ trợ xem lại. Đăng nhập tài khoản đám mây để xem thẻ nhớ từ xa."
         }
         Key::PlaybackEmptyTitle => "Không có bản ghi trong ngày này",
         Key::PlaybackEmptyDetail => "Chọn ngày khác ở thanh phía trên để kiểm tra.",

@@ -31,8 +31,9 @@ pub struct TileInput<'a> {
     pub debug: bool,
     /// The last capability probe failed before it could detect PTZ.
     pub ptz_probe_failed: bool,
-    /// The PTZ controls drive the matching cloud device, not the camera's own ONVIF PTZ.
-    pub ptz_via_cloud: bool,
+    /// The PTZ controls drive the matching cloud device, not the camera's own ONVIF PTZ:
+    /// the display name of that device's bridge.
+    pub ptz_cloud: Option<String>,
     /// Where the video comes from, for the badge.
     pub source: Source,
     /// The tile is the selected one (toolbar actions and keyboard PTZ go to it).
@@ -248,11 +249,13 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
     Some(o)
 }
 
-pub fn ptz_hint(input: &TileInput<'_>) -> Option<&'static str> {
-    if input.ptz_via_cloud {
-        return Some(crate::i18n::ptz_via_cloud());
+pub fn ptz_hint(input: &TileInput<'_>) -> Option<String> {
+    if let Some(brand) = &input.ptz_cloud {
+        return Some(crate::i18n::ptz_via_cloud(brand));
     }
-    input.ptz_probe_failed.then(crate::i18n::ptz_probe_failed)
+    input
+        .ptz_probe_failed
+        .then(|| crate::i18n::ptz_probe_failed().to_owned())
 }
 
 pub fn needs_retry(state: StateKind) -> bool {
@@ -532,7 +535,7 @@ pub fn show(
                 rect.min.x + space::SM,
                 rect.min.y + size::TILE_BAR_H + space::XS,
             ),
-            text,
+            &text,
             color::WARNING,
             color::SCRIM,
         );
@@ -713,7 +716,7 @@ mod tests {
             caps: None,
             debug: false,
             ptz_probe_failed: false,
-            ptz_via_cloud: false,
+            ptz_cloud: None,
             source: Source::Lan,
             selected: false,
             recording: None,
@@ -721,9 +724,9 @@ mod tests {
         };
         assert_eq!(ptz_hint(&input), None);
         input.ptz_probe_failed = true;
-        assert_eq!(ptz_hint(&input), Some("Không dò được PTZ"));
-        input.ptz_via_cloud = true;
-        assert_eq!(ptz_hint(&input), Some("PTZ qua đám mây EZVIZ"));
+        assert_eq!(ptz_hint(&input).as_deref(), Some("Không dò được PTZ"));
+        input.ptz_cloud = Some("Fake".into());
+        assert_eq!(ptz_hint(&input).as_deref(), Some("PTZ qua đám mây Fake"));
     }
 
     #[test]
