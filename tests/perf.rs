@@ -27,8 +27,9 @@ use serde::Deserialize;
 use support::mediamtx::{Fixture, MediaMtx};
 use support::{bin_path, temp_home};
 
-const FFMPEG_DLLS: [&str; 4] = [
+const FFMPEG_DLLS: [&str; 5] = [
     "avcodec-63.dll",
+    "avformat-63.dll",
     "avutil-61.dll",
     "swscale-10.dll",
     "swresample-7.dll",

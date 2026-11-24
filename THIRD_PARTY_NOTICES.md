@@ -5,12 +5,12 @@ T24 regenerates the full Rust crate list.
 
 ## FFmpeg (LGPL-2.1-or-later)
 
-CamDeck uses libraries from the FFmpeg project (libavcodec, libavutil, libswscale,
+CamDeck uses libraries from the FFmpeg project (libavcodec, libavformat, libavutil, libswscale,
 libswresample) under the GNU Lesser General Public License version 2.1 or later.
 
 - CamDeck links FFmpeg **dynamically**. The DLLs ship unmodified next to `camdeck.exe`
-  and can be replaced with any ABI-compatible build: `avcodec-63.dll`, `avutil-61.dll`,
-  `swscale-10.dll` and `swresample-7.dll`.
+  and can be replaced with any ABI-compatible build: `avcodec-63.dll`, `avformat-63.dll`,
+  `avutil-61.dll`, `swscale-10.dll` and `swresample-7.dll`.
 - Version: FFmpeg n9.0.2 (build `n9.0.2-61-gd59078794d`).
 - Binary build: BtbN FFmpeg-Builds, `win64-lgpl-shared` variant,
   https://github.com/BtbN/FFmpeg-Builds (no GPL or non-free components).

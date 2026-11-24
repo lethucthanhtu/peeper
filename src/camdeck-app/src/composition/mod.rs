@@ -26,7 +26,9 @@ use camdeck_media::runner::{TileHandle, TileRunner};
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
-use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, PtzCmd};
+use crate::state::{
+    AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, PtzCmd, RecordEvent,
+};
 use crate::ui::TileSource;
 
 mod cloud;
@@ -286,6 +288,26 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         n.send(Msg::PresetsLoaded(id, list));
                     }
                 });
+            }
+        }
+        Effect::StartRecording(id, name, dir) => {
+            let Some(h) = rt.tiles.handles.get(&id).cloned() else {
+                return;
+            };
+            match h.start_recording(&name, &dir) {
+                Ok(()) => {
+                    rt.tiles.watch_recording(id.clone(), h);
+                    n.send(Msg::Recording(
+                        id,
+                        RecordEvent::Started(std::time::Instant::now()),
+                    ));
+                }
+                Err(e) => n.send(Msg::Recording(id, RecordEvent::Failed(e))),
+            }
+        }
+        Effect::StopRecording(id) => {
+            if let Some(h) = rt.tiles.handles.get(&id) {
+                h.stop_recording();
             }
         }
         Effect::Snapshot(id, dir) => {

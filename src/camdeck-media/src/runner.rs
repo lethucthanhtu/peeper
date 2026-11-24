@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use camdeck_core::caps::{DecodeMode, StreamId};
@@ -25,6 +25,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
 use crate::path::{DecodePath, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
+use crate::recorder::{RecordError, RecordState, Recorder};
 use crate::session::{
     Action, Event, Hint, Machine, SessionTuning, State, StateKind, default_backoff,
 };
@@ -56,6 +57,8 @@ enum Ctrl {
     Resume,
     Close,
     Snapshot(oneshot::Sender<Result<JpegRx, Error>>),
+    /// Start (`Some`) or stop (`None`) recording the live stream.
+    Record(Option<Arc<Recorder>>),
 }
 
 /// Starts tile runners.
@@ -191,12 +194,14 @@ impl TileRunner {
             queue: VecDeque::new(),
             deferred: VecDeque::new(),
             polls: 0,
+            rec: None,
         };
         let handle = TileHandle {
             ctrl: ctrl_tx,
             ui: ui_tx,
             view,
             device_snapshot,
+            rec: Mutex::new(None),
         };
         (runner, handle)
     }
@@ -208,6 +213,8 @@ pub struct TileHandle {
     ui: watch::Sender<Ui>,
     view: watch::Receiver<TileView>,
     device_snapshot: Option<Arc<dyn Snapshot>>,
+    /// The tile's recording, kept here too so the UI can read its state without a round trip.
+    rec: Mutex<Option<Arc<Recorder>>>,
 }
 
 impl TileHandle {
@@ -263,6 +270,48 @@ impl TileHandle {
         let bytes =
             snapshot::capture(self.device_snapshot.as_deref(), || self.frame_jpeg()).await?;
         snapshot::write_jpeg(dir, name, bytes).await
+    }
+
+    /// Starts recording the live stream to `dir` as `<name>_<date>_<time>.mp4`. Does nothing
+    /// when a recording is already running. The runner stops it when the stream ends.
+    pub fn start_recording(&self, name: &str, dir: &Path) -> Result<(), RecordError> {
+        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        if rec.as_ref().is_some_and(|r| r.is_active()) {
+            return Ok(());
+        }
+        let r = Recorder::start(dir, name)?;
+        *rec = Some(Arc::clone(&r));
+        let _ = self.ctrl.send(Ctrl::Record(Some(r)));
+        Ok(())
+    }
+
+    /// Stops the recording, if any; the file is finished in the background and
+    /// [`TileHandle::recording`] reports the result.
+    pub fn stop_recording(&self) {
+        let rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(r) = rec.as_ref() {
+            r.stop();
+            let _ = self.ctrl.send(Ctrl::Record(None));
+        }
+    }
+
+    /// Stops the recording and waits up to `timeout` for its file to be finished.
+    pub fn finish_recording(&self, timeout: Duration) -> bool {
+        let rec = self.rec.lock().unwrap_or_else(|p| p.into_inner()).take();
+        rec.is_none_or(|r| r.stop_and_wait(timeout))
+    }
+
+    /// When the current recording started and where it is. Once it is no longer
+    /// [`RecordState::Recording`] it is reported once and then forgotten.
+    pub fn recording(&self) -> Option<(std::time::Instant, RecordState)> {
+        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        let r = rec.as_ref()?;
+        let state = r.state();
+        let since = r.since();
+        if state != RecordState::Recording {
+            *rec = None;
+        }
+        Some((since, state))
     }
 
     async fn frame_jpeg(&self) -> Result<Vec<u8>, Error> {
@@ -353,6 +402,8 @@ struct Runner {
     /// [`Runner::settle`] once it returns.
     deferred: VecDeque<(Arc<dyn SourceOpener>, Option<StreamId>)>,
     polls: u64,
+    /// The tile's recording; attached to the live pipeline while the tile is live.
+    rec: Option<Arc<Recorder>>,
 }
 
 fn is_up(h: &ProviderHealth) -> bool {
@@ -547,6 +598,31 @@ impl Runner {
                 let _ = reply.send(r);
             }
             Ctrl::Close => self.queue.push_back(Event::Close),
+            Ctrl::Record(rec) => {
+                if let Some(old) = std::mem::replace(&mut self.rec, rec) {
+                    old.stop();
+                }
+                self.sync_record();
+            }
+        }
+    }
+
+    /// Keeps the recording on the live pipeline; any other state ends it (stream end,
+    /// reconnect, pause, close), as does a recorder that stopped on its own (disk full).
+    fn sync_record(&mut self) {
+        let Some(rec) = &self.rec else {
+            return;
+        };
+        let live = matches!(self.state, State::Live { .. } | State::Refreshing { .. });
+        match &self.cur {
+            Some(s) if live && rec.is_active() => s.pipe.set_recorder(Some(Arc::clone(rec))),
+            cur => {
+                if let Some(s) = cur {
+                    s.pipe.set_recorder(None);
+                }
+                rec.stop();
+                self.rec = None;
+            }
         }
     }
 
@@ -953,6 +1029,9 @@ impl Runner {
     }
 
     fn close_all(&mut self) {
+        if let Some(rec) = self.rec.take() {
+            rec.stop();
+        }
         if let Some(p) = self.pending.take() {
             close_session(p.s);
         }
@@ -963,6 +1042,7 @@ impl Runner {
     }
 
     fn publish(&mut self) {
+        self.sync_record();
         let state = self.state.kind();
         if state == StateKind::Live {
             self.hint = None;
@@ -1318,5 +1398,91 @@ mod tests {
         runner.settle().await;
         assert_eq!(runner.state, State::AuthFailed);
         assert_eq!(runner.hint, Some(Hint::EncryptionKey));
+    }
+    /// A runner with an open fake session in `Live`, built but not spawned.
+    async fn live_runner() -> (
+        Runner,
+        TileHandle,
+        (
+            watch::Sender<ProviderHealth>,
+            broadcast::Sender<ProviderEvent>,
+        ),
+        SessionId,
+    ) {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let opener = FakeOpener::gated(gate.clone());
+        let (mut runner, handle, rig) = build_with(opener.clone());
+        gate.notify_one();
+        let opener_dyn: Arc<dyn SourceOpener> = opener;
+        let session = runner.open_session(&opener_dyn, false).await.unwrap();
+        let id = session.id.clone();
+        runner.cur = Some(session);
+        let now = std::time::Instant::now();
+        runner.state = State::Live {
+            since: now,
+            healthy_since: now,
+        };
+        (runner, handle, rig, id)
+    }
+
+    fn drain_ctrl(runner: &mut Runner) {
+        while let Ok(c) = runner.ctrl.try_recv() {
+            runner.apply_ctrl(c);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recording_follows_the_live_pipeline_and_stops_on_stream_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig, id) = live_runner().await;
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        assert!(runner.rec.as_ref().is_some_and(|r| r.is_active()));
+        let (_, state) = handle.recording().expect("a recording is running");
+        assert_eq!(state, RecordState::Recording);
+
+        // The provider ends the session: the recording ends with it.
+        runner
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(id))))
+            .await;
+        runner.settle().await;
+        assert_ne!(runner.state.kind(), StateKind::Live);
+        assert!(runner.rec.is_none());
+        assert!(handle.finish_recording(Duration::from_secs(5)));
+        assert!(handle.recording().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_recording_detaches_and_close_all_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        handle.stop_recording();
+        drain_ctrl(&mut runner);
+        assert!(runner.rec.is_none());
+        assert!(handle.finish_recording(Duration::from_secs(5)));
+        assert!(handle.recording().is_none());
+
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        let rec = Arc::clone(runner.rec.as_ref().unwrap());
+        runner.close_all();
+        assert!(!rec.is_active());
+        assert!(rec.stop_and_wait(Duration::from_secs(5)));
+        // No keyframe ever arrived, so no file was written.
+        assert_eq!(rec.state(), RecordState::Done(None));
+    }
+
+    #[test]
+    fn recording_does_not_start_on_a_tile_that_is_not_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig) = build_with(FakeOpener::hanging());
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        assert!(
+            runner.rec.is_none(),
+            "an opening tile has nothing to record"
+        );
     }
 }

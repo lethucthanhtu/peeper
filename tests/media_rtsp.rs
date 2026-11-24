@@ -388,6 +388,7 @@ fn ffmpeg_check_true_with_four_dlls() {
     let dir = temp_home();
     for name in [
         "avcodec-63.dll",
+        "avformat-63.dll",
         "avutil-61.dll",
         "swscale-10.dll",
         "swresample-7.dll",

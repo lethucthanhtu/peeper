@@ -26,6 +26,7 @@ pub struct Config {
     pub camera: Vec<CameraConfig>,
     pub media: MediaConfig,
     pub snapshots: SnapshotConfig,
+    pub recordings: RecordingConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
 }
 
@@ -37,6 +38,7 @@ impl Default for Config {
             camera: Vec::new(),
             media: MediaConfig::default(),
             snapshots: SnapshotConfig::default(),
+            recordings: RecordingConfig::default(),
             bridges: BTreeMap::new(),
         }
     }
@@ -108,6 +110,14 @@ pub struct MediaConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnapshotConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+}
+
+/// `dir = None` means the snapshot folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<PathBuf>,
 }

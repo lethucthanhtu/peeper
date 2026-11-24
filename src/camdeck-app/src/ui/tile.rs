@@ -40,6 +40,8 @@ pub struct TileInput<'a> {
     pub source: Source,
     /// The tile is the selected one (toolbar actions and keyboard PTZ go to it).
     pub selected: bool,
+    /// How long this tile has been recording, if it is.
+    pub recording: Option<std::time::Duration>,
 }
 
 /// Where a camera's video comes from.
@@ -421,7 +423,7 @@ pub fn show(
         .x
         + 12.0;
     let name_x = dot.x + space::SM + 2.0;
-    let name_max = (rect.max.x - name_x - badge_w - space::SM - 104.0).max(24.0);
+    let name_max = (rect.max.x - name_x - badge_w - space::SM - 132.0).max(24.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         input.name.to_owned(),
         theme_font(text::BODY),
@@ -446,6 +448,17 @@ pub fn show(
         color::TEXT,
         badge_bg,
     );
+
+    if let Some(elapsed) = input.recording {
+        let at = egui::pos2(
+            rect.min.x + space::SM,
+            rect.min.y + size::TILE_BAR_H + space::SM,
+        );
+        let label = format!("\u{25CF} {}", i18n::record_elapsed(elapsed));
+        pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+    }
 
     if let Some(o) = input.view.and_then(overlay_for) {
         msgs.extend(card(ui, rect, input, &o, password, picture));
@@ -657,6 +670,7 @@ mod tests {
             ptz_via_cloud: false,
             source: Source::Lan,
             selected: false,
+            recording: None,
         };
         assert_eq!(ptz_hint(&input), None);
         input.ptz_probe_failed = true;

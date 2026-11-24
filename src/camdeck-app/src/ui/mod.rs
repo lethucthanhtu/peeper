@@ -10,6 +10,7 @@ pub mod icons;
 pub mod import;
 pub mod playback;
 pub mod ptz;
+pub mod record;
 pub mod settings;
 pub mod snapshot;
 pub mod theme;
@@ -285,7 +286,7 @@ pub fn draw(
     msgs
 }
 
-/// Playback, snapshot and fullscreen, top-right of a hovered tile, inside its name bar.
+/// Playback, record, snapshot and fullscreen, top-right of a hovered tile, inside its name bar.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -294,7 +295,7 @@ fn tile_actions(
 ) -> Vec<Msg> {
     let mut out = Vec::new();
     let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 102.0, tile.rect.top()),
+        egui::pos2(tile.rect.right() - 130.0, tile.rect.top()),
         egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
     );
     ui.scope_builder(
@@ -313,6 +314,7 @@ fn tile_actions(
                 out.push(Msg::ToggleFullscreen(tile.slot));
             }
             out.extend(snapshot::show_sized(ui, state, id, TILE_ACTION));
+            out.extend(record::show_sized(ui, state, id, TILE_ACTION));
             if icons::button_sized(
                 ui,
                 Icon::Playback,
@@ -450,15 +452,19 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
                     false,
                 );
             }
-            icons::button(ui, Icon::Record, i18n::record_soon(), false, false);
             match ui_state
                 .grid
                 .selected
                 .as_ref()
                 .filter(|id| state.camera(id).is_some())
             {
+                Some(id) if state.playback.is_none() => {
+                    msgs.extend(record::show(ui, state, id));
+                    msgs.extend(snapshot::show(ui, state, id));
+                }
                 Some(id) => msgs.extend(snapshot::show(ui, state, id)),
                 None => {
+                    icons::button(ui, Icon::Record, i18n::record_select_tile(), false, false);
                     icons::button(ui, Icon::Camera, i18n::snapshot_select_tile(), false, false);
                 }
             }

@@ -343,6 +343,7 @@ pub fn show_with(
             ptz_via_cloud: tiles.ptz_via_cloud(&id),
             source: tile::Source::of(camera.map_or("", |c| c.provider.as_str())),
             selected: ctx_tile.selected,
+            recording: state.recordings.get(&id).map(|t| t.elapsed()),
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));

@@ -11,7 +11,7 @@ $FfmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-
 $FfmpegSha256 = '54f91e995868b0ebe28673ab93bab7299ccd15ef07135ca69446b5972f32d8d1'
 $MediamtxUrl = 'https://github.com/bluenviron/mediamtx/releases/download/v1.21.4/mediamtx_v1.21.4_windows_amd64.zip'
 $MediamtxSha256 = '835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8'
-$RequiredDlls = 'avcodec-63.dll', 'avutil-61.dll', 'swscale-10.dll', 'swresample-7.dll'
+$RequiredDlls = 'avcodec-63.dll', 'avformat-63.dll', 'avutil-61.dll', 'swscale-10.dll', 'swresample-7.dll'
 
 if (-not $OutDir) {
     if ($env:CAMDECK_TOOLS) {

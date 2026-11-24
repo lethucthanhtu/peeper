@@ -1,15 +1,16 @@
 //! Owner: T16. FFmpeg DLL check at startup.
 //!
-//! Loads each DLL the decoder links against from the exe directory by full path. `avformat`
-//! is never used (retina does the demux). `avcodec-63` imports `swresample-7`.
+//! Loads each FFmpeg DLL CamDeck links against from the exe directory by full path. `avformat`
+//! only writes recordings (retina does the demux). `avcodec-63` imports `swresample-7`.
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 /// The FFmpeg DLLs CamDeck needs next to the exe.
-pub const FFMPEG_DLLS: [&str; 4] = [
+pub const FFMPEG_DLLS: [&str; 5] = [
     "avcodec-63.dll",
+    "avformat-63.dll",
     "avutil-61.dll",
     "swscale-10.dll",
     "swresample-7.dll",

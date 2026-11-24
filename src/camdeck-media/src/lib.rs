@@ -11,6 +11,8 @@ pub mod path;
 #[allow(unsafe_code)]
 pub mod pipeline;
 #[allow(unsafe_code)]
+pub mod recorder;
+#[allow(unsafe_code)]
 pub mod runner;
 #[allow(unsafe_code)]
 pub mod secret;

@@ -64,6 +64,24 @@ pub fn snapshot_failed(e: &Error) -> String {
     format!("Chụp ảnh thất bại: {}.", error_kind(e))
 }
 
+/// Banner after a recording was finished.
+pub fn recording_saved(path: &Path) -> String {
+    format!("Đã lưu video: {}", path.display())
+}
+
+/// Banner when a recording stopped on an error.
+pub fn recording_failed(e: camdeck_media::recorder::RecordError) -> String {
+    match e {
+        camdeck_media::recorder::RecordError::DiskFull => {
+            "Ghi hình đã dừng: ổ đĩa đầy. Hãy giải phóng dung lượng hoặc chọn thư mục ghi hình khác."
+                .to_owned()
+        }
+        camdeck_media::recorder::RecordError::Io => {
+            "Ghi hình thất bại: lỗi đọc ghi. Kiểm tra thư mục ghi hình trong Cài đặt.".to_owned()
+        }
+    }
+}
+
 /// Banner when `config.toml` could not be written.
 pub fn settings_save_failed() -> &'static str {
     "Không lưu được cài đặt."
@@ -271,8 +289,36 @@ pub fn snapshot_select_tile() -> &'static str {
     "Chụp ảnh (chọn một ô đang phát trước)"
 }
 
-pub fn record_soon() -> &'static str {
-    "Ghi hình (sắp có)"
+pub fn record() -> &'static str {
+    "Ghi hình"
+}
+
+pub fn record_stop() -> &'static str {
+    "Dừng ghi hình"
+}
+
+pub fn record_needs_live() -> &'static str {
+    "Chỉ ghi hình được khi đang xem trực tiếp"
+}
+
+pub fn record_select_tile() -> &'static str {
+    "Ghi hình (chọn một ô đang phát trước)"
+}
+
+/// Elapsed recording time on a tile: `mm:ss`, or `h:mm:ss` from one hour.
+pub fn record_elapsed(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+/// Settings row label of the recording folder.
+pub fn record_dir() -> &'static str {
+    "Thư mục ghi hình"
 }
 
 pub fn playback_soon() -> &'static str {
@@ -469,6 +515,23 @@ mod tests {
             snapshot_failed(&Error::Timeout),
             "Chụp ảnh thất bại: hết thời gian chờ."
         );
+    }
+
+    #[test]
+    fn recording_strings_are_vietnamese() {
+        use camdeck_media::recorder::RecordError;
+        use std::time::Duration;
+        let path = Path::new("E:/rec/cam.mp4");
+        assert_eq!(
+            recording_saved(path),
+            format!("Đã lưu video: {}", path.display())
+        );
+        assert!(recording_failed(RecordError::DiskFull).contains("ổ đĩa đầy"));
+        assert!(recording_failed(RecordError::Io).starts_with("Ghi hình thất bại"));
+        assert_eq!(record_elapsed(Duration::from_secs(0)), "00:00");
+        assert_eq!(record_elapsed(Duration::from_millis(83_900)), "01:23");
+        assert_eq!(record_elapsed(Duration::from_secs(3_725)), "1:02:05");
+        assert_eq!(record_dir(), "Thư mục ghi hình");
     }
 
     #[test]

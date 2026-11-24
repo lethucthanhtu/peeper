@@ -59,7 +59,7 @@ fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
 
 fn rejected_text(e: DirRejected) -> &'static str {
     match e {
-        DirRejected::SystemDrive => "Không thể lưu ảnh vào ổ C:. Hãy chọn thư mục trên ổ khác.",
+        DirRejected::SystemDrive => "Không thể lưu vào ổ C:. Hãy chọn thư mục trên ổ khác.",
         DirRejected::NotAbsolute => "Đường dẫn phải là đường dẫn tuyệt đối.",
     }
 }
@@ -70,6 +70,62 @@ pub struct SettingsState {
     loaded: bool,
     error: Option<DirRejected>,
     focus_first: bool,
+    record: RecordDirField,
+}
+
+/// The recording folder field: same rules as the snapshot folder.
+#[derive(Debug, Default)]
+struct RecordDirField {
+    input: String,
+    loaded: bool,
+    error: Option<DirRejected>,
+}
+
+fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
+    accept_dir(Path::new(input.trim())).map(|p| Msg::SetRecordDir(Some(p)))
+}
+
+/// The "Thư mục ghi hình" row. Enter only submits from its own field, so it never steals the
+/// dialog's Enter from the snapshot folder.
+fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirField) -> Option<Msg> {
+    let mut msg = None;
+    ui.push_id("camdeck.settings.record_dir", |ui| {
+        ui.strong(crate::i18n::record_dir());
+        let custom = state.settings.record_dir.is_some();
+        ui.label(format!(
+            "Hiện tại: {}{}",
+            state.record_dir().display(),
+            if custom { "" } else { " (mặc định)" }
+        ));
+        if !field.loaded {
+            field.input = state.record_dir().display().to_string();
+            field.loaded = true;
+        }
+        let edit = ui.add(egui::TextEdit::singleline(&mut field.input).desired_width(360.0));
+        let field_enter = theme::text_edit_enter(ui, &edit);
+        let actions = [
+            theme::DialogAction::secondary("Mặc định").enabled(custom),
+            theme::DialogAction::primary("Áp dụng"),
+        ];
+        let clicked = theme::dialog_actions(ui, &actions);
+        if clicked == Some(1) || field_enter {
+            match record_dir_msg(&field.input) {
+                Ok(m) => {
+                    field.error = None;
+                    msg = Some(m);
+                }
+                Err(e) => field.error = Some(e),
+            }
+        } else if clicked == Some(0) {
+            field.error = None;
+            field.loaded = false;
+            msg = Some(Msg::SetRecordDir(None));
+        }
+        if let Some(e) = field.error {
+            ui.colored_label(theme::color::DANGER, rejected_text(e));
+        }
+    });
+    msg
 }
 
 impl SettingsState {
@@ -141,6 +197,9 @@ pub fn show(
     if let Some(e) = mem.error {
         ui.colored_label(egui::Color32::RED, rejected_text(e));
     }
+    ui.separator();
+
+    msgs.extend(record_dir_row(ui, state, &mut mem.record));
     ui.separator();
 
     ui.strong("Mức nhật ký");
@@ -218,6 +277,18 @@ mod tests {
             snapshot_dir_msg(r"C:\Pictures").unwrap_err(),
             DirRejected::SystemDrive
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn record_dir_msg_accepts_trimmed_path_and_rejects_c() {
+        let msg = record_dir_msg(r"  E:\Videos ").unwrap();
+        assert!(matches!(msg, Msg::SetRecordDir(Some(p)) if p == Path::new(r"E:\Videos")));
+        assert_eq!(
+            record_dir_msg(r"C:\Videos").unwrap_err(),
+            DirRejected::SystemDrive
+        );
+        assert_eq!(record_dir_msg(" ").unwrap_err(), DirRejected::NotAbsolute);
     }
 
     #[test]

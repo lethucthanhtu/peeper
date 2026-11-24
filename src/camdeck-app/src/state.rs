@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{BridgeConfig, CameraConfig, Config, Grid, Layout};
@@ -15,6 +16,7 @@ use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_core::traits::{Preset, PtzVelocity};
 use camdeck_media::path::TileView;
+use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -132,6 +134,8 @@ pub struct PlaybackState {
 pub struct SettingsView {
     pub decode: DecodeMode,
     pub snapshot_dir: Option<PathBuf>,
+    /// `None` means the snapshot folder.
+    pub record_dir: Option<PathBuf>,
     pub log_level: Option<String>,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
@@ -143,6 +147,15 @@ pub enum PtzCmd {
     Move(PtzVelocity),
     Stop,
     Goto(PresetId),
+}
+
+/// What the composition root reports about a tile's recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordEvent {
+    Started(Instant),
+    /// Finished; the last file written, `None` when nothing was written.
+    Saved(Option<PathBuf>),
+    Failed(RecordError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +189,9 @@ pub enum Msg {
     EphemeralSecret(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
     Snapshot(DeviceId),
+    /// Starts or stops recording a live tile.
+    ToggleRecord(DeviceId),
+    Recording(DeviceId, RecordEvent),
     OpenSettings,
     OpenAddCamera,
     OpenImport,
@@ -183,6 +199,7 @@ pub enum Msg {
     CloseDialog,
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
+    SetRecordDir(Option<PathBuf>),
     SetLogLevel(Option<String>),
     BridgeEnable(String, bool),
     BridgeLoginStart(String),
@@ -234,6 +251,9 @@ pub enum Effect {
     Ptz(DeviceId, PtzCmd),
     /// Device and the snapshot folder.
     Snapshot(DeviceId, PathBuf),
+    /// Device, camera name (for the file name) and the recording folder.
+    StartRecording(DeviceId, String, PathBuf),
+    StopRecording(DeviceId),
     ResumeAll,
     ActivateWindow,
     BridgeEnable(String, bool),
@@ -276,6 +296,8 @@ pub struct AppState {
     pub presets: HashMap<DeviceId, Vec<Preset>>,
     /// Active playback view, if open.
     pub playback: Option<PlaybackState>,
+    /// When each running recording started.
+    pub recordings: HashMap<DeviceId, Instant>,
     playback_seq: u64,
 }
 
@@ -297,6 +319,7 @@ impl AppState {
             settings: SettingsView {
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
+                record_dir: config.recordings.dir.clone(),
                 log_level: config.log_level.clone(),
                 bridges: config.bridges.clone(),
                 snapshots_default: dir.snapshots_default(),
@@ -304,6 +327,7 @@ impl AppState {
             chosen: HashMap::new(),
             presets: HashMap::new(),
             playback: None,
+            recordings: HashMap::new(),
             playback_seq: 0,
         };
         s.normalize_layout();
@@ -326,6 +350,7 @@ impl AppState {
         };
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
+        c.recordings.dir = self.settings.record_dir.clone();
         c
     }
 
@@ -343,6 +368,14 @@ impl AppState {
             .snapshot_dir
             .clone()
             .unwrap_or_else(|| self.settings.snapshots_default.clone())
+    }
+
+    /// The recording folder: the setting, else the snapshot folder.
+    pub fn record_dir(&self) -> PathBuf {
+        self.settings
+            .record_dir
+            .clone()
+            .unwrap_or_else(|| self.snapshot_dir())
     }
 
     /// Every page has exactly `grid.tiles()` slots and there is at least one page.
@@ -469,6 +502,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.recordings.remove(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -582,6 +616,47 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::EphemeralSecret(id, secret) => vec![Effect::SetEphemeral(id, secret)],
         Msg::Ptz(id, cmd) => vec![Effect::Ptz(id, cmd)],
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
+        Msg::ToggleRecord(id) => {
+            if state.recordings.remove(&id).is_some() {
+                return vec![Effect::StopRecording(id)];
+            }
+            let live = state
+                .tiles
+                .get(&id)
+                .is_some_and(|v| matches!(v.state, StateKind::Live | StateKind::Refreshing));
+            match state.camera(&id) {
+                Some(cam) if live => {
+                    let name = cam.name.clone();
+                    vec![Effect::StartRecording(id, name, state.record_dir())]
+                }
+                _ => Vec::new(),
+            }
+        }
+        Msg::Recording(id, event) => {
+            let banner = match event {
+                RecordEvent::Started(at) => {
+                    if state.camera(&id).is_some() {
+                        state.recordings.insert(id, at);
+                    }
+                    None
+                }
+                RecordEvent::Saved(path) => {
+                    state.recordings.remove(&id);
+                    path.map(|p| (BannerKind::Info, crate::i18n::recording_saved(&p)))
+                }
+                RecordEvent::Failed(e) => {
+                    state.recordings.remove(&id);
+                    Some((BannerKind::Error, crate::i18n::recording_failed(e)))
+                }
+            };
+            if let Some((kind, text)) = banner {
+                let b = Banner { kind, text };
+                if !state.banners.contains(&b) {
+                    state.banners.push(b);
+                }
+            }
+            Vec::new()
+        }
         Msg::OpenSettings => open(state, Dialog::Settings),
         Msg::OpenAddCamera => open(state, Dialog::AddCamera),
         Msg::OpenImport => open(state, Dialog::Import),
@@ -596,6 +671,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetSnapshotDir(dir) => {
             state.settings.snapshot_dir = dir;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetRecordDir(dir) => {
+            state.settings.record_dir = dir;
             vec![Effect::SaveConfig]
         }
         Msg::SetLogLevel(level) => {
@@ -987,5 +1066,130 @@ mod tests {
             fx.as_slice(),
             [Effect::SetVerificationCode(d, _)] if d == &id
         ));
+    }
+
+    fn live(id: &DeviceId, st: &mut AppState, state: StateKind) {
+        let view = TileView {
+            state,
+            path: None,
+            hint: None,
+            stream: StreamId::Main,
+        };
+        update(st, Msg::TileUpdate(id.clone(), view));
+    }
+
+    #[test]
+    fn toggle_record_starts_only_when_live_and_second_click_stops() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        assert!(update(&mut st, Msg::ToggleRecord(id.clone())).is_empty());
+        assert!(update(&mut st, Msg::ToggleRecord(DeviceId::lan("missing"))).is_empty());
+
+        live(&id, &mut st, StateKind::Live);
+        let fx = update(&mut st, Msg::ToggleRecord(id.clone()));
+        // No recording folder set: it falls back to the snapshot folder.
+        let snap = st.snapshot_dir();
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::StartRecording(d, name, dir)] if d == &id && name == "Front" && dir == &snap
+        ));
+        assert!(
+            st.recordings.is_empty(),
+            "shown only once the recorder runs"
+        );
+
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Started(Instant::now())),
+        );
+        assert!(st.recordings.contains_key(&id));
+        let fx = update(&mut st, Msg::ToggleRecord(id.clone()));
+        assert!(matches!(fx.as_slice(), [Effect::StopRecording(d)] if d == &id));
+        assert!(st.recordings.is_empty());
+    }
+
+    #[test]
+    fn record_dir_setting_saves_and_round_trips() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let dir = PathBuf::from(r"E:\Videos");
+        let fx = update(&mut st, Msg::SetRecordDir(Some(dir.clone())));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.record_dir(), dir);
+        assert_eq!(st.to_config().recordings.dir, Some(dir.clone()));
+
+        live(&id, &mut st, StateKind::Refreshing);
+        let fx = update(&mut st, Msg::ToggleRecord(id.clone()));
+        assert!(matches!(fx.as_slice(), [Effect::StartRecording(_, _, d)] if d == &dir));
+
+        update(&mut st, Msg::SetRecordDir(None));
+        assert_eq!(st.record_dir(), st.snapshot_dir());
+        assert_eq!(st.to_config().recordings.dir, None);
+    }
+
+    #[test]
+    fn recording_outcome_clears_indicator_and_shows_banner() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        // Started for an unknown camera is ignored.
+        update(
+            &mut st,
+            Msg::Recording(DeviceId::lan("x"), RecordEvent::Started(Instant::now())),
+        );
+        assert!(st.recordings.is_empty());
+
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Started(Instant::now())),
+        );
+        let saved = PathBuf::from(r"E:\Videos\Front_2026-11-24_10-00-00.mp4");
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Saved(Some(saved.clone()))),
+        );
+        assert!(st.recordings.is_empty());
+        assert!(st.banners.iter().any(
+            |b| b.kind == BannerKind::Info && b.text.contains("Front_2026-11-24_10-00-00.mp4")
+        ));
+
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Started(Instant::now())),
+        );
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Failed(RecordError::DiskFull)),
+        );
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Failed(RecordError::DiskFull)),
+        );
+        assert!(st.recordings.is_empty());
+        let full: Vec<_> = st
+            .banners
+            .iter()
+            .filter(|b| b.kind == BannerKind::Error && b.text.contains("ổ đĩa đầy"))
+            .collect();
+        assert_eq!(full.len(), 1, "the disk-full hint is shown once");
+
+        // Saved without a file (no keyframe ever arrived) adds no banner.
+        let before = st.banners.len();
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Saved(None)),
+        );
+        assert_eq!(st.banners.len(), before);
+    }
+
+    #[test]
+    fn removing_a_camera_drops_its_recording_indicator() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        update(
+            &mut st,
+            Msg::Recording(id.clone(), RecordEvent::Started(Instant::now())),
+        );
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.recordings.is_empty());
     }
 }

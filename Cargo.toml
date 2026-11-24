@@ -36,10 +36,11 @@ camdeck-bridge-testkit = { path = "src/camdeck-bridge-testkit" }
 # UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
 
-# Media. FFmpeg comes from FFMPEG_DIR; no `build`, no GPL, no avformat/avdevice/avfilter.
+# Media. FFmpeg comes from FFMPEG_DIR; no `build`, no GPL, no avdevice/avfilter. avformat is
+# only used to mux recordings into fragmented MP4 (ADR-0013).
 # ffmpeg-next 9.1.0 does not compile without its `format` (avformat) feature, so media
 # uses ffmpeg-sys-next directly, as the S1 spike did.
-ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "swscale"] }
+ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat", "swscale"] }
 retina = "0.4.22"
 windows = "0.62.2"
 

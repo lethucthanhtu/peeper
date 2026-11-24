@@ -1,0 +1,860 @@
+//! Local recording of a live tile (ADR-0013).
+//!
+//! The demux hands every access unit to [`Recorder::push`] before the decoder's keyframe
+//! gate, so decoder drops never show in the file. `push` copies the unit into a bounded
+//! queue and never blocks; when the queue is full, units are dropped up to the next
+//! keyframe. A writer thread remuxes the Annex B units, without re-encoding, into
+//! fragmented MP4 through libavformat's mov muxer (`empty_moov` + `frag_keyframe`), so a
+//! crash leaves every finished fragment playable.
+//!
+//! Timestamps come from the arrival clock. A keyframe with a new codec or new parameter
+//! sets (resolution change, reconnect to a different stream) starts a new file. File
+//! paths are never logged.
+
+use std::ffi::{CString, c_int};
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use camdeck_core::caps::Codec;
+use ffmpeg_sys_next as ff;
+
+use crate::pipeline::AccessUnit;
+use crate::pipeline::decode_cpu;
+use crate::pipeline::demux::nal_units;
+use crate::pipeline::pipe::sps_dims;
+use crate::snapshot::{now_parts, safe_name, unique_path};
+
+/// Access units the writer may lag behind (about 5 s at 25 fps).
+pub const QUEUE_DEPTH: usize = 128;
+
+/// MP4 stream time base.
+const TIME_BASE: ff::AVRational = ff::AVRational {
+    num: 1,
+    den: 90_000,
+};
+
+/// Duration of the very last sample when nothing follows it.
+const LAST_SAMPLE: Duration = Duration::from_millis(40);
+
+/// Why a recording stopped early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordError {
+    /// The disk is full.
+    DiskFull,
+    /// Any other create or write failure.
+    Io,
+}
+
+/// Where a recording is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordState {
+    Recording,
+    /// Finished cleanly. The last file written; `None` when no keyframe ever arrived.
+    Done(Option<PathBuf>),
+    Failed(RecordError),
+}
+
+/// `<sanitised camera>_YYYY-MM-DD_HH-MM-SS.mp4` for `at = (year, month, day, hour, min, sec)`.
+pub fn recording_file_name(camera: &str, at: (u16, u8, u8, u8, u8, u8)) -> String {
+    let base = safe_name(camera);
+    let (y, mo, d, h, mi, s) = at;
+    format!("{base}_{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}.mp4")
+}
+
+struct Packet {
+    codec: Codec,
+    data: Vec<u8>,
+    is_key: bool,
+    w: u32,
+    h: u32,
+    /// Since the recorder's epoch.
+    at: Duration,
+}
+
+/// One recording. Dropping the last reference stops it.
+pub struct Recorder {
+    tx: Mutex<Option<SyncSender<Packet>>>,
+    /// The queue overflowed; drop until the next keyframe.
+    skipping: AtomicBool,
+    state: Arc<Mutex<RecordState>>,
+    epoch: Instant,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for Recorder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Recorder")
+            .field("state", &self.state())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Recorder {
+    /// Creates `dir` if needed and starts the writer thread. The first file is opened at
+    /// the first keyframe.
+    pub fn start(dir: &Path, camera: &str) -> Result<Arc<Recorder>, RecordError> {
+        std::fs::create_dir_all(dir).map_err(|e| io_error(&e))?;
+        decode_cpu::init();
+        let (tx, rx) = sync_channel(QUEUE_DEPTH);
+        let state = Arc::new(Mutex::new(RecordState::Recording));
+        let writer = Writer {
+            dir: dir.to_owned(),
+            camera: camera.to_owned(),
+            first_name_at: Some(now_parts()),
+            state: Arc::clone(&state),
+        };
+        let thread = std::thread::Builder::new()
+            .name("camdeck-record".into())
+            .spawn(move || writer.run(&rx))
+            .map_err(|_| RecordError::Io)?;
+        Ok(Arc::new(Recorder {
+            tx: Mutex::new(Some(tx)),
+            skipping: AtomicBool::new(false),
+            state,
+            epoch: Instant::now(),
+            thread: Mutex::new(Some(thread)),
+        }))
+    }
+
+    /// When recording started.
+    pub fn since(&self) -> Instant {
+        self.epoch
+    }
+
+    pub fn state(&self) -> RecordState {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Recording and not yet stopped.
+    pub fn is_active(&self) -> bool {
+        self.state() == RecordState::Recording && self.sender().is_some()
+    }
+
+    /// Queues an access unit; never blocks.
+    pub(crate) fn push(&self, codec: Codec, au: &AccessUnit) {
+        self.push_at(codec, au, self.epoch.elapsed());
+    }
+
+    pub(crate) fn push_at(&self, codec: Codec, au: &AccessUnit, at: Duration) {
+        if self.skipping.load(Relaxed) && !au.is_key {
+            return;
+        }
+        let Some(tx) = self.sender() else {
+            return;
+        };
+        let packet = Packet {
+            codec,
+            data: au.data.clone(),
+            is_key: au.is_key,
+            w: au.w,
+            h: au.h,
+            at,
+        };
+        match tx.try_send(packet) {
+            Ok(()) => self.skipping.store(false, Relaxed),
+            Err(TrySendError::Full(_)) => self.skipping.store(true, Relaxed),
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    /// Stops accepting units; the writer drains the queue and closes the file. Idempotent.
+    pub fn stop(&self) {
+        self.tx.lock().unwrap_or_else(|p| p.into_inner()).take();
+    }
+
+    /// Stops and waits up to `timeout` for the writer to finish. `true` when it did.
+    pub fn stop_and_wait(&self, timeout: Duration) -> bool {
+        self.stop();
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut guard = self.thread.lock().unwrap_or_else(|p| p.into_inner());
+            match guard.as_ref() {
+                None => return true,
+                Some(t) if t.is_finished() => {
+                    if let Some(t) = guard.take() {
+                        let _ = t.join();
+                    }
+                    return true;
+                }
+                Some(_) if Instant::now() >= deadline => return false,
+                Some(_) => {}
+            }
+            drop(guard);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn sender(&self) -> Option<SyncSender<Packet>> {
+        self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        // The writer finishes on its own once the sender is gone.
+        self.stop();
+    }
+}
+
+fn io_error(e: &std::io::Error) -> RecordError {
+    if e.kind() == std::io::ErrorKind::StorageFull || e.raw_os_error() == Some(112) {
+        RecordError::DiskFull
+    } else {
+        RecordError::Io
+    }
+}
+
+/// An FFmpeg error code as a [`RecordError`].
+fn ff_error(code: c_int) -> RecordError {
+    if code == -ff::ENOSPC {
+        RecordError::DiskFull
+    } else {
+        RecordError::Io
+    }
+}
+
+/// The parameter-set NAL units of an access unit, each with a 4-byte start code.
+/// H.264: SPS and PPS. H.265: VPS, SPS and PPS.
+fn param_sets(codec: Codec, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for nal in nal_units(data) {
+        let ps = match codec {
+            Codec::H264 => matches!(nal[0] & 0x1F, 7 | 8),
+            Codec::H265 => matches!((nal[0] >> 1) & 0x3F, 32..=34),
+        };
+        if ps {
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(nal);
+        }
+    }
+    out
+}
+
+struct Writer {
+    dir: PathBuf,
+    camera: String,
+    /// The name time of the first file (when recording was started).
+    first_name_at: Option<(u16, u8, u8, u8, u8, u8)>,
+    state: Arc<Mutex<RecordState>>,
+}
+
+impl Writer {
+    fn run(mut self, rx: &Receiver<Packet>) {
+        let mut out: Option<Mp4> = None;
+        let mut last: Option<PathBuf> = None;
+        let mut result = Ok(());
+        while let Ok(p) = rx.recv() {
+            if let Err(e) = self.write(&mut out, &mut last, &p) {
+                result = Err(e);
+                break;
+            }
+        }
+        if let Some(o) = out.take() {
+            let finished = o.finish();
+            if result.is_ok() {
+                result = finished;
+            }
+        }
+        let end = match result {
+            Ok(()) => RecordState::Done(last),
+            Err(e) => {
+                tracing::warn!(target: "camdeck::record", error = ?e, "recording failed");
+                RecordState::Failed(e)
+            }
+        };
+        *self.state.lock().unwrap_or_else(|p| p.into_inner()) = end;
+    }
+
+    fn write(
+        &mut self,
+        out: &mut Option<Mp4>,
+        last: &mut Option<PathBuf>,
+        p: &Packet,
+    ) -> Result<(), RecordError> {
+        if p.is_key {
+            let params = param_sets(p.codec, &p.data);
+            let fresh = out
+                .as_ref()
+                .is_none_or(|o| o.codec != p.codec || (!params.is_empty() && o.params != params));
+            if fresh && !params.is_empty() {
+                if let Some(o) = out.take() {
+                    o.finish()?;
+                }
+                let at = self.first_name_at.take().unwrap_or_else(now_parts);
+                let path = unique_path(&self.dir, &recording_file_name(&self.camera, at));
+                let (w, h) = if p.w > 0 && p.h > 0 {
+                    (p.w, p.h)
+                } else {
+                    sps_dims(p.codec, &p.data).unwrap_or((0, 0))
+                };
+                *out = Some(Mp4::create(&path, p.codec, w, h, params)?);
+                *last = Some(path);
+            }
+        }
+        match out {
+            Some(o) => o.write(p),
+            // Nothing is written before the first keyframe with parameter sets.
+            None => Ok(()),
+        }
+    }
+}
+
+/// A sample held back until the next one gives its duration.
+struct Held {
+    data: Vec<u8>,
+    is_key: bool,
+    pts: i64,
+}
+
+/// An open fragmented MP4 file.
+struct Mp4 {
+    ctx: *mut ff::AVFormatContext,
+    pkt: *mut ff::AVPacket,
+    /// The stream time base after the header was written.
+    tb: ff::AVRational,
+    codec: Codec,
+    params: Vec<u8>,
+    /// Arrival time of the first sample.
+    base: Option<Duration>,
+    held: Option<Held>,
+    last_dur: i64,
+}
+
+/// `file:` URL of an absolute local path. libavformat is used for muxing only (ADR-0013): the
+/// `file:` protocol pins the output to the local disk, so no path can turn into a network URL.
+fn file_url(path: &Path) -> Result<CString, RecordError> {
+    if !path.is_absolute() {
+        return Err(RecordError::Io);
+    }
+    let s = path.to_str().ok_or(RecordError::Io)?;
+    CString::new(format!("file:{s}")).map_err(|_| RecordError::Io)
+}
+
+impl Mp4 {
+    fn create(
+        path: &Path,
+        codec: Codec,
+        w: u32,
+        h: u32,
+        params: Vec<u8>,
+    ) -> Result<Mp4, RecordError> {
+        let file_url = file_url(path)?;
+        let mut mp4 = Mp4 {
+            ctx: ptr::null_mut(),
+            pkt: ptr::null_mut(),
+            tb: TIME_BASE,
+            codec,
+            params,
+            base: None,
+            held: None,
+            last_dur: 0,
+        };
+        // SAFETY: every pointer passed is either null where FFmpeg allows it, a valid
+        // NUL-terminated string that outlives the call, or owned by `mp4`, whose Drop
+        // releases them on every error path below.
+        unsafe {
+            let ret = ff::avformat_alloc_output_context2(
+                &mut mp4.ctx,
+                ptr::null(),
+                c"mp4".as_ptr(),
+                file_url.as_ptr(),
+            );
+            if ret < 0 || mp4.ctx.is_null() {
+                return Err(ff_error(ret));
+            }
+            let st = ff::avformat_new_stream(mp4.ctx, ptr::null());
+            if st.is_null() {
+                return Err(RecordError::Io);
+            }
+            (*st).time_base = TIME_BASE;
+            let par = (*st).codecpar;
+            (*par).codec_type = ff::AVMediaType::AVMEDIA_TYPE_VIDEO;
+            (*par).codec_id = match codec {
+                Codec::H264 => ff::AVCodecID::AV_CODEC_ID_H264,
+                Codec::H265 => ff::AVCodecID::AV_CODEC_ID_HEVC,
+            };
+            if codec == Codec::H265 {
+                // `hvc1` plays in the Windows and Apple players; `hev1` often does not.
+                (*par).codec_tag = u32::from_le_bytes(*b"hvc1");
+            }
+            (*par).width = c_int::try_from(w).unwrap_or(0);
+            (*par).height = c_int::try_from(h).unwrap_or(0);
+            let pad = ff::AV_INPUT_BUFFER_PADDING_SIZE as usize;
+            let extra = ff::av_mallocz(mp4.params.len() + pad).cast::<u8>();
+            if extra.is_null() {
+                return Err(RecordError::Io);
+            }
+            ptr::copy_nonoverlapping(mp4.params.as_ptr(), extra, mp4.params.len());
+            (*par).extradata = extra;
+            (*par).extradata_size =
+                c_int::try_from(mp4.params.len()).map_err(|_| RecordError::Io)?;
+
+            let ret = ff::avio_open(&mut (*mp4.ctx).pb, file_url.as_ptr(), ff::AVIO_FLAG_WRITE);
+            if ret < 0 {
+                return Err(ff_error(ret));
+            }
+            (*mp4.ctx).flags |= ff::AVFMT_FLAG_FLUSH_PACKETS;
+            let mut opts: *mut ff::AVDictionary = ptr::null_mut();
+            ff::av_dict_set(
+                &mut opts,
+                c"movflags".as_ptr(),
+                c"frag_keyframe+empty_moov+default_base_moof".as_ptr(),
+                0,
+            );
+            // Bounds the muxer's buffered fragment (and the loss on a crash) to 2 s.
+            ff::av_dict_set(&mut opts, c"frag_duration".as_ptr(), c"2000000".as_ptr(), 0);
+            let ret = ff::avformat_write_header(mp4.ctx, &mut opts);
+            ff::av_dict_free(&mut opts);
+            if ret < 0 {
+                return Err(ff_error(ret));
+            }
+            mp4.tb = (*st).time_base;
+            mp4.pkt = ff::av_packet_alloc();
+            if mp4.pkt.is_null() {
+                return Err(RecordError::Io);
+            }
+        }
+        Ok(mp4)
+    }
+
+    fn write(&mut self, p: &Packet) -> Result<(), RecordError> {
+        let base = *self.base.get_or_insert(p.at);
+        let us = i64::try_from(p.at.saturating_sub(base).as_micros()).unwrap_or(i64::MAX);
+        let micro = ff::AVRational {
+            num: 1,
+            den: 1_000_000,
+        };
+        // SAFETY: plain arithmetic.
+        let mut pts = unsafe { ff::av_rescale_q(us, micro, self.tb) };
+        if let Some(prev) = self.held.take() {
+            // Timestamps must strictly increase.
+            pts = pts.max(prev.pts + 1);
+            let dur = pts - prev.pts;
+            self.emit(&prev, dur)?;
+            self.last_dur = dur;
+        }
+        self.held = Some(Held {
+            data: p.data.clone(),
+            is_key: p.is_key,
+            pts,
+        });
+        Ok(())
+    }
+
+    fn emit(&mut self, s: &Held, duration: i64) -> Result<(), RecordError> {
+        let size = c_int::try_from(s.data.len()).map_err(|_| RecordError::Io)?;
+        // SAFETY: `pkt` and `ctx` are valid while `self` lives; av_new_packet allocates
+        // `size` writable bytes that the copy fills.
+        unsafe {
+            let ret = ff::av_new_packet(self.pkt, size);
+            if ret < 0 {
+                return Err(ff_error(ret));
+            }
+            ptr::copy_nonoverlapping(s.data.as_ptr(), (*self.pkt).data, s.data.len());
+            (*self.pkt).pts = s.pts;
+            (*self.pkt).dts = s.pts;
+            (*self.pkt).duration = duration;
+            (*self.pkt).stream_index = 0;
+            if s.is_key {
+                (*self.pkt).flags |= ff::AV_PKT_FLAG_KEY;
+            }
+            let ret = ff::av_write_frame(self.ctx, self.pkt);
+            ff::av_packet_unref(self.pkt);
+            if ret < 0 {
+                return Err(ff_error(ret));
+            }
+            self.io_status()
+        }
+    }
+
+    /// The sticky error of the output file, if any.
+    fn io_status(&self) -> Result<(), RecordError> {
+        // SAFETY: ctx is valid; pb is either null or the open AVIOContext.
+        let err = unsafe {
+            let pb = (*self.ctx).pb;
+            if pb.is_null() { 0 } else { (*pb).error }
+        };
+        if err < 0 { Err(ff_error(err)) } else { Ok(()) }
+    }
+
+    /// Writes the held sample and the trailer, then closes the file.
+    fn finish(mut self) -> Result<(), RecordError> {
+        if let Some(s) = self.held.take() {
+            let dur = if self.last_dur > 0 {
+                self.last_dur
+            } else {
+                let ms = i64::try_from(LAST_SAMPLE.as_micros()).unwrap_or(0);
+                // SAFETY: plain arithmetic.
+                unsafe {
+                    ff::av_rescale_q(
+                        ms,
+                        ff::AVRational {
+                            num: 1,
+                            den: 1_000_000,
+                        },
+                        self.tb,
+                    )
+                }
+            };
+            self.emit(&s, dur)?;
+        }
+        // SAFETY: the header was written in `create`, so the trailer may follow.
+        let ret = unsafe { ff::av_write_trailer(self.ctx) };
+        if ret < 0 {
+            return Err(ff_error(ret));
+        }
+        self.io_status()?;
+        // SAFETY: pb is the context avio_open created; avio_closep flushes and nulls it.
+        let ret = unsafe { ff::avio_closep(&mut (*self.ctx).pb) };
+        if ret < 0 { Err(ff_error(ret)) } else { Ok(()) }
+    }
+}
+
+impl Drop for Mp4 {
+    fn drop(&mut self) {
+        // SAFETY: each pointer is null or owned by this struct; the free functions accept
+        // null (av_packet_free, avio_closep) or are guarded.
+        unsafe {
+            ff::av_packet_free(&mut self.pkt);
+            if !self.ctx.is_null() {
+                if !(*self.ctx).pb.is_null() {
+                    ff::avio_closep(&mut (*self.ctx).pb);
+                }
+                ff::avformat_free_context(self.ctx);
+                self.ctx = ptr::null_mut();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/media/");
+
+    #[test]
+    fn output_is_always_a_local_file_url() {
+        let url = file_url(Path::new(r"E:\Videos\a.mp4")).unwrap();
+        assert_eq!(url.to_str().unwrap(), r"file:E:\Videos\a.mp4");
+        assert!(file_url(Path::new("rtsp://host/x.mp4")).is_err());
+        assert!(file_url(Path::new("a.mp4")).is_err());
+    }
+
+    #[test]
+    fn file_name_is_dated_and_safe() {
+        assert_eq!(
+            recording_file_name("Cổng trước", (2026, 3, 7, 9, 5, 1)),
+            "Cổng trước_2026-03-07_09-05-01.mp4"
+        );
+        assert_eq!(
+            recording_file_name("a/b:c*?\"<>|\\d\u{7}", (2026, 12, 31, 23, 59, 59)),
+            "abcd_2026-12-31_23-59-59.mp4"
+        );
+        assert_eq!(
+            recording_file_name("  ...", (2026, 1, 1, 0, 0, 0)),
+            "camera_2026-01-01_00-00-00.mp4"
+        );
+        assert_eq!(
+            recording_file_name("COM1", (2026, 1, 1, 0, 0, 0)),
+            "COM1__2026-01-01_00-00-00.mp4"
+        );
+        // An RTSP URL pasted as a name leaves no separators or credentials markers behind.
+        let n = recording_file_name("rtsp://u:p@10.0.0.1/x", (2026, 1, 1, 0, 0, 0));
+        assert!(!n.contains(['/', ':', '\\']));
+    }
+
+    #[test]
+    fn enospc_is_disk_full() {
+        assert_eq!(ff_error(-ff::ENOSPC), RecordError::DiskFull);
+        assert_eq!(ff_error(-ff::EACCES), RecordError::Io);
+        let full = std::io::Error::from_raw_os_error(112);
+        assert_eq!(io_error(&full), RecordError::DiskFull);
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(io_error(&denied), RecordError::Io);
+    }
+
+    #[test]
+    fn param_sets_keep_only_sps_pps() {
+        let au = [
+            0, 0, 0, 1, 0x67, 100, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 1, 0x65, 0x88,
+        ];
+        assert_eq!(
+            param_sets(Codec::H264, &au),
+            [0, 0, 0, 1, 0x67, 100, 0, 0, 0, 1, 0x68, 0xce]
+        );
+        assert!(param_sets(Codec::H264, &[0, 0, 1, 0x41, 0x9a]).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_written_without_a_keyframe() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start(dir.path(), "cam").unwrap();
+        for i in 0..10u64 {
+            let au = AccessUnit {
+                data: vec![0, 0, 1, 0x41, 0x9a],
+                is_key: false,
+                w: 64,
+                h: 64,
+            };
+            rec.push_at(Codec::H264, &au, Duration::from_millis(i * 40));
+        }
+        assert!(rec.stop_and_wait(Duration::from_secs(5)));
+        assert_eq!(rec.state(), RecordState::Done(None));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn stopped_recorder_ignores_pushes() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start(dir.path(), "cam").unwrap();
+        assert!(rec.is_active());
+        rec.stop();
+        assert!(!rec.is_active());
+        let au = AccessUnit {
+            data: vec![0, 0, 1, 0x65, 0x88],
+            is_key: true,
+            w: 64,
+            h: 64,
+        };
+        rec.push(Codec::H264, &au);
+        assert!(rec.stop_and_wait(Duration::from_secs(5)));
+        assert_eq!(rec.state(), RecordState::Done(None));
+    }
+
+    #[test]
+    fn h264_synthetic_stream_becomes_playable_mp4() {
+        remux_fixture("h264-720p.mp4", Codec::H264, (1280, 720));
+    }
+
+    #[test]
+    fn hevc_synthetic_stream_becomes_playable_mp4() {
+        remux_fixture("hevc-1440p.mp4", Codec::H265, (2560, 1440));
+    }
+
+    #[test]
+    fn unfinished_file_is_still_playable() {
+        // A crash skips the trailer; the fragments written so far must still open.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("crash.mp4");
+        let (codec, aus) = fixture_units("h264-720p.mp4");
+        let params = param_sets(codec, &aus[0].data);
+        let mut mp4 = Mp4::create(&path, codec, 1280, 720, params).unwrap();
+        for (i, au) in aus.iter().take(100).enumerate() {
+            let p = Packet {
+                codec,
+                data: au.data.clone(),
+                is_key: au.is_key,
+                w: 1280,
+                h: 720,
+                at: Duration::from_millis(40 * i as u64),
+            };
+            mp4.write(&p).unwrap();
+        }
+        drop(mp4); // closes the file without the trailer
+        let info = probe(&path);
+        assert_eq!(info.codec, ff::AVCodecID::AV_CODEC_ID_H264);
+        assert!(info.packets >= 50, "only {} packets survived", info.packets);
+    }
+
+    fn remux_fixture(name: &str, want: Codec, dims: (u32, u32)) {
+        let (codec, aus) = fixture_units(name);
+        assert_eq!(codec, want);
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start(&dir.path().join("sub"), "Cam/1").unwrap();
+        for (i, au) in aus.iter().enumerate() {
+            rec.push_at(codec, au, Duration::from_millis(40 * i as u64));
+            if i % 16 == 15 {
+                // Pace the producer so the bounded queue never overflows in the test.
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        assert!(rec.stop_and_wait(Duration::from_secs(20)));
+        let RecordState::Done(Some(path)) = rec.state() else {
+            panic!("unexpected state {:?}", rec.state());
+        };
+        let file = path.file_name().unwrap().to_str().unwrap();
+        assert!(
+            file.starts_with("Cam1_") && file.ends_with(".mp4"),
+            "{file}"
+        );
+        let info = probe(&path);
+        assert_eq!(
+            info.codec,
+            match want {
+                Codec::H264 => ff::AVCodecID::AV_CODEC_ID_H264,
+                Codec::H265 => ff::AVCodecID::AV_CODEC_ID_HEVC,
+            }
+        );
+        assert_eq!((info.w, info.h), dims);
+        assert_eq!(info.packets, aus.len());
+        let secs = info.duration_us as f64 / 1e6;
+        assert!((9.5..=10.5).contains(&secs), "duration {secs} s");
+    }
+
+    struct Probe {
+        codec: ff::AVCodecID,
+        w: u32,
+        h: u32,
+        packets: usize,
+        duration_us: i64,
+    }
+
+    /// Opens `path` with libavformat and counts its packets.
+    fn probe(path: &Path) -> Probe {
+        let c = CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: test-only FFmpeg demux of a local file; all pointers come from FFmpeg.
+        unsafe {
+            let mut ctx: *mut ff::AVFormatContext = ptr::null_mut();
+            let ret = ff::avformat_open_input(&mut ctx, c.as_ptr(), ptr::null(), ptr::null_mut());
+            assert!(ret >= 0, "open: {}", decode_cpu::err_str(ret));
+            assert!(ff::avformat_find_stream_info(ctx, ptr::null_mut()) >= 0);
+            assert_eq!((*ctx).nb_streams, 1);
+            let st = *(*ctx).streams;
+            let par = (*st).codecpar;
+            let mut pkt = ff::av_packet_alloc();
+            let mut packets = 0;
+            let mut first = None;
+            let mut end = 0;
+            while ff::av_read_frame(ctx, pkt) >= 0 {
+                packets += 1;
+                first.get_or_insert((*pkt).pts);
+                end = end.max((*pkt).pts + (*pkt).duration);
+                ff::av_packet_unref(pkt);
+            }
+            let span = end - first.unwrap_or(0);
+            let duration_us = ff::av_rescale_q(
+                span,
+                (*st).time_base,
+                ff::AVRational {
+                    num: 1,
+                    den: 1_000_000,
+                },
+            );
+            let out = Probe {
+                codec: (*par).codec_id,
+                w: u32::try_from((*par).width).unwrap(),
+                h: u32::try_from((*par).height).unwrap(),
+                packets,
+                duration_us,
+            };
+            ff::av_packet_free(&mut pkt);
+            ff::avformat_close_input(&mut ctx);
+            out
+        }
+    }
+
+    /// The fixture's video as the Annex B access units the demux would produce, with
+    /// parameter sets in-band on keyframes (as `FrameFormat::SIMPLE` delivers them).
+    fn fixture_units(name: &str) -> (Codec, Vec<AccessUnit>) {
+        decode_cpu::init();
+        let c = CString::new(format!("{FIXTURES}{name}")).unwrap();
+        // SAFETY: test-only FFmpeg demux of a local file; all pointers come from FFmpeg.
+        unsafe {
+            let mut ctx: *mut ff::AVFormatContext = ptr::null_mut();
+            let ret = ff::avformat_open_input(&mut ctx, c.as_ptr(), ptr::null(), ptr::null_mut());
+            assert!(ret >= 0, "open fixture: {}", decode_cpu::err_str(ret));
+            let st = *(*ctx).streams;
+            let par = (*st).codecpar;
+            let codec = match (*par).codec_id {
+                ff::AVCodecID::AV_CODEC_ID_H264 => Codec::H264,
+                ff::AVCodecID::AV_CODEC_ID_HEVC => Codec::H265,
+                other => panic!("fixture codec {other:?}"),
+            };
+            let extra = std::slice::from_raw_parts(
+                (*par).extradata,
+                usize::try_from((*par).extradata_size).unwrap(),
+            );
+            let (len_size, params) = match codec {
+                Codec::H264 => avcc_to_annexb(extra),
+                Codec::H265 => hvcc_to_annexb(extra),
+            };
+            let mut pkt = ff::av_packet_alloc();
+            let mut aus = Vec::new();
+            while ff::av_read_frame(ctx, pkt) >= 0 {
+                if (*pkt).stream_index == 0 {
+                    let data = std::slice::from_raw_parts(
+                        (*pkt).data,
+                        usize::try_from((*pkt).size).unwrap(),
+                    );
+                    let is_key = (*pkt).flags & ff::AV_PKT_FLAG_KEY != 0;
+                    let mut au = if is_key { params.clone() } else { Vec::new() };
+                    au.extend(length_prefixed_to_annexb(data, len_size));
+                    aus.push(AccessUnit {
+                        data: au,
+                        is_key,
+                        w: 0,
+                        h: 0,
+                    });
+                }
+                ff::av_packet_unref(pkt);
+            }
+            ff::av_packet_free(&mut pkt);
+            ff::avformat_close_input(&mut ctx);
+            (codec, aus)
+        }
+    }
+
+    fn start_code(out: &mut Vec<u8>, nal: &[u8]) {
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(nal);
+    }
+
+    fn u16_at(b: &[u8], i: usize) -> usize {
+        usize::from(u16::from_be_bytes([b[i], b[i + 1]]))
+    }
+
+    /// avcC: length size, then SPS and PPS lists.
+    fn avcc_to_annexb(b: &[u8]) -> (usize, Vec<u8>) {
+        let len_size = usize::from(b[4] & 3) + 1;
+        let mut out = Vec::new();
+        let mut i = 5;
+        for mask in [0x1F, 0xFF] {
+            let n = usize::from(b[i] & mask);
+            i += 1;
+            for _ in 0..n {
+                let l = u16_at(b, i);
+                start_code(&mut out, &b[i + 2..i + 2 + l]);
+                i += 2 + l;
+            }
+        }
+        (len_size, out)
+    }
+
+    /// hvcC: length size at byte 21, then arrays of VPS/SPS/PPS/SEI.
+    fn hvcc_to_annexb(b: &[u8]) -> (usize, Vec<u8>) {
+        let len_size = usize::from(b[21] & 3) + 1;
+        let mut out = Vec::new();
+        let arrays = usize::from(b[22]);
+        let mut i = 23;
+        for _ in 0..arrays {
+            let n = u16_at(b, i + 1);
+            i += 3;
+            for _ in 0..n {
+                let l = u16_at(b, i);
+                start_code(&mut out, &b[i + 2..i + 2 + l]);
+                i += 2 + l;
+            }
+        }
+        (len_size, out)
+    }
+
+    fn length_prefixed_to_annexb(data: &[u8], len_size: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + len_size <= data.len() {
+            let l = data[i..i + len_size]
+                .iter()
+                .fold(0usize, |acc, &x| acc << 8 | usize::from(x));
+            i += len_size;
+            start_code(&mut out, &data[i..i + l]);
+            i += l;
+        }
+        out
+    }
+}

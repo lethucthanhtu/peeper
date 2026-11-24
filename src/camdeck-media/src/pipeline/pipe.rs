@@ -214,7 +214,7 @@ fn scan(codec: Codec, data: &[u8]) -> (bool, bool) {
 }
 
 /// Picture size from the first SPS in an Annex B buffer.
-fn sps_dims(codec: Codec, data: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn sps_dims(codec: Codec, data: &[u8]) -> Option<(u32, u32)> {
     nal_units(data).find_map(|nal| match codec {
         Codec::H264 if nal[0] & 0x1F == 7 => h264_sps_dims(nal),
         Codec::H265 if (nal[0] >> 1) & 0x3F == 33 => h265_sps_dims(nal),
@@ -529,6 +529,7 @@ pub(crate) async fn pump(
                         return Ok(());
                     };
                     let au = asm.video(codec, data)?;
+                    shared.tap(codec, &au);
                     if !gate.admit(au.is_key) {
                         shared.skips.fetch_add(1, Relaxed);
                         continue;

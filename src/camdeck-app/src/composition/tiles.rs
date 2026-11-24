@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use camdeck_core::caps::{Capabilities, CapabilityKind, StreamId};
 use camdeck_core::error::Error;
@@ -16,13 +16,14 @@ use camdeck_core::traits::{
 };
 use camdeck_lan::device::LanDevice;
 use camdeck_media::path::TileView;
+use camdeck_media::recorder::RecordState;
 use camdeck_media::runner::TileHandle;
 use camdeck_media::session::{Hint, StateKind};
 use tokio::sync::watch;
 
 use super::ptz_routing::{PtzPins, pin_ptz};
 use super::{CloudDevices, PtzRoute, match_cloud_playback_by_serial, ptz_route};
-use crate::state::{Msg, PtzCmd};
+use crate::state::{Msg, PtzCmd, RecordEvent};
 use crate::ui::TileSource;
 use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
@@ -273,6 +274,8 @@ pub struct Tiles {
     ffmpeg_unreported: HashSet<DeviceId>,
     pub(super) playback: Option<PlaybackTile>,
     pub(super) playback_ffmpeg_missing: bool,
+    /// Tiles whose recording outcome is not reported yet; kept past the tile's stop.
+    recorders: Vec<(DeviceId, Arc<TileHandle>)>,
 }
 
 /// The view of a tile that cannot play because FFmpeg is missing.
@@ -304,11 +307,45 @@ impl Tiles {
         for id in self.ffmpeg_unreported.drain() {
             out.push(Msg::TileUpdate(id, ffmpeg_missing_view()));
         }
+        self.recorders.retain(|(id, h)| {
+            let event = match h.recording() {
+                Some((_, RecordState::Recording)) => return true,
+                Some((_, RecordState::Done(path))) => RecordEvent::Saved(path),
+                Some((_, RecordState::Failed(e))) => RecordEvent::Failed(e),
+                // Replaced or already reported: only clear the tile's indicator.
+                None => RecordEvent::Saved(None),
+            };
+            out.push(Msg::Recording(id.clone(), event));
+            false
+        });
         out
+    }
+
+    /// Reports `h`'s recording outcome from [`Self::drain_updates`] once it ends.
+    pub(super) fn watch_recording(&mut self, id: DeviceId, h: Arc<TileHandle>) {
+        if !self.recorders.iter().any(|(i, _)| *i == id) {
+            self.recorders.push((id, h));
+        }
+    }
+
+    /// Stops every recording and waits up to `timeout` in total for the files to close.
+    pub fn finish_recordings(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let recorders = std::mem::take(&mut self.recorders);
+        for (_, h) in &recorders {
+            h.stop_recording();
+        }
+        for (_, h) in &recorders {
+            if !h.finish_recording(deadline.saturating_duration_since(Instant::now())) {
+                tracing::warn!("recording did not close in time");
+            }
+        }
     }
 
     pub fn stop(&mut self, id: &DeviceId) {
         if let Some(h) = self.handles.remove(id) {
+            // The outcome is still reported: `recorders` keeps the handle.
+            h.stop_recording();
             h.close();
         }
         self.slots.remove(id);

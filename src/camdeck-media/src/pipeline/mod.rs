@@ -31,6 +31,7 @@ pub(crate) use self::demux::AccessUnit;
 use self::demux::{ConnectError, QUEUE_DEPTH, RtspStream, sps_profile};
 use crate::device_manager::DeviceManager;
 use crate::path::{DecodePath, GpuProbe, HwFallbackLog, Profile, select_path};
+use crate::recorder::Recorder;
 
 /// How long the decoder thread waits for an access unit before checking controls.
 const DECODER_POLL: Duration = Duration::from_millis(100);
@@ -78,6 +79,8 @@ pub(crate) struct Shared {
     /// A fatal error was reported; no `Ended` follows.
     failed: AtomicBool,
     slot: Mutex<Option<Arc<FrameSlot>>>,
+    /// The active recording of this stream, fed by the demux before the decoder gate.
+    record: Mutex<Option<Arc<Recorder>>>,
     #[cfg(feature = "fault-injection")]
     slow_ns: AtomicU64,
 }
@@ -97,6 +100,7 @@ impl Shared {
             closed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             slot: Mutex::new(slot),
+            record: Mutex::new(None),
             #[cfg(feature = "fault-injection")]
             slow_ns: AtomicU64::new(0),
         }
@@ -128,6 +132,22 @@ impl Shared {
 
     fn set_slot(&self, slot: Option<Arc<FrameSlot>>) {
         *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = slot;
+    }
+
+    /// Hands an access unit to the active recording, if any. Never blocks.
+    pub(crate) fn tap(&self, codec: Codec, au: &AccessUnit) {
+        let rec = self
+            .record
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(rec) = rec {
+            rec.push(codec, au);
+        }
+    }
+
+    fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
+        *self.record.lock().unwrap_or_else(|p| p.into_inner()) = rec;
     }
 }
 
@@ -699,9 +719,15 @@ impl PipelineHandle {
         self.shared.set_slot(slot);
     }
 
+    /// Where the demuxed stream is also recorded; `None` detaches it (without stopping it).
+    pub fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
+        self.shared.set_recorder(rec);
+    }
+
     /// Stops the demux task and the decoder thread. Idempotent.
     pub fn close(&mut self) {
         self.shared.closed.store(true, Relaxed);
+        self.shared.set_recorder(None);
         if let Some(task) = self.task.take() {
             task.abort();
         }

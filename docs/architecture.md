@@ -573,10 +573,11 @@ numbers for the CPU path. Results go to `docs/spikes/s1-results.md`.
 
 ### 4.7 Cold start (< 1 s to first painted window)
 
-- FFmpeg DLLs are **delay-loaded**: `/DELAYLOAD:avcodec-63.dll /DELAYLOAD:avutil-61.dll
-  /DELAYLOAD:swscale-10.dll` (FFmpeg n9.0.2; linker flags do not accept wildcards) plus
-  `delayimp.lib`. `avformat` is not linked (retina demuxes). `swresample-7.dll` is not
-  imported by CamDeck but `avcodec-63.dll` imports it, so all four DLLs ship next to the exe. Before the first FFmpeg
+- FFmpeg DLLs are **delay-loaded**: `/DELAYLOAD:avcodec-63.dll /DELAYLOAD:avformat-63.dll
+  /DELAYLOAD:avutil-61.dll /DELAYLOAD:swscale-10.dll` (FFmpeg n9.0.2; linker flags do not
+  accept wildcards) plus `delayimp.lib`. `avformat` only writes local recordings (fMP4 remux,
+  ADR 0013); retina still demuxes. `swresample-7.dll` is not imported by CamDeck but
+  `avcodec-63.dll` imports it, so all five DLLs ship next to the exe. Before the first FFmpeg
   call the app checks that the DLLs exist next to the exe (`LoadLibraryExW` with
   `LOAD_LIBRARY_SEARCH_APPLICATION_DIR`); if they are missing, tiles show "FFmpeg missing"
   instead of a delay-load exception.
@@ -803,6 +804,9 @@ decode = "auto"                  # "auto" | "cpu" (§4.2)
 
 [snapshots]
 dir = 'E:\Applications\CamDeck\data\snapshots'   # default <DataDir>\snapshots; importer may seed from Studio PhotoPath (never C:)
+
+[recordings]
+dir = 'E:\Videos\CamDeck'   # optional; unset = the snapshot folder (never C:)
 ```
 
 Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never code

@@ -168,9 +168,9 @@ impl RtspStream {
         let RtspStream {
             demuxed,
             stream_i,
+            codec,
             mut w,
             mut h,
-            ..
         } = self;
         let mut s = std::pin::pin!(demuxed);
         let mut gate = IdrGate::default();
@@ -190,16 +190,18 @@ impl RtspStream {
             if frame.has_new_parameters() {
                 (w, h) = dims(s.streams()[stream_i].parameters());
             }
-            if !gate.admit(is_key) {
-                shared.skips.fetch_add(1, Relaxed);
-                continue;
-            }
             let au = AccessUnit {
                 data: frame.into_data(),
                 is_key,
                 w,
                 h,
             };
+            // The recorder sees every unit, including those the decoder gate drops.
+            shared.tap(codec, &au);
+            if !gate.admit(is_key) {
+                shared.skips.fetch_add(1, Relaxed);
+                continue;
+            }
             match tx.try_send(au) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => {

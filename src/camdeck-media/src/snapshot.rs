@@ -21,9 +21,17 @@ const RESERVED: [&str; 22] = [
 ];
 
 /// `<sanitised camera>_YYYYMMDD_HHMMSS.jpg` for `at = (year, month, day, hour, min, sec)`.
-/// Unicode letters stay; `\ / : * ? " < > |` and control characters go; trailing dots and
-/// spaces are trimmed; an empty name becomes `camera`; a reserved name gets a `_` suffix.
+/// See [`safe_name`] for the sanitising.
 pub fn snapshot_file_name(camera: &str, at: (u16, u8, u8, u8, u8, u8)) -> String {
+    let base = safe_name(camera);
+    let (y, mo, d, h, mi, s) = at;
+    format!("{base}_{y:04}{mo:02}{d:02}_{h:02}{mi:02}{s:02}.jpg")
+}
+
+/// A camera name made safe as a Windows file name stem. Unicode letters stay;
+/// `\ / : * ? " < > |` and control characters go; trailing dots and spaces are trimmed; an
+/// empty name becomes `camera`; a reserved name gets a `_` suffix.
+pub fn safe_name(camera: &str) -> String {
     let cleaned: String = camera
         .chars()
         .filter(|c| {
@@ -46,8 +54,7 @@ pub fn snapshot_file_name(camera: &str, at: (u16, u8, u8, u8, u8, u8)) -> String
     {
         base.insert(stem_len, '_');
     }
-    let (y, mo, d, h, mi, s) = at;
-    format!("{base}_{y:04}{mo:02}{d:02}_{h:02}{mi:02}{s:02}.jpg")
+    base
 }
 
 /// `dir/name`, or `dir/<stem>_2.<ext>`, `_3`, ... when that file already exists.

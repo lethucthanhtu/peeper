@@ -38,6 +38,8 @@ use crate::state::{AppState, Banner, BannerKind, Msg};
 /// Longest wait for all bridges together when the app closes: their grace period plus
 /// time to flush logs.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long app exit waits for open recordings to write their last fragment.
+const RECORDING_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The LAN cameras of `cams` as [`LanProvider`] input. The secret is always `None`: it lives
 /// in the secret store under the device's credential ref.
 pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
@@ -278,6 +280,7 @@ impl Runtime {
 
     /// Stops every tile and bridge.
     pub fn shutdown(&mut self) {
+        self.tiles.finish_recordings(RECORDING_CLOSE_TIMEOUT);
         self.tiles.stop_playback();
         for id in self.tiles.ids() {
             self.tiles.stop(&id);
