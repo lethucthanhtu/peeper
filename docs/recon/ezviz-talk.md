@@ -1,0 +1,84 @@
+# EZVIZ H8c Two-Way Talk (Push-to-Talk) Investigation
+
+## Summary
+The EZVIZ H8c hardware supports two-way talk (`AudioTalkNum=1`), but exposes no active local ISAPI or HCNetSDK talk service.
+On LAN, RTSP backchannel (`Require: www.onvif.org/ver20/backchannel`) is unverified on H8c but reported working on sibling models (C6N, H6c) using G.711 µ-law.
+In EZVIZ Studio, cloud talk bypasses RTSP and uses proprietary CAS/VTDU or TLS `tts://` tunnels (`libCASClient.dll`, `TTSClient.dll`) with G.711/AAC/Opus codecs.
+Open-source libraries (pyEzvizApi) contain zero cloud talk code, making cloud talk RE and implementation a substantial undertaking.
+Recommendation: ship `talk=false` today; if talk is pursued, test LAN ONVIF backchannel first before investing 10.5–16.5 engineer-days in cloud talk.
+
+## Evidence
+
+| Source | Finding | Confidence |
+|---|---|---|
+| EZVIZ Studio `CS-H8c` Ability XML | `AudioTalkNum=1`, `RtspSupport=1`, `PtzSupport=1` (camera hardware has talk channel) | Confirmed |
+| Studio `AudioIntercom.dll` | `AUDIOCOM_CreateCaptureHandle`, `AUDIOCOM_InputStreamData`; codecs G.711, G.722, G.726, AAC | Confirmed |
+| Studio `libCASClient.dll` | `CASClient_VoiceTalkStart/Stop/InputData`, `CreateVerifyAndTalkStartReq`, `CASClient_StartP2PVoiceTalk` | Confirmed |
+| Studio `tts_client_lib.dll` | `TTSCLN_StartTalk`, `StartTalkByTls`, URL `tts://.../talk?dev=...&chann=...&encodetype=...`, mbedtls TLS 1.3, ECDH | Confirmed |
+| Studio `HCNetSDK.dll` | `NET_DVR_StartVoiceCom_MR_V30`, `COM_VoiceTalk_Init` (used only for SADP Hikvision devices) | Confirmed |
+| `helpers/ezviz-cas` (Rust) | VTM channels (0x00..0x02) handle live/playback only; no voice talk framing or command codes | Confirmed |
+| pyEzvizApi (Apache-2.0) | Only exposes metadata capability flags (`SupportTalk`, `SupportNewTalk`); zero talk protocol implementation | Confirmed |
+| go2rtc issue #1400 / community | RTSP backchannel works on C6N/H6c via ONVIF Profile T (`Require: www.onvif.org/ver20/backchannel`, PCMU 8kHz); plain DESCRIBE is `recvonly` | Reported-by-users |
+| Frigate / Home Assistant | H8c ONVIF PTZ confirmed on port 80; ISAPI `/ISAPI/System/TwoWayAudio` stripped/absent; backchannel on H8c untested | Reported-by-users |
+| Studio `NetStream.dll` | H8c live stream and controls use cloud CAS/NetStream stack; Studio does not use local RTSP/ISAPI for H8c | Confirmed |
+
+## LAN options
+
+1. **ONVIF RTSP backchannel (`Require: www.onvif.org/ver20/backchannel`)**:
+   - **Mechanism**: The RTSP client requests the backchannel feature via ONVIF Profile T specification. The camera returns a `sendonly` audio track in the SDP (typically `m=audio 0 RTP/AVP 0 104`, `a=rtpmap:0 PCMU/8000/1`, `a=sendonly`). The client sends RTP PCMU (G.711 µ-law) audio back to the camera's RTSP port (554).
+   - **Status on H8c**: *Unverified on H8c; Reported-by-users on sibling models (C6N, H6c)*.
+   - **Prerequisites**: Local RTSP must be manually enabled in the EZVIZ mobile app or Studio; credentials are `admin:<device_verification_code>`. Plain DESCRIBE returns `recvonly` (making talk look unsupported); only an explicit ONVIF backchannel header reveals the backchannel track.
+2. **Hikvision ISAPI Two-Way Audio (`/ISAPI/System/TwoWayAudio/channels/1/{open,audioData,close}`)**:
+   - **Status on H8c**: *Absent / Stripped*.
+   - **Detail**: Consumer EZVIZ firmware strips the enterprise Hikvision HTTP ISAPI audio endpoints. Requests to port 80 return 404 or connection reset.
+3. **HCNetSDK voice talk (`NET_DVR_StartVoiceCom*` over port 8000)**:
+   - **Status on H8c**: *Absent / Inactive*.
+   - **Detail**: Port 8000 is closed on consumer EZVIZ cameras. Although `HCNetSDK.dll` and `HCVoiceTalk.dll` exist in EZVIZ Studio, Studio only activates them for legacy Hikvision NVRs/cameras added via local SADP, never for cloud-registered EZVIZ cameras.
+
+## Cloud talk
+
+EZVIZ Studio implements two distinct cloud talk subsystems for cloud-connected devices like the H8c:
+
+1. **CAS Client / VTDU Relay & P2P path (`libCASClient.dll` + `NetStream.dll`)**:
+   - **Signalling**: NetStream sends CAS command `CreateVerifyAndTalkStartReq` (XML payload over TLS, command code family 0x2000/0x3000) containing `serial`, `iChannel`, `recvIP`, `recvPort`, `iEncodeType` (`TalkEncodeType`).
+   - **Transport**: Relay via VTDU (`TALK_VTDU`, `CASClient_VoiceTalkStartEx`) using a relay token, or direct P2P hole-punching (`CASClient_StartP2PVoiceTalk`, `CP2PV3Client::SendTalkVoiceData`).
+   - **Data plane**: `CASClient_VoiceTalkInputData` pushes PCM/encoded chunks into the active session.
+2. **TLS TTS Client path (`tts_client_lib.dll` / `TTSClient.dll`)**:
+   - **Signalling & Transport**: Connects via URL scheme `tts://<host>:<port>/talk?dev=<serial>&chann=<channel>&encodetype=<codec>&authssn=<session>&cln=<client>&biz=<biz>`.
+   - **Security**: Embedded mbedtls TLS 1.3 handshake (`mbedtls_ssl_tls13_*`), domain whitelist verification, and ECDH key negotiation (`&devecdh=`).
+   - **Data plane**: `TTSCLN_InputAudioData` / `TTSCLN_InputAudioDataEx` streams client voice data.
+3. **Audio codecs & capture**:
+   - Studio uses `AudioIntercom.dll` (`AUDIOCOM_CreateCaptureHandle`) to capture soundcard input.
+   - Codec enums in `tts_client_lib.dll`: `G711_MU` (PCMU), `G711_A` (PCMA), `G726_16/32`, `AAC_32/64`, `OPUS_8/16/48`.
+4. **Implementation feasibility**:
+   - Unlike VTM live/playback streams (which were ported from pyEzvizApi), pyEzvizApi has **zero** implementation for cloud talk.
+   - Writing a pure-Rust cloud talk client would require ground-up reverse engineering of the CAS/TTS handshake, token exchange, and ECDH/TLS encapsulation.
+
+## Recommendation and estimate
+
+### Immediate action
+CamDeck should ship with `talk = false` in capabilities.
+The `camdeck-bridge-ezviz` bridge should keep `audio.talk.open` reserved as defined in `docs/bridge-protocol.md` §8. No mock or unverified talk implementation should be deployed.
+
+### Cloud talk effort breakdown
+
+Building cloud talk directly in CamDeck requires a full stack from Windows audio capture to proprietary cloud uplinks:
+
+| Component | Task Description | Estimate |
+|---|---|---|
+| **Protocol RE** | Decompile/dissect CAS XML `CreateVerifyAndTalkStartReq` or TTS `tts://` handshake, token params, and audio framing (no pyEzvizApi reference exists) | 3.0 – 5.0 d |
+| **Helper (`helpers/ezviz-cas`)** | Implement talk session state machine, TLS/VTDU uplink socket, keepalive, and frame serialization | 2.0 – 3.0 d |
+| **Core audio capture & encode** | WASAPI audio capture in `camdeck-media`, 8kHz/16kHz resampling, G.711 µ-law or AAC encoder | 2.0 – 3.0 d |
+| **Bridge protocol & upstream pipe** | Un-reserve `audio.talk.open`, implement bidirectional or reverse named pipe (core → bridge), §7.3 audio framing | 1.5 – 2.0 d |
+| **UI push-to-talk** | Slint push-to-talk button, keyboard/mouse hold interactions, talk state indicators, audio device selection | 1.0 – 1.5 d |
+| **Owner hardware verification** | Testing with real H8c hardware, tuning echo cancellation, latency, and handling VTDU vs P2P fallback | 1.0 – 2.0 d |
+| **Total** | | **10.5 – 16.5 d** |
+
+*Note*: If the owner's network allows local access, testing the **LAN ONVIF backchannel** first is strongly recommended: implementing ONVIF RTSP backchannel in CamDeck's existing RTSP provider is estimated at **3.0 – 5.0 engineer-days** total, avoiding all proprietary cloud protocol reverse engineering.
+
+## Open questions for the owner test
+
+1. Does the owner's H8c have "Local Service" / RTSP enabled in device settings, and does `rtsp://admin:<verification_code>@<ip>:554/h264/ch1/main` answer a DESCRIBE with `Require: www.onvif.org/ver20/backchannel`?
+2. If RTSP backchannel responds with `a=sendonly`, what audio payload types are offered (`PCMU/8000/1` vs `PCMA` vs `AAC`)?
+3. When Studio initiates talk on this specific H8c, which transport does it select: CAS VTDU relay (`TALK_VTDU`), CAS P2P (`CASClient_StartP2PVoiceTalk`), or TLS TTS (`TTSCLN_StartTalkByTls`)?
+4. Does the camera speaker play back G.711 µ-law audio without audible stutter or dropped frames under typical Wi-Fi jitter?

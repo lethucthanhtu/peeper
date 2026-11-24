@@ -7,6 +7,11 @@
 //! fragmented MP4 through libavformat's mov muxer (`empty_moov` + `frag_keyframe`), so a
 //! crash leaves every finished fragment playable.
 //!
+//! AAC audio (ADTS records of the EZVIZ pipe or RTSP AAC) is muxed as a second track when
+//! the stream carried AAC before the file was opened; its timestamps map onto the video
+//! clock through the latest video sample. G.711 is not muxed: the mp4 muxer rejects
+//! `pcm_mulaw`/`pcm_alaw` (ADR-0015).
+//!
 //! Timestamps follow the stream's PTS (RTP / PS) rebased to 0, falling back to the arrival
 //! clock when absent or discontinuous. A keyframe with a new codec or new parameter sets
 //! (resolution change, reconnect to a different stream) starts a new file. File paths are
@@ -24,6 +29,8 @@ use std::time::{Duration, Instant};
 use camdeck_core::caps::Codec;
 use ffmpeg_sys_next as ff;
 
+use crate::audio::decode::adts_frames;
+use crate::audio::{AudioCodec, AudioPacket};
 use crate::pipeline::AccessUnit;
 use crate::pipeline::decode_cpu;
 use crate::pipeline::demux::nal_units;
@@ -41,6 +48,12 @@ const TIME_BASE: ff::AVRational = ff::AVRational {
 
 /// Duration of the very last sample when nothing follows it.
 const LAST_SAMPLE: Duration = Duration::from_millis(40);
+
+/// Samples per AAC-LC frame.
+const AAC_FRAME: c_int = 1024;
+
+/// Audio that lands this close to where the previous frame ended is written gaplessly.
+const AUDIO_SLACK_US: i64 = 100_000;
 
 /// Largest forward step in stream PTS trusted before falling back to the arrival clock.
 const MAX_PTS_STEP_US: i64 = 10_000_000;
@@ -68,6 +81,60 @@ pub fn recording_file_name(camera: &str, at: (u16, u8, u8, u8, u8, u8)) -> Strin
     let base = safe_name(camera);
     let (y, mo, d, h, mi, s) = at;
     format!("{base}_{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}.mp4")
+}
+
+/// What the writer thread receives.
+enum Item {
+    Video(Packet),
+    /// One or more ADTS frames.
+    Aac {
+        data: Vec<u8>,
+        pts_us: Option<i64>,
+    },
+}
+
+/// AAC stream parameters read from an ADTS header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AacConfig {
+    /// The 2-byte AudioSpecificConfig.
+    asc: [u8; 2],
+    rate: u32,
+    channels: u8,
+}
+
+const ADTS_RATES: [u32; 13] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+    7_350,
+];
+
+impl AacConfig {
+    /// The parameters of an ADTS frame; `None` for a broken header or a channel layout
+    /// given by a program config element.
+    fn from_adts(h: &[u8]) -> Option<AacConfig> {
+        if h.len() < 7 || h[0] != 0xFF || h[1] & 0xF0 != 0xF0 {
+            return None;
+        }
+        let profile = (h[2] >> 6) & 0x03;
+        let sr = (h[2] >> 2) & 0x0F;
+        let channels = ((h[2] & 0x01) << 2) | (h[3] >> 6);
+        let rate = *ADTS_RATES.get(usize::from(sr))?;
+        if channels == 0 {
+            return None;
+        }
+        let asc =
+            (u16::from(profile + 1) << 11) | (u16::from(sr) << 7) | (u16::from(channels) << 3);
+        Some(AacConfig {
+            asc: asc.to_be_bytes(),
+            rate,
+            channels,
+        })
+    }
+}
+
+/// The raw AAC payload of an ADTS frame (without its 7- or 9-byte header).
+fn adts_payload(frame: &[u8]) -> &[u8] {
+    let header = if frame[1] & 0x01 == 1 { 7 } else { 9 };
+    frame.get(header..).unwrap_or(&[])
 }
 
 struct Packet {
@@ -98,7 +165,7 @@ impl Packet {
 
 /// One recording. Dropping the last reference stops it.
 pub struct Recorder {
-    tx: Mutex<Option<SyncSender<Packet>>>,
+    tx: Mutex<Option<SyncSender<Item>>>,
     /// The queue overflowed; drop until the next keyframe.
     skipping: AtomicBool,
     state: Arc<Mutex<RecordState>>,
@@ -127,6 +194,7 @@ impl Recorder {
             camera: camera.to_owned(),
             first_name_at: Some(now_parts()),
             state: Arc::clone(&state),
+            aac: None,
         };
         let thread = std::thread::Builder::new()
             .name("camdeck-record".into())
@@ -167,10 +235,24 @@ impl Recorder {
         let Some(tx) = self.sender() else {
             return;
         };
-        match tx.try_send(Packet::new(codec, au, at)) {
+        match tx.try_send(Item::Video(Packet::new(codec, au, at))) {
             Ok(()) => self.skipping.store(false, Relaxed),
             Err(TrySendError::Full(_)) => self.skipping.store(true, Relaxed),
             Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    /// Queues an audio packet; never blocks. Only AAC is recorded. Audio is dropped while
+    /// video is skipping to the next keyframe or when the queue is full.
+    pub(crate) fn push_audio(&self, pkt: &AudioPacket) {
+        if pkt.codec != AudioCodec::Aac || self.skipping.load(Relaxed) {
+            return;
+        }
+        if let Some(tx) = self.sender() {
+            let _ = tx.try_send(Item::Aac {
+                data: pkt.data.clone(),
+                pts_us: pkt.pts_us,
+            });
         }
     }
 
@@ -180,7 +262,18 @@ impl Recorder {
     #[cfg(test)]
     fn push_blocking_at(&self, codec: Codec, au: &AccessUnit, at: Duration) {
         if let Some(tx) = self.sender() {
-            let _ = tx.send(Packet::new(codec, au, at));
+            let _ = tx.send(Item::Video(Packet::new(codec, au, at)));
+        }
+    }
+
+    /// Test only: [`Recorder::push_audio`] without dropping on a full queue.
+    #[cfg(test)]
+    fn push_audio_blocking(&self, pkt: &AudioPacket) {
+        if let Some(tx) = self.sender() {
+            let _ = tx.send(Item::Aac {
+                data: pkt.data.clone(),
+                pts_us: pkt.pts_us,
+            });
         }
     }
 
@@ -223,7 +316,7 @@ impl Recorder {
         }
     }
 
-    fn sender(&self) -> Option<SyncSender<Packet>> {
+    fn sender(&self) -> Option<SyncSender<Item>> {
         self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 }
@@ -275,15 +368,21 @@ struct Writer {
     /// The name time of the first file (when recording was started).
     first_name_at: Option<(u16, u8, u8, u8, u8, u8)>,
     state: Arc<Mutex<RecordState>>,
+    /// The AAC parameters of the stream, once an AAC frame was seen.
+    aac: Option<AacConfig>,
 }
 
 impl Writer {
-    fn run(mut self, rx: &Receiver<Packet>) {
+    fn run(mut self, rx: &Receiver<Item>) {
         let mut out: Option<Mp4> = None;
         let mut last: Option<PathBuf> = None;
         let mut result = Ok(());
-        while let Ok(p) = rx.recv() {
-            if let Err(e) = self.write(&mut out, &mut last, &p) {
+        while let Ok(item) = rx.recv() {
+            let done = match &item {
+                Item::Video(p) => self.write(&mut out, &mut last, p),
+                Item::Aac { data, pts_us } => self.write_aac(out.as_mut(), data, *pts_us),
+            };
+            if let Err(e) = done {
                 result = Err(e);
                 break;
             }
@@ -326,7 +425,7 @@ impl Writer {
                 } else {
                     sps_dims(p.codec, &p.data).unwrap_or((0, 0))
                 };
-                *out = Some(Mp4::create(&path, p.codec, w, h, params)?);
+                *out = Some(Mp4::create(&path, p.codec, w, h, params, self.aac)?);
                 *last = Some(path);
             }
         }
@@ -334,6 +433,27 @@ impl Writer {
             Some(o) => o.write(p),
             // Nothing is written before the first keyframe with parameter sets.
             None => Ok(()),
+        }
+    }
+
+    /// Learns the AAC parameters (for the next file) and writes the frames into the open
+    /// file when its audio track has the same parameters.
+    fn write_aac(
+        &mut self,
+        out: Option<&mut Mp4>,
+        data: &[u8],
+        pts_us: Option<i64>,
+    ) -> Result<(), RecordError> {
+        let frames = adts_frames(data);
+        let Some(cfg) = frames.first().and_then(|f| AacConfig::from_adts(f)) else {
+            return Ok(());
+        };
+        self.aac = Some(cfg);
+        match out {
+            Some(o) if o.audio.as_ref().is_some_and(|a| a.cfg == cfg) => {
+                o.write_aac(&frames, pts_us)
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -375,6 +495,14 @@ struct Held {
     pts: i64,
 }
 
+/// The audio track of an open file.
+struct AudioTrack {
+    cfg: AacConfig,
+    tb: ff::AVRational,
+    /// The time of the next frame if the audio runs on without a gap, in `tb`.
+    next: Option<i64>,
+}
+
 /// An open fragmented MP4 file.
 struct Mp4 {
     ctx: *mut ff::AVFormatContext,
@@ -386,6 +514,7 @@ struct Mp4 {
     clock: TimestampClock,
     held: Option<Held>,
     last_dur: i64,
+    audio: Option<AudioTrack>,
 }
 
 /// `file:` URL of an absolute local path. libavformat is used for muxing only (ADR-0013): the
@@ -405,6 +534,7 @@ impl Mp4 {
         w: u32,
         h: u32,
         params: Vec<u8>,
+        aac: Option<AacConfig>,
     ) -> Result<Mp4, RecordError> {
         let file_url = file_url(path)?;
         let mut mp4 = Mp4 {
@@ -416,6 +546,7 @@ impl Mp4 {
             clock: TimestampClock::default(),
             held: None,
             last_dur: 0,
+            audio: None,
         };
         // SAFETY: every pointer passed is either null where FFmpeg allows it, a valid
         // NUL-terminated string that outlives the call, or owned by `mp4`, whose Drop
@@ -457,6 +588,35 @@ impl Mp4 {
             (*par).extradata_size =
                 c_int::try_from(mp4.params.len()).map_err(|_| RecordError::Io)?;
 
+            let audio = match aac {
+                Some(cfg) => {
+                    let ast = ff::avformat_new_stream(mp4.ctx, ptr::null());
+                    if ast.is_null() {
+                        return Err(RecordError::Io);
+                    }
+                    let rate = c_int::try_from(cfg.rate).map_err(|_| RecordError::Io)?;
+                    (*ast).time_base = ff::AVRational { num: 1, den: rate };
+                    let apar = (*ast).codecpar;
+                    (*apar).codec_type = ff::AVMediaType::AVMEDIA_TYPE_AUDIO;
+                    (*apar).codec_id = ff::AVCodecID::AV_CODEC_ID_AAC;
+                    (*apar).sample_rate = rate;
+                    (*apar).frame_size = AAC_FRAME;
+                    ff::av_channel_layout_default(
+                        &mut (*apar).ch_layout,
+                        c_int::from(cfg.channels),
+                    );
+                    let aextra = ff::av_mallocz(cfg.asc.len() + pad).cast::<u8>();
+                    if aextra.is_null() {
+                        return Err(RecordError::Io);
+                    }
+                    ptr::copy_nonoverlapping(cfg.asc.as_ptr(), aextra, cfg.asc.len());
+                    (*apar).extradata = aextra;
+                    (*apar).extradata_size = 2;
+                    Some((cfg, ast))
+                }
+                None => None,
+            };
+
             let ret = ff::avio_open(&mut (*mp4.ctx).pb, file_url.as_ptr(), ff::AVIO_FLAG_WRITE);
             if ret < 0 {
                 return Err(ff_error(ret));
@@ -477,6 +637,11 @@ impl Mp4 {
                 return Err(ff_error(ret));
             }
             mp4.tb = (*st).time_base;
+            mp4.audio = audio.map(|(cfg, ast)| AudioTrack {
+                cfg,
+                tb: (*ast).time_base,
+                next: None,
+            });
             mp4.pkt = ff::av_packet_alloc();
             if mp4.pkt.is_null() {
                 return Err(RecordError::Io);
@@ -508,8 +673,70 @@ impl Mp4 {
         Ok(())
     }
 
+    /// Writes ADTS frames to the audio track. A frame's time is its stream PTS mapped
+    /// through the latest video sample; audio that runs on within [`AUDIO_SLACK_US`] of the
+    /// previous frame stays gapless, and audio from before the first video sample is dropped.
+    fn write_aac(&mut self, frames: &[&[u8]], pts_us: Option<i64>) -> Result<(), RecordError> {
+        let Some(track) = self.audio.as_ref() else {
+            return Ok(());
+        };
+        let (tb, rate, next) = (track.tb, track.cfg.rate, track.next);
+        let Some(video_out) = self.clock.last_out_us else {
+            return Ok(());
+        };
+        let out_us = match (pts_us, self.clock.last_stream_us) {
+            (Some(a), Some(v)) => video_out.saturating_add(a.saturating_sub(v)),
+            _ => video_out,
+        };
+        let micro = ff::AVRational {
+            num: 1,
+            den: 1_000_000,
+        };
+        let per_sample = ff::AVRational {
+            num: 1,
+            den: c_int::try_from(rate).unwrap_or(1),
+        };
+        // SAFETY: plain arithmetic.
+        let (mut t, slack, dur) = unsafe {
+            (
+                ff::av_rescale_q(out_us, micro, tb),
+                ff::av_rescale_q(AUDIO_SLACK_US, micro, tb),
+                ff::av_rescale_q(i64::from(AAC_FRAME), per_sample, tb),
+            )
+        };
+        match next {
+            Some(next) if t < next || (t - next).abs() <= slack => t = next,
+            Some(_) => {}
+            None if t < 0 => return Ok(()),
+            None => {}
+        }
+        for f in frames {
+            let payload = adts_payload(f);
+            if payload.is_empty() {
+                continue;
+            }
+            self.emit_raw(payload, t, dur, 1, true)?;
+            t += dur;
+        }
+        if let Some(track) = self.audio.as_mut() {
+            track.next = Some(t);
+        }
+        Ok(())
+    }
+
     fn emit(&mut self, s: &Held, duration: i64) -> Result<(), RecordError> {
-        let size = c_int::try_from(s.data.len()).map_err(|_| RecordError::Io)?;
+        self.emit_raw(&s.data, s.pts, duration, 0, s.is_key)
+    }
+
+    fn emit_raw(
+        &mut self,
+        data: &[u8],
+        pts: i64,
+        duration: i64,
+        stream: c_int,
+        is_key: bool,
+    ) -> Result<(), RecordError> {
+        let size = c_int::try_from(data.len()).map_err(|_| RecordError::Io)?;
         // SAFETY: `pkt` and `ctx` are valid while `self` lives; av_new_packet allocates
         // `size` writable bytes that the copy fills.
         unsafe {
@@ -517,12 +744,12 @@ impl Mp4 {
             if ret < 0 {
                 return Err(ff_error(ret));
             }
-            ptr::copy_nonoverlapping(s.data.as_ptr(), (*self.pkt).data, s.data.len());
-            (*self.pkt).pts = s.pts;
-            (*self.pkt).dts = s.pts;
+            ptr::copy_nonoverlapping(data.as_ptr(), (*self.pkt).data, data.len());
+            (*self.pkt).pts = pts;
+            (*self.pkt).dts = pts;
             (*self.pkt).duration = duration;
-            (*self.pkt).stream_index = 0;
-            if s.is_key {
+            (*self.pkt).stream_index = stream;
+            if is_key {
                 (*self.pkt).flags |= ff::AV_PKT_FLAG_KEY;
             }
             let ret = ff::av_write_frame(self.ctx, self.pkt);
@@ -708,7 +935,7 @@ mod tests {
         let path = dir.path().join("crash.mp4");
         let (codec, aus) = fixture_units("h264-720p.mp4");
         let params = param_sets(codec, &aus[0].data);
-        let mut mp4 = Mp4::create(&path, codec, 1280, 720, params).unwrap();
+        let mut mp4 = Mp4::create(&path, codec, 1280, 720, params, None).unwrap();
         for (i, au) in aus.iter().take(100).enumerate() {
             let p = Packet {
                 codec,
@@ -796,6 +1023,98 @@ mod tests {
             "sample durations must follow PTS, not jittered arrival: {:?}",
             &info.durations_us[..info.durations_us.len().min(10)]
         );
+    }
+
+    #[test]
+    fn adts_header_gives_the_audio_specific_config() {
+        // AAC-LC (profile 1), 16 kHz (index 8), mono, protection absent.
+        let h = [0xFF, 0xF1, 0x60, 0x40, 0x00, 0x1F, 0xFC];
+        let cfg = AacConfig::from_adts(&h).unwrap();
+        assert_eq!(cfg.asc, [0x14, 0x08]);
+        assert_eq!((cfg.rate, cfg.channels), (16_000, 1));
+        assert_eq!(
+            adts_payload(&[0xFF, 0xF1, 0x60, 0x40, 0x01, 0x1F, 0xFC, 9]),
+            [9]
+        );
+        // Channel config 0 (a PCE) and a reserved rate index are refused.
+        assert!(AacConfig::from_adts(&[0xFF, 0xF1, 0x60, 0x00, 0, 0x1F, 0xFC]).is_none());
+        assert!(AacConfig::from_adts(&[0xFF, 0xF1, 0x7C, 0x40, 0, 0x1F, 0xFC]).is_none());
+    }
+
+    #[test]
+    fn recorder_muxes_an_aac_track() {
+        let (codec, mut aus) = fixture_units("h264-720p.mp4");
+        aus.truncate(50); // 2 s at 25 fps
+        let aac = std::fs::read(format!("{FIXTURES}tone-16k-mono.aac")).unwrap();
+        let frames: Vec<Vec<u8>> = adts_frames(&aac).iter().map(|f| f.to_vec()).collect();
+        assert!(frames.len() > 10);
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start(dir.path(), "audio").unwrap();
+        // 64 ms per 1024-sample frame at 16 kHz, interleaved with 40 ms video in PTS order;
+        // the first audio frame (before the keyframe) only announces the track.
+        let base = 7_000_000i64;
+        let (mut v, mut a) = (0usize, 0usize);
+        while v < aus.len() {
+            let vt = base + 40_000 * v as i64;
+            let at = base - 10_000 + 64_000 * a as i64;
+            if a < frames.len() && at <= vt {
+                rec.push_audio_blocking(&AudioPacket {
+                    codec: AudioCodec::Aac,
+                    data: frames[a].clone(),
+                    pts_us: Some(at),
+                });
+                a += 1;
+            } else {
+                aus[v].pts_us = Some(vt);
+                rec.push_blocking_at(codec, &aus[v], Duration::from_millis(40 * v as u64));
+                v += 1;
+            }
+        }
+        let RecordState::Done(Some(path)) = rec.stop_and_join() else {
+            panic!("no file");
+        };
+        let streams = stream_packets(&path);
+        assert_eq!(streams.len(), 2, "{streams:?}");
+        assert_eq!(streams[0].0, ff::AVCodecID::AV_CODEC_ID_H264);
+        assert_eq!(streams[0].1, aus.len());
+        assert_eq!(streams[1].0, ff::AVCodecID::AV_CODEC_ID_AAC);
+        assert_eq!(
+            streams[1].1,
+            frames.len() - 1,
+            "every frame after the keyframe"
+        );
+        // G.711 is never queued.
+        let rec = Recorder::start(dir.path(), "g711").unwrap();
+        rec.push_audio(&AudioPacket {
+            codec: AudioCodec::Mulaw,
+            data: vec![0xFF; 160],
+            pts_us: None,
+        });
+        assert_eq!(rec.stop_and_join(), RecordState::Done(None));
+    }
+
+    /// The codec and packet count of every stream of `path`.
+    fn stream_packets(path: &Path) -> Vec<(ff::AVCodecID, usize)> {
+        let c = CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: test-only FFmpeg demux of a local file; all pointers come from FFmpeg.
+        unsafe {
+            let mut ctx: *mut ff::AVFormatContext = ptr::null_mut();
+            let ret = ff::avformat_open_input(&mut ctx, c.as_ptr(), ptr::null(), ptr::null_mut());
+            assert!(ret >= 0, "open: {}", decode_cpu::err_str(ret));
+            assert!(ff::avformat_find_stream_info(ctx, ptr::null_mut()) >= 0);
+            let n = (*ctx).nb_streams as usize;
+            let mut out: Vec<(ff::AVCodecID, usize)> = (0..n)
+                .map(|i| ((*(*(*(*ctx).streams.add(i))).codecpar).codec_id, 0))
+                .collect();
+            let mut pkt = ff::av_packet_alloc();
+            while ff::av_read_frame(ctx, pkt) >= 0 {
+                out[usize::try_from((*pkt).stream_index).unwrap()].1 += 1;
+                ff::av_packet_unref(pkt);
+            }
+            ff::av_packet_free(&mut pkt);
+            ff::avformat_close_input(&mut ctx);
+            out
+        }
     }
 
     #[test]

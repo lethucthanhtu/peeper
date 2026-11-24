@@ -24,7 +24,21 @@ if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed for $hevc" }
     -c:v libopenh264 -profile:v high -g 25 -pix_fmt yuv420p -an $h264
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed for $h264" }
 
-foreach ($f in $hevc, $h264) {
+# Audio (V3): one second of a 440 Hz sine, as the camera codecs carry it.
+$aac = Join-Path $out 'tone-16k-mono.aac'
+$ulaw = Join-Path $out 'tone-8k.ulaw'
+$alaw = Join-Path $out 'tone-8k.alaw'
+& $ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=440:sample_rate=16000' -t 1 -ac 1 `
+    -c:a aac -b:a 32k -f adts $aac
+if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed for $aac" }
+& $ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=440:sample_rate=8000' -t 1 -ac 1 `
+    -c:a pcm_mulaw -f mulaw $ulaw
+if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed for $ulaw" }
+& $ffmpeg -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=440:sample_rate=8000' -t 1 -ac 1 `
+    -c:a pcm_alaw -f alaw $alaw
+if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed for $alaw" }
+
+foreach ($f in $hevc, $h264, $aac, $ulaw, $alaw) {
     $item = Get-Item -LiteralPath $f
     if ($item.Length -ge 5MB) { throw "$f is $($item.Length) bytes; the limit is 5 MB" }
     # .NET directly: Get-FileHash is not always loadable (module autoload off).

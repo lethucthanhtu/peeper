@@ -4,6 +4,10 @@
 //! access units into a bounded `sync_channel` towards the decoder thread. When the decoder
 //! falls behind and the queue is full, everything up to the next random access point is
 //! dropped (skip-to-IDR), so the decoder never sees a broken reference chain.
+//!
+//! The first receiving audio stream in G.711 (PCMU/PCMA) or AAC (`mpeg4-generic`) is set up
+//! too, best effort: its frames go to [`Shared::tap_audio`] as [`AudioPacket`]s, AAC
+//! wrapped in ADTS, timed on the video clock (ADR-0015).
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -13,14 +17,15 @@ use camdeck_core::error::MediaError;
 use futures::StreamExt;
 use retina::client::{
     Credentials, Demuxed, InitialSequenceNumberPolicy, InitialTimestampPolicy, PlayOptions,
-    Session, SessionIdPolicy, SessionOptions, SetupOptions, TcpTransportOptions, Transport,
-    UnassignedChannelDataPolicy, UnknownRtcpSsrcPolicy,
+    Session, SessionIdPolicy, SessionOptions, SetupOptions, StreamDirection, TcpTransportOptions,
+    Transport, UnassignedChannelDataPolicy, UnknownRtcpSsrcPolicy,
 };
 use retina::codec::{CodecItem, FrameFormat, ParametersRef};
 use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
 use super::Shared;
+use crate::audio::{AudioCodec, AudioPacket};
 use crate::path::Profile;
 
 /// Depth of the demux → decoder queue.
@@ -92,10 +97,93 @@ impl ConnectError {
     }
 }
 
-/// A playing session of the first video stream.
+/// The audio stream set up next to the video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AudioStream {
+    pub index: usize,
+    pub codec: AudioCodec,
+}
+
+/// Picks the first receiving audio stream CamDeck can decode from
+/// `(media, encoding name, receiving)` per stream.
+fn pick_audio<'a>(streams: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Option<AudioStream> {
+    streams
+        .enumerate()
+        .find_map(|(index, (media, encoding, receiving))| {
+            if media != "audio" || !receiving {
+                return None;
+            }
+            let codec = match encoding {
+                "pcmu" => AudioCodec::Mulaw,
+                "pcma" => AudioCodec::Alaw,
+                "mpeg4-generic" => AudioCodec::Aac,
+                _ => return None,
+            };
+            Some(AudioStream { index, codec })
+        })
+}
+
+/// The 7-byte ADTS header (no CRC) for one raw AAC frame of `len` bytes, from the stream's
+/// AudioSpecificConfig; `None` when the config does not fit ADTS.
+pub(crate) fn adts_header(asc: &[u8], len: usize) -> Option<[u8; 7]> {
+    let [a, b, ..] = *asc else { return None };
+    let object = a >> 3;
+    let sr_idx = ((a & 0x07) << 1) | (b >> 7);
+    let chan = (b >> 3) & 0x0F;
+    // ADTS carries object types 1..=4 only, an indexed rate and a channel configuration.
+    if !(1..=4).contains(&object) || sr_idx > 12 || chan == 0 || chan > 7 {
+        return None;
+    }
+    let full = len + 7;
+    if full > 0x1FFF {
+        return None;
+    }
+    let profile = object - 1;
+    Some([
+        0xFF,
+        0xF1,
+        (profile << 6) | (sr_idx << 2) | (chan >> 2),
+        ((chan & 0x03) << 6) | (full >> 11) as u8,
+        (full >> 3) as u8,
+        (((full & 0x07) << 5) as u8) | 0x1F,
+        0xFC,
+    ])
+}
+
+/// Microseconds of `elapsed` ticks at `rate` Hz.
+fn ticks_us(elapsed: i64, rate: u32) -> i64 {
+    let rate = i128::from(rate.max(1));
+    i64::try_from(i128::from(elapsed) * 1_000_000 / rate).unwrap_or(i64::MAX)
+}
+
+/// Puts audio on the video clock: both RTP clocks start together at PLAY (RTP-Info), so an
+/// audio frame `elapsed` after its start sits at the video start plus that time.
+#[derive(Debug, Default)]
+struct AudioClock {
+    /// The video PTS (µs) of the stream start, known from the first video frame.
+    video_start_us: Option<i64>,
+}
+
+impl AudioClock {
+    fn on_video(&mut self, ts: retina::Timestamp) {
+        if self.video_start_us.is_none()
+            && let Some(pts) = rtp_pts_us(ts)
+        {
+            self.video_start_us = Some(pts - ticks_us(ts.elapsed(), ts.clock_rate().get()));
+        }
+    }
+
+    /// `None` before the first video frame.
+    fn audio_pts(&self, ts: retina::Timestamp) -> Option<i64> {
+        Some(self.video_start_us? + ticks_us(ts.elapsed(), ts.clock_rate().get()))
+    }
+}
+
+/// A playing session of the first video stream (and its audio, when there is one).
 pub(crate) struct RtspStream {
     demuxed: Demuxed,
     stream_i: usize,
+    audio: Option<AudioStream>,
     pub codec: Codec,
     pub w: u32,
     pub h: u32,
@@ -162,6 +250,27 @@ impl RtspStream {
             .await
             .map_err(|e| ConnectError::from_retina(&e))?;
         let (w, h) = dims(session.streams()[stream_i].parameters());
+        let mut audio = pick_audio(session.streams().iter().map(|s| {
+            (
+                s.media(),
+                s.encoding_name(),
+                s.direction() == StreamDirection::Receiving,
+            )
+        }));
+        if let Some(a) = audio {
+            // Audio is best effort: a camera that refuses its SETUP still plays video.
+            let setup = session
+                .setup(
+                    a.index,
+                    SetupOptions::default()
+                        .transport(Transport::Tcp(TcpTransportOptions::default())),
+                )
+                .await;
+            if let Err(e) = setup {
+                tracing::debug!(error = %e, "rtsp audio setup failed; video only");
+                audio = None;
+            }
+        }
         let demuxed = session
             .play(popts)
             .await
@@ -171,6 +280,7 @@ impl RtspStream {
         Ok(RtspStream {
             demuxed,
             stream_i,
+            audio,
             codec,
             w,
             h,
@@ -183,24 +293,54 @@ impl RtspStream {
         let RtspStream {
             demuxed,
             stream_i,
+            audio,
             codec,
             mut w,
             mut h,
         } = self;
         let mut s = std::pin::pin!(demuxed);
         let mut gate = IdrGate::default();
+        let mut clock = AudioClock::default();
         // No item for this long: the publisher is gone but the server kept the session.
         while let Ok(Some(item)) = tokio::time::timeout(STALL_TIMEOUT, s.next()).await {
             if shared.is_closed() {
                 return Ok(());
             }
             let item = item.map_err(|e| MediaError::Decoder(format!("rtsp: {e}")))?;
-            let CodecItem::VideoFrame(frame) = item else {
-                continue;
+            let frame = match item {
+                CodecItem::VideoFrame(f) => f,
+                CodecItem::AudioFrame(f) => {
+                    if let Some(a) = audio
+                        && f.stream_id() == a.index
+                        && let Some(pts_us) = clock.audio_pts(f.timestamp())
+                    {
+                        let data = match a.codec {
+                            AudioCodec::Aac => {
+                                let asc = match s.streams()[a.index].parameters() {
+                                    Some(ParametersRef::Audio(p)) => p.extra_data(),
+                                    _ => &[],
+                                };
+                                let Some(h) = adts_header(asc, f.data().len()) else {
+                                    continue;
+                                };
+                                [&h[..], f.data()].concat()
+                            }
+                            _ => f.data().to_vec(),
+                        };
+                        shared.tap_audio(AudioPacket {
+                            codec: a.codec,
+                            data,
+                            pts_us: Some(pts_us),
+                        });
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             if frame.stream_id() != stream_i {
                 continue;
             }
+            clock.on_video(frame.timestamp());
             let is_key = frame.is_random_access_point();
             let pts_us = rtp_pts_us(frame.timestamp());
             if frame.has_new_parameters() {
@@ -345,6 +485,70 @@ mod tests {
             }),
             true,
         );
+    }
+
+    #[test]
+    fn audio_stream_is_the_first_receiving_known_codec() {
+        let pick = |v: &[(&'static str, &'static str, bool)]| pick_audio(v.iter().copied());
+        assert_eq!(pick(&[("video", "h264", true)]), None);
+        assert_eq!(
+            pick(&[("video", "h264", true), ("audio", "pcmu", true)]),
+            Some(AudioStream {
+                index: 1,
+                codec: AudioCodec::Mulaw
+            })
+        );
+        // A backchannel (sending) stream and unknown codecs are skipped.
+        assert_eq!(
+            pick(&[
+                ("video", "h265", true),
+                ("audio", "pcma", false),
+                ("audio", "opus", true),
+                ("audio", "mpeg4-generic", true),
+            ]),
+            Some(AudioStream {
+                index: 3,
+                codec: AudioCodec::Aac
+            })
+        );
+        assert_eq!(
+            pick(&[("audio", "pcma", true)]).map(|a| a.codec),
+            Some(AudioCodec::Alaw)
+        );
+    }
+
+    #[test]
+    fn adts_header_round_trips_through_the_frame_parser() {
+        // AAC-LC, 16 kHz (index 8), mono: ASC 0x14 0x08.
+        let asc = [0x14, 0x08];
+        let h = adts_header(&asc, 100).unwrap();
+        assert_eq!(&h[..2], &[0xFF, 0xF1]);
+        let frame = [&h[..], &[0u8; 100][..]].concat();
+        let two = [frame.clone(), frame].concat();
+        let frames = crate::audio::decode::adts_frames(&two);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].len(), 107);
+        // Profile (LC = 1), rate index 8 and one channel are in the header.
+        assert_eq!(h[2] >> 6, 1);
+        assert_eq!((h[2] >> 2) & 0x0F, 8);
+        assert_eq!(((h[2] & 1) << 2) | (h[3] >> 6), 1);
+        assert_eq!(adts_header(&[0x14], 10), None);
+        assert_eq!(adts_header(&[0x14, 0x00], 10), None, "channel 0");
+        assert_eq!(adts_header(&asc, 0x2000), None, "too long");
+    }
+
+    #[test]
+    fn audio_is_timed_on_the_video_clock() {
+        let hz90 = std::num::NonZeroU32::new(90_000).unwrap();
+        let hz8 = std::num::NonZeroU32::new(8_000).unwrap();
+        let mut c = AudioClock::default();
+        let audio = retina::Timestamp::new(5_000 + 800, hz8, 5_000).unwrap();
+        assert_eq!(c.audio_pts(audio), None, "no video yet");
+        // Video starts at 900_000 ticks (10 s); its first frame is 40 ms in.
+        c.on_video(retina::Timestamp::new(903_600, hz90, 900_000).unwrap());
+        c.on_video(retina::Timestamp::new(990_000, hz90, 900_000).unwrap());
+        // 800 audio ticks = 100 ms after the start.
+        assert_eq!(c.audio_pts(audio), Some(10_100_000));
     }
 
     #[test]

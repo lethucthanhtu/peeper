@@ -352,6 +352,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn ps_audio_becomes_record_types_4_5_6() {
+        let cases = [
+            (0x0f, RecordType::Aac, &[0xff, 0xf1, 0x60, 0x40, 0x03][..]),
+            (0x91, RecordType::Mulaw, &[0xff; 160][..]),
+            (0x90, RecordType::Alaw, &[0xd5; 160][..]),
+        ];
+        for (stream_type, ty, payload) in cases {
+            let mut s = pack();
+            s.extend(psm(&[(0x1b, 0xe0), (stream_type, 0xc0)]));
+            s.extend(pes(0xe0, Some(90_000), &idr()));
+            s.extend(pack());
+            s.extend(pes(0xe0, Some(93_600), &p_frame()));
+            s.extend(pes(0xc0, Some(95_400), payload));
+            s.extend(pack());
+            s.extend(pes(0xe0, Some(97_200), &p_frame()));
+            let (recs, _, _) = run(&s, None, 61);
+            let audio: Vec<_> = recs.iter().filter(|r| r.0 == ty).collect();
+            assert_eq!(audio.len(), 1, "{ty:?}");
+            assert_eq!(audio[0].1, payload, "{ty:?}");
+        }
+    }
+
+    #[test]
     fn rtp_stream_is_depacketised_and_decrypted() {
         use crate::rtp::synth::{h264_au, packet};
         let key = || StreamKey::from_code(&Secret::new("ABCDEF"));

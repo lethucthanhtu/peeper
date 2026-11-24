@@ -22,6 +22,7 @@ use camdeck_core::traits::{ProviderEvent, ProviderHealth, Snapshot, SourceOpener
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
+use crate::audio::AudioTap;
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
 use crate::path::{DecodePath, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
@@ -159,7 +160,10 @@ impl TileRunner {
         let gpu_rx = gpu.as_ref().map(|g| g.subscribe());
         let gpu_gen = gpu.as_ref().and_then(|g| g.device()).map_or(0, |(_, g)| g);
         let health_up = is_up(&health.borrow());
+        // Muted and empty: no decoder, thread or WASAPI client until the UI unmutes.
+        let audio = AudioTap::wasapi();
         let runner = Runner {
+            audio: Arc::clone(&audio),
             machine: Machine::new_with_tuning(default_backoff(), tuning),
             state: State::Opening {
                 since: now.into_std(),
@@ -202,6 +206,7 @@ impl TileRunner {
             view,
             device_snapshot,
             rec: Mutex::new(None),
+            audio,
         };
         (runner, handle)
     }
@@ -215,12 +220,18 @@ pub struct TileHandle {
     device_snapshot: Option<Arc<dyn Snapshot>>,
     /// The tile's recording, kept here too so the UI can read its state without a round trip.
     rec: Mutex<Option<Arc<Recorder>>>,
+    audio: Arc<AudioTap>,
 }
 
 impl TileHandle {
     /// The tile's state, decode path, hint and stream; updated on every change.
     pub fn state(&self) -> watch::Receiver<TileView> {
         self.view.clone()
+    }
+
+    /// The tile's audio: whether the stream has audio, mute, volume and output failure.
+    pub fn audio(&self) -> &Arc<AudioTap> {
+        &self.audio
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -368,6 +379,8 @@ enum Wake {
 }
 
 struct Runner {
+    /// Shared with the [`TileHandle`]; every pipeline of this tile feeds it.
+    audio: Arc<AudioTap>,
     machine: Machine,
     tuning: SessionTuning,
     state: State,
@@ -760,6 +773,8 @@ impl Runner {
             old.pipe.set_slot(None);
             close_session(old);
         }
+        // The new stream may carry another codec, or none.
+        self.audio.reset_stream();
         if let PendingKind::Switch(stream) = p.kind {
             self.opener = p.s.opener.clone();
             if let Some(stream) = stream {
@@ -1016,10 +1031,12 @@ impl Runner {
             self.gpu.clone(),
             tx,
         );
+        pipe.set_audio(Some(Arc::clone(&self.audio)));
         if pending {
             pipe.set_slot(None);
         } else {
             pipe.set_visible(self.visible);
+            self.audio.reset_stream();
         }
         Ok(Session {
             pipe,

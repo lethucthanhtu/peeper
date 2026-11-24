@@ -5,7 +5,8 @@
 //! the timestamp and the payload. Video records carry one Annex B access unit and become the
 //! same [`AccessUnit`] the RTSP demux produces, so the decoder thread, the keyframe gate and
 //! the queue-full dropping are shared. Codec config records carry parameter sets; they are
-//! put in front of a keyframe that arrives without its own. Audio is skipped.
+//! put in front of a keyframe that arrives without its own. Audio records (AAC in ADTS,
+//! G.711 µ-law and A-law) go to the tile's audio tap and the recorder (ADR-0015).
 //!
 //! The helper may crash and be respawned by the bridge, so a client EOF without an end record
 //! is not the end of the stream: a fresh server instance with the same name waits a short
@@ -24,6 +25,7 @@ use tokio::net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions};
 
 use super::Shared;
 use super::demux::{AccessUnit, IdrGate, nal_units};
+use crate::audio::{AudioCodec, AudioPacket};
 
 /// The largest `len` a record may announce. A bigger value is a corrupt stream.
 pub(crate) const MAX_RECORD: usize = 8 * 1024 * 1024;
@@ -34,6 +36,9 @@ const RECORD_HEADER: usize = 9;
 const T_H264: u8 = 1;
 const T_H265: u8 = 2;
 const T_CONFIG: u8 = 3;
+const T_AAC: u8 = 4;
+const T_MULAW: u8 = 5;
+const T_ALAW: u8 = 6;
 const T_END: u8 = 255;
 
 /// The only name prefix the core creates pipes under.
@@ -72,7 +77,8 @@ pub(crate) enum Record {
         data: Vec<u8>,
     },
     Config(Vec<u8>),
-    /// Audio and record types this version does not know.
+    Audio(AudioPacket),
+    /// Record types this version does not know.
     Skipped,
     End,
 }
@@ -135,6 +141,15 @@ pub(crate) async fn read_record<R: AsyncRead + Unpin>(
             data: body,
         },
         T_CONFIG => Record::Config(body),
+        T_AAC | T_MULAW | T_ALAW => Record::Audio(AudioPacket {
+            codec: match ty {
+                T_AAC => AudioCodec::Aac,
+                T_MULAW => AudioCodec::Mulaw,
+                _ => AudioCodec::Alaw,
+            },
+            data: body,
+            pts_us: i64::try_from(pts_us).ok(),
+        }),
         T_END => Record::End,
         _ => Record::Skipped,
     }))
@@ -638,6 +653,7 @@ pub(crate) async fn pump(
                 Ok(Some(Record::End)) => return Ok(()),
                 Ok(Some(Record::Skipped)) => {}
                 Ok(Some(Record::Config(data))) => asm.config(data),
+                Ok(Some(Record::Audio(pkt))) => shared.tap_audio(pkt),
                 Ok(Some(Record::Video {
                     codec,
                     pts_us,
@@ -784,12 +800,24 @@ mod tests {
             parse(&rec(3, 0, &[1, 2])).await.unwrap().unwrap(),
             Record::Config(vec![1, 2])
         );
-        for audio in [4, 5, 6, 77] {
+        for (ty, codec) in [
+            (4, AudioCodec::Aac),
+            (5, AudioCodec::Mulaw),
+            (6, AudioCodec::Alaw),
+        ] {
             assert_eq!(
-                parse(&rec(audio, 0, &[9; 5])).await.unwrap().unwrap(),
-                Record::Skipped
+                parse(&rec(ty, 41_000, &[9; 5])).await.unwrap().unwrap(),
+                Record::Audio(AudioPacket {
+                    codec,
+                    data: vec![9; 5],
+                    pts_us: Some(41_000),
+                })
             );
         }
+        assert_eq!(
+            parse(&rec(77, 0, &[9; 5])).await.unwrap().unwrap(),
+            Record::Skipped
+        );
         assert_eq!(
             parse(&rec(255, 0, &[])).await.unwrap().unwrap(),
             Record::End

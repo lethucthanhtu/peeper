@@ -29,6 +29,7 @@ use self::decode_cpu::CpuDecoder;
 use self::decode_hw::{DeviceProbe, HwDecoder};
 pub(crate) use self::demux::AccessUnit;
 use self::demux::{ConnectError, QUEUE_DEPTH, RtspStream, sps_profile};
+use crate::audio::{AudioPacket, AudioTap};
 use crate::device_manager::DeviceManager;
 use crate::path::{DecodePath, GpuProbe, HwFallbackLog, Profile, select_path};
 use crate::recorder::Recorder;
@@ -81,6 +82,8 @@ pub(crate) struct Shared {
     slot: Mutex<Option<Arc<FrameSlot>>>,
     /// The active recording of this stream, fed by the demux before the decoder gate.
     record: Mutex<Option<Arc<Recorder>>>,
+    /// The tile's audio tap; fed only while this pipeline has a frame slot (is current).
+    audio: Mutex<Option<Arc<AudioTap>>>,
     #[cfg(feature = "fault-injection")]
     slow_ns: AtomicU64,
 }
@@ -101,6 +104,7 @@ impl Shared {
             failed: AtomicBool::new(false),
             slot: Mutex::new(slot),
             record: Mutex::new(None),
+            audio: Mutex::new(None),
             #[cfg(feature = "fault-injection")]
             slow_ns: AtomicU64::new(0),
         }
@@ -148,6 +152,43 @@ impl Shared {
 
     fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
         *self.record.lock().unwrap_or_else(|p| p.into_inner()) = rec;
+    }
+
+    fn audio(&self) -> Option<Arc<AudioTap>> {
+        self.audio.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn set_audio(&self, tap: Option<Arc<AudioTap>>) {
+        *self.audio.lock().unwrap_or_else(|p| p.into_inner()) = tap;
+    }
+
+    /// Hands an audio packet to the recording (AAC only) and, while this pipeline is the
+    /// shown one, to the tile's audio tap. Never blocks.
+    pub(crate) fn tap_audio(&self, pkt: AudioPacket) {
+        let rec = self
+            .record
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(rec) = rec {
+            rec.push_audio(&pkt);
+        }
+        if self.slot().is_some()
+            && let Some(tap) = self.audio()
+        {
+            tap.push(pkt);
+        }
+    }
+
+    /// A frame with stream time `pts_us` was decoded for display: the audio clock anchor.
+    fn video_shown(&self, pts_us: Option<i64>) {
+        if pts_us.is_some()
+            && self.slot().is_some()
+            && self.visible.load(Relaxed)
+            && let Some(tap) = self.audio()
+        {
+            tap.video_shown(pts_us);
+        }
     }
 }
 
@@ -610,6 +651,7 @@ impl DecoderThread {
         };
         let mut out = self.out.output(&self.cfg.shared);
         let Err(e) = dec.decode(au, &mut out) else {
+            self.cfg.shared.video_shown(au.pts_us);
             return Flow::Continue;
         };
         if dec.path() == DecodePath::Cpu {
@@ -745,6 +787,11 @@ impl PipelineHandle {
     /// Where the demuxed stream is also recorded; `None` detaches it (without stopping it).
     pub fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
         self.shared.set_recorder(rec);
+    }
+
+    /// The tile's audio tap; audio reaches it only while this pipeline has a frame slot.
+    pub fn set_audio(&self, tap: Option<Arc<AudioTap>>) {
+        self.shared.set_audio(tap);
     }
 
     /// Stops the demux task and the decoder thread. Idempotent.

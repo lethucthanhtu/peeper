@@ -2,6 +2,8 @@
 #![deny(unsafe_code)]
 
 #[allow(unsafe_code)]
+pub mod audio;
+#[allow(unsafe_code)]
 pub mod d3d;
 #[allow(unsafe_code)]
 pub mod device_manager;

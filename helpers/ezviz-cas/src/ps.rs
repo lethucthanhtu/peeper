@@ -2,7 +2,8 @@
 //!
 //! Handles pack headers, system headers, the program stream map, and PES packets for video
 //! (0xE0..=0xEF), audio (0xC0..=0xDF) and private stream 1 (0xBD, ignored). A video access unit
-//! ends when a PES with a different PTS starts, so output lags input by one frame.
+//! ends when a PES with a different PTS starts, so output lags input by one frame. Audio PES
+//! packets are emitted at once, one unit each, on the same µs clock as the video.
 
 use std::collections::VecDeque;
 
@@ -120,7 +121,11 @@ impl PsDemux {
     fn audio_codec(&self, id: u8) -> AudioCodec {
         match self.stream_type[id as usize] {
             0x0f => AudioCodec::Aac,
-            0x90 => self.audio_hint.unwrap_or(AudioCodec::Alaw),
+            // G.711: the IMKH header says which law; a header without audio must not drop it.
+            0x90 => match self.audio_hint {
+                Some(c @ (AudioCodec::Mulaw | AudioCodec::Alaw)) => c,
+                _ => AudioCodec::Alaw,
+            },
             0x91 => AudioCodec::Mulaw,
             _ => self.audio_hint.unwrap_or(AudioCodec::Other(0)),
         }
@@ -245,6 +250,11 @@ impl PsDemux {
             (Some((_, data)), None) => data.extend_from_slice(payload),
             _ => {
                 self.finish_video();
+                // A video AU is emitted one frame late, but audio is emitted at once: read the
+                // video PTS now so the clock starts at the first video frame, not the first audio.
+                if let Some(p) = pts {
+                    self.clock.us(p);
+                }
                 self.cur = Some((pts, payload.to_vec()));
             }
         }
@@ -405,6 +415,57 @@ mod tests {
         assert_eq!(u[2].pts_us, 40_000, "3600 ticks at 90 kHz");
         assert_eq!(u[2].data, P);
         assert_eq!(d.skipped, 0);
+    }
+
+    /// ADTS header for a 16 kHz mono AAC-LC frame, followed by a dummy body.
+    const AAC_FRAME: &[u8] = &[0xff, 0xf1, 0x60, 0x40, 0x03, 0x1f, 0xfc, 1, 2, 3, 4];
+
+    fn audio_units(
+        psm_entries: &[(u8, u8)],
+        hint: Option<AudioCodec>,
+        payload: &[u8],
+    ) -> Vec<Unit> {
+        let mut s = pack();
+        s.extend(psm(psm_entries));
+        s.extend(pes(0xe0, Some(90_000), IDR));
+        s.extend(pes(0xc0, Some(91_800), payload));
+        s.extend(pack());
+        s.extend(pes(0xe0, Some(93_600), P));
+        let mut d = PsDemux::new(None, hint);
+        d.push(&s);
+        d.flush();
+        drain(&mut d)
+            .into_iter()
+            .filter(|u| matches!(u.kind, UnitKind::Audio(_)))
+            .collect()
+    }
+
+    #[test]
+    fn ps_demux_keeps_audio() {
+        // G.711 µ-law: stream type 0x90 with the IMKH header naming the law, or 0x91.
+        for (entries, hint) in [
+            (&[(0x1b, 0xe0), (0x90, 0xc0)], Some(AudioCodec::Mulaw)),
+            (&[(0x1b, 0xe0), (0x91, 0xc0)], None),
+        ] {
+            let a = audio_units(entries, hint, &[0xff; 160]);
+            assert_eq!(a.len(), 1);
+            assert_eq!(a[0].kind, UnitKind::Audio(AudioCodec::Mulaw));
+            assert_eq!(a[0].data, vec![0xff; 160]);
+            // 1800 ticks at 90 kHz after the first video PTS: the same clock as video.
+            assert_eq!(a[0].pts_us, 20_000);
+        }
+        // G.711 A-law: 0x90 with no hint, or a header that reports no audio.
+        for hint in [None, Some(AudioCodec::None)] {
+            let a = audio_units(&[(0x1b, 0xe0), (0x90, 0xc0)], hint, &[0xd5; 160]);
+            assert_eq!(a.len(), 1);
+            assert_eq!(a[0].kind, UnitKind::Audio(AudioCodec::Alaw));
+        }
+        // AAC (ADTS): stream type 0x0f, payload untouched.
+        let a = audio_units(&[(0x1b, 0xe0), (0x0f, 0xc0)], None, AAC_FRAME);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].kind, UnitKind::Audio(AudioCodec::Aac));
+        assert_eq!(a[0].data, AAC_FRAME);
+        assert_eq!(a[0].pts_us, 20_000);
     }
 
     #[test]
