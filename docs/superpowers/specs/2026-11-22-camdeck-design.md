@@ -28,7 +28,7 @@ The goal is a small, fast Windows viewer for the owner's IP cameras (EZVIZ H8c t
 - DHDiscover and SADP.
 - go2rtc or any embedded restreamer ([prior-art-and-bridge-protocol §1.4]).
 - macOS, Linux, 32-bit Windows, mobile.
-- Changing camera settings, such as enabling RTSP or turning off encryption. CamDeck only guides the user to do this in the vendor app ([ezviz-protocols §6]).
+- Changing camera settings, such as enabling RTSP. CamDeck never changes camera settings or asks the owner to disable encryption; camera encryption stays ON and the user enters the verification code (see `2026-11-24-ezviz-account-design.md` §2).
 
 ## 4. Anti-goals (things CamDeck must never become)
 
@@ -62,7 +62,7 @@ These are derived from what makes Studio heavy ([ezviz-studio-inspection §3]):
    - **From WS-Discovery** (ADR-0006).
    - **Presets**: `ezviz-h8c` and `dahua-imou`, plus `generic` ([ezviz-protocols §1.2], [imou-protocols §1]).
    - After adding, the camera is probed through ONVIF (GetCapabilities/GetProfiles/GetStreamUri). If ONVIF does not answer, the preset URL is used ([imou-protocols §6]).
-   - **EZVIZ onboarding hint**: enable RTSP in LAN Live View, turn off Image Encryption, and use the 6-character verification code as the password ([ezviz-protocols §1.1, §6]).
+   - **EZVIZ onboarding hint**: enable RTSP in LAN Live View, keep Image Encryption ON, and enter the 6-character verification code as the password/decryption key (updated per owner decision in `2026-11-24-ezviz-account-design.md` §2).
 2. **Live grid**
    - 1, 4, 9 or 16 tiles.
    - Main or sub stream picked by tile size, switched make-before-break.
@@ -103,7 +103,7 @@ See `docs/architecture.md`. It covers the crates (`camdeck-core`, `-media`, `-la
 | Risk | Impact | Mitigation |
 |---|---|---|
 | H8c firmware lacks ONVIF (needs ≥ V5.3.8) or has RTSP off | No PTZ or discovery; no video | Manual add with preset URLs; onboarding hint; owner runs the device checklist ([ezviz-protocols §1.1, §7]) |
-| Image Encryption on → RTSP payload unreadable | Black tiles | Detect decode failure on a valid session → specific error text ([ezviz-protocols §1.1]) |
+| Image Encryption kept ON by owner | Encrypted stream payload | Owner keeps encryption ON and enters the 6-character verification code (`2026-11-24-ezviz-account-design.md` §2); detect undecodable payload on LAN RTSP → hint, and decrypt with the verification code on the EZVIZ stream path |
 | Non-standard EZVIZ SDP/timestamps break retina | No video on H8c | Quirk flags as data; avformat fallback if needed (ADR-0004, [ezviz-protocols §1.3]) |
 | glow has no zero-copy D3D11 path | RAM/CPU over budget | Tile-sized readback by default, CPU decode fallback, optional `WGL_NV_DX_interop2` only if S1 shows readback CPU > 10 %. Never wgpu (idle cost alone breaks G1). A native D3D11 surface is the owner-gated escalation (ADR-0005) |
 | RAM target not met | G1 fails | S1 is task 1 with a go/no-go table: ≤ 65 MB go, 65–80 MB apply the knobs in order (queue depth, `extra_hw_frames`, sub streams, allocator), > 80 MB after knobs stop and ask the owner (architecture §4.6) |
@@ -126,7 +126,7 @@ See `docs/architecture.md`. It covers the crates (`camdeck-core`, `-media`, `-la
 
 ## 11. Implementation order
 
-1. **Owner action (before any code):** run the H8c on-device checklist ([ezviz-protocols §7]: firmware version, enable RTSP, encryption off, ONVIF reachable, sub-stream codec) and the GPU/driver characterisation: GPU model, driver version and date and WDDM version from `dxdiag`; whether the PC has a hybrid (integrated + discrete) GPU; supported D3D11VA decoder profiles (H.264, HEVC Main and Main10) from DXVAChecker or `ffmpeg -hide_banner -init_hw_device d3d11va -hwaccels`.
+1. **Owner action (before any code):** run the H8c on-device checklist ([ezviz-protocols §7]: firmware version, enable RTSP while keeping camera encryption ON and using the verification code, ONVIF reachable, sub-stream codec) and the GPU/driver characterisation: GPU model, driver version and date and WDDM version from `dxdiag`; whether the PC has a hybrid (integrated + discrete) GPU; supported D3D11VA decoder profiles (H.264, HEVC Main and Main10) from DXVAChecker or `ffmpeg -hide_banner -init_hw_device d3d11va -hwaccels`.
 2. **Task 1: spike S1.** retina → D3D11VA → VideoProcessor → readback → egui with two 2K tiles on the owner's PC, on both decode paths. Go/no-go per architecture §4.6 and ADR-0005. Nothing else starts until S1 says GO.
 3. Then the rest, each step with its tests from architecture §8: core and secret store, config, lan, media hardening (path selection, device loss, tile state machine), bridge and testkit, app.
 
