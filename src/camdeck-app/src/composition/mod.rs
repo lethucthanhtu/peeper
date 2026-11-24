@@ -4,64 +4,46 @@
 //! layout, starts and stops tile runners, forwards PTZ, snapshot and bridge operations, and
 //! reports asynchronous outcomes back to the UI as [`Msg`]s.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use camdeck_bridge::host::job::JobSpawner;
-use camdeck_bridge::host::manifest::{Manifest, discover};
-use camdeck_bridge::host::provider::{
-    BridgeAccountStore, BridgeAccounts, BridgeProvider, device_key_ref,
-};
-use camdeck_bridge::host::supervisor::{
-    BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
-};
+use camdeck_bridge::host::manifest::discover;
+use camdeck_bridge::host::provider::{BridgeProvider, device_key_ref};
 use camdeck_bridge::proto::methods::{
-    FieldKind, LoginStartParams, LoginStep, LoginSubmitParams, LoginValue, SecretValue,
+    LoginStartParams, LoginSubmitParams, LoginValue, SecretValue,
 };
 use camdeck_config::import_done::write_import_done;
-use camdeck_config::model::CameraConfig;
-use camdeck_config::paths::DataDir;
-use camdeck_config::store::ConfigStore;
-use camdeck_core::caps::{Capabilities, DecodeMode, StreamId};
+use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
-use camdeck_core::frame::{FrameSlot, RepaintFn};
+use camdeck_core::frame::FrameSlot;
 use camdeck_core::ids::DeviceId;
-use camdeck_core::secret::{SecretError, SecretStore};
+use camdeck_core::secret::SecretError;
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
-    Device, DeviceSpec, PlaybackSource, Preset, Provider, ProviderEvent, ProviderHealth, Snapshot,
-    SourceOpener,
+    Device, PlaybackSource, Preset, Provider, ProviderEvent, ProviderHealth, Snapshot, SourceOpener,
 };
 use camdeck_lan::device::LanDevice;
-use camdeck_lan::provider::{LanDeviceConfig, LanProvider};
-use camdeck_media::d3d::D3d11Factory;
-use camdeck_media::device_manager::DeviceManager;
 use camdeck_media::runner::{TileHandle, TileRunner};
 use secrecy::ExposeSecret;
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
-use crate::state::{
-    AccountOp, AppState, Banner, BannerKind, Effect, Msg, PlaybackListError, PtzCmd,
-};
+use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, PtzCmd};
 use crate::ui::TileSource;
 
-/// Longest wait for all bridges together when the app closes: their grace period plus
-/// time to flush logs.
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Login flow v1 offers.
 const LOGIN_FLOW: &str = "user_input";
 
 mod cloud;
 mod ptz_routing;
+mod runtime;
 mod tiles;
 
 pub use cloud::CloudDevices;
-use cloud::watch_cloud;
+pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
+use runtime::{LoginMaps, Notifier, on_login_step};
 use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, ptz_device_of};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
@@ -69,31 +51,6 @@ pub use ptz_routing::{
     CloudCandidate, PTZ_TIMEOUT, PlaybackCandidate, PlaybackRoute, PtzRoute, match_cloud_by_serial,
     match_cloud_playback_by_serial, playback_route, ptz_route, serials_match,
 };
-
-// ---- Config to providers ----------------------------------------------------------------
-
-/// The LAN cameras of `cams` as [`LanProvider`] input. The secret is always `None`: it lives
-/// in the secret store under the device's credential ref.
-pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
-    cams.iter()
-        .filter(|c| c.provider.as_str() == "lan")
-        .map(|c| LanDeviceConfig {
-            id: c.id.clone(),
-            spec: DeviceSpec {
-                name: c.name.clone(),
-                host: c.host.clone(),
-                rtsp_port: c.rtsp_port,
-                onvif_port: c.onvif_port,
-                username: c.username.clone(),
-                preset: c.preset.clone(),
-                main_path: c.main_path.clone(),
-                sub_path: c.sub_path.clone(),
-                secret: None,
-            },
-            needs_secret: c.needs_secret,
-        })
-        .collect()
-}
 
 fn unix_to_system_time(unix: i64) -> SystemTime {
     if unix >= 0 {
@@ -109,310 +66,6 @@ fn system_time_to_unix(t: SystemTime) -> i64 {
         Err(e) => -(e.duration().as_secs() as i64),
     }
 }
-
-// ---- Runtime ----------------------------------------------------------------------------
-
-/// One running bridge.
-pub struct BridgeRt {
-    pub sup: SupervisorHandle,
-    pub provider: Arc<BridgeProvider>,
-    pub health: watch::Receiver<ProviderHealth>,
-    /// The task that keeps `Tiles::cloud` current.
-    cloud_task: tokio::task::AbortHandle,
-}
-
-/// A login waiting for its `user_input` fields.
-struct PendingLogin {
-    login_id: String,
-    secret_fields: HashSet<String>,
-}
-
-/// Everything effects act on, apart from [`AppState`].
-pub struct Runtime {
-    pub handle: tokio::runtime::Handle,
-    pub config: Arc<ConfigStore>,
-    pub store: Arc<dyn SecretStore>,
-    pub lan: Arc<LanProvider>,
-    lan_health: watch::Sender<ProviderHealth>,
-    pub bridges: BTreeMap<String, BridgeRt>,
-    /// Folder holding `<id>\bridge.toml`.
-    pub bridges_root: PathBuf,
-    pub tiles: Tiles,
-    /// Created on the first tile start unless decoding is forced onto the CPU.
-    pub gpu: Option<Arc<DeviceManager>>,
-    pub ffmpeg_ok: bool,
-    pub env_cpu: bool,
-    pub repaint: RepaintFn,
-    /// Brings the window to the front.
-    pub activate: Option<Box<dyn Fn()>>,
-    /// Extra arguments for every bridge process (tests use `--fake`).
-    pub bridge_args: Vec<String>,
-    msgs_tx: Sender<Msg>,
-    msgs_rx: Receiver<Msg>,
-    logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
-    /// `user_input` login steps for the bridges dialog, by bridge id.
-    pub login_steps: Arc<Mutex<HashMap<String, LoginStep>>>,
-    /// Supervisor state of every bridge started so far, by bridge id.
-    bridge_states: Arc<Mutex<HashMap<String, watch::Receiver<BridgeState>>>>,
-    /// `CloudDevices::version` the PTZ presets were last refreshed for.
-    cloud_seen: AtomicU64,
-}
-
-impl Runtime {
-    pub fn new(
-        handle: tokio::runtime::Handle,
-        config: Arc<ConfigStore>,
-        store: Arc<dyn SecretStore>,
-        lan: Arc<LanProvider>,
-        bridges_root: PathBuf,
-    ) -> Runtime {
-        let (msgs_tx, msgs_rx) = std::sync::mpsc::channel();
-        let (lan_health, _) = watch::channel(ProviderHealth::Running);
-        Runtime {
-            handle,
-            config,
-            store,
-            lan,
-            lan_health,
-            bridges: BTreeMap::new(),
-            bridges_root,
-            tiles: Tiles::default(),
-            gpu: None,
-            ffmpeg_ok: true,
-            env_cpu: camdeck_media::path::env_forces_cpu(),
-            repaint: Arc::new(|| {}),
-            activate: None,
-            bridge_args: Vec::new(),
-            msgs_tx,
-            msgs_rx,
-            logins: Arc::new(Mutex::new(HashMap::new())),
-            login_steps: Arc::new(Mutex::new(HashMap::new())),
-            bridge_states: Arc::new(Mutex::new(HashMap::new())),
-            cloud_seen: AtomicU64::new(0),
-        }
-    }
-
-    /// Live supervisor state of a bridge by id, for the bridges dialog.
-    pub fn bridge_states(&self) -> crate::ui::bridges::StateLookup {
-        let states = self.bridge_states.clone();
-        Arc::new(move |id: &str| lock(&states).get(id).map(|rx| *rx.borrow()))
-    }
-
-    pub fn data_dir(&self) -> &DataDir {
-        self.config.data_dir()
-    }
-
-    /// Messages produced by finished background work (snapshots, logins, bridge errors).
-    pub fn drain_msgs(&self) -> Vec<Msg> {
-        self.refresh_cloud_presets();
-        self.msgs_rx.try_iter().collect()
-    }
-
-    /// After the cloud devices changed, loads the presets of every LAN tile whose PTZ now goes
-    /// to a cloud device (the PTZ route is re-evaluated on every use; presets are not).
-    fn refresh_cloud_presets(&self) {
-        let v = self.tiles.cloud.version();
-        if self.cloud_seen.swap(v, Ordering::AcqRel) == v {
-            return;
-        }
-        let n = self.notifier();
-        for id in self.tiles.cloud_ptz_tiles() {
-            let Some(dev) = self.tiles.ptz_device(&id) else {
-                continue;
-            };
-            let n = n.clone();
-            self.handle.spawn(async move {
-                if let Some(list) = fetch_presets(dev).await {
-                    n.send(Msg::PresetsLoaded(id, list));
-                }
-            });
-        }
-    }
-
-    fn notifier(&self) -> Notifier {
-        Notifier {
-            tx: self.msgs_tx.clone(),
-            repaint: self.repaint.clone(),
-        }
-    }
-
-    /// Reloads the LAN provider from the cameras in `state`.
-    pub fn sync_lan(&self, state: &AppState) {
-        let cams = state.to_config().camera;
-        self.lan.load(lan_configs(&cams));
-    }
-
-    /// Starts a tile for every camera whose provider is up.
-    pub fn start_all(&mut self, state: &AppState) {
-        for cam in &state.cameras {
-            start_tile(state, self, cam.id.clone());
-        }
-    }
-
-    /// Starts every enabled bridge found under [`Self::bridges_root`], then the tiles of
-    /// their cameras.
-    pub fn start_bridges(&mut self, state: &AppState) {
-        let enabled = |id: &str| state.settings.bridges.get(id).is_some_and(|b| b.enabled);
-        for m in discover(&self.bridges_root, &enabled) {
-            self.start_bridge(state, m);
-        }
-    }
-
-    fn start_bridge(&mut self, state: &AppState, manifest: Manifest) {
-        let id = manifest.id.clone();
-        if self.bridges.contains_key(&id) {
-            return;
-        }
-        let _enter = self.handle.enter();
-        let accounts: Arc<dyn BridgeAccountStore> = self.config.clone();
-        let replay = Arc::new(BridgeAccounts::new(
-            id.clone(),
-            self.store.clone(),
-            accounts.clone(),
-        ));
-        let tuning = SupervisorTuning {
-            extra_args: self.bridge_args.clone(),
-            ..SupervisorTuning::default()
-        };
-        let sup = Supervisor::start(
-            manifest,
-            self.data_dir().bridge_data(&id),
-            Arc::new(JobSpawner::default()),
-            replay,
-            self.data_dir().logs(),
-            tuning,
-        );
-        let provider = Arc::new(BridgeProvider::new(
-            sup.clone(),
-            id.clone(),
-            self.store.clone(),
-            accounts,
-        ));
-        let health = health_watch(&self.handle, sup.state());
-        lock(&self.bridge_states).insert(id.clone(), sup.state());
-        tracing::info!(bridge = %id, "bridge started");
-        let cloud_task = self
-            .handle
-            .spawn(watch_cloud(
-                self.tiles.cloud.clone(),
-                id.clone(),
-                provider.clone(),
-                self.repaint.clone(),
-            ))
-            .abort_handle();
-        self.bridges.insert(
-            id.clone(),
-            BridgeRt {
-                sup,
-                provider,
-                health,
-                cloud_task,
-            },
-        );
-        let pid = format!("bridge:{id}");
-        for cam in state.cameras.iter().filter(|c| c.provider.as_str() == pid) {
-            start_tile(state, self, cam.id.clone());
-        }
-    }
-
-    fn ensure_gpu(&mut self, decode: DecodeMode) -> Option<Arc<DeviceManager>> {
-        if self.env_cpu || decode == DecodeMode::Cpu {
-            return None;
-        }
-        if self.gpu.is_none() {
-            // Called on the UI thread; DeviceManager::new needs a runtime context.
-            let _enter = self.handle.enter();
-            self.gpu = Some(DeviceManager::new(Arc::new(D3d11Factory::new())));
-        }
-        self.gpu.clone()
-    }
-
-    /// Stops every tile and bridge.
-    pub fn shutdown(&mut self) {
-        self.tiles.stop_playback();
-        for id in self.tiles.ids() {
-            self.tiles.stop(&id);
-        }
-        let bridges = std::mem::take(&mut self.bridges);
-        self.handle.block_on(shutdown_all(
-            bridges
-                .into_values()
-                .map(|b| async move { b.sup.shutdown().await }),
-            SHUTDOWN_TIMEOUT,
-        ));
-    }
-}
-
-/// Runs every bridge shutdown at once and gives up on them together after `timeout`, so
-/// closing the app waits about one grace period however many bridges hang.
-async fn shutdown_all<F: std::future::Future<Output = ()>>(
-    stops: impl IntoIterator<Item = F>,
-    timeout: Duration,
-) {
-    if tokio::time::timeout(timeout, futures::future::join_all(stops))
-        .await
-        .is_err()
-    {
-        tracing::warn!("bridges did not stop in time");
-    }
-}
-
-/// Maps a bridge's lifecycle onto provider health for tile runners.
-pub fn health_watch(
-    handle: &tokio::runtime::Handle,
-    mut states: watch::Receiver<BridgeState>,
-) -> watch::Receiver<ProviderHealth> {
-    fn health(s: BridgeState) -> Option<ProviderHealth> {
-        match s {
-            BridgeState::Starting => None,
-            BridgeState::Running => Some(ProviderHealth::Running),
-            BridgeState::Incompatible => Some(ProviderHealth::Incompatible),
-            BridgeState::Disabled => Some(ProviderHealth::Disabled),
-            _ => Some(ProviderHealth::Unavailable {
-                reason: "bridge is not running".into(),
-            }),
-        }
-    }
-    let first = health(*states.borrow_and_update()).unwrap_or(ProviderHealth::Unavailable {
-        reason: "bridge is starting".into(),
-    });
-    let (tx, rx) = watch::channel(first);
-    handle.spawn(async move {
-        while states.changed().await.is_ok() {
-            let s = *states.borrow_and_update();
-            if let Some(h) = health(s)
-                && tx.send(h).is_err()
-            {
-                return;
-            }
-        }
-    });
-    rx
-}
-
-/// Posts a message to the UI thread and wakes it.
-#[derive(Clone)]
-struct Notifier {
-    tx: Sender<Msg>,
-    repaint: RepaintFn,
-}
-
-impl Notifier {
-    fn send(&self, msg: Msg) {
-        if self.tx.send(msg).is_ok() {
-            (self.repaint)();
-        }
-    }
-
-    fn banner(&self, kind: BannerKind, text: impl Into<String>) {
-        self.send(Msg::Banner(Banner {
-            kind,
-            text: text.into(),
-        }));
-    }
-}
-
-// ---- Effects ----------------------------------------------------------------------------
 
 fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
     rt.tiles.stop(&id);
@@ -521,69 +174,6 @@ fn bridge(rt: &Runtime, id: &str, n: &Notifier) -> Option<Arc<BridgeProvider>> {
         n.banner(BannerKind::Warning, i18n::bridge_not_running(id));
     }
     p
-}
-
-/// The login state shared by the effects and the bridges dialog.
-#[derive(Clone)]
-struct LoginMaps {
-    pending: Arc<Mutex<HashMap<String, PendingLogin>>>,
-    steps: Arc<Mutex<HashMap<String, LoginStep>>>,
-}
-
-impl LoginMaps {
-    fn of(rt: &Runtime) -> LoginMaps {
-        LoginMaps {
-            pending: rt.logins.clone(),
-            steps: rt.login_steps.clone(),
-        }
-    }
-
-    fn forget(&self, bridge_id: &str) {
-        lock(&self.pending).remove(bridge_id);
-        lock(&self.steps).remove(bridge_id);
-    }
-}
-
-/// Reports a login step; a `user_input` step is remembered for the next submit and handed
-/// to the bridges dialog, which shows its fields.
-fn on_login_step(maps: &LoginMaps, bridge_id: &str, step: Result<LoginStep, Error>, n: &Notifier) {
-    if let Ok(s @ LoginStep::UserInput { .. }) = &step {
-        lock(&maps.steps).insert(bridge_id.to_owned(), s.clone());
-    }
-    let logins = &maps.pending;
-    match step {
-        Ok(LoginStep::UserInput {
-            login_id,
-            fields,
-            error,
-        }) => {
-            let secret_fields = fields
-                .iter()
-                .filter(|f| f.kind == FieldKind::Secret)
-                .map(|f| f.name.clone())
-                .collect();
-            lock(logins).insert(
-                bridge_id.to_owned(),
-                PendingLogin {
-                    login_id,
-                    secret_fields,
-                },
-            );
-            if error.is_some() {
-                n.banner(BannerKind::Warning, i18n::login_check_fields());
-            }
-        }
-        Ok(LoginStep::Complete { .. }) => {
-            maps.forget(bridge_id);
-            n.send(Msg::CloseDialog);
-            n.banner(BannerKind::Info, i18n::login_done(bridge_id));
-        }
-        Ok(_) => maps.forget(bridge_id),
-        Err(e) => {
-            maps.forget(bridge_id);
-            n.banner(BannerKind::Error, i18n::login_failed(bridge_id, &e));
-        }
-    }
 }
 
 /// A LAN camera is probed when its tile starts unless an earlier probe already detected
@@ -1026,96 +616,13 @@ async fn snapshot(h: &TileHandle, name: &str, dir: &Path) -> Result<PathBuf, Err
 }
 
 #[cfg(test)]
-mod tests {
-    use camdeck_config::paths::DataDir;
-    use camdeck_core::ids::{PresetKey, ProviderId};
-
-    use super::*;
-
-    fn cam(id: DeviceId, provider: &str) -> CameraConfig {
-        let mut c = CameraConfig::new(
-            id,
-            "Front",
-            ProviderId::new(provider),
-            PresetKey::new("generic"),
-            "192.0.2.10",
-        );
-        c.username = Some("admin".into());
-        c.needs_secret = true;
-        c
-    }
-
-    #[test]
-    fn lan_configs_never_carry_secret() {
-        let lan = DeviceId::lan("6f1c");
-        let cams = vec![
-            cam(lan.clone(), "lan"),
-            cam(DeviceId::bridge("fake", "CAM-0001"), "bridge:fake"),
-        ];
-        let out = lan_configs(&cams);
-        assert_eq!(out.len(), 1, "only LAN cameras");
-        let c = &out[0];
-        assert_eq!(c.id, lan);
-        assert!(c.spec.secret.is_none());
-        assert!(c.needs_secret);
-        assert_eq!(c.spec.host, "192.0.2.10");
-        assert_eq!(c.spec.username.as_deref(), Some("admin"));
-        assert_eq!(c.spec.rtsp_port, 554);
-    }
-
-    /// Regression (T24): the UI thread is not a tokio thread, and `DeviceManager::new` needs
-    /// a runtime context. Without a D3D11 device the manager falls back to the CPU path
-    /// instead of failing, so this runs on any machine.
-    #[test]
-    fn ensure_gpu_works_outside_the_runtime() {
-        let tokio = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("runtime");
-        let home = tempfile::tempdir().expect("tempdir");
-        let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), home.path());
-        let store: Arc<dyn SecretStore> =
-            Arc::new(camdeck_core::secret::InMemorySecretStore::new());
-        let lan = Arc::new(LanProvider::new(store.clone(), None));
-        let mut rt = Runtime::new(
-            tokio.handle().clone(),
-            Arc::new(ConfigStore::new(dir)),
-            store,
-            lan,
-            home.path().join("bridges"),
-        );
-        rt.env_cpu = false; // scripts/env.ps1 forces CPU for the suite
-        assert!(tokio::runtime::Handle::try_current().is_err());
-        assert!(rt.ensure_gpu(DecodeMode::Auto).is_some());
-        assert!(rt.ensure_gpu(DecodeMode::Cpu).is_none());
-    }
-
-    /// Bridges that ignore `shutdown` until their grace period runs out stop together.
-    #[tokio::test(start_paused = true)]
-    async fn bridges_shut_down_concurrently() {
-        let grace = Duration::from_secs(3);
-        let slow = (0..4).map(|_| tokio::time::sleep(grace));
-        let start = tokio::time::Instant::now();
-        shutdown_all(slow, SHUTDOWN_TIMEOUT).await;
-        assert_eq!(start.elapsed(), grace, "one grace period, not four");
-
-        let hung = (0..4).map(|_| std::future::pending::<()>());
-        let start = tokio::time::Instant::now();
-        shutdown_all(hung, SHUTDOWN_TIMEOUT).await;
-        assert_eq!(
-            start.elapsed(),
-            SHUTDOWN_TIMEOUT,
-            "bounded by one overall timeout"
-        );
-    }
-}
-
-#[cfg(test)]
 mod ptz_login_tests {
     use std::sync::mpsc;
 
-    use camdeck_bridge::proto::methods::LoginField;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use camdeck_bridge::proto::methods::{FieldKind, LoginField, LoginStep};
     use camdeck_core::caps::{DeviceInfo, PtzCaps};
     use camdeck_core::ids::PresetId;
     use camdeck_core::traits::{BoxFuture, Ptz, PtzVelocity};
