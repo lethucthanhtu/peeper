@@ -125,7 +125,44 @@ pub enum ButtonKind {
     Danger,
 }
 
+/// Border width [`button`] draws for `kind` in every state.
+fn button_stroke_width(kind: ButtonKind) -> f32 {
+    match kind {
+        ButtonKind::Secondary => 1.0,
+        ButtonKind::Primary | ButtonKind::Danger => 0.0,
+    }
+}
+
+/// Adds a [`button`] of `kind` so its size is the same idle, hovered, pressed, focused or
+/// disabled. egui trims the inner margin by the state's border width so a thicker hover
+/// border does not shift layout; [`button`] draws a fixed border instead, so every state's
+/// border width is pinned to that fixed width while the button is laid out.
+pub fn add_kind(
+    ui: &mut egui::Ui,
+    kind: ButtonKind,
+    btn: egui::Button<'_>,
+    enabled: bool,
+) -> egui::Response {
+    ui.scope(|ui| {
+        let width = button_stroke_width(kind);
+        let w = &mut ui.visuals_mut().widgets;
+        for v in [
+            &mut w.noninteractive,
+            &mut w.inactive,
+            &mut w.hovered,
+            &mut w.active,
+            &mut w.open,
+        ] {
+            v.bg_stroke.width = width;
+            v.expansion = 0.0;
+        }
+        ui.add_enabled(enabled, btn)
+    })
+    .inner
+}
+
 /// Builds a themed button with consistent height, radius and WCAG AA contrast.
+/// Add it with [`add_kind`] (or [`add_button`]) so hovering does not resize it.
 pub fn button(kind: ButtonKind, label: &str) -> egui::Button<'_> {
     match kind {
         ButtonKind::Primary => {
@@ -169,7 +206,7 @@ pub fn add_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    let resp = ui.add_enabled(enabled, button(kind, label));
+    let resp = add_kind(ui, kind, button(kind, label), enabled);
     paint_focus_ring(ui, &resp, radius::MD);
     resp
 }
@@ -286,7 +323,7 @@ pub fn dialog_actions_with_focus(
             let act = &actions[idx];
             let btn = button(act.kind, act.label)
                 .min_size(egui::vec2(size::DIALOG_BUTTON_MIN_W, size::DIALOG_BUTTON_H));
-            let mut resp = ui.add_enabled(act.enabled, btn);
+            let mut resp = add_kind(ui, act.kind, btn, act.enabled);
             if let Some(tip) = act.disabled_tip {
                 resp = resp.on_disabled_hover_text(tip);
             }
@@ -666,6 +703,61 @@ mod tests {
             "Found hardcoded color literals in ui files outside theme.rs:\n{}",
             violations.join("\n")
         );
+    }
+
+    /// Renders one themed button at a fixed spot with the pointer at `pointer`, optionally
+    /// pressed, and returns its response rect and whether it was hovered.
+    fn button_frame(
+        ctx: &egui::Context,
+        kind: ButtonKind,
+        pointer: egui::Pos2,
+        pressed: bool,
+    ) -> (egui::Rect, bool) {
+        let mut events = vec![egui::Event::PointerMoved(pointer)];
+        if pressed {
+            events.push(egui::Event::PointerButton {
+                pos: pointer,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 200.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut out = (egui::Rect::NOTHING, false);
+        run_headless(ctx, input, |ui| {
+            let resp = add_button(ui, kind, "Thêm camera", true);
+            out = (resp.rect, resp.hovered());
+        });
+        out
+    }
+
+    #[test]
+    fn themed_buttons_keep_their_size_when_hovered_or_pressed() {
+        for kind in [
+            ButtonKind::Primary,
+            ButtonKind::Secondary,
+            ButtonKind::Danger,
+        ] {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            let away = egui::pos2(390.0, 190.0);
+            button_frame(&ctx, kind, away, false);
+            let (idle, _) = button_frame(&ctx, kind, away, false);
+            let over = idle.center();
+            button_frame(&ctx, kind, over, false);
+            let (hover, is_hovered) = button_frame(&ctx, kind, over, false);
+            assert!(is_hovered, "{kind:?}: pointer should hover the button");
+            assert_eq!(hover, idle, "{kind:?}: hover changed the button rect");
+            let (pressed, _) = button_frame(&ctx, kind, over, true);
+            assert_eq!(pressed, idle, "{kind:?}: press changed the button rect");
+        }
     }
 
     #[test]

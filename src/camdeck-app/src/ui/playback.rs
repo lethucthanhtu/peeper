@@ -663,14 +663,20 @@ fn state_card(
                     ui.add_space(((ui.available_width() - *actions_width) / 2.0).max(0.0));
                     let start = ui.cursor().left();
                     for (i, (label, msg)) in spec.actions.into_iter().enumerate() {
-                        let btn = if i == 0 {
-                            primary_button(label)
+                        let resp = if i == 0 {
+                            theme::add_kind(
+                                ui,
+                                theme::ButtonKind::Primary,
+                                primary_button(label),
+                                true,
+                            )
                         } else {
-                            egui::Button::new(RichText::new(label).color(color::TEXT))
-                                .corner_radius(radius::MD)
-                                .min_size(egui::vec2(0.0, size::ICON_BUTTON))
+                            ui.add(
+                                egui::Button::new(RichText::new(label).color(color::TEXT))
+                                    .corner_radius(radius::MD)
+                                    .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
+                            )
                         };
-                        let resp = ui.add(btn);
                         theme::paint_focus_ring(ui, &resp, radius::MD);
                         if resp.clicked() {
                             msgs.push(msg);

@@ -579,12 +579,13 @@ fn card(
             if !o.actions.is_empty() {
                 ui.horizontal(|ui| {
                     for (i, a) in o.actions.iter().enumerate() {
-                        let b = if i == 0 {
-                            super::primary_button(a.label())
+                        let resp = if i == 0 {
+                            let b = super::primary_button(a.label());
+                            super::theme::add_kind(ui, super::theme::ButtonKind::Primary, b, true)
                         } else {
-                            egui::Button::new(a.label())
+                            ui.add(egui::Button::new(a.label()))
                         };
-                        if ui.add(b).clicked() {
+                        if resp.clicked() {
                             msgs.push(a.msg(input.id));
                         }
                     }
