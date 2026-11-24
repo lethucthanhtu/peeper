@@ -495,11 +495,12 @@ impl HwDecoder {
             self.got_frame = true;
             crate::d3d::fault_tick();
             // SAFETY: receive() returned Frame, so frame() holds a decoded picture.
-            let src = unsafe {
+            let (src, sar) = unsafe {
                 let f = &*self.dec.frame();
-                (f.width as u32, f.height as u32)
+                let sar = f.sample_aspect_ratio;
+                ((f.width as u32, f.height as u32), (sar.num, sar.den))
             };
-            out.deliver(src, |dst, tile| self.convert(dst, tile))?;
+            out.deliver(src, sar, |dst, tile| self.convert(dst, tile))?;
         }
     }
 }

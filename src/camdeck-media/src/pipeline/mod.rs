@@ -166,16 +166,18 @@ impl Output<'_> {
         self.shared.skips.fetch_add(1, Relaxed);
     }
 
-    /// One decoded frame of source size `src`. When the tile is visible and has a slot,
-    /// `fill` writes packed BGRA (`stride = tile.w * 4`) into a pooled buffer, which then
-    /// replaces the slot's frame.
+    /// One decoded frame of source size `src` with sample aspect ratio `sar` (num, den;
+    /// 0 when unknown). When the tile is visible and has a slot, `fill` writes packed BGRA
+    /// (`stride = tile.w * 4`) into a pooled buffer, which then replaces the slot's frame.
+    /// `tile` is the picture fitted inside the tile target, so the aspect ratio is kept.
     pub(crate) fn deliver(
         &mut self,
         src: (u32, u32),
+        sar: (i32, i32),
         fill: impl FnOnce(&mut [u8], TileSize) -> Result<(), String>,
     ) -> Result<(), String> {
         self.first_src.get_or_insert(src);
-        let tile = self.shared.target();
+        let tile = fit_target(src, sar, self.shared.target());
         let slot = if self.shared.visible.load(Relaxed) && tile.w > 0 && tile.h > 0 {
             self.shared.slot()
         } else {
@@ -197,6 +199,26 @@ impl Output<'_> {
         }
         self.shared.frames.fetch_add(1, Relaxed);
         Ok(())
+    }
+}
+
+/// The largest size inside `target` with the display aspect ratio of a `src` picture
+/// whose pixels are `sar` (num, den) wide; a zero or unknown ratio means square pixels.
+pub(crate) fn fit_target(src: (u32, u32), sar: (i32, i32), target: TileSize) -> TileSize {
+    if src.0 == 0 || src.1 == 0 || target.w == 0 || target.h == 0 {
+        return target;
+    }
+    let pixel = if sar.0 > 0 && sar.1 > 0 {
+        f64::from(sar.0) / f64::from(sar.1)
+    } else {
+        1.0
+    };
+    let (dw, dh) = (f64::from(src.0) * pixel, f64::from(src.1));
+    let scale = (f64::from(target.w) / dw).min(f64::from(target.h) / dh);
+    let px = |v: f64, max: u32| (v * scale).round().clamp(1.0, f64::from(max)) as u32;
+    TileSize {
+        w: px(dw, target.w),
+        h: px(dh, target.h),
     }
 }
 
@@ -778,7 +800,7 @@ pub(crate) mod tests {
         let (shared, mut parts) = test_output();
         shared.set_slot(Some(slot.clone()));
         let mut out = parts.output(&shared);
-        out.deliver((1280, 720), |dst, tile| {
+        out.deliver((1280, 720), (0, 0), |dst, tile| {
             assert_eq!(dst.len(), (tile.w * tile.h * 4) as usize);
             dst.fill(7);
             Ok(())
@@ -792,18 +814,75 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fitted_target_keeps_the_picture_aspect_at_any_window_size() {
+        // Whole pixels round the short side by up to 0.5 px, so 0.5% holds from about 100 px.
+        let tiles = [
+            (960, 540),
+            (1920, 1080),
+            (2400, 200),
+            (360, 2400),
+            (500, 500),
+            (3840, 1000),
+        ];
+        for src in [(1920, 1080), (2560, 1440), (640, 480), (1280, 960)] {
+            let want = src.0 as f64 / src.1 as f64;
+            for (w, h) in tiles {
+                let t = fit_target(src, (1, 1), TileSize { w, h });
+                assert!(
+                    t.w <= w && t.h <= h && (t.w == w || t.h == h),
+                    "{src:?} in {w}x{h}: {t:?}"
+                );
+                let got = f64::from(t.w) / f64::from(t.h);
+                assert!(
+                    (got / want - 1.0).abs() < 0.005,
+                    "{src:?} in {w}x{h}: {t:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fitted_target_uses_the_sample_aspect_ratio() {
+        // 704x576 PAL with 12:11 pixels is shown as 768x576, i.e. 4:3.
+        let t = fit_target((704, 576), (12, 11), TileSize { w: 1600, h: 600 });
+        assert_eq!(t, TileSize { w: 800, h: 600 });
+        // An unknown ratio (0/1) means square pixels.
+        let t = fit_target((1280, 720), (0, 1), TileSize { w: 1000, h: 1000 });
+        assert_eq!(t, TileSize { w: 1000, h: 563 });
+    }
+
+    #[test]
+    fn deliver_letterboxes_into_a_tile_of_another_shape() {
+        let slot = Arc::new(FrameSlot::default());
+        let (shared, mut parts) = test_output();
+        shared.set_slot(Some(slot.clone()));
+        shared
+            .target
+            .store(pack(TileSize { w: 960, h: 960 }), Relaxed);
+        let mut out = parts.output(&shared);
+        out.deliver((1280, 720), (1, 1), |dst, tile| {
+            assert_eq!(tile, TileSize { w: 960, h: 540 });
+            assert_eq!(dst.len(), 960 * 540 * 4);
+            Ok(())
+        })
+        .unwrap();
+        let f = slot.take().expect("frame in slot");
+        assert_eq!((f.width, f.height, f.stride), (960, 540, 3840));
+    }
+
+    #[test]
     fn invisible_or_slotless_still_counts_without_filling() {
         let (shared, mut parts) = test_output();
         shared.visible.store(false, Relaxed);
         parts
             .output(&shared)
-            .deliver((8, 8), |_, _| panic!("filled while invisible"))
+            .deliver((8, 8), (1, 1), |_, _| panic!("filled while invisible"))
             .unwrap();
         shared.visible.store(true, Relaxed);
         shared.set_slot(None);
         parts
             .output(&shared)
-            .deliver((8, 8), |_, _| panic!("filled without a slot"))
+            .deliver((8, 8), (1, 1), |_, _| panic!("filled without a slot"))
             .unwrap();
         assert_eq!(shared.frames(), 2);
     }

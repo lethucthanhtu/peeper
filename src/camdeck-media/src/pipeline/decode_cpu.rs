@@ -455,9 +455,13 @@ impl CpuDecoder {
             let frame = self.dec.frame();
             self.got_frame = true;
             // SAFETY: receive() returned Frame, so `frame` holds a decoded picture.
-            let src = unsafe { ((*frame).width as u32, (*frame).height as u32) };
+            let (src, sar) = unsafe {
+                let f = &*frame;
+                let sar = f.sample_aspect_ratio;
+                ((f.width as u32, f.height as u32), (sar.num, sar.den))
+            };
             let scaler = &mut self.scaler;
-            out.deliver(src, |dst, tile| {
+            out.deliver(src, sar, |dst, tile| {
                 // SAFETY: receive() returned Frame, so `frame` holds a decoded software frame.
                 unsafe { scaler.scale(frame, dst, tile.w, tile.h) }
             })?;
