@@ -10,7 +10,7 @@ use camdeck_core::backoff::Backoff;
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::{Error, MediaError};
 
-/// No frame for this long while `Live` (or `Opening`) is a stall.
+/// Live/Opening stall threshold.
 pub const STALL: Duration = Duration::from_secs(10);
 /// Healthy playback for this long resets the reconnect backoff.
 pub const HEALTHY_RESET: Duration = Duration::from_secs(60);
@@ -18,7 +18,7 @@ pub const HEALTHY_RESET: Duration = Duration::from_secs(60);
 pub const REFRESH_LEAD: Duration = Duration::from_secs(30);
 /// A make-before-break refresh that shows no first frame within this time is abandoned.
 pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
-/// A tile hidden for this long is paused and its stream closed.
+/// Hidden-tile pause threshold.
 pub const HIDDEN_PAUSE: Duration = Duration::from_secs(10);
 /// Retry interval while the secret store is unavailable.
 pub const SECRET_RETRY: Duration = Duration::from_secs(60);
@@ -887,7 +887,6 @@ mod tests {
                 (7, secs(30)),
             ]
         );
-        // Jitter is ±20 %.
         let mut mc = m();
         let State::Reconnecting { next_at, .. } = fail_once(&mut mc, t, 1.0) else {
             panic!()
@@ -902,7 +901,6 @@ mod tests {
         for _ in 0..4 {
             fail_once(&mut mc, t0, 0.5);
         }
-        // Reopen and play for 61 s.
         let (s, _) = mc.next(
             State::Opening { since: t0 },
             Event::FirstFrame,
@@ -955,7 +953,6 @@ mod tests {
         let (s, a) = mc.next(s, Event::Resume, t1, 0.5);
         assert_eq!(s, State::Opening { since: t1 });
         assert_eq!(a, vec![Open]);
-        // The next failure starts again at 1 s.
         let (s, _) = mc.next(s, Event::OpenErr(Error::Timeout), t1, 0.5);
         assert_eq!(
             s,
