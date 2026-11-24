@@ -6,6 +6,7 @@
 //! app loses focus egui clears the held keys, which sends `Stop`; the move timeout stops the
 //! camera otherwise. The speed pill picks how fast the camera turns.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, Stroke, Vec2};
@@ -179,7 +180,7 @@ pub fn ptz_tick_at(
     }
 }
 
-/// Per-tile PTZ state kept in egui memory between frames.
+/// Per-tile PTZ state kept between frames.
 #[derive(Clone, Copy, Debug, Default)]
 struct PtzMemory {
     held: HeldKeys,
@@ -187,13 +188,17 @@ struct PtzMemory {
     last_sent: Option<Duration>,
 }
 
-fn speed_id() -> egui::Id {
-    egui::Id::unique("camdeck.ptz.speed")
+/// Typed PTZ UI state owned by the app.
+#[derive(Clone, Debug, Default)]
+pub struct PtzState {
+    pub speed: PtzSpeed,
+    tiles: HashMap<DeviceId, PtzMemory>,
 }
 
-/// The PTZ speed shared by every tile.
-pub fn speed(ctx: &egui::Context) -> PtzSpeed {
-    ctx.data(|d| d.get_temp(speed_id())).unwrap_or_default()
+impl PtzState {
+    pub fn retain(&mut self, keep: impl Fn(&DeviceId) -> bool) {
+        self.tiles.retain(|id, _| keep(id));
+    }
 }
 
 /// PTZ overlay of one tile, drawn over the tile rect.
@@ -203,13 +208,14 @@ pub fn show(
     id: &DeviceId,
     caps: Option<&Capabilities>,
     tile: &OverlayCtx,
+    ptz_state: &mut PtzState,
 ) -> Vec<Msg> {
     let controls = caps.map(ptz_controls).unwrap_or_default();
     let mut msgs = Vec::new();
     let rect = tile.rect;
     let ctx = ui.ctx().clone();
-    let mem_id = egui::Id::unique(("camdeck.ptz", id));
-    let mut mem: PtzMemory = ctx.data(|d| d.get_temp(mem_id)).unwrap_or_default();
+    let speed_now = ptz_state.speed;
+    let mem = ptz_state.tiles.entry(id.clone()).or_default();
     // Stay visible while a move runs, even if the pointer slid off the tile.
     let show_chrome = tile.hovered || mem.last_sent.is_some();
 
@@ -237,9 +243,9 @@ pub fn show(
     } else {
         HeldKeys::default()
     };
-    let speed_now = speed(&ctx);
+    let mut next_speed = speed_now;
     let held = if show_chrome {
-        keys.union(pad(ui, id, rect, speed_now))
+        keys.union(pad(ui, id, rect, speed_now, &mut next_speed))
     } else {
         keys
     };
@@ -265,7 +271,7 @@ pub fn show(
     if mem.last_sent.is_some() {
         ctx.request_repaint_after(REPEAT);
     }
-    ctx.data_mut(|d| d.insert_temp(mem_id, mem));
+    ptz_state.speed = next_speed;
     msgs
 }
 
@@ -288,7 +294,13 @@ pub fn pad_radius(tile: Rect) -> f32 {
 
 /// The round pad, the zoom buttons and the speed pill in the bottom-right corner of the
 /// tile; returns what is held this frame.
-fn pad(ui: &mut egui::Ui, id: &DeviceId, tile: Rect, speed_now: PtzSpeed) -> HeldKeys {
+fn pad(
+    ui: &mut egui::Ui,
+    id: &DeviceId,
+    tile: Rect,
+    speed_now: PtzSpeed,
+    next_speed: &mut PtzSpeed,
+) -> HeldKeys {
     let r = pad_radius(tile);
     let centre = tile.max - egui::vec2(space::MD + r, space::MD + r);
     let pad_rect = Rect::from_center_size(centre, egui::vec2(2.0 * r, 2.0 * r));
@@ -400,8 +412,7 @@ fn pad(ui: &mut egui::Ui, id: &DeviceId, tile: Rect, speed_now: PtzSpeed) -> Hel
     }
     painter.galley(pill.min + pad_xy * 0.5, galley, color::TEXT);
     if pr.clicked() {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(speed_id(), speed_now.next()));
+        *next_speed = speed_now.next();
     }
     held
 }

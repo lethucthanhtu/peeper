@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use eframe::egui;
 use secrecy::SecretString;
@@ -17,6 +17,7 @@ use camdeck_bridge::host::supervisor::BridgeState;
 use camdeck_bridge::proto::methods::{FieldKind, LoginStep};
 use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_core::sync::lock;
 
 use super::DialogContext;
 use super::theme::{color, radius, space};
@@ -168,26 +169,33 @@ fn scan(root: &Path) -> Vec<Row> {
         .collect()
 }
 
-/// What the dialog remembers between frames.
+/// Dialog-local state for Bridges.
 #[derive(Default)]
-struct BridgesMemory {
+pub struct BridgesState {
     /// Manifests found on disk; `None` until the first scan.
     rows: Option<Vec<Row>>,
     /// Login form buffers: bridge id, then field name.
     buffers: HashMap<String, HashMap<String, String>>,
 }
 
-type Shared = Arc<Mutex<BridgesMemory>>;
-
-fn memory(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.bridges.memory"))
-            .clone()
-    })
+impl std::fmt::Debug for BridgesState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BridgesState")
+            .field("rows", &self.rows.as_ref().map(Vec::len))
+            .field("buffers", &"<redacted>")
+            .finish()
+    }
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
+impl BridgesState {
+    pub fn clear_buffers(&mut self) {
+        for fields in self.buffers.values_mut() {
+            for value in fields.values_mut() {
+                value.clear();
+            }
+        }
+        self.buffers.clear();
+    }
 }
 
 /// Body of the Bridges dialog window.
@@ -196,11 +204,8 @@ pub fn show(
     state: &AppState,
     dialogs: &DialogContext<'_>,
     cloud: &CloudSnapshot,
+    mem: &mut BridgesState,
 ) -> Vec<Msg> {
-    let ctx = ui.ctx().clone();
-    let shared = memory(&ctx);
-    let mut guard = lock(&shared);
-    let mem = &mut *guard;
     let mut msgs = Vec::new();
 
     if mem.rows.is_none() {
@@ -512,5 +517,18 @@ mod tests {
             "Thử lại sau 8 s"
         );
         assert_eq!(state_label(Some(BridgeState::Disabled)), "Đã tắt");
+    }
+
+    #[test]
+    fn bridges_state_redacts_and_clears_login_buffers() {
+        let mut st = BridgesState::default();
+        st.buffers
+            .entry("ezviz".into())
+            .or_default()
+            .insert("password".into(), "FAKE-LOGIN-SECRET".into());
+        assert!(!format!("{st:?}").contains("FAKE-LOGIN-SECRET"));
+
+        st.clear_buffers();
+        assert!(st.buffers.is_empty());
     }
 }

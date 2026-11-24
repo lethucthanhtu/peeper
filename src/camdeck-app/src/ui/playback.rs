@@ -4,8 +4,6 @@
 //! picker, centre video viewport with state overlays, and a 24-hour clickable timeline with
 //! segment chips at the bottom.
 
-use std::sync::{Arc, Mutex, PoisonError};
-
 use eframe::egui::{self, Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke};
 use time::{
     Date, Duration as TimeDuration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset,
@@ -33,19 +31,11 @@ const SNAP_SECS: i64 = 300;
 const MIN_BAR_W: f32 = 3.0;
 
 #[derive(Default)]
-struct PlaybackMemory {
+pub struct PlaybackUiState {
     textures: TileTextures,
     last_target: Option<TileSize>,
     last_key: Option<(DeviceId, Option<(i64, i64)>)>,
-}
-
-type Shared = Arc<Mutex<PlaybackMemory>>;
-
-fn memory(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.playback.mem"))
-            .clone()
-    })
+    card_actions_width: f32,
 }
 
 fn playback_tex_id() -> DeviceId {
@@ -179,6 +169,7 @@ pub fn show(
     state: &AppState,
     pb: &PlaybackState,
     tiles: &dyn TileSource,
+    mem: &mut PlaybackUiState,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let ctx = ui.ctx().clone();
@@ -210,7 +201,7 @@ pub fn show(
     );
 
     msgs.extend(top_bar(ui, top_rect, state, pb, tiles));
-    msgs.extend(video_area(ui, frame, video_rect, pb, tiles));
+    msgs.extend(video_area(ui, frame, video_rect, pb, tiles, mem));
     if show_timeline {
         msgs.extend(timeline_panel(ui, bottom_rect, pb));
     }
@@ -426,12 +417,10 @@ fn video_area(
     rect: Rect,
     pb: &PlaybackState,
     tiles: &dyn TileSource,
+    mem: &mut PlaybackUiState,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let ctx = ui.ctx().clone();
-    let shared = memory(&ctx);
-    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let mem = &mut *guard;
 
     let gl = frame.gl().cloned();
     let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
@@ -475,8 +464,6 @@ fn video_area(
         painter.image(tex, tile::fit(rect, w, h), uv, Color32::WHITE);
     }
 
-    drop(guard);
-
     match &pb.status {
         PlaybackStatus::Unsupported => {
             msgs.extend(state_card(
@@ -493,6 +480,7 @@ fn video_area(
                         (i18n::open_bridges(), Msg::OpenBridges),
                     ],
                 },
+                &mut mem.card_actions_width,
             ));
         }
         PlaybackStatus::Loading => {
@@ -507,6 +495,7 @@ fn video_area(
                     dim: false,
                     actions: Vec::new(),
                 },
+                &mut mem.card_actions_width,
             ));
         }
         PlaybackStatus::Failed(err) => {
@@ -524,6 +513,7 @@ fn video_area(
                         (i18n::playback_back_to_live(), Msg::ClosePlayback),
                     ],
                 },
+                &mut mem.card_actions_width,
             ));
         }
         PlaybackStatus::Ready if pb.segments.is_empty() => {
@@ -538,6 +528,7 @@ fn video_area(
                     dim: false,
                     actions: Vec::new(),
                 },
+                &mut mem.card_actions_width,
             ));
         }
         PlaybackStatus::Ready if pb.playing.is_none() => {
@@ -559,6 +550,7 @@ fn video_area(
                     dim: false,
                     actions,
                 },
+                &mut mem.card_actions_width,
             ));
         }
         PlaybackStatus::Ready => {
@@ -580,6 +572,7 @@ fn video_area(
                             dim: picture,
                             actions,
                         },
+                        &mut mem.card_actions_width,
                     ));
                 } else if !picture {
                     painter.text(
@@ -602,6 +595,7 @@ fn video_area(
                         dim: false,
                         actions: Vec::new(),
                     },
+                    &mut mem.card_actions_width,
                 ));
             }
         }
@@ -619,7 +613,12 @@ struct CardSpec<'a> {
     actions: Vec<(&'static str, Msg)>,
 }
 
-fn state_card(ui: &mut egui::Ui, rect: Rect, spec: CardSpec<'_>) -> Vec<Msg> {
+fn state_card(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    spec: CardSpec<'_>,
+    actions_width: &mut f32,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
     if spec.dim {
@@ -662,9 +661,7 @@ fn state_card(ui: &mut egui::Ui, rect: Rect, spec: CardSpec<'_>) -> Vec<Msg> {
             if !spec.actions.is_empty() {
                 ui.add_space(space::XS);
                 ui.horizontal(|ui| {
-                    let row_id = ui.scope_id().with("playback.card.actions");
-                    let prev_w: f32 = ui.data(|d| d.get_temp(row_id)).unwrap_or(0.0);
-                    ui.add_space(((ui.available_width() - prev_w) / 2.0).max(0.0));
+                    ui.add_space(((ui.available_width() - *actions_width) / 2.0).max(0.0));
                     let start = ui.cursor().left();
                     for (i, (label, msg)) in spec.actions.into_iter().enumerate() {
                         let btn = if i == 0 {
@@ -678,8 +675,7 @@ fn state_card(ui: &mut egui::Ui, rect: Rect, spec: CardSpec<'_>) -> Vec<Msg> {
                             msgs.push(msg);
                         }
                     }
-                    let used = ui.min_rect().right() - start;
-                    ui.data_mut(|d| d.insert_temp(row_id, used));
+                    *actions_width = ui.min_rect().right() - start;
                 });
             }
         });

@@ -12,7 +12,7 @@
 use std::ffi::OsString;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui;
@@ -25,6 +25,7 @@ use camdeck_config::import_done::{ImportDone, read_import_done};
 use camdeck_config::model::CameraConfig;
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_core::sync::lock;
 use camdeck_core::traits::DiscoveredDevice;
 use camdeck_lan::discovery::match_serials;
 
@@ -231,12 +232,10 @@ type ScanResult = Result<Vec<DiscoveredDevice>, String>;
 /// Filled by the scan task when it finishes.
 type ScanSlot = Arc<Mutex<Option<ScanResult>>>;
 
-/// What the dialog remembers between frames; reset when the dialog is reopened.
+/// Dialog-local state for Import; reset when the dialog is closed.
 #[derive(Default)]
-struct ImportMemory {
+pub struct ImportState {
     opened: bool,
-    /// `ctx.cumulative_pass_nr()` of the last frame that drew the dialog.
-    last_pass: u64,
     loaded: Option<Loaded>,
     /// `imported_at` of an earlier import, if `import-done.toml` exists.
     previous: Option<String>,
@@ -246,16 +245,13 @@ struct ImportMemory {
     found: Option<ScanResult>,
 }
 
-type Shared = Arc<Mutex<ImportMemory>>;
-
-fn memory(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.import.memory"))
-            .clone()
-    })
+impl ImportState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
-fn open(mem: &mut ImportMemory, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
+fn open(mem: &mut ImportState, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
     mem.opened = true;
     mem.previous = read_import_done(dialogs.data_dir).map(|d| d.imported_at);
     let loaded = load_studio(&studio_roots());
@@ -270,7 +266,7 @@ fn open(mem: &mut ImportMemory, ctx: &egui::Context, dialogs: &DialogContext<'_>
 }
 
 /// Starts a scan on the runtime; the result lands in `mem.found` via [`poll_scan`].
-fn start_scan(mem: &mut ImportMemory, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
+fn start_scan(mem: &mut ImportState, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
     mem.scan = None;
     mem.found = None;
     let Some(discovery) = dialogs.discovery.cloned() else {
@@ -283,18 +279,18 @@ fn start_scan(mem: &mut ImportMemory, ctx: &egui::Context, dialogs: &DialogConte
             .scan(SCAN_TIMEOUT)
             .await
             .map_err(|e| e.to_string());
-        *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        *lock(&out) = Some(result);
         ctx.request_repaint();
     });
     mem.scan = Some(slot);
 }
 
-fn poll_scan(mem: &mut ImportMemory) {
+fn poll_scan(mem: &mut ImportState) {
     if mem.found.is_some() {
         return;
     }
     if let Some(slot) = &mem.scan
-        && let Some(result) = slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+        && let Some(result) = lock(slot).take()
     {
         mem.found = Some(result);
     }
@@ -307,18 +303,14 @@ fn poll_scan(mem: &mut ImportMemory) {
 const RED: egui::Color32 = egui::Color32::from_rgb(220, 70, 70);
 
 /// Body of the Import dialog window.
-pub fn show(ui: &mut egui::Ui, _state: &AppState, dialogs: &DialogContext<'_>) -> Vec<Msg> {
+pub fn show(
+    ui: &mut egui::Ui,
+    _state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut ImportState,
+) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    let shared = memory(&ctx);
-    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let mem = &mut *guard;
 
-    // The dialog is not drawn while closed, so a gap in pass numbers means it was reopened.
-    let pass = ctx.cumulative_pass_nr();
-    if mem.opened && pass.saturating_sub(mem.last_pass) > 1 {
-        *mem = ImportMemory::default();
-    }
-    mem.last_pass = pass;
     if !mem.opened {
         open(mem, &ctx, dialogs);
     }
@@ -337,10 +329,10 @@ pub fn show(ui: &mut egui::Ui, _state: &AppState, dialogs: &DialogContext<'_>) -
 }
 
 /// Draws the dialog; returns the messages and whether "Quét lại" was pressed.
-fn draw(ui: &mut egui::Ui, mem: &mut ImportMemory, can_scan: bool) -> (Vec<Msg>, bool) {
+fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, bool) {
     let mut msgs = Vec::new();
     let mut rescan = false;
-    let ImportMemory {
+    let ImportState {
         loaded,
         previous,
         ips,

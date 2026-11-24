@@ -7,7 +7,6 @@
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui;
 
@@ -70,32 +69,30 @@ fn rejected_text(e: DirRejected) -> &'static str {
     }
 }
 
-/// What the dialog remembers between frames.
-#[derive(Default)]
-struct SettingsMemory {
+/// Dialog-local state for Settings.
+#[derive(Debug, Default)]
+pub struct SettingsState {
     /// Text in the snapshot folder field; reloaded from the state while `loaded` is false.
     input: String,
     loaded: bool,
     error: Option<DirRejected>,
 }
 
-type Shared = Arc<Mutex<SettingsMemory>>;
-
-fn memory(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.settings.memory"))
-            .clone()
-    })
+impl SettingsState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
 /// Body of the Settings dialog window.
-pub fn show(ui: &mut egui::Ui, state: &AppState, dialogs: &DialogContext<'_>) -> Vec<Msg> {
-    let ctx = ui.ctx().clone();
-    let shared = memory(&ctx);
-    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let mem = &mut *guard;
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut SettingsState,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
 
     ui.strong("Giải mã video");

@@ -19,7 +19,7 @@ use camdeck_core::traits::Discovery;
 
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
-use crate::ui::{self, DialogContext, bridges, import};
+use crate::ui::{self, DialogContext, UiState, bridges, import};
 use crate::wiring::{Runtime, apply};
 
 /// `Msg::OpenImport` on first start: a Studio profile is found under `roots` and no import
@@ -41,6 +41,7 @@ enum Phase {
 pub struct CamDeckApp {
     pub state: AppState,
     pub rt: Runtime,
+    pub ui: UiState,
     discovery: Option<Arc<dyn Discovery>>,
     bridge_states: bridges::StateLookup,
     /// Keeps the tokio runtime alive for the lifetime of the window.
@@ -63,6 +64,7 @@ impl CamDeckApp {
         CamDeckApp {
             state,
             rt,
+            ui: UiState::default(),
             discovery,
             bridge_states,
             _tokio: tokio,
@@ -138,8 +140,23 @@ impl eframe::App for CamDeckApp {
         let first = self.phase != Phase::Running;
         let incoming = self.incoming();
         self.dispatch(incoming);
-        let dialogs = self.dialog_context();
-        let msgs = ui::draw(ui, frame, &self.state, &self.rt.tiles, &dialogs);
+        let dialogs = DialogContext {
+            data_dir: self.rt.data_dir(),
+            store: &self.rt.store,
+            discovery: self.discovery.as_ref(),
+            runtime_handle: &self.rt.handle,
+            bridges_root: &self.rt.bridges_root,
+            bridge_states: &self.bridge_states,
+            login_steps: &self.rt.login_steps,
+        };
+        let msgs = ui::draw(
+            ui,
+            frame,
+            &self.state,
+            &self.rt.tiles,
+            &dialogs,
+            &mut self.ui,
+        );
         self.dispatch(msgs);
         if first {
             // The skeleton is painted first; then tiles, then bridges on the next frame.

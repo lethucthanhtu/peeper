@@ -8,7 +8,7 @@
 //! and the messages never carry it. Editing a camera never touches the stored secret unless
 //! the user asks: [`change_secret`] replaces it, [`clear_secret`] deletes it.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui;
@@ -17,6 +17,7 @@ use camdeck_config::model::CameraConfig;
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
 use camdeck_core::secret::{SecretError, SecretStore, SecretString};
+use camdeck_core::sync::lock;
 use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice};
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::presets::{preset, presets, suggest_preset};
@@ -359,10 +360,6 @@ fn spec_of(cfg: &CameraConfig) -> DeviceSpec {
 
 type Slot<T> = Arc<Mutex<T>>;
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[derive(Clone, Default)]
 enum ScanState {
     #[default]
@@ -382,7 +379,7 @@ enum TestState {
 
 /// Starts one scan on the runtime. A later scan replaces the slot, so an older one that
 /// finishes late writes into a slot nobody reads.
-fn start_scan(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut Memory) {
+fn start_scan(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut AddCameraState) {
     let Some(discovery) = dialogs.discovery.cloned() else {
         return;
     };
@@ -478,10 +475,7 @@ impl Status {
 }
 
 #[derive(Default)]
-struct Memory {
-    /// `ctx.cumulative_pass_nr()` of the last frame that drew the dialog. A gap means the
-    /// dialog was closed in between, so everything starts over.
-    last_pass: Option<u64>,
+pub struct AddCameraState {
     scan_started: bool,
     scan: Slot<ScanState>,
     test: Slot<TestState>,
@@ -495,17 +489,25 @@ struct Memory {
     status: Option<Status>,
 }
 
-type Shared = Arc<Mutex<Memory>>;
+impl std::fmt::Debug for AddCameraState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddCameraState")
+            .field("scan_started", &self.scan_started)
+            .field("form", &self.form)
+            .field("editing", &self.editing)
+            .field("new_secret", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
 
-fn memory(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.add_camera.memory"))
-            .clone()
-    })
+impl AddCameraState {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// Back to an empty "add" form. The scan result stays.
-fn reset_form(mem: &mut Memory) {
+fn reset_form(mem: &mut AddCameraState) {
     mem.form = CameraForm::default();
     mem.prev_preset.clear();
     mem.editing = None;
@@ -515,7 +517,7 @@ fn reset_form(mem: &mut Memory) {
     mem.test = Slot::default();
 }
 
-fn begin_edit(mem: &mut Memory, cam: &CameraView) {
+fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
     reset_form(mem);
     mem.form = CameraForm::from_view(cam);
     mem.prev_preset.clone_from(&mem.form.preset);
@@ -523,18 +525,15 @@ fn begin_edit(mem: &mut Memory, cam: &CameraView) {
 }
 
 /// Body of the Add camera dialog window.
-pub fn show(ui: &mut egui::Ui, state: &AppState, dialogs: &DialogContext<'_>) -> Vec<Msg> {
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    let shared = memory(&ctx);
-    let mut guard = lock(&shared);
-    let mem = &mut *guard;
     let mut msgs = Vec::new();
 
-    let pass = ctx.cumulative_pass_nr();
-    if mem.last_pass.is_none_or(|p| pass.saturating_sub(p) > 1) {
-        *mem = Memory::default();
-    }
-    mem.last_pass = Some(pass);
     if !mem.scan_started && dialogs.discovery.is_some() {
         mem.scan_started = true;
         start_scan(&ctx, dialogs, mem);
@@ -562,7 +561,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, dialogs: &DialogContext<'_>) ->
 }
 
 /// Existing LAN cameras with "Sửa" and "Xoá" (the second click confirms).
-fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut Memory, msgs: &mut Vec<Msg>) {
+fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, msgs: &mut Vec<Msg>) {
     let cams: Vec<&CameraView> = state
         .cameras
         .iter()
@@ -612,7 +611,7 @@ fn scan_section(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     dialogs: &DialogContext<'_>,
-    mem: &mut Memory,
+    mem: &mut AddCameraState,
 ) {
     if dialogs.discovery.is_none() {
         return;
@@ -683,7 +682,7 @@ fn text_row(ui: &mut egui::Ui, label: &str, buf: &mut String, width: f32) {
     ui.end_row();
 }
 
-fn form_section(ui: &mut egui::Ui, mem: &mut Memory) {
+fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) {
     let editing = mem.editing.is_some();
     ui.strong(if editing {
         "Sửa camera"
@@ -741,7 +740,7 @@ fn actions(
     ctx: &egui::Context,
     state: &AppState,
     dialogs: &DialogContext<'_>,
-    mem: &mut Memory,
+    mem: &mut AddCameraState,
     msgs: &mut Vec<Msg>,
 ) {
     let original = mem.editing.as_ref().and_then(|id| state.camera(id));
@@ -794,7 +793,7 @@ fn secret_section(
     ui: &mut egui::Ui,
     dialogs: &DialogContext<'_>,
     original: &CameraView,
-    mem: &mut Memory,
+    mem: &mut AddCameraState,
     msgs: &mut Vec<Msg>,
 ) {
     ui.separator();
@@ -834,7 +833,7 @@ fn secret_section(
 }
 
 /// The test result and the last status line.
-fn result_lines(ui: &mut egui::Ui, mem: &Memory) {
+fn result_lines(ui: &mut egui::Ui, mem: &AddCameraState) {
     match lock(&mem.test).clone() {
         TestState::Idle => {}
         TestState::Running => {
@@ -1168,5 +1167,24 @@ mod tests {
     #[test]
     fn debug_of_form_hides_the_secret() {
         assert!(!format!("{:?}", form(FAKE)).contains(FAKE));
+    }
+
+    #[test]
+    fn add_camera_state_redacts_secrets_and_resets() {
+        let mut st = AddCameraState {
+            form: form(FAKE),
+            new_secret: "FAKE-NEW-PASS".into(),
+            editing: Some(DeviceId::lan("cam-1")),
+            ..AddCameraState::default()
+        };
+        let dbg = format!("{st:?}");
+        assert!(!dbg.contains(FAKE));
+        assert!(!dbg.contains("FAKE-NEW-PASS"));
+
+        st.reset();
+        assert!(st.form.secret.is_empty());
+        assert!(st.new_secret.is_empty());
+        assert!(st.editing.is_none());
+        assert!(!st.scan_started);
     }
 }

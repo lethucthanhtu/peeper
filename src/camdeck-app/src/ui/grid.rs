@@ -2,10 +2,8 @@
 //!
 //! The 1/4/9/16 grid of the current page. It tells each tile its size in physical pixels,
 //! which tiles are visible and which stream to play, and uploads new frames to GL textures.
-//! Everything it remembers between frames lives in egui temp memory ([`GridMemory`]).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use eframe::egui;
@@ -134,17 +132,10 @@ pub struct GridMemory {
     visible: HashMap<DeviceId, bool>,
     /// F3 debug overlay.
     pub debug: bool,
+    /// The selected camera: the toolbar's snapshot and the arrow keys act on it.
+    pub selected: Option<DeviceId>,
     /// Session-password field buffers, cleared as soon as they are submitted.
     passwords: HashMap<DeviceId, String>,
-}
-
-type Shared = Arc<Mutex<GridMemory>>;
-
-fn memory(ctx: &egui::Context) -> Shared {
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Shared>(egui::Id::unique("camdeck.grid"))
-            .clone()
-    })
 }
 
 /// Where a per-tile overlay draws and how the user is pointing at that tile.
@@ -164,28 +155,15 @@ pub struct OverlayCtx {
 pub type Overlay<'a> =
     dyn FnMut(&mut egui::Ui, &DeviceId, &OverlayCtx, Option<&Capabilities>) -> Vec<Msg> + 'a;
 
-fn selected_id() -> egui::Id {
-    egui::Id::unique("camdeck.selected")
-}
-
-/// The selected camera: the toolbar's snapshot and the arrow keys act on it.
-pub fn selected(ctx: &egui::Context) -> Option<DeviceId> {
-    ctx.data(|d| d.get_temp::<DeviceId>(selected_id()))
-}
-
-/// Selects a camera (from a tile click or the sidebar).
-pub fn select(ctx: &egui::Context, id: &DeviceId) {
-    ctx.data_mut(|d| d.insert_temp(selected_id(), id.clone()));
-}
-
 /// Draws the grid with no per-tile overlay.
 pub fn show(
     ui: &mut egui::Ui,
     frame: &mut eframe::Frame,
     state: &AppState,
     tiles: &dyn TileSource,
+    mem: &mut GridMemory,
 ) -> Vec<Msg> {
-    show_with(ui, frame, state, tiles, &mut |_, _, _, _| Vec::new())
+    show_with(ui, frame, state, tiles, mem, &mut |_, _, _, _| Vec::new())
 }
 
 /// A bridge camera is the same camera as a LAN one when their serials match.
@@ -219,12 +197,10 @@ pub fn show_with(
     frame: &mut eframe::Frame,
     state: &AppState,
     tiles: &dyn TileSource,
+    mem: &mut GridMemory,
     overlay: &mut Overlay<'_>,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    let shared = memory(&ctx);
-    let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let mem = &mut *guard;
     let mut msgs = Vec::new();
 
     if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
@@ -238,6 +214,9 @@ pub fn show_with(
     mem.visible.retain(|id, _| known(id));
     mem.passwords.retain(|id, _| known(id));
     mem.choosers.retain(known);
+    if mem.selected.as_ref().is_some_and(|id| !known(id)) {
+        mem.selected = None;
+    }
     let gl = frame.gl().cloned();
     if let Some(gl) = &gl {
         mem.textures.retain(gl, known);
@@ -259,7 +238,7 @@ pub fn show_with(
     let now = Instant::now();
     let slots = state.page_slots();
     let rects = tile_rects(area, state.layout.grid, state.fullscreen);
-    let sel = selected(&ctx);
+    let sel = mem.selected.clone();
     let filled = |slot: usize| {
         slots
             .get(slot)
@@ -319,7 +298,7 @@ pub fn show_with(
             egui::Sense::click(),
         );
         if click.clicked() {
-            select(&ctx, &id);
+            mem.selected = Some(id.clone());
         }
         if click.double_clicked() {
             msgs.push(Msg::ToggleFullscreen(slot));
