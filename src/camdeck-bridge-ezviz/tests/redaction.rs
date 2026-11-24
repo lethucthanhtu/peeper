@@ -1,4 +1,4 @@
-//! No secret (password, sms code, session id, refresh session id) may reach a log line,
+//! No secret (password, sms code, image code, session id, refresh session id) may reach a log line,
 //! an error message or a Debug string. The sentinels below are fake.
 
 use std::sync::Arc;
@@ -20,6 +20,17 @@ const PASSWORD: &str = "SENTINEL-7f3a9c-DO-NOT-LEAK";
 const SMS_CODE: &str = "SENTINEL-SMS-41d8e0";
 const WRONG_PASSWORD: &str = "SENTINEL-WRONG-PASSWORD-5b21";
 const WRONG_SMS: &str = "SENTINEL-WRONG-SMS-9c07";
+const IMAGE_CODE: &str = "SENTINEL-IMAGE-CODE-e3b1";
+const WRONG_IMAGE_CODE: &str = "SENTINEL-WRONG-IMAGE-6a2f";
+/// Everything the user types in this file.
+const TYPED: [&str; 6] = [
+    PASSWORD,
+    SMS_CODE,
+    WRONG_PASSWORD,
+    WRONG_SMS,
+    IMAGE_CODE,
+    WRONG_IMAGE_CODE,
+];
 const PTZ_CAM: &str = "ezviz:FAKE0000001";
 
 fn sentinel_fixture() -> FakeFixture {
@@ -27,7 +38,8 @@ fn sentinel_fixture() -> FakeFixture {
         "accountId": "",
         "fields": {"account": "fake-user", "password": PASSWORD, "region": ""},
         "mfa": true,
-        "smsCode": SMS_CODE
+        "smsCode": SMS_CODE,
+        "captcha": IMAGE_CODE
     })
     .to_string();
     FakeFixture::from_json(&text).expect("fixture parses")
@@ -105,7 +117,8 @@ async fn login_flow_does_not_leak_secret() {
         .expect("login.start");
     let login_id = start["loginId"].clone();
 
-    // Wrong password, then the right one (which asks for the code), wrong code, right code.
+    // Wrong password, then the right one (sending the code needs the image answer), wrong
+    // image answer, right one, wrong code, right code.
     let step = wire
         .call(
             m::LOGIN_SUBMIT,
@@ -123,6 +136,23 @@ async fn login_flow_does_not_leak_secret() {
         )
         .await
         .expect("password step");
+    assert_eq!(step["fields"][0]["name"], "imageCode");
+    let step = wire
+        .call(
+            m::LOGIN_SUBMIT,
+            json!({"loginId": login_id, "values": {"imageCode": {"secret": WRONG_IMAGE_CODE}}}),
+        )
+        .await
+        .expect("wrong image answer re-prompts");
+    assert_eq!(step["fields"][0]["name"], "imageCode");
+    assert!(step["error"].is_string());
+    let step = wire
+        .call(
+            m::LOGIN_SUBMIT,
+            json!({"loginId": login_id, "values": {"imageCode": {"secret": IMAGE_CODE}}}),
+        )
+        .await
+        .expect("image step");
     assert_eq!(step["fields"][0]["name"], "smsCode");
     let step = wire
         .call(
@@ -202,7 +232,7 @@ async fn login_flow_does_not_leak_secret() {
         !lines.is_empty(),
         "the bridge logged nothing; is capture wired?"
     );
-    let forbidden: Vec<&str> = [PASSWORD, SMS_CODE, WRONG_PASSWORD, WRONG_SMS]
+    let forbidden: Vec<&str> = TYPED
         .into_iter()
         .chain(session_secrets.iter().map(String::as_str))
         .collect();
@@ -213,7 +243,7 @@ async fn login_flow_does_not_leak_secret() {
     }
     // Nothing the bridge sent back repeats what the user typed.
     for frame in &wire.raw {
-        for secret in [PASSWORD, SMS_CODE, WRONG_PASSWORD, WRONG_SMS] {
+        for secret in TYPED {
             assert!(!frame.contains(secret), "a reply echoed a typed secret");
         }
     }
@@ -221,10 +251,12 @@ async fn login_flow_does_not_leak_secret() {
 
 #[tokio::test]
 async fn session_and_request_debug_do_not_leak_secret() {
-    let req = login_request(PASSWORD, Some(SMS_CODE));
+    let mut req = login_request(PASSWORD, Some(SMS_CODE));
+    req.image_code = Some(SecretString::from(IMAGE_CODE.to_string()));
     let text = format!("{req:?}");
     assert!(!text.contains(PASSWORD));
     assert!(!text.contains(SMS_CODE));
+    assert!(!text.contains(IMAGE_CODE), "{text}");
     assert!(!text.contains("FAKE-FEATURE-CODE"), "{text}");
     assert!(!text.contains("fake-user"), "{text}");
 
@@ -254,8 +286,14 @@ async fn api_errors_do_not_leak_secret() {
         .login(&login_request(PASSWORD, Some(WRONG_SMS)))
         .await
         .expect_err("wrong code is rejected");
+    let mut wrong_image = login_request(PASSWORD, None);
+    wrong_image.image_code = Some(SecretString::from(WRONG_IMAGE_CODE.to_string()));
+    let bad_image = api
+        .send_mfa_code(&wrong_image)
+        .await
+        .expect_err("wrong image answer is rejected");
 
-    for err in [&bad_password, &bad_code] {
+    for err in [&bad_password, &bad_code, &bad_image] {
         let texts = [
             err.to_string(),
             format!("{err:?}"),
@@ -263,10 +301,11 @@ async fn api_errors_do_not_leak_secret() {
             format!("{:?}", rpc_err(err)),
         ];
         for text in texts {
-            for secret in [PASSWORD, SMS_CODE, WRONG_PASSWORD, WRONG_SMS] {
+            for secret in TYPED {
                 assert!(!text.contains(secret), "{text}");
             }
         }
     }
     assert!(matches!(bad_password, ApiError::Auth));
+    assert!(matches!(bad_image, ApiError::CaptchaRequired));
 }

@@ -119,12 +119,15 @@ pub fn login_done(id: &str) -> String {
 
 /// Banner after a bridge login failed.
 pub fn login_failed(id: &str, e: &Error) -> String {
-    if matches!(e, Error::Vendor { code, .. } if code == "1141") {
-        return format!(
-            "Đăng nhập {id} thất bại: EZVIZ yêu cầu nhập mã trong ảnh trước khi gửi mã xác minh (mã 1141). Hãy bấm Đăng nhập để thử lại hoặc đợi vài phút."
-        );
-    }
     format!("Đăng nhập {id} thất bại: {}.", error_kind(e))
+}
+
+/// Banner when a login submit did not reach the cloud; the same step stays open.
+pub fn login_retry(id: &str, e: &Error) -> String {
+    format!(
+        "Chưa gửi được thông tin đăng nhập {id}: {}. Hãy bấm Gửi để thử lại.",
+        error_kind(e)
+    )
 }
 
 /// Button that asks the bridge for a new CAPTCHA image.
@@ -629,14 +632,16 @@ mod tests {
     }
 
     #[test]
-    fn login_failed_1141_explains_captcha_and_hides_secret() {
+    fn login_retry_keeps_the_step_and_hides_vendor_text() {
+        assert_eq!(
+            login_retry("ezviz", &Error::Timeout),
+            "Chưa gửi được thông tin đăng nhập ezviz: hết thời gian chờ. Hãy bấm Gửi để thử lại."
+        );
         let e = Error::Vendor {
             code: "1141".into(),
             message: "SENTINEL-SECRET-TOKEN".into(),
         };
         let msg = login_failed("ezviz", &e);
-        assert!(msg.contains("1141"), "{msg}");
-        assert!(msg.contains("mã trong ảnh"), "{msg}");
         assert!(!msg.contains("SENTINEL-SECRET-TOKEN"), "{msg}");
     }
 

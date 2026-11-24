@@ -6,7 +6,6 @@
 //! are moved into the message (or dropped) and the buffers are emptied.
 
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -173,16 +172,11 @@ pub fn decode_login_image(image: &LoginImage) -> Option<egui::ColorImage> {
     ))
 }
 
-fn image_key(image: &LoginImage) -> u64 {
-    let mut h = DefaultHasher::new();
-    image.mime.hash(&mut h);
-    image.data.hash(&mut h);
-    h.finish()
-}
-
-/// The decoded CAPTCHA of one bridge, kept until the bridge sends another picture.
+/// The decoded CAPTCHA of one bridge's sign-in. A new picture only arrives in answer to a
+/// submit, and every submit drops this entry, so the login id is enough to tell pictures
+/// apart without hashing the image each frame.
 struct CaptchaTexture {
-    key: u64,
+    login_id: String,
     texture: Option<egui::TextureHandle>,
 }
 
@@ -190,10 +184,10 @@ fn captcha_texture(
     ctx: &egui::Context,
     cache: &mut HashMap<String, CaptchaTexture>,
     bridge_id: &str,
+    login_id: &str,
     image: &LoginImage,
 ) -> Option<egui::TextureHandle> {
-    let key = image_key(image);
-    if cache.get(bridge_id).is_none_or(|c| c.key != key) {
+    if cache.get(bridge_id).is_none_or(|c| c.login_id != login_id) {
         let texture = decode_login_image(image).map(|img| {
             ctx.load_texture(
                 format!("captcha-{bridge_id}"),
@@ -201,7 +195,13 @@ fn captcha_texture(
                 egui::TextureOptions::LINEAR,
             )
         });
-        cache.insert(bridge_id.to_owned(), CaptchaTexture { key, texture });
+        cache.insert(
+            bridge_id.to_owned(),
+            CaptchaTexture {
+                login_id: login_id.to_owned(),
+                texture,
+            },
+        );
     }
     cache.get(bridge_id).and_then(|c| c.texture.clone())
 }
@@ -457,7 +457,7 @@ fn login_form(
     let mut refresh = false;
     for (i, f) in fields.iter().enumerate() {
         if let Some(image) = &f.image {
-            let texture = captcha_texture(ui.ctx(), &mut mem.captcha, id, image);
+            let texture = captcha_texture(ui.ctx(), &mut mem.captcha, id, login_id, image);
             ui.horizontal(|ui| {
                 match texture {
                     Some(t) => {
@@ -502,16 +502,17 @@ fn login_form(
         bufs.values_mut().for_each(String::clear);
         msgs.push(Msg::BridgeLoginCancel(id.to_owned()));
         lock(dialogs.login_steps).remove(id);
-        mem.focused_login.remove(id);
+        mem.forget_login(id);
     } else if refresh {
         let values = take_refresh_values(&fields, bufs);
         msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
         lock(dialogs.login_steps).remove(id);
+        mem.captcha.remove(id);
     } else if clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open) {
         let values = take_login_values(&fields, bufs);
         msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
         lock(dialogs.login_steps).remove(id);
-        mem.focused_login.remove(id);
+        mem.forget_login(id);
     }
 }
 
@@ -966,23 +967,43 @@ mod tests {
     }
 
     #[test]
-    fn captcha_texture_is_reused_until_the_picture_changes() {
+    fn captcha_texture_is_reused_until_the_login_or_a_submit_changes_it() {
         let ctx = egui::Context::default();
         let mut cache = HashMap::new();
         let first = LoginImage {
             mime: "image/png".into(),
             data: png_base64(4, 2),
         };
-        let a = captcha_texture(&ctx, &mut cache, "ezviz", &first).unwrap();
-        let b = captcha_texture(&ctx, &mut cache, "ezviz", &first).unwrap();
+        let a = captcha_texture(&ctx, &mut cache, "ezviz", "l1", &first).unwrap();
+        let b = captcha_texture(&ctx, &mut cache, "ezviz", "l1", &first).unwrap();
         assert_eq!(a.id(), b.id());
 
         let second = LoginImage {
             mime: "image/png".into(),
             data: png_base64(5, 2),
         };
-        let c = captcha_texture(&ctx, &mut cache, "ezviz", &second).unwrap();
+        let c = captcha_texture(&ctx, &mut cache, "ezviz", "l2", &second).unwrap();
         assert_ne!(a.id(), c.id());
         assert_eq!(c.size(), [5, 2]);
+
+        // A submit drops the entry, so the next picture of the same login is decoded.
+        cache.remove("ezviz");
+        let d = captcha_texture(&ctx, &mut cache, "ezviz", "l2", &first).unwrap();
+        assert_eq!(d.size(), [4, 2]);
+    }
+
+    #[test]
+    fn cancelling_a_captcha_login_drops_its_picture() {
+        let ctx = egui::Context::default();
+        let mut mem = BridgesState::default();
+        let image = LoginImage {
+            mime: "image/png".into(),
+            data: png_base64(4, 2),
+        };
+        mem.focused_login.insert("ezviz".into(), "l1".into());
+        assert!(captcha_texture(&ctx, &mut mem.captcha, "ezviz", "l1", &image).is_some());
+        mem.forget_login("ezviz");
+        assert!(mem.captcha.is_empty());
+        assert!(mem.focused_login.is_empty());
     }
 }

@@ -106,10 +106,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The RPC error for a cloud error. The message never carries a secret.
 pub fn rpc_err(e: &ApiError) -> RpcError {
     let mut err = RpcError::new(e.rpc_code(), e.to_string());
-    match e {
-        ApiError::Vendor { code } => err.data = Some(json!({"vendorCode": code})),
-        ApiError::CaptchaRequired => err.data = Some(json!({"userAction": {"kind": "captcha"}})),
-        _ => {}
+    if let ApiError::Vendor { code } = e {
+        err.data = Some(json!({"vendorCode": code}));
     }
     err
 }
@@ -1341,11 +1339,5 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again["error"], ERR_CAPTCHA_UNAVAILABLE);
-    }
-
-    #[test]
-    fn rpc_err_flags_captcha_for_the_user() {
-        let err = rpc_err(&ApiError::CaptchaRequired);
-        assert_eq!(err.data, Some(json!({"userAction": {"kind": "captcha"}})));
     }
 }

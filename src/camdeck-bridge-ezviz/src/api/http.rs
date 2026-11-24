@@ -186,6 +186,35 @@ impl HttpApi {
         Ok((status, bytes.to_vec()))
     }
 
+    /// Like [`Self::exec_raw`], but stops reading once the body passes `max` bytes, so
+    /// an oversized reply is refused without buffering it.
+    async fn exec_capped(
+        &self,
+        rb: RequestBuilder,
+        max: usize,
+    ) -> Result<(StatusCode, Vec<u8>), ApiError> {
+        let too_large = || ApiError::Protocol("reply too large".into());
+        let mut response = rb.send().await.map_err(transport_error)?;
+        let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(ApiError::RateLimited);
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > max as u64)
+        {
+            return Err(too_large());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            if body.len() + chunk.len() > max {
+                return Err(too_large());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok((status, body))
+    }
+
     async fn exec(&self, rb: RequestBuilder) -> Result<Reply, ApiError> {
         let (status, bytes) = self.exec_raw(rb).await?;
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -305,10 +334,7 @@ impl HttpApi {
                 ("account", req.account.as_str()),
                 ("featureCode", req.feature_code.as_str()),
             ]);
-        let (status, bytes) = self.exec_raw(rb).await?;
-        if bytes.len() > MAX_CAPTCHA_BYTES {
-            return Err(ApiError::Protocol("captcha image too large".into()));
-        }
+        let (status, bytes) = self.exec_capped(rb, MAX_CAPTCHA_BYTES).await?;
         if status == StatusCode::OK
             && let Some(mime) = image_mime(&bytes)
         {

@@ -38,7 +38,7 @@ mod tiles;
 
 pub use cloud::CloudDevices;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
-use runtime::{LoginMaps, Notifier, on_login_step};
+use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
 use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, ptz_device_of};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
@@ -377,7 +377,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 let step = p
                     .submit_login(&pending.login_id, fields, &pending.secret_fields)
                     .await;
-                on_login_step(&maps, &id, step, &n);
+                on_login_submitted(&maps, &id, pending, step, &n);
             });
         }
         Effect::BridgeLoginCancel(id) => {
@@ -786,5 +786,44 @@ mod ptz_login_tests {
         assert!(lock(&maps.pending).is_empty());
         let msgs: Vec<Msg> = rx.try_iter().collect();
         assert!(msgs.iter().any(|m| matches!(m, Msg::CloseDialog)));
+    }
+
+    #[test]
+    fn unreachable_cloud_keeps_the_submitted_step_open() {
+        let maps = LoginMaps {
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            steps: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let (tx, rx) = mpsc::channel();
+        let n = Notifier {
+            tx,
+            repaint: Arc::new(|| {}),
+        };
+        on_login_step(&maps, "fake", Ok(user_input("L1")), &n);
+        // The dialog and the submit effect take both out when the user submits.
+        let pending = lock(&maps.pending).remove("fake").unwrap();
+        lock(&maps.steps).remove("fake");
+
+        on_login_submitted(&maps, "fake", pending, Err(Error::Timeout), &n);
+        assert!(matches!(
+            lock(&maps.steps).get("fake"),
+            Some(LoginStep::UserInput { login_id, .. }) if login_id == "L1"
+        ));
+        assert_eq!(lock(&maps.pending)["fake"].login_id, "L1");
+        let msgs: Vec<Msg> = rx.try_iter().collect();
+        assert!(!msgs.iter().any(|m| matches!(m, Msg::CloseDialog)));
+
+        // Any other failure ends the sign-in.
+        let pending = lock(&maps.pending).remove("fake").unwrap();
+        lock(&maps.steps).remove("fake");
+        on_login_submitted(
+            &maps,
+            "fake",
+            pending,
+            Err(Error::Auth { user_action: false }),
+            &n,
+        );
+        assert!(lock(&maps.steps).is_empty());
+        assert!(lock(&maps.pending).is_empty());
     }
 }

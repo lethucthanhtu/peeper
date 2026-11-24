@@ -76,6 +76,8 @@ pub struct BridgeRt {
 pub(super) struct PendingLogin {
     pub(super) login_id: String,
     pub(super) secret_fields: HashSet<String>,
+    /// The step the dialog shows, put back when a submit does not reach the cloud.
+    pub(super) step: LoginStep,
 }
 
 /// Everything effects act on, apart from [`AppState`].
@@ -398,11 +400,13 @@ pub(super) fn on_login_step(
     }
     let logins = &maps.pending;
     match step {
-        Ok(LoginStep::UserInput {
-            login_id,
-            fields,
-            error,
-        }) => {
+        Ok(
+            ref shown @ LoginStep::UserInput {
+                ref login_id,
+                ref fields,
+                ref error,
+            },
+        ) => {
             let secret_fields = fields
                 .iter()
                 .filter(|f| matches!(f.kind, FieldKind::Secret | FieldKind::Captcha))
@@ -411,8 +415,9 @@ pub(super) fn on_login_step(
             lock(logins).insert(
                 bridge_id.to_owned(),
                 PendingLogin {
-                    login_id,
+                    login_id: login_id.clone(),
                     secret_fields,
+                    step: shown.clone(),
                 },
             );
             if error.is_some() {
@@ -429,6 +434,26 @@ pub(super) fn on_login_step(
             maps.forget(bridge_id);
             n.banner(BannerKind::Error, i18n::login_failed(bridge_id, &e));
         }
+    }
+}
+
+/// Reports the answer to a submit of `pending`. When the cloud could not be reached the
+/// bridge keeps the sign-in on the same step, so the dialog shows that step again (with a
+/// CAPTCHA, the same picture) instead of making the user start over.
+pub(super) fn on_login_submitted(
+    maps: &LoginMaps,
+    bridge_id: &str,
+    pending: PendingLogin,
+    step: Result<LoginStep, Error>,
+    n: &Notifier,
+) {
+    match step {
+        Err(e @ (Error::Offline { .. } | Error::Timeout | Error::RateLimited { .. })) => {
+            lock(&maps.steps).insert(bridge_id.to_owned(), pending.step.clone());
+            lock(&maps.pending).insert(bridge_id.to_owned(), pending);
+            n.banner(BannerKind::Warning, i18n::login_retry(bridge_id, &e));
+        }
+        step => on_login_step(maps, bridge_id, step, n),
     }
 }
 

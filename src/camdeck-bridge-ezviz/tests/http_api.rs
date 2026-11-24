@@ -957,6 +957,78 @@ async fn captcha_json_error_maps_to_the_vendor_code() {
     assert!(matches!(err, ApiError::Protocol(_)));
 }
 
+/// A PNG signature padded with zeros to `len` bytes.
+fn padded_png(len: usize) -> Vec<u8> {
+    let mut body = FAKE_CAPTCHA_PNG[..8].to_vec();
+    body.resize(len, 0);
+    body
+}
+
+#[tokio::test]
+async fn captcha_over_one_mib_is_refused_and_at_the_cap_is_kept() {
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        "GET",
+        "/v3/captcha",
+        ResponseTemplate::new(200).set_body_bytes(padded_png((1 << 20) + 1)),
+    )
+    .await;
+    let err = expect_err(api(&server).captcha(&login_request(PASSWORD)).await);
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        "GET",
+        "/v3/captcha",
+        ResponseTemplate::new(200).set_body_bytes(padded_png(1 << 20)),
+    )
+    .await;
+    let image = api(&server)
+        .captcha(&login_request(PASSWORD))
+        .await
+        .unwrap();
+    assert_eq!(image.bytes.len(), 1 << 20);
+}
+
+/// A chunked reply has no Content-Length, so the cap must hold while the body streams.
+#[tokio::test]
+async fn chunked_captcha_over_one_mib_is_refused_while_streaming() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = sock.read(&mut buf).await.unwrap();
+            assert!(n > 0, "client closed early");
+            head.extend_from_slice(&buf[..n]);
+        }
+        let header =
+            "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ntransfer-encoding: chunked\r\n\r\n";
+        sock.write_all(header.as_bytes()).await.unwrap();
+        let chunk = padded_png(64 * 1024);
+        // Twice the cap; the client should hang up long before the end.
+        for _ in 0..32 {
+            let frame = [format!("{:x}\r\n", chunk.len()).as_bytes(), &chunk, b"\r\n"].concat();
+            if sock.write_all(&frame).await.is_err() {
+                return;
+            }
+        }
+        let _ = sock.write_all(b"0\r\n\r\n").await;
+    });
+
+    install_crypto_provider();
+    let api = HttpApi::with_base_url(&format!("http://{addr}")).unwrap();
+    let err = expect_err(api.captcha(&login_request(PASSWORD)).await);
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+    server.abort();
+}
+
 async fn mount_send_code_with_image(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/v3/users/checkcode/mt/unlogin/v5"))
