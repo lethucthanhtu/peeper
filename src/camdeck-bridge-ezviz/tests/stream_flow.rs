@@ -2,6 +2,7 @@
 //! named pipe, with the bridge executable standing in for the media helper
 //! (`--fake-helper`). Fake credentials only; nothing touches the EZVIZ cloud.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 #![cfg(windows)]
 
 use std::sync::Arc;

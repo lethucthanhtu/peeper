@@ -127,7 +127,9 @@ pub(crate) async fn read_record<R: AsyncRead + Unpin>(
         }
     })?;
     let ty = body[0];
-    let pts_us = u64::from_le_bytes(body[1..RECORD_HEADER].try_into().unwrap());
+    let mut pts = [0u8; 8];
+    pts.copy_from_slice(&body[1..RECORD_HEADER]);
+    let pts_us = u64::from_le_bytes(pts);
     body.drain(..RECORD_HEADER);
     Ok(Some(match ty {
         T_H264 => Record::Video {
@@ -452,6 +454,7 @@ fn current_user_sid() -> io::Result<String> {
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     let mut token = HANDLE::default();
+    // SAFETY: GetCurrentProcess returns a pseudo handle; `token` is a valid out pointer.
     unsafe {
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
             .map_err(|e| io::Error::other(format!("open process token: {e}")))?;
@@ -459,6 +462,7 @@ fn current_user_sid() -> io::Result<String> {
     struct HandleGuard(HANDLE);
     impl Drop for HandleGuard {
         fn drop(&mut self) {
+            // SAFETY: `self.0` is the token handle OpenProcessToken opened; it is closed only here.
             unsafe {
                 let _ = CloseHandle(self.0);
             }
@@ -467,6 +471,7 @@ fn current_user_sid() -> io::Result<String> {
     let _guard = HandleGuard(token);
 
     let mut len = 0u32;
+    // SAFETY: A size query: no buffer, `len` is a valid out pointer.
     unsafe {
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
     }
@@ -474,6 +479,7 @@ fn current_user_sid() -> io::Result<String> {
         return Err(io::Error::last_os_error());
     }
     let mut buf = vec![0u8; len as usize];
+    // SAFETY: `buf` is `len` bytes long, as GetTokenInformation asked for.
     unsafe {
         GetTokenInformation(
             token,
@@ -485,14 +491,18 @@ fn current_user_sid() -> io::Result<String> {
         .map_err(|e| io::Error::other(format!("get token user: {e}")))?;
     }
 
+    // SAFETY: GetTokenInformation filled `buf` with a TOKEN_USER; `buf` outlives the reference.
     let token_user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
     let mut sid_pwstr = windows::core::PWSTR::null();
+    // SAFETY: The SID points into `buf`, which is alive; `sid_pwstr` is a valid out pointer.
     unsafe {
         ConvertSidToStringSidW(token_user.User.Sid, &mut sid_pwstr)
             .map_err(|e| io::Error::other(format!("convert sid to string: {e}")))?;
     }
+    // SAFETY: ConvertSidToStringSidW returned a NUL-terminated wide string.
     let sid_str = unsafe { sid_pwstr.to_string() }
         .map_err(|e| io::Error::other(format!("decode sid string: {e}")))?;
+    // SAFETY: `sid_pwstr` came from ConvertSidToStringSidW and is freed once, here.
     unsafe {
         LocalFree(Some(HLOCAL(sid_pwstr.0 as _)));
     }
@@ -506,6 +516,7 @@ struct PipeSecurity {
 
 impl Drop for PipeSecurity {
     fn drop(&mut self) {
+        // SAFETY: `self.sd` came from ConvertStringSecurityDescriptorToSecurityDescriptorW and is freed once.
         unsafe {
             if !self.sd.0.is_null() {
                 windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(
@@ -530,6 +541,7 @@ impl PipeSecurity {
         let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
 
         let mut sd = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; `sd` is a valid out pointer.
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 PCWSTR(wide.as_ptr()),
@@ -552,6 +564,7 @@ impl PipeSecurity {
 
 fn new_server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
     let mut sec = PipeSecurity::for_current_user()?;
+    // SAFETY: `sec` outlives the call and holds a valid SECURITY_ATTRIBUTES for it.
     unsafe {
         ServerOptions::new()
             .access_inbound(true)
@@ -1217,6 +1230,7 @@ mod tests {
         let handle = HANDLE(server.as_raw_handle() as _);
 
         let mut p_sd = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `handle` is the live pipe handle; `p_sd` is a valid out pointer.
         let ret = unsafe {
             GetSecurityInfo(
                 handle,
@@ -1232,6 +1246,7 @@ mod tests {
         assert!(ret.is_ok(), "GetSecurityInfo failed: {ret:?}");
 
         let mut sddl_pwstr = windows::core::PWSTR::null();
+        // SAFETY: `p_sd` came from GetSecurityInfo; `sddl_pwstr` is a valid out pointer.
         unsafe {
             ConvertSecurityDescriptorToStringSecurityDescriptorW(
                 p_sd,
@@ -1242,7 +1257,9 @@ mod tests {
             )
             .unwrap();
         }
+        // SAFETY: The conversion above returned a NUL-terminated wide string.
         let sddl = unsafe { sddl_pwstr.to_string().unwrap() };
+        // SAFETY: Both buffers were allocated by the calls above and are freed once, here.
         unsafe {
             LocalFree(Some(HLOCAL(sddl_pwstr.0 as _)));
             LocalFree(Some(HLOCAL(p_sd.0)));

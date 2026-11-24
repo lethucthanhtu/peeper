@@ -68,8 +68,10 @@ impl Ini {
                     name: name.trim().to_owned(),
                     entries: Vec::new(),
                 });
-            } else if let Some((key, value)) = line.split_once('=') {
-                let current = sections.last_mut().expect("at least one section");
+            } else if let Some((key, value)) = line.split_once('=')
+                && let Some(current) = sections.last_mut()
+            {
+                // `sections` starts with the unnamed section, so there is always a last one.
                 current
                     .entries
                     .push((key.trim().to_owned(), unquote(value.trim()).to_owned()));

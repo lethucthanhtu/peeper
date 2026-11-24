@@ -73,6 +73,10 @@ fn now_rfc3339() -> String {
     rfc3339(OffsetDateTime::now_utc())
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "RFC 3339 formats every UTC time in range"
+)]
 fn rfc3339(t: OffsetDateTime) -> String {
     t.format(&Rfc3339).expect("UTC timestamps always format")
 }
@@ -185,7 +189,7 @@ where
         count += 1;
         match Message::parse(&frame) {
             Err(error) => {
-                log("warn", "unparseable message", json!({"code": error.code}));
+                log("warn", "unparsable message", json!({"code": error.code}));
                 shared
                     .send(&[Message::ErrorResponse {
                         id: Id::Null,

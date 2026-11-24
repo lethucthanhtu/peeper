@@ -201,7 +201,7 @@ where
         };
         match Message::parse(&frame) {
             Err(error) => {
-                log("warn", "unparseable message", json!({"code": error.code}));
+                log("warn", "unparsable message", json!({"code": error.code}));
                 peer.send(&[Message::ErrorResponse {
                     id: Id::Null,
                     error,

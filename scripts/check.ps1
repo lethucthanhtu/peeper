@@ -29,6 +29,8 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 
 Invoke-Step 'fmt' { cargo fmt --all -- --check }
 Invoke-Step 'clippy' { cargo clippy --workspace --all-targets --all-features -- -D warnings }
+Invoke-Step 'typos' { typos }
+Invoke-Step 'machete' { cargo machete src tests helpers }
 Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-default-features }
 # Each bridge is built in its own cargo run: one run with camdeck-app would unify the reqwest
 # features and put rustls into camdeck.exe (ADR-0012). The runs build the crates' bins

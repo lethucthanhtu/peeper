@@ -1,6 +1,7 @@
 //! `HttpApi` against a wiremock server. Fake credentials and fake serials only;
 //! nothing here contacts an EZVIZ host.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;

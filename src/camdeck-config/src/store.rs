@@ -1,7 +1,7 @@
 //! Owner: T6. Load and save with corrupt-file backup.
 //!
 //! - Missing file: defaults.
-//! - Unparseable file (bad TOML, wrong types, bad `version`): renamed to
+//! - Unparsable file (bad TOML, wrong types, bad `version`): renamed to
 //!   `<name>.bak-YYYYMMDD-HHMMSS` (UTC; `-2`, `-3`, … if taken), the newest 3 backups are kept,
 //!   defaults load and `backup` names the file for the banner.
 //! - Newer `version`: parsed best-effort and opened read-only; saving it is refused.

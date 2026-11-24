@@ -15,7 +15,6 @@ default = ["host"]
 host = [
     "dep:base64",
     "dep:camdeck-core",
-    "dep:fastrand",
     "dep:futures",
     "dep:getrandom",
     "dep:secrecy",
@@ -45,7 +44,6 @@ tokio = { workspace = true, features = ["io-util"] }
 
 base64 = { workspace = true, optional = true }
 camdeck-core = { workspace = true, optional = true }
-fastrand = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 secrecy = { workspace = true, optional = true }

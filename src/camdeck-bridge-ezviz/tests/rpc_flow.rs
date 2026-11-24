@@ -1,6 +1,7 @@
 //! The bridge's JSON-RPC surface, driven in-process over `tokio::io::duplex` against the
 //! fake cloud. Fake credentials only.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use std::sync::Arc;
 use std::time::Duration;
 

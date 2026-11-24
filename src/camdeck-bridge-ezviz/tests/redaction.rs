@@ -1,6 +1,7 @@
 //! No secret (password, sms code, image code, session id, refresh session id) may reach a log line,
 //! an error message or a Debug string. The sentinels below are fake.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use std::sync::Arc;
 use std::time::Duration;
 

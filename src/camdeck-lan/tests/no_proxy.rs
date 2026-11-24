@@ -6,6 +6,7 @@
 //! The repo runs tests with `cargo nextest` (a process per test), and this file holds a
 //! single test, so setting the environment here cannot race with another test.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::sync::Arc;

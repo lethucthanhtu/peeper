@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::proto::codes::{INVALID_REQUEST, PARSE_ERROR};
 
 /// A JSON-RPC request id: an integer, a string, or `null` (only in error replies to
-/// unparseable input).
+/// unparsable input).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Id {
@@ -137,6 +137,7 @@ impl Message {
     }
 
     /// Serializes the message to a frame body.
+    #[allow(clippy::expect_used, reason = "a Message holds only JSON values")]
     pub fn to_vec(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("a Message always serializes")
     }

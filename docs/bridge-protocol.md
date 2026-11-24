@@ -90,7 +90,7 @@ hides the sign-in button; only `captcha_sms` shows captcha images in the login f
 - **Concurrency.** A bridge MUST read stdin continuously and MUST be able to answer `$/ping`
   while other requests are in progress (for example a slow `login.submit`). Requests MAY be
   answered out of order.
-- **Unparseable input.** A message that is not valid JSON MUST be answered with −32700 and
+- **Unparsable input.** A message that is not valid JSON MUST be answered with −32700 and
   `"id": null`; the receiver MUST stay alive. (The core additionally treats invalid JSON
   from a bridge as a protocol violation, §12.)
 - **Unknown fields** in any object MUST be ignored by the receiver. Unknown notifications

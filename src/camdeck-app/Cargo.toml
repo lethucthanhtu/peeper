@@ -6,9 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Same as [workspace.lints] (Cargo cannot mix `workspace = true` with local lints).
+# Same clippy lints as [workspace.lints.clippy]; Cargo cannot mix `workspace = true` with the local lints.cargo below.
 [lints.clippy]
-all = "warn"
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
 
 # Task 1 pre-declares the dependencies that T20a-T23 fill in; drop this once they land.
 [lints.cargo]
@@ -66,3 +71,7 @@ camdeck-core = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true
+
+# Pre-declared by Task 1 like lints.cargo above; drop once the code uses them.
+[package.metadata.cargo-machete]
+ignored = ["hex", "sha2"]

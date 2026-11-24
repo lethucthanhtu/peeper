@@ -957,6 +957,10 @@ ADR-0011). What it reads ([studio §4]):
 Runner: `cargo nextest run --workspace` (process per test, which matters once FFmpeg global
 init is in the suite; [stack "Testing"]). Gate: `cargo deny check` (licenses, bans,
 advisories) and `cargo audit` in CI. Tests use fake credentials only (AGENTS.md).
+`scripts/check.ps1` also runs `typos` (spelling) and `cargo machete` (unused dependencies),
+and clippy with `[workspace.lints.clippy]`: no `unwrap`/`expect` outside tests (a true
+invariant takes a local `#[allow(.., reason = "..")]`), no `dbg!`, no `todo!`, and a
+`// SAFETY:` comment on every `unsafe` block.
 
 | Layer | Where | What | External needs |
 |---|---|---|---|
@@ -989,7 +993,7 @@ Owner rule: all software is installed on **E:**, never C:. The list follows
 | LLVM / libclang | `E:\Applications\LLVM` (`LIBCLANG_PATH`) | bindgen for `ffmpeg-sys-next` |
 | FFmpeg LGPL **shared** (BtbN `win64-lgpl-shared`, version pinned in the fetch script) | `tools/ffmpeg/` in the repo checkout, git-ignored, fetched by a script | `FFMPEG_DIR` points here. DLLs ship next to `camdeck.exe` and stay replaceable (LGPL). The `/DELAYLOAD` names in §4.7 follow the pinned version |
 | MediaMTX | `tools/mediamtx/`, git-ignored | integration tests only |
-| cargo-nextest, cargo-deny, cargo-audit | in `CARGO_HOME` (E:) | — |
+| cargo-nextest, cargo-deny, cargo-audit, typos-cli, cargo-machete | in `CARGO_HOME` (E:) | `cargo install --locked typos-cli cargo-machete` |
 
 Never put anything under `E:\Applications\Ezviz Studio` (read-only evidence).
 

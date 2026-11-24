@@ -108,6 +108,13 @@ pub struct Accounts {
     alarm_poll_interval: Mutex<std::time::Duration>,
 }
 
+/// A wire struct as JSON. These structs hold only strings, numbers and string-keyed
+/// maps, which serde_json always serializes.
+#[allow(clippy::expect_used, reason = "serializing a wire struct cannot fail")]
+fn wire<T: serde::Serialize>(v: T) -> Value {
+    serde_json::to_value(v).expect("a wire struct always serializes")
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -181,7 +188,7 @@ fn text<'a>(values: &'a BTreeMap<String, LoginValue>, name: &str) -> Option<&'a 
 }
 
 fn step_value(step: &LoginStep) -> Value {
-    serde_json::to_value(step).expect("a login step always serializes")
+    wire(step)
 }
 
 /// The next form and the sign-in state to keep (`None` once it is complete).
@@ -522,7 +529,7 @@ impl Accounts {
             message: message.map(str::to_string),
             block_auto_reconnect,
         };
-        let params = serde_json::to_value(state).expect("account state serializes");
+        let params = wire(state);
         self.notify.notify(m::ACCOUNT_STATE, params).await;
     }
 
@@ -561,13 +568,12 @@ impl Accounts {
 
     async fn emit_deltas(&self, deltas: Vec<Delta>) {
         for d in deltas {
-            let params = serde_json::to_value(DevicesChanged {
+            let params = wire(DevicesChanged {
                 account_id: Some(d.account_id),
                 added: d.added,
                 updated: d.updated,
                 removed: d.removed,
-            })
-            .expect("devices.changed serializes");
+            });
             self.notify.notify(m::DEVICES_CHANGED, params).await;
         }
     }
@@ -611,7 +617,7 @@ impl Accounts {
                     credentials: fresh.to_credentials(),
                     r#ref: None,
                 };
-                let params = serde_json::to_value(update).expect("credentials update serializes");
+                let params = wire(update);
                 self.notify
                     .notify(m::ACCOUNT_CREDENTIALS_UPDATED, params)
                     .await;
@@ -734,10 +740,9 @@ impl Accounts {
     pub fn subscribe_events(&self) -> Value {
         let mut id = lock(&self.subscription_id);
         let sid = id.get_or_insert_with(|| Uuid::new_v4().to_string()).clone();
-        serde_json::to_value(SubscriptionParams {
+        wire(SubscriptionParams {
             subscription_id: sid,
         })
-        .expect("subscription params serialize")
     }
 
     /// `events.unsubscribe`. Never called by this bridge's own core driver in v1 (ADR-0016);
@@ -782,7 +787,7 @@ impl Accounts {
             mime: pic.mime.to_string(),
             data: B64.encode(&pic.bytes),
         };
-        Ok(serde_json::to_value(result).expect("snapshot result serializes"))
+        Ok(wire(result))
     }
 
     /// One alarm poll of every connected account: fetches the newest page since each
@@ -828,7 +833,7 @@ impl Accounts {
                 subscription_id: sid.clone(),
                 alarm: record.wire,
             };
-            let params = serde_json::to_value(note).expect("event.alarm serializes");
+            let params = wire(note);
             self.notify.notify(m::EVENT_ALARM, params).await;
         }
     }

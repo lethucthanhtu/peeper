@@ -807,7 +807,7 @@
           "type": "null"
         }
       ],
-      "description": "A JSON-RPC request id: an integer, a string, or `null` (only in error replies to\nunparseable input)."
+      "description": "A JSON-RPC request id: an integer, a string, or `null` (only in error replies to\nunparsable input)."
     },
     "IncompatibleData": {
       "description": "`data` of the −32001 Incompatible error.",

@@ -34,6 +34,10 @@ pub struct Report {
 }
 
 impl Report {
+    #[allow(
+        clippy::expect_used,
+        reason = "the report holds only numbers and strings"
+    )]
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("report serializes")
     }

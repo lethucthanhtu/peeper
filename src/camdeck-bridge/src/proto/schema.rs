@@ -161,6 +161,7 @@ pub fn schema_json() -> String {
         "$defs": Value::Object(defs),
         "x-camdeck-methods": Value::Object(methods.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()),
     });
+    #[allow(clippy::expect_used, reason = "a serde_json Value always serializes")]
     let mut out = serde_json::to_string_pretty(&sorted(root)).expect("schema serializes");
     out.push('\n');
     out

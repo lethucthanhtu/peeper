@@ -50,6 +50,7 @@ fn default_token() -> String {
 
 impl Default for Fixture {
     /// Same content as `tests/fixtures/fake-account.json`.
+    #[allow(clippy::expect_used, reason = "the built-in fixture is a constant")]
     fn default() -> Self {
         Self::from_json(
             r#"{"accountId":"acc-1","fields":{"username":"fake-user","password":"FAKE-PASSWORD"},"streams":{"CAM-0001":{"main":"rtsp://127.0.0.1:8554/fake1-main","sub":"rtsp://127.0.0.1:8554/fake1-sub"}}}"#,

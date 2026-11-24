@@ -1,0 +1,24 @@
+# typos (spell check) config, run by scripts/check.ps1.
+[files]
+extend-exclude = [
+    "*.ulaw",
+    "*.html",
+    "docs/recon/",
+    "docs/reviews/",
+    "docs/spikes/",
+    "docs/superpowers/",
+    "spikes/",
+]
+
+[default.extend-words]
+# RTP single-time aggregation packet (RFC 6184).
+stap = "stap"
+# EZVIZ product-number prefix.
+pn = "pn"
+# tasklist /FO (output format).
+fo = "fo"
+# Exp-Golomb ue(v) reader (H.264/HEVC).
+ue = "ue"
+# Test serials and Latin-1 sample text.
+ba = "ba"
+caf = "caf"

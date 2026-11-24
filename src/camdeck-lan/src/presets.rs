@@ -54,6 +54,10 @@ impl From<RawPreset> for UrlPreset {
 /// All presets, parsed once from the embedded `presets.toml`.
 pub fn presets() -> &'static [UrlPreset] {
     static PRESETS: OnceLock<Vec<UrlPreset>> = OnceLock::new();
+    #[allow(
+        clippy::expect_used,
+        reason = "the file is embedded and checked by tests"
+    )]
     PRESETS.get_or_init(|| {
         let file: PresetFile = toml::from_str(include_str!("../presets.toml"))
             .expect("embedded presets.toml is valid (checked by tests)");

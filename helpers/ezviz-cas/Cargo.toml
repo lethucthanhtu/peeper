@@ -34,3 +34,7 @@ features = [
 
 [lints.clippy]
 all = "warn"
+
+# The md-5 crate is imported as `md5`, which cargo-machete does not map back.
+[package.metadata.cargo-machete]
+ignored = ["md-5"]

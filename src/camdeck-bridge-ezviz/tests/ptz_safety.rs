@@ -1,6 +1,7 @@
 //! The PTZ safety rules, end to end: a camera must never keep moving after the caller
 //! is gone. Real time, short timeouts. Fake credentials only.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use std::sync::Arc;
 use std::time::Duration;
 

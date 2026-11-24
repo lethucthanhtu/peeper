@@ -91,7 +91,7 @@ impl PsDemux {
         self.buf.extend_from_slice(data);
         self.parse(false);
         if self.buf.len() > MAX_BUF {
-            // Unparseable garbage: drop it rather than grow without bound.
+            // Unparsable garbage: drop it rather than grow without bound.
             self.skipped += self.buf.len() as u64;
             self.buf.clear();
         }
