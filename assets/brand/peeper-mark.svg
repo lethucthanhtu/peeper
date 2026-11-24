@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="t">
+  <title id="t">Peeper</title>
+  <!-- A house that is also a chat bubble (tail bottom-left), with one lit window.
+       Edges sit on a 4-unit grid so the 16, 32 and 64 px renders land on whole pixels. -->
+  <path fill="#2563D9" d="M32 4Q34.2 4 36 5.4L58 21.8Q60 23.3 60 25.8V48Q60 56 52 56H20L4 62 8.6 51.2Q4 49.5 4 44V25.8Q4 23.3 6 21.8L28 5.4Q29.8 4 32 4Z"/>
+  <rect x="16" y="28" width="32" height="20" rx="6" fill="#FFB938"/>
+</svg>
