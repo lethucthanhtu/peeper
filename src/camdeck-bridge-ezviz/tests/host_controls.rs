@@ -1,0 +1,196 @@
+//! Quick controls end to end: the core's `QuickControls` seam on a `BridgeProvider` device,
+//! through the host supervisor and the SDK, to this bridge running in-process on the fake
+//! cloud. Fake credentials only; nothing here contacts an EZVIZ host or a real camera.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use camdeck_bridge::host::manifest::{Manifest, discover};
+use camdeck_bridge::host::provider::{
+    BridgeAccounts, BridgeProvider, InMemoryBridgeAccounts, LoginStep,
+};
+use camdeck_bridge::host::spawner::{Child, ChildControl, ChildHandle, Spawner};
+use camdeck_bridge::host::supervisor::{BridgeState, Supervisor, SupervisorTuning};
+use camdeck_bridge_ezviz::api::CloudApi;
+use camdeck_bridge_ezviz::api::fake::{FakeApi, FakeCall, FakeFixture};
+use camdeck_bridge_ezviz::rpc::{ServeOpts, serve};
+use camdeck_core::caps::QuickControl;
+use camdeck_core::error::Error;
+use camdeck_core::secret::{InMemorySecretStore, SecretString};
+use camdeck_core::traits::{Device, Provider};
+
+/// Runs the bridge in-process over duplex pipes instead of spawning the exe.
+struct InProcess(Arc<FakeApi>);
+
+struct Never;
+
+impl ChildControl for Never {
+    fn kill(&self) {}
+    fn wait(&self) -> futures_like::BoxFuture<'static, Option<i32>> {
+        Box::pin(std::future::pending())
+    }
+    fn pid(&self) -> u32 {
+        1
+    }
+}
+
+/// `ChildControl::wait`'s boxed future, without a `futures` dependency.
+mod futures_like {
+    pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+}
+
+impl Spawner for InProcess {
+    fn spawn(&self, _m: &Manifest, _d: &Path, _a: &[String]) -> std::io::Result<Child> {
+        let (core_w, bridge_r) = tokio::io::duplex(1 << 16);
+        let (bridge_w, core_r) = tokio::io::duplex(1 << 16);
+        let api: Arc<dyn CloudApi> = self.0.clone();
+        tokio::spawn(serve(bridge_r, bridge_w, api, ServeOpts::default()));
+        Ok(Child {
+            stdin: Box::new(core_w),
+            stdout: Box::new(core_r),
+            stderr: Box::new(tokio::io::empty()),
+            handle: ChildHandle::new(Never),
+        })
+    }
+}
+
+fn manifest(root: &Path) -> Manifest {
+    let dir = root.join("ezviz");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("bridge.toml"), include_str!("../bridge.toml")).unwrap();
+    std::fs::write(dir.join("camdeck-bridge-ezviz.exe"), b"not run").unwrap();
+    discover(root, &|_| true).remove(0)
+}
+
+/// A provider signed in to the fake cloud, and its two cameras (PTZ first).
+async fn signed_in(
+    api: &Arc<FakeApi>,
+    root: &Path,
+) -> (BridgeProvider, Arc<dyn Device>, Arc<dyn Device>) {
+    let manifest = manifest(root);
+    let store = Arc::new(InMemorySecretStore::default());
+    let accounts = Arc::new(InMemoryBridgeAccounts::new());
+    let replay = Arc::new(BridgeAccounts::new(
+        "ezviz".into(),
+        store.clone(),
+        accounts.clone(),
+    ));
+    let serial = manifest.serial.clone();
+    let sup = Supervisor::start(
+        manifest,
+        root.join("data"),
+        Arc::new(InProcess(api.clone())),
+        replay,
+        root.join("logs"),
+        SupervisorTuning::default(),
+    );
+    let mut state = sup.state();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while *state.borrow_and_update() != BridgeState::Running {
+            state.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the bridge starts");
+    let provider = BridgeProvider::new(sup, "ezviz".into(), store, accounts, serial);
+
+    let LoginStep::UserInput { login_id, .. } = provider.start_login().await.unwrap() else {
+        panic!("expected a user_input step");
+    };
+    let values = BTreeMap::from([
+        ("account".to_string(), SecretString::from("fake-user")),
+        ("password".to_string(), SecretString::from("FAKE-PASSWORD")),
+        ("region".to_string(), SecretString::from("")),
+    ]);
+    let secret = HashSet::from(["password".to_string()]);
+    let step = provider
+        .submit_login(&login_id, values, &secret)
+        .await
+        .unwrap();
+    assert!(matches!(step, LoginStep::Complete { .. }), "{step:?}");
+
+    // The account connects in the background; the cameras appear once it has.
+    let devices = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(d) = provider.devices().await
+                && d.len() == 2
+            {
+                return d;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the cameras are listed");
+    let (ptz, fixed): (Vec<_>, Vec<_>) = devices
+        .into_iter()
+        .partition(|d| d.capabilities().controls.siren);
+    (provider, ptz[0].clone(), fixed[0].clone())
+}
+
+#[tokio::test]
+async fn quick_controls_round_trip_through_host_and_sdk() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, _fixed) = signed_in(&api, root.path()).await;
+
+    let controls = ptz
+        .quick_controls()
+        .expect("the PTZ camera has quick controls");
+    let offered: Vec<_> = QuickControl::ALL
+        .into_iter()
+        .filter(|c| c.supported_by(&ptz.capabilities().controls))
+        .collect();
+    assert_eq!(offered, QuickControl::ALL);
+
+    assert!(!controls.get(QuickControl::Privacy).await.unwrap());
+    assert!(controls.set(QuickControl::Privacy, true).await.unwrap());
+    assert!(controls.get(QuickControl::Privacy).await.unwrap());
+    assert_eq!(api.switch_state("FAKE0000001", 7), Some(true));
+
+    assert!(controls.get(QuickControl::Tracking).await.unwrap());
+    assert!(!controls.set(QuickControl::Tracking, false).await.unwrap());
+    assert_eq!(api.switch_state("FAKE0000001", 650), Some(false));
+
+    assert!(controls.set(QuickControl::Siren, true).await.unwrap());
+    assert!(controls.get(QuickControl::Siren).await.unwrap());
+    assert!(!controls.set(QuickControl::Siren, false).await.unwrap());
+    assert!(api.calls().contains(&FakeCall::Siren {
+        serial: "FAKE0000001".into(),
+        on: false
+    }));
+
+    assert!(controls.set(QuickControl::ImageFlip, true).await.unwrap());
+    assert!(controls.set(QuickControl::AlarmLight, true).await.unwrap());
+    assert_eq!(api.switch_state("FAKE0000001", 303), Some(true));
+}
+
+#[tokio::test]
+async fn the_host_refuses_unflagged_controls_and_reports_vendor_errors() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, fixed) = signed_in(&api, root.path()).await;
+
+    // The fixed camera offers privacy (its sleep switch) and nothing else.
+    let controls = fixed.quick_controls().expect("privacy is flagged");
+    assert!(matches!(
+        controls.set(QuickControl::Siren, true).await,
+        Err(Error::NotSupported { .. })
+    ));
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|c| matches!(c, FakeCall::Siren { .. }))
+    );
+    assert!(controls.set(QuickControl::Privacy, true).await.unwrap());
+    assert_eq!(api.switch_state("FAKE0000002", 21), Some(true));
+
+    // A vendor failure comes back as an error; the switch keeps its old state.
+    api.fail_controls("2003");
+    let ptz = ptz.quick_controls().unwrap();
+    assert!(ptz.set(QuickControl::Privacy, true).await.is_err());
+    assert_eq!(api.switch_state("FAKE0000001", 7), Some(false));
+}

@@ -39,6 +39,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 camdeck-bridge = { workspace = true, features = ["host"] }
+camdeck-core = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true

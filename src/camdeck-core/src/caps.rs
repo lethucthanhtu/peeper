@@ -202,6 +202,39 @@ pub struct ControlCaps {
     pub clip_export: bool,
 }
 
+/// An on/off quick control a device may offer (bridge protocol §8.1 switch keys).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QuickControl {
+    Privacy,
+    Tracking,
+    Siren,
+    AlarmLight,
+    ImageFlip,
+}
+
+impl QuickControl {
+    /// Every control, in the order a UI shows them.
+    pub const ALL: [Self; 5] = [
+        Self::Privacy,
+        Self::Tracking,
+        Self::AlarmLight,
+        Self::ImageFlip,
+        Self::Siren,
+    ];
+
+    /// True if `caps` flags this control.
+    #[must_use]
+    pub fn supported_by(self, caps: &ControlCaps) -> bool {
+        match self {
+            Self::Privacy => caps.privacy,
+            Self::Tracking => caps.tracking,
+            Self::Siren => caps.siren,
+            Self::AlarmLight => caps.alarm_light,
+            Self::ImageFlip => caps.image_flip,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeviceSettingsCaps {
     pub reboot: bool,
@@ -253,5 +286,22 @@ mod tests {
             serde_json::to_string(&DecodeMode::default()).unwrap(),
             r#""auto""#
         );
+    }
+
+    #[test]
+    fn quick_controls_follow_their_flag() {
+        let none = ControlCaps::default();
+        assert!(QuickControl::ALL.iter().all(|c| !c.supported_by(&none)));
+        let some = ControlCaps {
+            privacy: true,
+            siren: true,
+            night_vision: true,
+            ..ControlCaps::default()
+        };
+        let on: Vec<_> = QuickControl::ALL
+            .into_iter()
+            .filter(|c| c.supported_by(&some))
+            .collect();
+        assert_eq!(on, [QuickControl::Privacy, QuickControl::Siren]);
     }
 }

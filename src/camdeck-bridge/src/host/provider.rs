@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use camdeck_core::caps::{
     AudioCaps, Capabilities, CapabilityKind, Codec, ControlCaps, DeviceInfo, DeviceSettingsCaps,
-    EventCaps, EventKind, LiveCaps, PlaybackCaps, PtzCaps, SnapshotCaps, StreamId, StreamInfo,
+    EventCaps, EventKind, LiveCaps, PlaybackCaps, PtzCaps, QuickControl, SnapshotCaps, StreamId,
+    StreamInfo,
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
@@ -22,7 +23,7 @@ use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
     AlarmEvent, BoxFuture, Device, DeviceSpec, Events, Image, LiveStream, Playback,
     PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities, ProviderEvent,
-    ProviderHealth, Ptz, PtzVelocity, Snapshot, StreamSession,
+    ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamSession,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -943,6 +944,50 @@ impl Device for BridgeDevice {
 
     fn events(&self) -> Option<&dyn Events> {
         self.caps.events.is_some().then_some(self as &dyn Events)
+    }
+
+    fn quick_controls(&self) -> Option<&dyn QuickControls> {
+        let any = QuickControl::ALL
+            .iter()
+            .any(|c| c.supported_by(&self.caps.controls));
+        (any && self.inner.sup.has_feature(m::FEATURE_SETTINGS))
+            .then_some(self as &dyn QuickControls)
+    }
+}
+
+/// The `settings.*` key behind a quick control.
+fn setting_key(c: QuickControl) -> SettingKey {
+    match c {
+        QuickControl::Privacy => SettingKey::Privacy,
+        QuickControl::Tracking => SettingKey::Tracking,
+        QuickControl::Siren => SettingKey::Siren,
+        QuickControl::AlarmLight => SettingKey::AlarmLight,
+        QuickControl::ImageFlip => SettingKey::ImageFlip,
+    }
+}
+
+fn as_switch(v: SettingValue) -> Result<bool, Error> {
+    match v {
+        SettingValue::Switch(on) => Ok(on),
+        other => Err(Error::Protocol(format!(
+            "expected an on/off value, got {:?}",
+            other.value_type()
+        ))),
+    }
+}
+
+impl QuickControls for BridgeDevice {
+    fn get(&self, control: QuickControl) -> BoxFuture<'_, Result<bool, Error>> {
+        Box::pin(async move { as_switch(self.setting_get(setting_key(control)).await?) })
+    }
+
+    fn set(&self, control: QuickControl, on: bool) -> BoxFuture<'_, Result<bool, Error>> {
+        Box::pin(async move {
+            as_switch(
+                self.setting_set(setting_key(control), SettingValue::Switch(on))
+                    .await?,
+            )
+        })
     }
 }
 

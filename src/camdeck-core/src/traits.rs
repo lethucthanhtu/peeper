@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use url::Url;
 
-use crate::caps::{Capabilities, DeviceInfo, EventKind, StreamId};
+use crate::caps::{Capabilities, DeviceInfo, EventKind, QuickControl, StreamId};
 use crate::error::Error;
 use crate::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId, SessionId};
 use crate::secret::SecretString;
@@ -116,6 +116,10 @@ pub trait Device: Send + Sync {
         None
     }
     fn events(&self) -> Option<&dyn Events> {
+        None
+    }
+    /// Present when the device flags at least one [`QuickControl`].
+    fn quick_controls(&self) -> Option<&dyn QuickControls> {
         None
     }
 }
@@ -247,6 +251,15 @@ pub trait Snapshot: Send + Sync {
     /// Device-side snapshot (ONVIF GetSnapshotUri, bridge `snapshot.get`). Optional:
     /// the default snapshot path encodes a decoded frame.
     fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>>;
+}
+
+/// On/off quick controls (privacy, tracking, siren, alarm light, picture flip). Each call
+/// is `NotSupported` unless the device's `ControlCaps` flags the control.
+pub trait QuickControls: Send + Sync {
+    /// The current state.
+    fn get(&self, control: QuickControl) -> BoxFuture<'_, Result<bool, Error>>;
+    /// Turns the control on or off and returns the state now in effect.
+    fn set(&self, control: QuickControl, on: bool) -> BoxFuture<'_, Result<bool, Error>>;
 }
 
 /// A device's alarm history (ADR-0016). New alarms arrive as `ProviderEvent::Alarm`;

@@ -737,6 +737,7 @@ dependencies = [
  "base64 0.23.1",
  "camdeck-bridge",
  "camdeck-bridge-sdk",
+ "camdeck-core",
  "md-5",
  "reqwest",
  "rustls",
