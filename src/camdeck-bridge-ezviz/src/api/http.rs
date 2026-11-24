@@ -22,7 +22,7 @@ use super::wire::{
     LoginPayload, PagelistPayload, RefreshPayload, meta_code, supports_ptz, usable_ip,
 };
 use super::{
-    ApiError, BoxFut, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest,
+    ApiError, BoxFut, CaptchaImage, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest,
     PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
 
@@ -43,6 +43,11 @@ const CU_NAME: &str = "SGFzc2lv";
 
 const LOGIN_PATH: &str = "/v3/users/login/v5";
 const SEND_CODE_PATH: &str = "/v3/sms/nologin/checkcode";
+/// The send-code call that carries an `imageCode`; the legacy one above has no such field.
+const SEND_CODE_WITH_IMAGE_PATH: &str = "/v3/users/checkcode/mt/unlogin/v5";
+const CAPTCHA_PATH: &str = "/v3/captcha";
+/// Larger challenge images are refused.
+const MAX_CAPTCHA_BYTES: usize = 1 << 20;
 const REFRESH_PATH: &str = "/v3/apigateway/login";
 const LOGOUT_PATH: &str = "/v3/users/logout/v2";
 const PAGELIST_PATH: &str = "/v3/userdevices/v1/resources/pagelist";
@@ -171,13 +176,18 @@ impl HttpApi {
         }
     }
 
-    async fn exec(&self, rb: RequestBuilder) -> Result<Reply, ApiError> {
+    async fn exec_raw(&self, rb: RequestBuilder) -> Result<(StatusCode, Vec<u8>), ApiError> {
         let response = rb.send().await.map_err(transport_error)?;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError::RateLimited);
         }
         let bytes = response.bytes().await.map_err(transport_error)?;
+        Ok((status, bytes.to_vec()))
+    }
+
+    async fn exec(&self, rb: RequestBuilder) -> Result<Reply, ApiError> {
+        let (status, bytes) = self.exec_raw(rb).await?;
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         Ok(Reply { status, body })
     }
@@ -224,6 +234,9 @@ impl HttpApi {
         if let Some(code) = sms_code {
             form.push(("smsCode", code));
         }
+        if let Some(code) = &req.image_code {
+            form.push(("imageCode", code.expose_secret()));
+        }
         let rb = self
             .builder(Method::POST, host, LOGIN_PATH, &req.feature_code, None)?
             .form(&form);
@@ -244,20 +257,68 @@ impl HttpApi {
                 6002 => return Ok(LoginOutcome::MfaRequired),
                 1011 | 1012 => return Err(ApiError::MfaWrong),
                 1013 | 1014 | 1226 => return Err(ApiError::Auth),
+                1015 | 1101 | 1141 => return Err(ApiError::CaptchaRequired),
                 other => return Err(map_code(other)),
             }
         }
         Err(ApiError::Protocol("too many region redirects".into()))
     }
 
+    /// Without an image code this is the legacy call; with one it is the call that
+    /// carries the answer to `GET /v3/captcha` (pyezvizapi `_send_code_request`).
     async fn send_mfa_code_impl(&self, req: &LoginRequest) -> Result<(), ApiError> {
         let host = self.login_host(req);
-        let rb = self
-            .builder(Method::POST, &host, SEND_CODE_PATH, &req.feature_code, None)?
-            .form(&[("from", req.account.as_str()), ("bizType", "TERMINAL_BIND")]);
+        let rb = match &req.image_code {
+            None => self
+                .builder(Method::POST, &host, SEND_CODE_PATH, &req.feature_code, None)?
+                .form(&[("from", req.account.as_str()), ("bizType", "TERMINAL_BIND")]),
+            Some(image_code) => self
+                .builder(
+                    Method::POST,
+                    &host,
+                    SEND_CODE_WITH_IMAGE_PATH,
+                    &req.feature_code,
+                    None,
+                )?
+                .form(&[
+                    ("from", req.account.as_str()),
+                    ("bizType", "TERMINAL_BIND"),
+                    ("msgType", MFA_LOGIN_CHANNEL),
+                    ("imageCode", image_code.expose_secret()),
+                ]),
+        };
         let reply = self.exec(rb).await?;
         match reply.code()? {
             200 => Ok(()),
+            1101 | 1141 => Err(ApiError::CaptchaRequired),
+            other => Err(map_code(other)),
+        }
+    }
+
+    /// `GET /v3/captcha` answers with the image itself. The cloud ties the challenge
+    /// to account and feature code, so the follow-up call must reuse both.
+    async fn captcha_impl(&self, req: &LoginRequest) -> Result<CaptchaImage, ApiError> {
+        let host = self.login_host(req);
+        let rb = self
+            .builder(Method::GET, &host, CAPTCHA_PATH, &req.feature_code, None)?
+            .query(&[
+                ("account", req.account.as_str()),
+                ("featureCode", req.feature_code.as_str()),
+            ]);
+        let (status, bytes) = self.exec_raw(rb).await?;
+        if bytes.len() > MAX_CAPTCHA_BYTES {
+            return Err(ApiError::Protocol("captcha image too large".into()));
+        }
+        if status == StatusCode::OK
+            && let Some(mime) = image_mime(&bytes)
+        {
+            return Ok(CaptchaImage { mime, bytes });
+        }
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        match (Reply { status, body }).code()? {
+            200 => Err(ApiError::Protocol(
+                "captcha reply is not a PNG or JPEG".into(),
+            )),
             other => Err(map_code(other)),
         }
     }
@@ -447,6 +508,10 @@ impl CloudApi for HttpApi {
         Box::pin(self.send_mfa_code_impl(req))
     }
 
+    fn captcha<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<CaptchaImage, ApiError>> {
+        Box::pin(self.captcha_impl(req))
+    }
+
     fn refresh<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>> {
         Box::pin(self.refresh_impl(s))
     }
@@ -529,6 +594,16 @@ fn map_code(code: i64) -> ApiError {
     }
 }
 
+fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
 fn md5_hex(input: &str) -> String {
     Md5::digest(input.as_bytes())
         .iter()
@@ -602,6 +677,15 @@ mod tests {
         assert!(!valid_serial("a/b"));
         assert!(!valid_serial("a?b=c"));
         assert!(!valid_serial(&"A".repeat(65)));
+    }
+
+    #[test]
+    fn image_mime_accepts_png_and_jpeg_only() {
+        assert_eq!(image_mime(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(image_mime(b"GIF89a"), None);
+        assert_eq!(image_mime(b"{\"meta\":{}}"), None);
+        assert_eq!(image_mime(b""), None);
     }
 
     #[test]

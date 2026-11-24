@@ -751,6 +751,7 @@ mod ptz_login_tests {
                 name: "password".into(),
                 label: "Mật khẩu".into(),
                 kind: FieldKind::Secret,
+                image: None,
             }],
             error: None,
         }

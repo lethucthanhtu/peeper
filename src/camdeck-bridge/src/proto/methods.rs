@@ -381,6 +381,27 @@ pub struct LoginField {
     pub label: String,
     /// Field kind.
     pub kind: FieldKind,
+    /// Image the user reads the answer from; set on `captcha` fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<LoginImage>,
+}
+
+/// An image shown with a login field. `Debug` hides the bytes.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginImage {
+    /// `image/png` or `image/jpeg`.
+    pub mime: String,
+    /// Standard base64 of the image file.
+    pub data: String,
+}
+
+impl std::fmt::Debug for LoginImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginImage")
+            .field("mime", &self.mime)
+            .field("data", &format_args!("<{} base64 chars>", self.data.len()))
+            .finish()
+    }
 }
 
 /// Login field kind.
@@ -391,6 +412,9 @@ pub enum FieldKind {
     Text,
     /// Submitted as a [`SecretValue`].
     Secret,
+    /// The answer to the field's `image`, shown as plain text and submitted as a
+    /// [`SecretValue`]. An empty answer asks for a new image.
+    Captcha,
 }
 
 /// What a `display_and_wait` step shows.

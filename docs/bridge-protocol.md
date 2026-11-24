@@ -209,7 +209,14 @@ Step shapes ([bridge §2.4]):
   "credentials": { "token": { "secret": "..." } } }
 ```
 
-Fields of `kind: "secret"` are submitted as `Secret` objects. On `complete` the core stores
+Field kinds are `text`, `secret` and `captcha`. A `captcha` field carries
+`"image": { "mime": "image/png|image/jpeg", "data": "<standard base64 of the file>" }`; the UI
+shows the picture above a plain-text input and a "Tải mã khác" button. Submitting the field
+empty asks the bridge for a new picture (it returns the same step with a new `image`); a wrong
+answer also returns the step with a new `image` and `error` set. Fields of `kind: "secret"` and
+`kind: "captcha"` are submitted as `Secret` objects, and neither the answer nor the image is
+logged. An RPC error whose `data.userAction` is `{ "kind": "captcha" }` means the vendor wants a
+CAPTCHA that the bridge could not put in a login step. On `complete` the core stores
 each `credentials` value in Credential Manager under `bridge/<bridgeId>/<accountId>/<name>`
 and forgets the plaintext. If Credential Manager is unavailable, the account works for the
 current run only and the UI says so; nothing is written to disk. `display_and_wait` is
@@ -497,7 +504,7 @@ Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<ca
 | `password` | Mật khẩu | yes |
 | `region` | Khu vực (để trống nếu không rõ) | no |
 
-When EZVIZ asks for a second factor, `login.submit` returns a second `user_input` step with one secret field, `smsCode`. A wrong code returns the same step again with `error` set. When `send_mfa_code` or `login` returns vendor code `1141` (CAPTCHA required), the bridge keeps the login step open and returns a Vietnamese error with retry guidance (and `rpc_err` populates `data.vendorCode` for −32050 vendor errors per §10).
+When EZVIZ asks for a second factor, `login.submit` returns a second `user_input` step with one secret field, `smsCode`. A wrong code returns the same step again with `error` set. When sending the code (vendor code `1141`) or login itself (`1015`) needs a CAPTCHA, `login.submit` returns a `user_input` step with one `captcha` field, `imageCode`, labelled "Nhập mã trong ảnh", holding the image from EZVIZ (§6.1). The right answer retries the original request (the code is sent and the `smsCode` step follows, or login goes on); a wrong one returns a new image with an error. If the image cannot be fetched, the password step comes back with a Vietnamese error. Other vendor errors keep `data.vendorCode` for −32050 per §10. Wire details are in `docs/recon/ezviz-protocols.md` §8.7.
 
 **Credentials.** The `complete` step carries the credential names `sessionId`, `refreshSessionId`, `apiDomain` and `featureCode`. The core stores them as in §6.1. The password is never stored. When the bridge refreshes the session it sends the new values with `account.credentialsUpdated`.
 

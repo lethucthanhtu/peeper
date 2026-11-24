@@ -17,19 +17,21 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use camdeck_bridge::proto::codes;
 use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
     self as m, AccountState, AccountStateKind, CredentialsUpdated, DevicesChanged, FieldKind,
-    LoginField, LoginStep, LoginValue, SecretValue, WireDevice,
+    LoginField, LoginImage, LoginStep, LoginValue, SecretValue, WireDevice,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::{
-    ApiError, BoxFut, CloudApi, CloudPreset, LoginOutcome, LoginRequest, PtzAction, PtzDirection,
-    Session, account_id_for, mask_account,
+    ApiError, BoxFut, CaptchaImage, CloudApi, CloudPreset, LoginOutcome, LoginRequest, PtzAction,
+    PtzDirection, Session, account_id_for, mask_account,
 };
 use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id};
 use crate::log::log;
@@ -43,7 +45,11 @@ const MSG_OFFLINE: &str = "Không kết nối được tới EZVIZ";
 const ERR_WRONG_LOGIN: &str = "Sai tài khoản hoặc mật khẩu";
 const ERR_MISSING_LOGIN: &str = "Nhập tài khoản và mật khẩu";
 const ERR_WRONG_CODE: &str = "Mã xác minh không đúng";
-const ERR_CAPTCHA_REQUIRED: &str = "EZVIZ yêu cầu xác thực CAPTCHA khi gửi mã xác minh (mã 1141). Hãy mở ứng dụng EZVIZ trên điện thoại để đăng nhập hoặc xác nhận một lần, hoặc đợi vài phút rồi bấm Gửi để thử lại.";
+const ERR_WRONG_CAPTCHA: &str = "Mã trong ảnh không đúng, hãy nhập mã trong ảnh mới";
+/// Shown when the cloud asks for an image challenge but its image cannot be loaded.
+const ERR_CAPTCHA_UNAVAILABLE: &str = "EZVIZ yêu cầu nhập mã trong ảnh nhưng không tải được ảnh. Hãy đợi vài phút rồi bấm Gửi để thử lại.";
+/// Name of the image challenge answer field.
+const CAPTCHA_FIELD: &str = "imageCode";
 
 /// Where the account manager sends notifications. The RPC layer implements it by writing
 /// the notification to stdout in order with the replies.
@@ -52,14 +58,23 @@ pub trait Notify: Send + Sync + 'static {
     fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()>;
 }
 
-/// A pending sign-in that already passed the password step and waits for the code.
-struct PendingCode {
-    request: LoginRequest,
+/// One `login.start`, by the form the user sees next.
+enum Login {
+    Password,
+    /// The password was accepted and a verification code was sent.
+    Code(LoginRequest),
+    /// The cloud wants an image challenge answered before `retry` runs again.
+    Captcha {
+        request: LoginRequest,
+        retry: CaptchaFor,
+    },
 }
 
-/// One `login.start`. `awaiting_code` is set once the cloud asked for a verification code.
-struct Login {
-    awaiting_code: Option<PendingCode>,
+/// The call an image challenge answer is attached to.
+#[derive(Clone, Copy)]
+enum CaptchaFor {
+    SendCode,
+    Login,
 }
 
 struct Account {
@@ -91,8 +106,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The RPC error for a cloud error. The message never carries a secret.
 pub fn rpc_err(e: &ApiError) -> RpcError {
     let mut err = RpcError::new(e.rpc_code(), e.to_string());
-    if let ApiError::Vendor { code } = e {
-        err.data = Some(json!({"vendorCode": code}));
+    match e {
+        ApiError::Vendor { code } => err.data = Some(json!({"vendorCode": code})),
+        ApiError::CaptchaRequired => err.data = Some(json!({"userAction": {"kind": "captcha"}})),
+        _ => {}
     }
     err
 }
@@ -106,6 +123,7 @@ fn field(name: &str, label: &str, kind: FieldKind) -> LoginField {
         name: name.to_string(),
         label: label.to_string(),
         kind,
+        image: None,
     }
 }
 
@@ -133,6 +151,20 @@ fn code_form(login_id: &str, error: Option<&str>) -> LoginStep {
     }
 }
 
+fn captcha_form(login_id: &str, image: &CaptchaImage, error: Option<&str>) -> LoginStep {
+    LoginStep::UserInput {
+        login_id: login_id.to_string(),
+        fields: vec![LoginField {
+            image: Some(LoginImage {
+                mime: image.mime.to_string(),
+                data: B64.encode(&image.bytes),
+            }),
+            ..field(CAPTCHA_FIELD, "Nhập mã trong ảnh", FieldKind::Captcha)
+        }],
+        error: error.map(str::to_string),
+    }
+}
+
 /// A submitted value as text, whether it came as plain text or as a secret.
 fn text<'a>(values: &'a BTreeMap<String, LoginValue>, name: &str) -> Option<&'a str> {
     match values.get(name)? {
@@ -143,6 +175,27 @@ fn text<'a>(values: &'a BTreeMap<String, LoginValue>, name: &str) -> Option<&'a 
 
 fn step_value(step: &LoginStep) -> Value {
     serde_json::to_value(step).expect("a login step always serializes")
+}
+
+/// The next form and the sign-in state to keep (`None` once it is complete).
+type Next = Result<(LoginStep, Option<Login>), RpcError>;
+
+fn again_password(login_id: &str, error: &str) -> Next {
+    Ok((password_form(login_id, Some(error)), Some(Login::Password)))
+}
+
+fn again_code(login_id: &str, request: LoginRequest) -> Next {
+    Ok((
+        code_form(login_id, Some(ERR_WRONG_CODE)),
+        Some(Login::Code(request)),
+    ))
+}
+
+/// The request without its one-time answers.
+fn without_answers(mut request: LoginRequest) -> LoginRequest {
+    request.sms_code = None;
+    request.image_code = None;
+    request
 }
 
 impl Accounts {
@@ -165,12 +218,7 @@ impl Accounts {
     /// `login.start`: the first form.
     pub fn login_start(&self) -> Value {
         let id = Uuid::new_v4().to_string();
-        lock(&self.logins).insert(
-            id.clone(),
-            Login {
-                awaiting_code: None,
-            },
-        );
+        lock(&self.logins).insert(id.clone(), Login::Password);
         step_value(&password_form(&id, None))
     }
 
@@ -190,9 +238,12 @@ impl Accounts {
         let login = lock(&self.logins)
             .remove(login_id)
             .ok_or_else(|| invalid_params("unknown loginId"))?;
-        let (step, keep) = match login.awaiting_code {
-            None => self.submit_password(login_id, values).await,
-            Some(pending) => self.submit_code(login_id, values, pending).await,
+        let (step, keep) = match login {
+            Login::Password => self.submit_password(login_id, values).await,
+            Login::Code(request) => self.submit_code(login_id, values, request).await,
+            Login::Captcha { request, retry } => {
+                self.submit_captcha(login_id, values, request, retry).await
+            }
         }?;
         if let Some(login) = keep {
             lock(&self.logins).insert(login_id.to_string(), login);
@@ -200,23 +251,11 @@ impl Accounts {
         Ok(step_value(&step))
     }
 
-    async fn submit_password(
-        &self,
-        login_id: &str,
-        values: &BTreeMap<String, LoginValue>,
-    ) -> Result<(LoginStep, Option<Login>), RpcError> {
-        let again = |error: &str| {
-            Ok((
-                password_form(login_id, Some(error)),
-                Some(Login {
-                    awaiting_code: None,
-                }),
-            ))
-        };
+    async fn submit_password(&self, login_id: &str, values: &BTreeMap<String, LoginValue>) -> Next {
         let account = text(values, "account").map(str::trim).unwrap_or_default();
         let password = text(values, "password").unwrap_or_default();
         if account.is_empty() || password.is_empty() {
-            return again(ERR_MISSING_LOGIN);
+            return again_password(login_id, ERR_MISSING_LOGIN);
         }
         let request = LoginRequest {
             account: account.to_string(),
@@ -226,96 +265,137 @@ impl Accounts {
                 .filter(|r| !r.is_empty())
                 .map(str::to_string),
             sms_code: None,
+            image_code: None,
             feature_code: self.feature_code.clone(),
         };
-        match self.api.login(&request).await {
-            Ok(LoginOutcome::Session(session)) => {
-                Ok((complete(login_id, &request.account, &session), None))
-            }
-            Ok(LoginOutcome::MfaRequired) => {
-                if let Err(e) = self.api.send_mfa_code(&request).await {
-                    if let ApiError::Vendor { code } = &e
-                        && code == "1141"
-                    {
-                        log(
-                            "warn",
-                            "verification code request requires captcha",
-                            json!({"code": "1141"}),
-                        );
-                        return again(ERR_CAPTCHA_REQUIRED);
-                    }
-                    log(
-                        "warn",
-                        "verification code request failed",
-                        json!({"error": e.to_string()}),
-                    );
-                    return Err(self.keep_login_after(login_id, None, e));
-                }
-                Ok((
-                    code_form(login_id, None),
-                    Some(Login {
-                        awaiting_code: Some(PendingCode { request }),
-                    }),
-                ))
-            }
-            Err(ApiError::Auth) => again(ERR_WRONG_LOGIN),
-            Err(ApiError::Vendor { code }) if code == "1141" => {
-                log("warn", "login requires captcha", json!({"code": "1141"}));
-                again(ERR_CAPTCHA_REQUIRED)
-            }
-            Err(e) => Err(self.keep_login_after(login_id, None, e)),
-        }
+        self.try_login(login_id, request, Login::Password).await
     }
 
     async fn submit_code(
         &self,
         login_id: &str,
         values: &BTreeMap<String, LoginValue>,
-        mut pending: PendingCode,
-    ) -> Result<(LoginStep, Option<Login>), RpcError> {
+        mut request: LoginRequest,
+    ) -> Next {
         let code = text(values, "smsCode").map(str::trim).unwrap_or_default();
-        let ask_again = |pending: PendingCode| {
-            Ok((
-                code_form(login_id, Some(ERR_WRONG_CODE)),
-                Some(Login {
-                    awaiting_code: Some(pending),
-                }),
-            ))
-        };
         if code.is_empty() {
-            return ask_again(pending);
+            return again_code(login_id, request);
         }
-        pending.request.sms_code = Some(SecretString::from(code.to_string()));
-        match self.api.login(&pending.request).await {
+        let on_failure = Login::Code(request.clone());
+        request.sms_code = Some(SecretString::from(code.to_string()));
+        self.try_login(login_id, request, on_failure).await
+    }
+
+    /// An empty answer asks for a new image; any other answer retries the call the
+    /// challenge interrupted.
+    async fn submit_captcha(
+        &self,
+        login_id: &str,
+        values: &BTreeMap<String, LoginValue>,
+        mut request: LoginRequest,
+        retry: CaptchaFor,
+    ) -> Next {
+        let answer = text(values, CAPTCHA_FIELD)
+            .map(str::trim)
+            .unwrap_or_default();
+        if answer.is_empty() {
+            return self.ask_captcha(login_id, request, retry, None).await;
+        }
+        let on_failure = Login::Captcha {
+            request: request.clone(),
+            retry,
+        };
+        request.image_code = Some(SecretString::from(answer.to_string()));
+        match retry {
+            CaptchaFor::SendCode => self.send_code(login_id, request, on_failure).await,
+            CaptchaFor::Login => self.try_login(login_id, request, on_failure).await,
+        }
+    }
+
+    /// Runs `login` with `request`. `on_failure` is kept when the cloud cannot be
+    /// reached, so the user may retry the same form.
+    async fn try_login(&self, login_id: &str, request: LoginRequest, on_failure: Login) -> Next {
+        match self.api.login(&request).await {
             Ok(LoginOutcome::Session(session)) => {
-                Ok((complete(login_id, &pending.request.account, &session), None))
+                Ok((complete(login_id, &request.account, &session), None))
+            }
+            Ok(LoginOutcome::MfaRequired) if request.sms_code.is_none() => {
+                self.send_code(login_id, without_answers(request), Login::Password)
+                    .await
             }
             Ok(LoginOutcome::MfaRequired) | Err(ApiError::MfaWrong) => {
-                pending.request.sms_code = None;
-                ask_again(pending)
+                again_code(login_id, without_answers(request))
             }
-            Err(ApiError::Auth) => Ok((
-                password_form(login_id, Some(ERR_WRONG_LOGIN)),
-                Some(Login {
-                    awaiting_code: None,
-                }),
+            Err(ApiError::Auth) => again_password(login_id, ERR_WRONG_LOGIN),
+            Err(ApiError::CaptchaRequired) => {
+                let error = request.image_code.is_some().then_some(ERR_WRONG_CAPTCHA);
+                self.ask_captcha(login_id, request, CaptchaFor::Login, error)
+                    .await
+            }
+            Err(e) => Err(self.keep_login_after(login_id, on_failure, e)),
+        }
+    }
+
+    /// Asks the cloud to send the verification code, then shows the code form.
+    async fn send_code(&self, login_id: &str, request: LoginRequest, on_failure: Login) -> Next {
+        match self.api.send_mfa_code(&request).await {
+            Ok(()) => Ok((
+                code_form(login_id, None),
+                Some(Login::Code(without_answers(request))),
             )),
+            Err(ApiError::CaptchaRequired) => {
+                let error = request.image_code.is_some().then_some(ERR_WRONG_CAPTCHA);
+                self.ask_captcha(login_id, request, CaptchaFor::SendCode, error)
+                    .await
+            }
             Err(e) => {
-                pending.request.sms_code = None;
-                Err(self.keep_login_after(login_id, Some(pending), e))
+                log(
+                    "warn",
+                    "verification code request failed",
+                    json!({"error": e.to_string()}),
+                );
+                Err(self.keep_login_after(login_id, on_failure, e))
+            }
+        }
+    }
+
+    /// Fetches a new image challenge and shows it. Without an image the user goes back to
+    /// the password form with an explanation.
+    async fn ask_captcha(
+        &self,
+        login_id: &str,
+        mut request: LoginRequest,
+        retry: CaptchaFor,
+        error: Option<&str>,
+    ) -> Next {
+        request.image_code = None;
+        match self.api.captcha(&request).await {
+            Ok(image) => {
+                log(
+                    "info",
+                    "cloud asked for an image challenge",
+                    json!({"mime": image.mime}),
+                );
+                Ok((
+                    captcha_form(login_id, &image, error),
+                    Some(Login::Captcha { request, retry }),
+                ))
+            }
+            Err(e) => {
+                log(
+                    "warn",
+                    "image challenge could not be fetched",
+                    json!({"error": e.to_string()}),
+                );
+                again_password(login_id, ERR_CAPTCHA_UNAVAILABLE)
             }
         }
     }
 
     /// A cloud failure during sign-in (offline, rate limit, ...): the user may retry the
     /// same step, so the sign-in stays open.
-    fn keep_login_after(
-        &self,
-        login_id: &str,
-        awaiting_code: Option<PendingCode>,
-        e: ApiError,
-    ) -> RpcError {
-        lock(&self.logins).insert(login_id.to_string(), Login { awaiting_code });
+    fn keep_login_after(&self, login_id: &str, login: Login, e: ApiError) -> RpcError {
+        lock(&self.logins).insert(login_id.to_string(), login);
         rpc_err(&e)
     }
 
@@ -748,7 +828,7 @@ mod tests {
         pairs
             .iter()
             .map(|(k, v)| {
-                let value = if *k == "password" || *k == "smsCode" {
+                let value = if *k == "password" || *k == "smsCode" || *k == CAPTCHA_FIELD {
                     LoginValue::Secret(SecretValue {
                         secret: (*v).to_string(),
                     })
@@ -1033,32 +1113,68 @@ mod tests {
         assert_eq!(rpc_err(&ApiError::Timeout).data, None);
     }
 
+    /// The answer the scripted image challenge accepts.
+    const FAKE_ANSWER: &str = "7K4P";
+
+    /// A cloud whose login wants an image challenge answered before it asks for a code.
     struct CaptchaApi {
-        login_1141: bool,
+        fetch_fails: bool,
+        fetches: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CaptchaApi {
+        fn new(fetch_fails: bool) -> Arc<Self> {
+            Arc::new(CaptchaApi {
+                fetch_fails,
+                fetches: Default::default(),
+            })
+        }
+
+        fn fetches(&self) -> usize {
+            self.fetches.load(std::sync::atomic::Ordering::SeqCst)
+        }
     }
 
     impl CloudApi for CaptchaApi {
         fn login<'a>(
             &'a self,
-            _req: &'a LoginRequest,
+            req: &'a LoginRequest,
         ) -> BoxFut<'a, Result<LoginOutcome, ApiError>> {
-            let fail = self.login_1141;
             Box::pin(async move {
-                if fail {
-                    Err(ApiError::Vendor {
-                        code: "1141".into(),
-                    })
-                } else {
-                    Ok(LoginOutcome::MfaRequired)
+                match &req.image_code {
+                    Some(answer) if answer.expose_secret() == FAKE_ANSWER => {
+                        Ok(LoginOutcome::MfaRequired)
+                    }
+                    _ => Err(ApiError::CaptchaRequired),
                 }
             })
         }
 
-        fn send_mfa_code<'a>(&'a self, _req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
+        fn send_mfa_code<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
+            let leaked = req.image_code.is_some();
             Box::pin(async move {
-                Err(ApiError::Vendor {
-                    code: "1141".into(),
-                })
+                assert!(!leaked, "the login answer is not reused for the code");
+                Ok(())
+            })
+        }
+
+        fn captcha<'a>(
+            &'a self,
+            req: &'a LoginRequest,
+        ) -> BoxFut<'a, Result<CaptchaImage, ApiError>> {
+            assert!(req.image_code.is_none());
+            self.fetches
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let fails = self.fetch_fails;
+            Box::pin(async move {
+                if fails {
+                    Err(ApiError::Timeout)
+                } else {
+                    Ok(CaptchaImage {
+                        mime: "image/png",
+                        bytes: crate::api::fake::FAKE_CAPTCHA_PNG.to_vec(),
+                    })
+                }
             })
         }
 
@@ -1106,35 +1222,130 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn send_mfa_code_1141_keeps_form_with_captcha_guidance() {
-        for login_1141 in [false, true] {
-            let api = Arc::new(CaptchaApi { login_1141 });
-            let rec = Arc::new(Recorder::default());
-            let accounts = Accounts::new(api, rec);
+    async fn submit_password(accounts: &Arc<Accounts>) -> (String, Value) {
+        let start = accounts.login_start();
+        let id = start["loginId"].as_str().unwrap().to_string();
+        let step = accounts
+            .login_submit(
+                &id,
+                &values(&[("account", "fake-user"), ("password", "FAKE-PASSWORD")]),
+            )
+            .await
+            .unwrap();
+        (id, step)
+    }
 
-            let start = accounts.login_start();
-            let id = start["loginId"].as_str().unwrap().to_string();
-            let step = accounts
-                .login_submit(
-                    &id,
-                    &values(&[("account", "fake-user"), ("password", "FAKE-PASSWORD")]),
-                )
-                .await
-                .unwrap();
-            assert_eq!(step["step"], "user_input");
-            assert_eq!(step["fields"][0]["name"], "account");
-            assert_eq!(step["error"], ERR_CAPTCHA_REQUIRED);
+    fn assert_captcha_step(step: &Value, error: Option<&str>) {
+        assert_eq!(step["step"], "user_input");
+        let field = &step["fields"][0];
+        assert_eq!(field["name"], CAPTCHA_FIELD);
+        assert_eq!(field["kind"], "captcha");
+        assert_eq!(field["image"]["mime"], "image/png");
+        assert_eq!(
+            field["image"]["data"],
+            B64.encode(crate::api::fake::FAKE_CAPTCHA_PNG)
+        );
+        assert_eq!(step["error"].as_str(), error);
+    }
 
-            // Submitting again keeps working with the same login id (session stayed open).
-            let again = accounts
-                .login_submit(
-                    &id,
-                    &values(&[("account", "fake-user"), ("password", "FAKE-PASSWORD")]),
-                )
-                .await
-                .unwrap();
-            assert_eq!(again["error"], ERR_CAPTCHA_REQUIRED);
+    fn with_send_code_captcha() -> FakeFixture {
+        FakeFixture {
+            captcha: Some(FAKE_ANSWER.to_string()),
+            ..FakeFixture::with_mfa()
         }
+    }
+
+    #[tokio::test]
+    async fn send_code_captcha_is_shown_and_the_right_answer_sends_the_code() {
+        let (accounts, api, _) = setup(with_send_code_captcha());
+        let (id, step) = submit_password(&accounts).await;
+        assert_captcha_step(&step, None);
+        assert!(api.calls().contains(&FakeCall::Captcha));
+
+        let code_form = accounts
+            .login_submit(&id, &values(&[(CAPTCHA_FIELD, "7k4p")]))
+            .await
+            .unwrap();
+        assert_eq!(code_form["fields"][0]["name"], "smsCode");
+        assert_eq!(code_form["error"], Value::Null);
+
+        let done = accounts
+            .login_submit(&id, &values(&[("smsCode", "123456")]))
+            .await
+            .unwrap();
+        assert_eq!(done["step"], "complete");
+    }
+
+    #[tokio::test]
+    async fn wrong_send_code_answer_shows_a_new_image_with_an_error() {
+        let (accounts, api, _) = setup(with_send_code_captcha());
+        let (id, _) = submit_password(&accounts).await;
+        let again = accounts
+            .login_submit(&id, &values(&[(CAPTCHA_FIELD, "WRONG")]))
+            .await
+            .unwrap();
+        assert_captcha_step(&again, Some(ERR_WRONG_CAPTCHA));
+        let fetches = api
+            .calls()
+            .iter()
+            .filter(|c| **c == FakeCall::Captcha)
+            .count();
+        assert_eq!(fetches, 2);
+    }
+
+    #[tokio::test]
+    async fn empty_answer_fetches_a_new_image() {
+        let api = CaptchaApi::new(false);
+        let accounts = Accounts::new(api.clone(), Arc::new(Recorder::default()));
+        let (id, step) = submit_password(&accounts).await;
+        assert_captcha_step(&step, None);
+        let refreshed = accounts
+            .login_submit(&id, &values(&[(CAPTCHA_FIELD, " ")]))
+            .await
+            .unwrap();
+        assert_captcha_step(&refreshed, None);
+        assert_eq!(api.fetches(), 2);
+    }
+
+    #[tokio::test]
+    async fn login_captcha_answer_retries_the_login() {
+        let api = CaptchaApi::new(false);
+        let accounts = Accounts::new(api.clone(), Arc::new(Recorder::default()));
+        let (id, _) = submit_password(&accounts).await;
+
+        let wrong = accounts
+            .login_submit(&id, &values(&[(CAPTCHA_FIELD, "NOPE")]))
+            .await
+            .unwrap();
+        assert_captcha_step(&wrong, Some(ERR_WRONG_CAPTCHA));
+
+        let code_form = accounts
+            .login_submit(&id, &values(&[(CAPTCHA_FIELD, FAKE_ANSWER)]))
+            .await
+            .unwrap();
+        assert_eq!(code_form["fields"][0]["name"], "smsCode");
+    }
+
+    #[tokio::test]
+    async fn captcha_fetch_failure_falls_back_to_the_password_form() {
+        let accounts = Accounts::new(CaptchaApi::new(true), Arc::new(Recorder::default()));
+        let (id, step) = submit_password(&accounts).await;
+        assert_eq!(step["fields"][0]["name"], "account");
+        assert_eq!(step["error"], ERR_CAPTCHA_UNAVAILABLE);
+        // The sign-in stays open for another try.
+        let again = accounts
+            .login_submit(
+                &id,
+                &values(&[("account", "fake-user"), ("password", "FAKE-PASSWORD")]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again["error"], ERR_CAPTCHA_UNAVAILABLE);
+    }
+
+    #[test]
+    fn rpc_err_flags_captcha_for_the_user() {
+        let err = rpc_err(&ApiError::CaptchaRequired);
+        assert_eq!(err.data, Some(json!({"userAction": {"kind": "captcha"}})));
     }
 }

@@ -121,10 +121,25 @@ pub fn login_done(id: &str) -> String {
 pub fn login_failed(id: &str, e: &Error) -> String {
     if matches!(e, Error::Vendor { code, .. } if code == "1141") {
         return format!(
-            "Đăng nhập {id} thất bại: EZVIZ yêu cầu CAPTCHA khi gửi mã xác minh (mã 1141). Hãy mở ứng dụng EZVIZ để xác nhận hoặc đợi vài phút rồi thử lại."
+            "Đăng nhập {id} thất bại: EZVIZ yêu cầu nhập mã trong ảnh trước khi gửi mã xác minh (mã 1141). Hãy bấm Đăng nhập để thử lại hoặc đợi vài phút."
         );
     }
     format!("Đăng nhập {id} thất bại: {}.", error_kind(e))
+}
+
+/// Button that asks the bridge for a new CAPTCHA image.
+pub fn captcha_refresh() -> &'static str {
+    "Tải mã khác"
+}
+
+/// Shown instead of a CAPTCHA image the app cannot draw.
+pub fn captcha_unreadable() -> &'static str {
+    "Không hiển thị được ảnh mã; hãy bấm Tải mã khác."
+}
+
+/// Alt text of the CAPTCHA image.
+pub fn captcha_alt() -> &'static str {
+    "Ảnh mã xác minh"
 }
 
 /// Banner after a bridge account action failed.
@@ -621,7 +636,7 @@ mod tests {
         };
         let msg = login_failed("ezviz", &e);
         assert!(msg.contains("1141"), "{msg}");
-        assert!(msg.contains("CAPTCHA"), "{msg}");
+        assert!(msg.contains("mã trong ảnh"), "{msg}");
         assert!(!msg.contains("SENTINEL-SECRET-TOKEN"), "{msg}");
     }
 

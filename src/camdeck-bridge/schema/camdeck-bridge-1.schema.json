@@ -607,6 +607,11 @@
           "const": "secret",
           "description": "Submitted as a [`SecretValue`].",
           "type": "string"
+        },
+        {
+          "const": "captcha",
+          "description": "The answer to the field's `image`, shown as plain text and submitted as a\n[`SecretValue`]. An empty answer asks for a new image.",
+          "type": "string"
         }
       ]
     },
@@ -769,6 +774,17 @@
     "LoginField": {
       "description": "One login form field.",
       "properties": {
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Image the user reads the answer from; set on `captcha` fields."
+        },
         "kind": {
           "$ref": "#/$defs/FieldKind",
           "description": "Field kind."
@@ -786,6 +802,24 @@
         "name",
         "label",
         "kind"
+      ],
+      "type": "object"
+    },
+    "LoginImage": {
+      "description": "An image shown with a login field. `Debug` hides the bytes.",
+      "properties": {
+        "data": {
+          "description": "Standard base64 of the image file.",
+          "type": "string"
+        },
+        "mime": {
+          "description": "`image/png` or `image/jpeg`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mime",
+        "data"
       ],
       "type": "object"
     },

@@ -651,7 +651,7 @@ pub fn error_summary(error: &Value) -> String {
 }
 
 /// Login values for the fields of a `user_input` step: plain strings, and
-/// `{"secret": ...}` for fields of kind `secret`.
+/// `{"secret": ...}` for fields of kind `secret` or `captcha`.
 pub fn login_values(step: &Value, fixture_fields: &Value) -> Result<Map<String, Value>, String> {
     let fields = step
         .get("fields")
@@ -667,7 +667,8 @@ pub fn login_values(step: &Value, fixture_fields: &Value) -> Result<Map<String, 
             .get(name)
             .and_then(Value::as_str)
             .ok_or_else(|| format!("the fixture has no value for login field {name:?}"))?;
-        let value = if field.get("kind").and_then(Value::as_str) == Some("secret") {
+        let kind = field.get("kind").and_then(Value::as_str);
+        let value = if matches!(kind, Some("secret" | "captcha")) {
             json!({"secret": value})
         } else {
             json!(value)

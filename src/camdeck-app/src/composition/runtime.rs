@@ -405,7 +405,7 @@ pub(super) fn on_login_step(
         }) => {
             let secret_fields = fields
                 .iter()
-                .filter(|f| f.kind == FieldKind::Secret)
+                .filter(|f| matches!(f.kind, FieldKind::Secret | FieldKind::Captcha))
                 .map(|f| f.name.clone())
                 .collect();
             lock(logins).insert(

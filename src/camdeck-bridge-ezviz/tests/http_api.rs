@@ -1,12 +1,17 @@
 //! `HttpApi` against a wiremock server. Fake credentials and fake serials only;
 //! nothing here contacts an EZVIZ host.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
+use camdeck_bridge::proto::methods::{LoginValue, SecretValue};
+use camdeck_bridge_ezviz::api::fake::FAKE_CAPTCHA_PNG;
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
 use camdeck_bridge_ezviz::api::{
-    ApiError, CloudApi, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    ApiError, BoxFut, CloudApi, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
 };
+use camdeck_bridge_ezviz::session::{Accounts, Notify};
 use md5::{Digest, Md5};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -26,6 +31,7 @@ fn login_request(password: &str) -> LoginRequest {
         password: SecretString::from(password.to_string()),
         region: None,
         sms_code: None,
+        image_code: None,
         feature_code: FEATURE.to_string(),
     }
 }
@@ -199,11 +205,11 @@ async fn login_throttle_and_unknown_codes() {
         &server,
         "POST",
         "/v3/users/login/v5",
-        json_reply(meta(1015)),
+        json_reply(meta(1999)),
     )
     .await;
     let err = expect_err(api(&server).login(&login_request(PASSWORD)).await);
-    assert!(matches!(err, ApiError::Vendor { code } if code == "1015"));
+    assert!(matches!(err, ApiError::Vendor { code } if code == "1999"));
 }
 
 #[tokio::test]
@@ -884,4 +890,221 @@ fn production_client_builds_with_the_ring_provider() {
     install_crypto_provider();
     install_crypto_provider();
     HttpApi::new().unwrap();
+}
+
+const IMAGE_ANSWER: &str = "7K4P";
+
+fn png_reply() -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "image/png")
+        .set_body_bytes(FAKE_CAPTCHA_PNG.to_vec())
+}
+
+fn with_image_code(code: &str) -> LoginRequest {
+    LoginRequest {
+        image_code: Some(SecretString::from(code.to_string())),
+        ..login_request(PASSWORD)
+    }
+}
+
+#[tokio::test]
+async fn send_mfa_code_1141_maps_to_captcha_required() {
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        "POST",
+        "/v3/sms/nologin/checkcode",
+        json_reply(meta(1141)),
+    )
+    .await;
+    let err = expect_err(api(&server).send_mfa_code(&login_request(PASSWORD)).await);
+    assert!(matches!(err, ApiError::CaptchaRequired));
+}
+
+#[tokio::test]
+async fn captcha_fetches_the_image_for_account_and_feature_code() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/captcha"))
+        .and(query_param("account", ACCOUNT))
+        .and(query_param("featureCode", FEATURE))
+        .respond_with(png_reply())
+        .mount(&server)
+        .await;
+
+    let image = api(&server)
+        .captcha(&login_request(PASSWORD))
+        .await
+        .unwrap();
+
+    assert_eq!(image.mime, "image/png");
+    assert_eq!(image.bytes, FAKE_CAPTCHA_PNG);
+    let sent = requests(&server).await;
+    assert!(sent[0].body.is_empty());
+    assert!(!sent[0].url.as_str().contains(PASSWORD));
+}
+
+#[tokio::test]
+async fn captcha_json_error_maps_to_the_vendor_code() {
+    let server = MockServer::start().await;
+    mount(&server, "GET", "/v3/captcha", json_reply(meta(1043))).await;
+    let err = expect_err(api(&server).captcha(&login_request(PASSWORD)).await);
+    assert!(matches!(err, ApiError::RateLimited));
+
+    let server = MockServer::start().await;
+    mount(&server, "GET", "/v3/captcha", json_reply(meta(200))).await;
+    let err = expect_err(api(&server).captcha(&login_request(PASSWORD)).await);
+    assert!(matches!(err, ApiError::Protocol(_)));
+}
+
+async fn mount_send_code_with_image(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v3/users/checkcode/mt/unlogin/v5"))
+        .and(body_string_contains("imageCode=7K4P"))
+        .respond_with(json_reply(meta(200)))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    mount(
+        server,
+        "POST",
+        "/v3/users/checkcode/mt/unlogin/v5",
+        json_reply(meta(1101)),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn send_mfa_code_with_image_code_uses_the_v5_endpoint() {
+    let server = MockServer::start().await;
+    mount_send_code_with_image(&server).await;
+
+    let err = expect_err(api(&server).send_mfa_code(&with_image_code("WRONG")).await);
+    assert!(matches!(err, ApiError::CaptchaRequired));
+    api(&server)
+        .send_mfa_code(&with_image_code(IMAGE_ANSWER))
+        .await
+        .unwrap();
+
+    let sent = requests(&server).await;
+    let body = body_text(&sent[1]);
+    assert!(body.contains("from=user%40example.com"));
+    assert!(body.contains("bizType=TERMINAL_BIND"));
+    assert!(body.contains("msgType=3"));
+    assert!(!body.contains("password"));
+}
+
+#[tokio::test]
+async fn login_with_image_code_sends_it_and_1015_maps_to_captcha_required() {
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        "POST",
+        "/v3/users/login/v5",
+        json_reply(meta(1015)),
+    )
+    .await;
+    let err = expect_err(api(&server).login(&with_image_code(IMAGE_ANSWER)).await);
+    assert!(matches!(err, ApiError::CaptchaRequired));
+    assert!(body_text(&requests(&server).await[0]).contains("imageCode=7K4P"));
+}
+
+struct NoNotify;
+
+impl Notify for NoNotify {
+    fn notify<'a>(&'a self, _method: &'static str, _params: Value) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+fn form(pairs: &[(&str, &str)]) -> BTreeMap<String, LoginValue> {
+    pairs
+        .iter()
+        .map(|(k, v)| {
+            let value = if *k == "account" {
+                LoginValue::Text((*v).to_string())
+            } else {
+                LoginValue::Secret(SecretValue {
+                    secret: (*v).to_string(),
+                })
+            };
+            ((*k).to_string(), value)
+        })
+        .collect()
+}
+
+fn assert_captcha_step(step: &Value) {
+    assert_eq!(step["step"], "user_input");
+    let field = &step["fields"][0];
+    assert_eq!(field["kind"], "captcha");
+    assert_eq!(field["image"]["mime"], "image/png");
+    assert!(!field["image"]["data"].as_str().unwrap().is_empty());
+}
+
+/// The whole sign-in against a scripted cloud: the code request needs an image
+/// challenge, a wrong answer brings a new image, the right one sends the code.
+#[tokio::test]
+async fn sign_in_answers_the_image_challenge_before_the_code_is_sent() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/users/login/v5"))
+        .and(body_string_contains(format!("smsCode={SMS_CODE}")))
+        .respond_with(json_reply(login_ok_body()))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount(
+        &server,
+        "POST",
+        "/v3/users/login/v5",
+        json_reply(meta(6002)),
+    )
+    .await;
+    mount(
+        &server,
+        "POST",
+        "/v3/sms/nologin/checkcode",
+        json_reply(meta(1141)),
+    )
+    .await;
+    mount(&server, "GET", "/v3/captcha", png_reply()).await;
+    mount_send_code_with_image(&server).await;
+
+    let accounts = Accounts::new(Arc::new(api(&server)), Arc::new(NoNotify));
+    let start = accounts.login_start();
+    let id = start["loginId"].as_str().unwrap().to_string();
+
+    let step = accounts
+        .login_submit(&id, &form(&[("account", ACCOUNT), ("password", PASSWORD)]))
+        .await
+        .unwrap();
+    assert_captcha_step(&step);
+    assert_eq!(step["error"], Value::Null);
+
+    let wrong = accounts
+        .login_submit(&id, &form(&[("imageCode", "WRONG")]))
+        .await
+        .unwrap();
+    assert_captcha_step(&wrong);
+    assert!(wrong["error"].is_string());
+
+    let code_form = accounts
+        .login_submit(&id, &form(&[("imageCode", IMAGE_ANSWER)]))
+        .await
+        .unwrap();
+    assert_eq!(code_form["fields"][0]["name"], "smsCode");
+
+    let done = accounts
+        .login_submit(&id, &form(&[("smsCode", SMS_CODE)]))
+        .await
+        .unwrap();
+    assert_eq!(done["step"], "complete");
+
+    let sent = requests(&server).await;
+    let fetches = sent
+        .iter()
+        .filter(|r| r.url.path() == "/v3/captcha")
+        .count();
+    assert_eq!(fetches, 2);
+    assert!(!body_text(sent.last().unwrap()).contains("imageCode"));
 }

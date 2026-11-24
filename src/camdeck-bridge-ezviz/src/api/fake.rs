@@ -13,14 +13,22 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use super::{
-    ApiError, BoxFut, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest, PtzAction,
-    PtzDirection, Session,
+    ApiError, BoxFut, CaptchaImage, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest,
+    PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
 const DEFAULT_SMS_CODE: &str = "123456";
 /// API host reported by fake sessions. Never contacted.
 const FAKE_API_DOMAIN: &str = "fake-api.invalid";
+/// A 4x2 grey PNG served as every fake image challenge.
+pub const FAKE_CAPTCHA_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xF0, 0xCA, 0xEA,
+    0x34, 0x00, 0x00, 0x00, 0x0E, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x70, 0x40, 0x02, 0x0C,
+    0xC8, 0x1C, 0x00, 0x4E, 0x1A, 0x06, 0x01, 0x5E, 0x05, 0xCF, 0x52, 0x00, 0x00, 0x00, 0x00, 0x49,
+    0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
 
 /// What a fixture file says the login form values are.
 #[derive(Clone, Deserialize)]
@@ -88,6 +96,9 @@ pub struct FakeFixture {
     /// The verification code accepted; defaults to `123456`.
     #[serde(default)]
     pub sms_code: Option<String>,
+    /// When set, sending the verification code needs this answer to an image challenge.
+    #[serde(default)]
+    pub captcha: Option<String>,
     /// Cameras; two defaults when absent.
     #[serde(default)]
     pub devices: Option<Vec<FakeDevice>>,
@@ -109,6 +120,7 @@ impl FakeFixture {
             },
             mfa: false,
             sms_code: None,
+            captcha: None,
             devices: None,
             session_id_prefix: None,
         }
@@ -169,6 +181,8 @@ pub enum FakeCall {
     Login,
     /// `send_mfa_code`.
     SendMfaCode,
+    /// `captcha`.
+    Captcha,
     /// `refresh`.
     Refresh,
     /// `logout`.
@@ -347,10 +361,24 @@ impl CloudApi for FakeApi {
         Box::pin(async move { self.login_sync(req) })
     }
 
-    fn send_mfa_code<'a>(&'a self, _req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
+    fn send_mfa_code<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
             self.st().calls.push(FakeCall::SendMfaCode);
-            Ok(())
+            match (&self.fixture.captcha, &req.image_code) {
+                (Some(want), Some(got)) if got.expose_secret().eq_ignore_ascii_case(want) => Ok(()),
+                (Some(_), _) => Err(ApiError::CaptchaRequired),
+                (None, _) => Ok(()),
+            }
+        })
+    }
+
+    fn captcha<'a>(&'a self, _req: &'a LoginRequest) -> BoxFut<'a, Result<CaptchaImage, ApiError>> {
+        Box::pin(async move {
+            self.st().calls.push(FakeCall::Captcha);
+            Ok(CaptchaImage {
+                mime: "image/png",
+                bytes: FAKE_CAPTCHA_PNG.to_vec(),
+            })
         })
     }
 
@@ -467,6 +495,7 @@ mod tests {
             password: SecretString::from(password.to_string()),
             region: None,
             sms_code: sms.map(|c| SecretString::from(c.to_string())),
+            image_code: None,
             feature_code: "feature-code".into(),
         }
     }
@@ -564,6 +593,29 @@ mod tests {
             api.presets(&s, "FAKE0000002").await,
             Err(ApiError::NotSupported)
         ));
+    }
+
+    #[tokio::test]
+    async fn captcha_fixture_gates_the_code_on_the_image_answer() {
+        let api = FakeApi::from_fixture(FakeFixture {
+            captcha: Some("ab12".into()),
+            ..FakeFixture::with_mfa()
+        });
+        let mut r = req("FAKE-PASSWORD", None);
+        assert!(matches!(
+            api.send_mfa_code(&r).await,
+            Err(ApiError::CaptchaRequired)
+        ));
+        let image = api.captcha(&r).await.unwrap();
+        assert_eq!(image.mime, "image/png");
+        assert!(image.bytes.starts_with(b"\x89PNG"));
+        r.image_code = Some(SecretString::from("zzzz".to_string()));
+        assert!(matches!(
+            api.send_mfa_code(&r).await,
+            Err(ApiError::CaptchaRequired)
+        ));
+        r.image_code = Some(SecretString::from("AB12".to_string()));
+        assert!(api.send_mfa_code(&r).await.is_ok());
     }
 
     #[test]

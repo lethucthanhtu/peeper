@@ -682,6 +682,7 @@ name = "camdeck-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "camdeck-bridge",
  "camdeck-config",
  "camdeck-core",
@@ -691,6 +692,7 @@ dependencies = [
  "eframe",
  "futures",
  "hex",
+ "image",
  "secrecy",
  "serde",
  "serde_json",
@@ -732,6 +734,7 @@ dependencies = [
 name = "camdeck-bridge-ezviz"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "camdeck-bridge",
  "md-5",
  "reqwest",
@@ -2341,6 +2344,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -377,6 +377,8 @@ Default `apiieu.ezvizlife.com`. Login answers result code 1100 with `loginArea.a
 |---|---|---|
 | Login | POST `/v3/users/login/v5` | `account`, `password` (lowercase hex MD5 of the password), `featureCode`, `msgType` (`0`; `3` when a code is sent), `bizType` (empty; `TERMINAL_BIND` with a code), `cuName`, `smsCode` (only with a code) |
 | Send verification code | POST `/v3/sms/nologin/checkcode` | `from` (account), `bizType=TERMINAL_BIND` |
+| CAPTCHA image | GET `/v3/captcha` | `account`, `featureCode` (see §8.7) |
+| Send code with CAPTCHA answer | POST `/v3/users/checkcode/mt/unlogin/v5` | `from` (account), `bizType=TERMINAL_BIND`, `msgType=3`, `imageCode` (see §8.7) |
 | Refresh session | PUT `/v3/apigateway/login` | `refreshSessionId`, `featureCode`; `sessionId` header |
 | Logout | DELETE `/v3/users/logout/v2` | `sessionId` header |
 | Device list | GET `/v3/userdevices/v1/resources/pagelist` | `groupId=-1`, `limit=30`, `offset=30*page`, `filter=CONNECTION,STATUS,WIFI` |
@@ -395,6 +397,8 @@ Cloud PTZ speed is 1..10 (`PTZ_SPEED_MIN`..`PTZ_SPEED_MAX`); a full stick deflec
 | login | 1011, 1012 | `MfaWrong` |
 | login | 1013, 1014, 1226 | `Auth` |
 | login | 1100 | region redirect, then `Protocol` after 3 attempts |
+| login | 1015, 1101, 1141 | `CaptchaRequired` |
+| send code | 1101, 1141 | `CaptchaRequired` |
 | refresh | HTTP 401, 401, 403 | `Auth` |
 | authorised calls | HTTP 401, 401, 403 | `SessionExpired` |
 | PTZ | 2009 | `DeviceOffline` |
@@ -411,6 +415,39 @@ Paged by `page.hasNext` (capped at 50 pages, more is a `Protocol` error). Per en
 ### 8.6 Unverified against a live account
 
 Login v5 may be retired by the cloud (pyezvizapi 2.7.0 defaults to a newer version); the `status == 1` meaning of online; the exact semantics of the `supportExt` values; code 2009 on PTZ; the extra throttle codes; the e-mail channel (`msgType=3`) paired with the code endpoint. The first run on a real account (owner action, later step) must confirm these.
+
+### 8.7 Login CAPTCHA (vendor code 1141)
+
+EZVIZ asks for an image code ("mã trong ảnh") when it thinks a sign-in is automated: usually on the send-code call after a 6002 second-factor answer, sometimes on login itself after repeated wrong passwords.
+
+Flow, as the bridge runs it:
+
+1. `POST /v3/users/login/v5` → `6002` (second factor needed).
+2. `POST /v3/sms/nologin/checkcode` → `1141` (the code is not sent until a CAPTCHA is answered).
+3. `GET /v3/captcha?account=<account>&featureCode=<featureCode>` with the usual headers and no session. The reply body is the raw image file, PNG or JPEG (detected by magic bytes; `Content-Type` is not trusted), small (the bridge refuses more than 1 MiB). A JSON body instead of an image carries an ordinary `meta.code` (for example a throttle code). There is no challenge id: the server ties the image to `account` + `featureCode`, and each fetch replaces the previous image, so "Tải mã khác" is just another fetch.
+4. `POST /v3/users/checkcode/mt/unlogin/v5` with form `from=<account>`, `bizType=TERMINAL_BIND`, `msgType=3`, `imageCode=<answer>`. `meta.code` `200` means the code was sent; `1101` (wrong image code) or `1141` again means the answer was rejected and the old image is void, so the bridge fetches a new one and shows it with an error.
+5. `POST /v3/users/login/v5` with `smsCode` as in §8.3; no `imageCode` is sent with the second factor.
+
+When login itself answers `1015` (CAPTCHA required), the bridge fetches an image the same way and retries login with an extra `imageCode=<answer>` form field.
+
+Result codes:
+
+| Code | Where | Meaning |
+|---|---|---|
+| 1141 | send code | CAPTCHA required before the code is sent |
+| 1101 | send code with answer, login | wrong image code |
+| 1015 | login | CAPTCHA required |
+| 1043, 1041, 1006, 1026, 1400 | any, including `/v3/captcha` | throttled; wait and retry |
+
+The bridge sends the answer as typed and treats both the answer and the image as secrets: neither is logged (only the image MIME type is), and the app marks the field secret in transport while showing it as plain text.
+
+Evidence (offline only, no account data sent anywhere):
+
+- pyEzvizApi (RenierM26) `client.py` / `challenges.py` and its `login-recovery.md`: the `/v3/captcha` fetch, the v5 send-code form and the 1141/1101/1015 handling.
+- hikconnect `api.py`: the same `imageCode` login field.
+- EZVIZ Studio PC client, read-only static analysis (strings, plus Ghidra on `LibDataAccess.dll`, `Client_DataCenter.dll` and `EzvizStudio.exe`; nothing was run): `v3/captcha`, `DCBusiness_V3CheckCodeUnLogin::BuildBody` building `from`, `bizType=TERMINAL_BIND`, `imageCode`; `DCBusiness_V3Login_V5::BuildBody` appending `imageCode` when set; the dialog loading the reply with `QPixmap::loadFromData` (raw image bytes) and re-fetching on its refresh button (`SlotReGetImageCode`).
+
+Differences seen in the PC client, unverified on a live account: it posts `account` and `featureCode` as a form to `/v3/captcha` rather than as a query, and its v5 send-code form has no `msgType`. If the owner's first real login fails at the image step, switching to the PC client's shape is the first thing to try.
 
 ---
 

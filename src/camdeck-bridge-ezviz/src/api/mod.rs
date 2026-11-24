@@ -111,6 +111,8 @@ pub struct LoginRequest {
     pub region: Option<String>,
     /// Verification code, once the cloud asked for one.
     pub sms_code: Option<SecretString>,
+    /// Answer to the image challenge (CAPTCHA), once the cloud asked for one.
+    pub image_code: Option<SecretString>,
     /// Per-install client id.
     pub feature_code: String,
 }
@@ -130,6 +132,24 @@ pub enum LoginOutcome {
     Session(Session),
     /// The cloud wants a verification code first.
     MfaRequired,
+}
+
+/// An image challenge from `GET /v3/captcha`. `Debug` shows only the type and size.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CaptchaImage {
+    /// `image/png` or `image/jpeg`.
+    pub mime: &'static str,
+    /// The image file.
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for CaptchaImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptchaImage")
+            .field("mime", &self.mime)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
 }
 
 /// A camera as the cloud lists it.
@@ -196,6 +216,9 @@ pub enum ApiError {
     /// The verification code was wrong.
     #[error("verification code rejected")]
     MfaWrong,
+    /// The cloud wants an image challenge answered, or the answer given was wrong.
+    #[error("image verification required")]
+    CaptchaRequired,
     /// The session is no longer valid; refresh it.
     #[error("session expired")]
     SessionExpired,
@@ -232,6 +255,7 @@ impl ApiError {
             ApiError::Auth
             | ApiError::MfaWrong
             | ApiError::MfaRequired
+            | ApiError::CaptchaRequired
             | ApiError::SessionExpired => codes::AUTH,
             ApiError::Offline(_) | ApiError::DeviceOffline => codes::OFFLINE,
             ApiError::Timeout => codes::TIMEOUT,
@@ -246,8 +270,10 @@ impl ApiError {
 pub trait CloudApi: Send + Sync + 'static {
     /// Signs in.
     fn login<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<LoginOutcome, ApiError>>;
-    /// Asks the cloud to send a verification code.
+    /// Asks the cloud to send a verification code, with `req.image_code` when set.
     fn send_mfa_code<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Fetches a new image challenge for `req.account`. Fetching again voids the last one.
+    fn captcha<'a>(&'a self, req: &'a LoginRequest) -> BoxFut<'a, Result<CaptchaImage, ApiError>>;
     /// Renews a session.
     fn refresh<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>>;
     /// Ends a session.
@@ -379,6 +405,7 @@ mod tests {
     fn rpc_codes() {
         assert_eq!(ApiError::Auth.rpc_code(), codes::AUTH);
         assert_eq!(ApiError::MfaWrong.rpc_code(), codes::AUTH);
+        assert_eq!(ApiError::CaptchaRequired.rpc_code(), codes::AUTH);
         assert_eq!(ApiError::SessionExpired.rpc_code(), codes::AUTH);
         assert_eq!(ApiError::Offline("x".into()).rpc_code(), codes::OFFLINE);
         assert_eq!(ApiError::DeviceOffline.rpc_code(), codes::OFFLINE);

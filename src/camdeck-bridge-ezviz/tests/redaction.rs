@@ -39,6 +39,7 @@ fn login_request(password: &str, sms: Option<&str>) -> LoginRequest {
         password: SecretString::from(password.to_string()),
         region: None,
         sms_code: sms.map(|c| SecretString::from(c.to_string())),
+        image_code: None,
         feature_code: "FAKE-FEATURE-CODE".into(),
     }
 }

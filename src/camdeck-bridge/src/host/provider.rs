@@ -42,7 +42,7 @@ use crate::proto::methods::{
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
-pub use crate::proto::methods::{FieldKind, LoginField, LoginStep};
+pub use crate::proto::methods::{FieldKind, LoginField, LoginImage, LoginStep};
 
 /// The login flow v1 offers.
 const LOGIN_FLOW: &str = "user_input";

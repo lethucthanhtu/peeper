@@ -6,14 +6,18 @@
 //! are moved into the message (or dropped) and the buffers are emptied.
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
 use secrecy::SecretString;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use camdeck_bridge::host::manifest::discover;
-use camdeck_bridge::host::provider::{FieldKind, LoginStep};
+use camdeck_bridge::host::provider::{FieldKind, LoginImage, LoginStep};
 use camdeck_bridge::host::supervisor::BridgeState;
 use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
@@ -94,6 +98,8 @@ pub struct LoginFormField {
     pub name: String,
     pub label: String,
     pub secret: bool,
+    /// The CAPTCHA picture shown above the field.
+    pub image: Option<LoginImage>,
 }
 
 pub fn login_form_fields(step: &LoginStep) -> Option<(Vec<LoginFormField>, Option<String>)> {
@@ -106,6 +112,9 @@ pub fn login_form_fields(step: &LoginStep) -> Option<(Vec<LoginFormField>, Optio
             name: f.name.clone(),
             label: f.label.clone(),
             secret: f.kind == FieldKind::Secret,
+            image: (f.kind == FieldKind::Captcha)
+                .then(|| f.image.clone())
+                .flatten(),
         })
         .collect();
     Some((fields, error.clone()))
@@ -126,6 +135,75 @@ pub fn take_login_values(
             (f.name.clone(), SecretString::from(value))
         })
         .collect()
+}
+
+/// Empties the CAPTCHA answers, so the bridge sends a new picture instead of checking one.
+pub fn take_refresh_values(
+    fields: &[LoginFormField],
+    buffers: &mut HashMap<String, String>,
+) -> BTreeMap<String, SecretString> {
+    for f in fields.iter().filter(|f| f.image.is_some()) {
+        if let Some(buf) = buffers.get_mut(&f.name) {
+            buf.clear();
+        }
+    }
+    take_login_values(fields, buffers)
+}
+
+const CAPTCHA_MAX_SIDE: u32 = 1024;
+
+/// Decodes a CAPTCHA picture; `None` when it is not a small PNG or JPEG.
+pub fn decode_login_image(image: &LoginImage) -> Option<egui::ColorImage> {
+    let format = match image.mime.as_str() {
+        "image/png" => image::ImageFormat::Png,
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        _ => return None,
+    };
+    let bytes = B64.decode(&image.data).ok()?;
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(CAPTCHA_MAX_SIDE);
+    limits.max_image_height = Some(CAPTCHA_MAX_SIDE);
+    reader.limits(limits);
+    let rgba = reader.decode().ok()?.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        rgba.as_raw(),
+    ))
+}
+
+fn image_key(image: &LoginImage) -> u64 {
+    let mut h = DefaultHasher::new();
+    image.mime.hash(&mut h);
+    image.data.hash(&mut h);
+    h.finish()
+}
+
+/// The decoded CAPTCHA of one bridge, kept until the bridge sends another picture.
+struct CaptchaTexture {
+    key: u64,
+    texture: Option<egui::TextureHandle>,
+}
+
+fn captcha_texture(
+    ctx: &egui::Context,
+    cache: &mut HashMap<String, CaptchaTexture>,
+    bridge_id: &str,
+    image: &LoginImage,
+) -> Option<egui::TextureHandle> {
+    let key = image_key(image);
+    if cache.get(bridge_id).is_none_or(|c| c.key != key) {
+        let texture = decode_login_image(image).map(|img| {
+            ctx.load_texture(
+                format!("captcha-{bridge_id}"),
+                img,
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        cache.insert(bridge_id.to_owned(), CaptchaTexture { key, texture });
+    }
+    cache.get(bridge_id).and_then(|c| c.texture.clone())
 }
 
 /// The log file to point the user at when a bridge was disabled after repeated crashes.
@@ -169,6 +247,7 @@ pub struct BridgesState {
     buffers: HashMap<String, HashMap<String, String>>,
     focus_first: bool,
     focused_login: HashMap<String, String>,
+    captcha: HashMap<String, CaptchaTexture>,
 }
 
 impl std::fmt::Debug for BridgesState {
@@ -185,6 +264,11 @@ impl BridgesState {
         self.focus_first = true;
     }
 
+    fn forget_login(&mut self, bridge_id: &str) {
+        self.focused_login.remove(bridge_id);
+        self.captcha.remove(bridge_id);
+    }
+
     pub fn clear_buffers(&mut self) {
         for fields in self.buffers.values_mut() {
             for value in fields.values_mut() {
@@ -193,6 +277,7 @@ impl BridgesState {
         }
         self.buffers.clear();
         self.focused_login.clear();
+        self.captcha.clear();
     }
 }
 
@@ -351,15 +436,15 @@ fn login_form(
     msgs: &mut Vec<Msg>,
 ) {
     let Some(step) = lock(dialogs.login_steps).get(id).cloned() else {
-        mem.focused_login.remove(id);
+        mem.forget_login(id);
         return;
     };
     let LoginStep::UserInput { login_id, .. } = &step else {
-        mem.focused_login.remove(id);
+        mem.forget_login(id);
         return;
     };
     let Some((fields, error)) = login_form_fields(&step) else {
-        mem.focused_login.remove(id);
+        mem.forget_login(id);
         return;
     };
     let should_focus_login =
@@ -369,7 +454,28 @@ fn login_form(
     }
     let bufs = mem.buffers.entry(id.to_owned()).or_default();
     let mut field_enter = false;
+    let mut refresh = false;
     for (i, f) in fields.iter().enumerate() {
+        if let Some(image) = &f.image {
+            let texture = captcha_texture(ui.ctx(), &mut mem.captcha, id, image);
+            ui.horizontal(|ui| {
+                match texture {
+                    Some(t) => {
+                        ui.add(
+                            egui::Image::new(&t)
+                                .fit_to_original_size(1.5)
+                                .alt_text(i18n::captcha_alt()),
+                        );
+                    }
+                    None => {
+                        ui.weak(i18n::captcha_unreadable());
+                    }
+                }
+                refresh |=
+                    theme::add_button(ui, ButtonKind::Secondary, i18n::captcha_refresh(), true)
+                        .clicked();
+            });
+        }
         ui.horizontal(|ui| {
             ui.label(&f.label);
             let buf = bufs.entry(f.name.clone()).or_default();
@@ -397,6 +503,10 @@ fn login_form(
         msgs.push(Msg::BridgeLoginCancel(id.to_owned()));
         lock(dialogs.login_steps).remove(id);
         mem.focused_login.remove(id);
+    } else if refresh {
+        let values = take_refresh_values(&fields, bufs);
+        msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
+        lock(dialogs.login_steps).remove(id);
     } else if clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open) {
         let values = take_login_values(&fields, bufs);
         msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
@@ -419,6 +529,7 @@ mod tests {
             name: name.into(),
             label: label.into(),
             kind,
+            image: None,
         }
     }
 
@@ -439,12 +550,14 @@ mod tests {
                 LoginFormField {
                     name: "username".into(),
                     label: "Tên đăng nhập".into(),
-                    secret: false
+                    secret: false,
+                    image: None
                 },
                 LoginFormField {
                     name: "password".into(),
                     label: "Mật khẩu".into(),
-                    secret: true
+                    secret: true,
+                    image: None
                 },
             ]
         );
@@ -474,6 +587,7 @@ mod tests {
             name: "code".into(),
             label: "Mã".into(),
             secret: true,
+            image: None,
         }];
         let values = take_login_values(&fields, &mut HashMap::new());
         assert_eq!(values["code"].expose_secret(), "");
@@ -761,5 +875,114 @@ mod tests {
         );
         assert!(lock(&login_steps).get("ezviz").is_none());
         assert!(!mem.focused_login.contains_key("ezviz"));
+    }
+
+    fn png_base64(width: u32, height: u32) -> String {
+        let mut png = Vec::new();
+        image::RgbaImage::new(width, height)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        B64.encode(png)
+    }
+
+    fn captcha_step(image: Option<LoginImage>) -> LoginStep {
+        LoginStep::UserInput {
+            login_id: "l1".into(),
+            fields: vec![LoginField {
+                image,
+                ..field("imageCode", "Nhập mã trong ảnh", FieldKind::Captcha)
+            }],
+            error: None,
+        }
+    }
+
+    #[test]
+    fn captcha_field_is_plain_text_with_its_picture() {
+        let picture = LoginImage {
+            mime: "image/png".into(),
+            data: png_base64(4, 2),
+        };
+        let (fields, _) = login_form_fields(&captcha_step(Some(picture.clone()))).unwrap();
+        assert!(!fields[0].secret);
+        assert_eq!(fields[0].image, Some(picture));
+
+        let (plain, _) = login_form_fields(&LoginStep::UserInput {
+            login_id: "l1".into(),
+            fields: vec![LoginField {
+                image: Some(LoginImage {
+                    mime: "image/png".into(),
+                    data: png_base64(1, 1),
+                }),
+                ..field("smsCode", "Mã", FieldKind::Secret)
+            }],
+            error: None,
+        })
+        .unwrap();
+        assert_eq!(plain[0].image, None);
+    }
+
+    #[test]
+    fn refresh_sends_an_empty_captcha_answer() {
+        let (fields, _) = login_form_fields(&captcha_step(Some(LoginImage {
+            mime: "image/png".into(),
+            data: png_base64(4, 2),
+        })))
+        .unwrap();
+        let mut buffers = HashMap::from([("imageCode".to_owned(), "7K4P".to_owned())]);
+        let values = take_refresh_values(&fields, &mut buffers);
+        assert_eq!(values["imageCode"].expose_secret(), "");
+        assert!(buffers.values().all(String::is_empty));
+    }
+
+    #[test]
+    fn decode_login_image_accepts_small_png_only() {
+        let decoded = decode_login_image(&LoginImage {
+            mime: "image/png".into(),
+            data: png_base64(4, 2),
+        })
+        .unwrap();
+        assert_eq!(decoded.size, [4, 2]);
+
+        for bad in [
+            LoginImage {
+                mime: "image/gif".into(),
+                data: png_base64(4, 2),
+            },
+            LoginImage {
+                mime: "image/png".into(),
+                data: "not base64!".into(),
+            },
+            LoginImage {
+                mime: "image/jpeg".into(),
+                data: png_base64(4, 2),
+            },
+            LoginImage {
+                mime: "image/png".into(),
+                data: png_base64(CAPTCHA_MAX_SIDE + 1, 1),
+            },
+        ] {
+            assert!(decode_login_image(&bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn captcha_texture_is_reused_until_the_picture_changes() {
+        let ctx = egui::Context::default();
+        let mut cache = HashMap::new();
+        let first = LoginImage {
+            mime: "image/png".into(),
+            data: png_base64(4, 2),
+        };
+        let a = captcha_texture(&ctx, &mut cache, "ezviz", &first).unwrap();
+        let b = captcha_texture(&ctx, &mut cache, "ezviz", &first).unwrap();
+        assert_eq!(a.id(), b.id());
+
+        let second = LoginImage {
+            mime: "image/png".into(),
+            data: png_base64(5, 2),
+        };
+        let c = captcha_texture(&ctx, &mut cache, "ezviz", &second).unwrap();
+        assert_ne!(a.id(), c.id());
+        assert_eq!(c.size(), [5, 2]);
     }
 }

@@ -19,6 +19,7 @@ path = "src/main.rs"
 
 [dependencies]
 camdeck-bridge = { workspace = true, default-features = false }
+base64.workspace = true
 md-5.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider", "json", "form", "query"] }
 rustls.workspace = true

@@ -29,10 +29,12 @@ camdeck-core.workspace = true
 camdeck-lan.workspace = true
 camdeck-media.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 clap.workspace = true
 eframe.workspace = true
 futures.workspace = true
 hex.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
