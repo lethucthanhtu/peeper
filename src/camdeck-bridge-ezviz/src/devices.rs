@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{
-    AudioCaps, DeviceCapabilities, DeviceLiveCaps, PlaybackCaps, PtzCaps, WireCodec, WireDevice,
-    WireStream,
+    AudioCaps, DeviceCapabilities, DeviceLiveCaps, EventCaps, PlaybackCaps, PtzCaps, WireCodec,
+    WireDevice, WireStream,
 };
 use tokio::time::Instant;
 
@@ -43,6 +43,10 @@ pub fn serial_of(device_id: &str) -> Option<&str> {
 /// Audio: the remote PS stream carries the camera's audio track, so `listen` is reported
 /// for every camera; `talk` stays false (no two-way audio call in this bridge, and
 /// `audio.talk.open` answers not supported).
+/// Events: every camera reports the same alarm kinds this bridge classifies into
+/// (`docs/recon/ezviz-alarms.md` §2); `events.subscribe` covers every device at once
+/// (ADR-0014), so this list is informational for the core's filters, not a per-device
+/// subscription knob.
 pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
     WireDevice {
         id: device_id(&d.serial),
@@ -78,6 +82,12 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             audio: Some(AudioCaps {
                 listen: true,
                 talk: false,
+            }),
+            events: Some(EventCaps {
+                kinds: ["motion", "person", "vehicle", "sound", "doorbell"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
             }),
             ..DeviceCapabilities::default()
         },
@@ -291,6 +301,17 @@ mod tests {
             let audio = to_wire("ezv-1", &d).capabilities.audio.expect("audio caps");
             assert!(audio.listen, "the remote stream carries audio");
             assert!(!audio.talk, "no push-to-talk");
+        }
+    }
+
+    #[test]
+    fn every_camera_reports_every_alarm_kind() {
+        for d in [cam("S1", "Hall"), fixed("S2")] {
+            let events = to_wire("ezv-1", &d).capabilities.events.expect("event caps");
+            assert_eq!(
+                events.kinds,
+                ["motion", "person", "vehicle", "sound", "doorbell"]
+            );
         }
     }
 

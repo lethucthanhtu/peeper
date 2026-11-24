@@ -395,7 +395,7 @@ async fn snapshot_and_stream_not_supported() {
     let done = c.sign_in().await;
     c.connect(&done).await;
 
-    for method in [m::SNAPSHOT_GET, m::PTZ_PRESETS_SET, m::EVENTS_SUBSCRIBE] {
+    for method in [m::SNAPSHOT_GET, m::PTZ_PRESETS_SET] {
         let err = c
             .call(method, json!({"deviceId": PTZ_CAM}))
             .await
@@ -408,6 +408,85 @@ async fn snapshot_and_stream_not_supported() {
 
     // The bridge still answers afterwards.
     c.call(m::PING, json!({})).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn events_subscribe_list_and_picture_round_trip() {
+    use base64::Engine as _;
+
+    let mut fixture = FakeFixture::standard();
+    fixture.alarms = vec![camdeck_bridge_ezviz::api::fake::FakeAlarm {
+        id: "a1".into(),
+        serial: "FAKE0000001".into(),
+        raw_kind: "human".into(),
+        at: "2026-11-24T08:00:00Z".into(),
+        has_picture: true,
+    }];
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let sub = c.call(m::EVENTS_SUBSCRIBE, json!({"deviceIds": [], "kinds": []}))
+        .await
+        .unwrap();
+    let subscription_id = sub["subscriptionId"].as_str().unwrap().to_string();
+    assert!(!subscription_id.is_empty());
+
+    // Advance past the alarm poller's first interval so it fetches the fixture alarm.
+    tokio::time::advance(Duration::from_secs(31)).await;
+    let note = c.note(m::EVENT_ALARM).await;
+    assert_eq!(note["subscriptionId"], subscription_id);
+    assert_eq!(note["alarm"]["deviceId"], PTZ_CAM);
+    assert_eq!(note["alarm"]["kind"], "person");
+    assert_eq!(note["alarm"]["hasPicture"], true);
+    let alarm_id = note["alarm"]["id"].as_str().unwrap().to_string();
+
+    let list = c
+        .call(m::EVENTS_LIST, json!({"deviceId": PTZ_CAM, "limit": 10}))
+        .await
+        .unwrap();
+    let alarms = list["alarms"].as_array().unwrap();
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0]["id"], alarm_id);
+
+    let pic = c
+        .call(
+            m::EVENTS_PICTURE,
+            json!({"deviceId": PTZ_CAM, "alarmId": alarm_id}),
+        )
+        .await
+        .unwrap();
+    let data = pic["data"].as_str().expect("inline picture data");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .unwrap();
+    assert_eq!(bytes, camdeck_bridge_ezviz::api::fake::FAKE_ALARM_PICTURE_PNG);
+
+    // A camera the fixture never alarmed has nothing to list or fetch.
+    let empty = c
+        .call(m::EVENTS_LIST, json!({"deviceId": FIXED_CAM, "limit": 10}))
+        .await
+        .unwrap();
+    assert!(empty["alarms"].as_array().unwrap().is_empty());
+    let missing = c
+        .call(
+            m::EVENTS_PICTURE,
+            json!({"deviceId": FIXED_CAM, "alarmId": "nope"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(missing.0, NOT_SUPPORTED);
+
+    // events.unsubscribe is accepted even though this core driver never calls it in v1.
+    let unsub = c
+        .call(
+            m::EVENTS_UNSUBSCRIBE,
+            json!({"subscriptionId": subscription_id}),
+        )
+        .await
+        .unwrap();
+    assert!(unsub.is_null());
 }
 
 #[tokio::test]

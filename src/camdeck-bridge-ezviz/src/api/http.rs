@@ -19,11 +19,12 @@ use uuid::Uuid;
 
 use super::region;
 use super::wire::{
-    LoginPayload, PagelistPayload, RefreshPayload, meta_code, supports_ptz, usable_ip,
+    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, meta_code, supports_ptz,
+    usable_ip,
 };
 use super::{
-    ApiError, BoxFut, CaptchaImage, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest,
-    PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
+    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice, CloudPreset,
+    LoginOutcome, LoginRequest, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -51,6 +52,14 @@ const MAX_CAPTCHA_BYTES: usize = 1 << 20;
 const REFRESH_PATH: &str = "/v3/apigateway/login";
 const LOGOUT_PATH: &str = "/v3/users/logout/v2";
 const PAGELIST_PATH: &str = "/v3/userdevices/v1/resources/pagelist";
+/// `ezviz-alarms.md` §1.2. Field names beyond the envelope are not confirmed against a
+/// live account; [`UnifiedMsgPayload`] degrades unreadable items to "skip", never a panic.
+const UNIFIEDMSG_LIST_PATH: &str = "/v3/unifiedmsg/list";
+/// Page size asked for per poll (recon §3: well inside the documented rate limit).
+const UNIFIEDMSG_PAGE_SIZE: &str = "30";
+/// A still picture larger than this is refused (bp §8: `events.picture` is capped at 2 MB
+/// decoded; base64 adds roughly a third, so the raw HTTP body cap is set higher).
+const MAX_ALARM_PICTURE_BYTES: usize = 3 << 20;
 
 /// Headers the official client sends on every call (`sessionId` and
 /// `featureCode` are added separately).
@@ -523,6 +532,87 @@ impl HttpApi {
             Err(e) => Err(e),
         }
     }
+
+    /// `GET /v3/unifiedmsg/list` (recon `ezviz-alarms.md` §1.2): one account-wide page,
+    /// newest first, continued from `cursor` (the previous call's last `msgId`).
+    async fn alarms_impl(
+        &self,
+        session: &Session,
+        cursor: Option<&str>,
+    ) -> Result<Vec<CloudAlarm>, ApiError> {
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::GET,
+                &host,
+                UNIFIEDMSG_LIST_PATH,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .query(&[
+                ("limit", UNIFIEDMSG_PAGE_SIZE),
+                ("endTime", cursor.unwrap_or("")),
+            ]);
+        let body = self.authorised(rb).await?;
+        let payload = UnifiedMsgPayload::deserialize(body)
+            .map_err(|_| ApiError::Protocol("unreadable message list".into()))?;
+        let items = payload.data.map(|d| d.list).unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .filter_map(|item| {
+                let id = non_empty(item.msg_id)?;
+                let serial = non_empty(item.device_serial)?;
+                let at = non_empty(item.time)?;
+                let raw_kind = item
+                    .sub_type
+                    .filter(|s| !s.is_empty())
+                    .or(item.alert_type)
+                    .unwrap_or_default();
+                Some(CloudAlarm {
+                    id,
+                    serial,
+                    raw_kind,
+                    at,
+                    pic_url: non_empty(item.pic_url),
+                })
+            })
+            .collect())
+    }
+
+    /// Fetches an alarm's still picture. Same authenticated-`GET`-with-session-header
+    /// pattern as every other call; whether the real cloud instead wants a signed
+    /// one-time URL is **Unknown** without a live account (recon §2).
+    async fn alarm_picture_impl(
+        &self,
+        session: &Session,
+        url: &str,
+    ) -> Result<AlarmPicture, ApiError> {
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::GET,
+                &host,
+                url,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?;
+        let (status, bytes) = self.exec_capped(rb, MAX_ALARM_PICTURE_BYTES).await?;
+        if status == StatusCode::OK
+            && let Some(mime) = image_mime(&bytes)
+        {
+            return Ok(AlarmPicture { mime, bytes });
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::SessionExpired);
+        }
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        match (Reply { status, body }).code()? {
+            200 => Err(ApiError::Protocol(
+                "alarm picture reply is not a PNG or JPEG".into(),
+            )),
+            other => Err(map_code(other)),
+        }
+    }
 }
 
 impl CloudApi for HttpApi {
@@ -576,6 +666,22 @@ impl CloudApi for HttpApi {
         _index: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
+    fn alarms<'a>(
+        &'a self,
+        s: &'a Session,
+        cursor: Option<&'a str>,
+    ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>> {
+        Box::pin(self.alarms_impl(s, cursor))
+    }
+
+    fn alarm_picture<'a>(
+        &'a self,
+        s: &'a Session,
+        url: &'a str,
+    ) -> BoxFut<'a, Result<AlarmPicture, ApiError>> {
+        Box::pin(self.alarm_picture_impl(s, url))
     }
 }
 

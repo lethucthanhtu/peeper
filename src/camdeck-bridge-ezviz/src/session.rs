@@ -22,18 +22,20 @@ use base64::engine::general_purpose::STANDARD as B64;
 use camdeck_bridge::proto::codes;
 use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
-    self as m, AccountState, AccountStateKind, CredentialsUpdated, DevicesChanged, FieldKind,
-    LoginField, LoginImage, LoginStep, LoginValue, SecretValue, WireDevice,
+    self as m, AccountState, AccountStateKind, CredentialsUpdated, DevicesChanged, EventAlarm,
+    FieldKind, LoginField, LoginImage, LoginStep, LoginValue, SecretValue, SnapshotGetResult,
+    SubscriptionParams, WireAlarm, WireDevice,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::alarms::{AlarmBook, AlarmRecord, next_interval, POLL_INITIAL};
 use crate::api::{
     ApiError, BoxFut, CaptchaImage, CloudApi, CloudPreset, LoginOutcome, LoginRequest, PtzAction,
     PtzDirection, Session, account_id_for, mask_account,
 };
-use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id};
+use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id, serial_of};
 use crate::log::log;
 use crate::ptz::PtzSink;
 
@@ -97,6 +99,13 @@ pub struct Accounts {
     logins: Mutex<HashMap<String, Login>>,
     accounts: Mutex<HashMap<String, Arc<Account>>>,
     book: Mutex<DeviceBook>,
+    alarms: Mutex<AlarmBook>,
+    /// Set by the first `events.subscribe` (ADR-0014: one subscription covers every
+    /// device and kind); `event.alarm` notifications carry this id.
+    subscription_id: Mutex<Option<String>>,
+    /// The alarm poller's current interval: doubled on a failed poll, reset to
+    /// [`POLL_INITIAL`] on success (recon §3).
+    alarm_poll_interval: Mutex<std::time::Duration>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -208,6 +217,9 @@ impl Accounts {
             logins: Mutex::new(HashMap::new()),
             accounts: Mutex::new(HashMap::new()),
             book: Mutex::new(DeviceBook::new()),
+            alarms: Mutex::new(AlarmBook::new()),
+            subscription_id: Mutex::new(None),
+            alarm_poll_interval: Mutex::new(POLL_INITIAL),
         })
     }
 
@@ -485,6 +497,7 @@ impl Accounts {
     async fn forget(&self, account_id: &str) {
         lock(&self.accounts).remove(account_id);
         let deltas = lock(&self.book).remove_account(account_id);
+        lock(&self.alarms).remove_account(account_id);
         self.emit_deltas(deltas).await;
     }
 
@@ -709,6 +722,119 @@ impl Accounts {
         loop {
             tokio::time::sleep(POLL_EVERY).await;
             self.poll_once().await;
+        }
+    }
+
+    // ---- events (bp §8, ADR-0014, recon `ezviz-alarms.md`) --------------------------
+
+    /// `events.subscribe`. One subscription covers every device and kind the core asked
+    /// for (v1 only ever asks for all of them, right after `account.connect`); the
+    /// subscription id is reused across repeat calls so a reconnecting core gets back the
+    /// same id.
+    pub fn subscribe_events(&self) -> Value {
+        let mut id = lock(&self.subscription_id);
+        let sid = id.get_or_insert_with(|| Uuid::new_v4().to_string()).clone();
+        serde_json::to_value(SubscriptionParams {
+            subscription_id: sid,
+        })
+        .expect("subscription params serialize")
+    }
+
+    /// `events.unsubscribe`. Never called by this bridge's own core driver in v1 (ADR-0014);
+    /// present so a differently-behaved core is answered correctly rather than with
+    /// `METHOD_NOT_FOUND`.
+    pub fn unsubscribe_events(&self) {
+        *lock(&self.subscription_id) = None;
+    }
+
+    /// `events.list`: a camera's cached alarms, newest first.
+    pub fn list_alarms(&self, device_id_str: &str, limit: u32, before: Option<&str>) -> Vec<WireAlarm> {
+        let Some(serial) = serial_of(device_id_str) else {
+            return Vec::new();
+        };
+        lock(&self.alarms).list(serial, limit, before)
+    }
+
+    /// `events.picture`: fetches the still for one alarm through the owning account's
+    /// session. `NotSupported` when the alarm has no picture or is not known.
+    pub async fn alarm_picture(&self, device_id_str: &str, alarm_id: &str) -> Result<Value, ApiError> {
+        let serial = serial_of(device_id_str).ok_or(ApiError::NotSupported)?;
+        let url = lock(&self.alarms)
+            .picture_url(serial, alarm_id)
+            .ok_or(ApiError::NotSupported)?;
+        let account = self.account_for_serial(serial)?;
+        let pic = self
+            .with_session(&account, move |api, s| {
+                let url = url.clone();
+                Box::pin(async move { api.alarm_picture(&s, &url).await })
+            })
+            .await?;
+        let result = SnapshotGetResult::Inline {
+            mime: pic.mime.to_string(),
+            data: B64.encode(&pic.bytes),
+        };
+        Ok(serde_json::to_value(result).expect("snapshot result serializes"))
+    }
+
+    /// One alarm poll of every connected account: fetches the newest page since each
+    /// account's cursor, merges it into the book and sends `event.alarm` for anything new.
+    /// A failure is logged and otherwise ignored (recon §3: the next poll tries again).
+    pub async fn poll_alarms_once(&self) {
+        let mut all_ok = true;
+        for account in self.snapshot() {
+            if account.state() == Some(AccountStateKind::BadCredentials) {
+                continue;
+            }
+            let cursor = lock(&self.alarms).cursor(&account.id).map(str::to_string);
+            let result = self
+                .with_session(&account, move |api, s| {
+                    let cursor = cursor.clone();
+                    Box::pin(async move { api.alarms(&s, cursor.as_deref()).await })
+                })
+                .await;
+            match result {
+                Ok(page) => {
+                    let fresh = lock(&self.alarms).ingest(&account.id, page);
+                    self.emit_alarms(fresh).await;
+                }
+                Err(ApiError::Auth | ApiError::SessionExpired) => {}
+                Err(e) => {
+                    all_ok = false;
+                    log(
+                        "warn",
+                        "alarm poll failed",
+                        json!({"error": e.to_string()}),
+                    );
+                }
+            }
+        }
+        let mut interval = lock(&self.alarm_poll_interval);
+        *interval = next_interval(*interval, all_ok);
+    }
+
+    /// Sends `event.alarm` for every fresh alarm, oldest first, when there is an active
+    /// subscription. With no subscription the alarms stay in the book for `events.list`.
+    async fn emit_alarms(&self, fresh: Vec<AlarmRecord>) {
+        let Some(sid) = lock(&self.subscription_id).clone() else {
+            return;
+        };
+        for record in fresh {
+            let note = EventAlarm {
+                subscription_id: sid.clone(),
+                alarm: record.wire,
+            };
+            let params = serde_json::to_value(note).expect("event.alarm serializes");
+            self.notify.notify(m::EVENT_ALARM, params).await;
+        }
+    }
+
+    /// Calls [`Accounts::poll_alarms_once`] forever, waiting its own backoff interval
+    /// between polls (recon §3: 30 s to 5 min, doubling on failure). The caller aborts it.
+    pub async fn poll_alarms_forever(self: Arc<Self>) {
+        loop {
+            let wait = *lock(&self.alarm_poll_interval);
+            tokio::time::sleep(wait).await;
+            self.poll_alarms_once().await;
         }
     }
 
@@ -1216,6 +1342,22 @@ mod tests {
             _serial: &'a str,
             _index: u32,
         ) -> BoxFut<'a, Result<(), ApiError>> {
+            Box::pin(async { Err(ApiError::NotSupported) })
+        }
+
+        fn alarms<'a>(
+            &'a self,
+            _s: &'a Session,
+            _cursor: Option<&'a str>,
+        ) -> BoxFut<'a, Result<Vec<crate::api::CloudAlarm>, ApiError>> {
+            Box::pin(async { Err(ApiError::NotSupported) })
+        }
+
+        fn alarm_picture<'a>(
+            &'a self,
+            _s: &'a Session,
+            _url: &'a str,
+        ) -> BoxFut<'a, Result<crate::api::AlarmPicture, ApiError>> {
             Box::pin(async { Err(ApiError::NotSupported) })
         }
     }

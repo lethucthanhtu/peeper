@@ -208,6 +208,44 @@ pub(crate) fn usable_ip(raw: Option<&str>) -> Option<String> {
     (!ip.is_unspecified()).then(|| ip.to_string())
 }
 
+/// One item of `GET /v3/unifiedmsg/list` (`ezviz-alarms.md` §1.2). The exact field names
+/// are **Reported-by-users**/inferred, not confirmed against a live account (recon §2); a
+/// field this guess gets wrong degrades to `None` and the item is skipped by
+/// [`UnifiedMsgPayload`], never a panic or a misclassified alarm.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct UnifiedMsgItem {
+    /// Cursor for the next call (`end_time`/`cursor` query param).
+    #[serde(rename = "msgId", deserialize_with = "lenient_string")]
+    pub msg_id: Option<String>,
+    #[serde(rename = "deviceSerial", deserialize_with = "lenient_string")]
+    pub device_serial: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub time: Option<String>,
+    /// Preferred vendor sub-type hint, when present.
+    #[serde(rename = "subType", deserialize_with = "lenient_string")]
+    pub sub_type: Option<String>,
+    /// Fallback hint when `subType` is absent.
+    #[serde(rename = "alertType", deserialize_with = "lenient_string")]
+    pub alert_type: Option<String>,
+    #[serde(rename = "picUrl", deserialize_with = "lenient_string")]
+    pub pic_url: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct UnifiedMsgData {
+    #[serde(deserialize_with = "lenient_vec")]
+    pub list: Vec<UnifiedMsgItem>,
+}
+
+/// One page of `GET /v3/unifiedmsg/list`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct UnifiedMsgPayload {
+    pub data: Option<UnifiedMsgData>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

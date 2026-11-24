@@ -23,8 +23,9 @@ use camdeck_bridge::proto::framing::{read_frame, write_frame};
 use camdeck_bridge::proto::message::{Id, Message, RpcError};
 use camdeck_bridge::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, DeviceIdParams, DevicesList,
-    DevicesListParams, LoginCancelParams, LoginStartParams, LoginSubmitParams, PresetGoto,
-    PresetsList, PtzMoveParams, WirePreset,
+    DevicesListParams, EventsListParams, EventsListResult, EventsPictureParams,
+    EventsSubscribeParams, EventsUnsubscribeParams, LoginCancelParams, LoginStartParams,
+    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, WirePreset,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -144,7 +145,8 @@ where
         streams: StreamManager::new(accounts.clone(), out.clone(), opts.helper.clone()),
         out: out.clone(),
     });
-    let poller = tokio::spawn(accounts.poll_forever());
+    let poller = tokio::spawn(accounts.clone().poll_forever());
+    let alarm_poller = tokio::spawn(accounts.poll_alarms_forever());
 
     loop {
         let frame = match read_frame(&mut reader).await {
@@ -187,6 +189,7 @@ where
     }
 
     poller.abort();
+    alarm_poller.abort();
     ctx.ptz.stop_all().await;
     ctx.streams.stop_all().await;
     if let Some(task) = observer_task {
@@ -322,12 +325,32 @@ async fn call(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, RpcE
         m::STREAM_KEEPALIVE => ctx.streams.keepalive(params).await,
         m::PLAYBACK_LIST => ctx.streams.playback_list(params).await,
         m::PLAYBACK_OPEN => ctx.streams.playback_open(params).await,
-        m::PTZ_PRESETS_SET
-        | m::PTZ_PRESETS_REMOVE
-        | m::SNAPSHOT_GET
-        | m::EVENTS_SUBSCRIBE
-        | m::EVENTS_UNSUBSCRIBE
-        | m::AUDIO_TALK_OPEN => Err(not_supported(method)),
+        m::EVENTS_SUBSCRIBE => {
+            let _: EventsSubscribeParams = parse(method, params)?;
+            Ok(ctx.accounts.subscribe_events())
+        }
+        m::EVENTS_UNSUBSCRIBE => {
+            let _: EventsUnsubscribeParams = parse(method, params)?;
+            ctx.accounts.unsubscribe_events();
+            Ok(Value::Null)
+        }
+        m::EVENTS_LIST => {
+            let p: EventsListParams = parse(method, params)?;
+            let alarms = ctx
+                .accounts
+                .list_alarms(&p.device_id, p.limit, p.before.as_deref());
+            to_json(&EventsListResult { alarms })
+        }
+        m::EVENTS_PICTURE => {
+            let p: EventsPictureParams = parse(method, params)?;
+            ctx.accounts
+                .alarm_picture(&p.device_id, &p.alarm_id)
+                .await
+                .map_err(|e| rpc_err(&e))
+        }
+        m::PTZ_PRESETS_SET | m::PTZ_PRESETS_REMOVE | m::SNAPSHOT_GET | m::AUDIO_TALK_OPEN => {
+            Err(not_supported(method))
+        }
         _ => Err(RpcError::new(
             METHOD_NOT_FOUND,
             format!("method not found: {method}"),
@@ -409,7 +432,8 @@ fn initialize(p: &Value) -> Result<Value, RpcError> {
             "ptz": {"continuous": true, "presets": true},
             "snapshot": false,
             "audio": {"listen": true, "talk": false},
-            "playback": {"sd": true, "cloud": false}
+            "playback": {"sd": true, "cloud": false},
+            "events": {"kinds": ["motion", "person", "vehicle", "sound", "doorbell"]}
         }
     }))
 }
@@ -437,6 +461,10 @@ mod tests {
         assert_eq!(r["capabilities"]["live"]["kinds"], json!(["pipe"]));
         assert_eq!(r["capabilities"]["playback"]["sd"], true);
         assert_eq!(r["capabilities"]["playback"]["cloud"], false);
+        assert_eq!(
+            r["capabilities"]["events"]["kinds"],
+            json!(["motion", "person", "vehicle", "sound", "doorbell"])
+        );
     }
 
     #[test]

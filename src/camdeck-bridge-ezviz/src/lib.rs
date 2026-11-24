@@ -5,6 +5,7 @@
 //! (video goes to the core over a named pipe). It has no snapshots. All TLS for the account
 //! API lives in this crate (ADR-0012).
 //!
+//! - [`alarms`]: per-account alarm cache, vendor-kind classification, poll backoff.
 //! - [`rpc`]: protocol loop, [`rpc::serve`].
 //! - [`stream`]: live and playback sessions, helper supervision.
 //! - [`fake_helper`]: the stand-in for the helper used by `--fake` mode and the tests.
@@ -14,6 +15,7 @@
 //! - [`api`]: the cloud behind a trait, with an HTTP and an in-memory implementation.
 //! - [`log`]: JSON log lines on stderr.
 
+pub mod alarms;
 pub mod api;
 pub mod devices;
 pub mod fake_helper;

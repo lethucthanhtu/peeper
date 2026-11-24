@@ -13,8 +13,8 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use super::{
-    ApiError, BoxFut, CaptchaImage, CloudApi, CloudDevice, CloudPreset, LoginOutcome, LoginRequest,
-    PtzAction, PtzDirection, Session,
+    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice, CloudPreset,
+    LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -29,6 +29,10 @@ pub const FAKE_CAPTCHA_PNG: &[u8] = &[
     0xC8, 0x1C, 0x00, 0x4E, 0x1A, 0x06, 0x01, 0x5E, 0x05, 0xCF, 0x52, 0x00, 0x00, 0x00, 0x00, 0x49,
     0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
+/// The same 4x2 grey PNG, served as every fake alarm picture (`events.picture`). A
+/// different constant from [`FAKE_CAPTCHA_PNG`] only in name, so a test asserting on one
+/// never accidentally also asserts on the other's bytes by coincidence.
+pub const FAKE_ALARM_PICTURE_PNG: &[u8] = FAKE_CAPTCHA_PNG;
 
 /// What a fixture file says the login form values are.
 #[derive(Clone, Deserialize)]
@@ -80,6 +84,23 @@ fn yes() -> bool {
     true
 }
 
+/// A scripted alarm for `--fake --fixture <path>` and the tests.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FakeAlarm {
+    /// Vendor message id.
+    pub id: String,
+    /// Camera serial.
+    pub serial: String,
+    /// Vendor sub-type/alert hint (recon `ezviz-alarms.md` §2).
+    pub raw_kind: String,
+    /// RFC 3339 alarm time.
+    pub at: String,
+    /// Whether this alarm has a fixture picture (always [`FAKE_ALARM_PICTURE_PNG`]).
+    #[serde(default)]
+    pub has_picture: bool,
+}
+
 /// A fixture file for `--fake --fixture <path>`.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +127,10 @@ pub struct FakeFixture {
     /// recognisable sentinel and prove it never leaks.
     #[serde(default)]
     pub session_id_prefix: Option<String>,
+    /// Alarms the fake cloud reports, oldest first (the fake reverses them to serve
+    /// `alarms()` newest first, as the real `unifiedmsg/list` does).
+    #[serde(default)]
+    pub alarms: Vec<FakeAlarm>,
 }
 
 impl FakeFixture {
@@ -123,6 +148,7 @@ impl FakeFixture {
             captcha: None,
             devices: None,
             session_id_prefix: None,
+            alarms: Vec::new(),
         }
     }
 
@@ -212,6 +238,13 @@ pub enum FakeCall {
         /// Preset index.
         index: u32,
     },
+    /// `alarms`.
+    Alarms {
+        /// Cursor passed, if any.
+        cursor: Option<String>,
+    },
+    /// `alarm_picture`.
+    AlarmPicture,
 }
 
 struct State {
@@ -483,6 +516,64 @@ impl CloudApi for FakeApi {
             Ok(())
         })
     }
+
+    /// Scripted alarms, newest first, continued from `cursor` (the id of the last alarm
+    /// the caller already has). An unrecognised cursor is treated as "from the start" so a
+    /// test never gets stuck.
+    fn alarms<'a>(
+        &'a self,
+        s: &'a Session,
+        cursor: Option<&'a str>,
+    ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Alarms {
+                cursor: cursor.map(str::to_string),
+            });
+            self.check(&st, s)?;
+            let newest_first: Vec<&FakeAlarm> = self.fixture.alarms.iter().rev().collect();
+            let start = match cursor {
+                None => 0,
+                Some(id) => newest_first
+                    .iter()
+                    .position(|a| a.id == id)
+                    .map(|i| i + 1)
+                    .unwrap_or(0),
+            };
+            Ok(newest_first[start.min(newest_first.len())..]
+                .iter()
+                .map(|a| CloudAlarm {
+                    id: a.id.clone(),
+                    serial: a.serial.clone(),
+                    raw_kind: a.raw_kind.clone(),
+                    at: a.at.clone(),
+                    pic_url: a.has_picture.then(|| format!("fake:///alarm/{}", a.id)),
+                })
+                .collect())
+        })
+    }
+
+    /// Any `fake:///alarm/<id>` url serves [`FAKE_ALARM_PICTURE_PNG`]; anything else is
+    /// `NotSupported` (no fixture picture for that alarm).
+    fn alarm_picture<'a>(
+        &'a self,
+        s: &'a Session,
+        url: &'a str,
+    ) -> BoxFut<'a, Result<AlarmPicture, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::AlarmPicture);
+            self.check(&st, s)?;
+            if url.starts_with("fake:///alarm/") {
+                Ok(AlarmPicture {
+                    mime: "image/png",
+                    bytes: FAKE_ALARM_PICTURE_PNG.to_vec(),
+                })
+            } else {
+                Err(ApiError::NotSupported)
+            }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -616,6 +707,69 @@ mod tests {
         ));
         r.image_code = Some(SecretString::from("AB12".to_string()));
         assert!(api.send_mfa_code(&r).await.is_ok());
+    }
+
+    fn alarm(id: &str, serial: &str, raw_kind: &str, at: &str, has_picture: bool) -> FakeAlarm {
+        FakeAlarm {
+            id: id.into(),
+            serial: serial.into(),
+            raw_kind: raw_kind.into(),
+            at: at.into(),
+            has_picture,
+        }
+    }
+
+    #[tokio::test]
+    async fn alarms_are_served_newest_first_and_paged_by_cursor() {
+        let api = FakeApi::from_fixture(FakeFixture {
+            alarms: vec![
+                alarm("a1", "FAKE0000001", "motion", "2026-11-24T08:00:00Z", false),
+                alarm("a2", "FAKE0000001", "human", "2026-11-24T08:05:00Z", true),
+                alarm("a3", "FAKE0000002", "visitor", "2026-11-24T08:10:00Z", false),
+            ],
+            ..FakeFixture::standard()
+        });
+        let s = signed_in(&api).await;
+        let all = api.alarms(&s, None).await.unwrap();
+        assert_eq!(
+            all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["a3", "a2", "a1"]
+        );
+        assert!(all[1].pic_url.is_some());
+        assert!(all[0].pic_url.is_none());
+
+        let rest = api.alarms(&s, Some("a3")).await.unwrap();
+        assert_eq!(
+            rest.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["a2", "a1"]
+        );
+
+        let unknown_cursor = api.alarms(&s, Some("nope")).await.unwrap();
+        assert_eq!(unknown_cursor.len(), 3, "an unrecognised cursor restarts");
+    }
+
+    #[tokio::test]
+    async fn alarm_picture_serves_the_fixture_png_for_a_fake_url_only() {
+        let api = FakeApi::from_fixture(FakeFixture {
+            alarms: vec![alarm(
+                "a1",
+                "FAKE0000001",
+                "motion",
+                "2026-11-24T08:00:00Z",
+                true,
+            )],
+            ..FakeFixture::standard()
+        });
+        let s = signed_in(&api).await;
+        let alarms = api.alarms(&s, None).await.unwrap();
+        let url = alarms[0].pic_url.as_deref().unwrap();
+        let pic = api.alarm_picture(&s, url).await.unwrap();
+        assert_eq!(pic.mime, "image/png");
+        assert_eq!(pic.bytes, FAKE_ALARM_PICTURE_PNG);
+        assert!(matches!(
+            api.alarm_picture(&s, "https://example.com/x.png").await,
+            Err(ApiError::NotSupported)
+        ));
     }
 
     #[test]
