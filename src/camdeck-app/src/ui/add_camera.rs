@@ -24,6 +24,7 @@ use camdeck_lan::presets::{preset, presets, suggest_preset};
 
 use super::DialogContext;
 use super::theme::{self, ButtonKind, DialogAction};
+use crate::i18n::{self, Key};
 use crate::state::{AppState, CameraView, Msg};
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -113,12 +114,13 @@ pub enum FormError {
 impl std::fmt::Display for FormError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FormError::MissingName => f.write_str("Hãy nhập tên camera."),
-            FormError::MissingHost => f.write_str("Hãy nhập địa chỉ IP hoặc tên máy."),
-            FormError::BadHost => f.write_str("Địa chỉ không hợp lệ."),
-            FormError::BadPort => f.write_str("Cổng không hợp lệ (1-65535)."),
-            FormError::EmptySecret => f.write_str("Hãy nhập mật khẩu."),
-            FormError::Store(e) => write!(f, "Không lưu được mật khẩu: {e}"),
+            FormError::MissingName => f.write_str(i18n::t(Key::AddCamErrMissingName)),
+            FormError::MissingHost => f.write_str(i18n::t(Key::AddCamErrMissingHost)),
+            FormError::BadHost => f.write_str(i18n::t(Key::AddCamErrBadHost)),
+            FormError::BadPort => f.write_str(i18n::t(Key::AddCamErrBadPort)),
+            FormError::EmptySecret => f.write_str(i18n::t(Key::AddCamErrEmptySecret)),
+            // The detail stays in the variant (Debug); the user gets one actionable sentence.
+            FormError::Store(_) => f.write_str(i18n::t(Key::AddCamErrStore)),
         }
     }
 }
@@ -314,22 +316,22 @@ pub fn capabilities_summary(c: &Capabilities) -> String {
             })
             .collect();
         parts.push(if streams.is_empty() {
-            "Xem trực tiếp".to_owned()
+            i18n::t(Key::CapLive).to_owned()
         } else {
-            format!("Xem trực tiếp ({})", streams.join(", "))
+            i18n::cap_live_streams(&streams.join(", "))
         });
     }
     if c.ptz.is_some() {
         parts.push("PTZ".to_owned());
     }
     if c.snapshot.is_some() {
-        parts.push("Chụp ảnh".to_owned());
+        parts.push(i18n::t(Key::CapSnapshot).to_owned());
     }
     if c.audio.is_some() {
-        parts.push("Âm thanh".to_owned());
+        parts.push(i18n::t(Key::CapAudio).to_owned());
     }
     if parts.is_empty() {
-        "Chưa phát hiện khả năng nào".to_owned()
+        i18n::t(Key::CapNone).to_owned()
     } else {
         parts.join(" · ")
     }
@@ -478,7 +480,7 @@ pub struct AddCameraState {
     prev_preset: String,
     /// The camera being edited; `None` adds a new one.
     editing: Option<DeviceId>,
-    /// Buffer of the "Đổi mật khẩu" field.
+    /// Buffer of the "new password" field in the collapsed password section.
     new_secret: String,
     confirm_delete: Option<DeviceId>,
     status: Option<Status>,
@@ -579,7 +581,7 @@ pub fn show(
     msgs
 }
 
-/// Existing LAN cameras with "Sửa" and "Xoá" (the second click confirms).
+/// Existing LAN cameras with "Edit" and "Delete" (the second click confirms).
 fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, msgs: &mut Vec<Msg>) {
     let cams: Vec<&CameraView> = state
         .cameras
@@ -589,7 +591,7 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
     if cams.is_empty() {
         return;
     }
-    ui.strong("Camera đã thêm");
+    ui.strong(i18n::t(Key::AddCamSavedHeading));
     egui::ScrollArea::vertical()
         .id_salt("camdeck.add_camera.list")
         .max_height(120.0)
@@ -601,9 +603,9 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);
                         let (kind, label) = if confirming {
-                            (ButtonKind::Danger, "Xác nhận xoá")
+                            (ButtonKind::Danger, i18n::t(Key::Confirm))
                         } else {
-                            (ButtonKind::Secondary, "Xoá")
+                            (ButtonKind::Secondary, i18n::t(Key::Delete))
                         };
                         if theme::add_button(ui, kind, label, true).clicked() {
                             if confirming {
@@ -616,7 +618,9 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
                                 mem.confirm_delete = Some(cam.id.clone());
                             }
                         }
-                        if theme::add_button(ui, ButtonKind::Secondary, "Sửa", true).clicked() {
+                        if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Edit), true)
+                            .clicked()
+                        {
                             begin_edit(mem, cam);
                         }
                     });
@@ -638,8 +642,15 @@ fn scan_section(
     let scan = lock(&mem.scan).clone();
     let running = matches!(scan, ScanState::Running);
     ui.horizontal(|ui| {
-        ui.strong("Camera tìm thấy trên mạng");
-        if theme::add_button(ui, ButtonKind::Secondary, "Quét lại", !running).clicked() {
+        ui.strong(i18n::t(Key::AddCamScanHeading));
+        if theme::add_button(
+            ui,
+            ButtonKind::Secondary,
+            i18n::t(Key::AddCamRescan),
+            !running,
+        )
+        .clicked()
+        {
             start_scan(ctx, dialogs, mem);
         }
     });
@@ -649,14 +660,14 @@ fn scan_section(
         ScanState::Running => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Đang quét…");
+                ui.label(i18n::t(Key::AddCamScanning));
             });
         }
         ScanState::Done(Err(e)) => {
-            ui.colored_label(theme::color::DANGER, format!("Quét thất bại: {e}"));
+            ui.colored_label(theme::palette().danger, i18n::add_cam_scan_failed(e));
         }
         ScanState::Done(Ok(list)) if list.is_empty() => {
-            ui.weak("Không tìm thấy camera nào. Bạn có thể nhập tay bên dưới.");
+            ui.weak(i18n::t(Key::AddCamScanEmpty));
         }
         ScanState::Done(Ok(list)) => {
             egui::ScrollArea::vertical()
@@ -675,8 +686,13 @@ fn scan_section(
                                     Some(k) => ui.label(k.as_str()),
                                     None => ui.weak("-"),
                                 };
-                                if theme::add_button(ui, ButtonKind::Secondary, "Chọn", true)
-                                    .clicked()
+                                if theme::add_button(
+                                    ui,
+                                    ButtonKind::Secondary,
+                                    i18n::t(Key::AddCamUse),
+                                    true,
+                                )
+                                .clicked()
                                 {
                                     picked = Some(i);
                                 }
@@ -694,9 +710,13 @@ fn scan_section(
     ui.separator();
 }
 
+/// One labelled single-line field in a two-column grid. The label is tied to the field for
+/// screen readers.
 fn text_row(ui: &mut egui::Ui, label: &str, buf: &mut String, width: f32) -> egui::Response {
-    ui.label(label);
-    let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(width));
+    let label = ui.label(label);
+    let resp = ui
+        .add(egui::TextEdit::singleline(buf).desired_width(width))
+        .labelled_by(label.id);
     ui.end_row();
     resp
 }
@@ -705,29 +725,25 @@ fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) -> bool {
     let editing = mem.editing.is_some();
     let focus_first = std::mem::take(&mut mem.focus_first);
     ui.strong(if editing {
-        "Sửa camera"
+        i18n::t(Key::AddCamEditHeading)
     } else {
-        "Thêm thủ công"
+        i18n::t(Key::AddCamDetailsHeading)
     });
     let form = &mut mem.form;
     let mut field_enter = false;
+    // How to find the password for this brand lives in a tooltip, not in a paragraph.
+    let brand_hint = i18n::preset_hint(&form.preset);
     egui::Grid::new("camdeck.add_camera.form")
         .num_columns(2)
         .spacing([10.0, 6.0])
         .show(ui, |ui| {
-            let name_resp = text_row(ui, "Tên", &mut form.name, 240.0);
+            let name_resp = text_row(ui, i18n::t(Key::AddCamName), &mut form.name, 240.0);
             theme::focus_if(ui, &name_resp, focus_first);
             field_enter |= theme::text_edit_enter(ui, &name_resp);
-            let resp = text_row(ui, "Địa chỉ IP", &mut form.host, 240.0);
+            let resp = text_row(ui, i18n::t(Key::AddCamIp), &mut form.host, 240.0);
             field_enter |= theme::text_edit_enter(ui, &resp);
-            let resp = text_row(ui, "Cổng RTSP", &mut form.rtsp_port, 80.0);
-            field_enter |= theme::text_edit_enter(ui, &resp);
-            let resp = text_row(ui, "Cổng ONVIF", &mut form.onvif_port, 80.0);
-            field_enter |= theme::text_edit_enter(ui, &resp);
-            let resp = text_row(ui, "Tên đăng nhập", &mut form.username, 160.0);
-            field_enter |= theme::text_edit_enter(ui, &resp);
-            ui.label("Loại camera");
-            egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
+            let brand_label = ui.label(i18n::t(Key::AddCamBrand));
+            let combo = egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
                 .selected_text(form.preset.as_str())
                 .show_ui(ui, |ui| {
                     for p in presets() {
@@ -738,31 +754,71 @@ fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) -> bool {
                         );
                     }
                 });
-            ui.end_row();
-            if form.preset == GENERIC {
-                let resp = text_row(ui, "Đường dẫn luồng chính", &mut form.main_path, 240.0);
-                field_enter |= theme::text_edit_enter(ui, &resp);
-                let resp = text_row(ui, "Đường dẫn luồng phụ", &mut form.sub_path, 240.0);
-                field_enter |= theme::text_edit_enter(ui, &resp);
+            let combo = combo.response.labelled_by(brand_label.id);
+            if let Some(hint) = brand_hint {
+                combo.on_hover_text(hint);
             }
+            ui.end_row();
             if !editing {
-                ui.label("Mật khẩu / mã xác minh (không bắt buộc)");
-                let secret_resp = ui.add(
-                    egui::TextEdit::singleline(&mut form.secret)
-                        .password(true)
-                        .hint_text("Để trống nếu camera không đặt mật khẩu.")
-                        .desired_width(240.0),
-                );
+                let label = ui.label(i18n::t(Key::AddCamPassword));
+                let secret_resp = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut form.secret)
+                            .password(true)
+                            .hint_text(i18n::t(Key::AddCamPasswordOptional))
+                            .desired_width(240.0),
+                    )
+                    .labelled_by(label.id);
                 field_enter |= theme::text_edit_enter(ui, &secret_resp);
+                if let Some(hint) = brand_hint {
+                    secret_resp.on_hover_text(hint);
+                }
                 ui.end_row();
             }
         });
+    // Rarely used fields. Open by default only for the generic preset, which needs the RTSP
+    // paths; the salt differs per case so each keeps its own open state.
+    let generic = form.preset == GENERIC;
+    let advanced_salt = if generic {
+        "camdeck.add_camera.advanced_generic"
+    } else {
+        "camdeck.add_camera.advanced"
+    };
+    let advanced = egui::CollapsingHeader::new(i18n::t(Key::AddCamAdvanced))
+        .id_salt(advanced_salt)
+        .default_open(generic)
+        .show(ui, |ui| {
+            let mut enter = false;
+            egui::Grid::new("camdeck.add_camera.advanced_grid")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    let resp =
+                        text_row(ui, i18n::t(Key::AddCamUsername), &mut form.username, 160.0);
+                    enter |= theme::text_edit_enter(ui, &resp);
+                    let resp =
+                        text_row(ui, i18n::t(Key::AddCamRtspPort), &mut form.rtsp_port, 80.0);
+                    enter |= theme::text_edit_enter(ui, &resp);
+                    let resp = text_row(
+                        ui,
+                        i18n::t(Key::AddCamOnvifPort),
+                        &mut form.onvif_port,
+                        80.0,
+                    );
+                    enter |= theme::text_edit_enter(ui, &resp);
+                    if generic {
+                        let resp =
+                            text_row(ui, i18n::t(Key::AddCamMainPath), &mut form.main_path, 240.0);
+                        enter |= theme::text_edit_enter(ui, &resp);
+                        let resp =
+                            text_row(ui, i18n::t(Key::AddCamSubPath), &mut form.sub_path, 240.0);
+                        enter |= theme::text_edit_enter(ui, &resp);
+                    }
+                });
+            enter
+        });
+    field_enter |= advanced.body_returned.unwrap_or(false);
     sync_preset_user(&mut mem.form, &mut mem.prev_preset);
-    let hint =
-        preset(&PresetKey::from(mem.form.preset.as_str())).and_then(|p| p.hint_vi.as_deref());
-    if let Some(hint) = hint {
-        ui.label(egui::RichText::new(hint).italics());
-    }
     field_enter
 }
 
@@ -783,9 +839,9 @@ fn actions(
             let clicked = theme::dialog_actions(
                 ui,
                 &[
-                    DialogAction::secondary("Thử").enabled(!testing),
-                    DialogAction::secondary("Huỷ sửa"),
-                    DialogAction::primary("Lưu"),
+                    DialogAction::secondary(i18n::t(Key::AddCamTest)).enabled(!testing),
+                    DialogAction::secondary(i18n::t(Key::Cancel)),
+                    DialogAction::primary(i18n::t(Key::Save)),
                 ],
             );
             if clicked == Some(0) {
@@ -813,9 +869,9 @@ fn actions(
             let clicked = theme::dialog_actions(
                 ui,
                 &[
-                    DialogAction::secondary("Thử").enabled(!testing),
-                    DialogAction::secondary("Huỷ"),
-                    DialogAction::primary("Thêm"),
+                    DialogAction::secondary(i18n::t(Key::AddCamTest)).enabled(!testing),
+                    DialogAction::secondary(i18n::t(Key::Cancel)),
+                    DialogAction::primary(i18n::t(Key::AddCamAdd)),
                 ],
             );
             if clicked == Some(0) {
@@ -851,38 +907,49 @@ fn secret_section(
     msgs: &mut Vec<Msg>,
 ) {
     ui.separator();
-    ui.strong("Đổi mật khẩu");
-    ui.horizontal(|ui| {
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut mem.new_secret)
-                .password(true)
-                .hint_text("Mật khẩu / mã xác minh mới")
-                .desired_width(200.0),
-        );
-        let secret_enter = theme::text_edit_enter(ui, &edit);
-        let can_change = !mem.new_secret.is_empty();
-        if theme::add_button(ui, ButtonKind::Secondary, "Đổi mật khẩu", can_change).clicked()
-            || (secret_enter && can_change)
-        {
-            match change_secret(&original.id, &mut mem.new_secret, dialogs.store.as_ref()) {
-                Ok(()) => {
-                    msgs.extend(secret_changed_msgs(original));
-                    mem.status = Some(Status::ok("Đã lưu mật khẩu mới."));
+    egui::CollapsingHeader::new(i18n::t(Key::AddCamPasswordSection))
+        .id_salt("camdeck.add_camera.password")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut mem.new_secret)
+                        .password(true)
+                        .hint_text(i18n::t(Key::AddCamNewPasswordHint))
+                        .desired_width(200.0),
+                );
+                let secret_enter = theme::text_edit_enter(ui, &edit);
+                let can_change = !mem.new_secret.is_empty();
+                if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Save), can_change)
+                    .clicked()
+                    || (secret_enter && can_change)
+                {
+                    match change_secret(&original.id, &mut mem.new_secret, dialogs.store.as_ref()) {
+                        Ok(()) => {
+                            msgs.extend(secret_changed_msgs(original));
+                            mem.status = Some(Status::ok(i18n::t(Key::AddCamPasswordSaved)));
+                        }
+                        Err(e) => mem.status = Some(Status::err(&e)),
+                    }
                 }
-                Err(e) => mem.status = Some(Status::err(&e)),
-            }
-        }
-        if theme::add_button(ui, ButtonKind::Danger, "Xoá mật khẩu đã lưu", true).clicked()
-        {
-            match clear_secret(&original.id, dialogs.store.as_ref()) {
-                Ok(()) => {
-                    msgs.extend(secret_changed_msgs(original));
-                    mem.status = Some(Status::ok("Đã xoá mật khẩu đã lưu."));
+                if theme::add_button(
+                    ui,
+                    ButtonKind::Danger,
+                    i18n::t(Key::AddCamClearPassword),
+                    true,
+                )
+                .clicked()
+                {
+                    match clear_secret(&original.id, dialogs.store.as_ref()) {
+                        Ok(()) => {
+                            msgs.extend(secret_changed_msgs(original));
+                            mem.status = Some(Status::ok(i18n::t(Key::AddCamPasswordCleared)));
+                        }
+                        Err(e) => mem.status = Some(Status::err(&e)),
+                    }
                 }
-                Err(e) => mem.status = Some(Status::err(&e)),
-            }
-        }
-    });
+            });
+        });
 }
 
 fn result_lines(ui: &mut egui::Ui, mem: &AddCameraState) {
@@ -891,22 +958,22 @@ fn result_lines(ui: &mut egui::Ui, mem: &AddCameraState) {
         TestState::Running => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Đang thử kết nối…");
+                ui.label(i18n::t(Key::AddCamTesting));
             });
         }
         TestState::Done(Ok(summary)) => {
-            ui.colored_label(theme::color::ONLINE, format!("Kết nối được. {summary}"));
+            ui.colored_label(theme::palette().online, i18n::add_cam_test_ok(&summary));
         }
         TestState::Done(Err(e)) => {
-            ui.colored_label(theme::color::DANGER, format!("Không kết nối được: {e}"));
+            ui.colored_label(theme::palette().danger, i18n::add_cam_test_failed(&e));
         }
     }
     if let Some(s) = &mem.status {
         ui.colored_label(
             if s.ok {
-                theme::color::ONLINE
+                theme::palette().online
             } else {
-                theme::color::DANGER
+                theme::palette().danger
             },
             &s.text,
         );
@@ -1216,10 +1283,10 @@ mod tests {
         let s = capabilities_summary(&caps);
         assert!(s.contains("main 1920x1080 H264"), "{s}");
         assert!(s.contains("PTZ"), "{s}");
-        assert!(!s.contains("Âm thanh"), "{s}");
+        assert!(!s.contains(i18n::t(Key::CapAudio)), "{s}");
         assert_eq!(
             capabilities_summary(&Capabilities::default()),
-            "Chưa phát hiện khả năng nào"
+            i18n::t(Key::CapNone)
         );
     }
 
