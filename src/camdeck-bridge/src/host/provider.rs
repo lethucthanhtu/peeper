@@ -20,8 +20,9 @@ use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, ProviderId, SessionId
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
-    BoxFuture, Device, DeviceSpec, Image, LiveStream, Preset, Provider, ProviderCapabilities,
-    ProviderEvent, ProviderHealth, Ptz, PtzVelocity, Snapshot, StreamSession,
+    BoxFuture, Device, DeviceSpec, Image, LiveStream, Playback, PlaybackSegment, PlaybackSource,
+    Preset, Provider, ProviderCapabilities, ProviderEvent, ProviderHealth, Ptz, PtzVelocity,
+    Snapshot, StreamSession,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -35,9 +36,9 @@ use super::supervisor::{AccountReplay, BridgeState, SupervisorHandle};
 use crate::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, CredentialsUpdated, DeviceIdParams,
     DevicesList, DevicesListParams, LoginCancelParams, LoginStartParams, LoginStep,
-    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams,
-    SnapshotGetParams, SnapshotGetResult, StreamEnded, StreamKind, StreamOpenParams,
-    StreamOpenResult, WireCodec, WireDevice,
+    LoginSubmitParams, PlaybackListParams, PlaybackListResult, PlaybackOpenParams, PresetGoto,
+    PresetsList, PtzMoveParams, SecretValue, SessionParams, SnapshotGetParams, SnapshotGetResult,
+    StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireCodec, WireDevice,
 };
 
 /// Capacity of the provider event channel.
@@ -156,6 +157,11 @@ fn read_credentials(
 
 fn secret_error(e: SecretError) -> Error {
     Error::SecretStoreUnavailable(e.to_string())
+}
+
+/// Secret-store key for a per-device encryption key / verification code.
+pub fn device_key_ref(id: &DeviceId) -> CredentialRef {
+    CredentialRef::new(format!("device-key/{}", id.as_str().replace(':', "/")))
 }
 
 // ---- Provider ---------------------------------------------------------------------------
@@ -294,6 +300,12 @@ impl BridgeProvider {
             .map_err(|e| Error::Internal(e.to_string()))??;
         }
         inner.accounts.remove_account(&inner.bridge_id, account_id)
+    }
+
+    /// Registers a secret with the bridge's stderr redactor (for example a freshly entered
+    /// per-device verification code).
+    pub fn add_redacted_secret(&self, secret: &SecretString) {
+        self.inner.sup.redactor().add_secret(secret);
     }
 }
 
@@ -508,7 +520,11 @@ async fn on_notification(inner: &Inner, method: &str, params: Value) {
         m::STREAM_ENDED => match serde_json::from_value::<StreamEnded>(params) {
             Ok(ended) => {
                 let id = session_id(&ended.session_id, inner.sup.generation());
-                inner.emit(ProviderEvent::StreamEnded(id));
+                if ended.reason.as_deref() == Some("auth") {
+                    inner.emit(ProviderEvent::StreamAuthFailed(id));
+                } else {
+                    inner.emit(ProviderEvent::StreamEnded(id));
+                }
             }
             Err(e) => tracing::warn!(error = %e, "malformed stream.ended"),
         },
@@ -736,6 +752,13 @@ impl Device for BridgeDevice {
             .is_some()
             .then_some(self as &dyn Snapshot)
     }
+
+    fn playback(&self) -> Option<&dyn Playback> {
+        self.caps
+            .playback
+            .is_some_and(|p| p.sd || p.cloud)
+            .then_some(self as &dyn Playback)
+    }
 }
 
 /// True if an absolute URL carries `user[:pass]@` before its host.
@@ -772,6 +795,98 @@ fn pipe_name_from(bridge_id: &str, random: [u8; 16]) -> String {
     name
 }
 
+impl BridgeDevice {
+    /// Reads the optional per-device encryption key / verification code from the secret store,
+    /// registering it with the bridge redactor when present.
+    async fn device_key(&self) -> Option<SecretValue> {
+        let store = self.inner.store.clone();
+        let cred_ref = device_key_ref(&self.id);
+        let secret = tokio::task::spawn_blocking(move || store.get(&cred_ref))
+            .await
+            .ok()?
+            .ok()?;
+        self.inner.sup.redactor().add_secret(&secret);
+        Some(SecretValue {
+            secret: secret.expose_secret().to_owned(),
+        })
+    }
+
+    fn map_open_result(
+        &self,
+        res: StreamOpenResult,
+        pipe_name: String,
+        generation: u64,
+        cap: CapabilityKind,
+    ) -> Result<StreamSession, Error> {
+        match res.kind {
+            StreamKind::Rtsp => {}
+            StreamKind::Pipe => {
+                return Ok(StreamSession {
+                    id: session_id(&res.session_id, generation),
+                    source: SourceDescriptor::Pipe { name: pipe_name },
+                });
+            }
+            _ => {
+                return Err(Error::NotSupported { capability: cap });
+            }
+        }
+        if has_userinfo(&res.url) {
+            // Credentials in a URL break bp §6.4; treat the bridge as faulty.
+            tracing::warn!(bridge = %self.inner.bridge_id, "stream open URL has userinfo; restarting bridge");
+            self.inner.sup.restart();
+            return Err(Error::Internal(
+                "bridge returned an RTSP URL with credentials".into(),
+            ));
+        }
+        let url = RtspUrl::parse(&res.url)?;
+        let auth = res.auth.and_then(|a| {
+            let secret = if let Some(r) = a.credential_ref {
+                AuthSecret::Ref(CredentialRef::new(r))
+            } else {
+                let s = SecretString::from(a.secret?.secret);
+                self.inner.sup.redactor().add_secret(&s);
+                AuthSecret::Ephemeral(s)
+            };
+            Some(RtspAuth {
+                username: a.username,
+                secret,
+            })
+        });
+        let expires_at = match res.expires_at.as_deref() {
+            Some(s) => Some(
+                parse_rfc3339(s)
+                    .ok_or_else(|| Error::Protocol(format!("invalid expiresAt {s:?}")))?,
+            ),
+            None => None,
+        };
+        Ok(StreamSession {
+            id: session_id(&res.session_id, generation),
+            source: SourceDescriptor::Rtsp {
+                url,
+                auth,
+                codec_hint: map_codec(&res.codec),
+                quirks: QuirkSet::default(),
+                expires_at,
+            },
+        })
+    }
+
+    async fn close_session(&self, session: &SessionId) -> Result<(), Error> {
+        let Some((wire, generation)) = split_session(session) else {
+            return Ok(());
+        };
+        if generation != self.inner.sup.generation() {
+            // Issued by a process that is gone; its sessions died with it.
+            return Ok(());
+        }
+        let params = SessionParams {
+            session_id: wire.to_owned(),
+        };
+        self.call::<_, Value>(m::STREAM_CLOSE, params).await?;
+        Ok(())
+    }
+}
+
 impl LiveStream for BridgeDevice {
     fn open(&self, stream: StreamId) -> BoxFuture<'_, Result<StreamSession, Error>> {
         Box::pin(async move {
@@ -781,84 +896,88 @@ impl LiveStream for BridgeDevice {
             // The core owns the pipe (bp 7.3): the name is made here, never taken from the
             // bridge, and a fresh one per open keeps sessions apart.
             let pipe_name = new_pipe_name(&self.inner.bridge_id)?;
+            let key = self.device_key().await;
             let params = StreamOpenParams {
                 device_id: self.wire_id.clone(),
                 stream: stream.as_str().to_owned(),
                 prefer: vec![StreamKind::Rtsp, StreamKind::Pipe],
                 pipe_name: Some(pipe_name.clone()),
+                key,
             };
             let res: StreamOpenResult = self.call(m::STREAM_OPEN, params).await?;
-            match res.kind {
-                StreamKind::Rtsp => {}
-                StreamKind::Pipe => {
-                    return Ok(StreamSession {
-                        id: session_id(&res.session_id, generation),
-                        source: SourceDescriptor::Pipe { name: pipe_name },
-                    });
-                }
-                _ => {
-                    return Err(Error::NotSupported {
-                        capability: CapabilityKind::Live,
-                    });
-                }
-            }
-            if has_userinfo(&res.url) {
-                // Credentials in a URL break bp §6.4; treat the bridge as faulty.
-                tracing::warn!(bridge = %self.inner.bridge_id, "stream.open URL has userinfo; restarting bridge");
-                self.inner.sup.restart();
-                return Err(Error::Internal(
-                    "bridge returned an RTSP URL with credentials".into(),
-                ));
-            }
-            let url = RtspUrl::parse(&res.url)?;
-            let auth = res.auth.and_then(|a| {
-                let secret = if let Some(r) = a.credential_ref {
-                    AuthSecret::Ref(CredentialRef::new(r))
-                } else {
-                    let s = SecretString::from(a.secret?.secret);
-                    self.inner.sup.redactor().add_secret(&s);
-                    AuthSecret::Ephemeral(s)
-                };
-                Some(RtspAuth {
-                    username: a.username,
-                    secret,
-                })
-            });
-            let expires_at = match res.expires_at.as_deref() {
-                Some(s) => Some(
-                    parse_rfc3339(s)
-                        .ok_or_else(|| Error::Protocol(format!("invalid expiresAt {s:?}")))?,
-                ),
-                None => None,
-            };
-            Ok(StreamSession {
-                id: session_id(&res.session_id, generation),
-                source: SourceDescriptor::Rtsp {
-                    url,
-                    auth,
-                    codec_hint: map_codec(&res.codec),
-                    quirks: QuirkSet::default(),
-                    expires_at,
-                },
-            })
+            self.map_open_result(res, pipe_name, generation, CapabilityKind::Live)
         })
     }
 
     fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move { self.close_session(session).await })
+    }
+}
+
+fn playback_source_str(source: PlaybackSource) -> &'static str {
+    match source {
+        PlaybackSource::Sd => "sd",
+        PlaybackSource::Cloud => "cloud",
+    }
+}
+
+impl Playback for BridgeDevice {
+    fn list(
+        &self,
+        from: SystemTime,
+        to: SystemTime,
+        source: PlaybackSource,
+    ) -> BoxFuture<'_, Result<Vec<PlaybackSegment>, Error>> {
         Box::pin(async move {
-            let Some((wire, generation)) = split_session(session) else {
-                return Ok(());
+            let params = PlaybackListParams {
+                device_id: self.wire_id.clone(),
+                from: format_rfc3339(from)?,
+                to: format_rfc3339(to)?,
+                source: Some(playback_source_str(source).to_owned()),
             };
-            if generation != self.inner.sup.generation() {
-                // Issued by a process that is gone; its sessions died with it.
-                return Ok(());
+            let res: PlaybackListResult = self.call(m::PLAYBACK_LIST, params).await?;
+            let mut segments = Vec::with_capacity(res.segments.len());
+            for seg in res.segments {
+                let from = parse_rfc3339(&seg.from).ok_or_else(|| {
+                    Error::Protocol(format!("invalid segment from {:?}", seg.from))
+                })?;
+                let to = parse_rfc3339(&seg.to)
+                    .ok_or_else(|| Error::Protocol(format!("invalid segment to {:?}", seg.to)))?;
+                if from < to {
+                    segments.push(PlaybackSegment { from, to });
+                }
             }
-            let params = SessionParams {
-                session_id: wire.to_owned(),
-            };
-            self.call::<_, Value>(m::STREAM_CLOSE, params).await?;
-            Ok(())
+            segments.sort_by_key(|s| s.from);
+            Ok(segments)
         })
+    }
+
+    fn open(
+        &self,
+        from: SystemTime,
+        to: SystemTime,
+        source: PlaybackSource,
+    ) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            let generation = self.inner.sup.generation();
+            let pipe_name = new_pipe_name(&self.inner.bridge_id)?;
+            let key = self.device_key().await;
+            let params = PlaybackOpenParams {
+                device_id: self.wire_id.clone(),
+                from: format_rfc3339(from)?,
+                to: format_rfc3339(to)?,
+                source: Some(playback_source_str(source).to_owned()),
+                prefer: vec![StreamKind::Rtsp, StreamKind::Pipe],
+                pipe_name: Some(pipe_name.clone()),
+                key,
+            };
+            let res: StreamOpenResult = self.call(m::PLAYBACK_OPEN, params).await?;
+            self.map_open_result(res, pipe_name, generation, CapabilityKind::Playback)
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move { self.close_session(session).await })
     }
 }
 
@@ -1035,6 +1154,47 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Proleptic Gregorian `(year, month, day)` from days since 1970-01-01 (H. Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
+}
+
+/// Formats a UTC `SystemTime` as `YYYY-MM-DDTHH:MM:SSZ` (RFC 3339).
+fn format_rfc3339(t: SystemTime) -> Result<String, Error> {
+    let secs: i64 = match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs())
+            .map_err(|_| Error::Internal("timestamp out of range".into()))?,
+        Err(e) => {
+            let d = e.duration();
+            let s = i64::try_from(d.as_secs())
+                .map_err(|_| Error::Internal("timestamp out of range".into()))?;
+            if d.subsec_nanos() > 0 { -s - 1 } else { -s }
+        }
+    };
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    if !(0..=9999).contains(&year) {
+        return Err(Error::Internal("timestamp year out of range".into()));
+    }
+    let hour = sod / 3600;
+    let minute = (sod % 3600) / 60;
+    let second = sod % 60;
+    Ok(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1149,5 +1309,53 @@ mod tests {
     fn mime_maps_to_static() {
         assert_eq!(static_mime("IMAGE/PNG"), "image/png");
         assert_eq!(static_mime("application/x"), "image/jpeg");
+    }
+
+    #[test]
+    fn format_rfc3339_round_trips_with_parse_rfc3339() {
+        let cases = [
+            "1970-01-01T00:00:00Z",
+            "1969-12-31T23:59:59Z",
+            "2000-02-29T12:34:56Z",
+            "2024-12-31T23:59:59Z",
+            "2025-01-01T00:00:00Z",
+            "2026-11-23T10:20:30Z",
+        ];
+        for s in cases {
+            let parsed = parse_rfc3339(s).expect(s);
+            let formatted = format_rfc3339(parsed).expect(s);
+            assert_eq!(formatted, s);
+            assert_eq!(parse_rfc3339(&formatted), Some(parsed));
+        }
+    }
+
+    #[test]
+    fn device_key_ref_replaces_colons() {
+        assert_eq!(
+            device_key_ref(&DeviceId::bridge("ezviz", "CAM1")).as_str(),
+            "device-key/bridge/ezviz/CAM1"
+        );
+        assert_eq!(
+            device_key_ref(&DeviceId::lan("u1")).as_str(),
+            "device-key/lan/u1"
+        );
+    }
+
+    #[test]
+    fn playback_caps_and_source_mapping() {
+        assert_eq!(playback_source_str(PlaybackSource::Sd), "sd");
+        assert_eq!(playback_source_str(PlaybackSource::Cloud), "cloud");
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"ezviz:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"playback":{"sd":true,"cloud":false}}}"#,
+        )
+        .unwrap();
+        let caps = map_caps(&w);
+        assert_eq!(
+            caps.playback,
+            Some(PlaybackCaps {
+                sd: true,
+                cloud: false
+            })
+        );
     }
 }

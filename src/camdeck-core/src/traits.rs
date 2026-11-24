@@ -42,6 +42,8 @@ pub enum ProviderEvent {
     Health(ProviderHealth),
     /// A bridge's `stream.ended`; the tile runner reopens the session.
     StreamEnded(SessionId),
+    /// A bridge's `stream.ended` with `reason == "auth"`; the tile runner asks for a verification code.
+    StreamAuthFailed(SessionId),
 }
 
 /// A device the user entered by hand (or edited). `Debug` never shows the secret.
@@ -97,6 +99,9 @@ pub trait Device: Send + Sync {
     fn snapshot(&self) -> Option<&dyn Snapshot> {
         None
     }
+    fn playback(&self) -> Option<&dyn Playback> {
+        None
+    }
 }
 
 /// An open stream: where media pulls from. The provider never touches media bytes.
@@ -108,6 +113,36 @@ pub struct StreamSession {
 
 pub trait LiveStream: Send + Sync {
     fn open(&self, stream: StreamId) -> BoxFuture<'_, Result<StreamSession, Error>>;
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<(), Error>>;
+}
+
+/// One recorded time span returned by `Playback::list`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaybackSegment {
+    pub from: std::time::SystemTime,
+    pub to: std::time::SystemTime,
+}
+
+/// Storage source for recorded video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackSource {
+    Sd,
+    Cloud,
+}
+
+pub trait Playback: Send + Sync {
+    fn list(
+        &self,
+        from: std::time::SystemTime,
+        to: std::time::SystemTime,
+        source: PlaybackSource,
+    ) -> BoxFuture<'_, Result<Vec<PlaybackSegment>, Error>>;
+    fn open(
+        &self,
+        from: std::time::SystemTime,
+        to: std::time::SystemTime,
+        source: PlaybackSource,
+    ) -> BoxFuture<'_, Result<StreamSession, Error>>;
     fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<(), Error>>;
 }
 

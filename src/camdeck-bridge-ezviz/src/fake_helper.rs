@@ -12,6 +12,7 @@
 //! |-----------------|--------------------------------------------------------|
 //! | [`CRASH_SERIAL`]   | exits 3 after [`CRASH_AFTER_RECORDS`] records       |
 //! | [`OFFLINE_SERIAL`] | exits 4 at once, stderr says the camera is offline  |
+//! | [`BAD_KEY_SERIAL`] | exits 5 unless `key == FAKE_VERIFY_CODE`            |
 //! | anything else      | streams until the pipe reader goes away             |
 //!
 //! The Config record carries an SEI NAL whose text echoes what the helper was asked for
@@ -30,6 +31,10 @@ use serde_json::Value;
 pub const CRASH_SERIAL: &str = "FAKECRASH001";
 /// A camera serial that makes the helper fail at once with an "offline" reason.
 pub const OFFLINE_SERIAL: &str = "FAKEOFFLINE01";
+/// A camera serial that requires [`FAKE_VERIFY_CODE`] as the encryption key, else exits 5.
+pub const BAD_KEY_SERIAL: &str = "FAKEENCKEY01";
+/// The verification code accepted for [`BAD_KEY_SERIAL`].
+pub const FAKE_VERIFY_CODE: &str = "FAKE-CODE-123";
 /// Records written before the crash serial dies: Config, the IDR access unit and one P frame.
 pub const CRASH_AFTER_RECORDS: usize = 3;
 
@@ -59,6 +64,7 @@ struct Request {
     serial: String,
     stream: u8,
     session_tail: String,
+    key: Option<String>,
     pipe: Option<String>,
 }
 
@@ -84,6 +90,7 @@ fn parse_request(line: &str) -> Result<Request, String> {
         serial,
         stream,
         session_tail: tail.into_iter().rev().collect(),
+        key: s("key").map(str::to_string),
         pipe: s("pipe").map(str::to_string),
     })
 }
@@ -211,6 +218,9 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     if req.serial == OFFLINE_SERIAL {
         return Err((4, "camera offline (fake)".into()));
     }
+    if req.serial == BAD_KEY_SERIAL && req.key.as_deref() != Some(FAKE_VERIFY_CODE) {
+        return Err((5, "encryption key wrong or missing".into()));
+    }
     if cmd == "search" {
         let (b, e) = range.ok_or_else(|| usage("no range"))?;
         println!("{}", search_json(b, e));
@@ -336,5 +346,20 @@ mod tests {
     #[test]
     fn pipe_name_must_be_a_pipe() {
         assert!(connect_pipe(r"C:\temp\x").is_err());
+    }
+
+    #[test]
+    fn parse_request_accepts_optional_key() {
+        assert_eq!(parse_request(GOOD).unwrap().key, None);
+        let with_key = GOOD.replace(
+            "\"stream\":2",
+            &format!("\"stream\":2,\"key\":\"{FAKE_VERIFY_CODE}\""),
+        );
+        assert_eq!(
+            parse_request(&with_key).unwrap().key.as_deref(),
+            Some(FAKE_VERIFY_CODE)
+        );
+        let empty_key = GOOD.replace("\"stream\":2", "\"stream\":2,\"key\":\"\"");
+        assert_eq!(parse_request(&empty_key).unwrap().key, None);
     }
 }

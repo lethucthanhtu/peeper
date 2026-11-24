@@ -255,7 +255,10 @@ Params:
 
 `prefer` lists the descriptor kinds the core can play, best first. The core sends
 `["rtsp", "pipe"]` together with `pipeName` (§7.3). A bridge MUST answer with a kind from
-`prefer`, or −32010 if it has none.
+`prefer`, or −32010 if it has none. Optional `key?: Secret` (`{"secret": "..."}`,
+MINOR-compatible) supplies a per-device encryption key or verification code entered by the
+user; the core stores it in its `SecretStore`, and the bridge MUST NOT persist it and MUST
+keep it out of stderr (scrubbed per §11).
 
 Result:
 
@@ -286,10 +289,14 @@ bridge whose camera needs UDP cannot be served in v1 and answers −32010.
 |---|---|---|
 | `stream.close` (request) | `{ sessionId }` → `null` | [v1] |
 | `stream.keepalive` (request) | `{ sessionId }` → `{ expiresAt? }`; −32602 for an unknown or ended session | [reserved] (a bridge MAY implement it) |
-| `stream.ended` (notification, bridge → core) | `{ sessionId, reason: "expired\|offline\|kicked\|error", message? }` | [v1] |
+| `stream.ended` (notification, bridge → core) | `{ sessionId, reason: "expired\|offline\|kicked\|auth\|error", message? }` | [v1] |
 
 On `stream.ended` the core treats the tile as disconnected and reconnects through
-`stream.open` with backoff (architecture §4.9). Session ids are scoped to one bridge
+`stream.open` with backoff (architecture §4.9), **except** when `reason` is `"auth"`
+(MINOR-compatible), emitted when a stream fails because the device verification code or
+encryption key is wrong or missing. On `"auth"` the core does not retry automatically; instead
+it prompts the user for the camera's verification code (a login-like per-camera prompt in the
+UI) and reopens with `key`. Session ids are scoped to one bridge
 process: after a bridge restart the core never sends `stream.close` for a session id issued
 by the previous process. A bridge MUST answer `stream.close` for an unknown session id with
 `null` (idempotent).
@@ -322,12 +329,12 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `event` (notification) | `{ subscriptionId, deviceId, kind, at, data? }` | [reserved] |
 | `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved] |
 | `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |
-| `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName? }` → descriptor like `stream.open` | [v1] |
+| `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName?, key? }` → descriptor like `stream.open` | [v1] |
 
 `from` and `to` are RFC 3339 UTC strings. `source` is `"sd"` (default) or `"cloud"`; a bridge
 without it answers −32010. `playback.list` returns the recorded segments clipped to the
-range, sorted and merged. `playback.open` plays `[from, to]` through the same descriptor and
-`stream.ended` rules as live (§7). Seeking is a new `playback.open` with a new `from`; there
+range, sorted and merged. `playback.open` plays `[from, to]` through the same descriptor,
+optional `key?: Secret`, and `stream.ended` rules as live (§7). Seeking is a new `playback.open` with a new `from`; there
 is no seek method. When the range has been played the bridge sends `stream.ended` with reason
 `expired`. A bridge MAY cap the range (EZVIZ: 7 days, else −32602).
 
@@ -399,7 +406,7 @@ States ([bridge §2.9]): `STARTING`, `RUNNING`, `INCOMPATIBLE`, `CRASHED`, `BACK
 | Backoff | 1 s, doubling, capped at 5 min, ±20 % jitter. Reset after 10 min `RUNNING` |
 | 5 crashes within 10 min | `DISABLED` until the user retries |
 | Restart | replay `initialize`, `initialized`, then `account.connect` for each account with stored credentials that is not in `BAD_CREDENTIALS` or `blockAutoReconnect`. **Streams are not replayed** |
-| Request timeout (10 s; `stream.open` 15 s; `login.*` 60 s) | that call fails with Timeout; no state change |
+| Request timeout (10 s; `stream.open` / `playback.open` 15 s; `playback.list` / `login.*` 60 s) | that call fails with Timeout; no state change |
 | stderr | lines cut at 8 KiB, 64 KiB/s rate cap with a drop marker, 10 MB per day per bridge |
 
 An `rtsp` session that is already playing does not depend on the bridge process and keeps
@@ -490,7 +497,7 @@ Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<ca
 | `password` | Mật khẩu | yes |
 | `region` | Khu vực (để trống nếu không rõ) | no |
 
-When EZVIZ asks for a second factor, `login.submit` returns a second `user_input` step with one secret field, `smsCode`. A wrong code returns the same step again with `error` set.
+When EZVIZ asks for a second factor, `login.submit` returns a second `user_input` step with one secret field, `smsCode`. A wrong code returns the same step again with `error` set. When `send_mfa_code` or `login` returns vendor code `1141` (CAPTCHA required), the bridge keeps the login step open and returns a Vietnamese error with retry guidance (and `rpc_err` populates `data.vendorCode` for −32050 vendor errors per §10).
 
 **Credentials.** The `complete` step carries the credential names `sessionId`, `refreshSessionId`, `apiDomain` and `featureCode`. The core stores them as in §6.1. The password is never stored. When the bridge refreshes the session it sends the new values with `account.credentialsUpdated`.
 
@@ -507,10 +514,10 @@ When EZVIZ asks for a second factor, `login.submit` returns a second `user_input
 
 - `stream.open`: `prefer` MUST contain `pipe` (else −32010) and `pipeName` is required. `stream` is `main` (EZVIZ stream 1) or `sub` (stream 2). Result: `{ sessionId: "s-<n>", kind: "pipe", url: <pipeName>, codec: "h264" }`, with `expiresAt` absent. An unknown device is −32602; a bridge started without a helper answers −32099.
 - `stream.keepalive` answers `{}` for a live session and −32602 for an unknown or ended one. `stream.close` kills the helper and answers `null` after it is gone, also for an unknown id.
-- Supervision: when a helper exits, the bridge starts it again after 0.5 s, 1 s and 2 s, re-reading the session id each time. A restarted live helper begins with a new codec config record; a restarted playback helper replays its range from the start. The fourth exit within 60 s ends the session with `stream.ended`. `reason` is `offline` when the helper's message says so, `kicked` when it says kicked, else `error`. A playback helper that exits 0 ends with `expired` and `"playback range finished"`.
+- Supervision: when a helper exits, the bridge starts it again after 0.5 s, 1 s and 2 s, re-reading the session id each time (except on an encryption-key auth failure, which ends immediately without respawning). A restarted live helper begins with a new codec config record; a restarted playback helper replays its range from the start. The fourth exit within 60 s ends the session with `stream.ended`. `reason` is `offline` when the helper's message says so, `kicked` when it says kicked, `auth` when the encryption key is wrong or missing, else `error`. A playback helper that exits 0 ends with `expired` and `"playback range finished"`.
 - `playback.list` runs `search` (60 s limit; −32050 on failure, −32031 on timeout). `playback.open` is `source: "sd"` only, stream 1, range 7 days at most.
 - No snapshot: the cloud has no still-picture call, so `snapshot.get` is −32010 and devices report `snapshot: false`.
-- Encrypted streams use the cloud-held key. There is no per-camera verification code prompt yet.
+- Encrypted streams try the supplied `key` first, else the cloud `encryptkey`. If decryption fails (`Undecidable`), `ezviz-cas` exits with `"encryption key wrong or missing"`, the bridge emits `stream.ended` with `reason: "auth"` immediately (without respawning), and the UI offers a login-like `"Nhập mã xác minh"` prompt that saves the code in `SecretStore` and reopens the stream with `key`.
 - On `shutdown` and at exit every helper is stopped.
 
 **`--fake`.** `camdeck-bridge-ezviz --stdio --fake` replaces the HTTPS client with a fixture (`src/camdeck-bridge-ezviz/fixtures/fake.json`), so the conformance runner (§13) exercises the real session, device and PTZ code. In this mode the bridge also sends the notification `$/fake.ptzState` with `{ deviceId, moving, at }` on every PTZ start and stop, so the runner can check that a missing stop ends the motion within 1500 ms. It is for tests only, and a normal run never sends it. In this mode the helper is the bridge executable itself run as `camdeck-bridge-ezviz --fake-helper <live|playback|search>`: it writes a scripted H.264 stream (config, IDR, then P frames; the serial `FAKECRASH001` crashes after 3 records, `FAKEOFFLINE01` fails as offline) and a scripted `search` answer.

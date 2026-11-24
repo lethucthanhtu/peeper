@@ -606,6 +606,9 @@ pub struct StreamOpenParams {
     /// no `pipe`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe_name: Option<String>,
+    /// Optional per-device encryption key / verification code (bp §7.1, §11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SecretValue>,
 }
 
 /// Stream descriptor kind.
@@ -816,6 +819,65 @@ pub enum SnapshotGetResult {
     },
 }
 
+// ---- Playback (bp §8) -------------------------------------------------------------------
+
+/// `playback.list` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackListParams {
+    /// Device id.
+    pub device_id: String,
+    /// Start of query window (RFC 3339).
+    pub from: String,
+    /// End of query window (RFC 3339).
+    pub to: String,
+    /// Storage source (`sd` or `cloud`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// One recorded time span in a `playback.list` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackSegmentWire {
+    /// Start of segment (RFC 3339).
+    pub from: String,
+    /// End of segment (RFC 3339).
+    pub to: String,
+}
+
+/// `playback.list` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackListResult {
+    /// Recorded segments in the requested window.
+    pub segments: Vec<PlaybackSegmentWire>,
+}
+
+/// `playback.open` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackOpenParams {
+    /// Device id.
+    pub device_id: String,
+    /// Start of playback range (RFC 3339).
+    pub from: String,
+    /// End of playback range (RFC 3339).
+    pub to: String,
+    /// Storage source (`sd` or `cloud`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Descriptor kinds the core can play, best first.
+    #[serde(default)]
+    pub prefer: Vec<StreamKind>,
+    /// Named pipe the core created for `kind: "pipe"` (bp §7.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipe_name: Option<String>,
+    /// Optional per-device encryption key / verification code (bp §7.1, §11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SecretValue>,
+}
+
 // ---- Events [reserved] (bp §8) ----------------------------------------------------------
 
 /// `events.subscribe` params [reserved].
@@ -964,5 +1026,47 @@ mod tests {
         };
         let devices = result_of(r#""id":3,"result":{"devices""#);
         serde_json::from_value::<DevicesList>(devices).unwrap();
+    }
+
+    #[test]
+    fn playback_and_stream_key_wire_shapes() {
+        let open_no_key = StreamOpenParams {
+            device_id: "ezviz:CAM1".into(),
+            stream: "main".into(),
+            prefer: vec![StreamKind::Pipe],
+            pipe_name: None,
+            key: None,
+        };
+        let v = serde_json::to_value(&open_no_key).unwrap();
+        assert!(v.get("key").is_none());
+
+        let pb_list: PlaybackListParams = serde_json::from_str(
+            r#"{"deviceId":"ezviz:CAM1","from":"2026-11-23T00:00:00Z","to":"2026-11-24T00:00:00Z","source":"sd"}"#,
+        )
+        .unwrap();
+        assert_eq!(pb_list.device_id, "ezviz:CAM1");
+        assert_eq!(pb_list.source.as_deref(), Some("sd"));
+
+        let pb_res: PlaybackListResult = serde_json::from_str(
+            r#"{"segments":[{"from":"2026-11-23T01:00:00Z","to":"2026-11-23T02:00:00Z"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(pb_res.segments.len(), 1);
+
+        let pb_open = PlaybackOpenParams {
+            device_id: "ezviz:CAM1".into(),
+            from: "2026-11-23T01:00:00Z".into(),
+            to: "2026-11-23T02:00:00Z".into(),
+            source: Some("sd".into()),
+            prefer: vec![StreamKind::Pipe],
+            pipe_name: Some(r"\\.\pipe\camdeck-ezviz-00".into()),
+            key: Some(SecretValue {
+                secret: "FAKE-KEY".into(),
+            }),
+        };
+        let j = serde_json::to_value(&pb_open).unwrap();
+        assert_eq!(j["deviceId"], "ezviz:CAM1");
+        assert_eq!(j["key"]["secret"], "FAKE-KEY");
+        assert!(!format!("{pb_open:?}").contains("FAKE-KEY"));
     }
 }

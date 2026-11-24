@@ -86,17 +86,48 @@ pub struct Banner {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
     Settings,
     AddCamera,
     Import,
     Bridges,
+    VerifyCode(DeviceId),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dialogs {
     pub open: Option<Dialog>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlaybackListError {
+    Unsupported,
+    Message(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlaybackStatus {
+    Unsupported,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaybackState {
+    pub device: DeviceId,
+    /// Local calendar day (year, month 1..=12, day 1..=31).
+    pub day: (i32, u8, u8),
+    /// Start of `day` in UTC unix seconds.
+    pub day_start_unix: i64,
+    pub status: PlaybackStatus,
+    /// Recorded segments as `(from_unix, to_unix)`, sorted.
+    pub segments: Vec<(i64, i64)>,
+    /// Currently playing range `(from_unix, to_unix)`.
+    pub playing: Option<(i64, i64)>,
+    /// Monotonic id to ignore stale list replies.
+    pub request_id: u64,
 }
 
 /// Settings that are saved to `config.toml`, plus the default snapshot folder.
@@ -167,6 +198,27 @@ pub enum Msg {
     DismissBanner(usize),
     ShellActivate,
     Resumed,
+    OpenPlayback {
+        device: DeviceId,
+        day: (i32, u8, u8),
+        day_start_unix: i64,
+    },
+    ClosePlayback,
+    PlaybackSelectDay {
+        day: (i32, u8, u8),
+        day_start_unix: i64,
+    },
+    PlaybackSegmentsLoaded {
+        request_id: u64,
+        result: Result<Vec<(i64, i64)>, PlaybackListError>,
+    },
+    PlaybackPlay {
+        from_unix: i64,
+        to_unix: i64,
+    },
+    PlaybackRetry,
+    OpenVerifyCode(DeviceId),
+    SubmitVerificationCode(DeviceId, SecretString),
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -193,6 +245,20 @@ pub enum Effect {
     BridgeLoginCancel(String),
     BridgeAccount(String, String, AccountOp),
     BridgeRetry(String),
+    PlaybackList {
+        device: DeviceId,
+        from_unix: i64,
+        to_unix: i64,
+        request_id: u64,
+    },
+    PlaybackOpen {
+        device: DeviceId,
+        from_unix: i64,
+        to_unix: i64,
+    },
+    PlaybackStop,
+    PlaybackRetry,
+    SetVerificationCode(DeviceId, SecretString),
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +277,9 @@ pub struct AppState {
     pub chosen: HashMap<DeviceId, StreamId>,
     /// PTZ presets per device, fetched when its tile goes live.
     pub presets: HashMap<DeviceId, Vec<Preset>>,
+    /// Active playback view, if open.
+    pub playback: Option<PlaybackState>,
+    playback_seq: u64,
 }
 
 impl AppState {
@@ -237,6 +306,8 @@ impl AppState {
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),
+            playback: None,
+            playback_seq: 0,
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen
@@ -401,7 +472,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);
-            vec![Effect::StopTile(id), Effect::SaveConfig, Effect::SaveLayout]
+            let mut fx = vec![
+                Effect::StopTile(id.clone()),
+                Effect::SaveConfig,
+                Effect::SaveLayout,
+            ];
+            if state.playback.as_ref().is_some_and(|p| p.device == id) {
+                state.playback = None;
+                fx.push(Effect::PlaybackStop);
+            }
+            fx
         }
         Msg::ImportCameras(cams, done) => {
             let mut fx = Vec::new();
@@ -553,10 +633,362 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::ShellActivate => vec![Effect::ActivateWindow],
         Msg::Resumed => vec![Effect::ResumeAll],
+        Msg::OpenPlayback {
+            device,
+            day,
+            day_start_unix,
+        } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            state.playback_seq += 1;
+            let request_id = state.playback_seq;
+            state.playback = Some(PlaybackState {
+                device: device.clone(),
+                day,
+                day_start_unix,
+                status: PlaybackStatus::Loading,
+                segments: Vec::new(),
+                playing: None,
+                request_id,
+            });
+            vec![
+                Effect::PlaybackStop,
+                Effect::PlaybackList {
+                    device,
+                    from_unix: day_start_unix,
+                    to_unix: day_start_unix + 86_400,
+                    request_id,
+                },
+            ]
+        }
+        Msg::ClosePlayback => {
+            if state.playback.take().is_some() {
+                vec![Effect::PlaybackStop]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::PlaybackSelectDay {
+            day,
+            day_start_unix,
+        } => {
+            let Some(pb) = &mut state.playback else {
+                return Vec::new();
+            };
+            state.playback_seq += 1;
+            let request_id = state.playback_seq;
+            pb.day = day;
+            pb.day_start_unix = day_start_unix;
+            pb.status = PlaybackStatus::Loading;
+            pb.segments.clear();
+            pb.playing = None;
+            pb.request_id = request_id;
+            let device = pb.device.clone();
+            vec![
+                Effect::PlaybackStop,
+                Effect::PlaybackList {
+                    device,
+                    from_unix: day_start_unix,
+                    to_unix: day_start_unix + 86_400,
+                    request_id,
+                },
+            ]
+        }
+        Msg::PlaybackSegmentsLoaded { request_id, result } => {
+            let Some(pb) = &mut state.playback else {
+                return Vec::new();
+            };
+            if pb.request_id != request_id {
+                return Vec::new();
+            }
+            match result {
+                Ok(mut segs) => {
+                    segs.sort_unstable();
+                    pb.segments = segs;
+                    pb.status = PlaybackStatus::Ready;
+                }
+                Err(PlaybackListError::Unsupported) => {
+                    pb.segments.clear();
+                    pb.status = PlaybackStatus::Unsupported;
+                }
+                Err(PlaybackListError::Message(msg)) => {
+                    pb.segments.clear();
+                    pb.status = PlaybackStatus::Failed(msg);
+                }
+            }
+            Vec::new()
+        }
+        Msg::PlaybackPlay { from_unix, to_unix } => {
+            if from_unix >= to_unix {
+                return Vec::new();
+            }
+            let Some(pb) = &mut state.playback else {
+                return Vec::new();
+            };
+            pb.playing = Some((from_unix, to_unix));
+            vec![Effect::PlaybackOpen {
+                device: pb.device.clone(),
+                from_unix,
+                to_unix,
+            }]
+        }
+        Msg::PlaybackRetry => {
+            let Some(pb) = &mut state.playback else {
+                return Vec::new();
+            };
+            if matches!(pb.status, PlaybackStatus::Failed(_)) {
+                state.playback_seq += 1;
+                let request_id = state.playback_seq;
+                pb.request_id = request_id;
+                pb.status = PlaybackStatus::Loading;
+                vec![Effect::PlaybackList {
+                    device: pb.device.clone(),
+                    from_unix: pb.day_start_unix,
+                    to_unix: pb.day_start_unix + 86_400,
+                    request_id,
+                }]
+            } else if pb.playing.is_some() {
+                vec![Effect::PlaybackRetry]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::OpenVerifyCode(id) => open(state, Dialog::VerifyCode(id)),
+        Msg::SubmitVerificationCode(id, secret) => {
+            state.dialogs.open = None;
+            vec![Effect::SetVerificationCode(id, secret)]
+        }
     }
 }
 
 fn open(state: &mut AppState, d: Dialog) -> Vec<Effect> {
     state.dialogs.open = Some(d);
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    fn state_with(id: &DeviceId) -> AppState {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Front",
+            ProviderId::new("lan"),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    #[test]
+    fn playback_open_load_play_and_close() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+
+        // Unknown camera is ignored.
+        assert!(
+            update(
+                &mut st,
+                Msg::OpenPlayback {
+                    device: DeviceId::lan("missing"),
+                    day: (2026, 11, 24),
+                    day_start_unix: 1_700_000_000,
+                }
+            )
+            .is_empty()
+        );
+        assert!(st.playback.is_none());
+
+        // Open starts loading and requests list for 24h window.
+        let fx = update(
+            &mut st,
+            Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [
+                Effect::PlaybackStop,
+                Effect::PlaybackList {
+                    device,
+                    from_unix: 1_700_000_000,
+                    to_unix: 1_700_086_400,
+                    request_id: 1
+                }
+            ] if device == &id
+        ));
+        assert_eq!(
+            st.playback.as_ref().unwrap().status,
+            PlaybackStatus::Loading
+        );
+
+        // Stale reply is ignored.
+        update(
+            &mut st,
+            Msg::PlaybackSegmentsLoaded {
+                request_id: 99,
+                result: Ok(vec![(1_700_001_000, 1_700_002_000)]),
+            },
+        );
+        assert_eq!(
+            st.playback.as_ref().unwrap().status,
+            PlaybackStatus::Loading
+        );
+
+        // Matching reply sorts segments and marks Ready.
+        update(
+            &mut st,
+            Msg::PlaybackSegmentsLoaded {
+                request_id: 1,
+                result: Ok(vec![
+                    (1_700_003_000, 1_700_004_000),
+                    (1_700_001_000, 1_700_002_000),
+                ]),
+            },
+        );
+        let pb = st.playback.as_ref().unwrap();
+        assert_eq!(pb.status, PlaybackStatus::Ready);
+        assert_eq!(
+            pb.segments,
+            vec![
+                (1_700_001_000, 1_700_002_000),
+                (1_700_003_000, 1_700_004_000)
+            ]
+        );
+
+        // Invalid range is ignored.
+        assert!(
+            update(
+                &mut st,
+                Msg::PlaybackPlay {
+                    from_unix: 100,
+                    to_unix: 100
+                }
+            )
+            .is_empty()
+        );
+
+        // Valid range opens playback.
+        let fx = update(
+            &mut st,
+            Msg::PlaybackPlay {
+                from_unix: 1_700_001_000,
+                to_unix: 1_700_002_000,
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::PlaybackOpen {
+                device,
+                from_unix: 1_700_001_000,
+                to_unix: 1_700_002_000
+            }] if device == &id
+        ));
+        assert_eq!(
+            st.playback.as_ref().unwrap().playing,
+            Some((1_700_001_000, 1_700_002_000))
+        );
+
+        // Retry while playing retries the stream.
+        let fx = update(&mut st, Msg::PlaybackRetry);
+        assert!(matches!(fx.as_slice(), [Effect::PlaybackRetry]));
+
+        // Selecting another day stops playback and bumps request_id.
+        let fx = update(
+            &mut st,
+            Msg::PlaybackSelectDay {
+                day: (2026, 11, 23),
+                day_start_unix: 1_699_913_600,
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [
+                Effect::PlaybackStop,
+                Effect::PlaybackList {
+                    request_id: 2,
+                    from_unix: 1_699_913_600,
+                    to_unix: 1_700_000_000,
+                    ..
+                }
+            ]
+        ));
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+        assert!(st.playback.as_ref().unwrap().segments.is_empty());
+
+        // List failure then retry re-lists.
+        update(
+            &mut st,
+            Msg::PlaybackSegmentsLoaded {
+                request_id: 2,
+                result: Err(PlaybackListError::Message("boom".into())),
+            },
+        );
+        assert_eq!(
+            st.playback.as_ref().unwrap().status,
+            PlaybackStatus::Failed("boom".into())
+        );
+        let fx = update(&mut st, Msg::PlaybackRetry);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::PlaybackList { request_id: 3, .. }]
+        ));
+
+        // Unsupported reply.
+        update(
+            &mut st,
+            Msg::PlaybackSegmentsLoaded {
+                request_id: 3,
+                result: Err(PlaybackListError::Unsupported),
+            },
+        );
+        assert_eq!(
+            st.playback.as_ref().unwrap().status,
+            PlaybackStatus::Unsupported
+        );
+
+        // Close stops playback once.
+        let fx = update(&mut st, Msg::ClosePlayback);
+        assert!(matches!(fx.as_slice(), [Effect::PlaybackStop]));
+        assert!(st.playback.is_none());
+        assert!(update(&mut st, Msg::ClosePlayback).is_empty());
+    }
+
+    #[test]
+    fn remove_camera_closes_its_playback_and_verify_code_dialog() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        update(
+            &mut st,
+            Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            },
+        );
+        let fx = update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.playback.is_none());
+        assert!(fx.iter().any(|e| matches!(e, Effect::PlaybackStop)));
+
+        update(&mut st, Msg::OpenVerifyCode(id.clone()));
+        assert_eq!(st.dialogs.open, Some(Dialog::VerifyCode(id.clone())));
+        let fx = update(
+            &mut st,
+            Msg::SubmitVerificationCode(id.clone(), SecretString::from("FAKE-CODE")),
+        );
+        assert_eq!(st.dialogs.open, None);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SetVerificationCode(d, _)] if d == &id
+        ));
+    }
 }

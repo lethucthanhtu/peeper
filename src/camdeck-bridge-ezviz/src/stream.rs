@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 use camdeck_bridge::proto::codes::{INTERNAL, TIMEOUT, VENDOR};
 use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
-    self as m, KeepaliveResult, SessionParams, StreamEnded, StreamKind, StreamOpenParams,
-    StreamOpenResult, WireCodec,
+    self as m, KeepaliveResult, SecretValue, SessionParams, StreamEnded, StreamKind,
+    StreamOpenParams, StreamOpenResult, WireCodec,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,8 @@ struct Spec {
     /// 1 main, 2 sub.
     stream: u8,
     pipe: Option<String>,
+    /// Optional per-camera verification code / encryption key.
+    key: Option<SecretString>,
     job: Job,
 }
 
@@ -161,6 +163,8 @@ struct HelperRequest<'a> {
     serial: &'a str,
     channel: u32,
     stream: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pipe: Option<&'a str>,
 }
@@ -180,6 +184,7 @@ fn request_bytes(session: &Session, spec: &Spec) -> Vec<u8> {
         serial: &spec.serial,
         channel: 1,
         stream: spec.stream,
+        key: spec.key.as_ref().map(|k| k.expose_secret()),
         pipe: spec.pipe.as_deref(),
     };
     let mut buf = serde_json::to_vec(&req).unwrap_or_default();
@@ -233,13 +238,17 @@ async fn spawn_child(
     Ok(child)
 }
 
-/// The session secrets, kept only to scrub helper output.
-fn secrets_of(session: &Session) -> Vec<SecretString> {
-    vec![
+/// The session secrets and optional camera encryption key, kept only to scrub helper output.
+fn secrets_of(session: &Session, key: Option<&SecretString>) -> Vec<SecretString> {
+    let mut out = vec![
         session.session_id.clone(),
         session.refresh_session_id.clone(),
         session.feature_code.clone().into(),
-    ]
+    ];
+    if let Some(k) = key {
+        out.push(k.clone());
+    }
+    out
 }
 
 /// A helper line made safe to log and send: secrets replaced, control characters dropped,
@@ -260,10 +269,13 @@ fn scrub(raw: &[u8], secrets: &[SecretString]) -> String {
     kept.trim().to_string()
 }
 
-/// `offline` or `kicked` when the helper's text says so, else `error`.
+/// `auth`, `offline` or `kicked` when the helper's text says so, else `error`.
 fn reason_for(text: &str) -> &'static str {
     let t = text.to_ascii_lowercase();
-    if t.contains("offline") {
+    if t.contains("encryption key") || t.contains("encrypt key") || t.contains("verification code")
+    {
+        "auth"
+    } else if t.contains("offline") {
         "offline"
     } else if t.contains("kick") {
         "kicked"
@@ -489,7 +501,7 @@ impl Sup {
             };
             (reason, rpc_err(&e).message)
         })?;
-        let secrets = secrets_of(&session);
+        let secrets = secrets_of(&session, spec.key.as_ref());
         spawn_child(&self.helper, &session, spec)
             .await
             .map(|c| Spawned::new(c, secrets))
@@ -523,6 +535,13 @@ impl Sup {
                     Watched::Finished => {
                         self.end(&id, "expired", "playback range finished".into())
                             .await;
+                        return;
+                    }
+                    Watched::Failed {
+                        reason: "auth",
+                        message,
+                    } => {
+                        self.end(&id, "auth", message).await;
                         return;
                     }
                     Watched::Failed { reason, message } => why = (reason, message),
@@ -573,6 +592,13 @@ struct PlaybackOpenParams {
     pipe_name: Option<String>,
     #[serde(default)]
     prefer: Vec<StreamKind>,
+    #[serde(default)]
+    key: Option<SecretValue>,
+}
+
+fn normalize_key(key: Option<SecretValue>) -> Option<SecretString> {
+    key.map(|k| SecretString::from(k.secret))
+        .filter(|k| !k.expose_secret().is_empty())
 }
 
 fn sd() -> String {
@@ -618,7 +644,8 @@ impl StreamManager {
         }
         let pipe = validate_pipe(p.pipe_name.as_deref())?;
         let stream = stream_number(&p.stream)?;
-        self.start(&p.device_id, stream, pipe, Job::Live).await
+        self.start(&p.device_id, stream, pipe, Job::Live, normalize_key(p.key))
+            .await
     }
 
     /// `playback.open`: like `stream.open`, for a recorded range of the SD card.
@@ -630,8 +657,14 @@ impl StreamManager {
         }
         let pipe = validate_pipe(p.pipe_name.as_deref())?;
         let (begin, end) = parse_range(&p.from, &p.to)?;
-        self.start(&p.device_id, 1, pipe, Job::Playback { begin, end })
-            .await
+        self.start(
+            &p.device_id,
+            1,
+            pipe,
+            Job::Playback { begin, end },
+            normalize_key(p.key),
+        )
+        .await
     }
 
     /// The helper, the camera serial and a validated cloud session for `device_id`.
@@ -658,6 +691,7 @@ impl StreamManager {
         stream: u8,
         pipe: String,
         job: Job,
+        key: Option<SecretString>,
     ) -> Result<Value, RpcError> {
         let (helper, spec, run) = tokio::time::timeout(OPEN_TIMEOUT, async {
             let (helper, serial, session) = self.prepare(device_id).await?;
@@ -665,9 +699,10 @@ impl StreamManager {
                 serial,
                 stream,
                 pipe: Some(pipe.clone()),
+                key,
                 job,
             };
-            let secrets = secrets_of(&session);
+            let secrets = secrets_of(&session, spec.key.as_ref());
             let child = spawn_child(&helper, &session, &spec).await?;
             Ok::<_, RpcError>((helper, spec, Spawned::new(child, secrets)))
         })
@@ -751,6 +786,7 @@ impl StreamManager {
             serial,
             stream: 1,
             pipe: None,
+            key: None,
             job: Job::Search { begin, end },
         };
         let child = spawn_child(&helper, &session, &spec).await?;
@@ -761,7 +797,7 @@ impl StreamManager {
             .map_err(|_| helper_error("media helper failed"))?;
         if !out.status.success() {
             let first = out.stderr.split(|b| *b == b'\n').next().unwrap_or_default();
-            let text = scrub(first, &secrets_of(&session));
+            let text = scrub(first, &secrets_of(&session, None));
             log(
                 "warn",
                 "media helper search failed",
@@ -955,6 +991,7 @@ mod tests {
             serial: "S1".into(),
             stream: 2,
             pipe: Some(r"\\.\pipe\camdeck-x".into()),
+            key: None,
             job: Job::Live,
         };
         let line = request_bytes(&session, &spec);
@@ -968,7 +1005,171 @@ mod tests {
         );
         assert_eq!(v["serial"], "S1");
         assert_eq!(v["pipe"], r"\\.\pipe\camdeck-x");
+        assert!(v.get("key").is_none());
         // The debug text of the session never shows a secret.
         assert!(!format!("{session:?}").contains("SID-1"));
+    }
+
+    #[test]
+    fn reason_for_maps_encryption_key_to_auth() {
+        assert_eq!(reason_for("encryption key wrong or missing"), "auth");
+        assert_eq!(reason_for("bad Encrypt Key for device"), "auth");
+        assert_eq!(reason_for("invalid verification code"), "auth");
+    }
+
+    #[test]
+    fn key_is_passed_to_helper_and_scrubbed_from_stderr() {
+        let session = Session {
+            session_id: SecretString::from("SID-1".to_string()),
+            refresh_session_id: SecretString::from("RSID-1".to_string()),
+            api_domain: "api.invalid".to_string(),
+            feature_code: "feat".to_string(),
+        };
+        let spec = Spec {
+            serial: "S1".into(),
+            stream: 1,
+            pipe: Some(r"\\.\pipe\camdeck-x".into()),
+            key: Some(SecretString::from("FAKE-CODE-123".to_string())),
+            job: Job::Live,
+        };
+        let line = request_bytes(&session, &spec);
+        let v: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(v["key"], "FAKE-CODE-123");
+        assert!(!format!("{spec:?}").contains("FAKE-CODE-123"));
+
+        let secrets = secrets_of(&session, spec.key.as_ref());
+        let cleaned = scrub(b"encryption key FAKE-CODE-123 rejected\r\n", &secrets);
+        assert_eq!(cleaned, "encryption key *** rejected");
+    }
+
+    #[tokio::test]
+    async fn auth_failure_ends_stream_immediately_without_respawn() {
+        use std::collections::BTreeMap;
+
+        use camdeck_bridge::proto::methods::LoginValue;
+        use tokio::sync::Mutex as AsyncMutex;
+
+        use crate::api::BoxFut;
+        use crate::api::fake::{FakeApi, FakeDevice, FakeFixture};
+        use crate::fake_helper::BAD_KEY_SERIAL;
+
+        #[derive(Default)]
+        struct Recorder {
+            sent: AsyncMutex<Vec<(&'static str, Value)>>,
+        }
+
+        impl Notify for Recorder {
+            fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
+                Box::pin(async move { self.sent.lock().await.push((method, params)) })
+            }
+        }
+
+        let mut fixture = FakeFixture::standard();
+        fixture.devices = Some(vec![FakeDevice {
+            serial: BAD_KEY_SERIAL.to_string(),
+            name: "Encrypted".into(),
+            model: None,
+            firmware: None,
+            online: true,
+            ptz: false,
+            presets: vec![],
+        }]);
+        let api = Arc::new(FakeApi::from_fixture(fixture));
+        let rec = Arc::new(Recorder::default());
+        let accounts = Accounts::new(api.clone(), rec.clone());
+        let start = accounts.login_start();
+        let login_id = start["loginId"].as_str().unwrap().to_string();
+        let creds: BTreeMap<String, SecretValue> = serde_json::from_value(
+            accounts
+                .login_submit(
+                    &login_id,
+                    &BTreeMap::from([
+                        ("account".into(), LoginValue::Text("fake-user".into())),
+                        (
+                            "password".into(),
+                            LoginValue::Secret(SecretValue {
+                                secret: "FAKE-PASSWORD".into(),
+                            }),
+                        ),
+                    ]),
+                )
+                .await
+                .unwrap()["credentials"]
+                .clone(),
+        )
+        .unwrap();
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let calls_before = api.calls().len();
+
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = Command::new("cmd");
+            c.args([
+                "/C",
+                "echo encryption key wrong or missing 1>&2 & exit /b 5",
+            ]);
+            c.creation_flags(CREATE_NO_WINDOW);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo 'encryption key wrong or missing' >&2; exit 5"]);
+            c
+        };
+        let child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let first = Spawned::new(child, Vec::new());
+
+        let live: Live = Arc::new(StdMutex::new(HashMap::new()));
+        let (dummy_stop, _dummy_rx) = oneshot::channel();
+        lock(&live).insert(
+            "s-auth".into(),
+            Running {
+                stop: dummy_stop,
+                task: tokio::spawn(async {}),
+            },
+        );
+        let sup = Sup {
+            accounts,
+            notify: rec.clone(),
+            helper: HelperCmd::real("does-not-exist"),
+            live: live.clone(),
+        };
+        let spec = Spec {
+            serial: BAD_KEY_SERIAL.to_string(),
+            stream: 1,
+            pipe: Some(r"\\.\pipe\camdeck-auth".into()),
+            key: None,
+            job: Job::Live,
+        };
+        let (_stop_tx, stop_rx) = oneshot::channel();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            sup.run("s-auth".into(), spec, first, stop_rx),
+        )
+        .await
+        .expect("auth failure ends immediately without backoff");
+
+        assert_eq!(api.calls().len(), calls_before, "no respawn attempted");
+        assert!(lock(&live).is_empty());
+        let sent = rec.sent.lock().await;
+        let ended = sent
+            .iter()
+            .filter(|(method, _)| *method == m::STREAM_ENDED)
+            .collect::<Vec<_>>();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].1["sessionId"], "s-auth");
+        assert_eq!(ended[0].1["reason"], "auth");
+        assert!(
+            ended[0].1["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("encryption key")
+        );
     }
 }

@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use camdeck_bridge::host::job::JobSpawner;
 use camdeck_bridge::host::manifest::{Manifest, discover};
 use camdeck_bridge::host::provider::{
-    BridgeAccountMeta, BridgeAccountStore, BridgeAccounts, BridgeProvider,
+    BridgeAccountMeta, BridgeAccountStore, BridgeAccounts, BridgeProvider, device_key_ref,
 };
 use camdeck_bridge::host::supervisor::{
     BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
@@ -30,11 +30,11 @@ use camdeck_core::caps::{Capabilities, CapabilityKind, DecodeMode, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::{DecodedFrame, FrameSlot, RepaintFn, TileSize};
 use camdeck_core::ids::{DeviceId, SessionId};
-use camdeck_core::secret::{AuthSecret, RtspAuth, SecretStore, SecretString};
+use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::SourceDescriptor;
 use camdeck_core::traits::{
-    BoxFuture, Device, DeviceSpec, Image, Preset, Provider, ProviderEvent, ProviderHealth,
-    Snapshot, SourceOpener, StreamSession,
+    BoxFuture, Device, DeviceSpec, Image, PlaybackSource, Preset, Provider, ProviderEvent,
+    ProviderHealth, Snapshot, SourceOpener, StreamSession,
 };
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::provider::{LanDeviceConfig, LanProvider};
@@ -47,7 +47,9 @@ use secrecy::ExposeSecret;
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
-use crate::state::{AccountOp, AppState, Banner, BannerKind, Effect, Msg, PtzCmd};
+use crate::state::{
+    AccountOp, AppState, Banner, BannerKind, Effect, Msg, PlaybackListError, PtzCmd,
+};
 use crate::ui::TileSource;
 use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
@@ -162,6 +164,54 @@ pub fn ptz_route(
         .map_or(PtzRoute::Lan, PtzRoute::Cloud)
 }
 
+/// A cloud device as the playback route sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaybackCandidate {
+    pub id: DeviceId,
+    pub serial: Option<String>,
+    pub playback: bool,
+}
+
+/// Where playback for a camera goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlaybackRoute {
+    /// The device itself supports playback.
+    Own,
+    /// A matching cloud twin provides playback for this LAN camera.
+    Cloud(DeviceId),
+}
+
+/// The first cloud device with playback whose serial matches `serial`.
+pub fn match_cloud_playback_by_serial(
+    serial: &str,
+    cloud: &[PlaybackCandidate],
+) -> Option<DeviceId> {
+    cloud
+        .iter()
+        .find(|c| {
+            c.playback
+                && c.serial
+                    .as_deref()
+                    .is_some_and(|s| serials_match(s, serial))
+        })
+        .map(|c| c.id.clone())
+}
+
+/// Chooses the playback provider for a camera: its own device when it supports playback, else
+/// the matching cloud twin by serial, else `None` (unsupported).
+pub fn playback_route(
+    own_playback: bool,
+    lan_serial: Option<&str>,
+    cloud: &[PlaybackCandidate],
+) -> Option<PlaybackRoute> {
+    if own_playback {
+        return Some(PlaybackRoute::Own);
+    }
+    lan_serial
+        .and_then(|s| match_cloud_playback_by_serial(s, cloud))
+        .map(PlaybackRoute::Cloud)
+}
+
 /// Device lists keyed by bridge name.
 type DevicesByBridge = BTreeMap<String, Vec<Arc<dyn Device>>>;
 
@@ -212,6 +262,17 @@ impl CloudDevices {
                 id: d.id().clone(),
                 serial: d.info().serial,
                 ptz: d.capabilities().ptz.is_some(),
+            })
+            .collect()
+    }
+
+    fn playback_candidates(&self) -> Vec<PlaybackCandidate> {
+        self.all()
+            .into_iter()
+            .map(|(_, d)| PlaybackCandidate {
+                id: d.id().clone(),
+                serial: d.info().serial,
+                playback: d.capabilities().playback.is_some_and(|p| p.sd || p.cloud),
             })
             .collect()
     }
@@ -374,6 +435,57 @@ fn not_live() -> Error {
     }
 }
 
+fn not_playback() -> Error {
+    Error::NotSupported {
+        capability: CapabilityKind::Playback,
+    }
+}
+
+struct PlaybackOpener {
+    dev: Arc<TileDevice>,
+    from: SystemTime,
+    to: SystemTime,
+    source: PlaybackSource,
+}
+
+impl SourceOpener for PlaybackOpener {
+    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            let dev = self.dev.get().await?;
+            match dev.playback() {
+                Some(pb) => pb.open(self.from, self.to, self.source).await,
+                None => Err(not_playback()),
+            }
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(dev) = self.dev.cached()
+                && let Some(pb) = dev.playback()
+                && pb.close(session).await.is_err()
+            {
+                tracing::debug!("closing a playback session failed");
+            }
+        })
+    }
+}
+
+fn unix_to_system_time(unix: i64) -> SystemTime {
+    if unix >= 0 {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(unix as u64)
+    } else {
+        SystemTime::UNIX_EPOCH - Duration::from_secs(unix.unsigned_abs())
+    }
+}
+
+fn system_time_to_unix(t: SystemTime) -> i64 {
+    match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    }
+}
+
 struct DeviceOpener {
     device: Arc<dyn Device>,
     stream: StreamId,
@@ -531,6 +643,13 @@ impl Snapshot for DeviceSnapshot {
 
 // ---- Tiles ------------------------------------------------------------------------------
 
+/// Active recorded-video playback runner.
+struct PlaybackTile {
+    device: DeviceId,
+    handle: Arc<TileHandle>,
+    slot: Arc<FrameSlot>,
+}
+
 /// What the UI sees of every running tile.
 #[derive(Default)]
 pub struct Tiles {
@@ -551,6 +670,8 @@ pub struct Tiles {
     /// Tiles that cannot start because FFmpeg is missing; reported once.
     ffmpeg_missing: HashSet<DeviceId>,
     ffmpeg_unreported: HashSet<DeviceId>,
+    playback: Option<PlaybackTile>,
+    playback_ffmpeg_missing: bool,
 }
 
 /// The view of a tile that cannot play because FFmpeg is missing.
@@ -601,6 +722,13 @@ impl Tiles {
         self.ephemeral.remove(id);
         self.ffmpeg_missing.remove(id);
         self.ffmpeg_unreported.remove(id);
+    }
+
+    pub fn stop_playback(&mut self) {
+        if let Some(pb) = self.playback.take() {
+            pb.handle.close();
+        }
+        self.playback_ffmpeg_missing = false;
     }
 
     pub fn ids(&self) -> Vec<DeviceId> {
@@ -743,6 +871,33 @@ impl TileSource for Tiles {
             })
             .collect();
         CloudSnapshot { devices, lan }
+    }
+
+    fn playback_view(&self) -> Option<TileView> {
+        if self.playback_ffmpeg_missing {
+            return Some(ffmpeg_missing_view());
+        }
+        self.playback
+            .as_ref()
+            .map(|pb| pb.handle.state().borrow().clone())
+    }
+
+    fn take_playback_frame(&self) -> Option<DecodedFrame> {
+        self.playback.as_ref()?.slot.take()
+    }
+
+    fn set_playback_target(&self, size: TileSize) {
+        if let Some(pb) = &self.playback {
+            pb.handle.set_target(size);
+        }
+    }
+
+    fn playback_via_cloud(&self, id: &DeviceId) -> bool {
+        !id.as_str().starts_with("bridge:")
+            && self
+                .serial(id)
+                .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
+                .is_some()
     }
 }
 
@@ -965,6 +1120,7 @@ impl Runtime {
 
     /// Stops every tile and bridge.
     pub fn shutdown(&mut self) {
+        self.tiles.stop_playback();
         for id in self.tiles.ids() {
             self.tiles.stop(&id);
         }
@@ -1355,6 +1511,9 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             for h in rt.tiles.handles.values() {
                 h.resume();
             }
+            if let Some(pb) = &rt.tiles.playback {
+                pb.handle.resume();
+            }
             if let Some(gpu) = &rt.gpu {
                 gpu.housekeeping();
             }
@@ -1459,7 +1618,190 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             }
         },
+        Effect::PlaybackList {
+            device,
+            from_unix,
+            to_unix,
+            request_id,
+        } => {
+            let Some((dev, _)) = playback_device_of(&device, &rt.tiles, &rt.bridges) else {
+                n.send(Msg::PlaybackSegmentsLoaded {
+                    request_id,
+                    result: Err(PlaybackListError::Unsupported),
+                });
+                return;
+            };
+            let from = unix_to_system_time(from_unix);
+            let to = unix_to_system_time(to_unix);
+            rt.handle.spawn(async move {
+                let res = async {
+                    let d = dev.get().await?;
+                    let pb = d.playback().ok_or_else(not_playback)?;
+                    pb.list(from, to, PlaybackSource::Sd).await
+                }
+                .await;
+                let result = match res {
+                    Ok(segs) => Ok(segs
+                        .into_iter()
+                        .map(|s| (system_time_to_unix(s.from), system_time_to_unix(s.to)))
+                        .filter(|(a, b)| a < b)
+                        .collect()),
+                    Err(Error::NotSupported { .. }) => Err(PlaybackListError::Unsupported),
+                    Err(e) => Err(PlaybackListError::Message(i18n::playback_list_failed(&e))),
+                };
+                n.send(Msg::PlaybackSegmentsLoaded { request_id, result });
+            });
+        }
+        Effect::PlaybackOpen {
+            device,
+            from_unix,
+            to_unix,
+        } => {
+            rt.tiles.stop_playback();
+            if !rt.ffmpeg_ok {
+                rt.tiles.playback_ffmpeg_missing = true;
+                return;
+            }
+            let Some((dev, target_id)) = playback_device_of(&device, &rt.tiles, &rt.bridges) else {
+                return;
+            };
+            let (health, events) = provider_channels_for(rt, &target_id);
+            let decode = state.settings.decode;
+            let gpu = rt.ensure_gpu(decode);
+            let opener: Arc<dyn SourceOpener> = Arc::new(PlaybackOpener {
+                dev,
+                from: unix_to_system_time(from_unix),
+                to: unix_to_system_time(to_unix),
+                source: PlaybackSource::Sd,
+            });
+            let slot = Arc::new(FrameSlot::default());
+            let _enter = rt.handle.enter();
+            let handle = TileRunner::spawn(
+                opener,
+                rt.store.clone(),
+                health,
+                gpu,
+                decode,
+                rt.env_cpu,
+                events,
+                None,
+                slot.clone(),
+                rt.repaint.clone(),
+            );
+            rt.tiles.playback = Some(PlaybackTile {
+                device,
+                handle: Arc::new(handle),
+                slot,
+            });
+        }
+        Effect::PlaybackStop => rt.tiles.stop_playback(),
+        Effect::PlaybackRetry => {
+            if let Some(pb) = &rt.tiles.playback {
+                pb.handle.retry();
+            }
+        }
+        Effect::SetVerificationCode(id, secret) => {
+            for b in rt.bridges.values() {
+                b.provider.add_redacted_secret(&secret);
+            }
+            let mut refs = vec![device_key_ref(&id)];
+            if let Some(serial) = rt.tiles.serial(&id) {
+                for (_, dev) in rt.tiles.cloud.all() {
+                    if dev.id() != &id
+                        && dev
+                            .info()
+                            .serial
+                            .as_deref()
+                            .is_some_and(|s| serials_match(s, &serial))
+                    {
+                        refs.push(device_key_ref(dev.id()));
+                    }
+                }
+            }
+            let store = rt.store.clone();
+            let live_handle = rt.tiles.handles.get(&id).cloned();
+            let pb_handle = rt
+                .tiles
+                .playback
+                .as_ref()
+                .filter(|pb| pb.device == id)
+                .map(|pb| pb.handle.clone());
+            let secret_for_err = secret.clone();
+            rt.handle.spawn(async move {
+                let saved = tokio::task::spawn_blocking(move || {
+                    for r in &refs {
+                        store.set(r, &secret)?;
+                    }
+                    Ok::<(), SecretError>(())
+                })
+                .await;
+                match saved {
+                    Ok(Ok(())) => {
+                        n.banner(BannerKind::Info, i18n::verify_code_saved());
+                        if let Some(h) = live_handle {
+                            h.retry();
+                        }
+                        if let Some(h) = pb_handle {
+                            h.retry();
+                        }
+                    }
+                    _ => {
+                        n.banner(BannerKind::Warning, i18n::verify_code_ephemeral());
+                        n.send(Msg::EphemeralSecret(id, secret_for_err));
+                        if let Some(h) = pb_handle {
+                            h.retry();
+                        }
+                    }
+                }
+            });
+        }
     }
+}
+
+/// Resolves the device that serves playback for `id`, along with that target device's id.
+fn playback_device_of(
+    id: &DeviceId,
+    tiles: &Tiles,
+    bridges: &BTreeMap<String, BridgeRt>,
+) -> Option<(Arc<TileDevice>, DeviceId)> {
+    if let Some(dev) = tiles.devices.get(id)
+        && dev.cached().is_some_and(|d| d.playback().is_some())
+    {
+        return Some((dev.clone(), id.clone()));
+    }
+    if let Some(rest) = id.as_str().strip_prefix("bridge:") {
+        if let Some(dev) = tiles.cloud.find(id) {
+            return dev
+                .playback()
+                .is_some()
+                .then(|| (TileDevice::ready(dev), id.clone()));
+        }
+        let bridge_id = rest.split_once(':')?.0;
+        let b = bridges.get(bridge_id)?;
+        return Some((TileDevice::lazy(id.clone(), b.provider.clone()), id.clone()));
+    }
+    let serial = tiles.serial(id)?;
+    let cloud_id = match_cloud_playback_by_serial(&serial, &tiles.cloud.playback_candidates())?;
+    let cloud_dev = tiles.cloud.find(&cloud_id)?;
+    Some((TileDevice::ready(cloud_dev), cloud_id))
+}
+
+fn provider_channels_for(
+    rt: &Runtime,
+    target_id: &DeviceId,
+) -> (
+    watch::Receiver<ProviderHealth>,
+    broadcast::Receiver<ProviderEvent>,
+) {
+    if let Some(b) = target_id
+        .as_str()
+        .strip_prefix("bridge:")
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(b_id, _)| rt.bridges.get(b_id))
+    {
+        return (b.health.clone(), b.provider.subscribe());
+    }
+    (rt.lan_health.subscribe(), rt.lan.subscribe())
 }
 
 async fn snapshot(h: &TileHandle, name: &str, dir: &Path) -> Result<PathBuf, Error> {
@@ -1747,6 +2089,37 @@ mod tests {
         accounts.remove_account("fake", "acc-1").expect("remove");
         assert!(accounts.accounts("fake").is_empty());
         assert!(accounts.accounts("other").is_empty());
+    }
+
+    #[test]
+    fn playback_route_matches_cloud_twin_or_reports_unsupported() {
+        let with_pb = [PlaybackCandidate {
+            id: DeviceId::bridge("ezviz", "CAM1"),
+            serial: Some("ZZ0000009".into()),
+            playback: true,
+        }];
+        let without_pb = [PlaybackCandidate {
+            id: DeviceId::bridge("ezviz", "CAM1"),
+            serial: Some("ZZ0000009".into()),
+            playback: false,
+        }];
+
+        // Own playback wins even without cloud candidates.
+        assert_eq!(playback_route(true, None, &[]), Some(PlaybackRoute::Own));
+        // LAN camera with matching cloud twin that has playback routes to cloud.
+        assert_eq!(
+            playback_route(
+                false,
+                Some("CS-H8c-R100-1K3WKFL20000101AAAAZZ0000009"),
+                &with_pb
+            ),
+            Some(PlaybackRoute::Cloud(DeviceId::bridge("ezviz", "CAM1")))
+        );
+        // Cloud twin without playback capability is unsupported.
+        assert_eq!(playback_route(false, Some("ZZ0000009"), &without_pb), None);
+        // Pure LAN camera with no matching cloud twin is unsupported.
+        assert_eq!(playback_route(false, Some("OTHER12345"), &with_pb), None);
+        assert_eq!(playback_route(false, None, &with_pb), None);
     }
 }
 

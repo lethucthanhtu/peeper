@@ -112,8 +112,14 @@ pub fn schema_json() -> String {
         ),
         (EVENT, notification::<Event>(&mut g, BRIDGE_TO_CORE)),
         (AUDIO_TALK_OPEN, request::<Value, Value>(&mut g)),
-        (PLAYBACK_LIST, request::<Value, Value>(&mut g)),
-        (PLAYBACK_OPEN, request::<Value, Value>(&mut g)),
+        (
+            PLAYBACK_LIST,
+            request::<PlaybackListParams, PlaybackListResult>(&mut g),
+        ),
+        (
+            PLAYBACK_OPEN,
+            request::<PlaybackOpenParams, StreamOpenResult>(&mut g),
+        ),
         (
             FAKE_PTZ_STATE,
             notification::<FakePtzState>(&mut g, BRIDGE_TO_CORE),

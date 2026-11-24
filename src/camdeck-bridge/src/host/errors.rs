@@ -78,6 +78,7 @@ pub fn capability_of_method(method: &str) -> CapabilityKind {
         "ptz" => CapabilityKind::Ptz,
         "snapshot" => CapabilityKind::Snapshot,
         "stream" => CapabilityKind::Live,
+        "playback" => CapabilityKind::Playback,
         _ => CapabilityKind::Other,
     }
 }
@@ -129,6 +130,18 @@ mod tests {
             map_rpc_error(&err(-32601), "stream.open"),
             Error::NotSupported {
                 capability: CapabilityKind::Live
+            }
+        );
+        assert_eq!(
+            map_rpc_error(&err(-32601), "playback.list"),
+            Error::NotSupported {
+                capability: CapabilityKind::Playback
+            }
+        );
+        assert_eq!(
+            map_rpc_error(&err(-32601), "playback.open"),
+            Error::NotSupported {
+                capability: CapabilityKind::Playback
             }
         );
         assert_eq!(

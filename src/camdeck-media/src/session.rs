@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use camdeck_core::backoff::Backoff;
+use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::{Error, MediaError};
 
 /// No frame for this long while `Live` (or `Opening`) is a stall.
@@ -124,6 +125,8 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hint {
     ImageEncryption,
+    /// Stream decryption failed: per-camera verification code / encryption key wrong or missing.
+    EncryptionKey,
     EnterPassword,
     SecretStoreUnavailable,
     ProviderUnavailable,
@@ -418,6 +421,10 @@ impl Machine {
                 actions.push(Action::ShowHint(Hint::EnterPassword));
                 return (State::AuthFailed, actions);
             }
+            Error::Media(MediaError::EncryptionKey) => {
+                actions.push(Action::ShowHint(Hint::EncryptionKey));
+                return (State::AuthFailed, actions);
+            }
             Error::SecretStoreUnavailable(_) => {
                 let retry_at = now + SECRET_RETRY;
                 actions.push(Action::ShowHint(Hint::SecretStoreUnavailable));
@@ -425,11 +432,14 @@ impl Machine {
                 return (State::SecretStoreUnavailable { retry_at }, actions);
             }
             // Retrying cannot help: stop and say why instead of spinning.
-            Error::NotSupported { .. } => {
+            Error::NotSupported {
+                capability: CapabilityKind::Live,
+            } => {
                 actions.push(Action::ShowHint(Hint::LiveNotSupported));
                 return (State::ProviderUnavailable, actions);
             }
-            Error::Incompatible { .. }
+            Error::NotSupported { .. }
+            | Error::Incompatible { .. }
             | Error::Protocol(_)
             | Error::Media(MediaError::Unsupported) => {
                 actions.push(Action::ShowHint(Hint::ProviderUnavailable));
@@ -486,7 +496,6 @@ fn pausable(state: &State) -> bool {
 mod tests {
     use super::*;
     use Action::*;
-    use camdeck_core::caps::CapabilityKind;
 
     const S: Duration = Duration::from_secs(1);
 
@@ -1479,5 +1488,66 @@ mod tests {
             }
         );
         assert_eq!(a, vec![ScheduleTick(t + MAX_RETRY_AFTER)]);
+    }
+
+    #[test]
+    fn encryption_key_error_enters_auth_failed_with_hint() {
+        let t = Instant::now();
+        let (s, a) = m().next(
+            State::Opening { since: t },
+            Event::MediaError(MediaError::EncryptionKey),
+            t,
+            0.5,
+        );
+        assert_eq!(s, State::AuthFailed);
+        assert_eq!(a, vec![CloseSession, ShowHint(Hint::EncryptionKey)]);
+
+        let (s, a) = m().next(
+            State::Opening { since: t },
+            Event::OpenErr(Error::Media(MediaError::EncryptionKey)),
+            t,
+            0.5,
+        );
+        assert_eq!(s, State::AuthFailed);
+        assert_eq!(a, vec![ShowHint(Hint::EncryptionKey)]);
+
+        let (s, a) = m().next(
+            live(t),
+            Event::MediaError(MediaError::EncryptionKey),
+            t,
+            0.5,
+        );
+        assert_eq!(s, State::AuthFailed);
+        assert_eq!(a, vec![CloseSession, ShowHint(Hint::EncryptionKey)]);
+
+        let (s, a) = m().next(State::AuthFailed, Event::Tick, t + secs(3600), 0.5);
+        assert_eq!((s, a), (State::AuthFailed, vec![]));
+    }
+
+    #[test]
+    fn live_not_supported_only_for_live_capability() {
+        let t = Instant::now();
+        let (s, a) = m().next(
+            State::Opening { since: t },
+            Event::OpenErr(Error::NotSupported {
+                capability: CapabilityKind::Live,
+            }),
+            t,
+            0.5,
+        );
+        assert_eq!(s, State::ProviderUnavailable);
+        assert_eq!(a, vec![ShowHint(Hint::LiveNotSupported)]);
+
+        for cap in [CapabilityKind::Playback, CapabilityKind::Other] {
+            let (s, a) = m().next(
+                State::Opening { since: t },
+                Event::OpenErr(Error::NotSupported { capability: cap }),
+                t,
+                0.5,
+            );
+            assert_eq!(s, State::ProviderUnavailable, "{cap:?}");
+            assert_eq!(a, vec![ShowHint(Hint::ProviderUnavailable)], "{cap:?}");
+            assert!(!a.contains(&ShowHint(Hint::LiveNotSupported)), "{cap:?}");
+        }
     }
 }

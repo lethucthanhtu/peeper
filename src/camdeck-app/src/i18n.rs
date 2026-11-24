@@ -11,13 +11,16 @@ use camdeck_media::session::{Hint, StateKind};
 /// The text shown over a tile. Empty while the video plays.
 pub fn tile_text(view: &TileView) -> &'static str {
     match view.hint {
-        Some(Hint::ImageEncryption) => return "Hãy tắt Mã hóa hình ảnh trong ứng dụng EZVIZ",
+        Some(Hint::EncryptionKey) => return "Sai hoặc thiếu mã xác minh camera",
+        Some(Hint::ImageEncryption) => {
+            return "Video bị mã hóa — cần mã xác minh hoặc kiểm tra cài đặt RTSP";
+        }
         Some(Hint::FfmpegMissing) => return "Thiếu FFmpeg",
         Some(Hint::EnterPassword) => return "Nhập lại mật khẩu / mã xác minh",
         Some(Hint::SecretStoreUnavailable) => return "Không truy cập được kho mật khẩu",
         Some(Hint::ProviderUnavailable) => return "Cầu nối không khả dụng",
         Some(Hint::LiveNotSupported) => {
-            return "Chưa hỗ trợ xem video từ xa (đang phát triển) — PTZ vẫn dùng được";
+            return "Cầu nối này không hỗ trợ xem video trực tiếp";
         }
         None => {}
     }
@@ -98,6 +101,11 @@ pub fn login_done(id: &str) -> String {
 
 /// Banner after a bridge login failed.
 pub fn login_failed(id: &str, e: &Error) -> String {
+    if matches!(e, Error::Vendor { code, .. } if code == "1141") {
+        return format!(
+            "Đăng nhập {id} thất bại: EZVIZ yêu cầu CAPTCHA khi gửi mã xác minh (mã 1141). Hãy mở ứng dụng EZVIZ để xác nhận hoặc đợi vài phút rồi thử lại."
+        );
+    }
     format!("Đăng nhập {id} thất bại: {}.", error_kind(e))
 }
 
@@ -144,7 +152,47 @@ pub fn ptz_via_cloud() -> &'static str {
 
 /// What a tile card says to do next, under its title.
 pub fn image_encryption_detail() -> &'static str {
-    "Sau đó bấm Thử lại."
+    "Kiểm tra mã xác minh camera (nếu dùng đám mây) hoặc cài đặt Mã hóa hình ảnh cho RTSP LAN, rồi thử lại."
+}
+
+pub fn encryption_key_detail() -> &'static str {
+    "Camera đang bật Mã hóa hình ảnh. Nhập mã xác minh in trên nhãn camera để giải mã video."
+}
+
+pub fn enter_verification_code() -> &'static str {
+    "Nhập mã xác minh"
+}
+
+pub fn verify_code_title() -> &'static str {
+    "Nhập mã xác minh camera"
+}
+
+pub fn verify_code_detail() -> &'static str {
+    "Nhập mã xác minh 6 ký tự trên nhãn camera (hoặc mã bạn đã đổi trong ứng dụng EZVIZ)."
+}
+
+pub fn verify_code_hint() -> &'static str {
+    "Mã xác minh"
+}
+
+pub fn verify_code_submit() -> &'static str {
+    "Lưu và thử lại"
+}
+
+pub fn cancel() -> &'static str {
+    "Huỷ"
+}
+
+pub fn retry() -> &'static str {
+    "Thử lại"
+}
+
+pub fn verify_code_saved() -> &'static str {
+    "Đã lưu mã xác minh; đang kết nối lại."
+}
+
+pub fn verify_code_ephemeral() -> &'static str {
+    "Đã dùng mã xác minh cho phiên này (không truy cập được kho mật khẩu)."
 }
 
 pub fn auth_failed_detail() -> &'static str {
@@ -160,7 +208,7 @@ pub fn provider_detail() -> &'static str {
 }
 
 pub fn live_not_supported_detail() -> &'static str {
-    "Thêm camera qua mạng LAN để xem video."
+    "Cầu nối hiện tại không cung cấp luồng video. Nếu camera ở cùng mạng nội bộ, hãy thêm qua mạng LAN."
 }
 
 pub fn ffmpeg_missing_detail() -> &'static str {
@@ -229,6 +277,82 @@ pub fn record_soon() -> &'static str {
 
 pub fn playback_soon() -> &'static str {
     "Xem lại (sắp có)"
+}
+
+pub fn playback() -> &'static str {
+    "Xem lại"
+}
+
+pub fn playback_select_tile() -> &'static str {
+    "Xem lại (chọn một camera trước)"
+}
+
+pub fn playback_back_to_live() -> &'static str {
+    "Quay lại trực tiếp"
+}
+
+pub fn playback_sd_badge() -> &'static str {
+    "Thẻ nhớ"
+}
+
+pub fn playback_via_cloud_badge() -> &'static str {
+    "Thẻ nhớ · Cloud"
+}
+
+pub fn playback_prev_day() -> &'static str {
+    "Ngày trước"
+}
+
+pub fn playback_next_day() -> &'static str {
+    "Ngày sau"
+}
+
+pub fn playback_today() -> &'static str {
+    "Hôm nay"
+}
+
+pub fn playback_refresh() -> &'static str {
+    "Tải lại danh sách bản ghi"
+}
+
+pub fn playback_loading() -> &'static str {
+    "Đang tải danh sách bản ghi…"
+}
+
+pub fn playback_unsupported_title() -> &'static str {
+    "Chưa hỗ trợ xem lại"
+}
+
+pub fn playback_unsupported_detail() -> &'static str {
+    "Camera LAN chưa hỗ trợ xem lại. Đăng nhập tài khoản EZVIZ để xem lại thẻ nhớ từ xa."
+}
+
+pub fn playback_empty_title() -> &'static str {
+    "Không có bản ghi trong ngày này"
+}
+
+pub fn playback_empty_detail() -> &'static str {
+    "Chọn ngày khác ở thanh phía trên để kiểm tra."
+}
+
+pub fn playback_failed_title() -> &'static str {
+    "Không tải được danh sách bản ghi"
+}
+
+pub fn playback_pick_segment() -> &'static str {
+    "Chọn một đoạn trên dòng thời gian bên dưới để phát"
+}
+
+pub fn playback_play_latest() -> &'static str {
+    "Phát bản ghi mới nhất"
+}
+
+pub fn playback_segments_count(n: usize) -> String {
+    format!("{n} đoạn ghi hình")
+}
+
+pub fn playback_list_failed(e: &Error) -> String {
+    format!("Tải danh sách bản ghi thất bại: {}.", error_kind(e))
 }
 
 pub fn toggle_sidebar() -> &'static str {
@@ -420,5 +544,42 @@ mod tests {
             login_failed("fake", &e),
             "Đăng nhập fake thất bại: lỗi nhà sản xuất."
         );
+    }
+
+    #[test]
+    fn login_failed_1141_explains_captcha_and_hides_secret() {
+        let e = Error::Vendor {
+            code: "1141".into(),
+            message: "SENTINEL-SECRET-TOKEN".into(),
+        };
+        let msg = login_failed("ezviz", &e);
+        assert!(msg.contains("1141"), "{msg}");
+        assert!(msg.contains("CAPTCHA"), "{msg}");
+        assert!(!msg.contains("SENTINEL-SECRET-TOKEN"), "{msg}");
+    }
+
+    #[test]
+    fn encryption_key_and_live_not_supported_hints_are_clear() {
+        let make = |state, hint| TileView {
+            state,
+            path: None,
+            hint: Some(hint),
+            stream: camdeck_core::caps::StreamId::Main,
+        };
+        let enc = tile_text(&make(StateKind::AuthFailed, Hint::EncryptionKey));
+        assert_eq!(enc, "Sai hoặc thiếu mã xác minh camera");
+
+        let live = tile_text(&make(
+            StateKind::ProviderUnavailable,
+            Hint::LiveNotSupported,
+        ));
+        assert_eq!(live, "Cầu nối này không hỗ trợ xem video trực tiếp");
+        assert!(!live.contains("đang phát triển"), "{live}");
+
+        let pb_err = playback_list_failed(&Error::Vendor {
+            code: "1".into(),
+            message: "SENTINEL-SECRET".into(),
+        });
+        assert!(!pb_err.contains("SENTINEL-SECRET"), "{pb_err}");
     }
 }

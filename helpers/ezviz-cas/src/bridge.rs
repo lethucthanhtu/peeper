@@ -31,7 +31,7 @@ use crate::cloud::{
 use crate::crypto::StreamKey;
 use crate::https::WinHttp;
 use crate::redact::Secret;
-use crate::stream::Pipeline;
+use crate::stream::{Crypt, Pipeline};
 use crate::vtm::{self, Event};
 
 /// Largest accepted stdin request line.
@@ -230,6 +230,10 @@ fn pump<K: vtm::Connector>(
                     client.close();
                     return Ok(());
                 }
+                if p.crypt == Crypt::Undecidable {
+                    client.close();
+                    return Err("encryption key wrong or missing".into());
+                }
             }
             Ok(Event::Idle) => {}
             Ok(Event::Eof) => break Ok(()),
@@ -238,6 +242,10 @@ fn pump<K: vtm::Connector>(
     };
     client.close();
     let _ = p.finish();
+    if r.is_ok() && p.dropped_pending > 0 && matches!(p.crypt, Crypt::Pending | Crypt::Undecidable)
+    {
+        return Err("encryption key wrong or missing".into());
+    }
     r
 }
 
@@ -446,5 +454,61 @@ mod tests {
         )
         .unwrap_err();
         assert!(!e.contains("TOKEN123"), "{e}");
+    }
+
+    #[test]
+    fn encrypted_stream_with_missing_or_wrong_key_reports_encryption_key_error() {
+        use crate::crypto::HeaderMode;
+
+        let real_key = Secret::new("REALKEY1");
+        let wrong_key = Secret::new("WRONGKEY");
+        let encrypt_aus = |aus: &[Vec<u8>]| -> Vec<Vec<u8>> {
+            let k = StreamKey::from_code(&real_key);
+            aus.iter()
+                .map(|a| {
+                    let mut e = a.clone();
+                    k.encrypt_video_au(&mut e, HeaderMode::Encrypted);
+                    e
+                })
+                .collect()
+        };
+
+        // Short encrypted stream: EOF while still Pending with dropped video AUs.
+        let short_enc = encrypt_aus(&[idr(), p_frame()]);
+        for key in [None, Some(&wrong_key)] {
+            let net = server(chan::PLAYBACK, &short_enc, &PLAYBACK_TRAILER);
+            let e = pump(net, Box::new(Out::default()), &url(), true, key).unwrap_err();
+            assert!(e.contains("encryption key"), "{e}");
+            assert!(
+                !e.contains("TOKEN123") && !e.contains("REALKEY1") && !e.contains("WRONGKEY"),
+                "{e}"
+            );
+        }
+
+        // Long encrypted stream (> 64 AUs): fails early as Undecidable before EOF.
+        let long_clear: Vec<Vec<u8>> = (0..70)
+            .map(|i| if i % 10 == 0 { idr() } else { p_frame() })
+            .collect();
+        let long_enc = encrypt_aus(&long_clear);
+        let net = server(chan::STREAM, &long_enc, &[]);
+        let e = pump(
+            net,
+            Box::new(Out::default()),
+            &url(),
+            false,
+            Some(&wrong_key),
+        )
+        .unwrap_err();
+        assert!(e.contains("encryption key"), "{e}");
+        assert!(
+            !e.contains("TOKEN123") && !e.contains("REALKEY1") && !e.contains("WRONGKEY"),
+            "{e}"
+        );
+
+        // With the right key the encrypted stream decrypts cleanly.
+        let out = Out::default();
+        let net = server(chan::PLAYBACK, &short_enc, &PLAYBACK_TRAILER);
+        pump(net, Box::new(out.clone()), &url(), true, Some(&real_key)).unwrap();
+        assert_eq!(video(&out).len(), 2);
     }
 }

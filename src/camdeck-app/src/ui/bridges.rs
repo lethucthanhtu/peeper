@@ -21,6 +21,7 @@ use camdeck_bridge::proto::methods::{FieldKind, LoginStep};
 use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 
+use super::theme::{color, radius, space};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
 use crate::wiring::serials_match;
@@ -419,10 +420,17 @@ fn login_form(
         });
     }
     if let Some(e) = error {
-        ui.colored_label(egui::Color32::RED, e);
+        egui::Frame::new()
+            .fill(color::DANGER_BG)
+            .stroke(egui::Stroke::new(1.0, color::DANGER))
+            .corner_radius(radius::MD)
+            .inner_margin(egui::Margin::same(space::SM as i8))
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(e).color(color::TEXT)).wrap());
+            });
     }
     ui.horizontal(|ui| {
-        if ui.button("Gửi").clicked() {
+        if ui.add(super::primary_button("Gửi")).clicked() {
             let values = take_login_values(&fields, bufs);
             msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
             lock(&svc.login_steps).remove(id);

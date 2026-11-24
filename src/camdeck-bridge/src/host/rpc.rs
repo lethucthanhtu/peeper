@@ -59,7 +59,8 @@ pub enum Inbound {
 pub fn default_timeout(method: &str) -> Duration {
     match method {
         "initialize" => Duration::from_secs(10),
-        "stream.open" => Duration::from_secs(15),
+        "stream.open" | "playback.open" => Duration::from_secs(15),
+        "playback.list" => Duration::from_secs(60),
         m if m.starts_with("login.") => Duration::from_secs(60),
         _ => Duration::from_secs(10),
     }
@@ -732,6 +733,8 @@ mod tests {
     fn default_timeouts() {
         assert_eq!(default_timeout("initialize"), Duration::from_secs(10));
         assert_eq!(default_timeout("stream.open"), Duration::from_secs(15));
+        assert_eq!(default_timeout("playback.open"), Duration::from_secs(15));
+        assert_eq!(default_timeout("playback.list"), Duration::from_secs(60));
         assert_eq!(default_timeout("login.poll"), Duration::from_secs(60));
         assert_eq!(default_timeout("ptz.move"), Duration::from_secs(10));
     }

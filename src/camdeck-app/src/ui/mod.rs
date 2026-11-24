@@ -8,6 +8,7 @@ pub mod bridges;
 pub mod grid;
 pub mod icons;
 pub mod import;
+pub mod playback;
 pub mod ptz;
 pub mod settings;
 pub mod snapshot;
@@ -20,6 +21,7 @@ use camdeck_config::model::{Grid, Layout as GridLayout};
 use camdeck_core::caps::Capabilities;
 use camdeck_core::frame::{DecodedFrame, TileSize};
 use camdeck_core::ids::DeviceId;
+use camdeck_core::secret::SecretString;
 use camdeck_media::path::TileView;
 
 use crate::i18n;
@@ -49,6 +51,20 @@ pub trait TileSource {
     /// The devices of the running bridges and the LAN cameras, for the bridges dialog.
     fn cloud(&self) -> bridges::CloudSnapshot {
         bridges::CloudSnapshot::default()
+    }
+    /// Current state of the playback tile, if one is running.
+    fn playback_view(&self) -> Option<TileView> {
+        None
+    }
+    /// Next decoded frame of the playback tile, if ready.
+    fn take_playback_frame(&self) -> Option<DecodedFrame> {
+        None
+    }
+    /// Physical pixel size of the playback video viewport.
+    fn set_playback_target(&self, _size: TileSize) {}
+    /// Playback of this LAN camera goes through its matching cloud device.
+    fn playback_via_cloud(&self, _id: &DeviceId) -> bool {
+        false
     }
 }
 
@@ -117,6 +133,26 @@ pub fn draw(
                 .inner_margin(egui::Margin::same(GAP as i8)),
         )
         .show(ui, |ui| {
+            if let Some(pb) = &state.playback {
+                for cam in &state.cameras {
+                    tiles.set_visible(&cam.id, false);
+                }
+                ctx.data_mut(|d| d.insert_temp(was_playback_id(), true));
+                msgs.extend(playback::show(ui, frame, state, pb, tiles));
+                return;
+            }
+            let returning = ctx
+                .data(|d| d.get_temp::<bool>(was_playback_id()))
+                .unwrap_or(false);
+            if returning {
+                ctx.data_mut(|d| d.insert_temp(was_playback_id(), false));
+                let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+                let vis = grid::visibility(&state.layout, state.page, state.fullscreen, minimized);
+                for cam in &state.cameras {
+                    let v = vis.get(&cam.id).copied().unwrap_or(false) && !hidden.contains(&cam.id);
+                    tiles.set_visible(&cam.id, v);
+                }
+            }
             if state.cameras.is_empty() {
                 msgs.extend(empty_state(ui));
                 return;
@@ -137,7 +173,11 @@ pub fn draw(
     msgs
 }
 
-/// Snapshot and fullscreen, top-right of a hovered tile, inside its name bar.
+fn was_playback_id() -> egui::Id {
+    egui::Id::unique("camdeck.was_playback")
+}
+
+/// Playback, snapshot and fullscreen, top-right of a hovered tile, inside its name bar.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -146,7 +186,7 @@ fn tile_actions(
 ) -> Vec<Msg> {
     let mut out = Vec::new();
     let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 72.0, tile.rect.top()),
+        egui::pos2(tile.rect.right() - 102.0, tile.rect.top()),
         egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
     );
     ui.scope_builder(
@@ -165,6 +205,23 @@ fn tile_actions(
                 out.push(Msg::ToggleFullscreen(tile.slot));
             }
             out.extend(snapshot::show_sized(ui, state, id, TILE_ACTION));
+            if icons::button_sized(
+                ui,
+                Icon::Playback,
+                i18n::playback(),
+                true,
+                false,
+                TILE_ACTION,
+            )
+            .clicked()
+            {
+                let (day, day_start_unix) = playback::today_local();
+                out.push(Msg::OpenPlayback {
+                    device: id.clone(),
+                    day,
+                    day_start_unix,
+                });
+            }
         },
     );
     out
@@ -252,7 +309,36 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
                 msgs.push(Msg::OpenBridges);
             }
             divider(ui);
-            icons::button(ui, Icon::Playback, i18n::playback_soon(), false, false);
+            if state.playback.is_some() {
+                if icons::button(
+                    ui,
+                    Icon::Playback,
+                    i18n::playback_back_to_live(),
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::ClosePlayback);
+                }
+            } else if let Some(id) = grid::selected(&ctx).filter(|id| state.camera(id).is_some()) {
+                if icons::button(ui, Icon::Playback, i18n::playback(), true, false).clicked() {
+                    let (day, day_start_unix) = playback::today_local();
+                    msgs.push(Msg::OpenPlayback {
+                        device: id,
+                        day,
+                        day_start_unix,
+                    });
+                }
+            } else {
+                icons::button(
+                    ui,
+                    Icon::Playback,
+                    i18n::playback_select_tile(),
+                    false,
+                    false,
+                );
+            }
             icons::button(ui, Icon::Record, i18n::record_soon(), false, false);
             match grid::selected(&ctx).filter(|id| state.camera(id).is_some()) {
                 Some(id) => msgs.extend(snapshot::show(ui, state, &id)),
@@ -339,17 +425,29 @@ fn sidebar(
         .show(ui, |ui| {
             for cam in &cams {
                 let page = page_of(&state.layout, &cam.id);
+                let is_selected = match &state.playback {
+                    Some(pb) => pb.device == cam.id,
+                    None => selected.as_ref() == Some(&cam.id),
+                };
                 let row = camera_row(
                     ui,
                     &cam.name,
                     tile::Source::of(cam.provider.as_str()),
                     tile::status_tone(state.tiles.get(&cam.id)).color(),
-                    selected.as_ref() == Some(&cam.id),
+                    is_selected,
                     page.is_some(),
                 );
                 if row.clicked() {
                     grid::select(&ctx, &cam.id);
-                    if let Some(p) = page {
+                    if let Some(pb) = &state.playback {
+                        if pb.device != cam.id {
+                            msgs.push(Msg::OpenPlayback {
+                                device: cam.id.clone(),
+                                day: pb.day,
+                                day_start_unix: pb.day_start_unix,
+                            });
+                        }
+                    } else if let Some(p) = page {
                         msgs.extend(page_steps(state.page, p));
                     }
                 }
@@ -621,9 +719,92 @@ fn toast_colors(kind: BannerKind) -> (Color32, Color32) {
     }
 }
 
+fn verify_code_buf_id() -> egui::Id {
+    egui::Id::unique("camdeck.verify_code.buf")
+}
+
+/// Moves the typed verification code into a message, clearing `buf` immediately.
+fn submit_verify_code(id: &DeviceId, buf: &mut String) -> Option<Msg> {
+    let typed = std::mem::take(buf);
+    let trimmed = typed.trim();
+    (!trimmed.is_empty())
+        .then(|| Msg::SubmitVerificationCode(id.clone(), SecretString::from(trimmed.to_owned())))
+}
+
+fn verify_code_dialog(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let ctx = ui.ctx().clone();
+    let mut buf: String = ctx
+        .data(|d| d.get_temp::<String>(verify_code_buf_id()))
+        .unwrap_or_default();
+    let cam_name = state.camera(id).map_or(id.as_str(), |c| c.name.as_str());
+
+    ui.set_max_width(360.0);
+    ui.label(
+        RichText::new(cam_name)
+            .font(theme::font(text::BODY))
+            .color(color::TEXT)
+            .strong(),
+    );
+    ui.add_space(space::XS);
+    ui.add(
+        egui::Label::new(
+            RichText::new(i18n::verify_code_detail())
+                .font(theme::font(text::BODY))
+                .color(color::TEXT_MUTED),
+        )
+        .wrap(),
+    );
+    ui.add_space(space::MD);
+    let edit = ui.add(
+        egui::TextEdit::singleline(&mut buf)
+            .password(true)
+            .hint_text(i18n::verify_code_hint())
+            .desired_width(f32::INFINITY),
+    );
+    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let can_submit = !buf.trim().is_empty();
+    ui.add_space(space::LG);
+
+    let mut clear_buf = false;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = space::SM;
+        let submit_clicked = ui
+            .add_enabled(can_submit, primary_button(i18n::verify_code_submit()))
+            .clicked();
+        if submit_clicked || (enter && can_submit) {
+            if let Some(msg) = submit_verify_code(id, &mut buf) {
+                msgs.push(msg);
+            }
+            clear_buf = true;
+        }
+        if ui
+            .add(
+                egui::Button::new(RichText::new(i18n::cancel()).color(color::TEXT))
+                    .corner_radius(radius::MD)
+                    .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
+            )
+            .clicked()
+        {
+            buf.clear();
+            clear_buf = true;
+            msgs.push(Msg::CloseDialog);
+        }
+    });
+
+    ctx.data_mut(|d| {
+        if clear_buf {
+            d.remove_temp::<String>(verify_code_buf_id());
+        } else {
+            d.insert_temp(verify_code_buf_id(), buf);
+        }
+    });
+    msgs
+}
+
 fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    let Some(which) = state.dialogs.open else {
+    let Some(which) = state.dialogs.open.clone() else {
         return msgs;
     };
     let title = match which {
@@ -631,6 +812,7 @@ fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
         Dialog::AddCamera => i18n::add_camera(),
         Dialog::Import => i18n::import_cameras(),
         Dialog::Bridges => i18n::accounts_and_bridges(),
+        Dialog::VerifyCode(_) => i18n::verify_code_title(),
     };
     let mut open = true;
     egui::Window::new(RichText::new(title).font(theme::font(text::TITLE)).strong())
@@ -645,11 +827,12 @@ fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
         )
         .open(&mut open)
         .show(ctx, |ui| {
-            msgs.extend(match which {
+            msgs.extend(match &which {
                 Dialog::Settings => settings::show(ui, state),
                 Dialog::AddCamera => add_camera::show(ui, state),
                 Dialog::Import => import::show(ui, state),
                 Dialog::Bridges => bridges::show(ui, state),
+                Dialog::VerifyCode(id) => verify_code_dialog(ui, state, id),
             });
         });
     // Esc closes the dialog unless a text field is using the keyboard.
@@ -659,6 +842,9 @@ fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
         open = false;
     }
     if !open {
+        if matches!(which, Dialog::VerifyCode(_)) {
+            ctx.data_mut(|d| d.remove_temp::<String>(verify_code_buf_id()));
+        }
         msgs.push(Msg::CloseDialog);
     }
     msgs
@@ -697,5 +883,21 @@ mod tests {
         assert_eq!(toast_colors(BannerKind::Error).1, color::DANGER);
         assert_eq!(toast_colors(BannerKind::Warning).1, color::WARNING);
         assert_eq!(toast_colors(BannerKind::Info).1, color::ACCENT);
+    }
+
+    #[test]
+    fn submit_verify_code_trims_and_clears_buffer() {
+        use secrecy::ExposeSecret;
+        let id = DeviceId::bridge("ezviz", "CAM1");
+        let mut buf = "  ABCDEF  ".to_owned();
+        let msg = submit_verify_code(&id, &mut buf);
+        assert!(buf.is_empty());
+        assert!(matches!(
+            msg,
+            Some(Msg::SubmitVerificationCode(d, s)) if d == id && s.expose_secret() == "ABCDEF"
+        ));
+        let mut blank = "   ".to_owned();
+        assert!(submit_verify_code(&id, &mut blank).is_none());
+        assert!(blank.is_empty());
     }
 }

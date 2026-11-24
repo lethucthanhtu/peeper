@@ -108,6 +108,7 @@ pub fn status_tone(view: Option<&TileView>) -> Tone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileAction {
     Retry,
+    EnterVerificationCode,
     OpenBridges,
     AddCamera,
 }
@@ -116,6 +117,7 @@ impl TileAction {
     pub fn label(self) -> &'static str {
         match self {
             TileAction::Retry => RETRY,
+            TileAction::EnterVerificationCode => i18n::enter_verification_code(),
             TileAction::OpenBridges => i18n::open_bridges(),
             TileAction::AddCamera => i18n::add_lan_camera(),
         }
@@ -124,6 +126,7 @@ impl TileAction {
     pub fn msg(self, id: &DeviceId) -> Msg {
         match self {
             TileAction::Retry => Msg::Retry(id.clone()),
+            TileAction::EnterVerificationCode => Msg::OpenVerifyCode(id.clone()),
             TileAction::OpenBridges => Msg::OpenBridges,
             TileAction::AddCamera => Msg::OpenAddCamera,
         }
@@ -163,6 +166,13 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
         actions: Vec::new(),
     };
     match view.hint {
+        Some(Hint::EncryptionKey) => {
+            o.tone = Tone::Danger;
+            o.icon = Icon::Lock;
+            o.detail = Some(i18n::encryption_key_detail());
+            o.actions
+                .extend([TileAction::EnterVerificationCode, TileAction::Retry]);
+        }
         Some(Hint::ImageEncryption) => {
             o.tone = Tone::Danger;
             o.icon = Icon::Lock;
@@ -415,7 +425,7 @@ pub fn show(
         .x
         + 12.0;
     let name_x = dot.x + space::SM + 2.0;
-    let name_max = (rect.max.x - name_x - badge_w - space::SM - 76.0).max(24.0);
+    let name_max = (rect.max.x - name_x - badge_w - space::SM - 104.0).max(24.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         input.name.to_owned(),
         theme_font(text::BODY),
@@ -812,5 +822,24 @@ mod tests {
             Some(color::BORDER_STRONG)
         );
         assert_eq!(outline(true, true).map(|s| s.color), Some(color::ACCENT));
+    }
+
+    #[test]
+    fn encryption_key_hint_offers_enter_verification_code_and_retry() {
+        let v = hinted(StateKind::AuthFailed, Hint::EncryptionKey);
+        let o = overlay_for(&v).expect("card");
+        assert_eq!(o.tone, Tone::Danger);
+        assert_eq!(o.icon, Icon::Lock);
+        assert_eq!(o.title, i18n::tile_text(&v));
+        assert_eq!(o.detail, Some(i18n::encryption_key_detail()));
+        assert_eq!(
+            o.actions,
+            vec![TileAction::EnterVerificationCode, TileAction::Retry]
+        );
+        let id = DeviceId::bridge("ezviz", "C1");
+        assert!(matches!(
+            TileAction::EnterVerificationCode.msg(&id),
+            Msg::OpenVerifyCode(d) if d == id
+        ));
     }
 }

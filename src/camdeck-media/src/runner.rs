@@ -424,6 +424,15 @@ impl Runner {
                     self.pending_failed(Error::Offline { device: None });
                 }
             }
+            Wake::Provider(Ok(ProviderEvent::StreamAuthFailed(id))) => {
+                if self.cur.as_ref().is_some_and(|s| s.id == id) {
+                    tracing::debug!("provider reported stream encryption key failure");
+                    self.queue
+                        .push_back(Event::MediaError(MediaError::EncryptionKey));
+                } else if self.pending.as_ref().is_some_and(|p| p.s.id == id) {
+                    self.pending_failed(Error::Media(MediaError::EncryptionKey));
+                }
+            }
             Wake::Provider(Ok(_)) => {}
             Wake::Provider(Err(broadcast::error::RecvError::Lagged(n))) => {
                 tracing::debug!(skipped = n, "provider events lagged");
@@ -1241,5 +1250,37 @@ mod tests {
         assert_eq!(runner.deferred.len(), 1, "the switch is kept, not lost");
         assert_eq!(runner.queue.front(), Some(&Event::Close));
         assert_eq!(hanging.cancelled.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stream_auth_failed_event_enters_auth_failed_with_encryption_key_hint() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let opener = FakeOpener::gated(gate.clone());
+        let (mut runner, _handle, _rig) = build_with(opener.clone());
+        gate.notify_one();
+        let opener_dyn: Arc<dyn SourceOpener> = opener;
+        let session = runner.open_session(&opener_dyn, false).await.unwrap();
+        let id = session.id.clone();
+        runner.cur = Some(session);
+
+        // An unrelated session id is ignored.
+        runner
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamAuthFailed(
+                SessionId::new("other-session"),
+            ))))
+            .await;
+        assert!(runner.queue.is_empty());
+
+        // Matching session id queues EncryptionKey and settles to AuthFailed with hint.
+        runner
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamAuthFailed(id))))
+            .await;
+        assert_eq!(
+            runner.queue.front(),
+            Some(&Event::MediaError(MediaError::EncryptionKey))
+        );
+        runner.settle().await;
+        assert_eq!(runner.state, State::AuthFailed);
+        assert_eq!(runner.hint, Some(Hint::EncryptionKey));
     }
 }

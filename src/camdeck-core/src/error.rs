@@ -47,6 +47,8 @@ pub enum MediaError {
     Unsupported,
     #[error("FFmpeg libraries missing")]
     FfmpegMissing,
+    #[error("encryption key wrong or missing")]
+    EncryptionKey,
 }
 
 /// How a caller reacts to an error. `Error::retry_policy` is the only place that decides.
@@ -162,6 +164,7 @@ mod tests {
             Error::Media(MediaError::Decoder("eof".into())),
             Error::Media(MediaError::Unsupported),
             Error::Media(MediaError::FfmpegMissing),
+            Error::Media(MediaError::EncryptionKey),
             Error::Io("denied".into()),
             Error::Internal("oops".into()),
         ];

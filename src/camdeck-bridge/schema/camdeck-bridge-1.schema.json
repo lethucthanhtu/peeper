@@ -982,6 +982,126 @@
       },
       "type": "object"
     },
+    "PlaybackListParams": {
+      "description": "`playback.list` params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Start of query window (RFC 3339).",
+          "type": "string"
+        },
+        "source": {
+          "description": "Storage source (`sd` or `cloud`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "End of query window (RFC 3339).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "PlaybackListResult": {
+      "description": "`playback.list` result.",
+      "properties": {
+        "segments": {
+          "description": "Recorded segments in the requested window.",
+          "items": {
+            "$ref": "#/$defs/PlaybackSegmentWire"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "segments"
+      ],
+      "type": "object"
+    },
+    "PlaybackOpenParams": {
+      "description": "`playback.open` params.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Start of playback range (RFC 3339).",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional per-device encryption key / verification code (bp §7.1, §11)."
+        },
+        "pipeName": {
+          "description": "Named pipe the core created for `kind: \"pipe\"` (bp §7.3).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefer": {
+          "default": [],
+          "description": "Descriptor kinds the core can play, best first.",
+          "items": {
+            "$ref": "#/$defs/StreamKind"
+          },
+          "type": "array"
+        },
+        "source": {
+          "description": "Storage source (`sd` or `cloud`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "End of playback range (RFC 3339).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "PlaybackSegmentWire": {
+      "description": "One recorded time span in a `playback.list` result.",
+      "properties": {
+        "from": {
+          "description": "Start of segment (RFC 3339).",
+          "type": "string"
+        },
+        "to": {
+          "description": "End of segment (RFC 3339).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "PresetGoto": {
       "description": "`ptz.presets.goto` (and `ptz.presets.remove`) params.",
       "properties": {
@@ -1356,6 +1476,17 @@
         "deviceId": {
           "description": "Device id.",
           "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional per-device encryption key / verification code (bp §7.1, §11)."
         },
         "pipeName": {
           "description": "Named pipe the core created for `kind: \"pipe\"` (bp §7.3); absent when `prefer` has\nno `pipe`.",
@@ -1793,14 +1924,22 @@
     "playback.list": {
       "direction": "core->bridge",
       "kind": "request",
-      "params": true,
-      "result": true
+      "params": {
+        "$ref": "#/$defs/PlaybackListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PlaybackListResult"
+      }
     },
     "playback.open": {
       "direction": "core->bridge",
       "kind": "request",
-      "params": true,
-      "result": true
+      "params": {
+        "$ref": "#/$defs/PlaybackOpenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StreamOpenResult"
+      }
     },
     "ptz.move": {
       "direction": "core->bridge",

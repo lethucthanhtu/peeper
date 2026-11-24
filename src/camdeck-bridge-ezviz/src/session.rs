@@ -43,6 +43,7 @@ const MSG_OFFLINE: &str = "Không kết nối được tới EZVIZ";
 const ERR_WRONG_LOGIN: &str = "Sai tài khoản hoặc mật khẩu";
 const ERR_MISSING_LOGIN: &str = "Nhập tài khoản và mật khẩu";
 const ERR_WRONG_CODE: &str = "Mã xác minh không đúng";
+const ERR_CAPTCHA_REQUIRED: &str = "EZVIZ yêu cầu xác thực CAPTCHA khi gửi mã xác minh (mã 1141). Hãy mở ứng dụng EZVIZ trên điện thoại để đăng nhập hoặc xác nhận một lần, hoặc đợi vài phút rồi bấm Gửi để thử lại.";
 
 /// Where the account manager sends notifications. The RPC layer implements it by writing
 /// the notification to stdout in order with the replies.
@@ -89,7 +90,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The RPC error for a cloud error. The message never carries a secret.
 pub fn rpc_err(e: &ApiError) -> RpcError {
-    RpcError::new(e.rpc_code(), e.to_string())
+    let mut err = RpcError::new(e.rpc_code(), e.to_string());
+    if let ApiError::Vendor { code } = e {
+        err.data = Some(json!({"vendorCode": code}));
+    }
+    err
 }
 
 fn invalid_params(msg: impl Into<String>) -> RpcError {
@@ -229,6 +234,16 @@ impl Accounts {
             }
             Ok(LoginOutcome::MfaRequired) => {
                 if let Err(e) = self.api.send_mfa_code(&request).await {
+                    if let ApiError::Vendor { code } = &e
+                        && code == "1141"
+                    {
+                        log(
+                            "warn",
+                            "verification code request requires captcha",
+                            json!({"code": "1141"}),
+                        );
+                        return again(ERR_CAPTCHA_REQUIRED);
+                    }
                     log(
                         "warn",
                         "verification code request failed",
@@ -244,6 +259,10 @@ impl Accounts {
                 ))
             }
             Err(ApiError::Auth) => again(ERR_WRONG_LOGIN),
+            Err(ApiError::Vendor { code }) if code == "1141" => {
+                log("warn", "login requires captcha", json!({"code": "1141"}));
+                again(ERR_CAPTCHA_REQUIRED)
+            }
             Err(e) => Err(self.keep_login_after(login_id, None, e)),
         }
     }
@@ -1002,5 +1021,120 @@ mod tests {
             accounts.device("ezviz:NOPE").await.unwrap_err().code,
             codes::INVALID_PARAMS
         );
+    }
+
+    #[test]
+    fn rpc_err_includes_vendor_code_in_data() {
+        let err = rpc_err(&ApiError::Vendor {
+            code: "1141".into(),
+        });
+        assert_eq!(err.code, codes::VENDOR);
+        assert_eq!(err.data, Some(json!({"vendorCode": "1141"})));
+        assert_eq!(rpc_err(&ApiError::Timeout).data, None);
+    }
+
+    struct CaptchaApi {
+        login_1141: bool,
+    }
+
+    impl CloudApi for CaptchaApi {
+        fn login<'a>(
+            &'a self,
+            _req: &'a LoginRequest,
+        ) -> BoxFut<'a, Result<LoginOutcome, ApiError>> {
+            let fail = self.login_1141;
+            Box::pin(async move {
+                if fail {
+                    Err(ApiError::Vendor {
+                        code: "1141".into(),
+                    })
+                } else {
+                    Ok(LoginOutcome::MfaRequired)
+                }
+            })
+        }
+
+        fn send_mfa_code<'a>(&'a self, _req: &'a LoginRequest) -> BoxFut<'a, Result<(), ApiError>> {
+            Box::pin(async move {
+                Err(ApiError::Vendor {
+                    code: "1141".into(),
+                })
+            })
+        }
+
+        fn refresh<'a>(&'a self, _s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>> {
+            Box::pin(async { Err(ApiError::NotSupported) })
+        }
+
+        fn logout<'a>(&'a self, _s: &'a Session) -> BoxFut<'a, Result<(), ApiError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn devices<'a>(
+            &'a self,
+            _s: &'a Session,
+        ) -> BoxFut<'a, Result<Vec<crate::api::CloudDevice>, ApiError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn ptz<'a>(
+            &'a self,
+            _s: &'a Session,
+            _serial: &'a str,
+            _dir: PtzDirection,
+            _action: PtzAction,
+            _speed: u8,
+        ) -> BoxFut<'a, Result<(), ApiError>> {
+            Box::pin(async { Err(ApiError::NotSupported) })
+        }
+
+        fn presets<'a>(
+            &'a self,
+            _s: &'a Session,
+            _serial: &'a str,
+        ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>> {
+            Box::pin(async { Err(ApiError::NotSupported) })
+        }
+
+        fn goto_preset<'a>(
+            &'a self,
+            _s: &'a Session,
+            _serial: &'a str,
+            _index: u32,
+        ) -> BoxFut<'a, Result<(), ApiError>> {
+            Box::pin(async { Err(ApiError::NotSupported) })
+        }
+    }
+
+    #[tokio::test]
+    async fn send_mfa_code_1141_keeps_form_with_captcha_guidance() {
+        for login_1141 in [false, true] {
+            let api = Arc::new(CaptchaApi { login_1141 });
+            let rec = Arc::new(Recorder::default());
+            let accounts = Accounts::new(api, rec);
+
+            let start = accounts.login_start();
+            let id = start["loginId"].as_str().unwrap().to_string();
+            let step = accounts
+                .login_submit(
+                    &id,
+                    &values(&[("account", "fake-user"), ("password", "FAKE-PASSWORD")]),
+                )
+                .await
+                .unwrap();
+            assert_eq!(step["step"], "user_input");
+            assert_eq!(step["fields"][0]["name"], "account");
+            assert_eq!(step["error"], ERR_CAPTCHA_REQUIRED);
+
+            // Submitting again keeps working with the same login id (session stayed open).
+            let again = accounts
+                .login_submit(
+                    &id,
+                    &values(&[("account", "fake-user"), ("password", "FAKE-PASSWORD")]),
+                )
+                .await
+                .unwrap();
+            assert_eq!(again["error"], ERR_CAPTCHA_REQUIRED);
+        }
     }
 }
