@@ -635,6 +635,17 @@ impl Accounts {
         .await
     }
 
+    /// A session that the cloud accepts right now for the account owning `serial`: the
+    /// stored one is checked with a cheap device list call and refreshed once if it expired
+    /// (so a respawned media helper never starts with a stale id).
+    pub async fn session_for(&self, serial: &str) -> Result<Session, ApiError> {
+        let account = self.account_for_serial(serial)?;
+        self.with_session(&account, |api, s| {
+            Box::pin(async move { api.devices(&s).await.map(|_| s) })
+        })
+        .await
+    }
+
     /// Moves a camera to a preset.
     pub async fn goto_preset(&self, serial: &str, index: u32) -> Result<(), ApiError> {
         let account = self.account_for_serial(serial)?;

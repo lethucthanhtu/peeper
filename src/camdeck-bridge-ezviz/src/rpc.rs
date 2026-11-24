@@ -36,6 +36,7 @@ use crate::devices::{device_id, serial_of};
 use crate::log::{log, now_rfc3339};
 use crate::ptz::{PtzController, clamp_timeout, plan};
 use crate::session::{Accounts, Notify, rpc_err};
+use crate::stream::{HelperCmd, StreamManager};
 
 /// The only protocol version this bridge speaks.
 pub const PROTOCOL_VERSION: &str = "1.0";
@@ -49,6 +50,9 @@ pub struct ServeOpts {
     pub fake: bool,
     /// The per-bridge data directory the core passed; the bridge keeps no files in it.
     pub data_dir: Option<PathBuf>,
+    /// The media helper to spawn for live and playback (none: those methods fail with an
+    /// internal error).
+    pub helper: Option<HelperCmd>,
 }
 
 /// The single writer: one lock around the output stream, so a reply and the
@@ -97,6 +101,7 @@ fn reply(id: Id, result: Result<Value, RpcError>) -> Message {
 struct Ctx {
     accounts: Arc<Accounts>,
     ptz: PtzController,
+    streams: StreamManager,
     out: Arc<Out>,
 }
 
@@ -135,6 +140,7 @@ where
     let ctx = Arc::new(Ctx {
         accounts: accounts.clone(),
         ptz: PtzController::new(accounts.clone(), observer),
+        streams: StreamManager::new(accounts.clone(), out.clone(), opts.helper.clone()),
         out: out.clone(),
     });
     let poller = tokio::spawn(accounts.poll_forever());
@@ -181,6 +187,7 @@ where
 
     poller.abort();
     ctx.ptz.stop_all().await;
+    ctx.streams.stop_all().await;
     if let Some(task) = observer_task {
         task.abort();
     }
@@ -201,22 +208,22 @@ async fn handle(ctx: Arc<Ctx>, id: Id, method: String, params: Value) {
     }
 }
 
-fn invalid_params(msg: impl Into<String>) -> RpcError {
+pub(crate) fn invalid_params(msg: impl Into<String>) -> RpcError {
     RpcError::new(INVALID_PARAMS, msg)
 }
 
-fn not_supported(what: &str) -> RpcError {
+pub(crate) fn not_supported(what: &str) -> RpcError {
     RpcError::new(NOT_SUPPORTED, format!("not supported: {what}"))
 }
 
 /// Reads typed params. Missing params count as `{}`. The error is generic on purpose.
-fn parse<T: DeserializeOwned>(method: &str, params: Value) -> Result<T, RpcError> {
+pub(crate) fn parse<T: DeserializeOwned>(method: &str, params: Value) -> Result<T, RpcError> {
     let params = if params.is_null() { json!({}) } else { params };
     serde_json::from_value(params)
         .map_err(|_| invalid_params(format!("invalid params for {method}")))
 }
 
-fn to_json<T: serde::Serialize>(v: &T) -> Result<Value, RpcError> {
+pub(crate) fn to_json<T: serde::Serialize>(v: &T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(|_| RpcError::new(INTERNAL, "internal error"))
 }
 
@@ -238,6 +245,7 @@ async fn call(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, RpcE
         m::INITIALIZE => initialize(&params),
         m::SHUTDOWN => {
             ctx.ptz.stop_all().await;
+            ctx.streams.stop_all().await;
             Ok(Value::Null)
         }
         m::PING => Ok(json!({})),
@@ -308,17 +316,17 @@ async fn call(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, RpcE
                 .map_err(|e| rpc_err(&e))?;
             Ok(Value::Null)
         }
+        m::STREAM_OPEN => ctx.streams.open(params).await,
+        m::STREAM_CLOSE => ctx.streams.close(params).await,
+        m::STREAM_KEEPALIVE => ctx.streams.keepalive(params).await,
+        m::PLAYBACK_LIST => ctx.streams.playback_list(params).await,
+        m::PLAYBACK_OPEN => ctx.streams.playback_open(params).await,
         m::PTZ_PRESETS_SET
         | m::PTZ_PRESETS_REMOVE
         | m::SNAPSHOT_GET
-        | m::STREAM_OPEN
-        | m::STREAM_CLOSE
-        | m::STREAM_KEEPALIVE
         | m::EVENTS_SUBSCRIBE
         | m::EVENTS_UNSUBSCRIBE
-        | m::AUDIO_TALK_OPEN
-        | m::PLAYBACK_LIST
-        | m::PLAYBACK_OPEN => Err(not_supported(method)),
+        | m::AUDIO_TALK_OPEN => Err(not_supported(method)),
         _ => Err(RpcError::new(
             METHOD_NOT_FOUND,
             format!("method not found: {method}"),
@@ -396,8 +404,10 @@ fn initialize(p: &Value) -> Result<Value, RpcError> {
         "capabilities": {
             "account": {"loginFlows": [LOGIN_FLOW], "multiAccount": true},
             "devices": {"list": true, "changeNotifications": true},
+            "live": {"kinds": ["pipe"]},
             "ptz": {"continuous": true, "presets": true},
-            "snapshot": false
+            "snapshot": false,
+            "playback": {"sd": true, "cloud": false}
         }
     }))
 }
@@ -412,7 +422,9 @@ mod tests {
         assert_eq!(r["protocolVersion"], "1.0");
         assert_eq!(r["bridge"]["id"], "ezviz");
         assert_eq!(r["capabilities"]["snapshot"], false);
-        assert!(r["capabilities"].get("live").is_none());
+        assert_eq!(r["capabilities"]["live"]["kinds"], json!(["pipe"]));
+        assert_eq!(r["capabilities"]["playback"]["sd"], true);
+        assert_eq!(r["capabilities"]["playback"]["cloud"], false);
     }
 
     #[test]

@@ -395,13 +395,7 @@ async fn snapshot_and_stream_not_supported() {
     let done = c.sign_in().await;
     c.connect(&done).await;
 
-    for method in [
-        m::SNAPSHOT_GET,
-        m::STREAM_OPEN,
-        m::STREAM_CLOSE,
-        m::PTZ_PRESETS_SET,
-        m::EVENTS_SUBSCRIBE,
-    ] {
+    for method in [m::SNAPSHOT_GET, m::PTZ_PRESETS_SET, m::EVENTS_SUBSCRIBE] {
         let err = c
             .call(method, json!({"deviceId": PTZ_CAM}))
             .await

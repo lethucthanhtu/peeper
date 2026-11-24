@@ -1,9 +1,13 @@
 //! The EZVIZ account bridge for camdeck (camdeck-bridge/1 over stdio).
 //!
-//! It signs in to the EZVIZ cloud, lists the account's cameras and drives cloud PTZ and
-//! presets. It has no live video and no snapshots. All TLS lives in this crate (ADR-0012).
+//! It signs in to the EZVIZ cloud, lists the account's cameras, drives cloud PTZ and presets,
+//! and opens remote live video and SD-card playback by supervising the `ezviz-cas.exe` helper
+//! (video goes to the core over a named pipe). It has no snapshots. All TLS for the account
+//! API lives in this crate (ADR-0012).
 //!
 //! - [`rpc`]: protocol loop, [`rpc::serve`].
+//! - [`stream`]: live and playback sessions, helper supervision.
+//! - [`fake_helper`]: the stand-in for the helper used by `--fake` mode and the tests.
 //! - [`session`]: sign-in, sessions, refresh, device polling.
 //! - [`devices`]: per-account device lists and de-duplication.
 //! - [`ptz`]: cloud PTZ with a mandatory stop.
@@ -12,7 +16,9 @@
 
 pub mod api;
 pub mod devices;
+pub mod fake_helper;
 pub mod log;
 pub mod ptz;
 pub mod rpc;
 pub mod session;
+pub mod stream;

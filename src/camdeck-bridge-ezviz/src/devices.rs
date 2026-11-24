@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use camdeck_bridge::proto::methods::{DeviceCapabilities, PtzCaps, WireDevice};
+use camdeck_bridge::proto::methods::{
+    DeviceCapabilities, DeviceLiveCaps, PlaybackCaps, PtzCaps, WireCodec, WireDevice, WireStream,
+};
 use tokio::time::Instant;
 
 use crate::api::CloudDevice;
@@ -35,8 +37,8 @@ pub fn serial_of(device_id: &str) -> Option<&str> {
         .filter(|serial| !serial.is_empty())
 }
 
-/// A camera as the core sees it. No live stream and no snapshot: the cloud gives neither
-/// in this version.
+/// A camera as the core sees it. Remote live (`main` and `sub`) and SD-card playback come
+/// through the media helper; there is no snapshot (the cloud has no still-picture call).
 pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
     WireDevice {
         id: device_id(&d.serial),
@@ -52,6 +54,21 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                 continuous: true,
                 presets: d.presets,
                 ..PtzCaps::default()
+            }),
+            live: Some(DeviceLiveCaps {
+                streams: ["main", "sub"]
+                    .into_iter()
+                    .map(|name| WireStream {
+                        name: name.to_string(),
+                        codec: WireCodec::H264,
+                        width: None,
+                        height: None,
+                    })
+                    .collect(),
+            }),
+            playback: Some(PlaybackCaps {
+                sd: true,
+                cloud: false,
             }),
             snapshot: false,
             ..DeviceCapabilities::default()
@@ -251,7 +268,11 @@ mod tests {
         let ptz = w.capabilities.ptz.expect("ptz caps");
         assert!(ptz.continuous && ptz.presets);
         assert!(!w.capabilities.snapshot);
-        assert!(w.capabilities.live.is_none());
+        let live = w.capabilities.live.expect("live caps");
+        let names: Vec<&str> = live.streams.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["main", "sub"]);
+        let pb = w.capabilities.playback.expect("playback caps");
+        assert!(pb.sd && !pb.cloud);
         let fixed = to_wire("ezv-1", &fixed("S2"));
         assert!(fixed.capabilities.ptz.is_none());
     }

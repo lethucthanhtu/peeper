@@ -10,8 +10,10 @@ use std::sync::Arc;
 use camdeck_bridge_ezviz::api::CloudApi;
 use camdeck_bridge_ezviz::api::fake::{FakeApi, FakeFixture};
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
+use camdeck_bridge_ezviz::fake_helper;
 use camdeck_bridge_ezviz::log::log;
 use camdeck_bridge_ezviz::rpc::{ServeOpts, serve};
+use camdeck_bridge_ezviz::stream::HelperCmd;
 use serde_json::json;
 
 const USAGE: &str =
@@ -70,28 +72,55 @@ fn build_api(args: &Args) -> Result<Arc<dyn CloudApi>, String> {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1)) {
+/// The media helper this process spawns: the bridge itself in `--fake` mode (hidden first
+/// argument `--fake-helper`), else `ezviz-cas.exe` next to the bridge executable.
+fn helper_cmd(fake: bool) -> Option<HelperCmd> {
+    let exe = std::env::current_exe().ok()?;
+    if fake {
+        Some(HelperCmd::fake(exe))
+    } else {
+        Some(HelperCmd::real(exe.with_file_name("ezviz-cas.exe")))
+    }
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("--fake-helper") {
+        return ExitCode::from(fake_helper::run(&argv[1..]) as u8);
+    }
+    let args = match parse_args(argv.into_iter()) {
         Ok(args) => args,
         Err(e) => {
             eprintln!("{e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let api = match build_api(&args) {
-        Ok(api) => api,
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
         Err(e) => {
-            log("error", "startup failed", json!({"error": e}));
+            log("error", "startup failed", json!({"error": e.to_string()}));
             return ExitCode::from(1);
         }
     };
-    let opts = ServeOpts {
-        fake: args.fake,
-        data_dir: args.data_dir,
-    };
-    serve(tokio::io::stdin(), tokio::io::stdout(), api, opts).await;
-    // Stdin is a blocking reader on its own thread; exit instead of waiting for the
-    // runtime to wind it down (the bridge must be gone within 3 s of EOF).
-    std::process::exit(0);
+    rt.block_on(async {
+        let api = match build_api(&args) {
+            Ok(api) => api,
+            Err(e) => {
+                log("error", "startup failed", json!({"error": e}));
+                return ExitCode::from(1);
+            }
+        };
+        let opts = ServeOpts {
+            fake: args.fake,
+            data_dir: args.data_dir,
+            helper: helper_cmd(args.fake),
+        };
+        serve(tokio::io::stdin(), tokio::io::stdout(), api, opts).await;
+        // Stdin is a blocking reader on its own thread; exit instead of waiting for the
+        // runtime to wind it down (the bridge must be gone within 3 s of EOF).
+        std::process::exit(0);
+    })
 }

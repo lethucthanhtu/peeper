@@ -1,0 +1,974 @@
+//! Remote live video and SD-card playback: sessions, the media helper and its supervision.
+//!
+//! The media path is the separate i686 helper `ezviz-cas.exe` (or, in `--fake` mode and the
+//! tests, this executable with `--fake-helper`, see [`crate::fake_helper`]). For each stream
+//! the bridge spawns one helper process and supervises it:
+//!
+//! - The helper gets exactly one JSON line on stdin (the cloud session, the camera serial, the
+//!   stream, the pipe name) and then stdin is closed. No secret ever goes on argv or in the
+//!   environment, and the request buffer is wiped after the write.
+//! - The helper is a named-pipe client. The core created the pipe server and gave its name in
+//!   `stream.open` (`pipeName`); the helper writes bridge-protocol section 7.3 records to it.
+//! - When the helper exits the supervisor respawns it (a live stream on any exit, a playback on
+//!   a non-zero exit) after 0.5 s, 1 s and 2 s. The fourth exit within 60 s ends the session:
+//!   `stream.ended {sessionId, reason, message}` and the session is dropped. Every respawn
+//!   re-reads the cloud session, so a refreshed token is used. A respawned playback starts its
+//!   range again from the beginning.
+//! - A playback helper that exits 0 has delivered its whole range: `stream.ended` with reason
+//!   `expired` (the section 7.2 reason closest to "ran to its end").
+//! - `stream.close` kills the helper, waits for it and stops the supervisor, so no process is
+//!   left behind. [`StreamManager::stop_all`] does that for every session (shutdown, EOF).
+//!
+//! `stream.ended` reasons: `offline` or `kicked` when the helper's stderr text says so (or the
+//! account is offline), else `error`. Helper stderr is read as one line, scrubbed of the
+//! session secrets and cut to 160 characters before it is logged or sent.
+//!
+//! Seek is a new `playback.open` with a new range; the core closes the old session.
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use camdeck_bridge::proto::codes::{INTERNAL, TIMEOUT, VENDOR};
+use camdeck_bridge::proto::message::RpcError;
+use camdeck_bridge::proto::methods::{
+    self as m, KeepaliveResult, SessionParams, StreamEnded, StreamKind, StreamOpenParams,
+    StreamOpenResult, WireCodec,
+};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, Command};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+use crate::api::{ApiError, Session};
+use crate::devices::serial_of;
+use crate::log::log;
+use crate::rpc::{invalid_params, not_supported, parse, to_json};
+use crate::session::{Accounts, Notify, rpc_err};
+
+/// Every pipe name the core hands out starts with this.
+const PIPE_PREFIX: &str = r"\\.\pipe\camdeck-";
+/// Longest accepted pipe name.
+const MAX_PIPE_NAME: usize = 200;
+/// `stream.open` and `playback.open` return within this, or fail with a timeout.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+/// A `search` helper run may take this long.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest range `playback.list` and `playback.open` accept.
+const MAX_RANGE_SECS: i64 = 7 * 24 * 3600;
+/// Delays before the first, second and third respawn.
+const BACKOFF: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
+/// Helper exits older than this no longer count towards giving up.
+const FAIL_WINDOW: Duration = Duration::from_secs(60);
+/// Longest helper stderr line kept, in characters.
+const MAX_REASON_CHARS: usize = 160;
+/// Bytes of helper stderr read for the first line.
+const STDERR_READ: u64 = 512;
+/// Largest `search` answer accepted.
+const MAX_SEARCH_OUT: usize = 4 * 1024 * 1024;
+/// `CREATE_NO_WINDOW`: no console window for the helper.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// How to start the media helper: a program and the arguments that come before the helper's own
+/// (`live`, `playback ...`, `search ...`).
+#[derive(Debug, Clone)]
+pub struct HelperCmd {
+    program: PathBuf,
+    prefix: Vec<OsString>,
+}
+
+impl HelperCmd {
+    /// The real helper, `ezviz-cas.exe`.
+    pub fn real(program: impl Into<PathBuf>) -> Self {
+        HelperCmd {
+            program: program.into(),
+            prefix: Vec::new(),
+        }
+    }
+
+    /// The fake helper: this bridge executable with the hidden first argument `--fake-helper`.
+    pub fn fake(bridge_exe: impl Into<PathBuf>) -> Self {
+        HelperCmd {
+            program: bridge_exe.into(),
+            prefix: vec![OsString::from("--fake-helper")],
+        }
+    }
+}
+
+/// What a helper run does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Job {
+    Live,
+    Playback { begin: i64, end: i64 },
+    Search { begin: i64, end: i64 },
+}
+
+impl Job {
+    fn args(self) -> Vec<String> {
+        let range = |cmd: &str, b: i64, e: i64| {
+            vec![
+                cmd.to_string(),
+                "--begin".to_string(),
+                b.to_string(),
+                "--end".to_string(),
+                e.to_string(),
+            ]
+        };
+        match self {
+            Job::Live => vec!["live".to_string()],
+            Job::Playback { begin, end } => range("playback", begin, end),
+            Job::Search { begin, end } => range("search", begin, end),
+        }
+    }
+
+    fn is_search(self) -> bool {
+        matches!(self, Job::Search { .. })
+    }
+}
+
+/// One helper run's parameters, except the cloud session.
+#[derive(Debug, Clone)]
+struct Spec {
+    serial: String,
+    /// 1 main, 2 sub.
+    stream: u8,
+    pipe: Option<String>,
+    job: Job,
+}
+
+/// The helper's stdin request (one JSON line).
+#[derive(Serialize)]
+struct HelperRequest<'a> {
+    api_host: &'a str,
+    session_id: &'a str,
+    #[serde(skip_serializing_if = "str_is_empty")]
+    rf_session_id: &'a str,
+    feature_code: &'a str,
+    serial: &'a str,
+    channel: u32,
+    stream: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pipe: Option<&'a str>,
+}
+
+fn str_is_empty(s: &&str) -> bool {
+    s.is_empty()
+}
+
+/// The request line for the helper. The secrets are exposed only while this serialises; the
+/// caller wipes the buffer after the write.
+fn request_bytes(session: &Session, spec: &Spec) -> Vec<u8> {
+    let req = HelperRequest {
+        api_host: &session.api_domain,
+        session_id: session.session_id.expose_secret(),
+        rf_session_id: session.refresh_session_id.expose_secret(),
+        feature_code: &session.feature_code,
+        serial: &spec.serial,
+        channel: 1,
+        stream: spec.stream,
+        pipe: spec.pipe.as_deref(),
+    };
+    let mut buf = serde_json::to_vec(&req).unwrap_or_default();
+    buf.push(b'\n');
+    buf
+}
+
+fn lock<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn helper_error(what: &str) -> RpcError {
+    RpcError::new(INTERNAL, what.to_string())
+}
+
+/// Starts the helper and feeds it the request. The child's stderr is left piped; stdout is
+/// piped for `search` only.
+async fn spawn_child(
+    helper: &HelperCmd,
+    session: &Session,
+    spec: &Spec,
+) -> Result<Child, RpcError> {
+    let mut cmd = Command::new(&helper.program);
+    cmd.args(&helper.prefix)
+        .args(spec.job.args())
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(if spec.job.is_search() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| {
+        log(
+            "error",
+            "media helper did not start",
+            json!({"kind": format!("{:?}", e.kind())}),
+        );
+        helper_error("cannot start the media helper")
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let mut buf = request_bytes(session, spec);
+        // A write error means the helper is already gone; the supervisor sees the exit.
+        let _ = tokio::time::timeout(Duration::from_secs(5), stdin.write_all(&buf)).await;
+        buf.fill(0);
+        drop(stdin);
+    }
+    Ok(child)
+}
+
+/// The session secrets, kept only to scrub helper output.
+fn secrets_of(session: &Session) -> Vec<SecretString> {
+    vec![
+        session.session_id.clone(),
+        session.refresh_session_id.clone(),
+        session.feature_code.clone().into(),
+    ]
+}
+
+/// A helper line made safe to log and send: secrets replaced, control characters dropped,
+/// cut to [`MAX_REASON_CHARS`].
+fn scrub(raw: &[u8], secrets: &[SecretString]) -> String {
+    let mut s = String::from_utf8_lossy(raw).into_owned();
+    for secret in secrets {
+        let secret = secret.expose_secret();
+        if !secret.is_empty() {
+            s = s.replace(secret, "***");
+        }
+    }
+    let kept: String = s
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON_CHARS)
+        .collect();
+    kept.trim().to_string()
+}
+
+/// `offline` or `kicked` when the helper's text says so, else `error`.
+fn reason_for(text: &str) -> &'static str {
+    let t = text.to_ascii_lowercase();
+    if t.contains("offline") {
+        "offline"
+    } else if t.contains("kick") {
+        "kicked"
+    } else {
+        "error"
+    }
+}
+
+/// A running helper and the task reading its first stderr line.
+struct Spawned {
+    child: Child,
+    stderr: Option<JoinHandle<String>>,
+}
+
+impl Spawned {
+    fn new(mut child: Child, secrets: Vec<SecretString>) -> Self {
+        let stderr = child
+            .stderr
+            .take()
+            .map(|e| tokio::spawn(read_first_line(e, secrets)));
+        Spawned { child, stderr }
+    }
+
+    /// The scrubbed stderr text, once the process has exited.
+    async fn stderr_text(&mut self) -> String {
+        match self.stderr.take() {
+            Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+}
+
+/// Reads the first line of stderr (bounded), drains the rest, and returns it scrubbed.
+async fn read_first_line(stderr: ChildStderr, secrets: Vec<SecretString>) -> String {
+    let mut r = BufReader::new(stderr);
+    let mut line = Vec::new();
+    let _ = (&mut r)
+        .take(STDERR_READ)
+        .read_until(b'\n', &mut line)
+        .await;
+    let _ = tokio::io::copy(&mut r, &mut tokio::io::sink()).await;
+    scrub(&line, &secrets)
+}
+
+/// Checks a pipe name the core sent: `\\.\pipe\camdeck-` and then letters, digits, `_` or `-`
+/// only (no path separators), at most [`MAX_PIPE_NAME`] characters.
+fn validate_pipe(name: Option<&str>) -> Result<String, RpcError> {
+    let bad = || invalid_params("pipeName must be \\\\.\\pipe\\camdeck-<id>");
+    let name = name.ok_or_else(bad)?;
+    let rest = name.strip_prefix(PIPE_PREFIX).ok_or_else(bad)?;
+    let ok = !rest.is_empty()
+        && name.len() <= MAX_PIPE_NAME
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok { Ok(name.to_string()) } else { Err(bad()) }
+}
+
+/// `main` is helper stream 1, `sub` is 2.
+fn stream_number(name: &str) -> Result<u8, RpcError> {
+    match name {
+        "main" => Ok(1),
+        "sub" => Ok(2),
+        _ => Err(invalid_params("stream must be main or sub")),
+    }
+}
+
+/// A playback range from two RFC 3339 times, as unix seconds: `from >= 0`, `to > from`, at
+/// most seven days.
+fn parse_range(from: &str, to: &str) -> Result<(i64, i64), RpcError> {
+    let t = |s: &str, what: &str| {
+        OffsetDateTime::parse(s, &Rfc3339)
+            .map(|t| t.unix_timestamp())
+            .map_err(|_| invalid_params(format!("{what} must be an RFC 3339 time")))
+    };
+    let (b, e) = (t(from, "from")?, t(to, "to")?);
+    if b < 0 || e <= b {
+        return Err(invalid_params("range must have 0 <= from < to"));
+    }
+    if e - b > MAX_RANGE_SECS {
+        return Err(invalid_params("range is longer than 7 days"));
+    }
+    Ok((b, e))
+}
+
+/// Only SD playback exists: `cloud` is not supported, anything else is a bad value.
+fn check_source(source: &str) -> Result<(), RpcError> {
+    match source {
+        "sd" => Ok(()),
+        "cloud" => Err(not_supported("cloud playback")),
+        _ => Err(invalid_params("source must be sd or cloud")),
+    }
+}
+
+fn rfc3339(unix: i64) -> String {
+    OffsetDateTime::from_unix_timestamp(unix)
+        .ok()
+        .and_then(|t| t.format(&Rfc3339).ok())
+        .unwrap_or_default()
+}
+
+/// The recordings clipped to `[begin, end]`, empty ones dropped, sorted, overlapping or touching
+/// ones merged.
+fn clip_segments(records: &[[i64; 2]], begin: i64, end: i64) -> Vec<(i64, i64)> {
+    let mut v: Vec<(i64, i64)> = records
+        .iter()
+        .map(|r| (r[0].max(begin), r[1].min(end)))
+        .filter(|(s, e)| s < e)
+        .collect();
+    v.sort_unstable();
+    let mut out: Vec<(i64, i64)> = Vec::with_capacity(v.len());
+    for (s, e) in v {
+        match out.last_mut() {
+            Some(last) if s <= last.1 => last.1 = last.1.max(e),
+            _ => out.push((s, e)),
+        }
+    }
+    out
+}
+
+/// Records a helper exit at `now` and says how long to wait before the respawn, or `None` when
+/// the session has failed too often and must end.
+fn failure_delay(exits: &mut VecDeque<Instant>, now: Instant) -> Option<Duration> {
+    exits.push_back(now);
+    while exits
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > FAIL_WINDOW)
+    {
+        exits.pop_front();
+    }
+    BACKOFF.get(exits.len() - 1).copied()
+}
+
+/// A session the manager keeps.
+struct Running {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl Running {
+    /// Stops the supervisor (which kills and reaps the helper) and waits for it.
+    async fn shutdown(self) {
+        let _ = self.stop.send(());
+        let mut task = self.task;
+        if tokio::time::timeout(Duration::from_secs(5), &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+}
+
+type Live = Arc<StdMutex<HashMap<String, Running>>>;
+
+/// Everything a supervisor task needs.
+struct Sup {
+    accounts: Arc<Accounts>,
+    notify: Arc<dyn Notify>,
+    helper: HelperCmd,
+    live: Live,
+}
+
+enum Watched {
+    Stopped,
+    Finished,
+    Failed {
+        reason: &'static str,
+        message: String,
+    },
+}
+
+impl Sup {
+    /// Waits for the helper to exit or for `stop`.
+    async fn watch(
+        mut run: Spawned,
+        id: &str,
+        job: Job,
+        stop: &mut oneshot::Receiver<()>,
+    ) -> Watched {
+        let status = tokio::select! {
+            _ = &mut *stop => {
+                let _ = run.child.kill().await;
+                return Watched::Stopped;
+            }
+            s = run.child.wait() => s,
+        };
+        let text = run.stderr_text().await;
+        let code = status.ok().and_then(|s| s.code());
+        log(
+            "info",
+            "media helper exited",
+            json!({"session": id, "code": code, "reason": text}),
+        );
+        if matches!(job, Job::Playback { .. }) && code == Some(0) {
+            return Watched::Finished;
+        }
+        let message = if text.is_empty() {
+            match code {
+                Some(c) => format!("media helper exited with code {c}"),
+                None => "media helper stopped".to_string(),
+            }
+        } else {
+            text
+        };
+        Watched::Failed {
+            reason: reason_for(&message),
+            message,
+        }
+    }
+
+    /// A fresh cloud session and a new helper process.
+    async fn respawn(&self, spec: &Spec) -> Result<Spawned, (&'static str, String)> {
+        let session = self.accounts.session_for(&spec.serial).await.map_err(|e| {
+            let reason = match e {
+                ApiError::Offline(_) | ApiError::DeviceOffline => "offline",
+                _ => "error",
+            };
+            (reason, rpc_err(&e).message)
+        })?;
+        let secrets = secrets_of(&session);
+        spawn_child(&self.helper, &session, spec)
+            .await
+            .map(|c| Spawned::new(c, secrets))
+            .map_err(|e| ("error", e.message))
+    }
+
+    /// Drops the session and tells the core, unless `stream.close` already did.
+    async fn end(&self, id: &str, reason: &str, message: String) {
+        if lock(&self.live).remove(id).is_none() {
+            return;
+        }
+        let ended = StreamEnded {
+            session_id: id.to_string(),
+            reason: Some(reason.to_string()),
+            message: (!message.is_empty()).then_some(message),
+        };
+        if let Ok(params) = serde_json::to_value(&ended) {
+            self.notify.notify(m::STREAM_ENDED, params).await;
+        }
+    }
+
+    /// The supervisor loop for one session.
+    async fn run(self, id: String, spec: Spec, first: Spawned, mut stop: oneshot::Receiver<()>) {
+        let mut cur = Some(first);
+        let mut exits: VecDeque<Instant> = VecDeque::new();
+        let mut why: (&'static str, String) = ("error", String::new());
+        loop {
+            if let Some(run) = cur.take() {
+                match Self::watch(run, &id, spec.job, &mut stop).await {
+                    Watched::Stopped => return,
+                    Watched::Finished => {
+                        self.end(&id, "expired", "playback range finished".into())
+                            .await;
+                        return;
+                    }
+                    Watched::Failed { reason, message } => why = (reason, message),
+                }
+            }
+            let Some(delay) = failure_delay(&mut exits, Instant::now()) else {
+                self.end(&id, why.0, std::mem::take(&mut why.1)).await;
+                return;
+            };
+            tokio::select! {
+                _ = &mut stop => return,
+                _ = tokio::time::sleep(delay) => {}
+            }
+            let respawned = tokio::select! {
+                _ = &mut stop => return,
+                r = tokio::time::timeout(OPEN_TIMEOUT, self.respawn(&spec)) => r,
+            };
+            match respawned {
+                Ok(Ok(run)) => cur = Some(run),
+                Ok(Err(e)) => why = e,
+                Err(_) => why = ("error", "timed out restarting the media helper".into()),
+            }
+        }
+    }
+}
+
+/// `playback.list` params.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaybackListParams {
+    device_id: String,
+    from: String,
+    to: String,
+    #[serde(default = "sd")]
+    source: String,
+}
+
+/// `playback.open` params.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaybackOpenParams {
+    device_id: String,
+    from: String,
+    to: String,
+    #[serde(default = "sd")]
+    source: String,
+    #[serde(default)]
+    pipe_name: Option<String>,
+    #[serde(default)]
+    prefer: Vec<StreamKind>,
+}
+
+fn sd() -> String {
+    "sd".to_string()
+}
+
+/// The helper's `search` answer.
+#[derive(Deserialize)]
+struct SearchOut {
+    records: Vec<[i64; 2]>,
+}
+
+/// The live and playback sessions of one bridge process.
+pub struct StreamManager {
+    accounts: Arc<Accounts>,
+    notify: Arc<dyn Notify>,
+    helper: Option<HelperCmd>,
+    live: Live,
+    next: AtomicU64,
+}
+
+impl StreamManager {
+    /// A manager that spawns `helper` (none: every open fails with an internal error).
+    pub fn new(
+        accounts: Arc<Accounts>,
+        notify: Arc<dyn Notify>,
+        helper: Option<HelperCmd>,
+    ) -> Self {
+        StreamManager {
+            accounts,
+            notify,
+            helper,
+            live: Arc::new(StdMutex::new(HashMap::new())),
+            next: AtomicU64::new(1),
+        }
+    }
+
+    /// `stream.open` (`prefer` must hold `pipe`; the descriptor is `kind: "pipe"`).
+    pub async fn open(&self, params: Value) -> Result<Value, RpcError> {
+        let p: StreamOpenParams = parse(m::STREAM_OPEN, params)?;
+        if !p.prefer.contains(&StreamKind::Pipe) {
+            return Err(not_supported("stream kinds other than pipe"));
+        }
+        let pipe = validate_pipe(p.pipe_name.as_deref())?;
+        let stream = stream_number(&p.stream)?;
+        self.start(&p.device_id, stream, pipe, Job::Live).await
+    }
+
+    /// `playback.open`: like `stream.open`, for a recorded range of the SD card.
+    pub async fn playback_open(&self, params: Value) -> Result<Value, RpcError> {
+        let p: PlaybackOpenParams = parse(m::PLAYBACK_OPEN, params)?;
+        check_source(&p.source)?;
+        if !p.prefer.is_empty() && !p.prefer.contains(&StreamKind::Pipe) {
+            return Err(not_supported("stream kinds other than pipe"));
+        }
+        let pipe = validate_pipe(p.pipe_name.as_deref())?;
+        let (begin, end) = parse_range(&p.from, &p.to)?;
+        self.start(&p.device_id, 1, pipe, Job::Playback { begin, end })
+            .await
+    }
+
+    /// The helper, the camera serial and a validated cloud session for `device_id`.
+    async fn prepare(&self, device_id: &str) -> Result<(HelperCmd, String, Session), RpcError> {
+        let helper = self
+            .helper
+            .clone()
+            .ok_or_else(|| helper_error("media helper not available"))?;
+        let device = self.accounts.device(device_id).await?;
+        let serial = serial_of(&device.id)
+            .map(str::to_owned)
+            .ok_or_else(|| invalid_params("unknown device"))?;
+        let session = self
+            .accounts
+            .session_for(&serial)
+            .await
+            .map_err(|e| rpc_err(&e))?;
+        Ok((helper, serial, session))
+    }
+
+    async fn start(
+        &self,
+        device_id: &str,
+        stream: u8,
+        pipe: String,
+        job: Job,
+    ) -> Result<Value, RpcError> {
+        let (helper, spec, run) = tokio::time::timeout(OPEN_TIMEOUT, async {
+            let (helper, serial, session) = self.prepare(device_id).await?;
+            let spec = Spec {
+                serial,
+                stream,
+                pipe: Some(pipe.clone()),
+                job,
+            };
+            let secrets = secrets_of(&session);
+            let child = spawn_child(&helper, &session, &spec).await?;
+            Ok::<_, RpcError>((helper, spec, Spawned::new(child, secrets)))
+        })
+        .await
+        .map_err(|_| RpcError::new(TIMEOUT, "timed out starting the stream"))??;
+
+        let id = format!("s-{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let sup = Sup {
+            accounts: self.accounts.clone(),
+            notify: self.notify.clone(),
+            helper,
+            live: self.live.clone(),
+        };
+        {
+            // Spawn and insert under the lock: a supervisor that gives up at once finds its
+            // entry to remove.
+            let mut live = lock(&self.live);
+            let task = tokio::spawn(sup.run(id.clone(), spec, run, stop_rx));
+            live.insert(
+                id.clone(),
+                Running {
+                    stop: stop_tx,
+                    task,
+                },
+            );
+        }
+        to_json(&StreamOpenResult {
+            session_id: id,
+            kind: StreamKind::Pipe,
+            url: pipe,
+            auth: None,
+            codec: WireCodec::H264,
+            expires_at: None,
+        })
+    }
+
+    /// `stream.close`: kills the helper and waits for it. An unknown id is not an error.
+    pub async fn close(&self, params: Value) -> Result<Value, RpcError> {
+        let p: SessionParams = parse(m::STREAM_CLOSE, params)?;
+        let running = lock(&self.live).remove(&p.session_id);
+        if let Some(running) = running {
+            running.shutdown().await;
+        }
+        Ok(Value::Null)
+    }
+
+    /// `stream.keepalive`: a live session has no expiry, so the answer has no `expiresAt`.
+    pub async fn keepalive(&self, params: Value) -> Result<Value, RpcError> {
+        let p: SessionParams = parse(m::STREAM_KEEPALIVE, params)?;
+        if lock(&self.live).contains_key(&p.session_id) {
+            to_json(&KeepaliveResult { expires_at: None })
+        } else {
+            Err(invalid_params("unknown session"))
+        }
+    }
+
+    /// `playback.list`: the SD-card recordings in a range, from the helper's `search`.
+    pub async fn playback_list(&self, params: Value) -> Result<Value, RpcError> {
+        let p: PlaybackListParams = parse(m::PLAYBACK_LIST, params)?;
+        check_source(&p.source)?;
+        let (begin, end) = parse_range(&p.from, &p.to)?;
+        let records = tokio::time::timeout(SEARCH_TIMEOUT, self.search(&p.device_id, begin, end))
+            .await
+            .map_err(|_| RpcError::new(TIMEOUT, "timed out searching the SD card"))??;
+        let segments: Vec<Value> = clip_segments(&records, begin, end)
+            .into_iter()
+            .map(|(s, e)| json!({"from": rfc3339(s), "to": rfc3339(e)}))
+            .collect();
+        Ok(json!({ "segments": segments }))
+    }
+
+    async fn search(
+        &self,
+        device_id: &str,
+        begin: i64,
+        end: i64,
+    ) -> Result<Vec<[i64; 2]>, RpcError> {
+        let (helper, serial, session) = self.prepare(device_id).await?;
+        let spec = Spec {
+            serial,
+            stream: 1,
+            pipe: None,
+            job: Job::Search { begin, end },
+        };
+        let child = spawn_child(&helper, &session, &spec).await?;
+        // Dropping this future on a timeout drops the child, and `kill_on_drop` kills it.
+        let out = child
+            .wait_with_output()
+            .await
+            .map_err(|_| helper_error("media helper failed"))?;
+        if !out.status.success() {
+            let first = out.stderr.split(|b| *b == b'\n').next().unwrap_or_default();
+            let text = scrub(first, &secrets_of(&session));
+            log(
+                "warn",
+                "media helper search failed",
+                json!({"reason": text}),
+            );
+            let message = if text.is_empty() {
+                "media helper search failed".to_string()
+            } else {
+                text
+            };
+            return Err(RpcError::new(VENDOR, message));
+        }
+        if out.stdout.len() > MAX_SEARCH_OUT {
+            return Err(RpcError::new(VENDOR, "media helper answer too large"));
+        }
+        serde_json::from_slice::<SearchOut>(&out.stdout)
+            .map(|s| s.records)
+            .map_err(|_| RpcError::new(VENDOR, "media helper answer not understood"))
+    }
+
+    /// Stops every session and waits for its helper (shutdown, stdin EOF).
+    pub async fn stop_all(&self) {
+        let all: Vec<Running> = lock(&self.live).drain().map(|(_, r)| r).collect();
+        for r in &all {
+            // Ask them all first so the helpers die in parallel.
+            let _ = r.stop.is_closed();
+        }
+        let mut waits = Vec::with_capacity(all.len());
+        for r in all {
+            waits.push(tokio::spawn(r.shutdown()));
+        }
+        for w in waits {
+            let _ = w.await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use camdeck_bridge::proto::codes::{INVALID_PARAMS, NOT_SUPPORTED};
+
+    fn pipe_err(name: Option<&str>) -> i32 {
+        validate_pipe(name).unwrap_err().code
+    }
+
+    #[test]
+    fn pipe_names_are_checked() {
+        let good = r"\\.\pipe\camdeck-ezviz-0123abcd_X";
+        assert_eq!(validate_pipe(Some(good)).unwrap(), good);
+        for bad in [
+            r"\\.\pipe\other-x",
+            r"\\.\pipe\camdeck-",
+            r"\\.\pipe\camdeck-a/b",
+            r"\\.\pipe\camdeck-a\b",
+            r"\\.\pipe\camdeck-..",
+            r"\\.\pipe\camdeck-a b",
+            r"C:\camdeck-x",
+            "",
+        ] {
+            assert_eq!(pipe_err(Some(bad)), INVALID_PARAMS, "{bad}");
+        }
+        assert_eq!(pipe_err(None), INVALID_PARAMS);
+        let long = format!("{PIPE_PREFIX}{}", "a".repeat(MAX_PIPE_NAME));
+        assert_eq!(pipe_err(Some(&long)), INVALID_PARAMS);
+    }
+
+    #[test]
+    fn streams_map_to_helper_numbers() {
+        assert_eq!(stream_number("main").unwrap(), 1);
+        assert_eq!(stream_number("sub").unwrap(), 2);
+        for bad in ["", "third", "Main", "1"] {
+            assert_eq!(stream_number(bad).unwrap_err().code, INVALID_PARAMS);
+        }
+    }
+
+    #[test]
+    fn ranges_are_checked() {
+        let ok = parse_range("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z").unwrap();
+        assert_eq!(ok.1 - ok.0, 3600);
+        // The offset is honoured.
+        let o = parse_range("2026-01-01T07:00:00+07:00", "2026-01-01T01:00:00Z").unwrap();
+        assert_eq!(o, ok);
+        let seven = parse_range("2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z");
+        assert!(seven.is_ok());
+        for (a, b) in [
+            ("2026-01-01T01:00:00Z", "2026-01-01T01:00:00Z"),
+            ("2026-01-01T02:00:00Z", "2026-01-01T01:00:00Z"),
+            ("2026-01-01T00:00:00Z", "2026-01-08T00:00:01Z"),
+            ("1969-12-31T00:00:00Z", "1970-01-01T01:00:00Z"),
+            ("yesterday", "2026-01-01T01:00:00Z"),
+            ("2026-01-01T00:00:00Z", ""),
+        ] {
+            assert_eq!(
+                parse_range(a, b).unwrap_err().code,
+                INVALID_PARAMS,
+                "{a} {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_sd_is_a_source() {
+        assert!(check_source("sd").is_ok());
+        assert_eq!(check_source("cloud").unwrap_err().code, NOT_SUPPORTED);
+        assert_eq!(check_source("usb").unwrap_err().code, INVALID_PARAMS);
+    }
+
+    #[test]
+    fn segments_are_clipped_sorted_and_merged() {
+        let recs = [
+            [400, 500],
+            [50, 150],
+            [140, 200],
+            [900, 950],
+            [10, 10],
+            [200, 210],
+        ];
+        let got = clip_segments(&recs, 100, 450);
+        assert_eq!(got, vec![(100, 210), (400, 450)]);
+        assert!(clip_segments(&[[1, 5]], 10, 20).is_empty());
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn scrub_hides_secrets_and_cuts() {
+        let secrets = vec![SecretString::from("SECRET-123".to_string())];
+        let s = scrub(b"bad SECRET-123 here\r\n", &secrets);
+        assert_eq!(s, "bad *** here");
+        let long = "x".repeat(1000);
+        assert_eq!(
+            scrub(long.as_bytes(), &[]).chars().count(),
+            MAX_REASON_CHARS
+        );
+        assert_eq!(scrub(b"a\x07b\x00c", &[]), "abc");
+        assert_eq!(
+            scrub(&[0xff, b'o', b'k'], &[]).trim_start_matches('\u{fffd}'),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn stderr_text_picks_the_reason() {
+        assert_eq!(reason_for("camera offline (fake)"), "offline");
+        assert_eq!(reason_for("Account KICKED by another login"), "kicked");
+        assert_eq!(reason_for("fake crash"), "error");
+        assert_eq!(reason_for(""), "error");
+    }
+
+    #[test]
+    fn respawns_back_off_then_give_up() {
+        let t0 = Instant::now();
+        let mut exits = VecDeque::new();
+        let step = |exits: &mut VecDeque<Instant>, s: u64| {
+            failure_delay(exits, t0 + Duration::from_secs(s))
+        };
+        assert_eq!(step(&mut exits, 0), Some(BACKOFF[0]));
+        assert_eq!(step(&mut exits, 1), Some(BACKOFF[1]));
+        assert_eq!(step(&mut exits, 3), Some(BACKOFF[2]));
+        assert_eq!(step(&mut exits, 6), None);
+        // Old failures stop counting after the window.
+        let mut exits = VecDeque::new();
+        assert!(step(&mut exits, 0).is_some());
+        assert!(step(&mut exits, 1).is_some());
+        assert!(step(&mut exits, 2).is_some());
+        assert_eq!(step(&mut exits, 100), Some(BACKOFF[0]));
+    }
+
+    #[test]
+    fn job_arguments_follow_the_helper_cli() {
+        assert_eq!(Job::Live.args(), vec!["live"]);
+        assert_eq!(
+            Job::Playback { begin: 5, end: 9 }.args(),
+            vec!["playback", "--begin", "5", "--end", "9"]
+        );
+        assert_eq!(
+            Job::Search { begin: 5, end: 9 }.args(),
+            vec!["search", "--begin", "5", "--end", "9"]
+        );
+    }
+
+    #[test]
+    fn helper_request_carries_secrets_only_on_stdin() {
+        let session = Session {
+            session_id: SecretString::from("SID-1".to_string()),
+            refresh_session_id: SecretString::from("RSID-1".to_string()),
+            api_domain: "api.invalid".to_string(),
+            feature_code: "feat".to_string(),
+        };
+        let spec = Spec {
+            serial: "S1".into(),
+            stream: 2,
+            pipe: Some(r"\\.\pipe\camdeck-x".into()),
+            job: Job::Live,
+        };
+        let line = request_bytes(&session, &spec);
+        assert_eq!(line.last(), Some(&b'\n'));
+        let v: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(v["session_id"], "SID-1");
+        assert_eq!(v["rf_session_id"], "RSID-1");
+        assert_eq!(
+            (v["stream"].as_u64(), v["channel"].as_u64()),
+            (Some(2), Some(1))
+        );
+        assert_eq!(v["serial"], "S1");
+        assert_eq!(v["pipe"], r"\\.\pipe\camdeck-x");
+        // The debug text of the session never shows a secret.
+        assert!(!format!("{session:?}").contains("SID-1"));
+    }
+}

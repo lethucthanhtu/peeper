@@ -253,8 +253,9 @@ Params:
 { "deviceId": "fake:CAM-0001", "stream": "sub", "prefer": ["rtsp"] }
 ```
 
-`prefer` lists the descriptor kinds the core can play, best first. The v1 core always sends
-`["rtsp"]`. A bridge MUST answer with a kind from `prefer`, or −32010 if it has none.
+`prefer` lists the descriptor kinds the core can play, best first. The core sends
+`["rtsp", "pipe"]` together with `pipeName` (§7.3). A bridge MUST answer with a kind from
+`prefer`, or −32010 if it has none.
 
 Result:
 
@@ -271,10 +272,10 @@ Result:
 
 | Field | Rule |
 |---|---|
-| `kind` | `rtsp` [v1] · `hls`, `flv`, `webrtc-whep`, `pipe` [reserved] |
+| `kind` | `rtsp` [v1] · `pipe` [v1] (§7.3) · `hls`, `flv`, `webrtc-whep` [reserved] |
 | `url` | MUST NOT contain userinfo or secret query values. Credentials go in `auth`. The core rejects a URL with userinfo: that call fails with Internal and the tile retries with backoff |
 | `auth` | absent, `{username?, credentialRef}` or `{username?, secret: Secret}`. `username` is plain text, not a secret. `credentialRef` MUST name the account credentials or a secret the bridge stored with `account.credentialsUpdated`. `secret` is for short-lived values only (for example a signed token); the core keeps it in memory for that session and never stores it |
-| `expiresAt` | when set, the core calls `stream.open` again before this time (make-before-break) and then `stream.close` on the old session |
+| `expiresAt` | when set, the core calls `stream.open` again before this time (make-before-break) and then `stream.close` on the old session. A bridge with no expiry omits the field (it is absent on the wire, not `null`) |
 
 RTSP is always played over TCP (RTP interleaved, ADR-0004). There is no transport field. A
 bridge whose camera needs UDP cannot be served in v1 and answers −32010.
@@ -284,7 +285,7 @@ bridge whose camera needs UDP cannot be served in v1 and answers −32010.
 | Method / notification | Params | Status |
 |---|---|---|
 | `stream.close` (request) | `{ sessionId }` → `null` | [v1] |
-| `stream.keepalive` (request) | `{ sessionId }` → `{ expiresAt }` | [reserved] |
+| `stream.keepalive` (request) | `{ sessionId }` → `{ expiresAt? }`; −32602 for an unknown or ended session | [reserved] (a bridge MAY implement it) |
 | `stream.ended` (notification, bridge → core) | `{ sessionId, reason: "expired\|offline\|kicked\|error", message? }` | [v1] |
 
 On `stream.ended` the core treats the tile as disconnected and reconnects through
@@ -293,12 +294,16 @@ process: after a bridge restart the core never sends `stream.close` for a sessio
 by the previous process. A bridge MUST answer `stream.close` for an unknown session id with
 `null` (idempotent).
 
-### 7.3 `pipe` framing [reserved]
+### 7.3 `pipe` framing [v1]
 
 For `kind: "pipe"` the **core** creates the named pipe
 (`\\.\pipe\camdeck-<bridgeId>-<random>`, ACL limited to the current user) and passes its name
 in the `stream.open` params as `pipeName`; the bridge connects as a client and writes. This
-keeps pipe naming and access control on the core side. Records: `[u32 len LE][u8 type][u64 pts_us LE][payload]`, where
+keeps pipe naming and access control on the core side. The bridge MUST accept only a name that
+starts with `\.\pipe\camdeck-`, has no further `\` or `/` and is at most 200 characters
+(else −32602). The `url` of the result is the same name and the core ignores it. The core
+SHOULD listen again after the client disconnects, so a bridge that restarts its media process
+can connect again and write a new codec config record first. Records: `[u32 len LE][u8 type][u64 pts_us LE][payload]`, where
 `len` counts type + pts + payload. Types: `1` H.264 Annex B AU, `2` H.265 Annex B AU,
 `3` codec config, `4` AAC, `5` G.711 µ-law, `6` G.711 A-law, `255` end ([bridge §2.5]).
 
@@ -316,7 +321,15 @@ keeps pipe naming and access control on the core side. Records: `[u32 len LE][u8
 | `events.unsubscribe` | `{ subscriptionId }` → `null` | [reserved] |
 | `event` (notification) | `{ subscriptionId, deviceId, kind, at, data? }` | [reserved] |
 | `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved] |
-| `playback.list` / `playback.open` | `{ deviceId, from, to, source: "sd\|cloud" }` → segments / descriptor | [reserved] |
+| `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |
+| `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName? }` → descriptor like `stream.open` | [v1] |
+
+`from` and `to` are RFC 3339 UTC strings. `source` is `"sd"` (default) or `"cloud"`; a bridge
+without it answers −32010. `playback.list` returns the recorded segments clipped to the
+range, sorted and merged. `playback.open` plays `[from, to]` through the same descriptor and
+`stream.ended` rules as live (§7). Seeking is a new `playback.open` with a new `from`; there
+is no seek method. When the range has been played the bridge sends `stream.ended` with reason
+`expired`. A bridge MAY cap the range (EZVIZ: 7 days, else −32602).
 
 The core sends `ptz.move` again every 500 ms while the user holds a control, and `ptz.stop`
 on release. The bridge's own timeout is only the safety net.
@@ -454,7 +467,7 @@ in CI.
 
 ## Appendix A. Reference bridge: EZVIZ
 
-`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no method, no field and no error code, so the protocol stays at 1.x and the JSON Schema is not regenerated. This appendix only records the values it chooses within the protocol.
+`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no field and no error code, so the protocol stays at 1.x. It implements the `pipe` descriptor (§7.3), `stream.*` and `playback.*`. This appendix only records the values it chooses within the protocol.
 
 Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<camdeck.exe dir>\bridges\ezviz\` (architecture §2.2).
 
@@ -466,7 +479,8 @@ Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<ca
 | `devices` | `list: true`, `changeNotifications: true` |
 | `ptz` | `continuous: true`, `presets: true` |
 | `snapshot` | `false` |
-| `live` | absent (video comes from the LAN, architecture §2.1) |
+| `live` | `kinds: ["pipe"]`; each device lists `main` and `sub` (H.264) |
+| `playback` | `sd: true`, `cloud: false` |
 
 **Login.** `login.start` with `flow: "user_input"` returns a `user_input` step with three fields:
 
@@ -489,4 +503,14 @@ When EZVIZ asks for a second factor, `login.submit` returns a second `user_input
 
 **Presets.** The bridge implements the preset methods, so `initialize` reports `presets: true`, but no public source documents a cloud preset endpoint. With the real cloud every device therefore reports `ptz.presets: false`, and the preset methods return `NOT_SUPPORTED`. Only `--fake` fixtures have presets.
 
-**`--fake`.** `camdeck-bridge-ezviz --stdio --fake` replaces the HTTPS client with a fixture (`src/camdeck-bridge-ezviz/fixtures/fake.json`), so the conformance runner (§13) exercises the real session, device and PTZ code. In this mode the bridge also sends the notification `$/fake.ptzState` with `{ deviceId, moving, at }` on every PTZ start and stop, so the runner can check that a missing stop ends the motion within 1500 ms. It is for tests only, and a normal run never sends it.
+**Live and SD playback.** Media comes from the separate 32-bit helper `ezviz-cas.exe` next to the bridge. The bridge spawns one helper per stream session (`live`, or `playback --begin --end` in unix seconds, or `search` for `playback.list`). It sends the request (session ids, feature code, serial, channel, stream) as one JSON line on the helper's stdin, never in argv or the environment. The helper connects to the core's pipe and writes §7.3 records. The bridge reads only the first line of its stderr (fixed text, secrets scrubbed, at most 160 characters) for the `message` of `stream.ended`.
+
+- `stream.open`: `prefer` MUST contain `pipe` (else −32010) and `pipeName` is required. `stream` is `main` (EZVIZ stream 1) or `sub` (stream 2). Result: `{ sessionId: "s-<n>", kind: "pipe", url: <pipeName>, codec: "h264" }`, with `expiresAt` absent. An unknown device is −32602; a bridge started without a helper answers −32099.
+- `stream.keepalive` answers `{}` for a live session and −32602 for an unknown or ended one. `stream.close` kills the helper and answers `null` after it is gone, also for an unknown id.
+- Supervision: when a helper exits, the bridge starts it again after 0.5 s, 1 s and 2 s, re-reading the session id each time. A restarted live helper begins with a new codec config record; a restarted playback helper replays its range from the start. The fourth exit within 60 s ends the session with `stream.ended`. `reason` is `offline` when the helper's message says so, `kicked` when it says kicked, else `error`. A playback helper that exits 0 ends with `expired` and `"playback range finished"`.
+- `playback.list` runs `search` (60 s limit; −32050 on failure, −32031 on timeout). `playback.open` is `source: "sd"` only, stream 1, range 7 days at most.
+- No snapshot: the cloud has no still-picture call, so `snapshot.get` is −32010 and devices report `snapshot: false`.
+- Encrypted streams use the cloud-held key. There is no per-camera verification code prompt yet.
+- On `shutdown` and at exit every helper is stopped.
+
+**`--fake`.** `camdeck-bridge-ezviz --stdio --fake` replaces the HTTPS client with a fixture (`src/camdeck-bridge-ezviz/fixtures/fake.json`), so the conformance runner (§13) exercises the real session, device and PTZ code. In this mode the bridge also sends the notification `$/fake.ptzState` with `{ deviceId, moving, at }` on every PTZ start and stop, so the runner can check that a missing stop ends the motion within 1500 ms. It is for tests only, and a normal run never sends it. In this mode the helper is the bridge executable itself run as `camdeck-bridge-ezviz --fake-helper <live|playback|search>`: it writes a scripted H.264 stream (config, IDR, then P frames; the serial `FAKECRASH001` crashes after 3 records, `FAKEOFFLINE01` fails as offline) and a scripted `search` answer.

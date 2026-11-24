@@ -91,6 +91,10 @@ pub struct FakeFixture {
     /// Cameras; two defaults when absent.
     #[serde(default)]
     pub devices: Option<Vec<FakeDevice>>,
+    /// Prefix of issued session ids (`fake-sid-` when absent). Lets a test plant a
+    /// recognisable sentinel and prove it never leaks.
+    #[serde(default)]
+    pub session_id_prefix: Option<String>,
 }
 
 impl FakeFixture {
@@ -106,6 +110,7 @@ impl FakeFixture {
             mfa: false,
             sms_code: None,
             devices: None,
+            session_id_prefix: None,
         }
     }
 
@@ -263,7 +268,12 @@ impl FakeApi {
 
     fn issue(&self, st: &mut State, feature_code: &str) -> Session {
         st.seq += 1;
-        st.valid_sid = format!("fake-sid-{:04}", st.seq);
+        let prefix = self
+            .fixture
+            .session_id_prefix
+            .as_deref()
+            .unwrap_or("fake-sid-");
+        st.valid_sid = format!("{prefix}{:04}", st.seq);
         st.valid_refresh = format!("fake-rsid-{:04}", st.seq);
         Session {
             session_id: SecretString::from(st.valid_sid.clone()),
