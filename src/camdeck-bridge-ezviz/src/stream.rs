@@ -53,8 +53,8 @@ use tokio::task::JoinHandle;
 use crate::api::{ApiError, Session};
 use crate::devices::serial_of;
 use crate::log::log;
-use crate::rpc::{invalid_params, not_supported, parse, to_json};
 use crate::session::{Accounts, Notify, rpc_err};
+use camdeck_bridge_sdk::{invalid_params, not_supported, parse, to_json};
 
 /// Every pipe name the core hands out starts with this.
 const PIPE_PREFIX: &str = r"\\.\pipe\camdeck-";

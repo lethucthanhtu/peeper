@@ -1,7 +1,8 @@
 //! One JSON log line per event on stderr (camdeck-bridge/1 section 11).
 //!
 //! Never pass a secret, a session id, an API host or a feature code in `fields`; the
-//! conformance check 8 fails the bridge if one shows up on stderr.
+//! conformance check 8 fails the bridge if one shows up on stderr. Wrap secrets in
+//! [`crate::Secret`], whose `Debug` and `Display` print [`crate::REDACTED`].
 //!
 //! Tests can divert the lines into memory with [`start_capture`] and read them back with
 //! [`take_captured`]. The sink is process-global, so only one test per test binary
@@ -17,9 +18,10 @@ static CAPTURE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// The current time as RFC 3339 (UTC).
 pub fn now_rfc3339() -> String {
+    // A UTC time always formats; the fallback only keeps this free of a panic path.
     OffsetDateTime::now_utc()
         .format(&Rfc3339)
-        .expect("UTC timestamps always format")
+        .unwrap_or_else(|_| String::from("1970-01-01T00:00:00Z"))
 }
 
 /// Writes one log line: `{"ts","level","msg","fields"}`.

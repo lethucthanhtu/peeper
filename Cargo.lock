@@ -737,6 +737,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "camdeck-bridge",
+ "camdeck-bridge-sdk",
  "md-5",
  "reqwest",
  "rustls",
@@ -749,6 +750,17 @@ dependencies = [
  "tokio",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "camdeck-bridge-sdk"
+version = "0.1.0"
+dependencies = [
+ "camdeck-bridge",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
 ]
 
 [[package]]

@@ -1,40 +1,38 @@
-//! camdeck-bridge/1 over stdio: framing, dispatch and the glue between the protocol, the
-//! account manager ([`Accounts`]) and the PTZ controller ([`PtzController`]).
+//! camdeck-bridge/1 over stdio: the EZVIZ handlers on top of `camdeck-bridge-sdk`, glued to
+//! the account manager ([`Accounts`]) and the PTZ controller ([`PtzController`]).
 //!
 //! [`serve`] speaks the protocol over any async reader/writer pair, so the tests drive it
-//! in-process over `tokio::io::duplex` and `main.rs` wires it to stdin/stdout.
-//!
-//! Requests run on their own tokio task (so `$/ping` is answered while a cloud call is
-//! slow); `initialize` runs inline. Notifications are written in order with the replies
-//! because they share one writer lock. `account.connect` replies first and then runs its
-//! second half (state notifications, first device fetch).
+//! in-process over `tokio::io::duplex` and `main.rs` wires it to stdin/stdout. The SDK owns
+//! framing, the request loop, `initialize`, `shutdown`, `$/ping` and `exit`; this module
+//! answers the rest. `account.connect` replies first and then runs its second half (state
+//! notifications, first device fetch).
 //!
 //! Error messages put on the wire are fixed strings or [`ApiError`] display text, never
 //! the text of a parse error, because that can echo a submitted value.
+//!
+//! [`ApiError`]: crate::api::ApiError
 
 use std::path::PathBuf;
-use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
-use camdeck_bridge::proto::codes::{
-    INCOMPATIBLE, INTERNAL, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_SUPPORTED,
-};
-use camdeck_bridge::proto::framing::{read_frame, write_frame};
-use camdeck_bridge::proto::message::{Id, Message, RpcError};
 use camdeck_bridge::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, DeviceIdParams, DevicesList,
     DevicesListParams, EventsListParams, EventsListResult, EventsPictureParams,
     EventsSubscribeParams, EventsUnsubscribeParams, LoginCancelParams, LoginStartParams,
     LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, WirePreset,
 };
-use serde::de::DeserializeOwned;
+use camdeck_bridge_sdk::{
+    Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, method_not_found,
+    not_supported, parse, to_json,
+};
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, BufReader};
-use tokio::sync::{Mutex, mpsc};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use crate::api::{BoxFut, CloudApi};
 use crate::devices::{device_id, serial_of};
-use crate::log::{log, now_rfc3339};
+use crate::log::now_rfc3339;
 use crate::ptz::{PtzController, clamp_timeout, plan};
 use crate::session::{Accounts, Notify, rpc_err};
 use crate::stream::{HelperCmd, StreamManager};
@@ -57,54 +55,21 @@ pub struct ServeOpts {
     pub helper: Option<HelperCmd>,
 }
 
-/// The single writer: one lock around the output stream, so a reply and the
-/// notifications around it never interleave inside a frame.
-struct Out {
-    w: Mutex<Pin<Box<dyn AsyncWrite + Send>>>,
-}
-
-impl Out {
-    /// Writes `msgs` in order under one lock.
-    async fn send(&self, msgs: &[Message]) {
-        let mut w = self.w.lock().await;
-        for msg in msgs {
-            if let Err(e) = write_frame(&mut *w, &msg.to_vec()).await {
-                log(
-                    "error",
-                    "stdout write failed",
-                    json!({"error": e.to_string()}),
-                );
-                return;
-            }
-        }
-    }
-}
-
-impl Notify for Out {
+impl Notify for Peer {
     fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
-        Box::pin(async move { self.send(&[note(method, params)]).await })
+        Box::pin(Peer::notify(self, method, params))
     }
 }
 
-fn note(method: &str, params: Value) -> Message {
-    Message::Notification {
-        method: method.to_owned(),
-        params: Some(params),
-    }
-}
-
-fn reply(id: Id, result: Result<Value, RpcError>) -> Message {
-    match result {
-        Ok(result) => Message::Response { id, result },
-        Err(error) => Message::ErrorResponse { id, error },
-    }
-}
-
-struct Ctx {
+/// The EZVIZ bridge: accounts, PTZ, streams and the background tasks they need.
+struct Ezviz {
     accounts: Arc<Accounts>,
     ptz: PtzController,
     streams: StreamManager,
-    out: Arc<Out>,
+    /// The device and alarm pollers, aborted when the loop ends.
+    pollers: StdMutex<Vec<JoinHandle<()>>>,
+    /// Fake mode's `$/fake.ptzState` forwarder, aborted after the cameras are stopped.
+    observer: StdMutex<Option<JoinHandle<()>>>,
 }
 
 /// Runs the bridge over `reader`/`writer` until `exit`, EOF or a frame error.
@@ -116,143 +81,118 @@ where
     R: AsyncRead + Unpin + Send,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let mut reader = BufReader::new(reader);
-    let out = Arc::new(Out {
-        w: Mutex::new(Box::pin(writer)),
-    });
-    let accounts = Accounts::new(api, out.clone());
+    camdeck_bridge_sdk::serve(reader, writer, move |peer| Ezviz::start(api, opts, peer)).await;
+}
 
-    let mut observer_task = None;
-    let observer = opts.fake.then(|| {
-        let (tx, mut rx) = mpsc::unbounded_channel::<(String, bool)>();
-        let out = out.clone();
-        observer_task = Some(tokio::spawn(async move {
-            while let Some((serial, moving)) = rx.recv().await {
-                let params = json!({
-                    "deviceId": device_id(&serial),
-                    "moving": moving,
-                    "at": now_rfc3339(),
-                });
-                out.send(&[note(m::FAKE_PTZ_STATE, params)]).await;
-            }
-        }));
-        tx
-    });
+impl Ezviz {
+    fn start(api: Arc<dyn CloudApi>, opts: ServeOpts, peer: Arc<Peer>) -> Arc<Self> {
+        let accounts = Accounts::new(api, peer.clone());
 
-    let ctx = Arc::new(Ctx {
-        accounts: accounts.clone(),
-        ptz: PtzController::new(accounts.clone(), observer),
-        streams: StreamManager::new(accounts.clone(), out.clone(), opts.helper.clone()),
-        out: out.clone(),
-    });
-    let poller = tokio::spawn(accounts.clone().poll_forever());
-    let alarm_poller = tokio::spawn(accounts.poll_alarms_forever());
-
-    loop {
-        let frame = match read_frame(&mut reader).await {
-            Ok(Some(frame)) => frame,
-            Ok(None) => {
-                log("info", "stdin closed", json!({}));
-                break;
-            }
-            Err(e) => {
-                log("error", "bad frame", json!({"error": e.to_string()}));
-                break;
-            }
-        };
-        match Message::parse(&frame) {
-            Err(error) => {
-                log("warn", "unparseable message", json!({"code": error.code}));
-                out.send(&[Message::ErrorResponse {
-                    id: Id::Null,
-                    error,
-                }])
-                .await;
-            }
-            Ok(Message::Request { id, method, params }) => {
-                log("debug", "request", json!({"method": method}));
-                let params = params.unwrap_or(Value::Null);
-                if method == m::INITIALIZE {
-                    handle(ctx.clone(), id, method, params).await;
-                } else {
-                    tokio::spawn(handle(ctx.clone(), id, method, params));
+        let mut observer_task = None;
+        let observer = opts.fake.then(|| {
+            let (tx, mut rx) = mpsc::unbounded_channel::<(String, bool)>();
+            let peer = peer.clone();
+            observer_task = Some(tokio::spawn(async move {
+                while let Some((serial, moving)) = rx.recv().await {
+                    let params = json!({
+                        "deviceId": device_id(&serial),
+                        "moving": moving,
+                        "at": now_rfc3339(),
+                    });
+                    Peer::notify(&peer, m::FAKE_PTZ_STATE, params).await;
                 }
-            }
-            Ok(Message::Notification { method, .. }) => {
-                log("debug", "notification", json!({"method": method}));
-                if method == m::EXIT {
-                    break;
-                }
-            }
-            Ok(Message::Response { .. } | Message::ErrorResponse { .. }) => {}
+            }));
+            tx
+        });
+
+        let pollers = vec![
+            tokio::spawn(accounts.clone().poll_forever()),
+            tokio::spawn(accounts.clone().poll_alarms_forever()),
+        ];
+        Arc::new(Self {
+            ptz: PtzController::new(accounts.clone(), observer),
+            streams: StreamManager::new(accounts.clone(), peer, opts.helper),
+            accounts,
+            pollers: StdMutex::new(pollers),
+            observer: StdMutex::new(observer_task),
+        })
+    }
+}
+
+/// `capabilities` in the `initialize` result.
+fn capabilities() -> Value {
+    json!({
+        "account": {"loginFlows": [LOGIN_FLOW], "multiAccount": true},
+        "devices": {"list": true, "changeNotifications": true},
+        "live": {"kinds": ["pipe"]},
+        "ptz": {"continuous": true, "presets": true},
+        "snapshot": false,
+        "audio": {"listen": true, "talk": false},
+        "playback": {"sd": true, "cloud": false},
+        "events": {"kinds": ["motion", "person", "vehicle", "sound", "doorbell"]}
+    })
+}
+
+impl Bridge for Ezviz {
+    fn identity(&self) -> BridgeIdentity {
+        BridgeIdentity {
+            id: "ezviz".into(),
+            name: "EZVIZ".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
         }
     }
 
-    poller.abort();
-    alarm_poller.abort();
-    ctx.ptz.stop_all().await;
-    ctx.streams.stop_all().await;
-    if let Some(task) = observer_task {
-        task.abort();
+    fn protocol_version(&self) -> &'static str {
+        PROTOCOL_VERSION
+    }
+
+    fn capabilities(&self) -> Value {
+        capabilities()
+    }
+
+    fn handle(self: Arc<Self>, req: Request) -> BoxFut<'static, Reply> {
+        Box::pin(async move {
+            let Request { method, params } = req;
+            if method == m::ACCOUNT_CONNECT {
+                return match parse::<AccountConnectParams>(&method, params) {
+                    Ok(p) => Reply::new(Ok(Value::Null))
+                        .then(self.accounts.connect(&p.account_id, &p.credentials)),
+                    Err(e) => Reply::new(Err(e)),
+                };
+            }
+            Reply::new(call(&self, &method, params).await)
+        })
+    }
+
+    fn shutdown(&self) -> BoxFut<'_, ()> {
+        Box::pin(async {
+            self.ptz.stop_all().await;
+            self.streams.stop_all().await;
+        })
+    }
+
+    fn stop(&self) -> BoxFut<'_, ()> {
+        Box::pin(async {
+            let pollers =
+                std::mem::take(&mut *self.pollers.lock().unwrap_or_else(|e| e.into_inner()));
+            for p in pollers {
+                p.abort();
+            }
+            self.shutdown().await;
+            let observer = self
+                .observer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(task) = observer {
+                task.abort();
+            }
+        })
     }
 }
 
-/// A handler's outcome: the reply, and work to run right after the reply is written.
-type Handled = (Result<Value, RpcError>, Option<BoxFut<'static, ()>>);
-
-fn only(result: Result<Value, RpcError>) -> Handled {
-    (result, None)
-}
-
-async fn handle(ctx: Arc<Ctx>, id: Id, method: String, params: Value) {
-    let (result, follow) = dispatch(&ctx, &method, params).await;
-    ctx.out.send(&[reply(id, result)]).await;
-    if let Some(follow) = follow {
-        follow.await;
-    }
-}
-
-pub(crate) fn invalid_params(msg: impl Into<String>) -> RpcError {
-    RpcError::new(INVALID_PARAMS, msg)
-}
-
-pub(crate) fn not_supported(what: &str) -> RpcError {
-    RpcError::new(NOT_SUPPORTED, format!("not supported: {what}"))
-}
-
-/// Reads typed params. Missing params count as `{}`. The error is generic on purpose.
-pub(crate) fn parse<T: DeserializeOwned>(method: &str, params: Value) -> Result<T, RpcError> {
-    let params = if params.is_null() { json!({}) } else { params };
-    serde_json::from_value(params)
-        .map_err(|_| invalid_params(format!("invalid params for {method}")))
-}
-
-pub(crate) fn to_json<T: serde::Serialize>(v: &T) -> Result<Value, RpcError> {
-    serde_json::to_value(v).map_err(|_| RpcError::new(INTERNAL, "internal error"))
-}
-
-async fn dispatch(ctx: &Arc<Ctx>, method: &str, params: Value) -> Handled {
-    if method == m::ACCOUNT_CONNECT {
-        return match parse::<AccountConnectParams>(method, params) {
-            Ok(p) => (
-                Ok(Value::Null),
-                Some(ctx.accounts.connect(&p.account_id, &p.credentials)),
-            ),
-            Err(e) => only(Err(e)),
-        };
-    }
-    only(call(ctx, method, params).await)
-}
-
-async fn call(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, RpcError> {
+async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcError> {
     match method {
-        m::INITIALIZE => initialize(&params),
-        m::SHUTDOWN => {
-            ctx.ptz.stop_all().await;
-            ctx.streams.stop_all().await;
-            Ok(Value::Null)
-        }
-        m::PING => Ok(json!({})),
         m::LOGIN_START => {
             let p: LoginStartParams = parse(method, params)?;
             if p.flow != LOGIN_FLOW {
@@ -351,15 +291,12 @@ async fn call(ctx: &Arc<Ctx>, method: &str, params: Value) -> Result<Value, RpcE
         m::PTZ_PRESETS_SET | m::PTZ_PRESETS_REMOVE | m::SNAPSHOT_GET | m::AUDIO_TALK_OPEN => {
             Err(not_supported(method))
         }
-        _ => Err(RpcError::new(
-            METHOD_NOT_FOUND,
-            format!("method not found: {method}"),
-        )),
+        _ => Err(method_not_found(method)),
     }
 }
 
 /// Resolves a device id to its camera serial and checks that it can do PTZ.
-async fn ptz_device(ctx: &Ctx, device_id: &str) -> Result<(String, m::PtzCaps), RpcError> {
+async fn ptz_device(ctx: &Ezviz, device_id: &str) -> Result<(String, m::PtzCaps), RpcError> {
     let d = ctx.accounts.device(device_id).await?;
     let serial = serial_of(&d.id)
         .map(str::to_owned)
@@ -371,7 +308,7 @@ async fn ptz_device(ctx: &Ctx, device_id: &str) -> Result<(String, m::PtzCaps), 
 }
 
 /// Like [`ptz_device`], and also checks that the camera has presets.
-async fn preset_device(ctx: &Ctx, device_id: &str) -> Result<String, RpcError> {
+async fn preset_device(ctx: &Ezviz, device_id: &str) -> Result<String, RpcError> {
     let (serial, caps) = ptz_device(ctx, device_id).await?;
     if caps.presets {
         Ok(serial)
@@ -381,7 +318,7 @@ async fn preset_device(ctx: &Ctx, device_id: &str) -> Result<String, RpcError> {
 }
 
 /// `ptz.move`. Both axes zero means stop (zoom is not supported by the cloud).
-async fn ptz_move(ctx: &Ctx, p: PtzMoveParams) -> Result<Value, RpcError> {
+async fn ptz_move(ctx: &Ezviz, p: PtzMoveParams) -> Result<Value, RpcError> {
     let (serial, _) = ptz_device(ctx, &p.device_id).await?;
     match plan(p.pan, p.tilt) {
         None => ctx.ptz.stop(&serial).await,
@@ -394,88 +331,93 @@ async fn ptz_move(ctx: &Ctx, p: PtzMoveParams) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
-/// `MAJOR.MINOR` as numbers; a part that is not a number counts as 0.
-fn version_key(v: &str) -> (u64, u64) {
-    let mut parts = v.split('.').map(|p| p.parse().unwrap_or(0));
-    (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
-}
-
-/// `initialize` (bp section 4.1): picks the highest offered version with our MAJOR and
-/// answers with the lower of that and ours.
-fn initialize(p: &Value) -> Result<Value, RpcError> {
-    let offered = p
-        .get("protocolVersions")
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid_params("missing protocolVersions"))?;
-    let ours = version_key(PROTOCOL_VERSION);
-    let mut best: Option<(u64, u64)> = None;
-    for v in offered {
-        let Some(s) = v.as_str() else { continue };
-        let key = version_key(s);
-        if key.0 == ours.0 && best.is_none_or(|b| key > b) {
-            best = Some(key);
-        }
-    }
-    let Some(best) = best else {
-        let mut e = RpcError::new(INCOMPATIBLE, "no common protocol version");
-        e.data = Some(json!({"supported": [PROTOCOL_VERSION, "1.1", "1.0"]}));
-        return Err(e);
-    };
-    let chosen = if best <= ours { best } else { ours };
-    Ok(json!({
-        "protocolVersion": format!("{}.{}", chosen.0, chosen.1),
-        "bridge": {"id": "ezviz", "name": "EZVIZ", "version": env!("CARGO_PKG_VERSION")},
-        "capabilities": {
-            "account": {"loginFlows": [LOGIN_FLOW], "multiAccount": true},
-            "devices": {"list": true, "changeNotifications": true},
-            "live": {"kinds": ["pipe"]},
-            "ptz": {"continuous": true, "presets": true},
-            "snapshot": false,
-            "audio": {"listen": true, "talk": false},
-            "playback": {"sd": true, "cloud": false},
-            "events": {"kinds": ["motion", "person", "vehicle", "sound", "doorbell"]}
-        }
-    }))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::time::Duration;
 
-    #[test]
-    fn initialize_picks_the_highest_common_version() {
-        let r = initialize(&json!({"protocolVersions": ["1.2", "1.1", "1.0"]})).unwrap();
-        assert_eq!(r["protocolVersion"], "1.2");
-        let r = initialize(&json!({"protocolVersions": ["1.1", "1.0"]})).unwrap();
-        assert_eq!(r["protocolVersion"], "1.1", "a 1.1 core still works");
-        let r = initialize(&json!({"protocolVersions": ["1.3", "1.0"]})).unwrap();
+    use camdeck_bridge::proto::codes::{INCOMPATIBLE, INVALID_PARAMS};
+    use camdeck_bridge::proto::framing::{read_frame, write_frame};
+    use camdeck_bridge::proto::methods::InitializeResult;
+    use tokio::io::{BufReader, duplex};
+
+    use super::*;
+    use crate::api::fake::{FakeApi, FakeFixture};
+
+    /// Sends one `initialize` to a fresh bridge and returns the raw reply.
+    async fn initialize(params: Value) -> Value {
+        let (mut tx, bridge_in) = duplex(1 << 16);
+        let (bridge_out, rx) = duplex(1 << 16);
+        let api: Arc<dyn CloudApi> = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+        let task = tokio::spawn(serve(bridge_in, bridge_out, api, ServeOpts::default()));
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params});
+        write_frame(&mut tx, req.to_string().as_bytes())
+            .await
+            .unwrap();
+        let mut rx = BufReader::new(rx);
+        let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut rx))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        drop(tx);
+        task.await.unwrap();
+        serde_json::from_slice(&frame).unwrap()
+    }
+
+    #[tokio::test]
+    async fn initialize_picks_the_highest_common_version() {
+        for (offer, want) in [
+            (json!(["1.2", "1.1", "1.0"]), "1.2"),
+            (json!(["1.1", "1.0"]), "1.1"),
+            (json!(["1.3", "1.0"]), "1.2"),
+            (json!(["1.0"]), "1.0"),
+        ] {
+            let r = initialize(json!({"protocolVersions": offer})).await;
+            assert_eq!(r["result"]["protocolVersion"], want, "offer {offer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn initialize_rejects_another_major() {
+        let r = initialize(json!({"protocolVersions": ["2.0"]})).await;
+        assert_eq!(r["error"]["code"], INCOMPATIBLE);
         assert_eq!(
-            r["protocolVersion"], "1.2",
-            "the lower of the offer and ours"
+            r["error"]["data"]["supported"],
+            json!(["1.2", "1.1", "1.0"])
         );
-        let r = initialize(&json!({"protocolVersions": ["1.0"]})).unwrap();
-        assert_eq!(r["protocolVersion"], "1.0", "a 1.0 core still works");
-        assert_eq!(r["capabilities"]["audio"]["listen"], true);
-        assert_eq!(r["capabilities"]["audio"]["talk"], false);
-        let r = initialize(&json!({"protocolVersions": ["1.1", "1.0"]})).unwrap();
-        assert_eq!(r["bridge"]["id"], "ezviz");
-        assert_eq!(r["capabilities"]["snapshot"], false);
-        assert_eq!(r["capabilities"]["live"]["kinds"], json!(["pipe"]));
-        assert_eq!(r["capabilities"]["playback"]["sd"], true);
-        assert_eq!(r["capabilities"]["playback"]["cloud"], false);
-        assert_eq!(
-            r["capabilities"]["events"]["kinds"],
-            json!(["motion", "person", "vehicle", "sound", "doorbell"])
-        );
+        let r = initialize(json!({})).await;
+        assert_eq!(r["error"]["code"], INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn initialize_reports_identity_and_capabilities() {
+        let r = initialize(json!({"protocolVersions": ["1.2"]})).await;
+        assert_eq!(r["result"]["bridge"]["id"], "ezviz");
+        assert_eq!(r["result"]["bridge"]["name"], "EZVIZ");
+        assert_eq!(r["result"]["capabilities"], capabilities());
+        let typed: InitializeResult = serde_json::from_value(r["result"].clone()).unwrap();
+        assert_eq!(typed.protocol_version, "1.2");
+    }
+
+    #[tokio::test]
+    async fn initialize_echoes_no_feature() {
+        let r = initialize(json!({"protocolVersions": ["1.2"], "features": ["settings"]})).await;
+        assert!(r["result"].get("features").is_none(), "{r}");
     }
 
     #[test]
-    fn initialize_rejects_another_major() {
-        let e = initialize(&json!({"protocolVersions": ["2.0"]})).unwrap_err();
-        assert_eq!(e.code, INCOMPATIBLE);
-        assert_eq!(e.data.unwrap()["supported"], json!(["1.2", "1.1", "1.0"]));
-        let e = initialize(&json!({})).unwrap_err();
-        assert_eq!(e.code, INVALID_PARAMS);
+    fn capabilities_are_unchanged() {
+        let c = capabilities();
+        assert_eq!(c["snapshot"], false);
+        assert_eq!(c["live"]["kinds"], json!(["pipe"]));
+        assert_eq!(c["audio"]["listen"], true);
+        assert_eq!(c["audio"]["talk"], false);
+        assert_eq!(c["playback"]["sd"], true);
+        assert_eq!(c["playback"]["cloud"], false);
+        assert_eq!(
+            c["events"]["kinds"],
+            json!(["motion", "person", "vehicle", "sound", "doorbell"])
+        );
     }
 
     #[test]

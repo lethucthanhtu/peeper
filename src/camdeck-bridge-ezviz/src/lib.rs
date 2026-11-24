@@ -6,20 +6,20 @@
 //! API lives in this crate (ADR-0012).
 //!
 //! - [`alarms`]: per-account alarm cache, vendor-kind classification, poll backoff.
-//! - [`rpc`]: protocol loop, [`rpc::serve`].
+//! - [`rpc`]: the protocol handlers on `camdeck-bridge-sdk`, [`rpc::serve`].
 //! - [`stream`]: live and playback sessions, helper supervision.
 //! - [`fake_helper`]: the stand-in for the helper used by `--fake` mode and the tests.
 //! - [`session`]: sign-in, sessions, refresh, device polling.
 //! - [`devices`]: per-account device lists and de-duplication.
 //! - [`ptz`]: cloud PTZ with a mandatory stop.
 //! - [`api`]: the cloud behind a trait, with an HTTP and an in-memory implementation.
-//! - [`log`]: JSON log lines on stderr.
+//! - [`log`]: JSON log lines on stderr (re-exported from `camdeck-bridge-sdk`).
 
 pub mod alarms;
 pub mod api;
 pub mod devices;
 pub mod fake_helper;
-pub mod log;
+pub use camdeck_bridge_sdk::log;
 pub mod ptz;
 pub mod rpc;
 pub mod session;
