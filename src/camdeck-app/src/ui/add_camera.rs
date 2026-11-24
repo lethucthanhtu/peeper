@@ -23,13 +23,12 @@ use camdeck_lan::device::LanDevice;
 use camdeck_lan::presets::{preset, presets, suggest_preset};
 
 use super::DialogContext;
+use super::theme::{self, ButtonKind, DialogAction};
 use crate::state::{AppState, CameraView, Msg};
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const GENERIC: &str = "generic";
-const OK_COLOR: egui::Color32 = egui::Color32::from_rgb(90, 180, 110);
-const ERR_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 100, 100);
 
 // ---------------------------------------------------------------------------------------
 // Pure form logic
@@ -483,6 +482,7 @@ pub struct AddCameraState {
     new_secret: String,
     confirm_delete: Option<DeviceId>,
     status: Option<Status>,
+    focus_first: bool,
 }
 
 impl std::fmt::Debug for AddCameraState {
@@ -499,6 +499,20 @@ impl std::fmt::Debug for AddCameraState {
 impl AddCameraState {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn request_focus(&mut self) {
+        self.focus_first = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_typed_name_for_test(&mut self, name: &str) {
+        self.form.name = name.to_owned();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn typed_name_for_test(&self) -> &str {
+        &self.form.name
     }
 }
 
@@ -518,6 +532,7 @@ fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
     mem.form = CameraForm::from_view(cam);
     mem.prev_preset.clone_from(&mem.form.preset);
     mem.editing = Some(cam.id.clone());
+    mem.focus_first = true;
 }
 
 pub fn show(
@@ -527,6 +542,7 @@ pub fn show(
     mem: &mut AddCameraState,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
+    let popup_was_open = egui::Popup::is_any_open(&ctx);
     let mut msgs = Vec::new();
 
     if !mem.scan_started && dialogs.discovery.is_some() {
@@ -546,8 +562,16 @@ pub fn show(
     if mem.editing.is_none() {
         scan_section(ui, &ctx, dialogs, mem);
     }
-    form_section(ui, mem);
-    actions(ui, &ctx, state, dialogs, mem, &mut msgs);
+    let field_enter = form_section(ui, mem);
+    actions(
+        ui,
+        state,
+        dialogs,
+        mem,
+        field_enter,
+        popup_was_open,
+        &mut msgs,
+    );
     if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
         secret_section(ui, dialogs, original, mem, &mut msgs);
     }
@@ -576,12 +600,12 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
                     ui.weak(&cam.host);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);
-                        let label = if confirming {
-                            "Xác nhận xoá"
+                        let (kind, label) = if confirming {
+                            (ButtonKind::Danger, "Xác nhận xoá")
                         } else {
-                            "Xoá"
+                            (ButtonKind::Secondary, "Xoá")
                         };
-                        if ui.button(label).clicked() {
+                        if theme::add_button(ui, kind, label, true).clicked() {
                             if confirming {
                                 msgs.push(Msg::RemoveCamera(cam.id.clone()));
                                 if mem.editing.as_ref() == Some(&cam.id) {
@@ -592,7 +616,7 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
                                 mem.confirm_delete = Some(cam.id.clone());
                             }
                         }
-                        if ui.button("Sửa").clicked() {
+                        if theme::add_button(ui, ButtonKind::Secondary, "Sửa", true).clicked() {
                             begin_edit(mem, cam);
                         }
                     });
@@ -615,10 +639,7 @@ fn scan_section(
     let running = matches!(scan, ScanState::Running);
     ui.horizontal(|ui| {
         ui.strong("Camera tìm thấy trên mạng");
-        if ui
-            .add_enabled(!running, egui::Button::new("Quét lại"))
-            .clicked()
-        {
+        if theme::add_button(ui, ButtonKind::Secondary, "Quét lại", !running).clicked() {
             start_scan(ctx, dialogs, mem);
         }
     });
@@ -632,7 +653,7 @@ fn scan_section(
             });
         }
         ScanState::Done(Err(e)) => {
-            ui.colored_label(ERR_COLOR, format!("Quét thất bại: {e}"));
+            ui.colored_label(theme::color::DANGER, format!("Quét thất bại: {e}"));
         }
         ScanState::Done(Ok(list)) if list.is_empty() => {
             ui.weak("Không tìm thấy camera nào. Bạn có thể nhập tay bên dưới.");
@@ -654,7 +675,9 @@ fn scan_section(
                                     Some(k) => ui.label(k.as_str()),
                                     None => ui.weak("-"),
                                 };
-                                if ui.button("Chọn").clicked() {
+                                if theme::add_button(ui, ButtonKind::Secondary, "Chọn", true)
+                                    .clicked()
+                                {
                                     picked = Some(i);
                                 }
                                 ui.end_row();
@@ -671,29 +694,38 @@ fn scan_section(
     ui.separator();
 }
 
-fn text_row(ui: &mut egui::Ui, label: &str, buf: &mut String, width: f32) {
+fn text_row(ui: &mut egui::Ui, label: &str, buf: &mut String, width: f32) -> egui::Response {
     ui.label(label);
-    ui.add(egui::TextEdit::singleline(buf).desired_width(width));
+    let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(width));
     ui.end_row();
+    resp
 }
 
-fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) {
+fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) -> bool {
     let editing = mem.editing.is_some();
+    let focus_first = std::mem::take(&mut mem.focus_first);
     ui.strong(if editing {
         "Sửa camera"
     } else {
         "Thêm thủ công"
     });
     let form = &mut mem.form;
+    let mut field_enter = false;
     egui::Grid::new("camdeck.add_camera.form")
         .num_columns(2)
         .spacing([10.0, 6.0])
         .show(ui, |ui| {
-            text_row(ui, "Tên", &mut form.name, 240.0);
-            text_row(ui, "Địa chỉ IP", &mut form.host, 240.0);
-            text_row(ui, "Cổng RTSP", &mut form.rtsp_port, 80.0);
-            text_row(ui, "Cổng ONVIF", &mut form.onvif_port, 80.0);
-            text_row(ui, "Tên đăng nhập", &mut form.username, 160.0);
+            let name_resp = text_row(ui, "Tên", &mut form.name, 240.0);
+            theme::focus_if(ui, &name_resp, focus_first);
+            field_enter |= theme::text_edit_enter(ui, &name_resp);
+            let resp = text_row(ui, "Địa chỉ IP", &mut form.host, 240.0);
+            field_enter |= theme::text_edit_enter(ui, &resp);
+            let resp = text_row(ui, "Cổng RTSP", &mut form.rtsp_port, 80.0);
+            field_enter |= theme::text_edit_enter(ui, &resp);
+            let resp = text_row(ui, "Cổng ONVIF", &mut form.onvif_port, 80.0);
+            field_enter |= theme::text_edit_enter(ui, &resp);
+            let resp = text_row(ui, "Tên đăng nhập", &mut form.username, 160.0);
+            field_enter |= theme::text_edit_enter(ui, &resp);
             ui.label("Loại camera");
             egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
                 .selected_text(form.preset.as_str())
@@ -708,17 +740,20 @@ fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) {
                 });
             ui.end_row();
             if form.preset == GENERIC {
-                text_row(ui, "Đường dẫn luồng chính", &mut form.main_path, 240.0);
-                text_row(ui, "Đường dẫn luồng phụ", &mut form.sub_path, 240.0);
+                let resp = text_row(ui, "Đường dẫn luồng chính", &mut form.main_path, 240.0);
+                field_enter |= theme::text_edit_enter(ui, &resp);
+                let resp = text_row(ui, "Đường dẫn luồng phụ", &mut form.sub_path, 240.0);
+                field_enter |= theme::text_edit_enter(ui, &resp);
             }
             if !editing {
                 ui.label("Mật khẩu / mã xác minh (không bắt buộc)");
-                ui.add(
+                let secret_resp = ui.add(
                     egui::TextEdit::singleline(&mut form.secret)
                         .password(true)
                         .hint_text("Để trống nếu camera không đặt mật khẩu.")
                         .desired_width(240.0),
                 );
+                field_enter |= theme::text_edit_enter(ui, &secret_resp);
                 ui.end_row();
             }
         });
@@ -728,59 +763,84 @@ fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) {
     if let Some(hint) = hint {
         ui.label(egui::RichText::new(hint).italics());
     }
+    field_enter
 }
 
 fn actions(
     ui: &mut egui::Ui,
-    ctx: &egui::Context,
     state: &AppState,
     dialogs: &DialogContext<'_>,
     mem: &mut AddCameraState,
+    field_enter: bool,
+    popup_was_open: bool,
     msgs: &mut Vec<Msg>,
 ) {
     let original = mem.editing.as_ref().and_then(|id| state.camera(id));
     let testing = matches!(*lock(&mem.test), TestState::Running);
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        if ui.add_enabled(!testing, egui::Button::new("Thử")).clicked() {
-            match start_test(ctx, dialogs, &mem.form, mem.editing.as_ref()) {
-                Ok(slot) => {
-                    mem.test = slot;
-                    mem.status = None;
-                }
-                Err(e) => mem.status = Some(Status::err(&e)),
-            }
-        }
-        match original {
-            Some(original) => {
-                if ui.button("Lưu").clicked() {
-                    match submit_edit(&mem.form, original) {
-                        Ok(msg) => {
-                            msgs.push(msg);
-                            msgs.push(Msg::CloseDialog);
-                            reset_form(mem);
-                        }
-                        Err(e) => mem.status = Some(Status::err(&e)),
+    ui.add_space(theme::space::XS);
+    match original {
+        Some(original) => {
+            let clicked = theme::dialog_actions(
+                ui,
+                &[
+                    DialogAction::secondary("Thử").enabled(!testing),
+                    DialogAction::secondary("Huỷ sửa"),
+                    DialogAction::primary("Lưu"),
+                ],
+            );
+            if clicked == Some(0) {
+                match start_test(ui.ctx(), dialogs, &mem.form, mem.editing.as_ref()) {
+                    Ok(slot) => {
+                        mem.test = slot;
+                        mem.status = None;
                     }
+                    Err(e) => mem.status = Some(Status::err(&e)),
                 }
-                if ui.button("Huỷ sửa").clicked() {
-                    reset_form(mem);
-                }
-            }
-            None => {
-                if ui.button("Thêm").clicked() {
-                    match submit_new(&mut mem.form, dialogs.store.as_ref()) {
-                        Ok(msg) => {
-                            msgs.push(msg);
-                            msgs.push(Msg::CloseDialog);
-                            reset_form(mem);
-                        }
-                        Err(e) => mem.status = Some(Status::err(&e)),
+            } else if clicked == Some(1) {
+                reset_form(mem);
+            } else if clicked == Some(2) || theme::dialog_enter(ui, field_enter, popup_was_open) {
+                match submit_edit(&mem.form, original) {
+                    Ok(msg) => {
+                        msgs.push(msg);
+                        msgs.push(Msg::CloseDialog);
+                        reset_form(mem);
                     }
+                    Err(e) => mem.status = Some(Status::err(&e)),
                 }
             }
         }
-    });
+        None => {
+            let clicked = theme::dialog_actions(
+                ui,
+                &[
+                    DialogAction::secondary("Thử").enabled(!testing),
+                    DialogAction::secondary("Huỷ"),
+                    DialogAction::primary("Thêm"),
+                ],
+            );
+            if clicked == Some(0) {
+                match start_test(ui.ctx(), dialogs, &mem.form, mem.editing.as_ref()) {
+                    Ok(slot) => {
+                        mem.test = slot;
+                        mem.status = None;
+                    }
+                    Err(e) => mem.status = Some(Status::err(&e)),
+                }
+            } else if clicked == Some(1) {
+                reset_form(mem);
+                msgs.push(Msg::CloseDialog);
+            } else if clicked == Some(2) || theme::dialog_enter(ui, field_enter, popup_was_open) {
+                match submit_new(&mut mem.form, dialogs.store.as_ref()) {
+                    Ok(msg) => {
+                        msgs.push(msg);
+                        msgs.push(Msg::CloseDialog);
+                        reset_form(mem);
+                    }
+                    Err(e) => mem.status = Some(Status::err(&e)),
+                }
+            }
+        }
+    }
 }
 
 fn secret_section(
@@ -793,18 +853,16 @@ fn secret_section(
     ui.separator();
     ui.strong("Đổi mật khẩu");
     ui.horizontal(|ui| {
-        ui.add(
+        let edit = ui.add(
             egui::TextEdit::singleline(&mut mem.new_secret)
                 .password(true)
                 .hint_text("Mật khẩu / mã xác minh mới")
                 .desired_width(200.0),
         );
-        if ui
-            .add_enabled(
-                !mem.new_secret.is_empty(),
-                egui::Button::new("Đổi mật khẩu"),
-            )
-            .clicked()
+        let secret_enter = theme::text_edit_enter(ui, &edit);
+        let can_change = !mem.new_secret.is_empty();
+        if theme::add_button(ui, ButtonKind::Secondary, "Đổi mật khẩu", can_change).clicked()
+            || (secret_enter && can_change)
         {
             match change_secret(&original.id, &mut mem.new_secret, dialogs.store.as_ref()) {
                 Ok(()) => {
@@ -814,7 +872,8 @@ fn secret_section(
                 Err(e) => mem.status = Some(Status::err(&e)),
             }
         }
-        if ui.button("Xoá mật khẩu đã lưu").clicked() {
+        if theme::add_button(ui, ButtonKind::Danger, "Xoá mật khẩu đã lưu", true).clicked()
+        {
             match clear_secret(&original.id, dialogs.store.as_ref()) {
                 Ok(()) => {
                     msgs.extend(secret_changed_msgs(original));
@@ -836,14 +895,21 @@ fn result_lines(ui: &mut egui::Ui, mem: &AddCameraState) {
             });
         }
         TestState::Done(Ok(summary)) => {
-            ui.colored_label(OK_COLOR, format!("Kết nối được. {summary}"));
+            ui.colored_label(theme::color::ONLINE, format!("Kết nối được. {summary}"));
         }
         TestState::Done(Err(e)) => {
-            ui.colored_label(ERR_COLOR, format!("Không kết nối được: {e}"));
+            ui.colored_label(theme::color::DANGER, format!("Không kết nối được: {e}"));
         }
     }
     if let Some(s) = &mem.status {
-        ui.colored_label(if s.ok { OK_COLOR } else { ERR_COLOR }, &s.text);
+        ui.colored_label(
+            if s.ok {
+                theme::color::ONLINE
+            } else {
+                theme::color::DANGER
+            },
+            &s.text,
+        );
     }
 }
 
@@ -1179,5 +1245,84 @@ mod tests {
         assert!(st.new_secret.is_empty());
         assert!(st.editing.is_none());
         assert!(!st.scan_started);
+    }
+
+    #[test]
+    fn request_focus_focuses_first_field_and_enter_submits_valid_form() {
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: crate::ui::bridges::StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+
+        let mut mem = AddCameraState {
+            form: form(FAKE),
+            ..AddCameraState::default()
+        };
+        mem.request_focus();
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: dialog requests focus on the first form field ("Tên").
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs, &mut mem);
+            assert!(msgs.is_empty());
+        });
+        assert!(!mem.focus_first, "focus request should be consumed");
+
+        // Frame 2: focus takes effect on the first form TextEdit.
+        let mut focused_after_open = false;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs, &mut mem);
+            assert!(msgs.is_empty());
+            focused_after_open = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(
+            focused_after_open,
+            "first form field should gain focus after request_focus()"
+        );
+
+        // Frame 3: pressing Enter in the focused form field submits AddCamera + CloseDialog.
+        let enter_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut sent = Vec::new();
+        theme::run_headless(&ctx, enter_input, |ui| {
+            sent = show(ui, &state, &dialogs, &mut mem);
+        });
+        assert_eq!(
+            sent.len(),
+            2,
+            "expected AddCamera and CloseDialog: {sent:?}"
+        );
+        assert!(matches!(
+            &sent[0],
+            Msg::AddCamera(cfg) if cfg.name == "Cổng trước" && cfg.host == "192.0.2.10"
+        ));
+        assert!(matches!(&sent[1], Msg::CloseDialog));
+        assert!(mem.form.secret.is_empty());
     }
 }

@@ -20,7 +20,7 @@ use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
 
 use super::DialogContext;
-use super::theme::{color, radius, space};
+use super::theme::{self, ButtonKind, DialogAction, color, radius, space};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
 use crate::wiring::serials_match;
@@ -167,6 +167,8 @@ fn scan(root: &Path) -> Vec<Row> {
 pub struct BridgesState {
     rows: Option<Vec<Row>>,
     buffers: HashMap<String, HashMap<String, String>>,
+    focus_first: bool,
+    focused_login: HashMap<String, String>,
 }
 
 impl std::fmt::Debug for BridgesState {
@@ -179,6 +181,10 @@ impl std::fmt::Debug for BridgesState {
 }
 
 impl BridgesState {
+    pub fn request_focus(&mut self) {
+        self.focus_first = true;
+    }
+
     pub fn clear_buffers(&mut self) {
         for fields in self.buffers.values_mut() {
             for value in fields.values_mut() {
@@ -186,6 +192,7 @@ impl BridgesState {
             }
         }
         self.buffers.clear();
+        self.focused_login.clear();
     }
 }
 
@@ -196,21 +203,32 @@ pub fn show(
     cloud: &CloudSnapshot,
     mem: &mut BridgesState,
 ) -> Vec<Msg> {
+    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
     let mut msgs = Vec::new();
 
     if mem.rows.is_none() {
         mem.rows = Some(scan(dialogs.bridges_root));
     }
-    if ui.button("Làm mới").clicked() {
+    let refresh = theme::add_button(ui, ButtonKind::Secondary, "Làm mới", true);
+    if refresh.clicked() {
         mem.rows = Some(scan(dialogs.bridges_root));
     }
     let rows = mem.rows.clone().unwrap_or_default();
     if rows.is_empty() {
+        theme::focus_if(ui, &refresh, std::mem::take(&mut mem.focus_first));
         ui.weak("Không tìm thấy cầu nối nào.");
     }
     for row in &rows {
         ui.separator();
-        bridge_row(ui, state, dialogs, cloud, &mut mem.buffers, row, &mut msgs);
+        msgs.extend(bridge_row(
+            ui,
+            state,
+            dialogs,
+            cloud,
+            mem,
+            row,
+            popup_was_open,
+        ));
     }
     msgs
 }
@@ -220,17 +238,21 @@ fn bridge_row(
     state: &AppState,
     dialogs: &DialogContext<'_>,
     cloud: &CloudSnapshot,
-    buffers: &mut HashMap<String, HashMap<String, String>>,
+    mem: &mut BridgesState,
     row: &Row,
-    msgs: &mut Vec<Msg>,
-) {
+    popup_was_open: bool,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
     let cfg = state.settings.bridges.get(&row.id);
     let bridge_state = (dialogs.bridge_states)(&row.id);
     ui.push_id(&row.id, |ui| {
         ui.horizontal(|ui| {
             let mut enabled = cfg.is_some_and(|c| c.enabled);
             let title = format!("{} {}", row.name, row.version);
-            if ui.checkbox(&mut enabled, title.trim()).changed() {
+            let cb = ui.checkbox(&mut enabled, title.trim());
+            theme::focus_if(ui, &cb, std::mem::take(&mut mem.focus_first));
+            theme::paint_focus_ring(ui, &cb, radius::SM);
+            if cb.changed() {
                 msgs.push(Msg::BridgeEnable(row.id.clone(), enabled));
             }
             ui.label(state_label(bridge_state));
@@ -239,7 +261,7 @@ fn bridge_row(
         if let Some(path) = log_path_if_disabled(&dialogs.data_dir.logs(), &row.id, bridge_state) {
             ui.horizontal(|ui| {
                 ui.label(format!("Nhật ký: {}", path.display()));
-                if ui.button("Thử lại").clicked() {
+                if theme::add_button(ui, ButtonKind::Secondary, "Thử lại", true).clicked() {
                     msgs.push(Msg::BridgeRetry(row.id.clone()));
                 }
             });
@@ -254,12 +276,12 @@ fn bridge_row(
                             .as_deref()
                             .unwrap_or(&account.account_id),
                     );
-                    for (label, op) in [
-                        ("Kết nối", AccountOp::Connect),
-                        ("Ngắt kết nối", AccountOp::Disconnect),
-                        ("Đăng xuất", AccountOp::Logout),
+                    for (kind, label, op) in [
+                        (ButtonKind::Secondary, "Kết nối", AccountOp::Connect),
+                        (ButtonKind::Secondary, "Ngắt kết nối", AccountOp::Disconnect),
+                        (ButtonKind::Danger, "Đăng xuất", AccountOp::Logout),
                     ] {
-                        if ui.button(label).clicked() {
+                        if theme::add_button(ui, kind, label, true).clicked() {
                             msgs.push(Msg::BridgeAccount(
                                 row.id.clone(),
                                 account.account_id.clone(),
@@ -271,13 +293,14 @@ fn bridge_row(
             });
         }
 
-        cloud_devices(ui, state, cloud, &row.id, msgs);
+        cloud_devices(ui, state, cloud, &row.id, &mut msgs);
 
-        if ui.button("Đăng nhập").clicked() {
+        if theme::add_button(ui, ButtonKind::Secondary, "Đăng nhập", true).clicked() {
             msgs.push(Msg::BridgeLoginStart(row.id.clone()));
         }
-        login_form(ui, dialogs, buffers, &row.id, msgs);
+        login_form(ui, dialogs, mem, &row.id, popup_was_open, &mut msgs);
     });
+    msgs
 }
 
 fn cloud_devices(
@@ -301,7 +324,9 @@ fn cloud_devices(
                 let in_grid = state.camera(&d.id).is_some();
                 match cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan) {
                     CloudRowState::Addable => {
-                        if ui.button(i18n::cloud_add()).clicked() {
+                        if theme::add_button(ui, ButtonKind::Secondary, i18n::cloud_add(), true)
+                            .clicked()
+                        {
                             msgs.push(Msg::AddCamera(cloud_camera(d)));
                         }
                     }
@@ -320,20 +345,39 @@ fn cloud_devices(
 fn login_form(
     ui: &mut egui::Ui,
     dialogs: &DialogContext<'_>,
-    buffers: &mut HashMap<String, HashMap<String, String>>,
+    mem: &mut BridgesState,
     id: &str,
+    popup_was_open: bool,
     msgs: &mut Vec<Msg>,
 ) {
-    let step = lock(dialogs.login_steps).get(id).cloned();
-    let Some((fields, error)) = step.as_ref().and_then(login_form_fields) else {
+    let Some(step) = lock(dialogs.login_steps).get(id).cloned() else {
+        mem.focused_login.remove(id);
         return;
     };
-    let bufs = buffers.entry(id.to_owned()).or_default();
-    for f in &fields {
+    let LoginStep::UserInput { login_id, .. } = &step else {
+        mem.focused_login.remove(id);
+        return;
+    };
+    let Some((fields, error)) = login_form_fields(&step) else {
+        mem.focused_login.remove(id);
+        return;
+    };
+    let should_focus_login =
+        mem.focused_login.get(id).map(String::as_str) != Some(login_id.as_str());
+    if should_focus_login {
+        mem.focused_login.insert(id.to_owned(), login_id.clone());
+    }
+    let bufs = mem.buffers.entry(id.to_owned()).or_default();
+    let mut field_enter = false;
+    for (i, f) in fields.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(&f.label);
             let buf = bufs.entry(f.name.clone()).or_default();
-            ui.add(egui::TextEdit::singleline(buf).password(f.secret));
+            let edit = ui.add(egui::TextEdit::singleline(buf).password(f.secret));
+            if i == 0 {
+                theme::focus_if(ui, &edit, should_focus_login);
+            }
+            field_enter |= theme::text_edit_enter(ui, &edit);
         });
     }
     if let Some(e) = error {
@@ -346,18 +390,19 @@ fn login_form(
                 ui.add(egui::Label::new(egui::RichText::new(e).color(color::TEXT)).wrap());
             });
     }
-    ui.horizontal(|ui| {
-        if ui.add(super::primary_button("Gửi")).clicked() {
-            let values = take_login_values(&fields, bufs);
-            msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
-            lock(dialogs.login_steps).remove(id);
-        }
-        if ui.button("Huỷ").clicked() {
-            bufs.values_mut().for_each(String::clear);
-            msgs.push(Msg::BridgeLoginCancel(id.to_owned()));
-            lock(dialogs.login_steps).remove(id);
-        }
-    });
+    let actions = [DialogAction::secondary("Huỷ"), DialogAction::primary("Gửi")];
+    let clicked = theme::dialog_actions(ui, &actions);
+    if clicked == Some(0) {
+        bufs.values_mut().for_each(String::clear);
+        msgs.push(Msg::BridgeLoginCancel(id.to_owned()));
+        lock(dialogs.login_steps).remove(id);
+        mem.focused_login.remove(id);
+    } else if clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open) {
+        let values = take_login_values(&fields, bufs);
+        msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
+        lock(dialogs.login_steps).remove(id);
+        mem.focused_login.remove(id);
+    }
 }
 
 #[cfg(test)]
@@ -515,9 +560,206 @@ mod tests {
             .entry("ezviz".into())
             .or_default()
             .insert("password".into(), "FAKE-LOGIN-SECRET".into());
+        st.focused_login.insert("ezviz".into(), "login-1".into());
         assert!(!format!("{st:?}").contains("FAKE-LOGIN-SECRET"));
 
         st.clear_buffers();
         assert!(st.buffers.is_empty());
+        assert!(st.focused_login.is_empty());
+    }
+
+    #[test]
+    fn login_form_focuses_first_field_when_user_input_appears() {
+        use std::sync::Mutex;
+
+        use camdeck_config::model::{Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+        let cloud = CloudSnapshot::default();
+        let mut mem = BridgesState {
+            rows: Some(vec![Row {
+                id: "ezviz".into(),
+                name: "EZVIZ".into(),
+                version: "1.0".into(),
+            }]),
+            ..BridgesState::default()
+        };
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: no login step yet, nothing focused.
+        let mut focused_before = true;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+            assert!(msgs.is_empty());
+            focused_before = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(!focused_before);
+
+        // LoginStep::UserInput appears for ezviz.
+        lock(&login_steps).insert(
+            "ezviz".into(),
+            LoginStep::UserInput {
+                login_id: "login-1".into(),
+                fields: vec![
+                    field("username", "Tên đăng nhập", FieldKind::Text),
+                    field("password", "Mật khẩu", FieldKind::Secret),
+                ],
+                error: None,
+            },
+        );
+
+        // Frame 2: login form requests focus on its first field.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+            assert!(msgs.is_empty());
+        });
+
+        // Frame 3: focus takes effect on the first field; typing goes into "username".
+        let type_input = egui::RawInput {
+            events: vec![egui::Event::Text("alice".into())],
+            ..egui::RawInput::default()
+        };
+        let mut focused_after = false;
+        theme::run_headless(&ctx, type_input, |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+            assert!(msgs.is_empty());
+            focused_after = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(
+            focused_after,
+            "first login field should hold focus on the next frame"
+        );
+        assert_eq!(
+            mem.buffers["ezviz"]["username"], "alice",
+            "typed text should land in the first login field"
+        );
+        assert!(
+            mem.buffers["ezviz"]["password"].is_empty(),
+            "second login field should remain untouched"
+        );
+    }
+
+    #[test]
+    fn login_form_enter_submits_and_clears_buffers() {
+        use std::sync::Mutex;
+
+        use camdeck_config::model::{Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::from([(
+            "ezviz".to_owned(),
+            LoginStep::UserInput {
+                login_id: "login-1".into(),
+                fields: vec![
+                    field("username", "Tên đăng nhập", FieldKind::Text),
+                    field("password", "Mật khẩu", FieldKind::Secret),
+                ],
+                error: None,
+            },
+        )])));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+        let cloud = CloudSnapshot::default();
+        let mut mem = BridgesState {
+            rows: Some(vec![Row {
+                id: "ezviz".into(),
+                name: "EZVIZ".into(),
+                version: "1.0".into(),
+            }]),
+            buffers: HashMap::from([(
+                "ezviz".to_owned(),
+                HashMap::from([
+                    ("username".to_owned(), "fake-user".to_owned()),
+                    ("password".to_owned(), "FAKE-PASS".to_owned()),
+                ]),
+            )]),
+            ..BridgesState::default()
+        };
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: login form requests focus on the first field.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+            assert!(msgs.is_empty());
+        });
+        // Frame 2: focus lands on the first field.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+            assert!(msgs.is_empty());
+        });
+
+        // Frame 3: pressing Enter submits Msg::BridgeLoginSubmit and empties the buffers.
+        let enter_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut sent = Vec::new();
+        theme::run_headless(&ctx, enter_input, |ui| {
+            sent = show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+        });
+        assert_eq!(sent.len(), 1);
+        match &sent[0] {
+            Msg::BridgeLoginSubmit(id, values) => {
+                assert_eq!(id, "ezviz");
+                assert_eq!(values["username"].expose_secret(), "fake-user");
+                assert_eq!(values["password"].expose_secret(), "FAKE-PASS");
+            }
+            other => panic!("expected BridgeLoginSubmit, got {other:?}"),
+        }
+        assert!(
+            mem.buffers["ezviz"].values().all(String::is_empty),
+            "buffers must be emptied after submit"
+        );
+        assert!(lock(&login_steps).get("ezviz").is_none());
+        assert!(!mem.focused_login.contains_key("ezviz"));
     }
 }

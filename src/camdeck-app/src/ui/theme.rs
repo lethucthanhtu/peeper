@@ -3,7 +3,9 @@
 //! Every colour, spacing step, radius and text size of the UI comes from here, so the
 //! screens never pick their own. See `docs/design/ui-redesign.md` for the rationale.
 
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Shadow, Stroke,
+};
 
 /// Colour tokens. Graphite neutrals with one blue accent; status colours only for status.
 pub mod color {
@@ -44,6 +46,9 @@ pub mod color {
     pub const ONLINE: Color32 = Color32::from_rgb(61, 214, 140);
     pub const WARNING: Color32 = Color32::from_rgb(245, 181, 68);
     pub const DANGER: Color32 = Color32::from_rgb(240, 106, 106);
+    /// Danger fill behind white text (destructive buttons): 6.1:1 with white.
+    pub const DANGER_FILL: Color32 = Color32::from_rgb(184, 42, 46);
+    pub const DANGER_FILL_HOVER: Color32 = Color32::from_rgb(160, 34, 38);
     pub const OFFLINE: Color32 = Color32::from_rgb(107, 114, 128);
 
     /// Banner fills: tinted, dark enough for `TEXT` at 4.5:1 or more.
@@ -87,8 +92,233 @@ pub mod size {
     pub const SIDEBAR_W: f32 = 232.0;
     /// Square icon button; meets the 24 px minimum target with room to spare.
     pub const ICON_BUTTON: f32 = 30.0;
+    pub const DIALOG_BUTTON_H: f32 = 30.0;
+    pub const DIALOG_BUTTON_MIN_W: f32 = 72.0;
     pub const TILE_BAR_H: f32 = 30.0;
     pub const TILE_GAP: f32 = 4.0;
+}
+
+/// Visual role of a button across dialogs and panels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Primary,
+    Secondary,
+    Danger,
+}
+
+/// Builds a themed button with consistent height, radius and WCAG AA contrast.
+pub fn button(kind: ButtonKind, label: &str) -> egui::Button<'_> {
+    match kind {
+        ButtonKind::Primary => {
+            egui::Button::new(RichText::new(label).color(color::ON_ACCENT).strong())
+                .fill(color::ACCENT_FILL)
+                .stroke(Stroke::NONE)
+                .corner_radius(radius::MD)
+                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
+        }
+        ButtonKind::Secondary => egui::Button::new(RichText::new(label).color(color::TEXT))
+            .fill(color::BG_HOVER)
+            .stroke(Stroke::new(1.0, color::BORDER_STRONG))
+            .corner_radius(radius::MD)
+            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::Danger => {
+            egui::Button::new(RichText::new(label).color(color::ON_ACCENT).strong())
+                .fill(color::DANGER_FILL)
+                .stroke(Stroke::NONE)
+                .corner_radius(radius::MD)
+                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
+        }
+    }
+}
+
+/// Paints a 2 px accent focus ring around `resp` when it holds keyboard focus.
+pub fn paint_focus_ring(ui: &egui::Ui, resp: &egui::Response, r: u8) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            resp.rect,
+            CornerRadius::same(r),
+            Stroke::new(2.0, color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Adds a themed button (`Primary`, `Secondary` or `Danger`) with a visible focus ring.
+pub fn add_button(
+    ui: &mut egui::Ui,
+    kind: ButtonKind,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let resp = ui.add_enabled(enabled, button(kind, label));
+    paint_focus_ring(ui, &resp, radius::MD);
+    resp
+}
+
+/// Descriptor for one button in a dialog action bar.
+#[derive(Clone, Copy, Debug)]
+pub struct DialogAction<'a> {
+    pub kind: ButtonKind,
+    pub label: &'a str,
+    pub enabled: bool,
+    pub disabled_tip: Option<&'a str>,
+}
+
+impl<'a> DialogAction<'a> {
+    pub fn primary(label: &'a str) -> Self {
+        DialogAction {
+            kind: ButtonKind::Primary,
+            label,
+            enabled: true,
+            disabled_tip: None,
+        }
+    }
+
+    pub fn secondary(label: &'a str) -> Self {
+        DialogAction {
+            kind: ButtonKind::Secondary,
+            label,
+            enabled: true,
+            disabled_tip: None,
+        }
+    }
+
+    pub fn danger(label: &'a str) -> Self {
+        DialogAction {
+            kind: ButtonKind::Danger,
+            label,
+            enabled: true,
+            disabled_tip: None,
+        }
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn disabled_tip(mut self, tip: &'a str) -> Self {
+        self.disabled_tip = Some(tip);
+        self
+    }
+}
+
+/// Canonical order for dialog footer buttons: non-primary left (preserving order), primary right.
+pub fn dialog_button_order(kinds: &[ButtonKind]) -> Vec<usize> {
+    let mut order: Vec<usize> = kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| **k != ButtonKind::Primary)
+        .map(|(i, _)| i)
+        .collect();
+    order.extend(
+        kinds
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k == ButtonKind::Primary)
+            .map(|(i, _)| i),
+    );
+    order
+}
+
+fn action_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, color::TEXT);
+    let pad_x = ui.spacing().button_padding.x * 2.0;
+    (galley.size().x + pad_x + 2.0).max(size::DIALOG_BUTTON_MIN_W)
+}
+
+/// Renders a right-aligned dialog button bar with consistent size, spacing and order
+/// (primary on the right), creating widgets left-to-right so Tab order matches visual order.
+/// Returns the index in `actions` of the button clicked this frame, if any.
+pub fn dialog_actions(ui: &mut egui::Ui, actions: &[DialogAction<'_>]) -> Option<usize> {
+    dialog_actions_with_focus(ui, actions, false)
+}
+
+/// Like [`dialog_actions`], optionally requesting keyboard focus on the primary button.
+pub fn dialog_actions_with_focus(
+    ui: &mut egui::Ui,
+    actions: &[DialogAction<'_>],
+    focus_primary: bool,
+) -> Option<usize> {
+    if actions.is_empty() {
+        return None;
+    }
+    let kinds: Vec<ButtonKind> = actions.iter().map(|a| a.kind).collect();
+    let order = dialog_button_order(&kinds);
+    let gap = space::SM;
+    let total_w: f32 = order
+        .iter()
+        .map(|&i| action_width(ui, actions[i].label))
+        .sum::<f32>()
+        + gap * (order.len().saturating_sub(1) as f32);
+
+    let mut clicked = None;
+    let mut focused_any = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        let lead = (ui.available_width() - total_w).max(0.0);
+        if lead > 0.0 {
+            ui.add_space(lead);
+        }
+        for &idx in &order {
+            let act = &actions[idx];
+            let btn = button(act.kind, act.label)
+                .min_size(egui::vec2(size::DIALOG_BUTTON_MIN_W, size::DIALOG_BUTTON_H));
+            let mut resp = ui.add_enabled(act.enabled, btn);
+            if let Some(tip) = act.disabled_tip {
+                resp = resp.on_disabled_hover_text(tip);
+            }
+            if focus_primary && !focused_any && act.kind == ButtonKind::Primary && act.enabled {
+                focus_if(ui, &resp, true);
+                focused_any = true;
+            }
+            paint_focus_ring(ui, &resp, radius::MD);
+            if resp.clicked() {
+                clicked = Some(idx);
+            }
+        }
+    });
+    clicked
+}
+
+/// Moves keyboard focus to `resp` when `should_focus` is `true`, scheduling a repaint so
+/// focus takes effect on the next frame immediately.
+pub fn focus_if(ui: &egui::Ui, resp: &egui::Response, should_focus: bool) {
+    if should_focus {
+        resp.request_focus();
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Returns `true` when a singleline `TextEdit` just submitted via the Enter key.
+pub fn text_edit_enter(ui: &egui::Ui, resp: &egui::Response) -> bool {
+    resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// Returns `true` when Enter should trigger a dialog's primary action: either a text field
+/// submitted via Enter (`field_enter`), or no popup/widget has focus and Enter was pressed.
+pub fn dialog_enter(ui: &mut egui::Ui, field_enter: bool, popup_was_open: bool) -> bool {
+    if field_enter {
+        return true;
+    }
+    if popup_was_open || egui::Popup::is_any_open(ui.ctx()) {
+        return false;
+    }
+    let nothing_focused = ui.memory(|m| m.focused().is_none());
+    nothing_focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+}
+
+#[cfg(test)]
+pub(crate) fn run_headless(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    run: impl FnMut(&mut egui::Ui),
+) {
+    let mut out = ctx.run_ui(input, run);
+    out.textures_delta.clear();
 }
 
 pub fn font(size: f32) -> FontId {
@@ -129,6 +359,7 @@ pub fn apply(style: &mut egui::Style) {
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
     v.override_text_color = None;
+    v.weak_text_color = Some(color::TEXT_FAINT);
     v.panel_fill = color::BG_APP;
     v.window_fill = color::BG_RAISED;
     v.window_stroke = Stroke::new(1.0, color::BORDER);
@@ -181,7 +412,7 @@ pub fn apply(style: &mut egui::Style) {
 
     w.active.bg_fill = color::BORDER_STRONG;
     w.active.weak_bg_fill = color::BORDER_STRONG;
-    w.active.bg_stroke = Stroke::new(1.0, color::ACCENT);
+    w.active.bg_stroke = Stroke::new(2.0, color::ACCENT);
     w.active.fg_stroke = Stroke::new(1.5, color::TEXT);
     w.active.corner_radius = r;
     w.active.expansion = 0.0;
@@ -236,6 +467,119 @@ mod tests {
     fn accent_fill_carries_white_text() {
         assert!(contrast(ON_ACCENT, ACCENT_FILL) >= 4.5);
         assert!(contrast(ON_ACCENT, ACCENT_FILL_HOVER) >= 4.5);
+        assert!(contrast(ON_ACCENT, DANGER_FILL) >= 4.5);
+        assert!(contrast(ON_ACCENT, DANGER_FILL_HOVER) >= 4.5);
+    }
+
+    #[test]
+    fn status_text_meets_wcag_aa_on_dialog_surfaces() {
+        for bg in [BG_RAISED, BG_INPUT] {
+            assert!(contrast(ONLINE, bg) >= 4.5, "ONLINE on {bg:?}");
+            assert!(contrast(DANGER, bg) >= 4.5, "DANGER on {bg:?}");
+        }
+    }
+
+    #[test]
+    fn applied_style_uses_aa_weak_text_and_accent_focus_stroke() {
+        let mut style = egui::Style::default();
+        apply(&mut style);
+        let weak = style.visuals.weak_text_color();
+        assert_eq!(weak, TEXT_FAINT);
+        assert!(contrast(weak, BG_RAISED) >= 4.5);
+        assert_eq!(style.visuals.widgets.active.bg_stroke.color, ACCENT);
+        assert!(style.visuals.widgets.active.bg_stroke.width >= 2.0);
+    }
+
+    #[test]
+    fn dialog_button_order_places_primary_on_the_right() {
+        assert_eq!(
+            dialog_button_order(&[ButtonKind::Primary, ButtonKind::Secondary]),
+            vec![1, 0]
+        );
+        assert_eq!(
+            dialog_button_order(&[
+                ButtonKind::Secondary,
+                ButtonKind::Danger,
+                ButtonKind::Primary
+            ]),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            dialog_button_order(&[
+                ButtonKind::Primary,
+                ButtonKind::Danger,
+                ButtonKind::Secondary
+            ]),
+            vec![1, 2, 0]
+        );
+    }
+
+    #[test]
+    fn dialog_actions_places_primary_right_of_secondary_and_handles_clicks() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut sec_rect = egui::Rect::NOTHING;
+        let mut pri_rect = egui::Rect::NOTHING;
+        run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let mut rects = Vec::new();
+            let actions = [DialogAction::primary("Lưu"), DialogAction::secondary("Huỷ")];
+            let order = dialog_button_order(&[actions[0].kind, actions[1].kind]);
+            ui.horizontal(|ui| {
+                for &idx in &order {
+                    let r = add_button(ui, actions[idx].kind, actions[idx].label, true).rect;
+                    rects.push((idx, r));
+                }
+            });
+            for (idx, r) in rects {
+                if idx == 1 {
+                    sec_rect = r;
+                } else {
+                    pri_rect = r;
+                }
+            }
+        });
+        assert!(
+            pri_rect.left() >= sec_rect.right(),
+            "primary {pri_rect:?} should be right of secondary {sec_rect:?}"
+        );
+
+        let mut clicked = None;
+        let mut bar_rect = egui::Rect::NOTHING;
+        run_headless(&ctx, egui::RawInput::default(), |ui| {
+            ui.set_width(360.0);
+            let actions = [DialogAction::secondary("Huỷ"), DialogAction::primary("Lưu")];
+            clicked = dialog_actions(ui, &actions);
+            bar_rect = ui.min_rect();
+        });
+        assert_eq!(clicked, None);
+        assert!(bar_rect.height() >= size::DIALOG_BUTTON_H);
+    }
+
+    #[test]
+    fn dialog_enter_triggers_only_when_unblocked() {
+        let ctx = egui::Context::default();
+        let enter_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+
+        let mut triggered = false;
+        run_headless(&ctx, enter_input.clone(), |ui| {
+            triggered = dialog_enter(ui, false, false);
+        });
+        assert!(triggered, "Enter with no focus or popup triggers primary");
+
+        let mut blocked = true;
+        run_headless(&ctx, enter_input, |ui| {
+            blocked = dialog_enter(ui, false, true);
+        });
+        assert!(!blocked, "open popup blocks dialog-level Enter");
     }
 
     #[test]

@@ -387,6 +387,10 @@ pub fn dismiss() -> &'static str {
     "Đóng"
 }
 
+pub fn close_dialog() -> &'static str {
+    "Đóng (Esc)"
+}
+
 pub fn empty_title() -> &'static str {
     "Chưa có camera nào"
 }

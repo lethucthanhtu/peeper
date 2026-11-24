@@ -65,4 +65,68 @@ mod tests {
             assert!(!snapshot_enabled(Some(&view(s))), "{s:?}");
         }
     }
+
+    #[test]
+    fn snapshot_show_renders_enabled_when_live_and_disabled_otherwise() {
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let id = DeviceId::lan("cam-1");
+        let ctx = egui::Context::default();
+        super::super::theme::install(&ctx);
+
+        let click = |pos: egui::Pos2, pressed: bool| egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..egui::RawInput::default()
+        };
+
+        // Disabled when tile is missing or not live: clicking emits nothing.
+        let mut btn_rect = egui::Rect::NOTHING;
+        super::super::theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let scope = ui.scope(|ui| show(ui, &state, &id));
+            assert!(scope.inner.is_empty());
+            btn_rect = scope.response.rect;
+        });
+        assert!(btn_rect.width() >= size::ICON_BUTTON);
+        assert!(btn_rect.height() >= size::ICON_BUTTON);
+
+        state.tiles.insert(id.clone(), view(StateKind::Opening));
+        let pos = btn_rect.center();
+        super::super::theme::run_headless(&ctx, click(pos, true), |ui| {
+            let _ = show(ui, &state, &id);
+        });
+        let mut msgs_disabled = Vec::new();
+        super::super::theme::run_headless(&ctx, click(pos, false), |ui| {
+            msgs_disabled = show(ui, &state, &id);
+        });
+        assert!(
+            msgs_disabled.is_empty(),
+            "clicking disabled snapshot button must not emit Msg::Snapshot"
+        );
+
+        // Enabled when live: render one frame so the click sense registers, then click.
+        state.tiles.insert(id.clone(), view(StateKind::Live));
+        super::super::theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let _ = show(ui, &state, &id);
+        });
+        super::super::theme::run_headless(&ctx, click(pos, true), |ui| {
+            let _ = show(ui, &state, &id);
+        });
+        let mut msgs_live = Vec::new();
+        super::super::theme::run_headless(&ctx, click(pos, false), |ui| {
+            msgs_live = show(ui, &state, &id);
+        });
+        assert!(matches!(msgs_live.as_slice(), [Msg::Snapshot(d)] if d == &id));
+    }
 }

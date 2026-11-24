@@ -183,6 +183,7 @@ struct PtzMemory {
     held: HeldKeys,
     speed: PtzSpeed,
     last_sent: Option<Duration>,
+    presets_open: bool,
 }
 
 /// Typed PTZ UI state owned by the app.
@@ -213,8 +214,8 @@ pub fn show(
     let ctx = ui.ctx().clone();
     let speed_now = ptz_state.speed;
     let mem = ptz_state.tiles.entry(id.clone()).or_default();
-    // Stay visible while a move runs, even if the pointer slid off the tile.
-    let show_chrome = tile.hovered || mem.last_sent.is_some();
+    // Stay visible while a move runs or the presets popup is open, even if the pointer slid off the tile.
+    let show_chrome = tile.hovered || mem.last_sent.is_some() || mem.presets_open;
 
     if controls.presets && show_chrome {
         let at = Rect::from_min_size(
@@ -222,14 +223,17 @@ pub fn show(
             egui::vec2(150.0, 28.0),
         );
         let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
-        let picked = ui
+        let (picked, is_open) = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                presets(ui, id, list)
+                presets(ui, id, list, mem.presets_open)
             })
             .inner;
+        mem.presets_open = is_open;
         if let Some(p) = picked {
             msgs.push(preset_goto(id, p));
         }
+    } else {
+        mem.presets_open = false;
     }
     if !controls.arrows {
         return msgs;
@@ -318,6 +322,9 @@ fn pad(
     let painter = ui.painter_at(tile);
     painter.circle_filled(centre, r, color::SCRIM);
     painter.circle_stroke(centre, r, Stroke::new(1.0, Color32::from_white_alpha(40)));
+    if resp.has_focus() {
+        painter.circle_stroke(centre, r, Stroke::new(2.0, color::ACCENT));
+    }
     // Light the arrows under the pointer, or being pressed.
     let lit = if pressed || resp.hovered() {
         aim
@@ -358,12 +365,12 @@ fn pad(
         (zoom_out_rect, Icon::Minus, i18n::ptz_zoom_out(), false),
     ] {
         painter.rect_filled(at, CornerRadius::same(radius::MD), color::SCRIM);
-        let down = ui
+        let btn = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
                 icons::button_sized(ui, icon, tip, true, false, side)
             })
-            .inner
-            .is_pointer_button_down_on();
+            .inner;
+        let down = btn.is_pointer_button_down_on() || btn.clicked();
         if zoom_in {
             held.zoom_in = down;
         } else {
@@ -417,23 +424,37 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }
 
-/// The presets dropdown, filled by wiring when the tile goes live; returns the preset
-/// picked this frame. A disabled placeholder shows while the list is empty.
-fn presets<'a>(ui: &mut egui::Ui, id: &DeviceId, list: &'a [Preset]) -> Option<&'a Preset> {
+/// The presets dropdown, filled by wiring when the tile goes live; returns `(picked, is_open)`.
+/// Shows a muted placeholder while the list is empty.
+fn presets<'a>(
+    ui: &mut egui::Ui,
+    id: &DeviceId,
+    list: &'a [Preset],
+    was_open: bool,
+) -> (Option<&'a Preset>, bool) {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
+    let combo = egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
         .selected_text(i18n::ptz_preset())
         .show_ui(ui, |ui| {
             if list.is_empty() {
-                ui.add_enabled(false, egui::Label::new("Chưa có điểm đặt"));
+                ui.label(egui::RichText::new("Chưa có điểm đặt").color(color::TEXT_MUTED));
             }
-            for p in list {
-                if ui.selectable_label(false, &p.name).clicked() {
+            for (i, p) in list.iter().enumerate() {
+                let item = ui.selectable_label(false, &p.name);
+                if i == 0 {
+                    theme::focus_if(ui, &item, !was_open);
+                }
+                theme::paint_focus_ring(ui, &item, radius::MD);
+                if item.clicked() {
                     picked = Some(p);
                 }
             }
         });
-    picked
+    let is_open = combo.inner.is_some();
+    let resp = combo.response.on_hover_text(i18n::ptz_preset());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::ptz_preset()));
+    theme::paint_focus_ring(ui, &resp, radius::MD);
+    (picked, is_open)
 }
 
 #[cfg(test)]
@@ -640,5 +661,136 @@ mod tests {
         let big = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
         assert_eq!(pad_radius(small), 28.0);
         assert_eq!(pad_radius(big), 48.0);
+    }
+
+    #[test]
+    fn presets_combobox_opens_cleanly_and_tracks_open_state() {
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let id = DeviceId::lan("cam-1");
+        state.presets.insert(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Cổng".into(),
+                },
+                Preset {
+                    id: PresetId::new("2"),
+                    name: "Sân".into(),
+                },
+            ],
+        );
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                presets: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let screen_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let hovered_tile = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: true,
+            keyboard: true,
+        };
+        let unhovered_tile = OverlayCtx {
+            hovered: false,
+            ..hovered_tile
+        };
+        let mut ptz_state = PtzState::default();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        let raw_with = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(screen_rect),
+            events,
+            ..egui::RawInput::default()
+        };
+
+        // Frame 1: hovered tile shows closed presets ComboBox.
+        theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
+            let msgs = show(ui, &state, &id, Some(&caps), &hovered_tile, &mut ptz_state);
+            assert!(msgs.is_empty());
+        });
+        assert!(!ptz_state.tiles[&id].presets_open);
+
+        // Frame 2 + 3: click the presets ComboBox trigger to open the popup.
+        let click_pos = egui::pos2(
+            tile_rect.min.x + space::SM + 24.0,
+            tile_rect.max.y - space::SM - 14.0,
+        );
+        theme::run_headless(
+            &ctx,
+            raw_with(vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]),
+            |ui| {
+                let _ = show(ui, &state, &id, Some(&caps), &hovered_tile, &mut ptz_state);
+            },
+        );
+        theme::run_headless(
+            &ctx,
+            raw_with(vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]),
+            |ui| {
+                let _ = show(ui, &state, &id, Some(&caps), &hovered_tile, &mut ptz_state);
+            },
+        );
+        assert!(
+            ptz_state.tiles[&id].presets_open,
+            "clicking presets ComboBox must track presets_open = true"
+        );
+
+        // Frame 4: pointer leaves tile, chrome and popup remain open.
+        theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
+            let _ = show(
+                ui,
+                &state,
+                &id,
+                Some(&caps),
+                &unhovered_tile,
+                &mut ptz_state,
+            );
+        });
+        assert!(
+            ptz_state.tiles[&id].presets_open,
+            "presets_open must stay true while popup is open even when unhovered"
+        );
+
+        // Frame 5: without presets capability, presets_open resets to false.
+        theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
+            let _ = show(ui, &state, &id, None, &unhovered_tile, &mut ptz_state);
+        });
+        assert!(!ptz_state.tiles[&id].presets_open);
+
+        // Empty preset list renders cleanly when opened.
+        let empty_id = DeviceId::lan("cam-empty");
+        theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
+            let (picked, open) = presets(ui, &empty_id, &[], false);
+            assert!(picked.is_none());
+            assert!(!open);
+        });
     }
 }

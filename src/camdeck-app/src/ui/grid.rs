@@ -15,6 +15,7 @@ use camdeck_core::ids::DeviceId;
 use camdeck_media::path::{DecodePath, TileView};
 use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream};
 
+use super::theme::{self, radius};
 use super::{GAP, TileSource, tile};
 use crate::gl_upload::TileTextures;
 use crate::state::{AppState, CameraView, Msg};
@@ -198,6 +199,7 @@ pub fn show_with(
     overlay: &mut Overlay<'_>,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
+    let popup_was_open = egui::Popup::is_any_open(&ctx);
     let mut msgs = Vec::new();
 
     if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
@@ -252,8 +254,11 @@ pub fn show_with(
         .map(|(slot, _)| *slot);
     let keyboard_slot = super::ptz::keyboard_target(hovered_slot, selected_slot);
     if let Some(fs) = state.fullscreen
+        && !popup_was_open
+        && !egui::Popup::is_any_open(&ctx)
+        && state.dialogs.open.is_none()
         && !ctx.egui_wants_keyboard_input()
-        && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         msgs.push(Msg::ToggleFullscreen(fs));
     }
@@ -277,7 +282,9 @@ pub fn show_with(
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(180.0);
                 for cam in &assignable {
-                    if ui.button(&cam.name).clicked() {
+                    let btn = ui.button(&cam.name);
+                    theme::paint_focus_ring(ui, &btn, radius::MD);
+                    if btn.clicked() {
                         msgs.push(Msg::AssignTile {
                             page: state.page,
                             slot,

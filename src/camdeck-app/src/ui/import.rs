@@ -31,6 +31,7 @@ use camdeck_lan::discovery::match_serials;
 
 use super::DialogContext;
 use super::settings::{DirRejected, accept_dir};
+use super::theme::{self, ButtonKind, DialogAction};
 use crate::state::{AppState, Msg};
 
 const IMPORT_PRESET: &str = "ezviz-h8c";
@@ -222,7 +223,7 @@ type ScanResult = Result<Vec<DiscoveredDevice>, String>;
 /// Filled by the scan task when it finishes.
 type ScanSlot = Arc<Mutex<Option<ScanResult>>>;
 
-/// Dialog-local state for Import; reset when the dialog is closed.
+/// Dialog-local state for Import; reset on explicit cancel/submit.
 #[derive(Default)]
 pub struct ImportState {
     opened: bool,
@@ -233,11 +234,16 @@ pub struct ImportState {
     ips: Vec<String>,
     scan: Option<ScanSlot>,
     found: Option<ScanResult>,
+    focus_first: bool,
 }
 
 impl ImportState {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn request_focus(&mut self) {
+        self.focus_first = true;
     }
 }
 
@@ -290,7 +296,11 @@ fn poll_scan(mem: &mut ImportState) {
 // UI
 // ---------------------------------------------------------------------------------------
 
-const RED: egui::Color32 = egui::Color32::from_rgb(220, 70, 70);
+struct DrawOutcome {
+    msgs: Vec<Msg>,
+    rescan: bool,
+    reset: bool,
+}
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -299,6 +309,7 @@ pub fn show(
     mem: &mut ImportState,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
+    let popup_was_open = egui::Popup::is_any_open(&ctx);
 
     if !mem.opened {
         open(mem, &ctx, dialogs);
@@ -310,15 +321,22 @@ pub fn show(
         ui.weak("Không có bộ quét mạng; hãy nhập địa chỉ IP thủ công.");
     }
 
-    let (msgs, rescan) = draw(ui, mem, can_scan);
-    if rescan {
+    let outcome = draw(ui, mem, can_scan, popup_was_open);
+    if outcome.reset {
+        mem.reset();
+    } else if outcome.rescan {
         start_scan(mem, &ctx, dialogs);
     }
-    msgs
+    outcome.msgs
 }
 
-/// Draws the dialog; returns the messages and whether "Quét lại" was pressed.
-fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, bool) {
+/// Draws the dialog; returns emitted messages plus whether to rescan or reset dialog state.
+fn draw(
+    ui: &mut egui::Ui,
+    mem: &mut ImportState,
+    can_scan: bool,
+    popup_was_open: bool,
+) -> DrawOutcome {
     let mut msgs = Vec::new();
     let mut rescan = false;
     let ImportState {
@@ -327,6 +345,7 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
         ips,
         scan,
         found,
+        focus_first,
         ..
     } = mem;
     let scanning = scan.is_some() && found.is_none();
@@ -336,16 +355,30 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
         other => {
             match other {
                 Some(Loaded::Failed(e)) => {
-                    ui.colored_label(RED, format!("Không đọc được dữ liệu EZVIZ Studio: {e}"));
+                    ui.colored_label(
+                        theme::color::DANGER,
+                        format!("Không đọc được dữ liệu EZVIZ Studio: {e}"),
+                    );
                 }
                 _ => {
                     ui.label("Không tìm thấy dữ liệu EZVIZ Studio.");
                 }
             }
-            if ui.button("Đóng").clicked() {
+            let clicked = theme::dialog_actions_with_focus(
+                ui,
+                &[DialogAction::primary("Đóng")],
+                std::mem::take(focus_first),
+            );
+            let mut reset = false;
+            if clicked == Some(0) || theme::dialog_enter(ui, false, popup_was_open) {
                 msgs.push(Msg::CloseDialog);
+                reset = true;
             }
-            return (msgs, false);
+            return DrawOutcome {
+                msgs,
+                rescan: false,
+                reset,
+            };
         }
     };
 
@@ -357,10 +390,21 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
     }
     if result.cameras.is_empty() {
         ui.label("Không có camera nào trong dữ liệu EZVIZ Studio.");
-        if ui.button("Đóng").clicked() {
+        let clicked = theme::dialog_actions_with_focus(
+            ui,
+            &[DialogAction::primary("Đóng")],
+            std::mem::take(focus_first),
+        );
+        let mut reset = false;
+        if clicked == Some(0) || theme::dialog_enter(ui, false, popup_was_open) {
             msgs.push(Msg::CloseDialog);
+            reset = true;
         }
-        return (msgs, false);
+        return DrawOutcome {
+            msgs,
+            rescan: false,
+            reset,
+        };
     }
 
     ui.strong(format!("Camera ({})", result.cameras.len()));
@@ -369,6 +413,7 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
         _ => &[],
     };
     let discovered = found_ips(&result.cameras, found_list);
+    let mut field_enter = false;
     egui::ScrollArea::vertical()
         .max_height(220.0)
         .show(ui, |ui| {
@@ -395,11 +440,13 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
                                         .hint_text("Địa chỉ IP")
                                         .desired_width(140.0);
                                     if invalid {
-                                        edit = edit.text_color(RED);
+                                        edit = edit.text_color(theme::color::DANGER);
                                     }
-                                    ui.add(edit);
+                                    let resp = ui.add(edit);
+                                    theme::focus_if(ui, &resp, std::mem::take(focus_first));
+                                    field_enter |= theme::text_edit_enter(ui, &resp);
                                     if invalid {
-                                        ui.colored_label(RED, "không hợp lệ");
+                                        ui.colored_label(theme::color::DANGER, "không hợp lệ");
                                     }
                                 });
                             }
@@ -441,15 +488,13 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
             ui.label("Đang quét mạng...");
         } else if let Some(Err(e)) = &*found {
             ui.colored_label(
-                RED,
+                theme::color::DANGER,
                 format!("Quét mạng thất bại: {e}. Hãy nhập địa chỉ IP thủ công."),
             );
         } else if found.is_some() {
             ui.label(format!("Tìm thấy {} thiết bị trên mạng.", found_list.len()));
         }
-        if ui
-            .add_enabled(can_scan && !scanning, egui::Button::new("Quét lại"))
-            .clicked()
+        if theme::add_button(ui, ButtonKind::Secondary, "Quét lại", can_scan && !scanning).clicked()
         {
             rescan = true;
         }
@@ -461,24 +506,35 @@ fn draw(ui: &mut egui::Ui, mem: &mut ImportState, can_scan: bool) -> (Vec<Msg>, 
         "Sẽ nhập {} camera. Camera chưa có địa chỉ IP sẽ bị bỏ qua; mật khẩu nhập sau.",
         configs.len()
     ));
-    ui.horizontal(|ui| {
-        let ready = !configs.is_empty();
-        if ui
-            .add_enabled(ready, egui::Button::new("Nhập"))
-            .on_disabled_hover_text("Cần địa chỉ IP cho ít nhất một camera.")
-            .clicked()
-        {
-            msgs.push(Msg::ImportCameras(configs, import_done(root, result)));
-            if let PhotoDir::Accepted(p) = photo {
-                msgs.push(Msg::SetSnapshotDir(Some(p)));
-            }
-            msgs.push(Msg::CloseDialog);
+    let ready = !configs.is_empty();
+    let clicked = theme::dialog_actions_with_focus(
+        ui,
+        &[
+            DialogAction::secondary("Bỏ qua"),
+            DialogAction::primary("Nhập")
+                .enabled(ready)
+                .disabled_tip("Cần địa chỉ IP cho ít nhất một camera."),
+        ],
+        std::mem::take(focus_first),
+    );
+    let mut reset = false;
+    if clicked == Some(0) {
+        msgs.push(Msg::CloseDialog);
+        reset = true;
+    } else if clicked == Some(1) || (theme::dialog_enter(ui, field_enter, popup_was_open) && ready)
+    {
+        msgs.push(Msg::ImportCameras(configs, import_done(root, result)));
+        if let PhotoDir::Accepted(p) = photo {
+            msgs.push(Msg::SetSnapshotDir(Some(p)));
         }
-        if ui.button("Bỏ qua").clicked() {
-            msgs.push(Msg::CloseDialog);
-        }
-    });
-    (msgs, rescan)
+        msgs.push(Msg::CloseDialog);
+        reset = true;
+    }
+    DrawOutcome {
+        msgs,
+        rescan,
+        reset,
+    }
 }
 
 #[cfg(test)]
@@ -721,5 +777,131 @@ mod tests {
             slots: vec![(0, "FAKESN0001".into())],
         };
         assert_eq!((l.layout_count, l.slots.len()), (4, 1));
+    }
+
+    #[test]
+    fn first_unmatched_ip_field_gets_focus_on_open() {
+        let mut mem = ImportState {
+            opened: true,
+            loaded: Some(Loaded::Ready {
+                root: PathBuf::from(r"E:\Studio"),
+                result: result(vec![
+                    cam("Cổng trước", "FAKESN0001"),
+                    cam("Sân sau", "FAKESN0002"),
+                    cam("Hành lang", "FAKESN0003"),
+                ]),
+            }),
+            ips: vec![String::new(), String::new(), String::new()],
+            found: Some(Ok(vec![DiscoveredDevice {
+                endpoint: "http://192.168.1.10:80/onvif/device_service"
+                    .parse()
+                    .unwrap(),
+                manufacturer: None,
+                model: None,
+                name: None,
+                serial: Some("FAKESN0001".into()),
+                suggested_preset: None,
+            }])),
+            ..ImportState::default()
+        };
+        mem.request_focus();
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: dialog requests focus on the first unmatched camera's IP field.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let out = draw(ui, &mut mem, false, false);
+            assert!(out.msgs.is_empty());
+        });
+        assert!(!mem.focus_first);
+
+        // Frame 2: focus takes effect on that TextEdit.
+        let mut focused = false;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let _ = draw(ui, &mut mem, false, false);
+            focused = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(
+            focused,
+            "first unmatched IP field should gain focus on open"
+        );
+
+        // Frame 3: typing text lands in the first unmatched camera's IP buffer (index 1).
+        let text_input = egui::RawInput {
+            events: vec![egui::Event::Text("192.168.1.20".into())],
+            ..egui::RawInput::default()
+        };
+        theme::run_headless(&ctx, text_input, |ui| {
+            let _ = draw(ui, &mut mem, false, false);
+        });
+        assert!(mem.ips[0].is_empty());
+        assert_eq!(mem.ips[1], "192.168.1.20");
+        assert!(mem.ips[2].is_empty());
+    }
+
+    #[test]
+    fn enter_with_valid_typed_ip_emits_import_and_close() {
+        let mut mem = ImportState {
+            opened: true,
+            loaded: Some(Loaded::Ready {
+                root: PathBuf::from(r"E:\Studio"),
+                result: result(vec![
+                    cam("Cổng trước", "FAKESN0001"),
+                    cam("Sân sau", "FAKESN0002"),
+                ]),
+            }),
+            ips: vec!["192.168.1.50".into(), String::new()],
+            found: Some(Ok(Vec::new())),
+            ..ImportState::default()
+        };
+        mem.request_focus();
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: request focus on the first IP field.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let out = draw(ui, &mut mem, false, false);
+            assert!(out.msgs.is_empty());
+            assert!(!out.reset);
+        });
+        // Frame 2: focus takes effect.
+        let mut focused = false;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let out = draw(ui, &mut mem, false, false);
+            assert!(out.msgs.is_empty());
+            focused = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(focused);
+
+        // Frame 3: pressing Enter submits the import and closes the dialog.
+        let enter_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut msgs = Vec::new();
+        let mut reset = false;
+        theme::run_headless(&ctx, enter_input, |ui| {
+            let out = draw(ui, &mut mem, false, false);
+            msgs = out.msgs;
+            reset = out.reset;
+        });
+        assert!(reset, "submitting import should reset dialog state");
+        assert_eq!(msgs.len(), 2);
+        assert!(matches!(
+            &msgs[0],
+            Msg::ImportCameras(configs, _)
+                if configs.len() == 1
+                    && configs[0].name == "Cổng trước"
+                    && configs[0].host == "192.168.1.50"
+        ));
+        assert!(matches!(&msgs[1], Msg::CloseDialog));
     }
 }

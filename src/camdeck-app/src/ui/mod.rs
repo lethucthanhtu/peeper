@@ -50,11 +50,16 @@ pub struct DialogContext<'a> {
 #[derive(Default)]
 pub struct VerifyCodeState {
     buf: String,
+    focus_first: bool,
 }
 
 impl VerifyCodeState {
     pub fn clear(&mut self) {
         self.buf.clear();
+    }
+
+    pub fn request_focus(&mut self) {
+        self.focus_first = true;
     }
 }
 
@@ -78,18 +83,26 @@ pub struct DialogsState {
 }
 
 impl DialogsState {
-    /// Resets dialog-local state when a dialog closes or switches to another dialog.
+    /// Syncs dialog-local state with the currently open dialog.
+    ///
+    /// Closing via Esc/close preserves typed non-secret form data so reopening keeps user input;
+    /// explicit cancel/submit buttons clear their own state. Verification codes are always cleared
+    /// on close, and newly opened dialogs request focus on their first field.
     pub fn sync_open(&mut self, current: Option<&Dialog>) {
         if self.last_open.as_ref() == current {
             return;
         }
-        match self.last_open.take() {
-            Some(Dialog::Settings) => self.settings.reset(),
-            Some(Dialog::AddCamera) => self.add_camera.reset(),
-            Some(Dialog::Bridges) => self.bridges.clear_buffers(),
-            Some(Dialog::Import) => self.import.reset(),
-            Some(Dialog::VerifyCode(_)) => self.verify_code.clear(),
-            None => {}
+        if matches!(self.last_open.take(), Some(Dialog::VerifyCode(_))) {
+            self.verify_code.clear();
+        }
+        if let Some(d) = current {
+            match d {
+                Dialog::Settings => self.settings.request_focus(),
+                Dialog::AddCamera => self.add_camera.request_focus(),
+                Dialog::Bridges => self.bridges.request_focus(),
+                Dialog::Import => self.import.request_focus(),
+                Dialog::VerifyCode(_) => self.verify_code.request_focus(),
+            }
         }
         self.last_open = current.cloned();
     }
@@ -167,11 +180,7 @@ const TILE_ACTION: f32 = 26.0;
 
 /// The filled accent button: one per surface, for the main action.
 pub(crate) fn primary_button(label: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(label).color(color::ON_ACCENT).strong())
-        .fill(color::ACCENT_FILL)
-        .stroke(Stroke::NONE)
-        .corner_radius(radius::MD)
-        .min_size(egui::vec2(0.0, size::ICON_BUTTON))
+    theme::button(theme::ButtonKind::Primary, label)
 }
 
 /// Draws one frame of the UI and returns the user's messages.
@@ -394,7 +403,8 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
-            if ui.add(primary_button(i18n::add_camera())).clicked() {
+            if theme::add_button(ui, theme::ButtonKind::Primary, i18n::add_camera(), true).clicked()
+            {
                 msgs.push(Msg::OpenAddCamera);
             }
             ui.add_space(space::XS);
@@ -740,18 +750,29 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32) -> Vec<Msg> {
                 // Centre the row: measure once, pad the left.
                 ui.add_space(((ui.available_width() - *row_width) / 2.0).max(0.0));
                 let start = ui.cursor().left();
-                if ui.add(primary_button(i18n::add_camera())).clicked() {
+                if theme::add_button(ui, theme::ButtonKind::Primary, i18n::add_camera(), true)
+                    .clicked()
+                {
                     msgs.push(Msg::OpenAddCamera);
                 }
-                let quiet = |label: &str| {
-                    egui::Button::new(RichText::new(label).color(color::TEXT))
-                        .corner_radius(radius::MD)
-                        .min_size(egui::vec2(0.0, size::ICON_BUTTON))
-                };
-                if ui.add(quiet(i18n::import_cameras())).clicked() {
+                if theme::add_button(
+                    ui,
+                    theme::ButtonKind::Secondary,
+                    i18n::import_cameras(),
+                    true,
+                )
+                .clicked()
+                {
                     msgs.push(Msg::OpenImport);
                 }
-                if ui.add(quiet(i18n::sign_in_ezviz())).clicked() {
+                if theme::add_button(
+                    ui,
+                    theme::ButtonKind::Secondary,
+                    i18n::sign_in_ezviz(),
+                    true,
+                )
+                .clicked()
+                {
                     msgs.push(Msg::OpenBridges);
                 }
                 *row_width = ui.min_rect().right() - start;
@@ -788,15 +809,14 @@ fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
                                 ui.allocate_exact_size(egui::vec2(8.0, 16.0), Sense::hover());
                             ui.painter().circle_filled(dot.center(), 4.0, edge);
                             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(i18n::dismiss()).color(color::TEXT),
-                                        )
-                                        .small(),
+                                let close = ui.add(
+                                    egui::Button::new(
+                                        RichText::new(i18n::dismiss()).color(color::TEXT),
                                     )
-                                    .clicked()
-                                {
+                                    .small(),
+                                );
+                                theme::paint_focus_ring(ui, &close, radius::MD);
+                                if close.clicked() {
                                     msgs.push(Msg::DismissBanner(i));
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
@@ -836,6 +856,7 @@ fn verify_code_dialog(
     mem: &mut VerifyCodeState,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
+    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
     let cam_name = state.camera(id).map_or(id.as_str(), |c| c.name.as_str());
 
     ui.set_max_width(360.0);
@@ -861,33 +882,26 @@ fn verify_code_dialog(
             .hint_text(i18n::verify_code_hint())
             .desired_width(f32::INFINITY),
     );
-    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
+    let field_enter = theme::text_edit_enter(ui, &edit);
     let can_submit = !mem.buf.trim().is_empty();
     ui.add_space(space::LG);
 
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = space::SM;
-        let submit_clicked = ui
-            .add_enabled(can_submit, primary_button(i18n::verify_code_submit()))
-            .clicked();
-        if submit_clicked || (enter && can_submit) {
-            if let Some(msg) = submit_verify_code(id, &mut mem.buf) {
-                msgs.push(msg);
-            }
-            mem.clear();
+    let actions = [
+        theme::DialogAction::secondary(i18n::cancel()),
+        theme::DialogAction::primary(i18n::verify_code_submit()).enabled(can_submit),
+    ];
+    let clicked = theme::dialog_actions(ui, &actions);
+    let enter = theme::dialog_enter(ui, field_enter, popup_was_open);
+    if clicked == Some(0) {
+        mem.clear();
+        msgs.push(Msg::CloseDialog);
+    } else if clicked == Some(1) || (enter && can_submit) {
+        if let Some(msg) = submit_verify_code(id, &mut mem.buf) {
+            msgs.push(msg);
         }
-        if ui
-            .add(
-                egui::Button::new(RichText::new(i18n::cancel()).color(color::TEXT))
-                    .corner_radius(radius::MD)
-                    .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
-            )
-            .clicked()
-        {
-            mem.clear();
-            msgs.push(Msg::CloseDialog);
-        }
-    });
+        mem.clear();
+    }
     msgs
 }
 
@@ -903,6 +917,7 @@ fn dialog(
     let Some(which) = state.dialogs.open.clone() else {
         return msgs;
     };
+    let popup_was_open = egui::Popup::is_any_open(ctx);
     let title = match which {
         Dialog::Settings => i18n::settings(),
         Dialog::AddCamera => i18n::add_camera(),
@@ -911,8 +926,9 @@ fn dialog(
         Dialog::VerifyCode(_) => i18n::verify_code_title(),
     };
     let mut open = true;
-    egui::Window::new(RichText::new(title).font(theme::font(text::TITLE)).strong())
+    egui::Window::new(title)
         .id(egui::Id::unique(("camdeck.dialog", title)))
+        .title_bar(false)
         .collapsible(false)
         .pivot(Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
@@ -921,8 +937,21 @@ fn dialog(
                 .fill(color::BG_RAISED)
                 .inner_margin(egui::Margin::same(space::LG as i8)),
         )
-        .open(&mut open)
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::font(text::TITLE))
+                        .color(color::TEXT)
+                        .strong(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icons::button(ui, Icon::Close, i18n::close_dialog(), true, false).clicked() {
+                        open = false;
+                    }
+                });
+            });
+            ui.separator();
             msgs.extend(match &which {
                 Dialog::Settings => settings::show(ui, state, dialogs, &mut dialogs_state.settings),
                 Dialog::AddCamera => {
@@ -938,9 +967,9 @@ fn dialog(
                 }
             });
         });
-    // Esc closes the dialog unless a text field is using the keyboard.
-    if !ctx.egui_wants_keyboard_input()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        && !popup_was_open
+        && !egui::Popup::is_any_open(ctx)
     {
         open = false;
     }
@@ -1071,5 +1100,164 @@ mod tests {
         dialogs_state.sync_open(Some(&Dialog::Bridges));
         dialogs_state.sync_open(Some(&Dialog::Import));
         dialogs_state.sync_open(None);
+    }
+
+    #[test]
+    fn verify_code_dialog_focuses_field_on_open_and_submits_on_enter() {
+        use camdeck_config::model::Config;
+        use secrecy::ExposeSecret;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        let id = DeviceId::bridge("ezviz", "CAM1");
+        let mut dialogs_state = DialogsState::default();
+        dialogs_state.sync_open(Some(&Dialog::VerifyCode(id.clone())));
+        dialogs_state.verify_code.buf = "FAKE12".into();
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: dialog requests focus on the code field.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = verify_code_dialog(ui, &state, &id, &mut dialogs_state.verify_code);
+            assert!(msgs.is_empty());
+        });
+        // Frame 2: focus takes effect on the code TextEdit.
+        let mut focused_after_open = false;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let _ = verify_code_dialog(ui, &state, &id, &mut dialogs_state.verify_code);
+            focused_after_open = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(focused_after_open, "first field should gain focus on open");
+
+        // Frame 3: pressing Enter submits the verification code.
+        let enter_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut sent = Vec::new();
+        theme::run_headless(&ctx, enter_input, |ui| {
+            sent = verify_code_dialog(ui, &state, &id, &mut dialogs_state.verify_code);
+        });
+        assert!(matches!(
+            sent.as_slice(),
+            [Msg::SubmitVerificationCode(d, s)] if d == &id && s.expose_secret() == "FAKE12"
+        ));
+        assert!(dialogs_state.verify_code.buf.is_empty());
+    }
+
+    #[test]
+    fn dialog_escape_closes_dialog_and_keeps_typed_data_unless_popup_open() {
+        use camdeck_config::model::Config;
+        use camdeck_core::secret::InMemorySecretStore;
+
+        struct EmptyTiles;
+        impl TileSource for EmptyTiles {
+            fn view(&self, _id: &DeviceId) -> Option<TileView> {
+                None
+            }
+            fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+                None
+            }
+            fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+            fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+            fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+                None
+            }
+        }
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        state.dialogs.open = Some(Dialog::AddCamera);
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: bridges::StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+        let mut dialogs_state = DialogsState::default();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Open dialog and type into AddCamera form.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let _ = dialog(
+                ui.ctx(),
+                &state,
+                &EmptyTiles,
+                &dialogs_ctx,
+                &mut dialogs_state,
+            );
+        });
+        dialogs_state
+            .add_camera
+            .set_typed_name_for_test("Cổng trước");
+
+        // When a popup is open, Escape must NOT close the dialog.
+        let popup_id = egui::Id::unique("test.inner.popup");
+        egui::Popup::open_id(&ctx, popup_id);
+        let esc_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut msgs_with_popup = Vec::new();
+        theme::run_headless(&ctx, esc_input.clone(), |ui| {
+            msgs_with_popup = dialog(
+                ui.ctx(),
+                &state,
+                &EmptyTiles,
+                &dialogs_ctx,
+                &mut dialogs_state,
+            );
+        });
+        assert!(
+            msgs_with_popup.is_empty(),
+            "Esc with open popup should not close the dialog"
+        );
+        egui::Popup::close_id(&ctx, popup_id);
+
+        // With no popup open, Escape closes the dialog and keeps typed data.
+        let mut msgs = Vec::new();
+        theme::run_headless(&ctx, esc_input, |ui| {
+            msgs = dialog(
+                ui.ctx(),
+                &state,
+                &EmptyTiles,
+                &dialogs_ctx,
+                &mut dialogs_state,
+            );
+        });
+        assert!(matches!(msgs.as_slice(), [Msg::CloseDialog]));
+        dialogs_state.sync_open(None);
+        assert_eq!(
+            dialogs_state.add_camera.typed_name_for_test(),
+            "Cổng trước",
+            "Esc close must preserve typed data"
+        );
     }
 }

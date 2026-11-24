@@ -12,7 +12,7 @@ use eframe::egui;
 
 use camdeck_core::caps::DecodeMode;
 
-use super::DialogContext;
+use super::{DialogContext, theme};
 use crate::state::{AppState, Msg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,11 +69,16 @@ pub struct SettingsState {
     input: String,
     loaded: bool,
     error: Option<DirRejected>,
+    focus_first: bool,
 }
 
 impl SettingsState {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn request_focus(&mut self) {
+        self.focus_first = true;
     }
 }
 
@@ -86,6 +91,7 @@ pub fn show(
     mem: &mut SettingsState,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
+    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
 
     ui.strong("Giải mã video");
     ui.horizontal(|ui| {
@@ -110,26 +116,28 @@ pub fn show(
         mem.input = state.snapshot_dir().display().to_string();
         mem.loaded = true;
     }
-    ui.add(egui::TextEdit::singleline(&mut mem.input).desired_width(360.0));
-    ui.horizontal(|ui| {
-        if ui.button("Áp dụng").clicked() {
-            match snapshot_dir_msg(&mem.input) {
-                Ok(msg) => {
-                    mem.error = None;
-                    msgs.push(msg);
-                }
-                Err(e) => mem.error = Some(e),
+    let edit = ui.add(egui::TextEdit::singleline(&mut mem.input).desired_width(360.0));
+    theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
+    let field_enter = theme::text_edit_enter(ui, &edit);
+    let actions = [
+        theme::DialogAction::secondary("Mặc định").enabled(custom),
+        theme::DialogAction::primary("Áp dụng"),
+    ];
+    let clicked = theme::dialog_actions(ui, &actions);
+    let apply = clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open);
+    if apply {
+        match snapshot_dir_msg(&mem.input) {
+            Ok(msg) => {
+                mem.error = None;
+                msgs.push(msg);
             }
+            Err(e) => mem.error = Some(e),
         }
-        if ui
-            .add_enabled(custom, egui::Button::new("Mặc định"))
-            .clicked()
-        {
-            mem.error = None;
-            mem.loaded = false;
-            msgs.push(Msg::SetSnapshotDir(None));
-        }
-    });
+    } else if clicked == Some(0) {
+        mem.error = None;
+        mem.loaded = false;
+        msgs.push(Msg::SetSnapshotDir(None));
+    }
     if let Some(e) = mem.error {
         ui.colored_label(egui::Color32::RED, rejected_text(e));
     }
@@ -210,5 +218,91 @@ mod tests {
             snapshot_dir_msg(r"C:\Pictures").unwrap_err(),
             DirRejected::SystemDrive
         );
+    }
+
+    #[test]
+    fn request_focus_focuses_snapshot_dir_and_enter_submits() {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        #[cfg(windows)]
+        let target = r"E:\CamDeckSnapshots";
+        #[cfg(not(windows))]
+        let target = "/tmp/camdeck-snapshots";
+
+        let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        state.settings.snapshot_dir = Some(PathBuf::from(target));
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: super::super::bridges::StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+
+        let mut mem = SettingsState::default();
+        mem.request_focus();
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Frame 1: show() requests focus on the snapshot dir TextEdit.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &mut mem);
+            assert!(msgs.is_empty());
+        });
+        assert!(!mem.focus_first);
+
+        // Frame 2: focus takes effect on the snapshot dir TextEdit.
+        let mut focused_after_open = false;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let msgs = show(ui, &state, &dialogs_ctx, &mut mem);
+            assert!(msgs.is_empty());
+            focused_after_open = ui.memory(|m| m.focused().is_some());
+        });
+        assert!(
+            focused_after_open,
+            "snapshot dir field should gain focus after request_focus"
+        );
+
+        // Frame 3: pressing Enter submits Msg::SetSnapshotDir(Some(...)).
+        let enter_input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut sent = Vec::new();
+        theme::run_headless(&ctx, enter_input, |ui| {
+            sent = show(ui, &state, &dialogs_ctx, &mut mem);
+        });
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [Msg::SetSnapshotDir(Some(p))] if p == Path::new(target)
+            ),
+            "expected SetSnapshotDir(Some({target})), got {sent:?}"
+        );
+        assert!(mem.error.is_none());
     }
 }

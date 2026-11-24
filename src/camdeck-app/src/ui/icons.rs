@@ -30,6 +30,7 @@ pub enum Icon {
     Warning,
     CloudOff,
     Video,
+    Close,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -206,6 +207,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 vec![p(11.0, 7.0), p(14.5, 5.0), p(14.5, 11.0), p(11.0, 9.0)],
                 st,
             ));
+        }
+        Icon::Close => {
+            line(&[(3.5, 3.5), (12.5, 12.5)]);
+            line(&[(12.5, 3.5), (3.5, 12.5)]);
         }
     }
 }

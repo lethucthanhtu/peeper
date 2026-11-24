@@ -175,6 +175,7 @@ pub fn show(
 
     if !ctx.egui_wants_keyboard_input()
         && state.dialogs.open.is_none()
+        && !egui::Popup::is_any_open(&ctx)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         msgs.push(Msg::ClosePlayback);
@@ -278,23 +279,22 @@ fn top_bar(
                         }
 
                         let is_today = pb.day == today_day;
-                        if ui
-                            .add_enabled(
-                                !is_today,
-                                egui::Button::new(
-                                    RichText::new(i18n::playback_today())
-                                        .font(theme::font(text::CAPTION))
-                                        .color(if is_today {
-                                            color::TEXT_FAINT
-                                        } else {
-                                            color::TEXT
-                                        }),
-                                )
-                                .corner_radius(radius::MD)
-                                .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
+                        let today_resp = ui.add_enabled(
+                            !is_today,
+                            egui::Button::new(
+                                RichText::new(i18n::playback_today())
+                                    .font(theme::font(text::CAPTION))
+                                    .color(if is_today {
+                                        color::TEXT_FAINT
+                                    } else {
+                                        color::TEXT
+                                    }),
                             )
-                            .clicked()
-                        {
+                            .corner_radius(radius::MD)
+                            .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
+                        );
+                        theme::paint_focus_ring(ui, &today_resp, radius::MD);
+                        if today_resp.clicked() {
                             msgs.push(Msg::PlaybackSelectDay {
                                 day: today_day,
                                 day_start_unix: today_start,
@@ -670,7 +670,9 @@ fn state_card(
                                 .corner_radius(radius::MD)
                                 .min_size(egui::vec2(0.0, size::ICON_BUTTON))
                         };
-                        if ui.add(btn).clicked() {
+                        let resp = ui.add(btn);
+                        theme::paint_focus_ring(ui, &resp, radius::MD);
+                        if resp.clicked() {
                             msgs.push(msg);
                         }
                     }
@@ -790,7 +792,9 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                                 })
                                 .corner_radius(radius::SM)
                                 .min_size(egui::vec2(0.0, 22.0));
-                                if ui.add(btn).clicked() {
+                                let chip_resp = ui.add(btn);
+                                theme::paint_focus_ring(ui, &chip_resp, radius::SM);
+                                if chip_resp.clicked() {
                                     msgs.push(Msg::PlaybackPlay {
                                         from_unix: s,
                                         to_unix: e,
