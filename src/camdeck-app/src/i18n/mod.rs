@@ -191,6 +191,11 @@ define_keys! {
     Fullscreen,
     ExitFullscreen,
     RemoveFromGrid,
+    AudioUnmute,
+    AudioMute,
+    AudioFailed,
+    TileMore,
+    AudioVolume,
     Dismiss,
     CloseDialog,
     Cancel,
@@ -878,6 +883,30 @@ pub fn exit_fullscreen() -> &'static str {
 /// Empties a grid slot; the camera stays configured.
 pub fn remove_from_grid() -> &'static str {
     t(Key::RemoveFromGrid)
+}
+
+/// Speaker button of a muted tile.
+pub fn audio_unmute() -> &'static str {
+    t(Key::AudioUnmute)
+}
+
+/// Speaker button of the tile that plays.
+pub fn audio_mute() -> &'static str {
+    t(Key::AudioMute)
+}
+
+/// Speaker button when the sound output could not start.
+pub fn audio_failed() -> &'static str {
+    t(Key::AudioFailed)
+}
+
+/// Tile overflow menu button.
+pub fn tile_more() -> &'static str {
+    t(Key::TileMore)
+}
+
+pub fn audio_volume() -> &'static str {
+    t(Key::AudioVolume)
 }
 
 pub fn cameras() -> &'static str {

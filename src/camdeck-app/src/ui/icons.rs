@@ -31,6 +31,10 @@ pub enum Icon {
     CloudOff,
     Video,
     Close,
+    Speaker,
+    SpeakerMuted,
+    /// Three dots: the tile overflow menu.
+    More,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -211,6 +215,31 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
         Icon::Close => {
             line(&[(3.5, 3.5), (12.5, 12.5)]);
             line(&[(12.5, 3.5), (3.5, 12.5)]);
+        }
+        Icon::Speaker | Icon::SpeakerMuted => {
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    p(1.5, 6.0),
+                    p(4.5, 6.0),
+                    p(8.5, 2.5),
+                    p(8.5, 13.5),
+                    p(4.5, 10.0),
+                    p(1.5, 10.0),
+                ],
+                st,
+            ));
+            if icon == Icon::Speaker {
+                line(&[(10.5, 6.0), (11.5, 8.0), (10.5, 10.0)]);
+                line(&[(12.5, 4.0), (14.5, 8.0), (12.5, 12.0)]);
+            } else {
+                line(&[(10.5, 5.5), (15.0, 10.5)]);
+                line(&[(15.0, 5.5), (10.5, 10.5)]);
+            }
+        }
+        Icon::More => {
+            for x in [3.5, 8.0, 12.5] {
+                painter.circle_filled(p(x, 8.0), 1.3 * s, fg);
+            }
         }
     }
 }

@@ -327,6 +327,8 @@ pub mod size {
     pub const DIALOG_BUTTON_MIN_W: f32 = 72.0;
     pub const TILE_BAR_H: f32 = 30.0;
     pub const TILE_GAP: f32 = 4.0;
+    /// Minimum width of a popup menu (tile assignment, tile overflow).
+    pub const MENU_MIN_W: f32 = 180.0;
 }
 
 /// Visual role of a button across dialogs and panels.

@@ -115,6 +115,25 @@ pub enum PlaybackStatus {
     Failed(String),
 }
 
+/// Tile audio (ADR-0015): at most one tile plays, every tile starts muted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AudioState {
+    /// The one unmuted tile.
+    pub on: Option<DeviceId>,
+    /// Volume per tile in `0.0..=1.0`, for this session only.
+    volumes: HashMap<DeviceId, f32>,
+}
+
+impl AudioState {
+    pub fn plays(&self, id: &DeviceId) -> bool {
+        self.on.as_ref() == Some(id)
+    }
+
+    pub fn volume(&self, id: &DeviceId) -> f32 {
+        self.volumes.get(id).copied().unwrap_or(1.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaybackState {
     pub device: DeviceId,
@@ -195,6 +214,12 @@ pub enum Msg {
     Snapshot(DeviceId),
     /// Starts or stops recording a live tile.
     ToggleRecord(DeviceId),
+    /// Unmutes a tile (muting the one that played) or mutes it.
+    ToggleAudio(DeviceId),
+    /// Volume of a tile's audio, `0.0..=1.0`.
+    SetVolume(DeviceId, f32),
+    /// The tile was hidden or paused: its audio stops and stays muted.
+    StopAudio(DeviceId),
     Recording(DeviceId, RecordEvent),
     OpenSettings,
     OpenAddCamera,
@@ -304,6 +329,7 @@ pub struct AppState {
     pub playback: Option<PlaybackState>,
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
+    pub audio: AudioState,
     playback_seq: u64,
 }
 
@@ -336,6 +362,7 @@ impl AppState {
             presets: HashMap::new(),
             playback: None,
             recordings: HashMap::new(),
+            audio: AudioState::default(),
             playback_seq: 0,
         };
         s.normalize_layout();
@@ -513,6 +540,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.chosen.remove(&id);
             state.presets.remove(&id);
             state.recordings.remove(&id);
+            state.audio.volumes.remove(&id);
+            if state.audio.plays(&id) {
+                state.audio.on = None;
+            }
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -726,6 +757,28 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::ToggleAudio(id) => {
+            if state.camera(&id).is_some() {
+                state.audio.on = if state.audio.plays(&id) {
+                    None
+                } else {
+                    Some(id)
+                };
+            }
+            Vec::new()
+        }
+        Msg::SetVolume(id, v) => {
+            if state.camera(&id).is_some() && v.is_finite() {
+                state.audio.volumes.insert(id, v.clamp(0.0, 1.0));
+            }
+            Vec::new()
+        }
+        Msg::StopAudio(id) => {
+            if state.audio.plays(&id) {
+                state.audio.on = None;
+            }
+            Vec::new()
+        }
         Msg::ShellActivate => vec![Effect::ActivateWindow],
         Msg::Resumed => vec![Effect::ResumeAll],
         Msg::OpenPlayback {
@@ -736,6 +789,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.camera(&device).is_none() {
                 return Vec::new();
             }
+            // Playback hides every live tile, so their audio stops.
+            state.audio.on = None;
             state.playback_seq += 1;
             let request_id = state.playback_seq;
             state.playback = Some(PlaybackState {
@@ -879,6 +934,76 @@ mod tests {
             "192.0.2.10",
         ));
         AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    #[test]
+    fn only_one_tile_plays_audio_at_a_time() {
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let mut st = state_with(&a);
+        st.cameras.push(CameraView {
+            id: b.clone(),
+            ..st.cameras[0].clone()
+        });
+        assert_eq!(st.audio.on, None, "every tile starts muted");
+
+        assert!(update(&mut st, Msg::ToggleAudio(a.clone())).is_empty());
+        assert!(st.audio.plays(&a));
+        // Unmuting another tile mutes the first.
+        update(&mut st, Msg::ToggleAudio(b.clone()));
+        assert!(st.audio.plays(&b) && !st.audio.plays(&a));
+        // Toggling the playing tile mutes it.
+        update(&mut st, Msg::ToggleAudio(b.clone()));
+        assert_eq!(st.audio.on, None);
+        // Unknown tiles are ignored.
+        update(&mut st, Msg::ToggleAudio(DeviceId::lan("missing")));
+        assert_eq!(st.audio.on, None);
+    }
+
+    #[test]
+    fn hidden_removed_or_playback_mutes_the_playing_tile() {
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let mut st = state_with(&a);
+
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        // Another tile hiding changes nothing.
+        update(&mut st, Msg::StopAudio(b));
+        assert!(st.audio.plays(&a));
+        update(&mut st, Msg::StopAudio(a.clone()));
+        assert_eq!(st.audio.on, None, "a hidden tile stays muted");
+
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        update(
+            &mut st,
+            Msg::OpenPlayback {
+                device: a.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            },
+        );
+        assert_eq!(st.audio.on, None, "playback hides the live tiles");
+
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        update(&mut st, Msg::SetVolume(a.clone(), 0.4));
+        update(&mut st, Msg::RemoveCamera(a.clone()));
+        assert_eq!(st.audio.on, None);
+        assert_eq!(st.audio.volume(&a), 1.0, "volume is forgotten too");
+    }
+
+    #[test]
+    fn volume_is_per_tile_and_clamped() {
+        let a = DeviceId::lan("a");
+        let mut st = state_with(&a);
+        assert_eq!(st.audio.volume(&a), 1.0);
+        update(&mut st, Msg::SetVolume(a.clone(), 0.25));
+        assert_eq!(st.audio.volume(&a), 0.25);
+        update(&mut st, Msg::SetVolume(a.clone(), 3.0));
+        assert_eq!(st.audio.volume(&a), 1.0);
+        update(&mut st, Msg::SetVolume(a.clone(), f32::NAN));
+        assert_eq!(st.audio.volume(&a), 1.0);
+        update(&mut st, Msg::SetVolume(DeviceId::lan("missing"), 0.1));
+        assert_eq!(st.audio.volume(&DeviceId::lan("missing")), 1.0);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use camdeck_core::ids::DeviceId;
 use camdeck_media::path::{DecodePath, TileView};
 use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream};
 
-use super::theme::{self, radius};
+use super::theme::{self, radius, size};
 use super::{GAP, TileSource, tile};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
@@ -156,6 +156,13 @@ pub struct OverlayCtx {
 pub type Overlay<'a> =
     dyn FnMut(&mut egui::Ui, &DeviceId, &OverlayCtx, Option<&Capabilities>) -> Vec<Msg> + 'a;
 
+impl GridMemory {
+    /// The tile was last told it is visible.
+    pub fn shown(&self, id: &DeviceId) -> bool {
+        self.visible.get(id).copied().unwrap_or(false)
+    }
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     frame: &mut eframe::Frame,
@@ -281,7 +288,7 @@ pub fn show_with(
                 msgs.push(Msg::ToggleFullscreen(slot));
             }
             egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(180.0);
+                ui.set_min_width(size::MENU_MIN_W);
                 for cam in &assignable {
                     let btn = ui.button(&cam.name);
                     theme::paint_focus_ring(ui, &btn, radius::MD);

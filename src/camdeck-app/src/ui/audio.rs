@@ -1,0 +1,218 @@
+//! UI: the speaker button and volume of one tile (ADR-0015).
+//!
+//! [`AudioState`](crate::state::AudioState) says which tile is unmuted; [`sync`] pushes that to
+//! the tiles every frame, so a restarted tile picks it up, and mutes a tile that went hidden.
+//! A tile whose stream carries no audio shows neither the button nor the volume.
+
+use eframe::egui;
+
+use camdeck_core::ids::DeviceId;
+
+use super::TileSource;
+use super::icons::{self, Icon};
+use super::theme::{self, radius, size};
+use crate::i18n;
+use crate::state::{AppState, Msg};
+
+/// What the tile's audio output can do, from the tile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TileAudio {
+    /// The stream carries no audio (yet).
+    #[default]
+    None,
+    Ready,
+    /// The sound output failed to start or broke.
+    Failed,
+}
+
+/// What the speaker button of a tile shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeakerButton {
+    /// No audio: no button.
+    Hidden,
+    Unmute,
+    Mute,
+    /// Unmuted but the output failed: a warning that mutes on click.
+    Failed,
+}
+
+pub fn speaker_button(state: &AppState, id: &DeviceId, audio: TileAudio) -> SpeakerButton {
+    match (audio, state.audio.plays(id)) {
+        (TileAudio::None, _) => SpeakerButton::Hidden,
+        (_, false) => SpeakerButton::Unmute,
+        (TileAudio::Ready, true) => SpeakerButton::Mute,
+        (TileAudio::Failed, true) => SpeakerButton::Failed,
+    }
+}
+
+/// Tells every tile whether it plays and at what volume; `shown` says which tiles are on screen.
+/// Returns [`Msg::StopAudio`] for the unmuted tile once it is hidden.
+pub fn sync(
+    state: &AppState,
+    tiles: &dyn TileSource,
+    shown: impl Fn(&DeviceId) -> bool,
+) -> Vec<Msg> {
+    let mut out = Vec::new();
+    for cam in &state.cameras {
+        let plays = state.audio.plays(&cam.id);
+        let visible = shown(&cam.id);
+        tiles.set_audio(&cam.id, plays && visible, state.audio.volume(&cam.id));
+        if plays && !visible {
+            out.push(Msg::StopAudio(cam.id.clone()));
+        }
+    }
+    out
+}
+
+/// The speaker button, then the overflow button holding the volume slider (right to left).
+pub fn show_sized(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: &DeviceId,
+    audio: TileAudio,
+    side: f32,
+) -> Vec<Msg> {
+    let mut out = Vec::new();
+    let (icon, tip, active) = match speaker_button(state, id, audio) {
+        SpeakerButton::Hidden => return out,
+        SpeakerButton::Unmute => (Icon::SpeakerMuted, i18n::audio_unmute(), false),
+        SpeakerButton::Mute => (Icon::Speaker, i18n::audio_mute(), true),
+        SpeakerButton::Failed => (Icon::Warning, i18n::audio_failed(), true),
+    };
+    if icons::button_sized(ui, icon, tip, true, active, side).clicked() {
+        out.push(Msg::ToggleAudio(id.clone()));
+    }
+    let more = icons::button_sized(ui, Icon::More, i18n::tile_more(), true, false, side);
+    egui::Popup::menu(&more).show(|ui| {
+        ui.set_min_width(size::MENU_MIN_W);
+        let mut pct = (state.audio.volume(id) * 100.0).round();
+        let slider = ui.add(
+            egui::Slider::new(&mut pct, 0.0..=100.0)
+                .suffix("%")
+                .text(i18n::audio_volume()),
+        );
+        theme::paint_focus_ring(ui, &slider, radius::MD);
+        if slider.changed() {
+            out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+        }
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    use camdeck_config::model::{CameraConfig, Config, Layout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_core::caps::Capabilities;
+    use camdeck_core::frame::{DecodedFrame, TileSize};
+    use camdeck_core::ids::{PresetKey, ProviderId};
+    use camdeck_media::path::TileView;
+
+    use super::*;
+    use crate::state::update;
+
+    fn state(ids: &[&DeviceId]) -> AppState {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        for id in ids {
+            cfg.camera.push(CameraConfig::new(
+                (*id).clone(),
+                "Front",
+                ProviderId::new("lan"),
+                PresetKey::new("generic"),
+                "192.0.2.10",
+            ));
+        }
+        AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    /// Records the last `set_audio` per device.
+    #[derive(Default)]
+    struct Fake {
+        set: RefCell<Vec<(DeviceId, bool, f32)>>,
+    }
+
+    impl TileSource for Fake {
+        fn view(&self, _id: &DeviceId) -> Option<TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+            None
+        }
+        fn set_audio(&self, id: &DeviceId, on: bool, volume: f32) {
+            self.set.borrow_mut().push((id.clone(), on, volume));
+        }
+    }
+
+    #[test]
+    fn button_shows_only_for_tiles_with_audio() {
+        let a = DeviceId::lan("a");
+        let mut st = state(&[&a]);
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::None),
+            SpeakerButton::Hidden
+        );
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Ready),
+            SpeakerButton::Unmute
+        );
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Ready),
+            SpeakerButton::Mute
+        );
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Failed),
+            SpeakerButton::Failed
+        );
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::None),
+            SpeakerButton::Hidden
+        );
+    }
+
+    #[test]
+    fn sync_enables_only_the_unmuted_visible_tile() {
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let mut st = state(&[&a, &b]);
+        let tiles = Fake::default();
+
+        // All muted: nothing is enabled.
+        assert!(sync(&st, &tiles, |_| true).is_empty());
+        assert!(tiles.set.borrow().iter().all(|(_, on, _)| !on));
+
+        update(&mut st, Msg::ToggleAudio(b.clone()));
+        update(&mut st, Msg::SetVolume(b.clone(), 0.5));
+        tiles.set.borrow_mut().clear();
+        assert!(sync(&st, &tiles, |_| true).is_empty());
+        assert_eq!(
+            *tiles.set.borrow(),
+            vec![(a.clone(), false, 1.0), (b.clone(), true, 0.5)]
+        );
+    }
+
+    #[test]
+    fn a_hidden_unmuted_tile_stops_and_is_muted() {
+        let a = DeviceId::lan("a");
+        let mut st = state(&[&a]);
+        let tiles = Fake::default();
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+
+        let msgs = sync(&st, &tiles, |_| false);
+        assert_eq!(tiles.set.borrow().as_slice(), &[(a.clone(), false, 1.0)]);
+        assert!(matches!(msgs.as_slice(), [Msg::StopAudio(id)] if *id == a));
+        for m in msgs {
+            update(&mut st, m);
+        }
+        assert_eq!(st.audio.on, None);
+    }
+}

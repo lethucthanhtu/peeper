@@ -4,6 +4,7 @@
 //! centre, toasts bottom-right and dialogs centred. See `docs/design/ui-redesign.md`.
 
 pub mod add_camera;
+pub mod audio;
 pub mod bridges;
 pub mod grid;
 pub mod icons;
@@ -171,6 +172,12 @@ pub trait TileSource {
     fn playback_via_cloud(&self, _id: &DeviceId) -> bool {
         false
     }
+    /// Whether the tile's stream carries audio and its output works.
+    fn audio(&self, _id: &DeviceId) -> audio::TileAudio {
+        audio::TileAudio::None
+    }
+    /// Plays (`on`) or mutes the tile's audio. Muted tiles hold no decoder or output.
+    fn set_audio(&self, _id: &DeviceId, _on: bool, _volume: f32) {}
 }
 
 pub(crate) const GAP: f32 = size::TILE_GAP;
@@ -268,7 +275,7 @@ pub fn draw(
                                caps: Option<&Capabilities>| {
                 let mut out = Vec::new();
                 if tile.hovered {
-                    out.extend(tile_actions(ui, state, id, tile));
+                    out.extend(tile_actions(ui, state, id, tile, tiles.audio(id)));
                 }
                 out.extend(ptz::show(ui, state, id, caps, tile, ptz_state));
                 out
@@ -282,20 +289,25 @@ pub fn draw(
                 &mut overlay,
             ));
         });
+    let grid = &ui_state.grid;
+    msgs.extend(audio::sync(state, tiles, |id| {
+        state.playback.is_none() && grid.shown(id)
+    }));
     msgs
 }
 
-/// Remove-from-grid, fullscreen, snapshot, record and playback, top-right of a hovered tile,
-/// inside its name bar.
+/// Overflow, speaker, playback, record, snapshot, fullscreen and remove-from-grid, top-right of
+/// a hovered tile, inside its name bar. Speaker and overflow show only when the stream has audio.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
     id: &DeviceId,
     tile: &grid::OverlayCtx,
+    tile_audio: audio::TileAudio,
 ) -> Vec<Msg> {
     let mut out = Vec::new();
     let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 160.0, tile.rect.top()),
+        egui::pos2(tile.rect.right() - 220.0, tile.rect.top()),
         egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
     );
     ui.scope_builder(
@@ -340,6 +352,7 @@ fn tile_actions(
                     day_start_unix,
                 });
             }
+            out.extend(audio::show_sized(ui, state, id, tile_audio, TILE_ACTION));
         },
     );
     out
@@ -1153,12 +1166,18 @@ mod tests {
         theme::install(&ctx);
         // egui hit-tests against the previous frame's widgets, so lay the bar out first.
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            let _ = tile_actions(ui, &state, &id, &tile);
+            let _ = tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready);
         });
         let mut got = Vec::new();
         for pressed in [true, false] {
             theme::run_headless(&ctx, grid::tests::click_frame(x, pressed), |ui| {
-                got.extend(tile_actions(ui, &state, &id, &tile));
+                got.extend(tile_actions(
+                    ui,
+                    &state,
+                    &id,
+                    &tile,
+                    audio::TileAudio::Ready,
+                ));
             });
         }
         assert!(

@@ -27,6 +27,7 @@ use super::runtime::Notifier;
 use super::{CloudDevices, PtzRoute, match_cloud_playback_by_serial, ptz_route};
 use crate::state::{Msg, PtzCmd, RecordEvent};
 use crate::ui::TileSource;
+use crate::ui::audio::TileAudio;
 use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
 /// Where the PTZ of LAN tile `dev` goes now: the cloud device that stands in for a LAN
@@ -609,6 +610,30 @@ impl TileSource for Tiles {
                 .serial(id)
                 .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
                 .is_some()
+    }
+
+    fn audio(&self, id: &DeviceId) -> TileAudio {
+        let Some(tap) = self.handles.get(id).map(|h| h.audio()) else {
+            return TileAudio::None;
+        };
+        if tap.codec().is_none() {
+            TileAudio::None
+        } else if tap.enabled() && tap.failed() {
+            TileAudio::Failed
+        } else {
+            TileAudio::Ready
+        }
+    }
+
+    /// Cheap per frame: atomics, and the player starts or stops only on a change.
+    fn set_audio(&self, id: &DeviceId, on: bool, volume: f32) {
+        if let Some(h) = self.handles.get(id) {
+            let tap = h.audio();
+            tap.set_volume(volume);
+            if tap.enabled() != on {
+                tap.set_enabled(on);
+            }
+        }
     }
 }
 
