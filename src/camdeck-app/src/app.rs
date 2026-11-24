@@ -15,6 +15,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 use camdeck_config::paths::DataDir;
+use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Discovery;
 
 use crate::single_instance::{Guard, ShellEvent};
@@ -120,6 +121,9 @@ impl CamDeckApp {
                 ShellEvent::Activate => Msg::ShellActivate,
                 ShellEvent::Resumed => Msg::Resumed,
             }));
+        }
+        for dev_str in crate::notify_toast::take_pending_activations() {
+            msgs.push(Msg::ToastActivated(DeviceId::new(dev_str)));
         }
         msgs.extend(self.rt.drain_msgs());
         msgs.extend(self.rt.tiles.drain_updates());

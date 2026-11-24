@@ -255,6 +255,130 @@ pub fn show(
     msgs.extend(record_dir_row(ui, state, &mut mem.record));
     ui.separator();
 
+    ui.strong(i18n::t(Key::SettingsNotifications));
+    let mut notif_cfg = state.settings.notifications.clone();
+    let mut notif_changed = false;
+
+    if ui
+        .checkbox(
+            &mut notif_cfg.enabled,
+            i18n::t(Key::SettingsNotificationsEnabled),
+        )
+        .changed()
+    {
+        notif_changed = true;
+    }
+
+    if notif_cfg.enabled {
+        ui.add_space(theme::space::XS);
+        let mut dnd_enabled = notif_cfg.dnd.is_some();
+        if ui
+            .checkbox(&mut dnd_enabled, i18n::t(Key::SettingsNotificationsDnd))
+            .changed()
+        {
+            if dnd_enabled {
+                notif_cfg.dnd = Some(camdeck_config::model::DndSchedule {
+                    start: (22, 0),
+                    end: (7, 0),
+                });
+            } else {
+                notif_cfg.dnd = None;
+            }
+            notif_changed = true;
+        }
+
+        if let Some(dnd) = &mut notif_cfg.dnd {
+            ui.horizontal(|ui| {
+                ui.label(i18n::t(Key::SettingsNotificationsDndRange));
+                let mut s_h = dnd.start.0;
+                let mut s_m = dnd.start.1;
+                let mut e_h = dnd.end.0;
+                let mut e_m = dnd.end.1;
+                if ui
+                    .add(egui::DragValue::new(&mut s_h).range(0..=23))
+                    .changed()
+                {
+                    dnd.start.0 = s_h;
+                    notif_changed = true;
+                }
+                ui.label(":");
+                if ui
+                    .add(egui::DragValue::new(&mut s_m).range(0..=59))
+                    .changed()
+                {
+                    dnd.start.1 = s_m;
+                    notif_changed = true;
+                }
+                ui.label("–");
+                if ui
+                    .add(egui::DragValue::new(&mut e_h).range(0..=23))
+                    .changed()
+                {
+                    dnd.end.0 = e_h;
+                    notif_changed = true;
+                }
+                ui.label(":");
+                if ui
+                    .add(egui::DragValue::new(&mut e_m).range(0..=59))
+                    .changed()
+                {
+                    dnd.end.1 = e_m;
+                    notif_changed = true;
+                }
+            });
+        }
+
+        egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsKinds))
+            .id_salt("camdeck.settings.notif_kinds")
+            .default_open(false)
+            .show(ui, |ui| {
+                let standard_kinds = [
+                    ("motion", Key::EventKindMotion),
+                    ("person", Key::EventKindPerson),
+                    ("vehicle", Key::EventKindVehicle),
+                    ("sound", Key::EventKindSound),
+                    ("doorbell", Key::EventKindDoorbell),
+                ];
+                ui.horizontal_wrapped(|ui| {
+                    for (kind_str, key) in standard_kinds {
+                        let mut enabled = notif_cfg.kinds.iter().any(|k| k == kind_str);
+                        if ui.checkbox(&mut enabled, i18n::t(key)).changed() {
+                            if enabled {
+                                if !notif_cfg.kinds.iter().any(|k| k == kind_str) {
+                                    notif_cfg.kinds.push(kind_str.into());
+                                }
+                            } else {
+                                notif_cfg.kinds.retain(|k| k != kind_str);
+                            }
+                            notif_changed = true;
+                        }
+                    }
+                });
+            });
+
+        if !state.cameras.is_empty() {
+            egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsCameras))
+                .id_salt("camdeck.settings.notif_cameras")
+                .default_open(false)
+                .show(ui, |ui| {
+                    for cam in &state.cameras {
+                        let cam_id_str = cam.id.as_str();
+                        let mut enabled =
+                            notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
+                        if ui.checkbox(&mut enabled, &cam.name).changed() {
+                            notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
+                            notif_changed = true;
+                        }
+                    }
+                });
+        }
+    }
+
+    if notif_changed {
+        msgs.push(Msg::SetNotificationConfig(notif_cfg));
+    }
+    ui.separator();
+
     // The id is language independent so switching language keeps the section open or closed.
     egui::CollapsingHeader::new(i18n::t(Key::SettingsAdvanced))
         .id_salt("camdeck.settings.advanced")

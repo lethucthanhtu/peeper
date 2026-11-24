@@ -9,6 +9,7 @@ pub mod bridges;
 pub mod grid;
 pub mod icons;
 pub mod import;
+pub mod notifications;
 pub mod playback;
 pub mod ptz;
 pub mod record;
@@ -119,6 +120,7 @@ pub struct UiState {
     pub playback: playback::PlaybackUiState,
     pub ptz: ptz::PtzState,
     pub dialogs: DialogsState,
+    pub notifications: notifications::NotificationsUiState,
 }
 
 impl Default for UiState {
@@ -131,6 +133,7 @@ impl Default for UiState {
             playback: playback::PlaybackUiState::default(),
             ptz: ptz::PtzState::default(),
             dialogs: DialogsState::default(),
+            notifications: notifications::NotificationsUiState::default(),
         }
     }
 }
@@ -230,6 +233,12 @@ pub fn draw(
     }
 
     msgs.extend(dialog(&ctx, state, tiles, dialogs, &mut ui_state.dialogs));
+    msgs.extend(notifications::show_panel(
+        &ctx,
+        state,
+        tiles,
+        &mut ui_state.notifications,
+    ));
     msgs.extend(toasts(&ctx, state));
 
     egui::CentralPanel::no_frame()
@@ -437,6 +446,37 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             }
             if icons::button(ui, Icon::Link, i18n::accounts_and_bridges(), true, false).clicked() {
                 msgs.push(Msg::OpenBridges);
+            }
+            let bell_resp = icons::button(
+                ui,
+                Icon::Bell,
+                i18n::t(crate::i18n::Key::NotificationsBellTooltip),
+                true,
+                state.notifications.open,
+            );
+            if bell_resp.clicked() {
+                msgs.push(Msg::ToggleNotificationCenter);
+            }
+            if state.notifications.unread > 0 {
+                let pal = theme::palette();
+                let badge_rect = egui::Rect::from_center_size(
+                    bell_resp.rect.right_top() + egui::vec2(-4.0, 4.0),
+                    egui::vec2(14.0, 14.0),
+                );
+                ui.painter()
+                    .circle_filled(badge_rect.center(), 7.0, pal.danger_fill);
+                let count_str = if state.notifications.unread > 99 {
+                    "99+".to_string()
+                } else {
+                    state.notifications.unread.to_string()
+                };
+                ui.painter().text(
+                    badge_rect.center(),
+                    Align2::CENTER_CENTER,
+                    count_str,
+                    egui::FontId::proportional(9.0),
+                    pal.on_accent,
+                );
             }
             divider(ui);
             if state.playback.is_some() {

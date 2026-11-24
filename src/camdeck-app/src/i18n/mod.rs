@@ -274,6 +274,37 @@ define_keys! {
     DirRejectedSystemDrive,
     DirRejectedNotAbsolute,
 
+    // Notification settings
+    SettingsNotifications,
+    SettingsNotificationsEnabled,
+    SettingsNotificationsDnd,
+    SettingsNotificationsDndRange,
+    SettingsNotificationsCameras,
+    SettingsNotificationsKinds,
+
+    // Notification centre & events
+    NotificationsTitle,
+    NotificationsBellTooltip,
+    NotificationsEmpty,
+    NotificationsMarkAllRead,
+    NotificationsFilterAllCameras,
+    NotificationsFilterAllKinds,
+    NotificationsFilterCamera,
+    NotificationsFilterKind,
+    NotificationsViewPicture,
+    NotificationsViewPlayback,
+    EventKindMotion,
+    EventKindPerson,
+    EventKindVehicle,
+    EventKindSound,
+    EventKindDoorbell,
+    EventKindOther,
+    TimeJustNow,
+    TimeMinutesAgo,
+    TimeHoursAgo,
+    TimeYesterday,
+    TimeDaysAgo,
+
     // Add / Edit camera dialog
     AddCamSavedHeading,
     AddCamScanHeading,
@@ -535,6 +566,39 @@ pub fn captcha_refresh() -> &'static str {
 
 pub fn captcha_unreadable() -> &'static str {
     t(Key::CaptchaUnreadable)
+}
+
+pub fn event_kind_label(kind: &camdeck_core::caps::EventKind) -> &'static str {
+    match kind {
+        camdeck_core::caps::EventKind::Motion => t(Key::EventKindMotion),
+        camdeck_core::caps::EventKind::Person => t(Key::EventKindPerson),
+        camdeck_core::caps::EventKind::Vehicle => t(Key::EventKindVehicle),
+        camdeck_core::caps::EventKind::Sound => t(Key::EventKindSound),
+        camdeck_core::caps::EventKind::Doorbell => t(Key::EventKindDoorbell),
+        camdeck_core::caps::EventKind::Other(_) => t(Key::EventKindOther),
+    }
+}
+
+pub fn format_relative_time(then: std::time::SystemTime) -> String {
+    let now = std::time::SystemTime::now();
+    let elapsed = match now.duration_since(then) {
+        Ok(d) => d.as_secs(),
+        Err(_) => 0,
+    };
+    if elapsed < 60 {
+        t(Key::TimeJustNow).to_owned()
+    } else if elapsed < 3600 {
+        let mins = elapsed / 60;
+        fmt1(current(), Key::TimeMinutesAgo, "{n}", &mins.to_string())
+    } else if elapsed < 86400 {
+        let hours = elapsed / 3600;
+        fmt1(current(), Key::TimeHoursAgo, "{n}", &hours.to_string())
+    } else if elapsed < 172800 {
+        t(Key::TimeYesterday).to_owned()
+    } else {
+        let days = elapsed / 86400;
+        fmt1(current(), Key::TimeDaysAgo, "{n}", &days.to_string())
+    }
 }
 
 pub fn captcha_alt() -> &'static str {

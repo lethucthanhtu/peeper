@@ -10,13 +10,13 @@ use std::time::Instant;
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    BridgeConfig, CameraConfig, Config, Grid, LanguagePref, Layout, ThemePref,
+    BridgeConfig, CameraConfig, Config, Grid, LanguagePref, Layout, NotificationConfig, ThemePref,
 };
 use camdeck_config::paths::DataDir;
-use camdeck_core::caps::{DecodeMode, StreamId};
-use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
+use camdeck_core::caps::{DecodeMode, EventKind, StreamId};
+use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
-use camdeck_core::traits::{Preset, PtzVelocity};
+use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
 use camdeck_media::path::TileView;
 use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
@@ -160,6 +160,7 @@ pub struct SettingsView {
     /// `None` means the snapshot folder.
     pub record_dir: Option<PathBuf>,
     pub log_level: Option<String>,
+    pub notifications: NotificationConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
@@ -186,6 +187,60 @@ pub enum AccountOp {
     Connect,
     Disconnect,
     Logout,
+}
+
+/// One alarm entry in the notification history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlarmView {
+    pub id: AlarmId,
+    pub device_id: DeviceId,
+    pub camera_name: String,
+    pub kind: EventKind,
+    pub at: std::time::SystemTime,
+    pub has_picture: bool,
+    pub read: bool,
+}
+
+/// In-app notification centre state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotificationCenter {
+    pub open: bool,
+    pub alarms: Vec<AlarmView>,
+    pub unread: usize,
+    /// UI-only filter by camera
+    pub filter_camera: Option<DeviceId>,
+    /// UI-only filter by event kind
+    pub filter_kind: Option<EventKind>,
+    /// Active picture viewer popup (picture image decoded from AlarmId)
+    pub viewing_picture: Option<(DeviceId, AlarmId, Option<Image>)>,
+}
+
+impl NotificationCenter {
+    pub const MAX_ALARMS: usize = 500;
+
+    pub fn mark_all_read(&mut self) {
+        for a in &mut self.alarms {
+            a.read = true;
+        }
+        self.unread = 0;
+    }
+
+    pub fn mark_read(&mut self, alarm_id: &AlarmId) {
+        if let Some(a) = self.alarms.iter_mut().find(|a| &a.id == alarm_id)
+            && !a.read
+        {
+            a.read = true;
+            self.unread = self.unread.saturating_sub(1);
+        }
+    }
+
+    pub fn push(&mut self, alarm: AlarmView) {
+        self.alarms.insert(0, alarm);
+        if self.alarms.len() > Self::MAX_ALARMS {
+            self.alarms.truncate(Self::MAX_ALARMS);
+        }
+        self.unread = self.alarms.iter().filter(|a| !a.read).count();
+    }
 }
 
 /// Every v1 user or runtime input.
@@ -264,6 +319,21 @@ pub enum Msg {
     PlaybackRetry,
     OpenVerifyCode(DeviceId),
     SubmitVerificationCode(DeviceId, SecretString),
+
+    // Notifications (V3)
+    AlarmReceived(AlarmEvent),
+    ToggleNotificationCenter,
+    CloseNotificationCenter,
+    MarkAllAlarmsRead,
+    MarkAlarmRead(AlarmId),
+    FilterAlarmsCamera(Option<DeviceId>),
+    FilterAlarmsKind(Option<EventKind>),
+    FetchAlarmPicture(DeviceId, AlarmId),
+    AlarmPictureLoaded(DeviceId, AlarmId, Result<Image, String>),
+    CloseAlarmPicture,
+    NotificationClick(DeviceId, AlarmId),
+    ToastActivated(DeviceId),
+    SetNotificationConfig(NotificationConfig),
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -307,6 +377,17 @@ pub enum Effect {
     PlaybackStop,
     PlaybackRetry,
     SetVerificationCode(DeviceId, SecretString),
+
+    // Notifications (V3)
+    ShowToast {
+        camera_name: String,
+        kind_label: String,
+        time_label: String,
+        picture_path: Option<PathBuf>,
+        device_id: DeviceId,
+    },
+    FetchAlarmPicture(DeviceId, AlarmId),
+    FocusCamera(DeviceId),
 }
 
 #[derive(Clone, Debug)]
@@ -330,6 +411,7 @@ pub struct AppState {
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
     pub audio: AudioState,
+    pub notifications: NotificationCenter,
     playback_seq: u64,
 }
 
@@ -355,6 +437,7 @@ impl AppState {
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
                 log_level: config.log_level.clone(),
+                notifications: config.notifications.clone(),
                 bridges: config.bridges.clone(),
                 snapshots_default: dir.snapshots_default(),
             },
@@ -363,6 +446,7 @@ impl AppState {
             playback: None,
             recordings: HashMap::new(),
             audio: AudioState::default(),
+            notifications: NotificationCenter::default(),
             playback_seq: 0,
         };
         s.normalize_layout();
@@ -388,6 +472,7 @@ impl AppState {
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
+        c.notifications = self.settings.notifications.clone();
         c
     }
 
@@ -698,10 +783,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::OpenSettings => open(state, Dialog::Settings),
-        Msg::OpenAddCamera => open(state, Dialog::AddCamera),
-        Msg::OpenImport => open(state, Dialog::Import),
-        Msg::OpenBridges => open(state, Dialog::Bridges),
+        Msg::OpenSettings => {
+            state.notifications.open = false;
+            open(state, Dialog::Settings)
+        }
+        Msg::OpenAddCamera => {
+            state.notifications.open = false;
+            open(state, Dialog::AddCamera)
+        }
+        Msg::OpenImport => {
+            state.notifications.open = false;
+            open(state, Dialog::Import)
+        }
+        Msg::OpenBridges => {
+            state.notifications.open = false;
+            open(state, Dialog::Bridges)
+        }
         Msg::CloseDialog => {
             state.dialogs.open = None;
             Vec::new()
@@ -909,6 +1006,121 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.dialogs.open = None;
             vec![Effect::SetVerificationCode(id, secret)]
         }
+        Msg::AlarmReceived(alarm) => {
+            let cam_name = state
+                .camera(&alarm.device_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| alarm.device_id.to_string());
+            let alarm_view = AlarmView {
+                id: alarm.id.clone(),
+                device_id: alarm.device_id.clone(),
+                camera_name: cam_name.clone(),
+                kind: alarm.kind.clone(),
+                at: alarm.at,
+                has_picture: alarm.has_picture,
+                read: false,
+            };
+            state.notifications.push(alarm_view);
+
+            // Check if toast is enabled for this camera, event kind, and DND schedule
+            let notif_cfg = &state.settings.notifications;
+            let mut should_toast = notif_cfg.enabled;
+
+            // Camera toggle
+            if should_toast
+                && let Some(&cam_enabled) = notif_cfg.cameras.get(alarm.device_id.as_str())
+                && !cam_enabled
+            {
+                should_toast = false;
+            }
+
+            // Kind toggle
+            if should_toast {
+                let kind_str = alarm.kind.as_str();
+                if !notif_cfg.kinds.iter().any(|k| k == kind_str) {
+                    should_toast = false;
+                }
+            }
+
+            // Do Not Disturb schedule
+            if should_toast && let Some(dnd) = &notif_cfg.dnd {
+                let now = time::OffsetDateTime::now_local()
+                    .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+                if dnd.is_active_at(now.hour(), now.minute()) {
+                    should_toast = false;
+                }
+            }
+
+            if should_toast {
+                let kind_label = crate::i18n::event_kind_label(&alarm.kind).to_owned();
+                let time_label = crate::i18n::format_relative_time(alarm.at);
+                vec![Effect::ShowToast {
+                    camera_name: cam_name,
+                    kind_label,
+                    time_label,
+                    picture_path: None,
+                    device_id: alarm.device_id,
+                }]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::ToggleNotificationCenter => {
+            state.notifications.open = !state.notifications.open;
+            Vec::new()
+        }
+        Msg::CloseNotificationCenter => {
+            state.notifications.open = false;
+            Vec::new()
+        }
+        Msg::MarkAllAlarmsRead => {
+            state.notifications.mark_all_read();
+            Vec::new()
+        }
+        Msg::MarkAlarmRead(id) => {
+            state.notifications.mark_read(&id);
+            Vec::new()
+        }
+        Msg::FilterAlarmsCamera(id) => {
+            state.notifications.filter_camera = id;
+            Vec::new()
+        }
+        Msg::FilterAlarmsKind(kind) => {
+            state.notifications.filter_kind = kind;
+            Vec::new()
+        }
+        Msg::FetchAlarmPicture(dev_id, alarm_id) => {
+            vec![Effect::FetchAlarmPicture(dev_id, alarm_id)]
+        }
+        Msg::AlarmPictureLoaded(dev_id, alarm_id, res) => {
+            match res {
+                Ok(img) => {
+                    state.notifications.viewing_picture = Some((dev_id, alarm_id, Some(img)));
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "failed to load alarm picture");
+                    state.notifications.viewing_picture = Some((dev_id, alarm_id, None));
+                }
+            }
+            Vec::new()
+        }
+        Msg::CloseAlarmPicture => {
+            state.notifications.viewing_picture = None;
+            Vec::new()
+        }
+        Msg::NotificationClick(dev_id, alarm_id) => {
+            state.notifications.mark_read(&alarm_id);
+            // If the device has picture and playback is not triggered, fetch picture
+            // Click action from UI will handle opening playback if capable, or dispatching this
+            vec![Effect::FetchAlarmPicture(dev_id, alarm_id)]
+        }
+        Msg::ToastActivated(dev_id) => {
+            vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
+        }
+        Msg::SetNotificationConfig(cfg) => {
+            state.settings.notifications = cfg;
+            vec![Effect::SaveConfig]
+        }
     }
 }
 
@@ -922,6 +1134,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use camdeck_config::model::DndSchedule;
 
     fn state_with(id: &DeviceId) -> AppState {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
@@ -1335,5 +1548,135 @@ mod tests {
         );
         update(&mut st, Msg::RemoveCamera(id.clone()));
         assert!(st.recordings.is_empty());
+    }
+
+    #[test]
+    fn alarm_received_increments_unread_and_updates_history() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let alarm1 = AlarmEvent {
+            id: AlarmId::new("alm-1"),
+            device_id: dev.clone(),
+            kind: EventKind::Motion,
+            at: std::time::SystemTime::now(),
+            has_picture: true,
+        };
+        let fx = update(&mut st, Msg::AlarmReceived(alarm1));
+        assert_eq!(st.notifications.alarms.len(), 1);
+        assert_eq!(st.notifications.unread, 1);
+        assert_eq!(st.notifications.alarms[0].id.as_str(), "alm-1");
+        assert!(!st.notifications.alarms[0].read);
+        assert!(matches!(fx.as_slice(), [Effect::ShowToast { .. }]));
+
+        let alarm2 = AlarmEvent {
+            id: AlarmId::new("alm-2"),
+            device_id: dev.clone(),
+            kind: EventKind::Person,
+            at: std::time::SystemTime::now(),
+            has_picture: false,
+        };
+        update(&mut st, Msg::AlarmReceived(alarm2));
+        assert_eq!(st.notifications.alarms.len(), 2);
+        assert_eq!(st.notifications.unread, 2);
+
+        // Mark one read
+        update(&mut st, Msg::MarkAlarmRead(AlarmId::new("alm-2")));
+        assert_eq!(st.notifications.unread, 1);
+        assert!(st.notifications.alarms[0].read);
+        assert!(!st.notifications.alarms[1].read);
+
+        // Mark all read
+        update(&mut st, Msg::MarkAllAlarmsRead);
+        assert_eq!(st.notifications.unread, 0);
+        assert!(st.notifications.alarms.iter().all(|a| a.read));
+    }
+
+    #[test]
+    fn alarm_settings_gate_toast_but_not_history() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+
+        // 1. Globally disabled
+        st.settings.notifications.enabled = false;
+        let alarm = AlarmEvent {
+            id: AlarmId::new("alm-1"),
+            device_id: dev.clone(),
+            kind: EventKind::Motion,
+            at: std::time::SystemTime::now(),
+            has_picture: false,
+        };
+        let fx = update(&mut st, Msg::AlarmReceived(alarm));
+        assert!(fx.is_empty(), "suppressed when globally disabled");
+        assert_eq!(st.notifications.alarms.len(), 1);
+        assert_eq!(st.notifications.unread, 1);
+
+        // 2. Camera disabled
+        st.settings.notifications.enabled = true;
+        st.settings
+            .notifications
+            .cameras
+            .insert(dev.as_str().to_string(), false);
+        let alarm2 = AlarmEvent {
+            id: AlarmId::new("alm-2"),
+            device_id: dev.clone(),
+            kind: EventKind::Motion,
+            at: std::time::SystemTime::now(),
+            has_picture: false,
+        };
+        let fx = update(&mut st, Msg::AlarmReceived(alarm2));
+        assert!(fx.is_empty(), "suppressed when camera disabled");
+        assert_eq!(st.notifications.alarms.len(), 2);
+
+        // 3. Kind disabled
+        st.settings
+            .notifications
+            .cameras
+            .insert(dev.as_str().to_string(), true);
+        st.settings.notifications.kinds = vec!["person".into()]; // motion is not enabled
+        let alarm3 = AlarmEvent {
+            id: AlarmId::new("alm-3"),
+            device_id: dev.clone(),
+            kind: EventKind::Motion,
+            at: std::time::SystemTime::now(),
+            has_picture: false,
+        };
+        let fx = update(&mut st, Msg::AlarmReceived(alarm3));
+        assert!(fx.is_empty(), "suppressed when kind disabled");
+        assert_eq!(st.notifications.alarms.len(), 3);
+
+        // When kind is enabled:
+        let alarm4 = AlarmEvent {
+            id: AlarmId::new("alm-4"),
+            device_id: dev.clone(),
+            kind: EventKind::Person,
+            at: std::time::SystemTime::now(),
+            has_picture: false,
+        };
+        let fx = update(&mut st, Msg::AlarmReceived(alarm4));
+        assert!(matches!(fx.as_slice(), [Effect::ShowToast { .. }]));
+        assert_eq!(st.notifications.alarms.len(), 4);
+    }
+
+    #[test]
+    fn dnd_schedule_active_check() {
+        let dnd_normal = DndSchedule {
+            start: (13, 0),
+            end: (14, 30),
+        };
+        assert!(!dnd_normal.is_active_at(12, 59));
+        assert!(dnd_normal.is_active_at(13, 0));
+        assert!(dnd_normal.is_active_at(14, 29));
+        assert!(!dnd_normal.is_active_at(14, 30));
+
+        let dnd_overnight = DndSchedule {
+            start: (22, 0),
+            end: (7, 0),
+        };
+        assert!(dnd_overnight.is_active_at(22, 0));
+        assert!(dnd_overnight.is_active_at(23, 59));
+        assert!(dnd_overnight.is_active_at(0, 0));
+        assert!(dnd_overnight.is_active_at(6, 59));
+        assert!(!dnd_overnight.is_active_at(7, 0));
+        assert!(!dnd_overnight.is_active_at(12, 0));
     }
 }

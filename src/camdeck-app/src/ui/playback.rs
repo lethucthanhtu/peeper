@@ -68,6 +68,15 @@ pub fn shift_day(day: (i32, u8, u8), delta_days: i64) -> ((i32, u8, u8), i64) {
     shift_day_with_offset(day, delta_days, local_offset())
 }
 
+/// The calendar date `(year, month, day)` and local midnight in UTC unix seconds for a given `SystemTime`.
+pub fn day_of_time(t: std::time::SystemTime) -> ((i32, u8, u8), i64) {
+    let offset = local_offset();
+    let odt = OffsetDateTime::from(t).to_offset(offset);
+    let d = odt.date();
+    let day = (d.year(), u8::from(d.month()), d.day());
+    (day, day_start_with_offset(day, offset))
+}
+
 fn shift_day_with_offset(
     day: (i32, u8, u8),
     delta_days: i64,

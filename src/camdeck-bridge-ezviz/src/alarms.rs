@@ -154,8 +154,9 @@ impl AlarmBook {
         bucket
             .iter()
             .filter(|r| match cutoff {
-                Some(cutoff) => OffsetDateTime::parse(&r.wire.at, &Rfc3339)
-                    .is_ok_and(|at| at < cutoff),
+                Some(cutoff) => {
+                    OffsetDateTime::parse(&r.wire.at, &Rfc3339).is_ok_and(|at| at < cutoff)
+                }
                 None => true,
             })
             .take(limit as usize)
@@ -257,7 +258,10 @@ mod tests {
             })
             .collect();
         book.ingest("acc-1", page);
-        assert_eq!(book.list("S1", MAX_PER_DEVICE as u32 + 50, None).len(), MAX_PER_DEVICE);
+        assert_eq!(
+            book.list("S1", MAX_PER_DEVICE as u32 + 50, None).len(),
+            MAX_PER_DEVICE
+        );
     }
 
     #[test]
@@ -305,9 +309,18 @@ mod tests {
     #[test]
     fn remove_account_drops_only_cameras_it_alone_owns() {
         let mut book = AlarmBook::new();
-        book.ingest("first", vec![cloud("a1", "S1", "motion", "2026-11-24T08:00:00Z", false)]);
-        book.ingest("second", vec![cloud("a2", "S1", "motion", "2026-11-24T08:05:00Z", false)]);
-        book.ingest("second", vec![cloud("b1", "S2", "motion", "2026-11-24T08:00:00Z", false)]);
+        book.ingest(
+            "first",
+            vec![cloud("a1", "S1", "motion", "2026-11-24T08:00:00Z", false)],
+        );
+        book.ingest(
+            "second",
+            vec![cloud("a2", "S1", "motion", "2026-11-24T08:05:00Z", false)],
+        );
+        book.ingest(
+            "second",
+            vec![cloud("b1", "S2", "motion", "2026-11-24T08:00:00Z", false)],
+        );
         book.remove_account("first");
         // S1 is still owned by "second", so its alarms remain.
         assert_eq!(book.list("S1", 10, None).len(), 2);

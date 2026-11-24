@@ -200,6 +200,37 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DirRejectedSystemDrive => "Pick a folder outside drive C:.",
         Key::DirRejectedNotAbsolute => "Enter a full path (e.g. E:\\CamDeck).",
 
+        // Notification settings
+        Key::SettingsNotifications => "Notifications",
+        Key::SettingsNotificationsEnabled => "Enable system notifications",
+        Key::SettingsNotificationsDnd => "Do Not Disturb",
+        Key::SettingsNotificationsDndRange => "Time range:",
+        Key::SettingsNotificationsCameras => "Notify for cameras",
+        Key::SettingsNotificationsKinds => "Event kinds",
+
+        // Notification centre & events
+        Key::NotificationsTitle => "Notification Center",
+        Key::NotificationsBellTooltip => "Notifications",
+        Key::NotificationsEmpty => "No notifications.",
+        Key::NotificationsMarkAllRead => "Mark all as read",
+        Key::NotificationsFilterAllCameras => "All cameras",
+        Key::NotificationsFilterAllKinds => "All kinds",
+        Key::NotificationsFilterCamera => "Camera",
+        Key::NotificationsFilterKind => "Kind",
+        Key::NotificationsViewPicture => "View picture",
+        Key::NotificationsViewPlayback => "Playback",
+        Key::EventKindMotion => "Motion",
+        Key::EventKindPerson => "Person",
+        Key::EventKindVehicle => "Vehicle",
+        Key::EventKindSound => "Sound",
+        Key::EventKindDoorbell => "Doorbell",
+        Key::EventKindOther => "Other",
+        Key::TimeJustNow => "Just now",
+        Key::TimeMinutesAgo => "{n}m ago",
+        Key::TimeHoursAgo => "{n}h ago",
+        Key::TimeYesterday => "Yesterday",
+        Key::TimeDaysAgo => "{n}d ago",
+
         // Add / Edit camera dialog
         Key::AddCamSavedHeading => "LAN cameras",
         Key::AddCamScanHeading => "On network",

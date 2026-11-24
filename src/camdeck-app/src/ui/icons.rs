@@ -35,6 +35,8 @@ pub enum Icon {
     SpeakerMuted,
     /// Three dots: the tile overflow menu.
     More,
+    /// Bell: notification centre toggle.
+    Bell,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -240,6 +242,26 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             for x in [3.5, 8.0, 12.5] {
                 painter.circle_filled(p(x, 8.0), 1.3 * s, fg);
             }
+        }
+        Icon::Bell => {
+            // Bell body outline: top loop, curving side, bottom rim, and clapper dot.
+            line(&[(7.0, 2.5), (9.0, 2.5)]);
+            line(&[(8.0, 2.5), (8.0, 4.0)]);
+            painter.add(egui::Shape::line(
+                vec![
+                    p(4.0, 11.5),
+                    p(4.5, 9.5),
+                    p(5.5, 7.0),
+                    p(6.5, 4.5),
+                    p(9.5, 4.5),
+                    p(10.5, 7.0),
+                    p(11.5, 9.5),
+                    p(12.0, 11.5),
+                ],
+                st,
+            ));
+            line(&[(3.0, 11.5), (13.0, 11.5)]);
+            painter.circle_filled(p(8.0, 13.5), 1.2 * s, fg);
         }
     }
 }

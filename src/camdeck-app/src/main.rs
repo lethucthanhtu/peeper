@@ -129,6 +129,10 @@ fn run(
             shell.set_wake(Box::new(move || wake.request_repaint()));
             let repaint = ctx.clone();
             rt.repaint = Arc::new(move || repaint.request_repaint());
+            let toast_repaint = ctx.clone();
+            camdeck_app::notify_toast::set_wake_fn(Box::new(move || {
+                toast_repaint.request_repaint()
+            }));
             let front = ctx.clone();
             rt.activate = Some(Box::new(move || {
                 front.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

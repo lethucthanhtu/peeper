@@ -29,6 +29,7 @@ use crate::i18n;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
 use crate::ui::TileSource;
 
+mod alarms;
 mod cloud;
 mod ptz_fallback;
 mod ptz_routing;
@@ -334,6 +335,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             } else if let Some(b) = rt.bridges.remove(&id) {
                 b.cloud_task.abort();
+                b.alarms_task.abort();
                 rt.tiles.cloud.remove(&id);
                 rt.handle.spawn(async move { b.sup.shutdown().await });
             }
@@ -537,6 +539,55 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     }
                 }
             });
+        }
+        Effect::ShowToast {
+            camera_name,
+            kind_label,
+            time_label,
+            picture_path,
+            device_id,
+        } => {
+            let xml = crate::notify_toast::toast_xml_with_launch(
+                &camera_name,
+                &kind_label,
+                &time_label,
+                picture_path.as_deref(),
+                device_id.as_str(),
+            );
+            if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                tracing::warn!(error = %e, "showing OS toast failed");
+            }
+        }
+        Effect::FetchAlarmPicture(dev_id, alarm_id) => {
+            // Find the device and call Events::picture
+            let target_dev = rt.tiles.cloud.find(&dev_id);
+            let n = n.clone();
+            rt.handle.spawn(async move {
+                let res = match target_dev {
+                    Some(dev) => match dev.events() {
+                        Some(ev) => match ev.picture(&alarm_id).await {
+                            Ok(img) => Ok(img),
+                            Err(e) => Err(crate::i18n::error_kind(&e).to_owned()),
+                        },
+                        None => Err("Events capability not supported".to_owned()),
+                    },
+                    None => Err("Device not found".to_owned()),
+                };
+                n.send(Msg::AlarmPictureLoaded(dev_id, alarm_id, res));
+            });
+        }
+        Effect::FocusCamera(dev_id) => {
+            if let Some(act) = &rt.activate {
+                act();
+            }
+            // Navigate page to camera if needed
+            if let Some(target_page) = crate::ui::page_of(&state.layout, &dev_id)
+                && target_page != state.page
+            {
+                for step in crate::ui::page_steps(state.page, target_page) {
+                    n.send(step);
+                }
+            }
         }
     }
 }

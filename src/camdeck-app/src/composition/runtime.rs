@@ -29,6 +29,7 @@ use camdeck_media::d3d::D3d11Factory;
 use camdeck_media::device_manager::DeviceManager;
 use tokio::sync::watch;
 
+use super::alarms::watch_alarms;
 use super::cloud::watch_cloud;
 use super::tiles::Tiles;
 use super::{fetch_presets, start_tile};
@@ -70,6 +71,8 @@ pub struct BridgeRt {
     pub health: watch::Receiver<ProviderHealth>,
     /// The task that keeps `Tiles::cloud` current.
     pub(super) cloud_task: tokio::task::AbortHandle,
+    /// The task that listens for incoming alarms.
+    pub(super) alarms_task: tokio::task::AbortHandle,
 }
 
 /// A login waiting for its `user_input` fields.
@@ -253,6 +256,10 @@ impl Runtime {
                 self.repaint.clone(),
             ))
             .abort_handle();
+        let alarms_task = self
+            .handle
+            .spawn(watch_alarms(id.clone(), provider.clone(), self.notifier()))
+            .abort_handle();
         self.bridges.insert(
             id.clone(),
             BridgeRt {
@@ -260,6 +267,7 @@ impl Runtime {
                 provider,
                 health,
                 cloud_task,
+                alarms_task,
             },
         );
         let pid = format!("bridge:{id}");

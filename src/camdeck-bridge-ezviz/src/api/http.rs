@@ -588,14 +588,13 @@ impl HttpApi {
         url: &str,
     ) -> Result<AlarmPicture, ApiError> {
         let host = Self::session_host(session)?;
-        let rb = self
-            .builder(
-                Method::GET,
-                &host,
-                url,
-                &session.feature_code,
-                Some(&session.session_id),
-            )?;
+        let rb = self.builder(
+            Method::GET,
+            &host,
+            url,
+            &session.feature_code,
+            Some(&session.session_id),
+        )?;
         let (status, bytes) = self.exec_capped(rb, MAX_ALARM_PICTURE_BYTES).await?;
         if status == StatusCode::OK
             && let Some(mime) = image_mime(&bytes)

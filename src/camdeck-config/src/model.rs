@@ -28,6 +28,7 @@ pub struct Config {
     pub media: MediaConfig,
     pub snapshots: SnapshotConfig,
     pub recordings: RecordingConfig,
+    pub notifications: NotificationConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
 }
 
@@ -41,6 +42,7 @@ impl Default for Config {
             media: MediaConfig::default(),
             snapshots: SnapshotConfig::default(),
             recordings: RecordingConfig::default(),
+            notifications: NotificationConfig::default(),
             bridges: BTreeMap::new(),
         }
     }
@@ -150,6 +152,62 @@ pub struct SnapshotConfig {
 pub struct RecordingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<PathBuf>,
+}
+
+/// Notification configuration for OS toasts and alarms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationConfig {
+    /// Whether notifications are globally enabled. Defaults to true.
+    pub enabled: bool,
+    /// Per-camera toggle: camera id -> enabled (defaults to true if missing).
+    pub cameras: BTreeMap<String, bool>,
+    /// Set of enabled event kinds (motion, person, vehicle, sound, doorbell...).
+    /// Defaults to all standard kinds enabled.
+    pub kinds: Vec<String>,
+    /// Optional Do Not Disturb schedule (start hour/min, end hour/min, 24-hour local time).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dnd: Option<DndSchedule>,
+}
+
+impl Default for NotificationConfig {
+    fn default() -> Self {
+        NotificationConfig {
+            enabled: true,
+            cameras: BTreeMap::new(),
+            kinds: vec![
+                "motion".into(),
+                "person".into(),
+                "vehicle".into(),
+                "sound".into(),
+                "doorbell".into(),
+            ],
+            dnd: None,
+        }
+    }
+}
+
+/// Do Not Disturb time range in 24-hour local time.
+///
+/// Can cross midnight (e.g. 22:00 to 07:00).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DndSchedule {
+    pub start: (u8, u8),
+    pub end: (u8, u8),
+}
+
+impl DndSchedule {
+    pub fn is_active_at(&self, hour: u8, minute: u8) -> bool {
+        let current = hour as u16 * 60 + minute as u16;
+        let start = self.start.0 as u16 * 60 + self.start.1 as u16;
+        let end = self.end.0 as u16 * 60 + self.end.1 as u16;
+        if start <= end {
+            current >= start && current < end
+        } else {
+            // Wraps past midnight (e.g. 22:00 to 07:00)
+            current >= start || current < end
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

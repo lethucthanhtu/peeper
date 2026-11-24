@@ -488,10 +488,7 @@ impl Inner {
             device_ids: Vec::new(),
             kinds: Vec::new(),
         };
-        if let Err(e) = self
-            .call::<_, Value>(m::EVENTS_SUBSCRIBE, params)
-            .await
-        {
+        if let Err(e) = self.call::<_, Value>(m::EVENTS_SUBSCRIBE, params).await {
             tracing::debug!(error = %e, "events.subscribe not available");
         }
     }
@@ -775,7 +772,11 @@ fn map_caps(d: &WireDevice) -> Capabilities {
             cloud: p.cloud,
         }),
         events: c.events.as_ref().map(|e| EventCaps {
-            kinds: e.kinds.iter().map(|k| EventKind::from(k.as_str())).collect(),
+            kinds: e
+                .kinds
+                .iter()
+                .map(|k| EventKind::from(k.as_str()))
+                .collect(),
         }),
         probed_at: Some(SystemTime::now()),
     }
@@ -1157,10 +1158,7 @@ impl Events for BridgeDevice {
                 before: before.map(format_rfc3339).transpose()?,
             };
             let res: EventsListResult = self.call(m::EVENTS_LIST, params).await?;
-            res.alarms
-                .iter()
-                .map(|a| self.inner.map_alarm(a))
-                .collect()
+            res.alarms.iter().map(|a| self.inner.map_alarm(a)).collect()
         })
     }
 

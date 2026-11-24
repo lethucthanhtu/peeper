@@ -89,7 +89,6 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                     .map(str::to_string)
                     .collect(),
             }),
-            ..DeviceCapabilities::default()
         },
     }
 }
@@ -307,7 +306,10 @@ mod tests {
     #[test]
     fn every_camera_reports_every_alarm_kind() {
         for d in [cam("S1", "Hall"), fixed("S2")] {
-            let events = to_wire("ezv-1", &d).capabilities.events.expect("event caps");
+            let events = to_wire("ezv-1", &d)
+                .capabilities
+                .events
+                .expect("event caps");
             assert_eq!(
                 events.kinds,
                 ["motion", "person", "vehicle", "sound", "doorbell"]

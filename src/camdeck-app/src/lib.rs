@@ -7,6 +7,7 @@ pub mod composition;
 pub mod gl_upload;
 pub mod i18n;
 pub mod logging;
+pub mod notify_toast;
 pub mod paths;
 pub mod perf;
 #[allow(unsafe_code)]

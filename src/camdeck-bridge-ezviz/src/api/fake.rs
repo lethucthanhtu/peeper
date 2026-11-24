@@ -725,7 +725,13 @@ mod tests {
             alarms: vec![
                 alarm("a1", "FAKE0000001", "motion", "2026-11-24T08:00:00Z", false),
                 alarm("a2", "FAKE0000001", "human", "2026-11-24T08:05:00Z", true),
-                alarm("a3", "FAKE0000002", "visitor", "2026-11-24T08:10:00Z", false),
+                alarm(
+                    "a3",
+                    "FAKE0000002",
+                    "visitor",
+                    "2026-11-24T08:10:00Z",
+                    false,
+                ),
             ],
             ..FakeFixture::standard()
         });

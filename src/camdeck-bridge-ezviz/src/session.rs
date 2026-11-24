@@ -30,7 +30,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::alarms::{AlarmBook, AlarmRecord, next_interval, POLL_INITIAL};
+use crate::alarms::{AlarmBook, AlarmRecord, POLL_INITIAL, next_interval};
 use crate::api::{
     ApiError, BoxFut, CaptchaImage, CloudApi, CloudPreset, LoginOutcome, LoginRequest, PtzAction,
     PtzDirection, Session, account_id_for, mask_account,
@@ -748,7 +748,12 @@ impl Accounts {
     }
 
     /// `events.list`: a camera's cached alarms, newest first.
-    pub fn list_alarms(&self, device_id_str: &str, limit: u32, before: Option<&str>) -> Vec<WireAlarm> {
+    pub fn list_alarms(
+        &self,
+        device_id_str: &str,
+        limit: u32,
+        before: Option<&str>,
+    ) -> Vec<WireAlarm> {
         let Some(serial) = serial_of(device_id_str) else {
             return Vec::new();
         };
@@ -757,7 +762,11 @@ impl Accounts {
 
     /// `events.picture`: fetches the still for one alarm through the owning account's
     /// session. `NotSupported` when the alarm has no picture or is not known.
-    pub async fn alarm_picture(&self, device_id_str: &str, alarm_id: &str) -> Result<Value, ApiError> {
+    pub async fn alarm_picture(
+        &self,
+        device_id_str: &str,
+        alarm_id: &str,
+    ) -> Result<Value, ApiError> {
         let serial = serial_of(device_id_str).ok_or(ApiError::NotSupported)?;
         let url = lock(&self.alarms)
             .picture_url(serial, alarm_id)
@@ -800,11 +809,7 @@ impl Accounts {
                 Err(ApiError::Auth | ApiError::SessionExpired) => {}
                 Err(e) => {
                     all_ok = false;
-                    log(
-                        "warn",
-                        "alarm poll failed",
-                        json!({"error": e.to_string()}),
-                    );
+                    log("warn", "alarm poll failed", json!({"error": e.to_string()}));
                 }
             }
         }

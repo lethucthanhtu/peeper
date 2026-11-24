@@ -200,6 +200,37 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DirRejectedSystemDrive => "Chọn thư mục ngoài ổ C:.",
         Key::DirRejectedNotAbsolute => "Nhập đường dẫn đầy đủ (vd. E:\\CamDeck).",
 
+        // Notification settings
+        Key::SettingsNotifications => "Thông báo",
+        Key::SettingsNotificationsEnabled => "Bật thông báo hệ thống",
+        Key::SettingsNotificationsDnd => "Không làm phiền",
+        Key::SettingsNotificationsDndRange => "Khung giờ:",
+        Key::SettingsNotificationsCameras => "Camera nhận thông báo",
+        Key::SettingsNotificationsKinds => "Loại sự kiện",
+
+        // Notification centre & events
+        Key::NotificationsTitle => "Trung tâm thông báo",
+        Key::NotificationsBellTooltip => "Thông báo",
+        Key::NotificationsEmpty => "Không có thông báo nào.",
+        Key::NotificationsMarkAllRead => "Đã xem tất cả",
+        Key::NotificationsFilterAllCameras => "Tất cả camera",
+        Key::NotificationsFilterAllKinds => "Tất cả sự kiện",
+        Key::NotificationsFilterCamera => "Camera",
+        Key::NotificationsFilterKind => "Sự kiện",
+        Key::NotificationsViewPicture => "Xem ảnh",
+        Key::NotificationsViewPlayback => "Xem lại",
+        Key::EventKindMotion => "Chuyển động",
+        Key::EventKindPerson => "Người",
+        Key::EventKindVehicle => "Phương tiện",
+        Key::EventKindSound => "Âm thanh",
+        Key::EventKindDoorbell => "Chuông cửa",
+        Key::EventKindOther => "Khác",
+        Key::TimeJustNow => "Vừa xong",
+        Key::TimeMinutesAgo => "{n} phút trước",
+        Key::TimeHoursAgo => "{n} giờ trước",
+        Key::TimeYesterday => "Hôm qua",
+        Key::TimeDaysAgo => "{n} ngày trước",
+
         // Add / Edit camera dialog
         Key::AddCamSavedHeading => "Camera LAN",
         Key::AddCamScanHeading => "Trên mạng",

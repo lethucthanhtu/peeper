@@ -427,7 +427,8 @@ async fn events_subscribe_list_and_picture_round_trip() {
     let done = c.sign_in().await;
     c.connect(&done).await;
 
-    let sub = c.call(m::EVENTS_SUBSCRIBE, json!({"deviceIds": [], "kinds": []}))
+    let sub = c
+        .call(m::EVENTS_SUBSCRIBE, json!({"deviceIds": [], "kinds": []}))
         .await
         .unwrap();
     let subscription_id = sub["subscriptionId"].as_str().unwrap().to_string();
@@ -461,7 +462,10 @@ async fn events_subscribe_list_and_picture_round_trip() {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .unwrap();
-    assert_eq!(bytes, camdeck_bridge_ezviz::api::fake::FAKE_ALARM_PICTURE_PNG);
+    assert_eq!(
+        bytes,
+        camdeck_bridge_ezviz::api::fake::FAKE_ALARM_PICTURE_PNG
+    );
 
     // A camera the fixture never alarmed has nothing to list or fetch.
     let empty = c
