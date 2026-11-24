@@ -12,7 +12,7 @@ use std::time::Duration;
 use eframe::egui::{self, CornerRadius, Rect, Stroke, Vec2};
 
 use camdeck_core::caps::Capabilities;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Preset, PtzVelocity};
 
 use super::grid::OverlayCtx;
@@ -178,12 +178,14 @@ pub fn ptz_tick_at(
 }
 
 /// Per-tile PTZ state kept between frames.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct PtzMemory {
     held: HeldKeys,
     speed: PtzSpeed,
     last_sent: Option<Duration>,
     presets_open: bool,
+    /// The preset picked last, shown in the closed dropdown.
+    last_preset: Option<PresetId>,
 }
 
 /// Typed PTZ UI state owned by the app.
@@ -225,11 +227,12 @@ pub fn show(
         let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
         let (picked, is_open) = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                presets(ui, id, list, mem.presets_open)
+                presets(ui, id, list, mem.last_preset.as_ref(), mem.presets_open)
             })
             .inner;
         mem.presets_open = is_open;
         if let Some(p) = picked {
+            mem.last_preset = Some(p.id.clone());
             msgs.push(preset_goto(id, p));
         }
     } else {
@@ -424,23 +427,42 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }
 
+/// The preset's name, or its 1-based position when the vendor gave none.
+fn preset_label(index: usize, p: &Preset) -> String {
+    match p.name.trim() {
+        "" => i18n::ptz_preset_numbered(index + 1),
+        name => name.to_owned(),
+    }
+}
+
+/// The closed dropdown's text: the last picked preset, else the placeholder.
+fn presets_title(list: &[Preset], chosen: Option<&PresetId>) -> String {
+    chosen
+        .and_then(|c| list.iter().position(|p| &p.id == c))
+        .map_or_else(
+            || i18n::ptz_preset().to_owned(),
+            |i| preset_label(i, &list[i]),
+        )
+}
+
 /// The presets dropdown, filled by wiring when the tile goes live; returns `(picked, is_open)`.
 /// Shows a muted placeholder while the list is empty.
 fn presets<'a>(
     ui: &mut egui::Ui,
     id: &DeviceId,
     list: &'a [Preset],
+    chosen: Option<&PresetId>,
     was_open: bool,
 ) -> (Option<&'a Preset>, bool) {
     let mut picked = None;
     let combo = egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
-        .selected_text(i18n::ptz_preset())
+        .selected_text(presets_title(list, chosen))
         .show_ui(ui, |ui| {
             if list.is_empty() {
                 ui.label(egui::RichText::new("Chưa có điểm đặt").color(color::TEXT_MUTED));
             }
             for (i, p) in list.iter().enumerate() {
-                let item = ui.selectable_label(false, &p.name);
+                let item = ui.selectable_label(chosen == Some(&p.id), preset_label(i, p));
                 if i == 0 {
                     theme::focus_if(ui, &item, !was_open);
                 }
@@ -546,6 +568,33 @@ mod tests {
                 arrows: true,
                 presets: true
             }
+        );
+    }
+
+    fn preset(id: &str, name: &str) -> Preset {
+        Preset {
+            id: PresetId::new(id),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn unnamed_presets_are_labelled_by_position() {
+        assert_eq!(preset_label(0, &preset("1", "Cổng")), "Cổng");
+        assert_eq!(preset_label(2, &preset("3", "")), "Vị trí 3");
+        assert_eq!(preset_label(4, &preset("x", "  ")), "Vị trí 5");
+    }
+
+    #[test]
+    fn closed_presets_combo_shows_the_last_picked_preset() {
+        let list = [preset("1", "Cổng"), preset("3", "")];
+        assert_eq!(presets_title(&list, None), i18n::ptz_preset());
+        assert_eq!(presets_title(&list, Some(&PresetId::new("1"))), "Cổng");
+        assert_eq!(presets_title(&list, Some(&PresetId::new("3"))), "Vị trí 2");
+        assert_eq!(
+            presets_title(&list, Some(&PresetId::new("gone"))),
+            i18n::ptz_preset(),
+            "a preset no longer in the list shows the placeholder"
         );
     }
 
@@ -788,7 +837,7 @@ mod tests {
         // Empty preset list renders cleanly when opened.
         let empty_id = DeviceId::lan("cam-empty");
         theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
-            let (picked, open) = presets(ui, &empty_id, &[], false);
+            let (picked, open) = presets(ui, &empty_id, &[], None, false);
             assert!(picked.is_none());
             assert!(!open);
         });

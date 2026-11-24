@@ -487,6 +487,11 @@ pub fn ptz_preset() -> &'static str {
     "Vị trí đặt sẵn"
 }
 
+/// A preset the camera gave no name, by its 1-based position.
+pub fn ptz_preset_numbered(n: usize) -> String {
+    format!("Vị trí {n}")
+}
+
 /// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render. If it cannot be
 /// read, logs one warning and keeps egui's default fonts.
 pub fn install_fonts(ctx: &egui::Context) {
