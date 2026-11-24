@@ -515,3 +515,160 @@ async fn initialize_then_exit_ends_serve() {
         .expect("serve does not panic");
     let _ = c.w.shutdown().await;
 }
+
+#[tokio::test]
+async fn switch_settings_round_trip_through_the_cloud() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let get = |key: &str, id: &str| json!({"deviceId": id, "key": key});
+    let set = |key: &str, id: &str, v: Value| json!({"deviceId": id, "key": key, "value": v});
+
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("privacy", PTZ_CAM))
+            .await
+            .unwrap(),
+        json!({"key": "privacy", "value": false})
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("privacy", PTZ_CAM, json!(true)))
+            .await
+            .unwrap(),
+        json!({"key": "privacy", "value": true})
+    );
+    assert_eq!(api.switch_state("FAKE0000001", 7), Some(true));
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("privacy", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        true
+    );
+
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("tracking", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        true
+    );
+    c.call(m::SETTINGS_SET, set("tracking", PTZ_CAM, json!(false)))
+        .await
+        .unwrap();
+    assert!(api.calls().contains(&FakeCall::SetSwitch {
+        serial: "FAKE0000001".into(),
+        kind: 650,
+        on: false
+    }));
+
+    // A camera that only lists the sleep switch uses it for privacy.
+    c.call(m::SETTINGS_SET, set("privacy", FIXED_CAM, json!(true)))
+        .await
+        .unwrap();
+    assert_eq!(api.switch_state("FAKE0000002", 21), Some(true));
+}
+
+#[tokio::test]
+async fn siren_and_flip_report_what_was_sent() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let set = |key: &str, v: bool| json!({"deviceId": PTZ_CAM, "key": key, "value": v});
+    let get = |key: &str| json!({"deviceId": PTZ_CAM, "key": key});
+
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("siren")).await.unwrap()["value"],
+        false
+    );
+    c.call(m::SETTINGS_SET, set("siren", true)).await.unwrap();
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("siren")).await.unwrap()["value"],
+        true
+    );
+    c.call(m::SETTINGS_SET, set("siren", false)).await.unwrap();
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("siren")).await.unwrap()["value"],
+        false
+    );
+    let sirens: Vec<_> = api
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, FakeCall::Siren { .. }))
+        .collect();
+    assert_eq!(
+        sirens,
+        vec![
+            FakeCall::Siren {
+                serial: "FAKE0000001".into(),
+                on: true
+            },
+            FakeCall::Siren {
+                serial: "FAKE0000001".into(),
+                on: false
+            },
+        ]
+    );
+
+    // The cloud only toggles the picture, so asking twice flips once.
+    c.call(m::SETTINGS_SET, set("imageFlip", true))
+        .await
+        .unwrap();
+    c.call(m::SETTINGS_SET, set("imageFlip", true))
+        .await
+        .unwrap();
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("imageFlip")).await.unwrap()["value"],
+        true
+    );
+    let flips = api
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(flips, 1);
+}
+
+#[tokio::test]
+async fn settings_are_gated_typed_and_report_vendor_failures() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    // The fixed camera has no siren: refused before anything is sent.
+    let e = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": FIXED_CAM, "key": "siren", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.0, NOT_SUPPORTED);
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|call| matches!(call, FakeCall::Siren { .. }))
+    );
+
+    let e = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "privacy", "value": 3}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.0, INVALID_PARAMS);
+
+    api.fail_controls("2003");
+    let e = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "privacy", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.0 != 0 && e.0 != NOT_SUPPORTED, "{e:?}");
+    assert_eq!(api.switch_state("FAKE0000001", 7), Some(false));
+}

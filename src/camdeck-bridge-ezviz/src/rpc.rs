@@ -19,7 +19,8 @@ use camdeck_bridge::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, DeviceIdParams, DevicesList,
     DevicesListParams, EventsListParams, EventsListResult, EventsPictureParams,
     EventsSubscribeParams, EventsUnsubscribeParams, LoginCancelParams, LoginStartParams,
-    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, WirePreset,
+    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, SettingsGetParams,
+    SettingsSetParams, WirePreset,
 };
 use camdeck_bridge_sdk::{
     Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, method_not_found,
@@ -31,6 +32,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::api::{BoxFut, CloudApi};
+use crate::controls::Controls;
 use crate::devices::{device_id, serial_of};
 use crate::log::now_rfc3339;
 use crate::ptz::{PtzController, clamp_timeout, plan};
@@ -66,6 +68,8 @@ struct Ezviz {
     accounts: Arc<Accounts>,
     ptz: PtzController,
     streams: StreamManager,
+    /// Quick controls (`settings.*`).
+    controls: Controls,
     /// The device and alarm pollers, aborted when the loop ends.
     pollers: StdMutex<Vec<JoinHandle<()>>>,
     /// Fake mode's `$/fake.ptzState` forwarder, aborted after the cameras are stopped.
@@ -112,6 +116,7 @@ impl Ezviz {
         Arc::new(Self {
             ptz: PtzController::new(accounts.clone(), observer),
             streams: StreamManager::new(accounts.clone(), peer, opts.helper),
+            controls: Controls::default(),
             accounts,
             pollers: StdMutex::new(pollers),
             observer: StdMutex::new(observer_task),
@@ -129,7 +134,12 @@ fn capabilities() -> Value {
         "snapshot": false,
         "audio": {"listen": true, "talk": false},
         "playback": {"sd": true, "cloud": false},
-        "events": {"kinds": ["motion", "person", "vehicle", "sound", "doorbell"]}
+        "events": {"kinds": ["motion", "person", "vehicle", "sound", "doorbell"]},
+        "privacy": true,
+        "siren": true,
+        "alarmLight": true,
+        "imageFlip": true,
+        "tracking": true
     })
 }
 
@@ -148,6 +158,10 @@ impl Bridge for Ezviz {
 
     fn capabilities(&self) -> Value {
         capabilities()
+    }
+
+    fn features(&self) -> &'static [&'static str] {
+        &[m::FEATURE_SETTINGS]
     }
 
     fn handle(self: Arc<Self>, req: Request) -> BoxFut<'static, Reply> {
@@ -288,6 +302,24 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
                 .await
                 .map_err(|e| rpc_err(&e))
         }
+        m::SETTINGS_GET => {
+            let p: SettingsGetParams = parse(method, params)?;
+            let (serial, caps) = control_device(ctx, &p.device_id).await?;
+            to_json(
+                &ctx.controls
+                    .get(&ctx.accounts, &serial, &caps, p.key)
+                    .await?,
+            )
+        }
+        m::SETTINGS_SET => {
+            let p: SettingsSetParams = parse(method, params)?;
+            let (serial, caps) = control_device(ctx, &p.device_id).await?;
+            let r = ctx
+                .controls
+                .set(&ctx.accounts, &serial, &caps, p.key, &p.value)
+                .await?;
+            to_json(&r)
+        }
         m::PTZ_PRESETS_SET | m::PTZ_PRESETS_REMOVE | m::SNAPSHOT_GET | m::AUDIO_TALK_OPEN => {
             Err(not_supported(method))
         }
@@ -305,6 +337,18 @@ async fn ptz_device(ctx: &Ezviz, device_id: &str) -> Result<(String, m::PtzCaps)
         Some(caps) => Ok((serial, caps)),
         None => Err(not_supported("ptz")),
     }
+}
+
+/// Resolves a device id to its camera serial and its v2 control flags.
+async fn control_device(
+    ctx: &Ezviz,
+    device_id: &str,
+) -> Result<(String, m::ControlCaps), RpcError> {
+    let d = ctx.accounts.device(device_id).await?;
+    let serial = serial_of(&d.id)
+        .map(str::to_owned)
+        .ok_or_else(|| invalid_params(format!("unknown device {device_id}")))?;
+    Ok((serial, d.capabilities.controls))
 }
 
 /// Like [`ptz_device`], and also checks that the camera has presets.
@@ -400,8 +444,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_echoes_no_feature() {
-        let r = initialize(json!({"protocolVersions": ["1.2"], "features": ["settings"]})).await;
+    async fn initialize_echoes_the_settings_feature() {
+        let r =
+            initialize(json!({"protocolVersions": ["1.2"], "features": ["settings", "x-other"]}))
+                .await;
+        assert_eq!(r["result"]["features"], json!(["settings"]), "{r}");
+        let r = initialize(json!({"protocolVersions": ["1.2"]})).await;
         assert!(r["result"].get("features").is_none(), "{r}");
     }
 
@@ -418,6 +466,10 @@ mod tests {
             c["events"]["kinds"],
             json!(["motion", "person", "vehicle", "sound", "doorbell"])
         );
+        for flag in ["privacy", "siren", "alarmLight", "imageFlip", "tracking"] {
+            assert_eq!(c[flag], true, "{flag}");
+        }
+        assert!(c.get("nightVision").is_none());
     }
 
     #[test]

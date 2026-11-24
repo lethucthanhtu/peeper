@@ -89,8 +89,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                     .map(str::to_string)
                     .collect(),
             }),
-            // No v2 control flags yet: the core never sends this bridge `settings.*`.
-            controls: camdeck_bridge::proto::methods::ControlCaps::default(),
+            controls: crate::controls::caps(&d.controls),
         },
     }
 }
@@ -247,6 +246,7 @@ fn diff(before: &BTreeMap<String, WireDevice>, after: &BTreeMap<String, WireDevi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{CloudControls, CloudSwitch};
 
     fn cam(serial: &str, name: &str) -> CloudDevice {
         CloudDevice {
@@ -258,6 +258,7 @@ mod tests {
             ptz: true,
             presets: true,
             local_ip: None,
+            controls: CloudControls::default(),
         }
     }
 
@@ -317,6 +318,24 @@ mod tests {
                 ["motion", "person", "vehicle", "sound", "doorbell"]
             );
         }
+    }
+
+    #[test]
+    fn controls_become_v2_flags() {
+        assert_eq!(
+            to_wire("a", &cam("S1", "x")).capabilities.controls,
+            Default::default()
+        );
+        let d = CloudDevice {
+            controls: CloudControls {
+                switches: vec![CloudSwitch { kind: 7, on: true }],
+                siren: true,
+                ..CloudControls::default()
+            },
+            ..cam("S1", "x")
+        };
+        let c = to_wire("a", &d).capabilities.controls;
+        assert!(c.privacy && c.siren && !c.tracking && !c.image_flip);
     }
 
     #[test]

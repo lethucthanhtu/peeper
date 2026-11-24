@@ -7,14 +7,15 @@
 //! Session ids are `fake-sid-NNNN`. Only the id issued last is valid, so
 //! [`FakeApi::expire_session`] invalidates the current one and a refresh issues the next.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use super::{
-    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice, CloudPreset,
-    LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudControls, CloudDevice,
+    CloudPreset, CloudSwitch, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -78,6 +79,29 @@ pub struct FakeDevice {
     /// Presets; a camera with any supports presets.
     #[serde(default)]
     pub presets: Vec<FakePresetDef>,
+    /// Switch rows the cloud lists, with their starting state.
+    #[serde(default)]
+    pub switches: Vec<FakeSwitchDef>,
+    /// Has a siren.
+    #[serde(default)]
+    pub siren: bool,
+    /// Has an alarm light (in `supportExt`).
+    #[serde(default)]
+    pub alarm_light: bool,
+    /// Can flip the picture.
+    #[serde(default)]
+    pub image_flip: bool,
+}
+
+/// A switch row on a fake camera.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct FakeSwitchDef {
+    /// Vendor switch type.
+    #[serde(rename = "type")]
+    pub kind: u32,
+    /// Starting state.
+    #[serde(default)]
+    pub on: bool,
 }
 
 fn yes() -> bool {
@@ -187,6 +211,20 @@ pub fn default_devices() -> Vec<FakeDevice> {
                     name: "Sân".into(),
                 },
             ],
+            switches: vec![
+                FakeSwitchDef { kind: 7, on: false },
+                FakeSwitchDef {
+                    kind: 650,
+                    on: true,
+                },
+                FakeSwitchDef {
+                    kind: 303,
+                    on: false,
+                },
+            ],
+            siren: true,
+            alarm_light: true,
+            image_flip: true,
         },
         FakeDevice {
             serial: "FAKE0000002".into(),
@@ -196,6 +234,13 @@ pub fn default_devices() -> Vec<FakeDevice> {
             online: true,
             ptz: false,
             presets: Vec::new(),
+            switches: vec![FakeSwitchDef {
+                kind: 21,
+                on: false,
+            }],
+            siren: false,
+            alarm_light: false,
+            image_flip: false,
         },
     ]
 }
@@ -245,6 +290,32 @@ pub enum FakeCall {
     },
     /// `alarm_picture`.
     AlarmPicture,
+    /// `switches`.
+    Switches {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `set_switch`.
+    SetSwitch {
+        /// Camera serial.
+        serial: String,
+        /// Switch type.
+        kind: u32,
+        /// New state.
+        on: bool,
+    },
+    /// `siren`.
+    Siren {
+        /// Camera serial.
+        serial: String,
+        /// Start (true) or stop.
+        on: bool,
+    },
+    /// `flip`.
+    Flip {
+        /// Camera serial.
+        serial: String,
+    },
 }
 
 struct State {
@@ -253,6 +324,10 @@ struct State {
     valid_sid: String,
     valid_refresh: String,
     reject_refresh: bool,
+    /// Current switch state per (serial, type).
+    switches: HashMap<(String, u32), bool>,
+    /// Vendor code every control call fails with, when set.
+    fail_controls: Option<String>,
 }
 
 /// The in-memory cloud.
@@ -266,6 +341,14 @@ impl FakeApi {
     /// Builds the fake from a fixture.
     pub fn from_fixture(fixture: FakeFixture) -> Self {
         let devices = fixture.devices.clone().unwrap_or_else(default_devices);
+        let switches = devices
+            .iter()
+            .flat_map(|d| {
+                d.switches
+                    .iter()
+                    .map(|w| ((d.serial.clone(), w.kind), w.on))
+            })
+            .collect();
         FakeApi {
             fixture,
             devices,
@@ -275,6 +358,8 @@ impl FakeApi {
                 valid_sid: String::new(),
                 valid_refresh: String::new(),
                 reject_refresh: false,
+                switches,
+                fail_controls: None,
             }),
         }
     }
@@ -306,6 +391,53 @@ impl FakeApi {
     /// `SessionExpired` until the bridge refreshes.
     pub fn expire_session(&self) {
         self.st().valid_sid.clear();
+    }
+
+    /// Makes every later quick-control call (switch, siren, flip) fail with this
+    /// vendor code.
+    pub fn fail_controls(&self, code: &str) {
+        self.st().fail_controls = Some(code.to_string());
+    }
+
+    /// The current state of one switch, if the camera has it.
+    pub fn switch_state(&self, serial: &str, kind: u32) -> Option<bool> {
+        self.st().switches.get(&(serial.to_string(), kind)).copied()
+    }
+
+    /// Session, camera, support, online and failure checks shared by the control calls.
+    fn control(
+        &self,
+        st: &State,
+        s: &Session,
+        serial: &str,
+        supported: impl Fn(&FakeDevice) -> bool,
+    ) -> Result<(), ApiError> {
+        self.check(st, s)?;
+        let d = self.device(serial)?;
+        if !supported(d) {
+            return Err(ApiError::NotSupported);
+        }
+        if !d.online {
+            return Err(ApiError::DeviceOffline);
+        }
+        if let Some(code) = &st.fail_controls {
+            return Err(ApiError::Vendor { code: code.clone() });
+        }
+        Ok(())
+    }
+
+    fn switches_of(st: &State, d: &FakeDevice) -> Vec<CloudSwitch> {
+        d.switches
+            .iter()
+            .map(|w| CloudSwitch {
+                kind: w.kind,
+                on: st
+                    .switches
+                    .get(&(d.serial.clone(), w.kind))
+                    .copied()
+                    .unwrap_or(w.on),
+            })
+            .collect()
     }
 
     /// Makes every later `refresh` fail with `Auth` (the refresh token was revoked).
@@ -384,6 +516,12 @@ impl FakeApi {
                 ptz: d.ptz,
                 presets: !d.presets.is_empty(),
                 local_ip: None,
+                controls: CloudControls {
+                    switches: Self::switches_of(&st, d),
+                    siren: d.siren,
+                    alarm_light: d.alarm_light,
+                    image_flip: d.image_flip,
+                },
             })
             .collect())
     }
@@ -574,6 +712,70 @@ impl CloudApi for FakeApi {
             }
         })
     }
+
+    fn switches<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudSwitch>, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Switches {
+                serial: serial.to_string(),
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            Ok(Self::switches_of(&st, d))
+        })
+    }
+
+    fn set_switch<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        kind: u32,
+        on: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetSwitch {
+                serial: serial.to_string(),
+                kind,
+                on,
+            });
+            self.control(&st, s, serial, |d| {
+                d.switches.iter().any(|w| w.kind == kind)
+            })?;
+            st.switches.insert((serial.to_string(), kind), on);
+            Ok(())
+        })
+    }
+
+    fn siren<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        on: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Siren {
+                serial: serial.to_string(),
+                on,
+            });
+            self.control(&st, s, serial, |d| d.siren)
+        })
+    }
+
+    fn flip<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Flip {
+                serial: serial.to_string(),
+            });
+            self.control(&st, s, serial, |d| d.image_flip)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -667,6 +869,32 @@ mod tests {
             Err(ApiError::NotSupported)
         ));
         assert_eq!(api.ptz_calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn controls_are_recorded_checked_and_can_fail() {
+        let api = FakeApi::from_fixture(FakeFixture::standard());
+        let s = signed_in(&api).await;
+        api.set_switch(&s, "FAKE0000001", 7, true).await.unwrap();
+        assert_eq!(api.switch_state("FAKE0000001", 7), Some(true));
+        let rows = api.switches(&s, "FAKE0000001").await.unwrap();
+        assert!(rows.contains(&CloudSwitch { kind: 7, on: true }));
+        assert!(matches!(
+            api.set_switch(&s, "FAKE0000002", 7, true).await,
+            Err(ApiError::NotSupported)
+        ));
+        assert!(matches!(
+            api.siren(&s, "FAKE0000002", true).await,
+            Err(ApiError::NotSupported)
+        ));
+        api.siren(&s, "FAKE0000001", true).await.unwrap();
+        api.flip(&s, "FAKE0000001").await.unwrap();
+        api.fail_controls("2009");
+        assert!(matches!(
+            api.set_switch(&s, "FAKE0000001", 7, false).await,
+            Err(ApiError::Vendor { .. })
+        ));
+        assert_eq!(api.switch_state("FAKE0000001", 7), Some(true));
     }
 
     #[tokio::test]

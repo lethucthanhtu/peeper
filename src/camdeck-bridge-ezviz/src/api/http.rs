@@ -24,8 +24,11 @@ use super::wire::{
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice, CloudPreset,
-    LoginOutcome, LoginRequest, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
+    CloudSwitch, LoginOutcome, LoginRequest, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection,
+    Session,
 };
+
+mod controls;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -429,25 +432,9 @@ impl HttpApi {
         let host = Self::session_host(session)?;
         let mut devices = Vec::new();
         for page_no in 0..MAX_PAGES {
-            let offset = (page_no * PAGE_LIMIT).to_string();
-            let limit = PAGE_LIMIT.to_string();
-            let rb = self
-                .builder(
-                    Method::GET,
-                    &host,
-                    PAGELIST_PATH,
-                    &session.feature_code,
-                    Some(&session.session_id),
-                )?
-                .query(&[
-                    ("groupId", "-1"),
-                    ("limit", limit.as_str()),
-                    ("offset", offset.as_str()),
-                    ("filter", "CONNECTION,STATUS,WIFI"),
-                ]);
-            let body = self.authorised(rb).await?;
-            let page = PagelistPayload::deserialize(body)
-                .map_err(|_| ApiError::Protocol("unreadable device list".into()))?;
+            let page = self
+                .pagelist_page(session, &host, page_no, "CONNECTION,STATUS,SWITCH,WIFI")
+                .await?;
             let has_next = page.page.as_ref().is_some_and(|p| p.has_next);
             for info in page.device_infos {
                 let Some(serial) = non_empty(info.serial) else {
@@ -472,6 +459,10 @@ impl HttpApi {
                     // Preset support is not read from the cloud in step 1.
                     presets: false,
                     local_ip,
+                    controls: controls::from_page(
+                        info.support_ext.as_ref(),
+                        page.switch.get(&serial),
+                    ),
                     serial,
                 });
             }
@@ -482,6 +473,35 @@ impl HttpApi {
         Err(ApiError::Protocol(format!(
             "device list is longer than {MAX_PAGES} pages"
         )))
+    }
+
+    /// One page of the device list with the given `filter` sections.
+    async fn pagelist_page(
+        &self,
+        session: &Session,
+        host: &str,
+        page_no: u32,
+        filter: &str,
+    ) -> Result<PagelistPayload, ApiError> {
+        let offset = (page_no * PAGE_LIMIT).to_string();
+        let limit = PAGE_LIMIT.to_string();
+        let rb = self
+            .builder(
+                Method::GET,
+                host,
+                PAGELIST_PATH,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .query(&[
+                ("groupId", "-1"),
+                ("limit", limit.as_str()),
+                ("offset", offset.as_str()),
+                ("filter", filter),
+            ]);
+        let body = self.authorised(rb).await?;
+        PagelistPayload::deserialize(body)
+            .map_err(|_| ApiError::Protocol("unreadable device list".into()))
     }
 
     async fn ptz_impl(
@@ -681,6 +701,37 @@ impl CloudApi for HttpApi {
         url: &'a str,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>> {
         Box::pin(self.alarm_picture_impl(s, url))
+    }
+
+    fn switches<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudSwitch>, ApiError>> {
+        Box::pin(self.switches_impl(s, serial))
+    }
+
+    fn set_switch<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        kind: u32,
+        on: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_switch_impl(s, serial, kind, on))
+    }
+
+    fn siren<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        on: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.siren_impl(s, serial, on))
+    }
+
+    fn flip<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.flip_impl(s, serial))
     }
 }
 

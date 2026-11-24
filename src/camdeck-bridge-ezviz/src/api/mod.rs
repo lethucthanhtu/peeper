@@ -171,6 +171,31 @@ pub struct CloudDevice {
     pub presets: bool,
     /// LAN address, if the cloud knows one.
     pub local_ip: Option<String>,
+    /// Quick controls the cloud says this camera has.
+    pub controls: CloudControls,
+}
+
+/// One on/off switch as the cloud's `SWITCH` list reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudSwitch {
+    /// Vendor switch type (7 privacy, 21 sleep, 25/650 tracking, 303 alarm light).
+    pub kind: u32,
+    /// On now.
+    pub on: bool,
+}
+
+/// What the cloud says a camera can do beyond video and PTZ. The bridge turns this
+/// into capability flags in `controls.rs`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudControls {
+    /// The camera's switch rows.
+    pub switches: Vec<CloudSwitch>,
+    /// `supportExt` says it has a siren (keys 7 or 214).
+    pub siren: bool,
+    /// `supportExt` says it has an alarm light (key 113).
+    pub alarm_light: bool,
+    /// `supportExt` says it can flip the picture (key 37).
+    pub image_flip: bool,
 }
 
 /// A PTZ direction the cloud understands.
@@ -351,6 +376,41 @@ pub trait CloudApi: Send + Sync + 'static {
         s: &'a Session,
         url: &'a str,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>>;
+    /// Reads a camera's switch rows. The control calls default to `NotSupported`.
+    fn switches<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudSwitch>, ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Turns one switch type on or off.
+    fn set_switch<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        kind: u32,
+        on: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, kind, on);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Starts or stops the siren.
+    fn siren<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        on: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, on);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Flips the picture 180°. The cloud only toggles; it never reports the state.
+    fn flip<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
 }
 
 /// Stable account id for a login name: `ezv-` plus the first 12 hex characters of the

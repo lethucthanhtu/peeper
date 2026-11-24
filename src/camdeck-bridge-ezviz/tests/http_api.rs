@@ -10,7 +10,8 @@ use camdeck_bridge::proto::methods::{LoginValue, SecretValue};
 use camdeck_bridge_ezviz::api::fake::FAKE_CAPTCHA_PNG;
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
 use camdeck_bridge_ezviz::api::{
-    ApiError, BoxFut, CloudApi, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    ApiError, BoxFut, CloudApi, CloudSwitch, LoginOutcome, LoginRequest, PtzAction, PtzDirection,
+    Session,
 };
 use camdeck_bridge_ezviz::session::{Accounts, Notify};
 use md5::{Digest, Md5};
@@ -494,14 +495,14 @@ async fn devices_parse_serial_ptz_and_local_ip() {
         .and(query_param("groupId", "-1"))
         .and(query_param("limit", "30"))
         .and(query_param("offset", "0"))
-        .and(query_param("filter", "CONNECTION,STATUS,WIFI"))
+        .and(query_param("filter", "CONNECTION,STATUS,SWITCH,WIFI"))
         .respond_with(json_reply(json!({
             "meta": {"code": 200},
             "page": {"hasNext": false},
             "deviceInfos": [
                 {"deviceSerial": "FAKE0001", "name": "Living room", "version": "V5.3.9",
                  "status": 1, "deviceType": "CS-FAKE-H8c", "deviceSubCategory": "H8c-sub",
-                 "supportExt": "{\"154\":\"1\",\"7\":\"0\"}"},
+                 "supportExt": "{\"154\":\"1\",\"7\":\"0\",\"214\":\"1\",\"37\":\"1\"}"},
                 {"deviceSerial": "FAKE0002", "name": "Door", "version": "V1.0",
                  "status": 0, "deviceSubCategory": "FAKE-DB1",
                  "supportExt": {"7": "1"}},
@@ -509,7 +510,8 @@ async fn devices_parse_serial_ptz_and_local_ip() {
                 {"name": "no serial"}
             ],
             "WIFI": {"FAKE0001": {"address": "192.168.1.50"}, "FAKE0002": {"address": "0.0.0.0"}},
-            "CONNECTION": {"FAKE0002": {"localIp": "192.168.1.51"}, "FAKE0003": {"localIp": "0.0.0.0"}}
+            "CONNECTION": {"FAKE0002": {"localIp": "192.168.1.51"}, "FAKE0003": {"localIp": "0.0.0.0"}},
+            "SWITCH": {"FAKE0001": [{"type": 7, "enable": 1}, {"type": 650, "enable": "0"}]}
         })))
         .mount(&server)
         .await;
@@ -524,12 +526,24 @@ async fn devices_parse_serial_ptz_and_local_ip() {
     assert_eq!(d.firmware.as_deref(), Some("V5.3.9"));
     assert!(d.online && d.ptz && !d.presets);
     assert_eq!(d.local_ip.as_deref(), Some("192.168.1.50"));
+    assert_eq!(
+        d.controls.switches,
+        vec![
+            CloudSwitch { kind: 7, on: true },
+            CloudSwitch {
+                kind: 650,
+                on: false
+            }
+        ]
+    );
+    assert!(d.controls.siren && d.controls.image_flip && !d.controls.alarm_light);
 
     let d = &devices[1];
     assert_eq!(d.serial, "FAKE0002");
     assert_eq!(d.model.as_deref(), Some("FAKE-DB1"));
     assert!(!d.online && !d.ptz);
     assert_eq!(d.local_ip.as_deref(), Some("192.168.1.51"));
+    assert!(d.controls.switches.is_empty() && d.controls.siren && !d.controls.image_flip);
 
     let d = &devices[2];
     assert_eq!(d.serial, "FAKE0003");

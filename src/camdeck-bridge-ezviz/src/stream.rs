@@ -1137,6 +1137,10 @@ mod tests {
             online: true,
             ptz: false,
             presets: vec![],
+            switches: vec![],
+            siren: false,
+            alarm_light: false,
+            image_flip: false,
         }]);
         let api = Arc::new(FakeApi::from_fixture(fixture));
         let rec = Arc::new(Recorder::default());

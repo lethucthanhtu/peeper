@@ -178,6 +178,46 @@ pub(crate) struct PagelistPayload {
     pub wifi: HashMap<String, WifiEntry>,
     #[serde(rename = "CONNECTION", deserialize_with = "lenient_map")]
     pub connection: HashMap<String, ConnectionEntry>,
+    /// Serial → switch rows, present when the `SWITCH` filter is asked for.
+    #[serde(rename = "SWITCH", deserialize_with = "lenient_map")]
+    pub switch: HashMap<String, SwitchList>,
+}
+
+/// One row of the pagelist `SWITCH` section: `{type, enable, channelNo?}`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(crate) struct SwitchEntry {
+    #[serde(rename = "type", deserialize_with = "lenient_i64")]
+    pub kind: Option<i64>,
+    #[serde(deserialize_with = "lenient_bool")]
+    pub enable: bool,
+    #[serde(rename = "channelNo", deserialize_with = "lenient_i64")]
+    pub channel: Option<i64>,
+}
+
+/// The switch rows of one camera; malformed rows are skipped.
+#[derive(Deserialize, Default)]
+#[serde(transparent)]
+pub(crate) struct SwitchList(#[serde(deserialize_with = "lenient_vec")] pub Vec<SwitchEntry>);
+
+impl SwitchList {
+    /// `(type, on)` per switch type. A channel-scoped row (channel 1) wins over a
+    /// device-level row of the same type, as in pyezvizapi.
+    pub(crate) fn states(&self) -> Vec<(u32, bool)> {
+        let mut out: Vec<(u32, bool, bool)> = Vec::new();
+        for row in &self.0 {
+            let Some(kind) = row.kind.and_then(|k| u32::try_from(k).ok()) else {
+                continue;
+            };
+            let scoped = row.channel.is_some_and(|c| c > 0);
+            match out.iter_mut().find(|(k, _, _)| *k == kind) {
+                Some(slot) if scoped || !slot.2 => *slot = (kind, row.enable, scoped),
+                Some(_) => {}
+                None => out.push((kind, row.enable, scoped)),
+            }
+        }
+        out.into_iter().map(|(k, on, _)| (k, on)).collect()
+    }
 }
 
 /// `supportExt` keys that mean "this camera has pan/tilt": SupportPtz (154),
@@ -185,6 +225,12 @@ pub(crate) struct PagelistPayload {
 const PTZ_KEYS: [&str; 3] = ["154", "30", "31"];
 
 pub(crate) fn supports_ptz(support_ext: Option<&Value>) -> bool {
+    support_ext_has(support_ext, &PTZ_KEYS)
+}
+
+/// Whether any of `keys` has a positive value in `supportExt` (an object, or a
+/// string holding one).
+pub(crate) fn support_ext_has(support_ext: Option<&Value>, keys: &[&str]) -> bool {
     let parsed;
     let map = match support_ext {
         Some(Value::Object(map)) => map,
@@ -197,8 +243,7 @@ pub(crate) fn supports_ptz(support_ext: Option<&Value>) -> bool {
         },
         _ => return false,
     };
-    PTZ_KEYS
-        .iter()
+    keys.iter()
         .any(|key| map.get(*key).and_then(as_i64).is_some_and(|n| n > 0))
 }
 
@@ -298,5 +343,33 @@ mod tests {
             Some("10.0.0.2")
         );
         assert!(p.page.is_none());
+        assert!(p.switch.is_empty());
+    }
+
+    #[test]
+    fn switch_rows_prefer_the_channel_scoped_value() {
+        let p: PagelistPayload = serde_json::from_value(json!({
+            "SWITCH": {
+                "FAKE0001": [
+                    {"type": 7, "enable": true},
+                    {"type": "7", "enable": 0, "channelNo": 1},
+                    {"type": 650, "enable": 1, "channelNo": 1},
+                    {"type": 650, "enable": false},
+                    {"enable": true},
+                    "junk"
+                ],
+                "FAKE0002": "not a list"
+            }
+        }))
+        .unwrap();
+        assert_eq!(p.switch["FAKE0001"].states(), vec![(7, false), (650, true)]);
+        assert!(p.switch["FAKE0002"].states().is_empty());
+    }
+
+    #[test]
+    fn support_ext_has_checks_any_listed_key() {
+        assert!(support_ext_has(Some(&json!({"214": "1"})), &["7", "214"]));
+        assert!(!support_ext_has(Some(&json!({"214": "0"})), &["7", "214"]));
+        assert!(!support_ext_has(None, &["37"]));
     }
 }

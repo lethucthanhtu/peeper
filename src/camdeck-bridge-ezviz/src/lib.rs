@@ -10,6 +10,7 @@
 //! - [`stream`]: live and playback sessions, helper supervision.
 //! - [`fake_helper`]: the stand-in for the helper used by `--fake` mode and the tests.
 //! - [`session`]: sign-in, sessions, refresh, device polling.
+//! - [`controls`]: quick controls (privacy, tracking, alarm light, siren, flip) as settings.
 //! - [`devices`]: per-account device lists and de-duplication.
 //! - [`ptz`]: cloud PTZ with a mandatory stop.
 //! - [`api`]: the cloud behind a trait, with an HTTP and an in-memory implementation.
@@ -17,6 +18,7 @@
 
 pub mod alarms;
 pub mod api;
+pub mod controls;
 pub mod devices;
 pub mod fake_helper;
 pub use camdeck_bridge_sdk::log;

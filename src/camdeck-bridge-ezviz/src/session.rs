@@ -889,6 +889,18 @@ impl Accounts {
         })
         .await
     }
+
+    /// Runs one cloud call for a camera with its owner's session (refreshed once if it
+    /// expired). `op` gets the api, the session and the serial.
+    pub async fn on_camera<T, F>(&self, serial: &str, op: F) -> Result<T, ApiError>
+    where
+        F: Fn(Arc<dyn CloudApi>, Session, String) -> BoxFut<'static, Result<T, ApiError>>,
+    {
+        let account = self.account_for_serial(serial)?;
+        let serial = serial.to_string();
+        self.with_session(&account, move |api, s| op(api, s, serial.clone()))
+            .await
+    }
 }
 
 impl PtzSink for Accounts {

@@ -164,6 +164,10 @@ fn fixture() -> FakeFixture {
         online: true,
         ptz: false,
         presets: Vec::new(),
+        switches: Vec::new(),
+        siren: false,
+        alarm_light: false,
+        image_flip: false,
     };
     FakeFixture {
         devices: Some(vec![
