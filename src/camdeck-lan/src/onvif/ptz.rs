@@ -11,7 +11,8 @@ use tokio::sync::{mpsc, oneshot};
 use url::Url;
 
 use super::OnvifClient;
-use super::parse::parse_presets;
+use super::device::is_fatal;
+use super::parse::{parse_presets, parse_zoom_support};
 use super::soap;
 
 const NO_PTZ: Error = Error::NotSupported {
@@ -36,7 +37,27 @@ impl OnvifClient {
         self.call(&url, body).await.map_err(ptz_error)
     }
 
+    /// Whether the PTZ node advertises a continuous zoom space. Read once with
+    /// `GetNodes` and cached; a device that rejects `GetNodes` is treated as having no
+    /// zoom. Timeouts, offline and auth errors are not cached, so the next command asks
+    /// again.
+    pub async fn ptz_zoom_supported(&self) -> bool {
+        let read = self
+            .ptz_zoom
+            .get_or_try_init(|| async {
+                match self.ptz_call(&soap::get_nodes()).await {
+                    Ok(bytes) => Ok(parse_zoom_support(&bytes)),
+                    Err(e) if is_fatal(&e) => Err(e),
+                    Err(_) => Ok(false),
+                }
+            })
+            .await;
+        read.is_ok_and(|zoom| *zoom)
+    }
+
     /// Velocities are clamped to [-1, 1]; `timeout` is the device-side safety stop.
+    /// The zoom velocity is sent only when the node has a zoom space or zoom is asked
+    /// for: fixed-lens cameras such as the EZVIZ H8c fault on a `Zoom` element.
     pub async fn continuous_move(
         &self,
         profile: &str,
@@ -44,12 +65,15 @@ impl OnvifClient {
         timeout: Duration,
     ) -> Result<(), Error> {
         let v = PtzVelocity::clamped(v.pan, v.tilt, v.zoom);
-        let body = soap::continuous_move(profile, v.pan, v.tilt, v.zoom, timeout);
+        let zoom = (v.zoom != 0.0 || self.ptz_zoom_supported().await).then_some(v.zoom);
+        let body = soap::continuous_move(profile, v.pan, v.tilt, zoom, timeout);
         self.ptz_call(&body).await.map(drop)
     }
 
+    /// Stops pan/tilt, and zoom when the node has a zoom space.
     pub async fn stop(&self, profile: &str) -> Result<(), Error> {
-        self.ptz_call(&soap::stop(profile)).await.map(drop)
+        let zoom = self.ptz_zoom_supported().await;
+        self.ptz_call(&soap::stop(profile, zoom)).await.map(drop)
     }
 
     pub async fn get_presets(&self, profile: &str) -> Result<Vec<Preset>, Error> {

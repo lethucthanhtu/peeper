@@ -66,6 +66,8 @@ struct Inner {
     needs_secret: AtomicBool,
     /// The last probe could not tell whether the camera has PTZ.
     ptz_probe_failed: AtomicBool,
+    /// An ONVIF PTZ command was rejected by the camera this session.
+    ptz_runtime_failed: AtomicBool,
     ptz: OnceLock<PtzQueue>,
 }
 
@@ -100,6 +102,7 @@ impl LanDevice {
             store,
             needs_secret: AtomicBool::new(false),
             ptz_probe_failed: AtomicBool::new(false),
+            ptz_runtime_failed: AtomicBool::new(false),
             ptz: OnceLock::new(),
         };
         Ok(Self {
@@ -137,6 +140,17 @@ impl LanDevice {
         self.inner.ptz_probe_failed.store(v, Ordering::Release);
     }
 
+    /// The camera rejected an ONVIF PTZ command this session (a SOAP fault or an
+    /// unusable reply, not a timeout). PTZ then routes to the cloud twin when there is
+    /// one. Cleared by [`Self::update`].
+    pub fn ptz_runtime_failed(&self) -> bool {
+        self.inner.ptz_runtime_failed.load(Ordering::Acquire)
+    }
+
+    pub fn mark_ptz_runtime_failed(&self) {
+        self.inner.ptz_runtime_failed.store(true, Ordering::Release);
+    }
+
     /// New host, ports, paths or preset. The id and the stored secret stay.
     pub fn update(&self, spec: DeviceSpec) -> Result<(), Error> {
         let spec = DeviceSpec {
@@ -148,6 +162,9 @@ impl LanDevice {
         *lock(&self.inner.info) = default_info(&conn.spec);
         *lock(&self.inner.conn) = conn;
         self.set_ptz_probe_failed(false);
+        self.inner
+            .ptz_runtime_failed
+            .store(false, Ordering::Release);
         Ok(())
     }
 

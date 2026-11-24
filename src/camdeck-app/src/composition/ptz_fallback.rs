@@ -1,0 +1,444 @@
+//! Sends a tile's PTZ command and, when the camera rejects ONVIF PTZ, moves the tile's PTZ
+//! to the cloud twin of the camera for the rest of the session.
+
+use std::sync::Arc;
+
+use camdeck_core::error::Error;
+use camdeck_core::ids::DeviceId;
+use camdeck_lan::device::LanDevice;
+
+use super::runtime::Notifier;
+use super::tiles::{TileDevice, ptz_device_of};
+use super::{CloudDevices, PTZ_TIMEOUT, fetch_presets};
+use crate::i18n;
+use crate::state::{Msg, PtzCmd};
+
+/// Longest fault code and reason written to the log.
+const MAX_LOG_CHARS: usize = 160;
+const MAX_CODE_CHARS: usize = 40;
+
+/// What a PTZ command needs to fall back to the cloud twin of LAN tile `id`.
+pub(super) struct PtzFallback {
+    pub(super) id: DeviceId,
+    pub(super) lan: Arc<LanDevice>,
+    pub(super) tile: Arc<TileDevice>,
+    pub(super) cloud: CloudDevices,
+    pub(super) n: Notifier,
+}
+
+/// Sends `cmd` to `dev`. When the camera itself rejects a move or stop (a SOAP fault or a
+/// reply it should not give, not a network or login failure), the LAN PTZ is marked failed
+/// for the session, the route turns to the cloud twin, and the command is sent there once.
+/// A preset is not retried: preset ids differ between the camera and the cloud.
+pub(super) async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd, fallback: Option<PtzFallback>) {
+    let Some(Err(e)) = send(&dev, &cmd).await else {
+        return;
+    };
+    let route = if fallback.is_some() { "lan" } else { "direct" };
+    warn_failed("PTZ command failed", &e, route);
+    let Some(fb) = fallback else {
+        return;
+    };
+    if !camera_rejected(&e) || matches!(cmd, PtzCmd::Goto(_)) {
+        return;
+    }
+    fb.lan.mark_ptz_runtime_failed();
+    let twin = ptz_device_of(&fb.lan, &fb.tile, &fb.cloud);
+    if Arc::ptr_eq(&twin, &fb.tile) {
+        tracing::warn!("the camera rejected ONVIF PTZ and no cloud device matches its serial");
+        (fb.n.repaint)();
+        return;
+    }
+    tracing::info!("the camera rejected ONVIF PTZ; PTZ goes through the cloud from now on");
+    if let Some(Err(e)) = send(&twin, &cmd).await {
+        warn_failed("PTZ command failed", &e, "cloud");
+    }
+    // The presets and the PTZ hint now come from the cloud device.
+    match fetch_presets(twin).await {
+        Some(list) => fb.n.send(Msg::PresetsLoaded(fb.id, list)),
+        None => (fb.n.repaint)(),
+    }
+}
+
+/// `None` when the device cannot be reached or has no PTZ.
+async fn send(dev: &TileDevice, cmd: &PtzCmd) -> Option<Result<(), Error>> {
+    let dev = dev.get().await.ok()?;
+    let p = dev.ptz()?;
+    Some(match cmd {
+        PtzCmd::Move(v) => p.continuous_move(*v, PTZ_TIMEOUT).await,
+        PtzCmd::Stop => p.stop().await,
+        PtzCmd::Goto(preset) => p.goto_preset(preset).await,
+    })
+}
+
+/// The camera answered but refused the command; another route may still work.
+fn camera_rejected(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Vendor { .. } | Error::NotSupported { .. } | Error::Protocol(_)
+    )
+}
+
+/// Logs a failed PTZ step with the vendor fault code and reason, cleaned for the log.
+pub(super) fn warn_failed(what: &'static str, e: &Error, route: &'static str) {
+    let (code, reason) = fault_detail(e);
+    tracing::warn!(
+        error = i18n::error_kind(e),
+        code = %code,
+        reason = %reason,
+        route,
+        "{what}"
+    );
+}
+
+/// The fault code and reason of `e`, with addresses and serials replaced.
+fn fault_detail(e: &Error) -> (String, String) {
+    match e {
+        Error::Vendor { code, message } => (
+            log_safe(code, MAX_CODE_CHARS),
+            log_safe(message, MAX_LOG_CHARS),
+        ),
+        Error::Protocol(m) => (String::new(), log_safe(m, MAX_LOG_CHARS)),
+        _ => (String::new(), String::new()),
+    }
+}
+
+/// `text` cut to `max` characters, with every word that may be a URL, address, account or
+/// serial number replaced by `[…]`.
+fn log_safe(text: &str, max: usize) -> String {
+    text.split_whitespace()
+        .map(|w| if sensitive(w) { "[…]" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
+}
+
+fn sensitive(word: &str) -> bool {
+    let digits = word.chars().filter(char::is_ascii_digit).count();
+    let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+    word.contains("://")
+        || word.contains('@')
+        || word.contains('\\')
+        || (word.matches('.').count() >= 3 && digits >= 4)
+        || word.matches(':').count() >= 2
+        || (digits > 0 && letters > 0 && digits + letters >= 8)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+
+    use camdeck_core::caps::{Capabilities, DeviceInfo, PtzCaps};
+    use camdeck_core::ids::{PresetId, PresetKey};
+    use camdeck_core::secret::{InMemorySecretStore, SecretString};
+    use camdeck_core::sync::lock;
+    use camdeck_core::traits::{BoxFuture, Device, DeviceSpec, Preset, Provider, Ptz, PtzVelocity};
+    use camdeck_lan::provider::LanProvider;
+    use wiremock::matchers::{body_string_contains, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::super::tiles::Tiles;
+    use super::*;
+    use crate::ui::TileSource;
+
+    const SERIAL: &str = "FAKE-SERIAL-0001";
+
+    fn fixture(name: &str) -> String {
+        let path = format!(
+            "{}/../../tests/fixtures/onvif/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).expect("fixture exists")
+    }
+
+    fn xml(status: u16, body: String) -> ResponseTemplate {
+        ResponseTemplate::new(status)
+            .insert_header("content-type", "application/soap+xml; charset=utf-8")
+            .set_body_string(body)
+    }
+
+    /// A fault whose reason carries an address and the serial, which must not reach the log.
+    fn invalid_arg_fault() -> String {
+        format!(
+            r#"<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:ter="http://www.onvif.org/ver10/error"><env:Body><env:Fault>
+<env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>ter:InvalidArgVal</env:Value><env:Subcode><env:Value>ter:NoEntity</env:Value></env:Subcode></env:Subcode></env:Code>
+<env:Reason><env:Text xml:lang="en">Bad velocity at http://192.168.1.20/onvif/PTZ for {SERIAL}</env:Text></env:Reason>
+</env:Fault></env:Body></env:Envelope>"#
+        )
+    }
+
+    const PAN_TILT_NODE: &str = r#"<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><env:Body><tptz:GetNodesResponse><tptz:PTZNode token="n0"><tt:SupportedPTZSpaces><tt:ContinuousPanTiltVelocitySpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI></tt:ContinuousPanTiltVelocitySpace></tt:SupportedPTZSpaces></tptz:PTZNode></tptz:GetNodesResponse></env:Body></env:Envelope>"#;
+
+    /// An H8c whose ONVIF PTZ service exists but faults on every move and stop.
+    async fn mount_rejecting_h8c(server: &MockServer) {
+        let routes = [
+            ("GetSystemDateAndTime", fixture("system_date_and_time.xml")),
+            ("GetDeviceInformation", fixture("device_information.xml")),
+            ("GetServices", fixture("services_ezviz_h8c.xml")),
+            ("GetProfiles", fixture("profiles_media2.xml")),
+            ("GetStreamUri", fixture("stream_uri_media2.xml")),
+            ("GetPresets", fixture("presets.xml")),
+            ("GetNodes", PAN_TILT_NODE.to_owned()),
+        ];
+        for (action, response) in routes {
+            Mock::given(method("POST"))
+                .and(body_string_contains(action))
+                .respond_with(xml(200, response))
+                .mount(server)
+                .await;
+        }
+        for action in ["ContinuousMove", "tptz:Stop"] {
+            Mock::given(method("POST"))
+                .and(body_string_contains(action))
+                .respond_with(xml(400, invalid_arg_fault()))
+                .mount(server)
+                .await;
+        }
+    }
+
+    /// The EZVIZ cloud twin of the camera; records every command it gets.
+    struct CloudTwin {
+        id: DeviceId,
+        cmds: Mutex<Vec<&'static str>>,
+    }
+
+    impl Device for CloudTwin {
+        fn id(&self) -> &DeviceId {
+            &self.id
+        }
+        fn info(&self) -> DeviceInfo {
+            DeviceInfo {
+                name: "H8c".into(),
+                manufacturer: None,
+                model: None,
+                firmware: None,
+                serial: Some(SERIAL.into()),
+                online: true,
+            }
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                ptz: Some(PtzCaps {
+                    continuous: true,
+                    presets: true,
+                    ..PtzCaps::default()
+                }),
+                ..Capabilities::default()
+            }
+        }
+        fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
+            Box::pin(async move { Ok(self.capabilities()) })
+        }
+        fn ptz(&self) -> Option<&dyn Ptz> {
+            Some(self)
+        }
+    }
+
+    impl Ptz for CloudTwin {
+        fn continuous_move(
+            &self,
+            _v: PtzVelocity,
+            _timeout: std::time::Duration,
+        ) -> BoxFuture<'_, Result<(), Error>> {
+            lock(&self.cmds).push("move");
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self) -> BoxFuture<'_, Result<(), Error>> {
+            lock(&self.cmds).push("stop");
+            Box::pin(async { Ok(()) })
+        }
+        fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>> {
+            Box::pin(async {
+                Ok(vec![Preset {
+                    id: PresetId::new("cloud-1"),
+                    name: "Cổng".into(),
+                }])
+            })
+        }
+        fn goto_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct LogBuf(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogBuf {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            lock(&self.0).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn notifier() -> (Notifier, mpsc::Receiver<Msg>) {
+        let (tx, rx) = mpsc::channel();
+        let repaint: camdeck_core::frame::RepaintFn = Arc::new(|| {});
+        (Notifier { tx, repaint }, rx)
+    }
+
+    fn requests_with(reqs: &[wiremock::Request], action: &str) -> usize {
+        reqs.iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains(action))
+            .count()
+    }
+
+    /// Regression (V2): the H8c answers ONVIF PTZ with a SOAP fault, but its probe passed,
+    /// so every command kept going to the camera and the cloud twin was never used.
+    #[test]
+    fn rejected_onvif_move_lands_on_cloud_twin_and_stop_follows() {
+        let logs = LogBuf::default();
+        let writer = logs.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(sub);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            mount_rejecting_h8c(&server).await;
+            let provider = LanProvider::new(Arc::new(InMemorySecretStore::new()), None);
+            let added = provider
+                .add_device(DeviceSpec {
+                    name: "H8c".into(),
+                    host: "127.0.0.1".into(),
+                    rtsp_port: 554,
+                    onvif_port: server.address().port(),
+                    username: Some("admin".into()),
+                    preset: PresetKey::from("ezviz-h8c"),
+                    main_path: None,
+                    sub_path: None,
+                    secret: Some(SecretString::from("FAKE-CODE-123")),
+                })
+                .await
+                .expect("device added");
+            let id = added.id().clone();
+            let lan = provider.device(&id).expect("device is loaded");
+            lan.probe().await.expect("probe");
+            assert!(
+                lan.capabilities().ptz.is_some(),
+                "the probe finds ONVIF PTZ"
+            );
+
+            let twin = Arc::new(CloudTwin {
+                id: DeviceId::new("bridge:ezviz:fake-twin"),
+                cmds: Mutex::new(Vec::new()),
+            });
+            let mut tiles = Tiles::default();
+            let lan_dyn: Arc<dyn Device> = lan.clone();
+            tiles.devices.insert(id.clone(), TileDevice::ready(lan_dyn));
+            tiles.lan.insert(id.clone(), lan.clone());
+            tiles
+                .cloud
+                .set("ezviz", vec![twin.clone() as Arc<dyn Device>]);
+            assert!(!tiles.ptz_via_cloud(&id), "ONVIF PTZ is used first");
+            let (n, msgs) = notifier();
+
+            let mv = PtzCmd::Move(PtzVelocity {
+                pan: 0.5,
+                tilt: 0.0,
+                zoom: 0.0,
+            });
+            let dev = tiles.ptz_target(&id, &mv).expect("target");
+            let fb = tiles.ptz_fallback(&id, &dev, n.clone());
+            assert!(fb.is_some(), "a command to the camera can fall back");
+            ptz(dev, mv.clone(), fb).await;
+            assert_eq!(
+                *lock(&twin.cmds),
+                vec!["move"],
+                "the move is retried on the twin"
+            );
+            assert!(lan.ptz_runtime_failed());
+            assert!(tiles.ptz_via_cloud(&id), "the hint shows PTZ via the cloud");
+            assert!(
+                tiles.capabilities(&id).and_then(|c| c.ptz).is_some(),
+                "the tile keeps its PTZ controls"
+            );
+            let loaded = msgs.try_recv().ok().and_then(|m| match m {
+                Msg::PresetsLoaded(d, list) if d == id => Some(list),
+                _ => None,
+            });
+            assert_eq!(
+                loaded.map(|l| l[0].id.clone()),
+                Some(PresetId::new("cloud-1")),
+                "the presets now come from the twin"
+            );
+
+            // A held key repeats the move, then releases with a stop: both go to the twin.
+            let dev = tiles.ptz_target(&id, &mv).expect("target");
+            assert!(tiles.ptz_fallback(&id, &dev, n.clone()).is_none());
+            ptz(dev, mv, None).await;
+            let dev = tiles.ptz_target(&id, &PtzCmd::Stop).expect("target");
+            let fb = tiles.ptz_fallback(&id, &dev, n.clone());
+            ptz(dev, PtzCmd::Stop, fb).await;
+            assert_eq!(*lock(&twin.cmds), vec!["move", "move", "stop"]);
+
+            let reqs = server.received_requests().await.expect("requests");
+            assert_eq!(requests_with(&reqs, "ContinuousMove"), 1);
+            assert_eq!(
+                requests_with(&reqs, "tptz:Stop"),
+                0,
+                "no stop to the camera"
+            );
+            let moves: Vec<_> = reqs
+                .iter()
+                .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+                .filter(|b| b.contains("ContinuousMove"))
+                .collect();
+            assert!(!moves[0].contains("Zoom"), "a pan-tilt node gets no Zoom");
+        });
+
+        let text = String::from_utf8_lossy(&lock(&logs.0)).into_owned();
+        let failed: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("PTZ command failed"))
+            .collect();
+        assert_eq!(failed.len(), 1, "{text}");
+        assert!(failed[0].contains("code=NoEntity"), "{}", failed[0]);
+        assert!(failed[0].contains("reason=Bad velocity"), "{}", failed[0]);
+        assert!(failed[0].contains("route=\"lan\"") || failed[0].contains("route=lan"));
+        for l in text.lines() {
+            assert!(
+                !l.contains("http://") && !l.contains("192.168."),
+                "URL in log: {l}"
+            );
+            assert!(!l.contains("127.0.0.1"), "address in log: {l}");
+            assert!(!l.contains(SERIAL), "serial in log: {l}");
+            assert!(!l.contains("FAKE-CODE-123"), "secret in log");
+        }
+    }
+
+    #[test]
+    fn network_failures_do_not_fall_back() {
+        assert!(camera_rejected(&Error::Vendor {
+            code: "InvalidArgVal".into(),
+            message: String::new(),
+        }));
+        assert!(camera_rejected(&Error::Protocol("HTTP 400".into())));
+        assert!(!camera_rejected(&Error::Timeout));
+        assert!(!camera_rejected(&Error::Offline { device: None }));
+        assert!(!camera_rejected(&Error::Auth { user_action: true }));
+    }
+
+    #[test]
+    fn log_safe_drops_addresses_and_serials() {
+        let cleaned = log_safe(
+            "Error at http://10.0.0.5/onvif for admin@cam 192.168.1.20:80 BC1234567 fe80::1 ok",
+            160,
+        );
+        assert_eq!(cleaned, "Error at […] for […] […] […] […] ok");
+        assert_eq!(log_safe(&"a ".repeat(200), 160).chars().count(), 160);
+        assert_eq!(log_safe("InvalidArgVal", 40), "InvalidArgVal");
+    }
+}

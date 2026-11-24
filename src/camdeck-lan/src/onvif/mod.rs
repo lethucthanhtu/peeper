@@ -52,6 +52,8 @@ pub struct OnvifClient {
     clock: OnceCell<ClockOffset>,
     digest: AtomicBool,
     services: OnceCell<Services>,
+    /// Whether the PTZ node has a zoom space; read once with `GetNodes`.
+    ptz_zoom: OnceCell<bool>,
 }
 
 impl fmt::Debug for OnvifClient {
@@ -89,6 +91,7 @@ impl OnvifClient {
             clock: OnceCell::new(),
             digest: AtomicBool::new(false),
             services: OnceCell::new(),
+            ptz_zoom: OnceCell::new(),
         })
     }
 

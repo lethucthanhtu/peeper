@@ -104,13 +104,23 @@ fn velocity(v: f32) -> f32 {
 }
 
 /// `ContinuousMove` with generic-space velocities and an `xs:duration` timeout.
-/// Takes plain components because `camdeck_core::PtzVelocity` (T5) is not on main yet.
-pub fn continuous_move(profile: &str, pan: f32, tilt: f32, zoom: f32, timeout: Duration) -> String {
+/// `zoom` is `None` for a node without a zoom space: the `Zoom` element is left out,
+/// because fixed-lens cameras (EZVIZ H8c) fault on a zoom velocity they cannot apply.
+pub fn continuous_move(
+    profile: &str,
+    pan: f32,
+    tilt: f32,
+    zoom: Option<f32>,
+    timeout: Duration,
+) -> String {
+    let zoom = zoom.map_or(String::new(), |z| {
+        format!(r#"<tt:Zoom x="{}"/>"#, velocity(z))
+    });
     format!(
         concat!(
             r#"<tptz:ContinuousMove xmlns:tptz="{ptz}" xmlns:tt="{tt}">"#,
             "<tptz:ProfileToken>{token}</tptz:ProfileToken>",
-            r#"<tptz:Velocity><tt:PanTilt x="{pan}" y="{tilt}"/><tt:Zoom x="{zoom}"/></tptz:Velocity>"#,
+            r#"<tptz:Velocity><tt:PanTilt x="{pan}" y="{tilt}"/>{zoom}</tptz:Velocity>"#,
             "<tptz:Timeout>PT{secs}S</tptz:Timeout></tptz:ContinuousMove>"
         ),
         ptz = PTZ_NS,
@@ -118,16 +128,27 @@ pub fn continuous_move(profile: &str, pan: f32, tilt: f32, zoom: f32, timeout: D
         token = xml_escape(profile),
         pan = velocity(pan),
         tilt = velocity(tilt),
-        zoom = velocity(zoom),
+        zoom = zoom,
         secs = timeout.as_secs().max(1),
     )
 }
 
-pub fn stop(profile: &str) -> String {
+/// `Stop` for pan/tilt, plus zoom when the node has a zoom space.
+pub fn stop(profile: &str, zoom: bool) -> String {
+    let zoom = if zoom {
+        "<tptz:Zoom>true</tptz:Zoom>"
+    } else {
+        ""
+    };
     format!(
-        r#"<tptz:Stop xmlns:tptz="{PTZ_NS}"><tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>"#,
+        r#"<tptz:Stop xmlns:tptz="{PTZ_NS}"><tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt>{zoom}</tptz:Stop>"#,
         xml_escape(profile)
     )
+}
+
+/// `GetNodes`: the PTZ nodes and the coordinate spaces each one supports.
+pub fn get_nodes() -> String {
+    format!(r#"<tptz:GetNodes xmlns:tptz="{PTZ_NS}"/>"#)
 }
 
 pub fn get_presets(profile: &str) -> String {
@@ -177,16 +198,33 @@ mod tests {
 
     #[test]
     fn ptz_bodies() {
-        let m = continuous_move("Profile_1", 0.5, -2.0, f32::NAN, Duration::from_secs(1));
+        let m = continuous_move(
+            "Profile_1",
+            0.5,
+            -2.0,
+            Some(f32::NAN),
+            Duration::from_secs(1),
+        );
         assert!(m.contains(r#"<tt:PanTilt x="0.5" y="-1"/>"#), "{m}");
         assert!(m.contains(r#"<tt:Zoom x="0"/>"#), "{m}");
         assert!(m.contains("<tptz:Timeout>PT1S</tptz:Timeout>"));
-        let s = stop("Profile_1");
+        let s = stop("Profile_1", true);
         assert!(s.contains("<tptz:PanTilt>true</tptz:PanTilt>"));
         assert!(s.contains("<tptz:Zoom>true</tptz:Zoom>"));
+        assert!(get_nodes().contains("<tptz:GetNodes "));
         assert!(get_presets("Profile_1").contains("<tptz:GetPresets "));
         let g = goto_preset("Profile_1", &"2".into());
         assert!(g.contains("<tptz:PresetToken>2</tptz:PresetToken>"));
+    }
+
+    #[test]
+    fn ptz_bodies_without_zoom() {
+        let m = continuous_move("Profile_1", 0.5, 0.0, None, Duration::from_secs(1));
+        assert!(m.contains(r#"<tt:PanTilt x="0.5" y="0"/>"#), "{m}");
+        assert!(!m.contains("Zoom"), "{m}");
+        let s = stop("Profile_1", false);
+        assert!(s.contains("<tptz:PanTilt>true</tptz:PanTilt>"));
+        assert!(!s.contains("Zoom"), "{s}");
     }
 
     #[test]

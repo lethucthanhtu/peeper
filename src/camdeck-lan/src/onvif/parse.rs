@@ -347,6 +347,16 @@ pub fn parse_presets(xml: &[u8]) -> Vec<PtzPreset> {
         .collect()
 }
 
+/// Whether a `GetNodesResponse` advertises a continuous zoom velocity space on any node.
+/// A body that does not parse reports no zoom.
+pub fn parse_zoom_support(xml: &[u8]) -> bool {
+    parse_tree(xml).is_ok_and(|root| {
+        root.all("SupportedPTZSpaces")
+            .iter()
+            .any(|s| s.child("ContinuousZoomVelocitySpace").is_some())
+    })
+}
+
 /// Maps a SOAP 1.1/1.2 fault to an error; `None` when the body is not a fault.
 pub fn parse_fault(xml: &[u8]) -> Option<Error> {
     let root = parse_tree(xml).ok()?;
@@ -418,6 +428,15 @@ mod tests {
     }
 
     const FAULT: &[u8] = fixture!("fault_action_not_supported.xml");
+
+    #[test]
+    fn zoom_support_follows_the_node_spaces() {
+        let pan_tilt_only = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GetNodesResponse><tptz:PTZNode token="PTZNODETOKEN"><tt:Name>PTZNODE</tt:Name><tt:SupportedPTZSpaces><tt:ContinuousPanTiltVelocitySpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI></tt:ContinuousPanTiltVelocitySpace></tt:SupportedPTZSpaces><tt:MaximumNumberOfPresets>255</tt:MaximumNumberOfPresets></tptz:PTZNode></tptz:GetNodesResponse></s:Body></s:Envelope>"#;
+        let with_zoom = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GetNodesResponse><tptz:PTZNode token="N"><tt:SupportedPTZSpaces><tt:ContinuousPanTiltVelocitySpace><tt:URI>u</tt:URI></tt:ContinuousPanTiltVelocitySpace><tt:ContinuousZoomVelocitySpace><tt:URI>http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace</tt:URI></tt:ContinuousZoomVelocitySpace></tt:SupportedPTZSpaces></tptz:PTZNode></tptz:GetNodesResponse></s:Body></s:Envelope>"#;
+        assert!(!parse_zoom_support(pan_tilt_only));
+        assert!(parse_zoom_support(with_zoom));
+        assert!(!parse_zoom_support(b"not xml <"));
+    }
 
     #[test]
     fn system_time_is_utc() {

@@ -1180,3 +1180,72 @@ async fn sign_in_answers_the_image_challenge_before_the_code_is_sent() {
     assert_eq!(fetches, 2);
     assert!(!body_text(sent.last().unwrap()).contains("imageCode"));
 }
+
+/// The cloud PTZ path a LAN camera falls back to, with the real HTTP client: sign in,
+/// list devices, then a move and a stop through the controller reach `ptzControl` with
+/// the session id, the direction and a matching stop.
+#[tokio::test]
+async fn cloud_ptz_through_accounts_reaches_ptz_control() {
+    use camdeck_bridge_ezviz::ptz::{PtzController, plan};
+
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        "POST",
+        "/v3/users/login/v5",
+        json_reply(login_ok_body()),
+    )
+    .await;
+    mount(
+        &server,
+        "GET",
+        "/v3/userdevices/v1/resources/pagelist",
+        json_reply(json!({
+            "meta": {"code": 200},
+            "page": {"hasNext": false},
+            "deviceInfos": [{"deviceSerial": "FAKE0001", "name": "Yard", "status": 1,
+                             "supportExt": "{\"154\":\"1\"}"}]
+        })),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/v3/devices/FAKE0001/ptzControl"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(json_reply(meta(200)))
+        .mount(&server)
+        .await;
+
+    let accounts = Accounts::new(Arc::new(api(&server)), Arc::new(NoNotify));
+    let id = accounts.login_start()["loginId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let done = accounts
+        .login_submit(&id, &form(&[("account", ACCOUNT), ("password", PASSWORD)]))
+        .await
+        .unwrap();
+    assert_eq!(done["step"], "complete");
+    // The core stores the credentials and connects the account with them.
+    let account_id = done["accountId"].as_str().unwrap().to_string();
+    let credentials = serde_json::from_value(done["credentials"].clone()).unwrap();
+    accounts.connect(&account_id, &credentials).await;
+    let devices = accounts.list_devices(None).await.unwrap();
+    assert!(devices.iter().any(|d| d.capabilities.ptz.is_some()));
+
+    let ptz = PtzController::new(accounts.clone(), None);
+    let (dir, speed) = plan(0.5, 0.0).unwrap();
+    ptz.move_camera("FAKE0001", dir, speed, Duration::from_secs(5))
+        .await
+        .unwrap();
+    ptz.stop("FAKE0001").await;
+
+    let sent: Vec<String> = requests(&server)
+        .await
+        .iter()
+        .filter(|r| r.url.path().ends_with("/ptzControl"))
+        .map(body_text)
+        .collect();
+    assert_eq!(sent.len(), 2, "one start and one stop: {sent:?}");
+    assert!(sent[0].contains("command=RIGHT") && sent[0].contains("action=START"));
+    assert!(sent[1].contains("command=RIGHT") && sent[1].contains("action=STOP"));
+}

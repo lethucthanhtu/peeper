@@ -21,14 +21,17 @@ use camdeck_media::runner::TileHandle;
 use camdeck_media::session::{Hint, StateKind};
 use tokio::sync::watch;
 
+use super::ptz_fallback::PtzFallback;
 use super::ptz_routing::{PtzPins, pin_ptz};
+use super::runtime::Notifier;
 use super::{CloudDevices, PtzRoute, match_cloud_playback_by_serial, ptz_route};
 use crate::state::{Msg, PtzCmd, RecordEvent};
 use crate::ui::TileSource;
 use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
 /// Where the PTZ of LAN tile `dev` goes now: the cloud device that stands in for a LAN
-/// camera without ONVIF PTZ, else the tile's own device.
+/// camera without working ONVIF PTZ (none found, the probe could not tell, or the camera
+/// rejected a PTZ command this session), else the tile's own device.
 pub(super) fn ptz_device_of(
     lan: &LanDevice,
     dev: &Arc<TileDevice>,
@@ -36,7 +39,7 @@ pub(super) fn ptz_device_of(
 ) -> Arc<TileDevice> {
     let route = ptz_route(
         &lan.capabilities(),
-        lan.ptz_probe_failed(),
+        lan.ptz_probe_failed() || lan.ptz_runtime_failed(),
         lan.info().serial.as_deref(),
         &cloud.candidates(),
     );
@@ -388,9 +391,42 @@ impl Tiles {
     }
 
     /// The device a PTZ command of tile `id` goes to, pinned for the length of a move.
+    /// A move pinned to the camera itself follows the route to the cloud twin once the
+    /// camera rejected a PTZ command: the twin got the retried move, so later moves and
+    /// the stop must go there too.
     pub(super) fn ptz_target(&mut self, id: &DeviceId, cmd: &PtzCmd) -> Option<Arc<TileDevice>> {
         let fresh = self.ptz_device(id);
+        let rejected = self.lan.get(id).is_some_and(|l| l.ptz_runtime_failed());
+        if let (true, Some(own), Some(fresh), Some((pinned, _))) = (
+            rejected,
+            self.devices.get(id),
+            fresh.as_ref(),
+            self.ptz_pinned.get_mut(id),
+        ) && Arc::ptr_eq(pinned, own)
+        {
+            *pinned = fresh.clone();
+        }
         pin_ptz(&mut self.ptz_pinned, id, cmd, fresh, Instant::now())
+    }
+
+    /// The cloud fallback of a PTZ command that goes to LAN tile `id`'s own camera.
+    pub(super) fn ptz_fallback(
+        &self,
+        id: &DeviceId,
+        target: &Arc<TileDevice>,
+        n: Notifier,
+    ) -> Option<PtzFallback> {
+        let tile = self.devices.get(id)?;
+        if !Arc::ptr_eq(tile, target) {
+            return None;
+        }
+        Some(PtzFallback {
+            id: id.clone(),
+            lan: self.lan.get(id)?.clone(),
+            tile: tile.clone(),
+            cloud: self.cloud.clone(),
+            n,
+        })
     }
 
     pub(super) fn ptz_device(&self, id: &DeviceId) -> Option<Arc<TileDevice>> {

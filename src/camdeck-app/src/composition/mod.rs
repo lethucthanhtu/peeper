@@ -26,17 +26,17 @@ use camdeck_media::runner::{TileHandle, TileRunner};
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
-use crate::state::{
-    AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, PtzCmd, RecordEvent,
-};
+use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
 use crate::ui::TileSource;
 
 mod cloud;
+mod ptz_fallback;
 mod ptz_routing;
 mod runtime;
 mod tiles;
 
 pub use cloud::CloudDevices;
+use ptz_fallback::ptz;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
 use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, ptz_device_of};
@@ -208,26 +208,9 @@ async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
     match dev.ptz()?.presets().await {
         Ok(list) => Some(list),
         Err(e) => {
-            tracing::warn!(error = i18n::error_kind(&e), "fetching PTZ presets failed");
+            ptz_fallback::warn_failed("fetching PTZ presets failed", &e, "presets");
             None
         }
-    }
-}
-
-async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd) {
-    let Ok(dev) = dev.get().await else {
-        return;
-    };
-    let Some(p) = dev.ptz() else {
-        return;
-    };
-    let r = match cmd {
-        PtzCmd::Move(v) => p.continuous_move(v, PTZ_TIMEOUT).await,
-        PtzCmd::Stop => p.stop().await,
-        PtzCmd::Goto(preset) => p.goto_preset(&preset).await,
-    };
-    if let Err(e) = r {
-        tracing::warn!(error = i18n::error_kind(&e), "PTZ command failed");
     }
 }
 
@@ -278,7 +261,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::Ptz(id, cmd) => {
             if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
-                rt.handle.spawn(ptz(dev, cmd));
+                let fallback = rt.tiles.ptz_fallback(&id, &dev, n.clone());
+                rt.handle.spawn(ptz(dev, cmd, fallback));
             }
         }
         Effect::FetchPresets(id) => {
@@ -717,7 +701,11 @@ mod ptz_login_tests {
             tilt: 0.0,
             zoom: 0.0,
         };
-        block_on(ptz(TileDevice::ready(cam.clone()), PtzCmd::Move(v)));
+        block_on(ptz(
+            TileDevice::ready(cam.clone()),
+            crate::state::PtzCmd::Move(v),
+            None,
+        ));
         assert_eq!(*lock(&cam.timeouts), vec![Duration::from_secs(1)]);
     }
 
