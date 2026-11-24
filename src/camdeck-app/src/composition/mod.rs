@@ -60,7 +60,11 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Login flow v1 offers.
 const LOGIN_FLOW: &str = "user_input";
 
+mod cloud;
 mod ptz_routing;
+
+pub use cloud::CloudDevices;
+use cloud::watch_cloud;
 
 pub use ptz_routing::{
     CloudCandidate, PTZ_TIMEOUT, PlaybackCandidate, PlaybackRoute, PtzRoute, match_cloud_by_serial,
@@ -91,113 +95,6 @@ pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
             needs_secret: c.needs_secret,
         })
         .collect()
-}
-
-/// Device lists keyed by bridge name.
-type DevicesByBridge = BTreeMap<String, Vec<Arc<dyn Device>>>;
-
-/// The devices of every running bridge, refreshed whenever a bridge reports a change.
-/// Cloning shares the list.
-#[derive(Clone, Default)]
-pub struct CloudDevices {
-    by_bridge: Arc<Mutex<DevicesByBridge>>,
-    version: Arc<AtomicU64>,
-}
-
-impl CloudDevices {
-    fn set(&self, bridge: &str, list: Vec<Arc<dyn Device>>) {
-        lock(&self.by_bridge).insert(bridge.to_owned(), list);
-        self.version.fetch_add(1, Ordering::AcqRel);
-    }
-
-    fn remove(&self, bridge: &str) {
-        lock(&self.by_bridge).remove(bridge);
-        self.version.fetch_add(1, Ordering::AcqRel);
-    }
-
-    /// Changes with every refresh and removal.
-    fn version(&self) -> u64 {
-        self.version.load(Ordering::Acquire)
-    }
-
-    /// `(bridge id, device)` of every cloud device.
-    fn all(&self) -> Vec<(String, Arc<dyn Device>)> {
-        lock(&self.by_bridge)
-            .iter()
-            .flat_map(|(b, list)| list.iter().map(|d| (b.clone(), d.clone())))
-            .collect()
-    }
-
-    fn find(&self, id: &DeviceId) -> Option<Arc<dyn Device>> {
-        lock(&self.by_bridge)
-            .values()
-            .flatten()
-            .find(|d| d.id() == id)
-            .cloned()
-    }
-
-    fn candidates(&self) -> Vec<CloudCandidate> {
-        self.all()
-            .into_iter()
-            .map(|(_, d)| CloudCandidate {
-                id: d.id().clone(),
-                serial: d.info().serial,
-                ptz: d.capabilities().ptz.is_some(),
-            })
-            .collect()
-    }
-
-    fn playback_candidates(&self) -> Vec<PlaybackCandidate> {
-        self.all()
-            .into_iter()
-            .map(|(_, d)| PlaybackCandidate {
-                id: d.id().clone(),
-                serial: d.info().serial,
-                playback: d.capabilities().playback.is_some_and(|p| p.sd || p.cloud),
-            })
-            .collect()
-    }
-}
-
-/// Keeps `cloud` equal to the devices `provider` lists: once at start, then after every
-/// event that can change the list. Ends with the provider.
-async fn watch_cloud(
-    cloud: CloudDevices,
-    bridge_id: String,
-    provider: Arc<BridgeProvider>,
-    repaint: RepaintFn,
-) {
-    use broadcast::error::RecvError;
-    let mut events = provider.subscribe();
-    loop {
-        match provider.devices().await {
-            Ok(list) => {
-                cloud.set(&bridge_id, list);
-                repaint();
-            }
-            Err(e) => {
-                tracing::debug!(
-                    bridge = %bridge_id,
-                    error = i18n::error_kind(&e),
-                    "listing bridge devices failed"
-                );
-                cloud.remove(&bridge_id);
-                repaint();
-            }
-        }
-        loop {
-            match events.recv().await {
-                Ok(
-                    ProviderEvent::DevicesChanged
-                    | ProviderEvent::DeviceUpdated(_)
-                    | ProviderEvent::Health(ProviderHealth::Running),
-                )
-                | Err(RecvError::Lagged(_)) => break,
-                Ok(_) => {}
-                Err(RecvError::Closed) => return,
-            }
-        }
-    }
 }
 
 /// Where the PTZ of LAN tile `dev` goes now: the cloud device that stands in for a LAN
