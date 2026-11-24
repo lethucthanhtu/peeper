@@ -289,17 +289,23 @@ pub fn show_with(
             }
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(size::MENU_MIN_W);
-                for cam in &assignable {
-                    let btn = ui.button(&cam.name);
-                    theme::paint_focus_ring(ui, &btn, radius::MD);
-                    if btn.clicked() {
-                        msgs.push(Msg::AssignTile {
-                            page: state.page,
-                            slot,
-                            device: Some(cam.id.clone()),
-                        });
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt(("camdeck.tile.assign", slot))
+                    .max_height(super::modal::max_popup_height(ctx.content_rect().height()))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for cam in &assignable {
+                            let btn = ui.button(&cam.name);
+                            theme::paint_focus_ring(ui, &btn, radius::MD);
+                            if btn.clicked() {
+                                msgs.push(Msg::AssignTile {
+                                    page: state.page,
+                                    slot,
+                                    device: Some(cam.id.clone()),
+                                });
+                            }
+                        }
+                    });
             });
             continue;
         };

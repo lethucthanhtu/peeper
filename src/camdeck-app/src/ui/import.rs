@@ -29,9 +29,9 @@ use camdeck_core::sync::lock;
 use camdeck_core::traits::DiscoveredDevice;
 use camdeck_lan::discovery::match_serials;
 
-use super::DialogContext;
 use super::settings::{DirRejected, accept_dir};
 use super::theme::{self, ButtonKind, DialogAction};
+use super::{DialogContext, modal};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -297,18 +297,44 @@ fn poll_scan(mem: &mut ImportState) {
 // UI
 // ---------------------------------------------------------------------------------------
 
-struct DrawOutcome {
-    msgs: Vec<Msg>,
+/// Output of [`show_body`] passed into [`show_footer`].
+pub struct ImportBody {
     rescan: bool,
-    reset: bool,
+    popup_was_open: bool,
+    footer: ImportFooterKind,
+}
+
+enum ImportFooterKind {
+    CloseOnly,
+    Import {
+        field_enter: bool,
+        configs: Vec<CameraConfig>,
+        done: ImportDone,
+        photo: PhotoDir,
+    },
 }
 
 pub fn show(
     ui: &mut egui::Ui,
-    _state: &AppState,
+    state: &AppState,
     dialogs: &DialogContext<'_>,
     mem: &mut ImportState,
 ) -> Vec<Msg> {
+    modal::show_inline(
+        ui,
+        "camdeck.import.inline",
+        mem,
+        |ui, mem| show_body(ui, state, dialogs, mem),
+        |ui, mem, body| show_footer(ui, dialogs, mem, body),
+    )
+}
+
+pub fn show_body(
+    ui: &mut egui::Ui,
+    _state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut ImportState,
+) -> ImportBody {
     let ctx = ui.ctx().clone();
     let popup_was_open = egui::Popup::is_any_open(&ctx);
 
@@ -322,13 +348,69 @@ pub fn show(
         ui.weak(i18n::t(Key::ImportNoScanner));
     }
 
-    let outcome = draw(ui, mem, can_scan, popup_was_open);
-    if outcome.reset {
+    draw_body(ui, mem, can_scan, popup_was_open)
+}
+
+pub fn show_footer(
+    ui: &mut egui::Ui,
+    dialogs: &DialogContext<'_>,
+    mem: &mut ImportState,
+    body: ImportBody,
+) -> Vec<Msg> {
+    let ctx = ui.ctx().clone();
+    let mut msgs = Vec::new();
+    let mut reset = false;
+    match body.footer {
+        ImportFooterKind::CloseOnly => {
+            let clicked = theme::dialog_actions_with_focus(
+                ui,
+                &[DialogAction::primary(i18n::t(Key::Close))],
+                std::mem::take(&mut mem.focus_first),
+            );
+            if clicked == Some(0) || theme::dialog_enter(ui, false, body.popup_was_open) {
+                msgs.push(Msg::CloseDialog);
+                reset = true;
+            }
+        }
+        ImportFooterKind::Import {
+            field_enter,
+            configs,
+            done,
+            photo,
+        } => {
+            let ready = !configs.is_empty();
+            let import_label = i18n::import_action_count(configs.len());
+            let clicked = theme::dialog_actions_with_focus(
+                ui,
+                &[
+                    DialogAction::secondary(i18n::t(Key::Skip)),
+                    DialogAction::primary(&import_label)
+                        .enabled(ready)
+                        .disabled_tip(i18n::t(Key::ImportNeedIpTip)),
+                ],
+                std::mem::take(&mut mem.focus_first),
+            );
+            if clicked == Some(0) {
+                msgs.push(Msg::CloseDialog);
+                reset = true;
+            } else if clicked == Some(1)
+                || (theme::dialog_enter(ui, field_enter, body.popup_was_open) && ready)
+            {
+                msgs.push(Msg::ImportCameras(configs, done));
+                if let PhotoDir::Accepted(p) = photo {
+                    msgs.push(Msg::SetSnapshotDir(Some(p)));
+                }
+                msgs.push(Msg::CloseDialog);
+                reset = true;
+            }
+        }
+    }
+    if reset {
         mem.reset();
-    } else if outcome.rescan {
+    } else if body.rescan {
         start_scan(mem, &ctx, dialogs);
     }
-    outcome.msgs
+    msgs
 }
 
 /// Collapsed "Details" section: source path, previous import, Studio layout, snapshot-folder
@@ -371,14 +453,13 @@ fn details_section(
         });
 }
 
-/// Draws the dialog; returns emitted messages plus whether to rescan or reset dialog state.
-fn draw(
+/// Draws the scrollable body of the dialog and returns data for the sticky footer.
+fn draw_body(
     ui: &mut egui::Ui,
     mem: &mut ImportState,
     can_scan: bool,
     popup_was_open: bool,
-) -> DrawOutcome {
-    let mut msgs = Vec::new();
+) -> ImportBody {
     let mut rescan = false;
     let ImportState {
         loaded,
@@ -402,20 +483,10 @@ fn draw(
                     ui.label(i18n::t(Key::ImportNotFound));
                 }
             }
-            let clicked = theme::dialog_actions_with_focus(
-                ui,
-                &[DialogAction::primary(i18n::t(Key::Close))],
-                std::mem::take(focus_first),
-            );
-            let mut reset = false;
-            if clicked == Some(0) || theme::dialog_enter(ui, false, popup_was_open) {
-                msgs.push(Msg::CloseDialog);
-                reset = true;
-            }
-            return DrawOutcome {
-                msgs,
+            return ImportBody {
                 rescan: false,
-                reset,
+                popup_was_open,
+                footer: ImportFooterKind::CloseOnly,
             };
         }
     };
@@ -431,20 +502,10 @@ fn draw(
             &photo,
             None,
         );
-        let clicked = theme::dialog_actions_with_focus(
-            ui,
-            &[DialogAction::primary(i18n::t(Key::Close))],
-            std::mem::take(focus_first),
-        );
-        let mut reset = false;
-        if clicked == Some(0) || theme::dialog_enter(ui, false, popup_was_open) {
-            msgs.push(Msg::CloseDialog);
-            reset = true;
-        }
-        return DrawOutcome {
-            msgs,
+        return ImportBody {
             rescan: false,
-            reset,
+            popup_was_open,
+            footer: ImportFooterKind::CloseOnly,
         };
     }
 
@@ -456,51 +517,46 @@ fn draw(
     let discovered = found_ips(&result.cameras, found_list);
     let danger = theme::palette().danger;
     let mut field_enter = false;
-    egui::ScrollArea::vertical()
-        .id_salt("camdeck.import.cameras.scroll")
-        .max_height(220.0)
+    egui::Grid::new("camdeck.import.cameras")
+        .num_columns(3)
+        .striped(true)
         .show(ui, |ui| {
-            egui::Grid::new("camdeck.import.cameras")
-                .num_columns(3)
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.strong(i18n::t(Key::ImportColName));
-                    ui.strong(i18n::t(Key::ImportColSerial));
-                    ui.strong(i18n::t(Key::ImportColIp));
-                    ui.end_row();
-                    for (i, cam) in result.cameras.iter().enumerate() {
-                        ui.label(&cam.name);
-                        ui.label(&cam.serial);
-                        match (discovered.get(i).copied().flatten(), ips.get_mut(i)) {
-                            (Some(ip), _) => {
-                                ui.label(ip.to_string())
-                                    .on_hover_text(i18n::t(Key::ImportIpFoundTip));
-                            }
-                            (None, Some(buf)) => {
-                                let invalid =
-                                    !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
-                                ui.horizontal(|ui| {
-                                    let mut edit = egui::TextEdit::singleline(buf)
-                                        .hint_text(i18n::t(Key::ImportColIp))
-                                        .desired_width(140.0);
-                                    if invalid {
-                                        edit = edit.text_color(danger);
-                                    }
-                                    let resp = ui.add(edit);
-                                    theme::focus_if(ui, &resp, std::mem::take(focus_first));
-                                    field_enter |= theme::text_edit_enter(ui, &resp);
-                                    if invalid {
-                                        ui.colored_label(danger, i18n::t(Key::ImportIpInvalid));
-                                    }
-                                });
-                            }
-                            (None, None) => {
-                                ui.label("—");
-                            }
-                        }
-                        ui.end_row();
+            ui.strong(i18n::t(Key::ImportColName));
+            ui.strong(i18n::t(Key::ImportColSerial));
+            ui.strong(i18n::t(Key::ImportColIp));
+            ui.end_row();
+            for (i, cam) in result.cameras.iter().enumerate() {
+                ui.label(&cam.name);
+                ui.label(&cam.serial);
+                match (discovered.get(i).copied().flatten(), ips.get_mut(i)) {
+                    (Some(ip), _) => {
+                        ui.label(ip.to_string())
+                            .on_hover_text(i18n::t(Key::ImportIpFoundTip));
                     }
-                });
+                    (None, Some(buf)) => {
+                        let invalid =
+                            !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
+                        ui.horizontal(|ui| {
+                            let mut edit = egui::TextEdit::singleline(buf)
+                                .hint_text(i18n::t(Key::ImportColIp))
+                                .desired_width(140.0);
+                            if invalid {
+                                edit = edit.text_color(danger);
+                            }
+                            let resp = ui.add(edit);
+                            theme::focus_if(ui, &resp, std::mem::take(focus_first));
+                            field_enter |= theme::text_edit_enter(ui, &resp);
+                            if invalid {
+                                ui.colored_label(danger, i18n::t(Key::ImportIpInvalid));
+                            }
+                        });
+                    }
+                    (None, None) => {
+                        ui.label("—");
+                    }
+                }
+                ui.end_row();
+            }
         });
 
     ui.horizontal(|ui| {
@@ -534,36 +590,81 @@ fn draw(
 
     let matches = address_matches(&result.cameras, &discovered, ips);
     let configs = imported_to_configs(result, &matches);
-    let ready = !configs.is_empty();
-    let import_label = i18n::import_action_count(configs.len());
-    let clicked = theme::dialog_actions_with_focus(
-        ui,
-        &[
-            DialogAction::secondary(i18n::t(Key::Skip)),
-            DialogAction::primary(&import_label)
-                .enabled(ready)
-                .disabled_tip(i18n::t(Key::ImportNeedIpTip)),
-        ],
-        std::mem::take(focus_first),
-    );
-    let mut reset = false;
-    if clicked == Some(0) {
-        msgs.push(Msg::CloseDialog);
-        reset = true;
-    } else if clicked == Some(1) || (theme::dialog_enter(ui, field_enter, popup_was_open) && ready)
-    {
-        msgs.push(Msg::ImportCameras(configs, import_done(root, result)));
-        if let PhotoDir::Accepted(p) = photo {
-            msgs.push(Msg::SetSnapshotDir(Some(p)));
-        }
-        msgs.push(Msg::CloseDialog);
-        reset = true;
-    }
-    DrawOutcome {
-        msgs,
+    let done = import_done(root, result);
+    ImportBody {
         rescan,
-        reset,
+        popup_was_open,
+        footer: ImportFooterKind::Import {
+            field_enter,
+            configs,
+            done,
+            photo,
+        },
     }
+}
+
+#[cfg(test)]
+struct DrawOutcome {
+    msgs: Vec<Msg>,
+    reset: bool,
+}
+
+#[cfg(test)]
+fn draw(
+    ui: &mut egui::Ui,
+    mem: &mut ImportState,
+    can_scan: bool,
+    popup_was_open: bool,
+) -> DrawOutcome {
+    let body = draw_body(ui, mem, can_scan, popup_was_open);
+    let mut msgs = Vec::new();
+    let mut reset = false;
+    match body.footer {
+        ImportFooterKind::CloseOnly => {
+            let clicked = theme::dialog_actions_with_focus(
+                ui,
+                &[DialogAction::primary(i18n::t(Key::Close))],
+                std::mem::take(&mut mem.focus_first),
+            );
+            if clicked == Some(0) || theme::dialog_enter(ui, false, body.popup_was_open) {
+                msgs.push(Msg::CloseDialog);
+                reset = true;
+            }
+        }
+        ImportFooterKind::Import {
+            field_enter,
+            configs,
+            done,
+            photo,
+        } => {
+            let ready = !configs.is_empty();
+            let import_label = i18n::import_action_count(configs.len());
+            let clicked = theme::dialog_actions_with_focus(
+                ui,
+                &[
+                    DialogAction::secondary(i18n::t(Key::Skip)),
+                    DialogAction::primary(&import_label)
+                        .enabled(ready)
+                        .disabled_tip(i18n::t(Key::ImportNeedIpTip)),
+                ],
+                std::mem::take(&mut mem.focus_first),
+            );
+            if clicked == Some(0) {
+                msgs.push(Msg::CloseDialog);
+                reset = true;
+            } else if clicked == Some(1)
+                || (theme::dialog_enter(ui, field_enter, body.popup_was_open) && ready)
+            {
+                msgs.push(Msg::ImportCameras(configs, done));
+                if let PhotoDir::Accepted(p) = photo {
+                    msgs.push(Msg::SetSnapshotDir(Some(p)));
+                }
+                msgs.push(Msg::CloseDialog);
+                reset = true;
+            }
+        }
+    }
+    DrawOutcome { msgs, reset }
 }
 
 #[cfg(test)]

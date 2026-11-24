@@ -359,6 +359,13 @@ pub fn parse_presets(xml: &[u8]) -> Vec<PtzPreset> {
         .collect()
 }
 
+/// Parses `<PresetToken>` from an ONVIF `SetPresetResponse`.
+pub fn parse_set_preset(xml: &[u8]) -> Option<PresetId> {
+    let root = parse_tree(xml).ok()?;
+    let token = root.find_text("PresetToken")?.trim();
+    (!token.is_empty()).then(|| PresetId::from(token))
+}
+
 /// Whether a `GetNodesResponse` advertises a continuous zoom velocity space on any node.
 /// A body that does not parse reports no zoom.
 pub fn parse_zoom_support(xml: &[u8]) -> bool {
@@ -597,5 +604,12 @@ mod tests {
         );
         assert!(check_xaddr("http://192.168.1.20/onvif/device_service").is_ok());
         assert!(matches!(check_xaddr("ftp://x/"), Err(Error::Protocol(_))));
+    }
+
+    #[test]
+    fn parse_set_preset_extracts_token() {
+        let xml = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:SetPresetResponse><tptz:PresetToken> 7 </tptz:PresetToken></tptz:SetPresetResponse></s:Body></s:Envelope>"#;
+        assert_eq!(parse_set_preset(xml), Some(PresetId::from("7")));
+        assert_eq!(parse_set_preset(b"<Empty/>"), None);
     }
 }

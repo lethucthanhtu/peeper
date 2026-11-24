@@ -12,7 +12,7 @@ use url::Url;
 
 use super::OnvifClient;
 use super::device::is_fatal;
-use super::parse::{parse_presets, parse_zoom_support};
+use super::parse::{parse_presets, parse_set_preset, parse_zoom_support};
 use super::soap;
 
 const NO_PTZ: Error = Error::NotSupported {
@@ -89,6 +89,18 @@ impl OnvifClient {
 
     pub async fn goto_preset(&self, profile: &str, preset: &PresetId) -> Result<(), Error> {
         self.ptz_call(&soap::goto_preset(profile, preset))
+            .await
+            .map(drop)
+    }
+
+    pub async fn set_preset(&self, profile: &str, name: Option<&str>) -> Result<PresetId, Error> {
+        let bytes = self.ptz_call(&soap::set_preset(profile, name)).await?;
+        parse_set_preset(&bytes)
+            .ok_or_else(|| Error::Protocol("SetPresetResponse missing PresetToken".into()))
+    }
+
+    pub async fn remove_preset(&self, profile: &str, preset: &PresetId) -> Result<(), Error> {
+        self.ptz_call(&soap::remove_preset(profile, preset))
             .await
             .map(drop)
     }

@@ -6,7 +6,7 @@
 //! app loses focus egui clears the held keys, which sends `Stop`; the move timeout stops the
 //! camera otherwise. The speed pill picks how fast the camera turns.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use eframe::egui::{self, CornerRadius, Rect, Stroke, Vec2};
@@ -17,8 +17,9 @@ use camdeck_core::traits::{Preset, PtzVelocity};
 
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
+use super::modal;
 use super::theme::{self, color, radius, space, text};
-use crate::i18n;
+use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, PtzCmd};
 
 /// How often a held direction is sent again.
@@ -225,15 +226,48 @@ pub fn show(
             egui::vec2(150.0, 28.0),
         );
         let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
-        let (picked, is_open) = ui
+        let user_names = state.preset_names_for(id);
+        let (action, is_open) = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                presets(ui, id, list, mem.last_preset.as_ref(), mem.presets_open)
+                presets(
+                    ui,
+                    id,
+                    list,
+                    user_names,
+                    mem.last_preset.as_ref(),
+                    mem.presets_open,
+                )
             })
             .inner;
         mem.presets_open = is_open;
-        if let Some(p) = picked {
-            mem.last_preset = Some(p.id.clone());
-            msgs.push(preset_goto(id, p));
+        match action {
+            Some(PresetAction::Goto(p)) => {
+                mem.last_preset = Some(p.id.clone());
+                msgs.push(preset_goto(id, p));
+            }
+            Some(PresetAction::Rename { preset, initial }) => {
+                msgs.push(Msg::OpenRenamePreset {
+                    device: id.clone(),
+                    preset,
+                    initial,
+                });
+            }
+            Some(PresetAction::Delete(preset)) => {
+                if mem.last_preset.as_ref() == Some(&preset) {
+                    mem.last_preset = None;
+                }
+                msgs.push(Msg::DeletePreset {
+                    device: id.clone(),
+                    preset,
+                });
+            }
+            Some(PresetAction::Save { default_index }) => {
+                msgs.push(Msg::OpenSavePreset {
+                    device: id.clone(),
+                    default_index,
+                });
+            }
+            None => {}
         }
     } else {
         mem.presets_open = false;
@@ -427,8 +461,20 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }
 
-/// The preset's name, or its 1-based position when the vendor gave none.
-fn preset_label(index: usize, p: &Preset) -> String {
+/// Resolves the display label of a preset: user-assigned name wins over the camera/bridge name,
+/// falling back to the 1-based position (`"Vị trí {n}"` / `"Position {n}"`).
+pub fn resolve_preset_name(
+    index: usize,
+    p: &Preset,
+    user_names: Option<&BTreeMap<String, String>>,
+) -> String {
+    if let Some(custom) = user_names
+        .and_then(|m| m.get(p.id.as_str()))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return custom.to_owned();
+    }
     match p.name.trim() {
         "" => i18n::ptz_preset_numbered(index + 1),
         name => name.to_owned(),
@@ -436,49 +482,111 @@ fn preset_label(index: usize, p: &Preset) -> String {
 }
 
 /// The closed dropdown's text: the last picked preset, else the placeholder.
-fn presets_title(list: &[Preset], chosen: Option<&PresetId>) -> String {
+fn presets_title(
+    list: &[Preset],
+    user_names: Option<&BTreeMap<String, String>>,
+    chosen: Option<&PresetId>,
+) -> String {
     chosen
         .and_then(|c| list.iter().position(|p| &p.id == c))
         .map_or_else(
             || i18n::ptz_preset().to_owned(),
-            |i| preset_label(i, &list[i]),
+            |i| resolve_preset_name(i, &list[i], user_names),
         )
 }
 
-/// The presets dropdown, filled by wiring when the tile goes live; returns `(picked, is_open)`.
-/// Shows a muted placeholder while the list is empty.
+enum PresetAction<'a> {
+    Goto(&'a Preset),
+    Rename { preset: PresetId, initial: String },
+    Delete(PresetId),
+    Save { default_index: usize },
+}
+
+/// The presets dropdown, filled by wiring when the tile goes live; returns `(action, is_open)`.
+/// Shows a muted placeholder while the list is empty, per-item rename/delete icons, and a
+/// "Save position" action at the bottom.
 fn presets<'a>(
     ui: &mut egui::Ui,
     id: &DeviceId,
     list: &'a [Preset],
+    user_names: Option<&BTreeMap<String, String>>,
     chosen: Option<&PresetId>,
     was_open: bool,
-) -> (Option<&'a Preset>, bool) {
-    let mut picked = None;
+) -> (Option<PresetAction<'a>>, bool) {
+    let mut action = None;
+    let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
     let combo = egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
-        .selected_text(presets_title(list, chosen))
+        .selected_text(presets_title(list, user_names, chosen))
+        .height(popup_h)
         .show_ui(ui, |ui| {
+            ui.set_min_width(theme::size::MENU_MIN_W);
             if list.is_empty() {
                 ui.label(
                     egui::RichText::new(i18n::ptz_no_presets()).color(theme::palette().text_muted),
                 );
             }
             for (i, p) in list.iter().enumerate() {
-                let item = ui.selectable_label(chosen == Some(&p.id), preset_label(i, p));
-                if i == 0 {
-                    theme::focus_if(ui, &item, !was_open);
-                }
-                theme::paint_focus_ring(ui, &item, radius::MD);
-                if item.clicked() {
-                    picked = Some(p);
-                }
+                let label = resolve_preset_name(i, p, user_names);
+                ui.push_id(p.id.as_str(), |ui| {
+                    ui.horizontal(|ui| {
+                        let item = ui.selectable_label(chosen == Some(&p.id), &label);
+                        if i == 0 {
+                            theme::focus_if(ui, &item, !was_open);
+                        }
+                        theme::paint_focus_ring(ui, &item, radius::MD);
+                        if item.clicked() {
+                            action = Some(PresetAction::Goto(p));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if icons::button_sized(
+                                ui,
+                                Icon::Trash,
+                                i18n::t(Key::PtzPresetDelete),
+                                true,
+                                false,
+                                22.0,
+                            )
+                            .clicked()
+                            {
+                                action = Some(PresetAction::Delete(p.id.clone()));
+                                ui.close();
+                            }
+                            if icons::button_sized(
+                                ui,
+                                Icon::Edit,
+                                i18n::t(Key::PtzPresetRename),
+                                true,
+                                false,
+                                22.0,
+                            )
+                            .clicked()
+                            {
+                                action = Some(PresetAction::Rename {
+                                    preset: p.id.clone(),
+                                    initial: label.clone(),
+                                });
+                                ui.close();
+                            }
+                        });
+                    });
+                });
+            }
+            ui.separator();
+            let save_btn = ui.button(format!("+ {}", i18n::t(Key::PtzPresetSave)));
+            theme::paint_focus_ring(ui, &save_btn, radius::MD);
+            if save_btn.clicked() {
+                action = Some(PresetAction::Save {
+                    default_index: list.len() + 1,
+                });
+                ui.close();
             }
         });
     let is_open = combo.inner.is_some();
     let resp = combo.response.on_hover_text(i18n::ptz_preset());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::ptz_preset()));
     theme::paint_focus_ring(ui, &resp, radius::MD);
-    (picked, is_open)
+    (action, is_open)
 }
 
 #[cfg(test)]
@@ -581,20 +689,50 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_presets_are_labelled_by_position() {
-        assert_eq!(preset_label(0, &preset("1", "Cổng")), "Cổng");
-        assert_eq!(preset_label(2, &preset("3", "")), "Vị trí 3");
-        assert_eq!(preset_label(4, &preset("x", "  ")), "Vị trí 5");
+    fn unnamed_presets_are_labelled_by_position_and_user_name_wins() {
+        assert_eq!(resolve_preset_name(0, &preset("1", "Cổng"), None), "Cổng");
+        assert_eq!(resolve_preset_name(2, &preset("3", ""), None), "Vị trí 3");
+        assert_eq!(resolve_preset_name(4, &preset("x", "  "), None), "Vị trí 5");
+
+        let mut custom = BTreeMap::new();
+        custom.insert("1".to_owned(), "Cửa chính".to_owned());
+        custom.insert("3".to_owned(), "   ".to_owned());
+        assert_eq!(
+            resolve_preset_name(0, &preset("1", "Cổng"), Some(&custom)),
+            "Cửa chính",
+            "user name wins over camera/bridge name"
+        );
+        assert_eq!(
+            resolve_preset_name(2, &preset("3", ""), Some(&custom)),
+            "Vị trí 3",
+            "blank user override falls back to numbered position"
+        );
+
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(resolve_preset_name(0, &preset("1", ""), None), "Position 1");
+        i18n::set_lang(i18n::Lang::Vi);
     }
 
     #[test]
     fn closed_presets_combo_shows_the_last_picked_preset() {
         let list = [preset("1", "Cổng"), preset("3", "")];
-        assert_eq!(presets_title(&list, None), i18n::ptz_preset());
-        assert_eq!(presets_title(&list, Some(&PresetId::new("1"))), "Cổng");
-        assert_eq!(presets_title(&list, Some(&PresetId::new("3"))), "Vị trí 2");
+        assert_eq!(presets_title(&list, None, None), i18n::ptz_preset());
         assert_eq!(
-            presets_title(&list, Some(&PresetId::new("gone"))),
+            presets_title(&list, None, Some(&PresetId::new("1"))),
+            "Cổng"
+        );
+        assert_eq!(
+            presets_title(&list, None, Some(&PresetId::new("3"))),
+            "Vị trí 2"
+        );
+        let mut custom = BTreeMap::new();
+        custom.insert("1".to_owned(), "Sân trước".to_owned());
+        assert_eq!(
+            presets_title(&list, Some(&custom), Some(&PresetId::new("1"))),
+            "Sân trước"
+        );
+        assert_eq!(
+            presets_title(&list, None, Some(&PresetId::new("gone"))),
             i18n::ptz_preset(),
             "a preset no longer in the list shows the placeholder"
         );
@@ -839,8 +977,8 @@ mod tests {
         // Empty preset list renders cleanly when opened.
         let empty_id = DeviceId::lan("cam-empty");
         theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
-            let (picked, open) = presets(ui, &empty_id, &[], None, false);
-            assert!(picked.is_none());
+            let (action, open) = presets(ui, &empty_id, &[], None, None, false);
+            assert!(action.is_none());
             assert!(!open);
         });
     }

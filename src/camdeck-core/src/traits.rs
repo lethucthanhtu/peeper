@@ -209,6 +209,22 @@ pub trait Ptz: Send + Sync {
     /// `NotSupported` unless the device's `PtzCaps::presets`.
     fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>>;
     fn goto_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>>;
+    /// Saves the current position as a new preset and returns its token.
+    fn set_preset<'a>(&'a self, _name: Option<&'a str>) -> BoxFuture<'a, Result<PresetId, Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: crate::caps::CapabilityKind::Ptz,
+            })
+        })
+    }
+    /// Removes an existing preset from the device.
+    fn remove_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: crate::caps::CapabilityKind::Ptz,
+            })
+        })
+    }
 }
 
 /// An encoded image. `Debug` shows only the type and size.

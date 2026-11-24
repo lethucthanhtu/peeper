@@ -30,6 +30,9 @@ pub struct Config {
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
+    /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for Config {
@@ -44,6 +47,7 @@ impl Default for Config {
             recordings: RecordingConfig::default(),
             notifications: NotificationConfig::default(),
             bridges: BTreeMap::new(),
+            preset_names: BTreeMap::new(),
         }
     }
 }
@@ -74,6 +78,8 @@ pub enum ThemePref {
 pub struct UiConfig {
     pub language: LanguagePref,
     pub theme: ThemePref,
+    /// When `true`, keep the native Windows title bar instead of CamDeck's frameless header bar.
+    pub system_title_bar: bool,
 }
 
 fn default_rtsp_port() -> u16 {

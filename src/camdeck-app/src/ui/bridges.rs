@@ -22,8 +22,8 @@ use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
 
-use super::DialogContext;
 use super::theme::{self, ButtonKind, DialogAction, radius, space};
+use super::{DialogContext, modal};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
 use crate::wiring::serials_match;
@@ -283,6 +283,34 @@ impl BridgesState {
 }
 
 pub fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    cloud: &CloudSnapshot,
+    mem: &mut BridgesState,
+) -> Vec<Msg> {
+    modal::show_inline(
+        ui,
+        "camdeck.bridges.inline",
+        mem,
+        |ui, mem| show_body(ui, state, dialogs, cloud, mem),
+        |ui, _mem, mut msgs| {
+            msgs.extend(show_footer(ui));
+            msgs
+        },
+    )
+}
+
+pub fn show_footer(ui: &mut egui::Ui) -> Vec<Msg> {
+    let clicked = theme::dialog_actions(ui, &[DialogAction::secondary(i18n::t(i18n::Key::Close))]);
+    if clicked == Some(0) {
+        vec![Msg::CloseDialog]
+    } else {
+        Vec::new()
+    }
+}
+
+pub fn show_body(
     ui: &mut egui::Ui,
     state: &AppState,
     dialogs: &DialogContext<'_>,

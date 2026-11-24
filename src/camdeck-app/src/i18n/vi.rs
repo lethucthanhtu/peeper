@@ -149,6 +149,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPreset => "Vị trí đặt sẵn",
         Key::PtzPresetNumbered => "Vị trí {n}",
         Key::PtzNoPresets => "Chưa có điểm đặt",
+        Key::PtzPresetSave => "Lưu vị trí",
+        Key::PtzPresetSaveTitle => "Lưu vị trí",
+        Key::PtzPresetRename => "Đổi tên",
+        Key::PtzPresetRenameTitle => "Đổi tên vị trí",
+        Key::PtzPresetDelete => "Xoá vị trí",
+        Key::PtzPresetNameHint => "Tên vị trí (tuỳ chọn)",
+        Key::PtzPresetSaveFailed => "Không lưu được vị trí: {error}.",
+        Key::PtzPresetDeleteFailed => "Không xoá được vị trí: {error}.",
+
+        // Window chrome
+        Key::WindowMinimize => "Thu nhỏ",
+        Key::WindowMaximize => "Phóng to",
+        Key::WindowRestore => "Khôi phục",
+        Key::WindowClose => "Đóng",
 
         // Playback
         Key::PlaybackSdBadge => "Thẻ nhớ",
@@ -179,6 +193,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAppearance => "Giao diện",
         Key::SettingsLanguage => "Ngôn ngữ",
         Key::SettingsTheme => "Chế độ màu",
+        Key::SettingsSystemTitleBar => "Dùng thanh tiêu đề hệ thống",
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
         Key::LangSystem => "Theo hệ thống",
@@ -219,6 +234,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotificationsFilterKind => "Sự kiện",
         Key::NotificationsViewPicture => "Xem ảnh",
         Key::NotificationsViewPlayback => "Xem lại",
+        Key::NotificationsPictureError => "Không hiển thị được ảnh.",
+        Key::NotificationsPictureLoading => "Đang tải ảnh…",
         Key::EventKindMotion => "Chuyển động",
         Key::EventKindPerson => "Người",
         Key::EventKindVehicle => "Phương tiện",

@@ -260,12 +260,79 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 h.retry();
             }
         }
-        Effect::Ptz(id, cmd) => {
-            if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
-                let fallback = rt.tiles.ptz_fallback(&id, &dev, n.clone());
-                rt.handle.spawn(ptz(dev, cmd, fallback));
+        Effect::Ptz(id, cmd) => match cmd {
+            crate::state::PtzCmd::SavePreset(name) => {
+                if let Some(dev) = rt.tiles.preset_device(&id) {
+                    rt.handle.spawn(async move {
+                        let res = async {
+                            let d = dev.get().await?;
+                            let p = d.ptz().ok_or(Error::NotSupported {
+                                capability: camdeck_core::caps::CapabilityKind::Ptz,
+                            })?;
+                            p.set_preset(name.as_deref()).await
+                        }
+                        .await;
+                        match res {
+                            Ok(preset) => {
+                                let list = fetch_presets(dev).await;
+                                n.send(Msg::PresetSaved {
+                                    device: id,
+                                    preset,
+                                    name,
+                                    list,
+                                });
+                            }
+                            Err(e) => {
+                                ptz_fallback::warn_failed(
+                                    "saving PTZ preset failed",
+                                    &e,
+                                    "presets",
+                                );
+                                n.banner(BannerKind::Warning, i18n::ptz_preset_save_failed(&e));
+                            }
+                        }
+                    });
+                }
             }
-        }
+            crate::state::PtzCmd::DeletePreset(preset) => {
+                if let Some(dev) = rt.tiles.preset_device(&id) {
+                    rt.handle.spawn(async move {
+                        let res = async {
+                            let d = dev.get().await?;
+                            let p = d.ptz().ok_or(Error::NotSupported {
+                                capability: camdeck_core::caps::CapabilityKind::Ptz,
+                            })?;
+                            p.remove_preset(&preset).await
+                        }
+                        .await;
+                        match res {
+                            Ok(()) => {
+                                let list = fetch_presets(dev).await;
+                                n.send(Msg::PresetDeleted {
+                                    device: id,
+                                    preset,
+                                    list,
+                                });
+                            }
+                            Err(e) => {
+                                ptz_fallback::warn_failed(
+                                    "deleting PTZ preset failed",
+                                    &e,
+                                    "presets",
+                                );
+                                n.banner(BannerKind::Warning, i18n::ptz_preset_delete_failed(&e));
+                            }
+                        }
+                    });
+                }
+            }
+            cmd => {
+                if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
+                    let fallback = rt.tiles.ptz_fallback(&id, &dev, n.clone());
+                    rt.handle.spawn(ptz(dev, cmd, fallback));
+                }
+            }
+        },
         Effect::FetchPresets(id) => {
             if let Some(dev) = rt.tiles.preset_device(&id) {
                 rt.handle.spawn(async move {

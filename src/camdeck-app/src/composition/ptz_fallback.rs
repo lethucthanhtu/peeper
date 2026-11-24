@@ -39,7 +39,12 @@ pub(super) async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd, fallback: Option<PtzF
     let Some(fb) = fallback else {
         return;
     };
-    if !camera_rejected(&e) || matches!(cmd, PtzCmd::Goto(_)) {
+    if !camera_rejected(&e)
+        || matches!(
+            cmd,
+            PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_)
+        )
+    {
         return;
     }
     fb.lan.mark_ptz_runtime_failed();
@@ -68,6 +73,7 @@ async fn send(dev: &TileDevice, cmd: &PtzCmd) -> Option<Result<(), Error>> {
         PtzCmd::Move(v) => p.continuous_move(*v, PTZ_TIMEOUT).await,
         PtzCmd::Stop => p.stop().await,
         PtzCmd::Goto(preset) => p.goto_preset(preset).await,
+        PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => return None,
     })
 }
 

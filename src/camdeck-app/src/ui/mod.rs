@@ -9,6 +9,7 @@ pub mod bridges;
 pub mod grid;
 pub mod icons;
 pub mod import;
+pub mod modal;
 pub mod notifications;
 pub mod playback;
 pub mod ptz;
@@ -17,8 +18,9 @@ pub mod settings;
 pub mod snapshot;
 pub mod theme;
 pub mod tile;
+pub mod titlebar;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -34,9 +36,10 @@ use camdeck_core::secret::{SecretStore, SecretString};
 use camdeck_core::traits::Discovery;
 use camdeck_media::path::TileView;
 
-use crate::i18n;
+use crate::i18n::{self, Key};
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
+use modal::ModalSpec;
 use theme::{radius, size, space, text};
 
 /// Services provided by the composition root to the dialog screens.
@@ -74,6 +77,24 @@ impl std::fmt::Debug for VerifyCodeState {
     }
 }
 
+#[derive(Default, Debug)]
+pub struct PresetNameState {
+    pub buf: String,
+    focus_first: bool,
+}
+
+impl PresetNameState {
+    pub fn reset(&mut self, initial: &str) {
+        self.buf = initial.to_owned();
+        self.focus_first = true;
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.focus_first = false;
+    }
+}
+
 /// Typed transient state for all dialogs, owned by the app.
 #[derive(Default)]
 pub struct DialogsState {
@@ -83,6 +104,7 @@ pub struct DialogsState {
     pub bridges: bridges::BridgesState,
     pub import: import::ImportState,
     pub verify_code: VerifyCodeState,
+    pub preset_name: PresetNameState,
 }
 
 impl DialogsState {
@@ -105,6 +127,8 @@ impl DialogsState {
                 Dialog::Bridges => self.bridges.request_focus(),
                 Dialog::Import => self.import.request_focus(),
                 Dialog::VerifyCode(_) => self.verify_code.request_focus(),
+                Dialog::SavePreset { .. } => self.preset_name.reset(""),
+                Dialog::RenamePreset { initial, .. } => self.preset_name.reset(initial),
             }
         }
         self.last_open = current.cloned();
@@ -116,6 +140,9 @@ pub struct UiState {
     pub sidebar_open: bool,
     pub was_playback: bool,
     empty_row_width: f32,
+    last_system_title_bar: Option<bool>,
+    /// Tiles whose overflow ("More") menu is currently open; keeps their hover bar visible.
+    pub tile_menus: HashSet<DeviceId>,
     pub grid: grid::GridMemory,
     pub playback: playback::PlaybackUiState,
     pub ptz: ptz::PtzState,
@@ -129,6 +156,8 @@ impl Default for UiState {
             sidebar_open: true,
             was_playback: false,
             empty_row_width: 0.0,
+            last_system_title_bar: None,
+            tile_menus: HashSet::new(),
             grid: grid::GridMemory::default(),
             playback: playback::PlaybackUiState::default(),
             ptz: ptz::PtzState::default(),
@@ -201,11 +230,27 @@ pub fn draw(
     let ctx = ui.ctx().clone();
     i18n::sync_lang(state.settings.language);
     theme::sync_theme(&ctx, state.settings.theme);
+    titlebar::sync_decorations(
+        &ctx,
+        state.settings.system_title_bar,
+        &mut ui_state.last_system_title_bar,
+    );
     let p = theme::palette();
 
     let mut msgs = Vec::new();
     let hidden = grid::hidden_bridge_cameras(state, tiles);
 
+    let frameless = !state.settings.system_title_bar;
+    let toolbar_margin = if frameless {
+        egui::Margin {
+            left: space::SM as i8,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        }
+    } else {
+        egui::Margin::symmetric(space::SM as i8, 0)
+    };
     egui::Panel::top("camdeck.toolbar")
         .exact_size(size::TOOLBAR_H)
         .resizable(false)
@@ -213,7 +258,7 @@ pub fn draw(
             egui::Frame::new()
                 .fill(p.bg_panel)
                 .stroke(Stroke::new(1.0, p.border))
-                .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
+                .inner_margin(toolbar_margin),
         )
         .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
 
@@ -277,14 +322,24 @@ pub fn draw(
                 return;
             }
             ui_state.ptz.retain(|id| state.camera(id).is_some());
+            ui_state.tile_menus.retain(|id| state.camera(id).is_some());
             let ptz_state = &mut ui_state.ptz;
+            let tile_menus = &mut ui_state.tile_menus;
             let mut overlay = |ui: &mut egui::Ui,
                                id: &DeviceId,
                                tile: &grid::OverlayCtx,
                                caps: Option<&Capabilities>| {
                 let mut out = Vec::new();
-                if tile.hovered {
-                    out.extend(tile_actions(ui, state, id, tile, tiles.audio(id)));
+                let more_open = tile_menus.contains(id);
+                if tile.hovered || more_open {
+                    let (action_msgs, still_open) =
+                        tile_actions(ui, state, id, tile, tiles.audio(id), more_open);
+                    out.extend(action_msgs);
+                    if still_open {
+                        tile_menus.insert(id.clone());
+                    } else {
+                        tile_menus.remove(id);
+                    }
                 }
                 out.extend(ptz::show(ui, state, id, caps, tile, ptz_state));
                 out
@@ -302,19 +357,23 @@ pub fn draw(
     msgs.extend(audio::sync(state, tiles, |id| {
         state.playback.is_none() && grid.shown(id)
     }));
+    titlebar::handle_frameless_chrome(&ctx, state.settings.system_title_bar);
     msgs
 }
 
 /// Overflow, speaker, playback, record, snapshot, fullscreen and remove-from-grid, top-right of
-/// a hovered tile, inside its name bar. Speaker and overflow show only when the stream has audio.
+/// a hovered tile (or a tile whose overflow menu is open), inside its name bar. Speaker and
+/// overflow show only when the stream has audio.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
     id: &DeviceId,
     tile: &grid::OverlayCtx,
     tile_audio: audio::TileAudio,
-) -> Vec<Msg> {
+    more_was_open: bool,
+) -> (Vec<Msg>, bool) {
     let mut out = Vec::new();
+    let mut more_open = false;
     let bar = egui::Rect::from_min_max(
         egui::pos2(tile.rect.right() - 220.0, tile.rect.top()),
         egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
@@ -326,7 +385,7 @@ fn tile_actions(
         |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let remove = i18n::remove_from_grid();
-            if icons::button_sized(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
+            if icons::button_on_dark(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
                 out.push(Msg::AssignTile {
                     page: state.page,
                     slot: tile.slot,
@@ -361,14 +420,19 @@ fn tile_actions(
                     day_start_unix,
                 });
             }
-            out.extend(audio::show_sized(ui, state, id, tile_audio, TILE_ACTION));
+            let (audio_msgs, is_open) =
+                audio::show_sized(ui, state, id, tile_audio, TILE_ACTION, more_was_open);
+            out.extend(audio_msgs);
+            more_open = is_open;
         },
     );
-    out
+    (out, more_open)
 }
 
 fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
     let p = theme::palette();
+    let frameless = !state.settings.system_title_bar;
+    let bar_rect = ui.max_rect();
     let mut msgs = Vec::new();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
@@ -384,12 +448,19 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             ui_state.sidebar_open = !ui_state.sidebar_open;
         }
         ui.add_space(space::XS);
-        ui.label(
+        let title_resp = ui.label(
             RichText::new("CamDeck")
                 .font(theme::font(text::TITLE))
                 .color(p.text)
                 .strong(),
         );
+        if frameless {
+            let drag_title = egui::Rect::from_min_max(
+                egui::pos2(title_resp.rect.left(), bar_rect.top()),
+                egui::pos2(title_resp.rect.right(), bar_rect.bottom()),
+            );
+            titlebar::drag_region(ui, drag_title, egui::Id::unique("camdeck.titlebar.title"));
+        }
         ui.add_space(space::LG);
 
         segment(ui, |ui| {
@@ -434,8 +505,13 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             }
         }
 
+        let left_end = ui.cursor().left();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
+            if frameless {
+                titlebar::caption_buttons_rtl(ui, bar_rect.height());
+                divider(ui);
+            }
             if theme::add_button(ui, theme::ButtonKind::Primary, i18n::add_camera(), true).clicked()
             {
                 msgs.push(Msg::OpenAddCamera);
@@ -528,6 +604,16 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
                 None => {
                     icons::button(ui, Icon::Record, i18n::record_select_tile(), false, false);
                     icons::button(ui, Icon::Camera, i18n::snapshot_select_tile(), false, false);
+                }
+            }
+            if frameless {
+                let right_start = ui.cursor().right();
+                if right_start > left_end + space::XS {
+                    let spacer = egui::Rect::from_min_max(
+                        egui::pos2(left_end, bar_rect.top()),
+                        egui::pos2(right_start, bar_rect.bottom()),
+                    );
+                    titlebar::drag_region(ui, spacer, egui::Id::unique("camdeck.titlebar.drag"));
                 }
             }
         });
@@ -917,14 +1003,13 @@ fn submit_verify_code(id: &DeviceId, buf: &mut String) -> Option<Msg> {
         .then(|| Msg::SubmitVerificationCode(id.clone(), SecretString::from(trimmed.to_owned())))
 }
 
-fn verify_code_dialog(
+fn verify_code_body(
     ui: &mut egui::Ui,
     state: &AppState,
     id: &DeviceId,
     mem: &mut VerifyCodeState,
-) -> Vec<Msg> {
+) -> (bool, bool) {
     let pal = theme::palette();
-    let mut msgs = Vec::new();
     let popup_was_open = egui::Popup::is_any_open(ui.ctx());
     let cam_name = state.camera(id).map_or(id.as_str(), |c| c.name.as_str());
 
@@ -956,9 +1041,18 @@ fn verify_code_dialog(
         .on_hover_text(i18n::verify_code_tooltip());
     theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
     let field_enter = theme::text_edit_enter(ui, &edit);
-    let can_submit = !mem.buf.trim().is_empty();
-    ui.add_space(space::LG);
+    (field_enter, popup_was_open)
+}
 
+fn verify_code_footer(
+    ui: &mut egui::Ui,
+    id: &DeviceId,
+    mem: &mut VerifyCodeState,
+    field_enter: bool,
+    popup_was_open: bool,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let can_submit = !mem.buf.trim().is_empty();
     let actions = [
         theme::DialogAction::secondary(i18n::cancel()),
         theme::DialogAction::primary(i18n::verify_code_submit()).enabled(can_submit),
@@ -977,6 +1071,78 @@ fn verify_code_dialog(
     msgs
 }
 
+#[cfg(test)]
+fn verify_code_dialog(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: &DeviceId,
+    mem: &mut VerifyCodeState,
+) -> Vec<Msg> {
+    modal::show_inline(
+        ui,
+        "camdeck.verify_code.inline",
+        mem,
+        |ui, mem| verify_code_body(ui, state, id, mem),
+        |ui, mem, (field_enter, popup_was_open)| {
+            verify_code_footer(ui, id, mem, field_enter, popup_was_open)
+        },
+    )
+}
+
+fn preset_name_body(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    device: &DeviceId,
+    hint: &str,
+    mem: &mut PresetNameState,
+) -> (bool, bool) {
+    let pal = theme::palette();
+    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
+    let cam_name = state
+        .camera(device)
+        .map_or(device.as_str(), |c| c.name.as_str());
+    ui.label(
+        RichText::new(cam_name)
+            .font(theme::font(text::BODY))
+            .color(pal.text)
+            .strong(),
+    );
+    ui.add_space(space::SM);
+    let edit = ui.add(
+        egui::TextEdit::singleline(&mut mem.buf)
+            .hint_text(hint)
+            .desired_width(f32::INFINITY),
+    );
+    theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
+    let field_enter = theme::text_edit_enter(ui, &edit);
+    (field_enter, popup_was_open)
+}
+
+fn preset_name_footer(
+    ui: &mut egui::Ui,
+    mem: &mut PresetNameState,
+    field_enter: bool,
+    popup_was_open: bool,
+    on_submit: impl FnOnce(String) -> Msg,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let actions = [
+        theme::DialogAction::secondary(i18n::cancel()),
+        theme::DialogAction::primary(i18n::t(Key::Save)),
+    ];
+    let clicked = theme::dialog_actions(ui, &actions);
+    let enter = theme::dialog_enter(ui, field_enter, popup_was_open);
+    if clicked == Some(0) {
+        mem.clear();
+        msgs.push(Msg::CloseDialog);
+    } else if clicked == Some(1) || enter {
+        let name = std::mem::take(&mut mem.buf);
+        mem.clear();
+        msgs.push(on_submit(name));
+    }
+    msgs
+}
+
 fn dialog(
     ctx: &egui::Context,
     state: &AppState,
@@ -989,64 +1155,151 @@ fn dialog(
     let Some(which) = state.dialogs.open.clone() else {
         return msgs;
     };
-    let pal = theme::palette();
-    let popup_was_open = egui::Popup::is_any_open(ctx);
-    let (stable_id, title) = match which {
-        Dialog::Settings => ("settings", i18n::settings()),
-        Dialog::AddCamera => ("add_camera", i18n::add_camera()),
-        Dialog::Import => ("import", i18n::import_dialog_title()),
-        Dialog::Bridges => ("bridges", i18n::accounts_and_bridges()),
-        Dialog::VerifyCode(_) => ("verify_code", i18n::verify_code_title()),
+    let (stable_id, title, min_w, max_w) = match &which {
+        Dialog::Settings => ("settings", i18n::settings(), 360.0, 520.0),
+        Dialog::AddCamera => ("add_camera", i18n::add_camera(), 440.0, 560.0),
+        Dialog::Import => ("import", i18n::import_dialog_title(), 420.0, 620.0),
+        Dialog::Bridges => ("bridges", i18n::accounts_and_bridges(), 400.0, 580.0),
+        Dialog::VerifyCode(_) => ("verify_code", i18n::verify_code_title(), 320.0, 400.0),
+        Dialog::SavePreset { .. } => (
+            "save_preset",
+            i18n::t(Key::PtzPresetSaveTitle),
+            300.0,
+            380.0,
+        ),
+        Dialog::RenamePreset { .. } => (
+            "rename_preset",
+            i18n::t(Key::PtzPresetRenameTitle),
+            300.0,
+            380.0,
+        ),
     };
-    let mut open = true;
-    egui::Window::new(title)
-        .id(egui::Id::unique(("camdeck.dialog", stable_id)))
-        .title_bar(false)
-        .collapsible(false)
-        .pivot(Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
-        .frame(
-            egui::Frame::window(&ctx.global_style())
-                .fill(pal.bg_raised)
-                .inner_margin(egui::Margin::same(space::LG as i8)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(title)
-                        .font(theme::font(text::TITLE))
-                        .color(pal.text)
-                        .strong(),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icons::button(ui, Icon::Close, i18n::close_dialog(), true, false).clicked() {
-                        open = false;
-                    }
-                });
-            });
-            ui.separator();
-            msgs.extend(match &which {
-                Dialog::Settings => settings::show(ui, state, dialogs, &mut dialogs_state.settings),
-                Dialog::AddCamera => {
-                    add_camera::show(ui, state, dialogs, &mut dialogs_state.add_camera)
-                }
-                Dialog::Import => import::show(ui, state, dialogs, &mut dialogs_state.import),
-                Dialog::Bridges => {
-                    let cloud = tiles.cloud();
-                    bridges::show(ui, state, dialogs, &cloud, &mut dialogs_state.bridges)
-                }
-                Dialog::VerifyCode(id) => {
-                    verify_code_dialog(ui, state, id, &mut dialogs_state.verify_code)
-                }
-            });
-        });
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        && !popup_was_open
-        && !egui::Popup::is_any_open(ctx)
-    {
-        open = false;
-    }
-    if !open {
+    let spec =
+        ModalSpec::new(egui::Id::unique(("camdeck.dialog", stable_id)), title).widths(min_w, max_w);
+
+    let closed = match &which {
+        Dialog::Settings => {
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.settings,
+                |ui, mem| settings::show_body(ui, state, dialogs, mem),
+                |ui, _mem, mut body_msgs| {
+                    body_msgs.extend(settings::show_footer(ui));
+                    body_msgs
+                },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::AddCamera => {
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.add_camera,
+                |ui, mem| add_camera::show_body(ui, state, dialogs, mem),
+                |ui, mem, body| add_camera::show_footer(ui, state, dialogs, mem, body),
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::Import => {
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.import,
+                |ui, mem| import::show_body(ui, state, dialogs, mem),
+                |ui, mem, body| import::show_footer(ui, dialogs, mem, body),
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::Bridges => {
+            let cloud = tiles.cloud();
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.bridges,
+                |ui, mem| bridges::show_body(ui, state, dialogs, &cloud, mem),
+                |ui, _mem, mut body_msgs| {
+                    body_msgs.extend(bridges::show_footer(ui));
+                    body_msgs
+                },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::VerifyCode(id) => {
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.verify_code,
+                |ui, mem| verify_code_body(ui, state, id, mem),
+                |ui, mem, (field_enter, popup_was_open)| {
+                    verify_code_footer(ui, id, mem, field_enter, popup_was_open)
+                },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::SavePreset {
+            device,
+            default_index,
+        } => {
+            let hint = i18n::ptz_preset_numbered(*default_index);
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.preset_name,
+                |ui, mem| preset_name_body(ui, state, device, &hint, mem),
+                |ui, mem, (field_enter, popup_was_open)| {
+                    preset_name_footer(ui, mem, field_enter, popup_was_open, |name| {
+                        Msg::SavePreset {
+                            device: device.clone(),
+                            name: Some(name),
+                        }
+                    })
+                },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::RenamePreset { device, preset, .. } => {
+            let hint = i18n::t(Key::PtzPresetNameHint);
+            let out = modal::show_window(
+                ctx,
+                spec,
+                &mut dialogs_state.preset_name,
+                |ui, mem| preset_name_body(ui, state, device, hint, mem),
+                |ui, mem, (field_enter, popup_was_open)| {
+                    preset_name_footer(ui, mem, field_enter, popup_was_open, |name| {
+                        Msg::RenamePreset {
+                            device: device.clone(),
+                            preset: preset.clone(),
+                            name,
+                        }
+                    })
+                },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+    };
+    if closed {
         if matches!(which, Dialog::VerifyCode(_)) {
             dialogs_state.verify_code.clear();
         }
@@ -1206,18 +1459,12 @@ mod tests {
         theme::install(&ctx);
         // egui hit-tests against the previous frame's widgets, so lay the bar out first.
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            let _ = tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready);
+            let _ = tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false);
         });
         let mut got = Vec::new();
         for pressed in [true, false] {
             theme::run_headless(&ctx, grid::tests::click_frame(x, pressed), |ui| {
-                got.extend(tile_actions(
-                    ui,
-                    &state,
-                    &id,
-                    &tile,
-                    audio::TileAudio::Ready,
-                ));
+                got.extend(tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false).0);
             });
         }
         assert!(
@@ -1389,6 +1636,154 @@ mod tests {
             dialogs_state.add_camera.typed_name_for_test(),
             "Cổng trước",
             "Esc close must preserve typed data"
+        );
+    }
+
+    #[test]
+    fn tile_more_menu_stays_open_when_unhovered_until_esc_or_outside_click() {
+        use camdeck_config::model::Config;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        let id = DeviceId::lan("cam-1");
+        let tile_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let hovered_tile = grid::OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: false,
+            keyboard: false,
+        };
+        let unhovered_tile = grid::OverlayCtx {
+            hovered: false,
+            ..hovered_tile
+        };
+        let mut tile_menus: HashSet<DeviceId> = HashSet::new();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        // Button order RTL: Close(0), Fullscreen(1), Snapshot(2), Record(3), Playback(4), Speaker(5), More(6).
+        let step = TILE_ACTION + 2.0;
+        let more_pos = egui::pos2(
+            tile_rect.right() - space::XS - TILE_ACTION / 2.0 - 6.0 * step,
+            tile_rect.top() + size::TILE_BAR_H / 2.0,
+        );
+
+        let run_bar = |ctx: &egui::Context,
+                       input: egui::RawInput,
+                       tile: &grid::OverlayCtx,
+                       menus: &mut HashSet<DeviceId>| {
+            let mut rendered_bar = false;
+            theme::run_headless(ctx, input, |ui| {
+                let was_open = menus.contains(&id);
+                if tile.hovered || was_open {
+                    rendered_bar = true;
+                    let (_, still_open) =
+                        tile_actions(ui, &state, &id, tile, audio::TileAudio::Ready, was_open);
+                    if still_open {
+                        menus.insert(id.clone());
+                    } else {
+                        menus.remove(&id);
+                    }
+                }
+            });
+            rendered_bar
+        };
+
+        // Frame 1: lay out hovered hover bar; menu starts closed.
+        assert!(run_bar(
+            &ctx,
+            egui::RawInput::default(),
+            &hovered_tile,
+            &mut tile_menus
+        ));
+        assert!(!tile_menus.contains(&id));
+
+        // Frame 2 + 3: click the More button to open the popup.
+        for pressed in [true, false] {
+            run_bar(
+                &ctx,
+                grid::tests::click_frame(more_pos, pressed),
+                &hovered_tile,
+                &mut tile_menus,
+            );
+        }
+        assert!(
+            tile_menus.contains(&id),
+            "clicking More must mark its menu open"
+        );
+
+        // Frame 4: pointer moves off the tile (hovered = false). Hover bar and popup stay open!
+        assert!(
+            run_bar(
+                &ctx,
+                egui::RawInput::default(),
+                &unhovered_tile,
+                &mut tile_menus
+            ),
+            "hover bar must remain visible while More menu is open"
+        );
+        assert!(
+            tile_menus.contains(&id),
+            "More menu must stay open when pointer leaves tile"
+        );
+
+        // Frame 5: pressing Escape closes the menu, and next unhovered frame hides the bar.
+        let esc = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        run_bar(&ctx, esc, &unhovered_tile, &mut tile_menus);
+        assert!(!tile_menus.contains(&id), "Esc must close the More menu");
+        assert!(
+            !run_bar(
+                &ctx,
+                egui::RawInput::default(),
+                &unhovered_tile,
+                &mut tile_menus
+            ),
+            "hover bar hides once menu closes and pointer is outside tile"
+        );
+
+        // Re-open, then click outside the popup -> menu closes.
+        run_bar(
+            &ctx,
+            egui::RawInput::default(),
+            &hovered_tile,
+            &mut tile_menus,
+        );
+        for pressed in [true, false] {
+            run_bar(
+                &ctx,
+                grid::tests::click_frame(more_pos, pressed),
+                &hovered_tile,
+                &mut tile_menus,
+            );
+        }
+        assert!(tile_menus.contains(&id));
+        let outside = egui::pos2(750.0, 550.0);
+        for pressed in [true, false] {
+            run_bar(
+                &ctx,
+                grid::tests::click_frame(outside, pressed),
+                &unhovered_tile,
+                &mut tile_menus,
+            );
+        }
+        assert!(
+            !tile_menus.contains(&id),
+            "clicking outside must close the More menu"
         );
     }
 }

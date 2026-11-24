@@ -64,39 +64,54 @@ pub fn sync(
     out
 }
 
+/// Stable popup id for a tile's overflow ("More") menu.
+pub fn more_popup_id(id: &DeviceId) -> egui::Id {
+    egui::Id::unique(("camdeck.tile.more", id))
+}
+
 /// The speaker button, then the overflow button holding the volume slider (right to left).
+///
+/// Returns `(msgs, more_menu_open)`. The caller keeps the tile hover bar visible while
+/// `more_menu_open` is `true` so moving the pointer onto the popup never hides the bar or
+/// destroys the popup.
 pub fn show_sized(
     ui: &mut egui::Ui,
     state: &AppState,
     id: &DeviceId,
     audio: TileAudio,
     side: f32,
-) -> Vec<Msg> {
+    was_open: bool,
+) -> (Vec<Msg>, bool) {
     let mut out = Vec::new();
     let (icon, tip, active) = match speaker_button(state, id, audio) {
-        SpeakerButton::Hidden => return out,
+        SpeakerButton::Hidden => return (out, false),
         SpeakerButton::Unmute => (Icon::SpeakerMuted, i18n::audio_unmute(), false),
         SpeakerButton::Mute => (Icon::Speaker, i18n::audio_mute(), true),
         SpeakerButton::Failed => (Icon::Warning, i18n::audio_failed(), true),
     };
-    if icons::button_sized(ui, icon, tip, true, active, side).clicked() {
+    if icons::button_on_dark(ui, icon, tip, true, active, side).clicked() {
         out.push(Msg::ToggleAudio(id.clone()));
     }
-    let more = icons::button_sized(ui, Icon::More, i18n::tile_more(), true, false, side);
-    egui::Popup::menu(&more).show(|ui| {
-        ui.set_min_width(size::MENU_MIN_W);
-        let mut pct = (state.audio.volume(id) * 100.0).round();
-        let slider = ui.add(
-            egui::Slider::new(&mut pct, 0.0..=100.0)
-                .suffix("%")
-                .text(i18n::audio_volume()),
-        );
-        theme::paint_focus_ring(ui, &slider, radius::MD);
-        if slider.changed() {
-            out.push(Msg::SetVolume(id.clone(), pct / 100.0));
-        }
-    });
-    out
+    let more = icons::button_on_dark(ui, Icon::More, i18n::tile_more(), true, was_open, side);
+    let popup_id = more_popup_id(id);
+    egui::Popup::menu(&more)
+        .id(popup_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(size::MENU_MIN_W);
+            let mut pct = (state.audio.volume(id) * 100.0).round();
+            let slider = ui.add(
+                egui::Slider::new(&mut pct, 0.0..=100.0)
+                    .suffix("%")
+                    .text(i18n::audio_volume()),
+            );
+            theme::paint_focus_ring(ui, &slider, radius::MD);
+            if slider.changed() {
+                out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+            }
+        });
+    let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    (out, is_open)
 }
 
 #[cfg(test)]

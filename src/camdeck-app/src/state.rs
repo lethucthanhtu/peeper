@@ -94,6 +94,15 @@ pub enum Dialog {
     Import,
     Bridges,
     VerifyCode(DeviceId),
+    SavePreset {
+        device: DeviceId,
+        default_index: usize,
+    },
+    RenamePreset {
+        device: DeviceId,
+        preset: PresetId,
+        initial: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -155,6 +164,7 @@ pub struct PlaybackState {
 pub struct SettingsView {
     pub language: LanguagePref,
     pub theme: ThemePref,
+    pub system_title_bar: bool,
     pub decode: DecodeMode,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
@@ -162,6 +172,8 @@ pub struct SettingsView {
     pub log_level: Option<String>,
     pub notifications: NotificationConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
+    /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
+    pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
 }
@@ -171,6 +183,8 @@ pub enum PtzCmd {
     Move(PtzVelocity),
     Stop,
     Goto(PresetId),
+    SavePreset(Option<String>),
+    DeletePreset(PresetId),
 }
 
 /// What the composition root reports about a tile's recording.
@@ -283,10 +297,44 @@ pub enum Msg {
     CloseDialog,
     SetLanguage(LanguagePref),
     SetTheme(ThemePref),
+    SetSystemTitleBar(bool),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
     SetLogLevel(Option<String>),
+    OpenSavePreset {
+        device: DeviceId,
+        default_index: usize,
+    },
+    OpenRenamePreset {
+        device: DeviceId,
+        preset: PresetId,
+        initial: String,
+    },
+    RenamePreset {
+        device: DeviceId,
+        preset: PresetId,
+        name: String,
+    },
+    SavePreset {
+        device: DeviceId,
+        name: Option<String>,
+    },
+    PresetSaved {
+        device: DeviceId,
+        preset: PresetId,
+        name: Option<String>,
+        list: Option<Vec<Preset>>,
+    },
+    DeletePreset {
+        device: DeviceId,
+        preset: PresetId,
+    },
+    PresetDeleted {
+        device: DeviceId,
+        preset: PresetId,
+        list: Option<Vec<Preset>>,
+    },
     BridgeEnable(String, bool),
     BridgeLoginStart(String),
     BridgeLoginSubmit(String, BTreeMap<String, SecretString>),
@@ -433,12 +481,14 @@ impl AppState {
             settings: SettingsView {
                 language: config.ui.language,
                 theme: config.ui.theme,
+                system_title_bar: config.ui.system_title_bar,
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
                 log_level: config.log_level.clone(),
                 notifications: config.notifications.clone(),
                 bridges: config.bridges.clone(),
+                preset_names: config.preset_names.clone(),
                 snapshots_default: dir.snapshots_default(),
             },
             chosen: HashMap::new(),
@@ -469,11 +519,17 @@ impl AppState {
         };
         c.ui.language = self.settings.language;
         c.ui.theme = self.settings.theme;
+        c.ui.system_title_bar = self.settings.system_title_bar;
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
         c.notifications = self.settings.notifications.clone();
+        c.preset_names = self.settings.preset_names.clone();
         c
+    }
+
+    pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
+        self.settings.preset_names.get(id.as_str())
     }
 
     pub fn camera(&self, id: &DeviceId) -> Option<&CameraView> {
@@ -624,6 +680,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.settings.preset_names.remove(id.as_str());
             state.recordings.remove(&id);
             state.audio.volumes.remove(&id);
             if state.audio.plays(&id) {
@@ -811,6 +868,146 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SetTheme(theme) => {
             state.settings.theme = theme;
             vec![Effect::SaveConfig]
+        }
+        Msg::SetSystemTitleBar(use_system) => {
+            state.settings.system_title_bar = use_system;
+            vec![Effect::SaveConfig]
+        }
+        Msg::OpenSavePreset {
+            device,
+            default_index,
+        } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            state.notifications.open = false;
+            open(
+                state,
+                Dialog::SavePreset {
+                    device,
+                    default_index,
+                },
+            )
+        }
+        Msg::OpenRenamePreset {
+            device,
+            preset,
+            initial,
+        } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            state.notifications.open = false;
+            open(
+                state,
+                Dialog::RenamePreset {
+                    device,
+                    preset,
+                    initial,
+                },
+            )
+        }
+        Msg::RenamePreset {
+            device,
+            preset,
+            name,
+        } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                clear_preset_name(&mut state.settings.preset_names, &device, &preset);
+            } else {
+                state
+                    .settings
+                    .preset_names
+                    .entry(device.as_str().to_owned())
+                    .or_default()
+                    .insert(preset.as_str().to_owned(), trimmed.to_owned());
+            }
+            if matches!(state.dialogs.open, Some(Dialog::RenamePreset { .. })) {
+                state.dialogs.open = None;
+            }
+            vec![Effect::SaveConfig]
+        }
+        Msg::SavePreset { device, name } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            let clean = name.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+            if matches!(state.dialogs.open, Some(Dialog::SavePreset { .. })) {
+                state.dialogs.open = None;
+            }
+            vec![Effect::Ptz(device, PtzCmd::SavePreset(clean))]
+        }
+        Msg::PresetSaved {
+            device,
+            preset,
+            name,
+            list,
+        } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            let clean = name.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+            let mut save_config = false;
+            if let Some(ref custom) = clean {
+                state
+                    .settings
+                    .preset_names
+                    .entry(device.as_str().to_owned())
+                    .or_default()
+                    .insert(preset.as_str().to_owned(), custom.clone());
+                save_config = true;
+            }
+            match list {
+                Some(list) => {
+                    state.presets.insert(device, list);
+                }
+                None => {
+                    let entry = state.presets.entry(device).or_default();
+                    if !entry.iter().any(|p| p.id == preset) {
+                        entry.push(Preset {
+                            id: preset,
+                            name: clean.unwrap_or_default(),
+                        });
+                    }
+                }
+            }
+            if save_config {
+                vec![Effect::SaveConfig]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::DeletePreset { device, preset } => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            vec![Effect::Ptz(device, PtzCmd::DeletePreset(preset))]
+        }
+        Msg::PresetDeleted {
+            device,
+            preset,
+            list,
+        } => {
+            let had_name = clear_preset_name(&mut state.settings.preset_names, &device, &preset);
+            match list {
+                Some(list) => {
+                    state.presets.insert(device, list);
+                }
+                None => {
+                    if let Some(entry) = state.presets.get_mut(&device) {
+                        entry.retain(|p| p.id != preset);
+                    }
+                }
+            }
+            if had_name {
+                vec![Effect::SaveConfig]
+            } else {
+                Vec::new()
+            }
         }
         Msg::SetDecodeMode(mode) => {
             state.settings.decode = mode;
@@ -1127,6 +1324,21 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
 fn open(state: &mut AppState, d: Dialog) -> Vec<Effect> {
     state.dialogs.open = Some(d);
     Vec::new()
+}
+
+fn clear_preset_name(
+    map: &mut BTreeMap<String, BTreeMap<String, String>>,
+    device: &DeviceId,
+    preset: &PresetId,
+) -> bool {
+    let Some(per_dev) = map.get_mut(device.as_str()) else {
+        return false;
+    };
+    let removed = per_dev.remove(preset.as_str()).is_some();
+    if per_dev.is_empty() {
+        map.remove(device.as_str());
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -1678,5 +1890,119 @@ mod tests {
         assert!(dnd_overnight.is_active_at(6, 59));
         assert!(!dnd_overnight.is_active_at(7, 0));
         assert!(!dnd_overnight.is_active_at(12, 0));
+    }
+
+    #[test]
+    fn preset_names_rename_save_delete_and_roundtrip_config() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        let p2 = PresetId::new("2");
+
+        // Rename persists via SaveConfig and survives config round-trip.
+        let fx = update(
+            &mut st,
+            Msg::RenamePreset {
+                device: id.clone(),
+                preset: p1.clone(),
+                name: "  Cổng chính  ".into(),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(
+            st.preset_names_for(&id)
+                .and_then(|m| m.get(p1.as_str()))
+                .map(String::as_str),
+            Some("Cổng chính")
+        );
+        let cfg = st.to_config();
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let reloaded = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(
+            reloaded
+                .preset_names_for(&id)
+                .and_then(|m| m.get(p1.as_str()))
+                .map(String::as_str),
+            Some("Cổng chính")
+        );
+
+        // Save preset emits Ptz(SavePreset) and PresetSaved records the optional name.
+        let fx = update(
+            &mut st,
+            Msg::SavePreset {
+                device: id.clone(),
+                name: Some("Sân sau".into()),
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::Ptz(d, PtzCmd::SavePreset(Some(n)))] if d == &id && n == "Sân sau"
+        ));
+        let fx = update(
+            &mut st,
+            Msg::PresetSaved {
+                device: id.clone(),
+                preset: p2.clone(),
+                name: Some("Sân sau".into()),
+                list: None,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(
+            st.preset_names_for(&id)
+                .and_then(|m| m.get(p2.as_str()))
+                .map(String::as_str),
+            Some("Sân sau")
+        );
+
+        // Deleting a preset clears its stored name and persists via SaveConfig.
+        let fx = update(
+            &mut st,
+            Msg::PresetDeleted {
+                device: id.clone(),
+                preset: p2.clone(),
+                list: None,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(
+            st.preset_names_for(&id)
+                .and_then(|m| m.get(p2.as_str()))
+                .is_none(),
+            "deleting a preset must clear its name"
+        );
+
+        // Blank rename clears custom name; removing camera drops remaining names.
+        update(
+            &mut st,
+            Msg::RenamePreset {
+                device: id.clone(),
+                preset: p1.clone(),
+                name: "   ".into(),
+            },
+        );
+        assert!(st.preset_names_for(&id).is_none());
+
+        update(
+            &mut st,
+            Msg::RenamePreset {
+                device: id.clone(),
+                preset: p1,
+                name: "Gate".into(),
+            },
+        );
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.preset_names_for(&id).is_none());
+    }
+
+    #[test]
+    fn system_title_bar_setting_saves_and_roundtrips() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        assert!(!st.settings.system_title_bar);
+        let fx = update(&mut st, Msg::SetSystemTitleBar(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.system_title_bar);
+        assert!(st.to_config().ui.system_title_bar);
     }
 }

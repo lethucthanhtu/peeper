@@ -225,6 +225,20 @@ define_keys! {
     PtzPreset,
     PtzPresetNumbered,
     PtzNoPresets,
+    PtzPresetSave,
+    PtzPresetSaveTitle,
+    PtzPresetRename,
+    PtzPresetRenameTitle,
+    PtzPresetDelete,
+    PtzPresetNameHint,
+    PtzPresetSaveFailed,
+    PtzPresetDeleteFailed,
+
+    // Window chrome
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
+    WindowClose,
 
     // Playback
     PlaybackSdBadge,
@@ -253,6 +267,7 @@ define_keys! {
     SettingsAppearance,
     SettingsLanguage,
     SettingsTheme,
+    SettingsSystemTitleBar,
     SettingsStorage,
     SettingsAdvanced,
     LangSystem,
@@ -293,6 +308,8 @@ define_keys! {
     NotificationsFilterKind,
     NotificationsViewPicture,
     NotificationsViewPlayback,
+    NotificationsPictureError,
+    NotificationsPictureLoading,
     EventKindMotion,
     EventKindPerson,
     EventKindVehicle,
@@ -1024,6 +1041,26 @@ pub fn ptz_preset_numbered(n: usize) -> String {
 
 pub fn ptz_no_presets() -> &'static str {
     t(Key::PtzNoPresets)
+}
+
+pub fn ptz_preset_save_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(
+        lang,
+        Key::PtzPresetSaveFailed,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn ptz_preset_delete_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(
+        lang,
+        Key::PtzPresetDeleteFailed,
+        "{error}",
+        error_kind_in(lang, e),
+    )
 }
 
 pub fn data_dir_error() -> &'static str {

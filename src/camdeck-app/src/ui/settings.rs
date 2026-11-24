@@ -14,7 +14,7 @@ use eframe::egui;
 use camdeck_config::model::{LanguagePref, ThemePref};
 use camdeck_core::caps::DecodeMode;
 
-use super::{DialogContext, theme};
+use super::{DialogContext, modal, theme};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -190,6 +190,33 @@ pub fn show(
     dialogs: &DialogContext<'_>,
     mem: &mut SettingsState,
 ) -> Vec<Msg> {
+    modal::show_inline(
+        ui,
+        "camdeck.settings.inline",
+        mem,
+        |ui, mem| show_body(ui, state, dialogs, mem),
+        |ui, _mem, mut msgs| {
+            msgs.extend(show_footer(ui));
+            msgs
+        },
+    )
+}
+
+pub fn show_footer(ui: &mut egui::Ui) -> Vec<Msg> {
+    let clicked = theme::dialog_actions(ui, &[theme::DialogAction::secondary(i18n::t(Key::Close))]);
+    if clicked == Some(0) {
+        vec![Msg::CloseDialog]
+    } else {
+        Vec::new()
+    }
+}
+
+pub fn show_body(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut SettingsState,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let popup_was_open = egui::Popup::is_any_open(ui.ctx());
 
@@ -220,6 +247,13 @@ pub fn show(
             }
             ui.end_row();
         });
+    let mut system_title_bar = state.settings.system_title_bar;
+    if ui
+        .checkbox(&mut system_title_bar, i18n::t(Key::SettingsSystemTitleBar))
+        .changed()
+    {
+        msgs.push(Msg::SetSystemTitleBar(system_title_bar));
+    }
     ui.separator();
 
     ui.strong(i18n::t(Key::SettingsStorage));

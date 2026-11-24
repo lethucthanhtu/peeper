@@ -37,6 +37,14 @@ pub enum Icon {
     More,
     /// Bell: notification centre toggle.
     Bell,
+    /// Pencil: rename a preset.
+    Edit,
+    /// Trash can: delete a preset.
+    Trash,
+    /// Frameless window caption controls.
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -262,6 +270,53 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             ));
             line(&[(3.0, 11.5), (13.0, 11.5)]);
             painter.circle_filled(p(8.0, 13.5), 1.2 * s, fg);
+        }
+        Icon::Edit => {
+            // Diagonal pencil body and tip.
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    p(2.5, 13.5),
+                    p(3.5, 10.0),
+                    p(10.5, 3.0),
+                    p(13.0, 5.5),
+                    p(6.0, 12.5),
+                ],
+                st,
+            ));
+            line(&[(9.0, 4.5), (11.5, 7.0)]);
+        }
+        Icon::Trash => {
+            line(&[(2.5, 4.5), (13.5, 4.5)]);
+            line(&[(6.0, 4.5), (6.5, 2.5), (9.5, 2.5), (10.0, 4.5)]);
+            line(&[(4.0, 4.5), (4.5, 13.5), (11.5, 13.5), (12.0, 4.5)]);
+            line(&[(6.5, 7.0), (6.5, 11.0)]);
+            line(&[(9.5, 7.0), (9.5, 11.0)]);
+        }
+        Icon::WindowMinimize => {
+            line(&[(3.0, 8.5), (13.0, 8.5)]);
+        }
+        Icon::WindowMaximize => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(3.0, 3.0), p(13.0, 13.0)),
+                0.0,
+                st,
+                egui::StrokeKind::Middle,
+            );
+        }
+        Icon::WindowRestore => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(2.5, 5.5), p(10.5, 13.5)),
+                0.0,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[
+                (5.5, 5.5),
+                (5.5, 2.5),
+                (13.5, 2.5),
+                (13.5, 10.5),
+                (10.5, 10.5),
+            ]);
         }
     }
 }

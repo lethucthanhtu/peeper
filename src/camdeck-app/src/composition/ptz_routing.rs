@@ -164,7 +164,7 @@ pub(super) fn pin_ptz<K: Clone + Eq + Hash, V: Clone>(
             Some(v)
         }
         PtzCmd::Stop => pinned.remove(id).map(|(v, _)| v).or(fresh),
-        PtzCmd::Goto(_) => fresh,
+        PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => fresh,
     }
 }
 

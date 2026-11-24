@@ -591,21 +591,46 @@ mod tests {
         assert!(old.backup.is_none());
         assert_eq!(old.value.ui.language, LanguagePref::System);
         assert_eq!(old.value.ui.theme, ThemePref::System);
+        assert!(!old.value.ui.system_title_bar);
+        assert!(old.value.preset_names.is_empty());
 
-        // Round-trip every combination of language and theme.
-        for (language, theme) in [
-            (LanguagePref::System, ThemePref::System),
-            (LanguagePref::Vi, ThemePref::Light),
-            (LanguagePref::En, ThemePref::Dark),
+        // Round-trip every combination of language, theme and title bar preference.
+        for (language, theme, system_title_bar) in [
+            (LanguagePref::System, ThemePref::System, false),
+            (LanguagePref::Vi, ThemePref::Light, true),
+            (LanguagePref::En, ThemePref::Dark, false),
         ] {
+            let ui = UiConfig {
+                language,
+                theme,
+                system_title_bar,
+            };
             let c = Config {
-                ui: UiConfig { language, theme },
+                ui,
                 ..Config::default()
             };
             s.save_config(&c).unwrap();
             let loaded = s.load_config();
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-            assert_eq!(loaded.value.ui, UiConfig { language, theme });
+            assert_eq!(loaded.value.ui, ui);
         }
+    }
+
+    #[test]
+    fn preset_names_roundtrip_and_old_config_loads_cleanly() {
+        let (_t, s) = store();
+        let mut c = Config::default();
+        c.preset_names
+            .entry("lan:6f1c".into())
+            .or_default()
+            .insert("1".into(), "Cổng trước".into());
+        c.preset_names
+            .entry("bridge:ezviz:CAM1".into())
+            .or_default()
+            .insert("2".into(), "Backyard".into());
+        s.save_config(&c).unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.value.preset_names, c.preset_names);
     }
 }

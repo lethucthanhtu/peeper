@@ -113,6 +113,7 @@ fn run(
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_title("CamDeck")
+            .with_decorations(state.settings.system_title_bar)
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()

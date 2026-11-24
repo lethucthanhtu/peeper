@@ -166,6 +166,26 @@ pub fn goto_preset(profile: &str, preset: &PresetId) -> String {
     )
 }
 
+pub fn set_preset(profile: &str, name: Option<&str>) -> String {
+    let name_el = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("<tptz:PresetName>{}</tptz:PresetName>", xml_escape(s)))
+        .unwrap_or_default();
+    format!(
+        r#"<tptz:SetPreset xmlns:tptz="{PTZ_NS}"><tptz:ProfileToken>{}</tptz:ProfileToken>{name_el}</tptz:SetPreset>"#,
+        xml_escape(profile),
+    )
+}
+
+pub fn remove_preset(profile: &str, preset: &PresetId) -> String {
+    format!(
+        r#"<tptz:RemovePreset xmlns:tptz="{PTZ_NS}"><tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PresetToken>{}</tptz:PresetToken></tptz:RemovePreset>"#,
+        xml_escape(profile),
+        xml_escape(preset.as_str())
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +235,13 @@ mod tests {
         assert!(get_presets("Profile_1").contains("<tptz:GetPresets "));
         let g = goto_preset("Profile_1", &"2".into());
         assert!(g.contains("<tptz:PresetToken>2</tptz:PresetToken>"));
+        let sp = set_preset("Profile_1", Some("Gate & Door"));
+        assert!(sp.contains("<tptz:SetPreset "));
+        assert!(sp.contains("<tptz:PresetName>Gate &amp; Door</tptz:PresetName>"));
+        assert!(!set_preset("Profile_1", None).contains("PresetName"));
+        let rp = remove_preset("Profile_1", &"2".into());
+        assert!(rp.contains("<tptz:RemovePreset "));
+        assert!(rp.contains("<tptz:PresetToken>2</tptz:PresetToken>"));
     }
 
     #[test]

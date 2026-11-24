@@ -22,8 +22,8 @@ use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice};
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::presets::{preset, presets, suggest_preset};
 
-use super::DialogContext;
 use super::theme::{self, ButtonKind, DialogAction};
+use super::{DialogContext, modal};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, CameraView, Msg};
 
@@ -537,12 +537,34 @@ fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
     mem.focus_first = true;
 }
 
+/// Output of [`show_body`] passed into [`show_footer`].
+pub struct AddCameraBody {
+    msgs: Vec<Msg>,
+    field_enter: bool,
+    popup_was_open: bool,
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     state: &AppState,
     dialogs: &DialogContext<'_>,
     mem: &mut AddCameraState,
 ) -> Vec<Msg> {
+    modal::show_inline(
+        ui,
+        "camdeck.add_camera.inline",
+        mem,
+        |ui, mem| show_body(ui, state, dialogs, mem),
+        |ui, mem, body| show_footer(ui, state, dialogs, mem, body),
+    )
+}
+
+pub fn show_body(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+) -> AddCameraBody {
     let ctx = ui.ctx().clone();
     let popup_was_open = egui::Popup::is_any_open(&ctx);
     let mut msgs = Vec::new();
@@ -559,26 +581,39 @@ pub fn show(
         reset_form(mem);
     }
 
-    ui.set_min_width(440.0);
     camera_list(ui, state, mem, &mut msgs);
     if mem.editing.is_none() {
         scan_section(ui, &ctx, dialogs, mem);
     }
     let field_enter = form_section(ui, mem);
+    if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
+        secret_section(ui, dialogs, original, mem, &mut msgs);
+    }
+    AddCameraBody {
+        msgs,
+        field_enter,
+        popup_was_open,
+    }
+}
+
+pub fn show_footer(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+    mut body: AddCameraBody,
+) -> Vec<Msg> {
+    result_lines(ui, mem);
     actions(
         ui,
         state,
         dialogs,
         mem,
-        field_enter,
-        popup_was_open,
-        &mut msgs,
+        body.field_enter,
+        body.popup_was_open,
+        &mut body.msgs,
     );
-    if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
-        secret_section(ui, dialogs, original, mem, &mut msgs);
-    }
-    result_lines(ui, mem);
-    msgs
+    body.msgs
 }
 
 /// Existing LAN cameras with "Edit" and "Delete" (the second click confirms).

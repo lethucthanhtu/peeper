@@ -616,6 +616,20 @@ impl Ptz for LanDevice {
             client.goto_preset(&token, id).await
         })
     }
+
+    fn set_preset<'a>(&'a self, name: Option<&'a str>) -> BoxFuture<'a, Result<PresetId, Error>> {
+        Box::pin(async move {
+            let (client, token) = self.ptz_target().await?;
+            client.set_preset(&token, name).await
+        })
+    }
+
+    fn remove_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let (client, token) = self.ptz_target().await?;
+            client.remove_preset(&token, id).await
+        })
+    }
 }
 
 impl Snapshot for LanDevice {

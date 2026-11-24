@@ -417,7 +417,10 @@ impl Tiles {
     /// camera rejected a PTZ command: the twin got the retried move, so later moves and
     /// the stop must go there too.
     pub(super) fn ptz_target(&mut self, id: &DeviceId, cmd: &PtzCmd) -> Option<Arc<TileDevice>> {
-        if matches!(cmd, PtzCmd::Goto(_)) {
+        if matches!(
+            cmd,
+            PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_)
+        ) {
             return self.preset_device(id);
         }
         let fresh = self.ptz_device(id);
