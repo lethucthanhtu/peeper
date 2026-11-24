@@ -10,4 +10,5 @@ pub mod ids;
 pub mod redact;
 pub mod secret;
 pub mod source;
+pub mod sync;
 pub mod traits;

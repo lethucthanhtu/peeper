@@ -1381,7 +1381,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::WriteImportDone(done) => {
             if let Err(e) = write_import_done(rt.data_dir(), &done) {
-                tracing::warn!(error = %e, "writing import-done.json failed");
+                tracing::warn!(error = %e, "writing import-done.toml failed");
             }
         }
         Effect::StartTile(id) => start_tile(state, rt, id),

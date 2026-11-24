@@ -1,7 +1,7 @@
 //! Owner: T14. One LAN camera: ONVIF when it answers, the brand URL preset when not.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use camdeck_core::caps::{
@@ -12,6 +12,7 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, PresetKey, SessionId};
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore};
 use camdeck_core::source::{RtspUrl, SourceDescriptor};
+use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     BoxFuture, Device, DeviceSpec, Image, LiveStream, Preset, Ptz, PtzVelocity, Snapshot,
     StreamSession,
@@ -25,10 +26,6 @@ use crate::onvif::{DEFAULT_TIMEOUT, OnvifClient, SecretSource};
 use crate::presets::{UrlPreset, preset, preset_url};
 
 const GENERIC: &str = "generic";
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The preset of a spec, else the generic one.
 pub(crate) fn preset_of(key: &PresetKey) -> Option<&'static UrlPreset> {

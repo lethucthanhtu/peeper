@@ -2,13 +2,9 @@
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
-/// Lock a mutex, recovering the data if another thread panicked while holding it.
-/// The guarded values here (buffers, one frame) stay valid after any panic.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+use crate::sync::lock;
 
 /// Size of a tile in physical pixels; decoders scale to this.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

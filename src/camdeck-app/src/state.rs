@@ -17,9 +17,6 @@ use camdeck_core::traits::{Preset, PtzVelocity};
 use camdeck_media::path::TileView;
 use camdeck_media::session::StateKind;
 
-/// A PTZ preset token; core calls it [`PresetId`].
-pub type PresetToken = PresetId;
-
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CameraView {
@@ -145,7 +142,7 @@ pub struct SettingsView {
 pub enum PtzCmd {
     Move(PtzVelocity),
     Stop,
-    Goto(PresetToken),
+    Goto(PresetId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

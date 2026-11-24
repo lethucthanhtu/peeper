@@ -1,10 +1,11 @@
 //! Owner: T14. LAN provider (RTSP and ONVIF).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use camdeck_core::error::Error;
 use camdeck_core::ids::{CredentialRef, DeviceId, ProviderId};
 use camdeck_core::secret::{SecretError, SecretStore, SecretString};
+use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     BoxFuture, Device, DeviceSpec, Discovery, Provider, ProviderCapabilities, ProviderEvent,
 };
@@ -13,10 +14,6 @@ use tokio::sync::broadcast;
 use crate::device::LanDevice;
 
 const EVENT_CAPACITY: usize = 64;
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What the app persists for one LAN device. `spec.secret` is always `None`.
 #[derive(Clone, Debug)]
