@@ -8,7 +8,7 @@ use camdeck_core::ids::DeviceId;
 use camdeck_lan::device::LanDevice;
 
 use super::runtime::Notifier;
-use super::tiles::{TileDevice, ptz_device_of};
+use super::tiles::{TileDevice, preset_device_of, ptz_device_of};
 use super::{CloudDevices, PTZ_TIMEOUT, fetch_presets};
 use crate::i18n;
 use crate::state::{Msg, PtzCmd};
@@ -53,8 +53,8 @@ pub(super) async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd, fallback: Option<PtzF
     if let Some(Err(e)) = send(&twin, &cmd).await {
         warn_failed("PTZ command failed", &e, "cloud");
     }
-    // The presets and the PTZ hint now come from the cloud device.
-    match fetch_presets(twin).await {
+    // The PTZ hint, and the presets if the cloud device has them, now come from the cloud.
+    match fetch_presets(preset_device_of(&fb.lan, &fb.tile, &fb.cloud)).await {
         Some(list) => fb.n.send(Msg::PresetsLoaded(fb.id, list)),
         None => (fb.n.repaint)(),
     }
@@ -203,6 +203,16 @@ mod tests {
     struct CloudTwin {
         id: DeviceId,
         cmds: Mutex<Vec<&'static str>>,
+        /// The real EZVIZ cloud API reports no presets.
+        presets: bool,
+    }
+
+    fn twin(presets: bool) -> Arc<CloudTwin> {
+        Arc::new(CloudTwin {
+            id: DeviceId::new("bridge:ezviz:fake-twin"),
+            cmds: Mutex::new(Vec::new()),
+            presets,
+        })
     }
 
     impl Device for CloudTwin {
@@ -223,7 +233,7 @@ mod tests {
             Capabilities {
                 ptz: Some(PtzCaps {
                     continuous: true,
-                    presets: true,
+                    presets: self.presets,
                     ..PtzCaps::default()
                 }),
                 ..Capabilities::default()
@@ -288,6 +298,44 @@ mod tests {
             .count()
     }
 
+    /// A tile for the rejecting H8c whose cloud twin is `twin`.
+    async fn rejecting_h8c_tile(
+        server: &MockServer,
+        twin: &Arc<CloudTwin>,
+    ) -> (Tiles, DeviceId, Arc<LanDevice>) {
+        let provider = LanProvider::new(Arc::new(InMemorySecretStore::new()), None);
+        let added = provider
+            .add_device(DeviceSpec {
+                name: "H8c".into(),
+                host: "127.0.0.1".into(),
+                rtsp_port: 554,
+                onvif_port: server.address().port(),
+                username: Some("admin".into()),
+                preset: PresetKey::from("ezviz-h8c"),
+                main_path: None,
+                sub_path: None,
+                secret: Some(SecretString::from("FAKE-CODE-123")),
+            })
+            .await
+            .expect("device added");
+        let id = added.id().clone();
+        let lan = provider.device(&id).expect("device is loaded");
+        lan.probe().await.expect("probe");
+        assert!(
+            lan.capabilities().ptz.is_some(),
+            "the probe finds ONVIF PTZ"
+        );
+
+        let mut tiles = Tiles::default();
+        let lan_dyn: Arc<dyn Device> = lan.clone();
+        tiles.devices.insert(id.clone(), TileDevice::ready(lan_dyn));
+        tiles.lan.insert(id.clone(), lan.clone());
+        tiles
+            .cloud
+            .set("ezviz", vec![twin.clone() as Arc<dyn Device>]);
+        (tiles, id, lan)
+    }
+
     /// Regression (V2): the H8c answers ONVIF PTZ with a SOAP fault, but its probe passed,
     /// so every command kept going to the camera and the cloud twin was never used.
     #[test]
@@ -308,40 +356,8 @@ mod tests {
         rt.block_on(async {
             let server = MockServer::start().await;
             mount_rejecting_h8c(&server).await;
-            let provider = LanProvider::new(Arc::new(InMemorySecretStore::new()), None);
-            let added = provider
-                .add_device(DeviceSpec {
-                    name: "H8c".into(),
-                    host: "127.0.0.1".into(),
-                    rtsp_port: 554,
-                    onvif_port: server.address().port(),
-                    username: Some("admin".into()),
-                    preset: PresetKey::from("ezviz-h8c"),
-                    main_path: None,
-                    sub_path: None,
-                    secret: Some(SecretString::from("FAKE-CODE-123")),
-                })
-                .await
-                .expect("device added");
-            let id = added.id().clone();
-            let lan = provider.device(&id).expect("device is loaded");
-            lan.probe().await.expect("probe");
-            assert!(
-                lan.capabilities().ptz.is_some(),
-                "the probe finds ONVIF PTZ"
-            );
-
-            let twin = Arc::new(CloudTwin {
-                id: DeviceId::new("bridge:ezviz:fake-twin"),
-                cmds: Mutex::new(Vec::new()),
-            });
-            let mut tiles = Tiles::default();
-            let lan_dyn: Arc<dyn Device> = lan.clone();
-            tiles.devices.insert(id.clone(), TileDevice::ready(lan_dyn));
-            tiles.lan.insert(id.clone(), lan.clone());
-            tiles
-                .cloud
-                .set("ezviz", vec![twin.clone() as Arc<dyn Device>]);
+            let twin = twin(true);
+            let (mut tiles, id, lan) = rejecting_h8c_tile(&server, &twin).await;
             assert!(!tiles.ptz_via_cloud(&id), "ONVIF PTZ is used first");
             let (n, msgs) = notifier();
 
@@ -440,5 +456,48 @@ mod tests {
         assert_eq!(cleaned, "Error at […] for […] […] […] […] ok");
         assert_eq!(log_safe(&"a ".repeat(200), 160).chars().count(), 160);
         assert_eq!(log_safe("InvalidArgVal", 40), "InvalidArgVal");
+    }
+
+    /// Regression (UI bug 2): after the H8c rejected an ONVIF move, the tile's PTZ caps came
+    /// from the EZVIZ twin, which has no presets on the real cloud API, so the presets
+    /// dropdown vanished. The camera's own presets stay, and a preset goes to the camera.
+    #[test]
+    fn presets_stay_on_the_camera_when_the_cloud_twin_has_none() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            mount_rejecting_h8c(&server).await;
+            let twin = twin(false);
+            let (mut tiles, id, lan) = rejecting_h8c_tile(&server, &twin).await;
+            let (n, _msgs) = notifier();
+            let mv = PtzCmd::Move(PtzVelocity {
+                pan: 0.5,
+                tilt: 0.0,
+                zoom: 0.0,
+            });
+            let dev = tiles.ptz_target(&id, &mv).expect("target");
+            let fb = tiles.ptz_fallback(&id, &dev, n);
+            ptz(dev, mv, fb).await;
+            assert!(lan.ptz_runtime_failed());
+            assert!(tiles.ptz_via_cloud(&id), "moves go through the cloud");
+
+            let caps = tiles.capabilities(&id).and_then(|c| c.ptz);
+            assert!(
+                caps.is_some_and(|p| p.presets),
+                "the presets stay: {caps:?}"
+            );
+            let own = tiles.devices.get(&id).cloned().expect("tile");
+            let goto = PtzCmd::Goto(PresetId::new("1"));
+            let dev = tiles.ptz_target(&id, &goto).expect("target");
+            assert!(Arc::ptr_eq(&dev, &own), "a preset goes to the camera");
+            let fetch = tiles.preset_device(&id).expect("device");
+            assert!(
+                Arc::ptr_eq(&fetch, &own),
+                "presets are read from the camera"
+            );
+        });
     }
 }

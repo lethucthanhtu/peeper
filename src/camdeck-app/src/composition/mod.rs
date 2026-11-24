@@ -39,7 +39,7 @@ pub use cloud::CloudDevices;
 use ptz_fallback::ptz;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
-use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, ptz_device_of};
+use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_device_of};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
 pub use ptz_routing::{
@@ -191,7 +191,7 @@ async fn probe_lan(
 ) {
     // A failed probe may still have set the PTZ-failed flag the route depends on.
     let _ = lan.probe().await;
-    if let Some(list) = fetch_presets(ptz_device_of(&lan, &dev, &cloud)).await {
+    if let Some(list) = fetch_presets(preset_device_of(&lan, &dev, &cloud)).await {
         n.send(Msg::PresetsLoaded(id, list));
         return;
     }
@@ -266,7 +266,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             }
         }
         Effect::FetchPresets(id) => {
-            if let Some(dev) = rt.tiles.ptz_device(&id) {
+            if let Some(dev) = rt.tiles.preset_device(&id) {
                 rt.handle.spawn(async move {
                     if let Some(list) = fetch_presets(dev).await {
                         n.send(Msg::PresetsLoaded(id, list));

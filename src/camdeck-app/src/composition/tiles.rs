@@ -51,6 +51,27 @@ pub(super) fn ptz_device_of(
     }
 }
 
+/// Where the presets of LAN tile `dev` are read from and sent to: the PTZ device, unless
+/// that is a cloud twin without presets (the real EZVIZ cloud API has none) while the camera
+/// has its own, whose ids only the camera knows.
+pub(super) fn preset_device_of(
+    lan: &LanDevice,
+    dev: &Arc<TileDevice>,
+    cloud: &CloudDevices,
+) -> Arc<TileDevice> {
+    let ptz = ptz_device_of(lan, dev, cloud);
+    let twin_has = ptz
+        .cached()
+        .and_then(|d| d.capabilities().ptz)
+        .is_some_and(|p| p.presets);
+    let own_has = lan.capabilities().ptz.is_some_and(|p| p.presets);
+    if !Arc::ptr_eq(&ptz, dev) && !twin_has && own_has {
+        dev.clone()
+    } else {
+        ptz
+    }
+}
+
 fn not_live() -> Error {
     Error::NotSupported {
         capability: CapabilityKind::Live,
@@ -395,6 +416,9 @@ impl Tiles {
     /// camera rejected a PTZ command: the twin got the retried move, so later moves and
     /// the stop must go there too.
     pub(super) fn ptz_target(&mut self, id: &DeviceId, cmd: &PtzCmd) -> Option<Arc<TileDevice>> {
+        if matches!(cmd, PtzCmd::Goto(_)) {
+            return self.preset_device(id);
+        }
         let fresh = self.ptz_device(id);
         let rejected = self.lan.get(id).is_some_and(|l| l.ptz_runtime_failed());
         if let (true, Some(own), Some(fresh), Some((pinned, _))) = (
@@ -433,6 +457,15 @@ impl Tiles {
         let dev = self.devices.get(id)?;
         Some(match self.lan.get(id) {
             Some(lan) => ptz_device_of(lan, dev, &self.cloud),
+            None => dev.clone(),
+        })
+    }
+
+    /// The device tile `id`'s presets are read from and sent to.
+    pub(super) fn preset_device(&self, id: &DeviceId) -> Option<Arc<TileDevice>> {
+        let dev = self.devices.get(id)?;
+        Some(match self.lan.get(id) {
+            Some(lan) => preset_device_of(lan, dev, &self.cloud),
             None => dev.clone(),
         })
     }
@@ -478,12 +511,18 @@ impl TileSource for Tiles {
         }
     }
 
-    /// The PTZ part is the cloud device's when the cloud stands in for the camera's PTZ.
+    /// The PTZ part is the cloud device's when the cloud stands in for the camera's PTZ,
+    /// with the camera's presets when the cloud has none.
     fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {
         let dev = self.devices.get(id)?;
         let mut caps = dev.cached()?.capabilities();
+        let own_presets = caps.ptz.is_some_and(|p| p.presets);
         if let Some(ptz) = self.ptz_device(id).filter(|p| !Arc::ptr_eq(p, dev)) {
             caps.ptz = ptz.cached().and_then(|d| d.capabilities().ptz);
+            let presets_own = self.preset_device(id).is_some_and(|p| Arc::ptr_eq(&p, dev));
+            if let Some(p) = caps.ptz.as_mut().filter(|_| own_presets && presets_own) {
+                p.presets = true;
+            }
         }
         Some(caps)
     }
