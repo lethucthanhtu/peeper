@@ -198,7 +198,7 @@ fn dims(params: Option<ParametersRef<'_>>) -> (u32, u32) {
 
 /// `lenient_sdp` (cameras with broken SDP/RTCP/session handling) relaxes every retina
 /// policy that can reject a stream; otherwise retina's defaults apply.
-fn options(creds: Option<Credentials>, lenient: bool) -> (SessionOptions, PlayOptions) {
+pub(crate) fn options(creds: Option<Credentials>, lenient: bool) -> (SessionOptions, PlayOptions) {
     let mut session = SessionOptions::default()
         .creds(creds)
         .user_agent(USER_AGENT.to_owned());
