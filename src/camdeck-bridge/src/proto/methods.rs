@@ -287,7 +287,7 @@ pub struct PlaybackCaps {
     pub cloud: bool,
 }
 
-/// Event capabilities (ADR-0014).
+/// Event capabilities (ADR-0016).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EventCaps {
     /// Event kinds such as `motion`, `person`, `vehicle`, `sound`, `doorbell`.
@@ -905,7 +905,7 @@ pub struct PlaybackOpenParams {
     pub key: Option<SecretValue>,
 }
 
-// ---- Events (bp §8, v1.1, ADR-0014) --------------------------------------------------------
+// ---- Events (bp §8, v1.1, ADR-0016) --------------------------------------------------------
 
 /// `events.subscribe` params.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

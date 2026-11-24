@@ -522,7 +522,7 @@
       "type": "object"
     },
     "EventCaps": {
-      "description": "Event capabilities (ADR-0014).",
+      "description": "Event capabilities (ADR-0016).",
       "properties": {
         "kinds": {
           "default": [],

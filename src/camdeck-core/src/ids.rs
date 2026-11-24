@@ -81,7 +81,7 @@ string_id!(
 );
 string_id!(
     /// An alarm as a bridge or LAN provider names it; unique per device, stable across
-    /// polls so the poller can dedup (ADR-0014).
+    /// polls so the poller can dedup (ADR-0016).
     AlarmId
 );
 

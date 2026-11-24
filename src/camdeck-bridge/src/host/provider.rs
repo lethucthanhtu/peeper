@@ -480,7 +480,7 @@ impl Inner {
         let _ = self.events.send(ev);
     }
 
-    /// Subscribes to every device and kind of every account (bp §8, ADR-0014). Best effort:
+    /// Subscribes to every device and kind of every account (bp §8, ADR-0016). Best effort:
     /// a bridge with no `events` capability answers −32010, which is not an error worth
     /// surfacing since most accounts simply have no alarms.
     async fn subscribe_events(&self) {

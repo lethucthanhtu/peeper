@@ -206,7 +206,7 @@ The model follows [imou §6] (live, ptz, snapshot, audio, playback, discovery, e
 sub-flags probed per device) and [bridge §2.3] (provider capabilities are an upper bound,
 and each device reports its own subset). These are the provider seams. In v1 the UI uses
 `Live`, `Ptz`, `Snapshot`, `Playback` and, since the notification feature, `Events`
-(ADR-0014). `Discovery` is used by `lan` only. `Audio` still has only a capability flag and
+(ADR-0016). `Discovery` is used by `lan` only. `Audio` still has only a capability flag and
 no trait (talk/listen UI is not built yet; adding the trait now would be speculative,
 ADR-0011).
 
@@ -246,7 +246,7 @@ pub struct Capabilities {
     pub snapshot: Option<SnapshotCaps>,
     pub audio: Option<AudioCaps>,       // v1: reported, not used by the UI
     pub playback: Option<PlaybackCaps>, // v1: always None for `lan`
-    pub events: Option<EventCaps>,      // a device with alarms also implements `Events` (ADR-0014)
+    pub events: Option<EventCaps>,      // a device with alarms also implements `Events` (ADR-0016)
     pub probed_at: Option<SystemTime>,  // None = not probed yet → UI shows only Live
 }
 pub struct LiveCaps   { pub streams: Vec<StreamInfo> }
@@ -329,7 +329,7 @@ pub trait Device: Send + Sync {
     fn ptz(&self) -> Option<&dyn Ptz> { None }
     fn snapshot(&self) -> Option<&dyn Snapshot> { None }
     fn playback(&self) -> Option<&dyn Playback> { None }
-    fn events(&self) -> Option<&dyn Events> { None } // ADR-0014; None for lan until a follow-up adds ONVIF PullPoint
+    fn events(&self) -> Option<&dyn Events> { None } // ADR-0016; None for lan until a follow-up adds ONVIF PullPoint
 }
 
 pub trait LiveStream: Send + Sync {
@@ -376,7 +376,7 @@ pub trait Snapshot: Send + Sync {
     fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>>; // Image { mime, bytes }
 }
 
-/// A device's alarm history (ADR-0014). New alarms arrive as `ProviderEvent::Alarm`;
+/// A device's alarm history (ADR-0016). New alarms arrive as `ProviderEvent::Alarm`;
 /// `list`/`picture` serve the notification centre's history panel and are pull-based.
 pub trait Events: Send + Sync {
     fn list(&self, limit: u32, before: Option<SystemTime>) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>>;

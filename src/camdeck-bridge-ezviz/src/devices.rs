@@ -45,7 +45,7 @@ pub fn serial_of(device_id: &str) -> Option<&str> {
 /// `audio.talk.open` answers not supported).
 /// Events: every camera reports the same alarm kinds this bridge classifies into
 /// (`docs/recon/ezviz-alarms.md` §2); `events.subscribe` covers every device at once
-/// (ADR-0014), so this list is informational for the core's filters, not a per-device
+/// (ADR-0016), so this list is informational for the core's filters, not a per-device
 /// subscription knob.
 pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
     WireDevice {

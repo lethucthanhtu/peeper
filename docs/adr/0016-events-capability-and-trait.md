@@ -1,5 +1,5 @@
 
-# ADR-0014: `Events` becomes a real trait; `events.*` moves from reserved to v1
+# ADR-0016: `Events` becomes a real trait; `events.*` moves from reserved to v1
 
 - Status: accepted
 - Date: 2026-11-24

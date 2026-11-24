@@ -76,7 +76,7 @@ pub enum DecodeMode {
     Cpu,
 }
 
-/// An alarm kind (ADR-0014). `Other` carries the vendor's own string, lowercased, for a
+/// An alarm kind (ADR-0016). `Other` carries the vendor's own string, lowercased, for a
 /// kind this enum does not name yet.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EventKind {
@@ -133,7 +133,7 @@ pub struct Capabilities {
     pub audio: Option<AudioCaps>,
     /// v1: always None for `lan`.
     pub playback: Option<PlaybackCaps>,
-    /// ADR-0014: a device with alarms also implements the `Events` trait.
+    /// ADR-0016: a device with alarms also implements the `Events` trait.
     pub events: Option<EventCaps>,
     /// None = not probed yet; the UI then shows only Live.
     pub probed_at: Option<SystemTime>,

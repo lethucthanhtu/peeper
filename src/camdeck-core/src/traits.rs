@@ -44,12 +44,12 @@ pub enum ProviderEvent {
     StreamEnded(SessionId),
     /// A bridge's `stream.ended` with `reason == "auth"`; the tile runner asks for a verification code.
     StreamAuthFailed(SessionId),
-    /// A new alarm (ADR-0014). The notification centre appends it and decides whether to
+    /// A new alarm (ADR-0016). The notification centre appends it and decides whether to
     /// toast, based on the user's per-camera/per-kind settings.
     Alarm(AlarmEvent),
 }
 
-/// One alarm as the app sees it, independent of brand (ADR-0014).
+/// One alarm as the app sees it, independent of brand (ADR-0016).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlarmEvent {
     pub id: AlarmId,
@@ -233,7 +233,7 @@ pub trait Snapshot: Send + Sync {
     fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>>;
 }
 
-/// A device's alarm history (ADR-0014). New alarms arrive as `ProviderEvent::Alarm`;
+/// A device's alarm history (ADR-0016). New alarms arrive as `ProviderEvent::Alarm`;
 /// `list`/`picture` are for the notification centre's history panel and are pull-based.
 pub trait Events: Send + Sync {
     /// Up to `limit` alarms strictly older than `before` (or the newest if `before` is

@@ -100,7 +100,7 @@ pub struct Accounts {
     accounts: Mutex<HashMap<String, Arc<Account>>>,
     book: Mutex<DeviceBook>,
     alarms: Mutex<AlarmBook>,
-    /// Set by the first `events.subscribe` (ADR-0014: one subscription covers every
+    /// Set by the first `events.subscribe` (ADR-0016: one subscription covers every
     /// device and kind); `event.alarm` notifications carry this id.
     subscription_id: Mutex<Option<String>>,
     /// The alarm poller's current interval: doubled on a failed poll, reset to
@@ -725,7 +725,7 @@ impl Accounts {
         }
     }
 
-    // ---- events (bp §8, ADR-0014, recon `ezviz-alarms.md`) --------------------------
+    // ---- events (bp §8, ADR-0016, recon `ezviz-alarms.md`) --------------------------
 
     /// `events.subscribe`. One subscription covers every device and kind the core asked
     /// for (v1 only ever asks for all of them, right after `account.connect`); the
@@ -740,7 +740,7 @@ impl Accounts {
         .expect("subscription params serialize")
     }
 
-    /// `events.unsubscribe`. Never called by this bridge's own core driver in v1 (ADR-0014);
+    /// `events.unsubscribe`. Never called by this bridge's own core driver in v1 (ADR-0016);
     /// present so a differently-behaved core is answered correctly rather than with
     /// `METHOD_NOT_FOUND`.
     pub fn unsubscribe_events(&self) {
