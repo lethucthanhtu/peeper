@@ -82,6 +82,20 @@ struct Packet {
     at: Duration,
 }
 
+impl Packet {
+    fn new(codec: Codec, au: &AccessUnit, at: Duration) -> Packet {
+        Packet {
+            codec,
+            data: au.data.clone(),
+            is_key: au.is_key,
+            w: au.w,
+            h: au.h,
+            pts_us: au.pts_us,
+            at,
+        }
+    }
+}
+
 /// One recording. Dropping the last reference stops it.
 pub struct Recorder {
     tx: Mutex<Option<SyncSender<Packet>>>,
@@ -153,20 +167,33 @@ impl Recorder {
         let Some(tx) = self.sender() else {
             return;
         };
-        let packet = Packet {
-            codec,
-            data: au.data.clone(),
-            is_key: au.is_key,
-            w: au.w,
-            h: au.h,
-            pts_us: au.pts_us,
-            at,
-        };
-        match tx.try_send(packet) {
+        match tx.try_send(Packet::new(codec, au, at)) {
             Ok(()) => self.skipping.store(false, Relaxed),
             Err(TrySendError::Full(_)) => self.skipping.store(true, Relaxed),
             Err(TrySendError::Disconnected(_)) => {}
         }
+    }
+
+    /// Test only: queues a unit and, when the queue is full, waits for the writer to make
+    /// room instead of dropping it, so a test that feeds a whole stream is lossless whatever
+    /// the machine load.
+    #[cfg(test)]
+    fn push_blocking_at(&self, codec: Codec, au: &AccessUnit, at: Duration) {
+        if let Some(tx) = self.sender() {
+            let _ = tx.send(Packet::new(codec, au, at));
+        }
+    }
+
+    /// Test only: stops, then joins the writer thread. Returning means the writer has
+    /// closed the file and published the final state; there is no timeout to outrun.
+    #[cfg(test)]
+    fn stop_and_join(&self) -> RecordState {
+        self.stop();
+        let handle = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(t) = handle {
+            t.join().expect("writer thread panicked");
+        }
+        self.state()
     }
 
     /// Stops accepting units; the writer drains the queue and closes the file. Idempotent.
@@ -706,15 +733,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rec = Recorder::start(&dir.path().join("sub"), "Cam/1").unwrap();
         for (i, au) in aus.iter().enumerate() {
-            rec.push_at(codec, au, Duration::from_millis(40 * i as u64));
-            if i % 16 == 15 {
-                // Pace the producer so the bounded queue never overflows in the test.
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            // Lossless: the production queue drops on overflow, which a loaded machine
+            // reaches when the writer thread is starved.
+            rec.push_blocking_at(codec, au, Duration::from_millis(40 * i as u64));
         }
-        assert!(rec.stop_and_wait(Duration::from_secs(20)));
-        let RecordState::Done(Some(path)) = rec.state() else {
-            panic!("unexpected state {:?}", rec.state());
+        let state = rec.stop_and_join();
+        let RecordState::Done(Some(path)) = state else {
+            panic!("unexpected state {state:?}");
         };
         let file = path.file_name().unwrap().to_str().unwrap();
         assert!(
@@ -752,14 +777,11 @@ mod tests {
         let mut arrival_ms = 0u64;
         for (i, au) in aus.iter().enumerate() {
             arrival_ms += jitter_ms[i % jitter_ms.len()];
-            rec.push_at(codec, au, Duration::from_millis(arrival_ms));
-            if i % 16 == 15 {
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            rec.push_blocking_at(codec, au, Duration::from_millis(arrival_ms));
         }
-        assert!(rec.stop_and_wait(Duration::from_secs(20)));
-        let RecordState::Done(Some(path)) = rec.state() else {
-            panic!("unexpected state {:?}", rec.state());
+        let state = rec.stop_and_join();
+        let RecordState::Done(Some(path)) = state else {
+            panic!("unexpected state {state:?}");
         };
         let info = probe(&path);
         assert_eq!(info.packets, aus.len());
