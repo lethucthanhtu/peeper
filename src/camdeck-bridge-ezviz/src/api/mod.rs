@@ -204,6 +204,41 @@ pub struct CloudPreset {
     pub name: String,
 }
 
+/// One alarm as the cloud's `/v3/unifiedmsg/list` reports it (recon `ezviz-alarms.md` §1.2,
+/// §4). `raw_kind` is the vendor sub-type/alert hint, mapped to a wire `EventKind` string by
+/// `alarms::classify_kind` (§2); the bridge never guesses the mapping on the HTTP side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudAlarm {
+    /// Vendor message id; unique per account, used for dedup and as the wire alarm id.
+    pub id: String,
+    /// Camera serial.
+    pub serial: String,
+    /// Vendor sub-type/alert hint, not yet mapped to a canonical kind.
+    pub raw_kind: String,
+    /// RFC 3339 alarm time.
+    pub at: String,
+    /// URL of a still picture for this alarm, when the cloud has one.
+    pub pic_url: Option<String>,
+}
+
+/// A still picture for one alarm (`events.picture`, bp §8).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AlarmPicture {
+    /// `image/png` or `image/jpeg`.
+    pub mime: &'static str,
+    /// The image file, capped at 2 MB (bp §8).
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for AlarmPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AlarmPicture")
+            .field("mime", &self.mime)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
+
 /// Everything that can go wrong talking to the cloud. Messages never carry a secret.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -302,6 +337,20 @@ pub trait CloudApi: Send + Sync + 'static {
         serial: &'a str,
         index: u32,
     ) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Lists alarms for the whole account newest-first, starting after `cursor` (the
+    /// previous call's last alarm id), or from the newest alarm when `cursor` is `None`
+    /// (recon `ezviz-alarms.md` §1.2, §3).
+    fn alarms<'a>(
+        &'a self,
+        s: &'a Session,
+        cursor: Option<&'a str>,
+    ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>>;
+    /// Fetches an alarm's still picture, capped at 2 MB (bp §8).
+    fn alarm_picture<'a>(
+        &'a self,
+        s: &'a Session,
+        url: &'a str,
+    ) -> BoxFut<'a, Result<AlarmPicture, ApiError>>;
 }
 
 /// Stable account id for a login name: `ezv-` plus the first 12 hex characters of the
