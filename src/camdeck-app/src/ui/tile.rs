@@ -42,6 +42,10 @@ pub struct TileInput<'a> {
     pub recording: Option<std::time::Duration>,
     /// The push-to-talk phase, while this tile talks.
     pub talking: Option<crate::talk::TalkPhase>,
+    /// The camera's privacy mode is on: a calm card instead of a stream error.
+    pub privacy_on: bool,
+    /// The camera's siren sounds: a pill that stops it.
+    pub siren_on: bool,
 }
 
 /// Where a camera's video comes from.
@@ -153,6 +157,36 @@ pub struct TileOverlay {
     pub password: bool,
     /// Primary first.
     pub actions: Vec<TileAction>,
+}
+
+/// The card of a camera in privacy mode: nothing is wrong, nothing to do.
+pub fn privacy_overlay() -> TileOverlay {
+    TileOverlay {
+        tone: Tone::Info,
+        icon: Icon::EyeOff,
+        title: i18n::privacy_on(),
+        detail: None,
+        busy: false,
+        password: false,
+        actions: Vec::new(),
+    }
+}
+
+/// The card over the tile, if any: privacy first, then the stream state.
+pub fn overlay_of(input: &TileInput<'_>) -> Option<TileOverlay> {
+    if input.privacy_on {
+        return Some(privacy_overlay());
+    }
+    input.view.and_then(overlay_for)
+}
+
+/// The message of the siren pill: stop the siren.
+pub fn siren_stop(id: &DeviceId) -> Msg {
+    Msg::Quick(crate::quick::QuickMsg::Set(
+        id.clone(),
+        camdeck_core::caps::QuickControl::Siren,
+        false,
+    ))
 }
 
 /// The state card of a tile, or `None` while the video plays with nothing to say.
@@ -470,7 +504,7 @@ pub fn show(
         badge_bg,
     );
 
-    if let Some(o) = input.view.and_then(overlay_for) {
+    if let Some(o) = overlay_of(input) {
         msgs.extend(card(ui, rect, input, &o, password, picture));
     } else if !picture {
         // Live but no frame yet.
@@ -511,6 +545,30 @@ pub fn show(
             color::ACCENT,
             color::SCRIM,
         );
+    }
+
+    if input.siren_on {
+        let rows = usize::from(input.recording.is_some()) + usize::from(input.talking.is_some());
+        let at = egui::pos2(
+            rect.min.x + space::SM,
+            rect.min.y + size::TILE_BAR_H + space::SM + size::TILE_BAR_H * rows as f32,
+        );
+        let label = format!("{} \u{00B7} {}", i18n::siren_on(), i18n::siren_stop());
+        let r = pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
+        let stop = ui
+            .interact(
+                r,
+                ui.scope_id().with(("camdeck.tile.siren", input.id)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(i18n::siren_stop())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        stop.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::siren_stop())
+        });
+        if stop.clicked() {
+            msgs.push(siren_stop(input.id));
+        }
     }
 
     if input.debug {
@@ -721,7 +779,24 @@ mod tests {
             selected: false,
             recording: None,
             talking: None,
+            privacy_on: false,
+            siren_on: false,
         };
+        assert_eq!(overlay_of(&input), None);
+        input.privacy_on = true;
+        let o = overlay_of(&input).expect("privacy card");
+        assert_eq!(o.tone, Tone::Info);
+        assert!(o.actions.is_empty(), "privacy is not an error");
+        assert_eq!(o.title, i18n::privacy_on());
+        input.privacy_on = false;
+        assert!(matches!(
+            siren_stop(&id),
+            Msg::Quick(crate::quick::QuickMsg::Set(
+                _,
+                camdeck_core::caps::QuickControl::Siren,
+                false
+            ))
+        ));
         assert_eq!(ptz_hint(&input), None);
         input.ptz_probe_failed = true;
         assert_eq!(ptz_hint(&input).as_deref(), Some("Không dò được PTZ"));

@@ -506,6 +506,11 @@ impl Tiles {
 }
 
 impl TileSource for Tiles {
+    fn quick_controls(&self, id: &DeviceId) -> Vec<camdeck_core::caps::QuickControl> {
+        self.controls_device(id)
+            .map(|d| super::quick::offered(d.as_ref()))
+            .unwrap_or_default()
+    }
     fn view(&self, id: &DeviceId) -> Option<TileView> {
         if self.ffmpeg_missing.contains(id) {
             return Some(ffmpeg_missing_view());

@@ -2,7 +2,8 @@
 //!
 //! [`AudioState`](crate::state::AudioState) says which tile is unmuted; [`sync`] pushes that to
 //! the tiles every frame, so a restarted tile picks it up, and mutes a tile that went hidden.
-//! A tile whose stream carries no audio shows neither the button nor the volume.
+//! A tile whose stream carries no audio shows neither the button nor the volume; its More
+//! menu shows only when the camera offers quick controls.
 
 use eframe::egui;
 
@@ -75,7 +76,29 @@ pub fn more_popup_id(id: &DeviceId) -> egui::Id {
     egui::Id::unique(("camdeck.tile.more", id))
 }
 
-/// The speaker button, then the overflow button holding the volume slider (right to left).
+/// What the tile's More menu holds: the volume (with audio) and the quick controls.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoreMenu {
+    pub audio: TileAudio,
+    pub quick: Vec<camdeck_core::caps::QuickControl>,
+}
+
+impl MoreMenu {
+    pub fn audio(audio: TileAudio) -> Self {
+        MoreMenu {
+            audio,
+            quick: Vec::new(),
+        }
+    }
+
+    /// Whether the More button shows at all.
+    pub fn shown(&self) -> bool {
+        self.audio != TileAudio::None || !self.quick.is_empty()
+    }
+}
+
+/// The speaker button (with audio), then the overflow button holding the volume slider and
+/// the quick controls (right to left). Opening the menu reads the controls' state.
 ///
 /// Returns `(msgs, more_menu_open)`. The caller keeps the tile hover bar visible while
 /// `more_menu_open` is `true` so moving the pointer onto the popup never hides the bar or
@@ -84,18 +107,23 @@ pub fn show_sized(
     ui: &mut egui::Ui,
     state: &AppState,
     id: &DeviceId,
-    audio: TileAudio,
+    menu: &MoreMenu,
     side: f32,
     was_open: bool,
 ) -> (Vec<Msg>, bool) {
     let mut out = Vec::new();
-    let (icon, tip, active) = match speaker_button(state, id, audio) {
-        SpeakerButton::Hidden => return (out, false),
-        SpeakerButton::Unmute => (Icon::SpeakerMuted, i18n::audio_unmute(), false),
-        SpeakerButton::Mute => (Icon::Speaker, i18n::audio_mute(), true),
-        SpeakerButton::Failed => (Icon::Warning, i18n::audio_failed(), true),
+    if !menu.shown() {
+        return (out, false);
+    }
+    let speaker = match speaker_button(state, id, menu.audio) {
+        SpeakerButton::Hidden => None,
+        SpeakerButton::Unmute => Some((Icon::SpeakerMuted, i18n::audio_unmute(), false)),
+        SpeakerButton::Mute => Some((Icon::Speaker, i18n::audio_mute(), true)),
+        SpeakerButton::Failed => Some((Icon::Warning, i18n::audio_failed(), true)),
     };
-    if icons::button_on_dark(ui, icon, tip, true, active, side).clicked() {
+    if let Some((icon, tip, active)) = speaker
+        && icons::button_on_dark(ui, icon, tip, true, active, side).clicked()
+    {
         out.push(Msg::ToggleAudio(id.clone()));
     }
     let more = icons::button_on_dark(ui, Icon::More, i18n::tile_more(), true, was_open, side);
@@ -105,18 +133,26 @@ pub fn show_sized(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(size::MENU_MIN_W);
-            let mut pct = (state.audio.volume(id) * 100.0).round();
-            let slider = ui.add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
-                    .suffix("%")
-                    .text(i18n::audio_volume()),
-            );
-            theme::paint_focus_ring(ui, &slider, radius::MD);
-            if slider.changed() {
-                out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+            if !menu.quick.is_empty() {
+                out.extend(super::quick::show(ui, state, id, &menu.quick));
+            }
+            if menu.audio != TileAudio::None {
+                let mut pct = (state.audio.volume(id) * 100.0).round();
+                let slider = ui.add(
+                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                        .suffix("%")
+                        .text(i18n::audio_volume()),
+                );
+                theme::paint_focus_ring(ui, &slider, radius::MD);
+                if slider.changed() {
+                    out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+                }
             }
         });
     let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    if is_open && !was_open && !menu.quick.is_empty() {
+        out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
+    }
     (out, is_open)
 }
 
@@ -252,5 +288,16 @@ mod tests {
         tiles.set.borrow_mut().clear();
         sync(&st, &tiles, |_| true);
         assert_eq!(tiles.set.borrow().as_slice(), &[(a, true, 1.0)]);
+    }
+
+    #[test]
+    fn the_more_menu_shows_with_audio_or_quick_controls() {
+        assert!(!MoreMenu::audio(TileAudio::None).shown());
+        assert!(MoreMenu::audio(TileAudio::Ready).shown());
+        let quick = MoreMenu {
+            audio: TileAudio::None,
+            quick: vec![camdeck_core::caps::QuickControl::Privacy],
+        };
+        assert!(quick.shown());
     }
 }

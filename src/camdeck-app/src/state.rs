@@ -13,13 +13,15 @@ use camdeck_config::model::{
     BridgeConfig, CameraConfig, Config, Grid, LanguagePref, Layout, NotificationConfig, ThemePref,
 };
 use camdeck_config::paths::DataDir;
-use camdeck_core::caps::{DecodeMode, EventKind, StreamId};
+use camdeck_core::caps::{DecodeMode, EventKind, QuickControl, StreamId};
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
 use camdeck_media::path::TileView;
 use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
+
+use crate::quick::{QuickMsg, QuickOut};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
 #[derive(Clone, Debug, PartialEq)]
@@ -293,6 +295,8 @@ pub enum Msg {
     TalkHold(Option<DeviceId>),
     /// Status of talk number `u64` on a device.
     TalkUpdate(DeviceId, u64, crate::talk::TalkUpdate),
+    /// Quick controls of a tile (privacy, tracking, siren, ...).
+    Quick(crate::quick::QuickMsg),
     Recording(DeviceId, RecordEvent),
     OpenSettings,
     OpenAddCamera,
@@ -410,6 +414,10 @@ pub enum Effect {
     /// Open the microphone and talk to the device; the `u64` tags its status updates.
     StartTalk(DeviceId, u64),
     StopTalk(DeviceId),
+    /// Read one quick control of a device, or every one it offers.
+    QuickRead(DeviceId, Option<QuickControl>),
+    /// Set a quick control; the `u64` tags the result.
+    QuickSet(DeviceId, QuickControl, bool, u64),
     ResumeAll,
     ActivateWindow,
     BridgeEnable(String, bool),
@@ -468,6 +476,7 @@ pub struct AppState {
     pub audio: AudioState,
     /// Push-to-talk (ADR-0017).
     pub talk: crate::talk::TalkState,
+    pub quick: crate::quick::QuickState,
     pub notifications: NotificationCenter,
     playback_seq: u64,
 }
@@ -506,6 +515,7 @@ impl AppState {
             recordings: HashMap::new(),
             audio: AudioState::default(),
             talk: crate::talk::TalkState::default(),
+            quick: crate::quick::QuickState::default(),
             notifications: NotificationCenter::default(),
             playback_seq: 0,
         };
@@ -642,6 +652,28 @@ impl AppState {
     }
 }
 
+/// Turns what the quick-controls state asks for into effects (a failure becomes a banner).
+fn quick_effects(state: &mut AppState, out: Vec<QuickOut>) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for o in out {
+        match o {
+            QuickOut::Read(id, c) => fx.push(Effect::QuickRead(id, c)),
+            QuickOut::Set(id, c, on, seq) => fx.push(Effect::QuickSet(id, c, on, seq)),
+            QuickOut::Retry(id) => fx.push(Effect::RetryTile(id)),
+            QuickOut::Failed => {
+                let b = Banner {
+                    kind: BannerKind::Error,
+                    text: crate::i18n::quick_failed().to_owned(),
+                };
+                if !state.banners.contains(&b) {
+                    state.banners.push(b);
+                }
+            }
+        }
+    }
+    fx
+}
+
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::AddCamera(cam) => {
@@ -653,6 +685,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let mut fx = vec![Effect::SaveConfig, Effect::SaveLayout];
             if existed {
                 state.talk.forget(&id);
+                state.quick.forget(&id);
                 fx.push(Effect::StopTile(id.clone()));
             }
             fx.push(Effect::StartTile(id));
@@ -667,6 +700,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.chosen.remove(&id);
             state.presets.remove(&id);
             state.talk.forget(&id);
+            state.quick.forget(&id);
             vec![
                 Effect::SaveConfig,
                 Effect::StopTile(id.clone()),
@@ -699,6 +733,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.audio.on = None;
             }
             state.talk.forget(&id);
+            state.quick.forget(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -788,12 +823,17 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .get(&id)
                 .is_some_and(|v| v.state == StateKind::Live);
             let live = view.state == StateKind::Live;
+            let failed = matches!(
+                view.state,
+                StateKind::Reconnecting | StateKind::DeviceLost | StateKind::ProviderUnavailable
+            );
             state.tiles.insert(id.clone(), view);
+            let out = state.quick.stream_changed(&id, live, failed);
+            let mut fx = quick_effects(state, out);
             if live && !was_live {
-                vec![Effect::FetchPresets(id)]
-            } else {
-                Vec::new()
+                fx.push(Effect::FetchPresets(id));
             }
+            fx
         }
         Msg::PresetsLoaded(id, list) => {
             if state.camera(&id).is_some() {
@@ -1109,6 +1149,20 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
             }
             Vec::new()
+        }
+        Msg::Quick(m) => {
+            let known = match &m {
+                QuickMsg::Open(id)
+                | QuickMsg::Read(id, ..)
+                | QuickMsg::Set(id, ..)
+                | QuickMsg::Done(id, ..) => state.camera(id).is_some(),
+                QuickMsg::ConfirmSiren | QuickMsg::CancelSiren => true,
+            };
+            if !known {
+                return Vec::new();
+            }
+            let out = state.quick.update(m);
+            quick_effects(state, out)
         }
         Msg::ShellActivate => vec![Effect::ActivateWindow],
         Msg::Resumed => vec![Effect::ResumeAll],
@@ -1712,6 +1766,89 @@ mod tests {
             stream: StreamId::Main,
         };
         update(st, Msg::TileUpdate(id.clone(), view));
+    }
+
+    #[test]
+    fn a_quick_control_change_is_sent_and_rolled_back_with_a_banner() {
+        let a = DeviceId::lan("a");
+        let mut st = state_with(&a);
+        let fx = update(&mut st, Msg::Quick(QuickMsg::Open(a.clone())));
+        assert!(matches!(&fx[..], [Effect::QuickRead(id, None)] if *id == a));
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Read(
+                a.clone(),
+                QuickControl::Tracking,
+                Some(false),
+            )),
+        );
+        let fx = update(
+            &mut st,
+            Msg::Quick(QuickMsg::Set(a.clone(), QuickControl::Tracking, true)),
+        );
+        let [Effect::QuickSet(id, QuickControl::Tracking, true, seq)] = &fx[..] else {
+            panic!("{fx:?}");
+        };
+        assert_eq!(*id, a);
+        assert_eq!(st.quick.get(&a, QuickControl::Tracking), Some(true));
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Done(
+                a.clone(),
+                QuickControl::Tracking,
+                *seq,
+                None,
+            )),
+        );
+        assert_eq!(st.quick.get(&a, QuickControl::Tracking), Some(false));
+        assert!(
+            st.banners
+                .iter()
+                .any(|b| b.text == crate::i18n::quick_failed())
+        );
+        // Unknown cameras are ignored.
+        let missing = DeviceId::lan("missing");
+        assert!(update(&mut st, Msg::Quick(QuickMsg::Open(missing))).is_empty());
+    }
+
+    #[test]
+    fn a_failing_stream_reads_privacy_and_privacy_off_restarts_it() {
+        let a = DeviceId::lan("a");
+        let mut st = state_with(&a);
+        let view = TileView {
+            state: StateKind::DeviceLost,
+            path: None,
+            hint: None,
+            stream: StreamId::Main,
+        };
+        let fx = update(&mut st, Msg::TileUpdate(a.clone(), view));
+        assert!(
+            fx.iter().any(
+                |e| matches!(e, Effect::QuickRead(id, Some(QuickControl::Privacy)) if *id == a)
+            )
+        );
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Read(a.clone(), QuickControl::Privacy, Some(true))),
+        );
+        assert!(st.quick.privacy_on(&a));
+        let fx = update(
+            &mut st,
+            Msg::Quick(QuickMsg::Set(a.clone(), QuickControl::Privacy, false)),
+        );
+        let [Effect::QuickSet(_, _, false, seq)] = &fx[..] else {
+            panic!("{fx:?}");
+        };
+        let fx = update(
+            &mut st,
+            Msg::Quick(QuickMsg::Done(
+                a.clone(),
+                QuickControl::Privacy,
+                *seq,
+                Some(false),
+            )),
+        );
+        assert!(matches!(&fx[..], [Effect::RetryTile(id)] if *id == a));
     }
 
     #[test]

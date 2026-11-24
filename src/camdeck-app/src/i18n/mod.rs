@@ -202,6 +202,22 @@ define_keys! {
     TalkAuth,
     TalkFailed,
     TileMore,
+    QuickPrivacy,
+    QuickPrivacyTip,
+    QuickTracking,
+    QuickTrackingTip,
+    QuickAlarmLight,
+    QuickAlarmLightTip,
+    QuickFlip,
+    QuickFlipTip,
+    QuickSiren,
+    QuickSirenTip,
+    SirenConfirm,
+    SirenStart,
+    SirenOn,
+    SirenStop,
+    PrivacyOn,
+    QuickFailed,
     AudioVolume,
     Dismiss,
     CloseDialog,
@@ -1015,6 +1031,43 @@ pub fn talk_failed(why: crate::talk::TalkFailure) -> &'static str {
 /// Tile overflow menu button.
 pub fn tile_more() -> &'static str {
     t(Key::TileMore)
+}
+
+/// Short label and tooltip of a quick control.
+pub fn quick_control(c: camdeck_core::caps::QuickControl) -> (&'static str, &'static str) {
+    use camdeck_core::caps::QuickControl as Q;
+    let (label, tip) = match c {
+        Q::Privacy => (Key::QuickPrivacy, Key::QuickPrivacyTip),
+        Q::Tracking => (Key::QuickTracking, Key::QuickTrackingTip),
+        Q::AlarmLight => (Key::QuickAlarmLight, Key::QuickAlarmLightTip),
+        Q::ImageFlip => (Key::QuickFlip, Key::QuickFlipTip),
+        Q::Siren => (Key::QuickSiren, Key::QuickSirenTip),
+    };
+    (t(label), t(tip))
+}
+
+pub fn quick_failed() -> &'static str {
+    t(Key::QuickFailed)
+}
+
+pub fn privacy_on() -> &'static str {
+    t(Key::PrivacyOn)
+}
+
+pub fn siren_confirm() -> &'static str {
+    t(Key::SirenConfirm)
+}
+
+pub fn siren_start() -> &'static str {
+    t(Key::SirenStart)
+}
+
+pub fn siren_on() -> &'static str {
+    t(Key::SirenOn)
+}
+
+pub fn siren_stop() -> &'static str {
+    t(Key::SirenStop)
 }
 
 pub fn audio_volume() -> &'static str {

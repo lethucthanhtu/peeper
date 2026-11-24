@@ -47,6 +47,16 @@ pub enum Icon {
     WindowRestore,
     /// Microphone: push-to-talk.
     Mic,
+    /// Crossed-out eye: privacy mode.
+    EyeOff,
+    /// Crosshair: auto tracking.
+    Tracking,
+    /// Beacon with rays: siren.
+    Siren,
+    /// Light bulb: alarm light.
+    Bulb,
+    /// Two mirrored triangles: flip the picture.
+    Flip,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -339,6 +349,57 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             ]);
             line(&[(8.0, 11.8), (8.0, 14.5)]);
             line(&[(5.5, 14.5), (10.5, 14.5)]);
+        }
+        Icon::EyeOff => {
+            // An almond eye, its pupil, and a slash across both.
+            line(&[(1.5, 8.0), (4.5, 4.8), (8.0, 3.8), (11.5, 4.8), (14.5, 8.0)]);
+            line(&[
+                (1.5, 8.0),
+                (4.5, 11.2),
+                (8.0, 12.2),
+                (11.5, 11.2),
+                (14.5, 8.0),
+            ]);
+            painter.circle_stroke(p(8.0, 8.0), 2.0 * s, st);
+            line(&[(2.5, 2.5), (13.5, 13.5)]);
+        }
+        Icon::Tracking => {
+            painter.circle_stroke(p(8.0, 8.0), 4.5 * s, st);
+            painter.circle_filled(p(8.0, 8.0), 1.5 * s, fg);
+            line(&[(8.0, 1.0), (8.0, 4.0)]);
+            line(&[(8.0, 12.0), (8.0, 15.0)]);
+            line(&[(1.0, 8.0), (4.0, 8.0)]);
+            line(&[(12.0, 8.0), (15.0, 8.0)]);
+        }
+        Icon::Siren => {
+            // A dome on a base, with three rays above it.
+            line(&[
+                (4.5, 12.0),
+                (4.5, 9.0),
+                (5.5, 7.0),
+                (8.0, 6.0),
+                (10.5, 7.0),
+                (11.5, 9.0),
+                (11.5, 12.0),
+            ]);
+            line(&[(3.0, 13.5), (13.0, 13.5)]);
+            line(&[(8.0, 1.5), (8.0, 3.5)]);
+            line(&[(3.0, 3.5), (4.3, 4.8)]);
+            line(&[(13.0, 3.5), (11.7, 4.8)]);
+        }
+        Icon::Bulb => {
+            painter.circle_stroke(p(8.0, 6.5), 4.5 * s, st);
+            line(&[(6.0, 10.5), (6.0, 12.5), (10.0, 12.5), (10.0, 10.5)]);
+            line(&[(6.5, 14.5), (9.5, 14.5)]);
+        }
+        Icon::Flip => {
+            line(&[(8.0, 1.5), (8.0, 14.5)]);
+            line(&[(6.0, 4.0), (1.5, 12.0), (6.0, 12.0), (6.0, 4.0)]);
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(10.0, 4.0), p(14.5, 12.0), p(10.0, 12.0)],
+                fg,
+                Stroke::NONE,
+            ));
         }
     }
 }

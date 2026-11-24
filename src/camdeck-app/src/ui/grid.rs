@@ -362,6 +362,8 @@ pub fn show_with(
             selected: ctx_tile.selected,
             recording: state.recordings.get(&id).map(|t| t.elapsed()),
             talking: state.talk.phase(&id),
+            privacy_on: state.quick.privacy_on(&id),
+            siren_on: state.quick.siren_on(&id),
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));

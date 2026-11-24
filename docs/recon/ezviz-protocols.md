@@ -381,7 +381,10 @@ Default `apiieu.ezvizlife.com`. Login answers result code 1100 with `loginArea.a
 | Send code with CAPTCHA answer | POST `/v3/users/checkcode/mt/unlogin/v5` | `from` (account), `bizType=TERMINAL_BIND`, `msgType=3`, `imageCode` (see §8.7) |
 | Refresh session | PUT `/v3/apigateway/login` | `refreshSessionId`, `featureCode`; `sessionId` header |
 | Logout | DELETE `/v3/users/logout/v2` | `sessionId` header |
-| Device list | GET `/v3/userdevices/v1/resources/pagelist` | `groupId=-1`, `limit=30`, `offset=30*page`, `filter=CONNECTION,STATUS,WIFI` |
+| Device list | GET `/v3/userdevices/v1/resources/pagelist` | `groupId=-1`, `limit=30`, `offset=30*page`, `filter=CONNECTION,STATUS,SWITCH,WIFI` |
+| Switch | PUT `/v3/devices/{serial}/0/{enable}/{type}/switchStatus` | none (see `ezviz-quick-controls.md`) |
+| Siren | PUT `/v3/devices/{serial}/0/sendAlarm` | `enable` (`2` start, `1` stop) |
+| Image flip | PUT `/v3/basics/v1/devices/{serial}/1/CENTER/mirror` | none |
 | PTZ | PUT `/v3/devices/{serial}/ptzControl` | `command` (`UP`/`DOWN`/`LEFT`/`RIGHT`), `action` (`START`/`STOP`), `channelNo=1`, `speed`, `uuid` (fresh v4 per call), `serial` |
 
 Responses carry the result in `meta.code` (200 is success), or `resultCode` (`"0"` is success) on a few calls. Login success returns top-level `loginSession{sessionId, rfSessionId}` and `loginArea{apiDomain}`; refresh returns `sessionInfo{sessionId, refreshSessionId}` (the old refresh id is kept if none is returned).

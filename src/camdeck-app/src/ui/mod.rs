@@ -13,6 +13,7 @@ pub mod modal;
 pub mod notifications;
 pub mod playback;
 pub mod ptz;
+pub mod quick;
 pub mod record;
 pub mod settings;
 pub mod snapshot;
@@ -215,6 +216,10 @@ pub trait TileSource {
     }
     /// Plays (`on`) or mutes the tile's audio. Muted tiles hold no decoder or output.
     fn set_audio(&self, _id: &DeviceId, _on: bool, _volume: f32) {}
+    /// The quick controls the tile's camera offers, in display order.
+    fn quick_controls(&self, _id: &DeviceId) -> Vec<camdeck_core::caps::QuickControl> {
+        Vec::new()
+    }
 }
 
 pub(crate) const GAP: f32 = size::TILE_GAP;
@@ -341,8 +346,15 @@ pub fn draw(
                 let can_talk = talk::can_talk(caps);
                 let more_open = tile_menus.contains(id);
                 if tile.hovered || more_open {
-                    let (action_msgs, still_open, mic) =
-                        tile_actions(ui, state, id, tile, tiles.audio(id), more_open, can_talk);
+                    let (action_msgs, still_open, mic) = tile_actions(
+                        ui,
+                        state,
+                        id,
+                        tile,
+                        &more_menu(tiles, id),
+                        more_open,
+                        can_talk,
+                    );
                     out.extend(action_msgs);
                     if still_open {
                         tile_menus.insert(id.clone());
@@ -398,9 +410,18 @@ pub fn draw(
     msgs
 }
 
+/// The tile's More menu content, from the running tiles.
+fn more_menu(tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
+    audio::MoreMenu {
+        audio: tiles.audio(id),
+        quick: tiles.quick_controls(id),
+    }
+}
+
 /// Push-to-talk, overflow, speaker, playback, record, snapshot, fullscreen and
 /// remove-from-grid, top-right of a hovered tile (or a tile whose overflow menu is open),
-/// inside its name bar. Speaker and overflow show only when the stream has audio, the mic
+/// inside its name bar. The speaker shows only when the stream has audio, the overflow when it
+/// has audio or quick controls, the mic
 /// only when the camera has a backchannel. Returns the messages, whether the overflow menu
 /// stays open and whether the mic is held.
 fn tile_actions(
@@ -408,7 +429,7 @@ fn tile_actions(
     state: &AppState,
     id: &DeviceId,
     tile: &grid::OverlayCtx,
-    tile_audio: audio::TileAudio,
+    menu: &audio::MoreMenu,
     more_was_open: bool,
     can_talk: bool,
 ) -> (Vec<Msg>, bool, bool) {
@@ -462,7 +483,7 @@ fn tile_actions(
                 });
             }
             let (audio_msgs, is_open) =
-                audio::show_sized(ui, state, id, tile_audio, TILE_ACTION, more_was_open);
+                audio::show_sized(ui, state, id, menu, TILE_ACTION, more_was_open);
             out.extend(audio_msgs);
             more_open = is_open;
             if can_talk {
@@ -1496,13 +1517,28 @@ mod tests {
         theme::install(&ctx);
         // egui hit-tests against the previous frame's widgets, so lay the bar out first.
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            let _ = tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false, true);
+            let _ = tile_actions(
+                ui,
+                &state,
+                &id,
+                &tile,
+                &audio::MoreMenu::audio(audio::TileAudio::Ready),
+                false,
+                true,
+            );
         });
         let mut got = Vec::new();
         for pressed in [true, false] {
             theme::run_headless(&ctx, grid::tests::click_frame(x, pressed), |ui| {
-                let (msgs, _, mic) =
-                    tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false, true);
+                let (msgs, _, mic) = tile_actions(
+                    ui,
+                    &state,
+                    &id,
+                    &tile,
+                    &audio::MoreMenu::audio(audio::TileAudio::Ready),
+                    false,
+                    true,
+                );
                 assert!(!mic, "the X is not the mic");
                 got.extend(msgs);
             });
@@ -1724,7 +1760,7 @@ mod tests {
                         &state,
                         &id,
                         tile,
-                        audio::TileAudio::Ready,
+                        &audio::MoreMenu::audio(audio::TileAudio::Ready),
                         was_open,
                         false,
                     );

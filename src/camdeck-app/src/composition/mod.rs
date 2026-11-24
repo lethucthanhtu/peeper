@@ -33,6 +33,7 @@ mod alarms;
 mod cloud;
 mod ptz_fallback;
 mod ptz_routing;
+mod quick;
 mod runtime;
 mod talk;
 mod tiles;
@@ -389,6 +390,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             rt.tiles.talk = Some((id, task.abort_handle()));
         }
         Effect::StopTalk(id) => rt.tiles.stop_talk(&id),
+        Effect::QuickRead(id, only) => quick::read(rt, id, only, n),
+        Effect::QuickSet(id, c, on, seq) => quick::set(rt, id, c, on, seq, n),
         Effect::StopRecording(id) => {
             if let Some(h) = rt.tiles.handles.get(&id) {
                 h.stop_recording();
