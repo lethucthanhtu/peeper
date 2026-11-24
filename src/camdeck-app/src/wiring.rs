@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use camdeck_bridge::host::job::JobSpawner;
 use camdeck_bridge::host::manifest::{Manifest, discover};
 use camdeck_bridge::host::provider::{
-    BridgeAccountMeta, BridgeAccountStore, BridgeAccounts, BridgeProvider, device_key_ref,
+    BridgeAccountStore, BridgeAccounts, BridgeProvider, device_key_ref,
 };
 use camdeck_bridge::host::supervisor::{
     BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
@@ -23,9 +23,9 @@ use camdeck_bridge::proto::methods::{
     FieldKind, LoginStartParams, LoginStep, LoginSubmitParams, LoginValue, SecretValue,
 };
 use camdeck_config::import_done::write_import_done;
-use camdeck_config::model::{AccountMeta, CameraConfig, Config};
+use camdeck_config::model::CameraConfig;
 use camdeck_config::paths::DataDir;
-use camdeck_config::store::{ConfigStore, SaveError};
+use camdeck_config::store::ConfigStore;
 use camdeck_core::caps::{Capabilities, CapabilityKind, DecodeMode, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::{DecodedFrame, FrameSlot, RepaintFn, TileSize};
@@ -60,10 +60,6 @@ pub const PTZ_TIMEOUT: Duration = Duration::from_secs(1);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Login flow v1 offers.
 const LOGIN_FLOW: &str = "user_input";
-
-/// Serialises read-modify-write cycles of `config.toml` between the UI thread
-/// ([`Effect::SaveConfig`]) and bridge account updates ([`ConfigAccounts`]).
-static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -357,73 +353,6 @@ fn pin_ptz<K: Clone + Eq + std::hash::Hash, V: Clone>(
         },
         PtzCmd::Stop => pinned.remove(id).or(fresh),
         PtzCmd::Goto(_) => fresh,
-    }
-}
-
-/// Bridge account metadata persisted in `Config.bridges`.
-#[derive(Debug)]
-pub struct ConfigAccounts(pub Arc<ConfigStore>);
-
-fn save_error(e: SaveError) -> Error {
-    match e {
-        SaveError::ReadOnly => Error::Io("config.toml is read-only".into()),
-        SaveError::Io(e) => Error::Io(e.kind().to_string()),
-    }
-}
-
-impl ConfigAccounts {
-    fn modify(&self, f: impl FnOnce(&mut Config)) -> Result<(), Error> {
-        let _w = lock(&CONFIG_WRITE);
-        let mut config = self.0.load_config().value;
-        f(&mut config);
-        self.0.save_config(&config).map_err(save_error)
-    }
-}
-
-impl BridgeAccountStore for ConfigAccounts {
-    fn accounts(&self, bridge_id: &str) -> Vec<BridgeAccountMeta> {
-        self.0
-            .load_config()
-            .value
-            .bridges
-            .get(bridge_id)
-            .map(|b| {
-                b.accounts
-                    .iter()
-                    .map(|a| BridgeAccountMeta {
-                        account_id: a.account_id.clone(),
-                        display_name: a.display_name.clone().unwrap_or_default(),
-                        credential_refs: a.credential_refs.clone(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    fn save_account(&self, bridge_id: &str, meta: BridgeAccountMeta) -> Result<(), Error> {
-        self.modify(|c| {
-            let accounts = &mut c.bridges.entry(bridge_id.to_owned()).or_default().accounts;
-            let entry = AccountMeta {
-                account_id: meta.account_id,
-                display_name: (!meta.display_name.is_empty()).then_some(meta.display_name),
-                credential_refs: meta.credential_refs,
-            };
-            match accounts
-                .iter_mut()
-                .find(|a| a.account_id == entry.account_id)
-            {
-                Some(a) => *a = entry,
-                None => accounts.push(entry),
-            }
-        })
-    }
-
-    fn remove_account(&self, bridge_id: &str, account_id: &str) -> Result<(), Error> {
-        self.modify(|c| {
-            if let Some(b) = c.bridges.get_mut(bridge_id) {
-                b.accounts.retain(|a| a.account_id != account_id);
-            }
-        })
     }
 }
 
@@ -1055,7 +984,7 @@ impl Runtime {
             return;
         }
         let _enter = self.handle.enter();
-        let accounts: Arc<dyn BridgeAccountStore> = Arc::new(ConfigAccounts(self.config.clone()));
+        let accounts: Arc<dyn BridgeAccountStore> = self.config.clone();
         let replay = Arc::new(BridgeAccounts::new(
             id.clone(),
             self.store.clone(),
@@ -1283,22 +1212,24 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
 }
 
 /// `config.toml` from `state`, keeping the bridge accounts already on disk: bridges save
-/// them directly through [`ConfigAccounts`], so the copy in `state` may be stale.
+/// them directly through [`ConfigStore`]'s [`BridgeAccountStore`] impl, so the copy in
+/// `state` may be stale.
 fn save_config(state: &AppState, rt: &Runtime, n: &Notifier) {
-    let _w = lock(&CONFIG_WRITE);
-    let mut config = state.to_config();
-    let disk = rt.config.load_config().value;
-    for (id, b) in &mut config.bridges {
-        b.accounts = disk
-            .bridges
-            .get(id)
-            .map(|d| d.accounts.clone())
-            .unwrap_or_default();
-    }
-    for (id, d) in disk.bridges {
-        config.bridges.entry(id).or_insert(d);
-    }
-    if let Err(e) = rt.config.save_config(&config) {
+    let result = rt.config.modify_config(|disk| {
+        let mut config = state.to_config();
+        for (id, b) in &mut config.bridges {
+            b.accounts = disk
+                .bridges
+                .get(id)
+                .map(|d| d.accounts.clone())
+                .unwrap_or_default();
+        }
+        for (id, d) in disk.bridges.clone() {
+            config.bridges.entry(id).or_insert(d);
+        }
+        *disk = config;
+    });
+    if let Err(e) = result {
         tracing::warn!(error = %e, "saving config.toml failed");
         n.banner(BannerKind::Warning, i18n::settings_save_failed());
     }
@@ -2057,38 +1988,6 @@ mod tests {
             SHUTDOWN_TIMEOUT,
             "bounded by one overall timeout"
         );
-    }
-
-    #[test]
-    fn config_accounts_roundtrip() {
-        let home = tempfile::tempdir().expect("tempdir");
-        let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), home.path());
-        let store = Arc::new(ConfigStore::new(dir));
-        let accounts = ConfigAccounts(store.clone());
-        assert!(accounts.accounts("fake").is_empty());
-
-        let meta = BridgeAccountMeta {
-            account_id: "acc-1".into(),
-            display_name: "Fake user".into(),
-            credential_refs: vec!["bridge/fake/acc-1/token".into()],
-        };
-        accounts.save_account("fake", meta.clone()).expect("save");
-        assert_eq!(accounts.accounts("fake"), vec![meta.clone()]);
-
-        let renamed = BridgeAccountMeta {
-            display_name: String::new(),
-            ..meta.clone()
-        };
-        accounts
-            .save_account("fake", renamed.clone())
-            .expect("replace");
-        assert_eq!(accounts.accounts("fake"), vec![renamed]);
-        let on_disk = store.load_config().value;
-        assert_eq!(on_disk.bridges["fake"].accounts[0].display_name, None);
-
-        accounts.remove_account("fake", "acc-1").expect("remove");
-        assert!(accounts.accounts("fake").is_empty());
-        assert!(accounts.accounts("other").is_empty());
     }
 
     #[test]

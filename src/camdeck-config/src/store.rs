@@ -9,13 +9,17 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use camdeck_core::accounts::{BridgeAccountMeta, BridgeAccountStore};
+use camdeck_core::error::Error;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::atomic::write_atomic;
 use crate::migrate::{MigrateError, migrate};
+use crate::model::AccountMeta;
 pub use crate::model::{Config, Layout};
 use crate::paths::DataDir;
 
@@ -56,6 +60,10 @@ pub struct ConfigStore {
     dir: DataDir,
     config_read_only: AtomicBool,
     layout_read_only: AtomicBool,
+    /// Serialises `config.toml` read-modify-write cycles ([`Self::modify_config`]) across
+    /// threads (ADR-U02): the UI's `Effect::SaveConfig` and bridge account updates both go
+    /// through it instead of a mutex the caller must remember to take.
+    write_lock: Mutex<()>,
 }
 
 impl ConfigStore {
@@ -64,6 +72,7 @@ impl ConfigStore {
             dir,
             config_read_only: AtomicBool::new(false),
             layout_read_only: AtomicBool::new(false),
+            write_lock: Mutex::new(()),
         }
     }
 
@@ -85,6 +94,70 @@ impl ConfigStore {
 
     pub fn save_layout(&self, l: &Layout) -> Result<(), SaveError> {
         save_file(&self.dir, &self.dir.layout(), &self.layout_read_only, l)
+    }
+
+    /// Loads `config.toml`, lets `f` mutate it, then saves it, holding [`Self::write_lock`]
+    /// for the whole cycle so concurrent callers never interleave a read and a write.
+    pub fn modify_config(&self, f: impl FnOnce(&mut Config)) -> Result<(), SaveError> {
+        let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut config = self.load_config().value;
+        f(&mut config);
+        self.save_config(&config)
+    }
+}
+
+fn save_error(e: SaveError) -> Error {
+    match e {
+        SaveError::ReadOnly => Error::Io("config.toml is read-only".into()),
+        SaveError::Io(e) => Error::Io(e.kind().to_string()),
+    }
+}
+
+impl BridgeAccountStore for ConfigStore {
+    fn accounts(&self, bridge_id: &str) -> Vec<BridgeAccountMeta> {
+        self.load_config()
+            .value
+            .bridges
+            .get(bridge_id)
+            .map(|b| {
+                b.accounts
+                    .iter()
+                    .map(|a| BridgeAccountMeta {
+                        account_id: a.account_id.clone(),
+                        display_name: a.display_name.clone().unwrap_or_default(),
+                        credential_refs: a.credential_refs.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn save_account(&self, bridge_id: &str, meta: BridgeAccountMeta) -> Result<(), Error> {
+        self.modify_config(|c| {
+            let accounts = &mut c.bridges.entry(bridge_id.to_owned()).or_default().accounts;
+            let entry = AccountMeta {
+                account_id: meta.account_id,
+                display_name: (!meta.display_name.is_empty()).then_some(meta.display_name),
+                credential_refs: meta.credential_refs,
+            };
+            match accounts
+                .iter_mut()
+                .find(|a| a.account_id == entry.account_id)
+            {
+                Some(a) => *a = entry,
+                None => accounts.push(entry),
+            }
+        })
+        .map_err(save_error)
+    }
+
+    fn remove_account(&self, bridge_id: &str, account_id: &str) -> Result<(), Error> {
+        self.modify_config(|c| {
+            if let Some(b) = c.bridges.get_mut(bridge_id) {
+                b.accounts.retain(|a| a.account_id != account_id);
+            }
+        })
+        .map_err(save_error)
     }
 }
 
@@ -473,5 +546,32 @@ mod tests {
         assert_eq!(c.username, None);
         assert!(!c.needs_secret);
         assert_eq!(o.value.version, 1);
+    }
+
+    #[test]
+    fn config_accounts_roundtrip() {
+        let (_t, s) = store();
+        assert!(s.accounts("fake").is_empty());
+
+        let meta = BridgeAccountMeta {
+            account_id: "acc-1".into(),
+            display_name: "Fake user".into(),
+            credential_refs: vec!["bridge/fake/acc-1/token".into()],
+        };
+        s.save_account("fake", meta.clone()).expect("save");
+        assert_eq!(s.accounts("fake"), vec![meta.clone()]);
+
+        let renamed = BridgeAccountMeta {
+            display_name: String::new(),
+            ..meta.clone()
+        };
+        s.save_account("fake", renamed.clone()).expect("replace");
+        assert_eq!(s.accounts("fake"), vec![renamed]);
+        let on_disk = s.load_config().value;
+        assert_eq!(on_disk.bridges["fake"].accounts[0].display_name, None);
+
+        s.remove_account("fake", "acc-1").expect("remove");
+        assert!(s.accounts("fake").is_empty());
+        assert!(s.accounts("other").is_empty());
     }
 }

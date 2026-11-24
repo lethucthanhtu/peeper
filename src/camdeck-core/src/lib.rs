@@ -1,6 +1,7 @@
 //! CamDeck core model: ids, capabilities, errors, secrets and provider seams.
 #![forbid(unsafe_code)]
 
+pub mod accounts;
 pub mod backoff;
 pub mod caps;
 pub mod error;
