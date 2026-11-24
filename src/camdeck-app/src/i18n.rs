@@ -443,6 +443,11 @@ pub fn exit_fullscreen() -> &'static str {
     "Thoát toàn màn hình (Esc)"
 }
 
+/// Empties a grid slot; the camera stays configured.
+pub fn remove_from_grid() -> &'static str {
+    "Gỡ khỏi lưới"
+}
+
 pub fn cameras() -> &'static str {
     "Camera"
 }

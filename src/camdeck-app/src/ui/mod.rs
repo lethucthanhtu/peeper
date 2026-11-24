@@ -286,7 +286,8 @@ pub fn draw(
     msgs
 }
 
-/// Playback, record, snapshot and fullscreen, top-right of a hovered tile, inside its name bar.
+/// Remove-from-grid, fullscreen, snapshot, record and playback, top-right of a hovered tile,
+/// inside its name bar.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -295,7 +296,7 @@ fn tile_actions(
 ) -> Vec<Msg> {
     let mut out = Vec::new();
     let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 130.0, tile.rect.top()),
+        egui::pos2(tile.rect.right() - 160.0, tile.rect.top()),
         egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
     );
     ui.scope_builder(
@@ -304,6 +305,14 @@ fn tile_actions(
             .layout(Layout::right_to_left(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            let remove = i18n::remove_from_grid();
+            if icons::button_sized(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
+                out.push(Msg::AssignTile {
+                    page: state.page,
+                    slot: tile.slot,
+                    device: None,
+                });
+            }
             let full = state.fullscreen == Some(tile.slot);
             let (icon, tip) = if full {
                 (Icon::ExitFullscreen, i18n::exit_fullscreen())
@@ -1106,6 +1115,51 @@ mod tests {
         dialogs_state.sync_open(Some(&Dialog::Bridges));
         dialogs_state.sync_open(Some(&Dialog::Import));
         dialogs_state.sync_open(None);
+    }
+
+    #[test]
+    fn tile_bar_x_removes_the_camera_from_its_slot() {
+        use camdeck_config::model::Config;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        let id = DeviceId::lan("cam-1");
+        let tile = grid::OverlayCtx {
+            rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)),
+            slot: 2,
+            hovered: true,
+            selected: false,
+            keyboard: false,
+        };
+        // The X is the rightmost button of the bar.
+        let x = egui::pos2(
+            tile.rect.right() - space::XS - TILE_ACTION / 2.0,
+            tile.rect.top() + size::TILE_BAR_H / 2.0,
+        );
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        // egui hit-tests against the previous frame's widgets, so lay the bar out first.
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let _ = tile_actions(ui, &state, &id, &tile);
+        });
+        let mut got = Vec::new();
+        for pressed in [true, false] {
+            theme::run_headless(&ctx, grid::tests::click_frame(x, pressed), |ui| {
+                got.extend(tile_actions(ui, &state, &id, &tile));
+            });
+        }
+        assert!(
+            matches!(
+                got.as_slice(),
+                [Msg::AssignTile {
+                    page: 0,
+                    slot: 2,
+                    device: None
+                }]
+            ),
+            "got {got:?}"
+        );
     }
 
     #[test]

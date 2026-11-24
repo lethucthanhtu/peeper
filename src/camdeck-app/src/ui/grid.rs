@@ -18,6 +18,7 @@ use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream
 use super::theme::{self, radius};
 use super::{GAP, TileSource, tile};
 use crate::gl_upload::TileTextures;
+use crate::i18n;
 use crate::state::{AppState, CameraView, Msg};
 use crate::wiring::serials_match;
 
@@ -306,6 +307,9 @@ pub fn show_with(
         if click.double_clicked() {
             msgs.push(Msg::ToggleFullscreen(slot));
         }
+        egui::Popup::context_menu(&click).show(|ui| {
+            msgs.extend(tile_menu(ui, state.page, slot));
+        });
         any = true;
         if !minimized
             && let (Some(gl), Some(f)) = (&gl, tiles.take_frame(&id))
@@ -357,11 +361,68 @@ pub fn show_with(
     msgs
 }
 
+/// Right-click menu of a filled tile: "Gỡ khỏi lưới" empties the slot and keeps the camera.
+fn tile_menu(ui: &mut egui::Ui, page: usize, slot: usize) -> Option<Msg> {
+    let btn = ui.button(i18n::remove_from_grid());
+    theme::paint_focus_ring(ui, &btn, radius::MD);
+    btn.clicked().then_some(Msg::AssignTile {
+        page,
+        slot,
+        device: None,
+    })
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    /// One headless frame with the pointer at `at`, pressed or released.
+    pub(crate) fn click_frame(at: egui::Pos2, pressed: bool) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..egui::RawInput::default()
+        }
+    }
+
+    #[test]
+    fn tile_menu_removes_the_camera_from_its_slot() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut area = egui::Rect::NOTHING;
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let _ = tile_menu(ui, 1, 3);
+            area = ui.min_rect();
+        });
+        assert!(area.is_positive(), "the menu draws an entry");
+        let mut got = Vec::new();
+        for pressed in [true, false] {
+            theme::run_headless(&ctx, click_frame(area.center(), pressed), |ui| {
+                got.extend(tile_menu(ui, 1, 3));
+            });
+        }
+        assert!(matches!(
+            got.as_slice(),
+            [Msg::AssignTile {
+                page: 1,
+                slot: 3,
+                device: None
+            }]
+        ));
+    }
 
     fn dev(i: usize) -> DeviceId {
         DeviceId::lan(&format!("cam-{i}"))
