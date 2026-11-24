@@ -195,7 +195,7 @@ pub fn show(
         msgs.push(Msg::SetSnapshotDir(None));
     }
     if let Some(e) = mem.error {
-        ui.colored_label(egui::Color32::RED, rejected_text(e));
+        ui.colored_label(theme::color::ERROR, rejected_text(e));
     }
     ui.separator();
 

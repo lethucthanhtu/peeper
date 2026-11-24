@@ -44,8 +44,11 @@ pub mod color {
     pub const ON_ACCENT: Color32 = Color32::WHITE;
 
     pub const ONLINE: Color32 = Color32::from_rgb(61, 214, 140);
+    pub const SUCCESS: Color32 = ONLINE;
     pub const WARNING: Color32 = Color32::from_rgb(245, 181, 68);
     pub const DANGER: Color32 = Color32::from_rgb(240, 106, 106);
+    pub const ERROR: Color32 = DANGER;
+    pub const RECORDING: Color32 = DANGER;
     /// Danger fill behind white text (destructive buttons): 6.1:1 with white.
     pub const DANGER_FILL: Color32 = Color32::from_rgb(184, 42, 46);
     pub const DANGER_FILL_HOVER: Color32 = Color32::from_rgb(160, 34, 38);
@@ -55,11 +58,27 @@ pub mod color {
     pub const INFO_BG: Color32 = Color32::from_rgb(22, 44, 78);
     pub const WARNING_BG: Color32 = Color32::from_rgb(66, 48, 12);
     pub const DANGER_BG: Color32 = Color32::from_rgb(74, 24, 26);
+    pub const RECORDING_BG: Color32 = DANGER_BG;
+
+    /// Fully transparent fill.
+    pub const TRANSPARENT: Color32 = Color32::TRANSPARENT;
+    /// Full white / un-tinted texture tint.
+    pub const WHITE: Color32 = Color32::WHITE;
+    pub const IMAGE_TINT: Color32 = Color32::WHITE;
 
     /// Scrim under text drawn on video.
     pub const SCRIM: Color32 = Color32::from_black_alpha(176);
     /// Light scrim at the top edge of a tile (name bar).
     pub const SCRIM_SOFT: Color32 = Color32::from_black_alpha(140);
+
+    /// Circular PTZ pad outer stroke.
+    pub const PAD_STROKE: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+    /// Circular PTZ pad center dead-zone dot.
+    pub const PAD_DOT: Color32 = Color32::from_rgba_premultiplied(70, 70, 70, 70);
+
+    /// Source badge backgrounds on tile header.
+    pub const BADGE_LAN_BG: Color32 = Color32::from_rgba_premultiplied(28, 28, 28, 28);
+    pub const BADGE_CLOUD_BG: Color32 = Color32::from_rgba_premultiplied(21, 36, 60, 60);
 }
 
 /// Spacing steps, in points. Nothing in the UI uses another gap.
@@ -589,6 +608,64 @@ mod tests {
             assert!(contrast(c, BG_PANEL) >= 3.0, "{c:?}");
             assert!(contrast(c, BG_TILE) >= 3.0, "{c:?}");
         }
+    }
+
+    #[test]
+    fn text_and_status_tokens_meet_wcag_aa_on_app_and_tile_backgrounds() {
+        for bg in [BG_APP, BG_TILE, BG_PANEL, BG_RAISED] {
+            assert!(contrast(TEXT, bg) >= 4.5, "TEXT on {bg:?}");
+            assert!(contrast(TEXT_MUTED, bg) >= 4.5, "TEXT_MUTED on {bg:?}");
+            assert!(contrast(TEXT_FAINT, bg) >= 4.5, "TEXT_FAINT on {bg:?}");
+            assert!(contrast(ERROR, bg) >= 4.5, "ERROR on {bg:?}");
+            assert!(contrast(WARNING, bg) >= 4.5, "WARNING on {bg:?}");
+            assert!(contrast(SUCCESS, bg) >= 4.5, "SUCCESS on {bg:?}");
+            assert!(contrast(RECORDING, bg) >= 4.5, "RECORDING on {bg:?}");
+        }
+        assert!(
+            contrast(RECORDING, RECORDING_BG) >= 4.5,
+            "RECORDING on RECORDING_BG"
+        );
+        assert!(contrast(ERROR, DANGER_BG) >= 4.5, "ERROR on DANGER_BG");
+    }
+
+    #[test]
+    fn no_color_literals_in_ui_outside_theme() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ui_dir = manifest_dir.join("src").join("ui");
+        let mut violations = Vec::new();
+
+        // ui/bridges.rs and ui/record.rs are allow-listed because they are maintained by concurrent workers.
+        let allow_list = ["theme.rs", "bridges.rs", "record.rs"];
+
+        for entry in std::fs::read_dir(&ui_dir).expect("read ui dir") {
+            let entry = entry.expect("dir entry");
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let file_name = path.file_name().unwrap().to_str().unwrap();
+            if allow_list.contains(&file_name) {
+                continue;
+            }
+
+            let content = std::fs::read_to_string(&path).expect("read file");
+            for (line_no, line) in content.lines().enumerate() {
+                if line.contains("Color32::")
+                    || line.contains("from_rgb")
+                    || line.contains("from_rgba")
+                    || line.contains("from_white_alpha")
+                    || line.contains("from_black_alpha")
+                {
+                    violations.push(format!("{file_name}:{}: {}", line_no + 1, line.trim()));
+                }
+            }
+        }
+
+        assert!(
+            violations.is_empty(),
+            "Found hardcoded color literals in ui files outside theme.rs:\n{}",
+            violations.join("\n")
+        );
     }
 
     #[test]

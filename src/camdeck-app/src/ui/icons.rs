@@ -244,7 +244,7 @@ pub fn button_sized(
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     if ui.is_rect_visible(rect) {
         let bg = if !enabled {
-            Color32::TRANSPARENT
+            color::TRANSPARENT
         } else if resp.is_pointer_button_down_on() {
             color::BORDER_STRONG
         } else if selected {
@@ -252,7 +252,7 @@ pub fn button_sized(
         } else if resp.hovered() {
             color::BG_HOVER
         } else {
-            Color32::TRANSPARENT
+            color::TRANSPARENT
         };
         let r = egui::CornerRadius::same(radius::MD);
         ui.painter().rect_filled(rect, r, bg);

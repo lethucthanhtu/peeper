@@ -368,9 +368,9 @@ fn theme_font(size: f32) -> egui::FontId {
 fn scrim(painter: &egui::Painter, rect: Rect, dark: Color32, down: bool) {
     let mut mesh = egui::Mesh::default();
     let (top, bottom) = if down {
-        (dark, Color32::TRANSPARENT)
+        (dark, color::TRANSPARENT)
     } else {
-        (Color32::TRANSPARENT, dark)
+        (color::TRANSPARENT, dark)
     };
     let i = mesh.vertices.len() as u32;
     mesh.colored_vertex(rect.left_top(), top);
@@ -406,7 +406,7 @@ pub fn show(
     let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
     if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
         let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        painter.image(tex, fit(rect, w, h), uv, Color32::WHITE);
+        painter.image(tex, fit(rect, w, h), uv, color::IMAGE_TINT);
     }
 
     // Name bar: status dot, name, source badge. Always shown; it is how you tell tiles apart.
@@ -438,8 +438,8 @@ pub fn show(
         color::TEXT,
     );
     let badge_bg = match input.source {
-        Source::Lan => Color32::from_white_alpha(28),
-        Source::Cloud => Color32::from_rgba_unmultiplied(91, 155, 255, 60),
+        Source::Lan => color::BADGE_LAN_BG,
+        Source::Cloud => color::BADGE_CLOUD_BG,
     };
     pill(
         &painter,

@@ -62,4 +62,20 @@ if ($bad) { throw "camdeck-bridge-ezviz pulls in: $($bad -join ', ')" }
 $lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
 if ($lines | Where-Object { $_ -match '^ezviz-cas[ -]' }) { throw 'camdeck-app depends on ezviz-cas' }
 
+# 7. UI color tokens: no Color32:: or from_rgb literals in src/camdeck-app/src/ui outside theme.rs.
+# ui/bridges.rs and ui/record.rs are allow-listed because they are maintained by concurrent workers.
+$uiDir = Join-Path $root 'src\camdeck-app\src\ui'
+$allowList = @('theme.rs', 'bridges.rs', 'record.rs')
+$uiFiles = Get-ChildItem -File -Filter '*.rs' -Path $uiDir
+foreach ($file in $uiFiles) {
+    if ($allowList -contains $file.Name) { continue }
+    $n = 0
+    foreach ($line in Get-Content -LiteralPath $file.FullName) {
+        $n++
+        if ($line -match '\bColor32::|\bfrom_rgb\b|\bfrom_rgba\b|\bfrom_white_alpha\b|\bfrom_black_alpha\b') {
+            throw "hardcoded color literal outside theme.rs: $($file.Name):$($n): $line"
+        }
+    }
+}
+
 Write-Host 'check-deps: OK'

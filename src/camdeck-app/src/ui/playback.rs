@@ -364,7 +364,7 @@ fn back_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         } else if resp.hovered() {
             color::BG_HOVER
         } else {
-            Color32::TRANSPARENT
+            color::TRANSPARENT
         };
         p.rect_filled(rect, egui::CornerRadius::same(radius::MD), bg);
         if resp.has_focus() {
@@ -460,7 +460,7 @@ fn video_area(
         && let Some((tex, (w, h))) = texture.filter(|_| picture)
     {
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
-        painter.image(tex, tile::fit(rect, w, h), uv, Color32::WHITE);
+        painter.image(tex, tile::fit(rect, w, h), uv, color::IMAGE_TINT);
     }
 
     match &pb.status {

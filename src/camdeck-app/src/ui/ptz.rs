@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use eframe::egui::{self, Color32, CornerRadius, Rect, Stroke, Vec2};
+use eframe::egui::{self, CornerRadius, Rect, Stroke, Vec2};
 
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::DeviceId;
@@ -321,7 +321,7 @@ fn pad(
 
     let painter = ui.painter_at(tile);
     painter.circle_filled(centre, r, color::SCRIM);
-    painter.circle_stroke(centre, r, Stroke::new(1.0, Color32::from_white_alpha(40)));
+    painter.circle_stroke(centre, r, Stroke::new(1.0, color::PAD_STROKE));
     if resp.has_focus() {
         painter.circle_stroke(centre, r, Stroke::new(2.0, color::ACCENT));
     }
@@ -347,7 +347,7 @@ fn pad(
             fg,
         );
     }
-    painter.circle_filled(centre, r * 0.12, Color32::from_white_alpha(70));
+    painter.circle_filled(centre, r * 0.12, color::PAD_DOT);
 
     // Zoom buttons stacked left of the pad.
     let side = 26.0;
