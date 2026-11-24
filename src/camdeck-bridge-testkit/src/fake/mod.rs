@@ -267,6 +267,8 @@ fn dispatch(shared: &Arc<Shared>, method: &str, p: &Value) -> Handled {
         | m::SNAPSHOT_GET
         | m::EVENTS_SUBSCRIBE
         | m::EVENTS_UNSUBSCRIBE
+        | m::EVENTS_LIST
+        | m::EVENTS_PICTURE
         | m::AUDIO_TALK_OPEN
         | m::PLAYBACK_LIST
         | m::PLAYBACK_OPEN => only(Err(not_supported(method))),

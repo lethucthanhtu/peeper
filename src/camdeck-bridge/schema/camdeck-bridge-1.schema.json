@@ -503,43 +503,30 @@
       ],
       "type": "object"
     },
-    "Event": {
-      "description": "`event` notification [reserved].",
+    "EventAlarm": {
+      "description": "`event.alarm` notification (bridge → core).",
       "properties": {
-        "at": {
-          "description": "RFC 3339 time.",
-          "type": "string"
-        },
-        "data": {
-          "description": "Kind-specific data."
-        },
-        "deviceId": {
-          "description": "Device id.",
-          "type": "string"
-        },
-        "kind": {
-          "description": "Event kind.",
-          "type": "string"
+        "alarm": {
+          "$ref": "#/$defs/WireAlarm",
+          "description": "The alarm."
         },
         "subscriptionId": {
-          "description": "Subscription id.",
+          "description": "Subscription id from `events.subscribe`.",
           "type": "string"
         }
       },
       "required": [
         "subscriptionId",
-        "deviceId",
-        "kind",
-        "at"
+        "alarm"
       ],
       "type": "object"
     },
     "EventCaps": {
-      "description": "Event capabilities [reserved].",
+      "description": "Event capabilities (ADR-0014).",
       "properties": {
         "kinds": {
           "default": [],
-          "description": "Event kinds such as `motion`.",
+          "description": "Event kinds such as `motion`, `person`, `vehicle`, `sound`, `doorbell`.",
           "items": {
             "type": "string"
           },
@@ -548,8 +535,69 @@
       },
       "type": "object"
     },
+    "EventsListParams": {
+      "description": "`events.list` params.",
+      "properties": {
+        "before": {
+          "description": "Only alarms strictly older than this (RFC 3339); absent for the newest page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Page size, newest first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "deviceId",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "EventsListResult": {
+      "description": "`events.list` result.",
+      "properties": {
+        "alarms": {
+          "description": "Alarms, newest first.",
+          "items": {
+            "$ref": "#/$defs/WireAlarm"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "alarms"
+      ],
+      "type": "object"
+    },
+    "EventsPictureParams": {
+      "description": "`events.picture` params.",
+      "properties": {
+        "alarmId": {
+          "description": "Alarm id.",
+          "type": "string"
+        },
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "alarmId"
+      ],
+      "type": "object"
+    },
     "EventsSubscribeParams": {
-      "description": "`events.subscribe` params [reserved].",
+      "description": "`events.subscribe` params.",
       "properties": {
         "deviceIds": {
           "description": "Devices.",
@@ -559,7 +607,8 @@
           "type": "array"
         },
         "kinds": {
-          "description": "Event kinds.",
+          "default": [],
+          "description": "Event kinds (`\"motion\"`, `\"person\"`, `\"vehicle\"`, `\"sound\"`, `\"doorbell\"`, or any\nother vendor string); empty means every kind the device reports.",
           "items": {
             "type": "string"
           },
@@ -567,8 +616,20 @@
         }
       },
       "required": [
-        "deviceIds",
-        "kinds"
+        "deviceIds"
+      ],
+      "type": "object"
+    },
+    "EventsUnsubscribeParams": {
+      "description": "`events.unsubscribe` params.",
+      "properties": {
+        "subscriptionId": {
+          "description": "Subscription id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionId"
       ],
       "type": "object"
     },
@@ -1595,7 +1656,7 @@
       "type": "object"
     },
     "SubscriptionParams": {
-      "description": "`events.subscribe` result [reserved].",
+      "description": "`events.subscribe` result.",
       "properties": {
         "subscriptionId": {
           "description": "Subscription id.",
@@ -1604,6 +1665,39 @@
       },
       "required": [
         "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "WireAlarm": {
+      "description": "One alarm, shared by `event.alarm`, `events.list` and the fixture (bp §8).",
+      "properties": {
+        "at": {
+          "description": "RFC 3339 time.",
+          "type": "string"
+        },
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "hasPicture": {
+          "default": false,
+          "description": "Whether `events.picture` has a still for this alarm.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Alarm id, unique and stable per device for dedup.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Event kind (bp §5).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "deviceId",
+        "kind",
+        "at"
       ],
       "type": "object"
     },
@@ -1878,11 +1972,31 @@
         "$ref": "#/$defs/DevicesList"
       }
     },
-    "event": {
+    "event.alarm": {
       "direction": "bridge->core",
       "kind": "notification",
       "params": {
-        "$ref": "#/$defs/Event"
+        "$ref": "#/$defs/EventAlarm"
+      }
+    },
+    "events.list": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/EventsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/EventsListResult"
+      }
+    },
+    "events.picture": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/EventsPictureParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SnapshotGetResult"
       }
     },
     "events.subscribe": {
@@ -1899,7 +2013,7 @@
       "direction": "core->bridge",
       "kind": "request",
       "params": {
-        "$ref": "#/$defs/SubscriptionParams"
+        "$ref": "#/$defs/EventsUnsubscribeParams"
       },
       "result": {
         "type": "null"

@@ -205,9 +205,10 @@ use any of this. See ADR-0012.
 The model follows [imou §6] (live, ptz, snapshot, audio, playback, discovery, events, with
 sub-flags probed per device) and [bridge §2.3] (provider capabilities are an upper bound,
 and each device reports its own subset). These are the provider seams. In v1 the UI uses
-`Live`, `Ptz` and `Snapshot`. `Discovery` is used by `lan` only. Audio, playback and events
-have only capability flags in v1, and no trait yet (adding a trait now would be
-speculative; ADR-0011).
+`Live`, `Ptz`, `Snapshot`, `Playback` and, since the notification feature, `Events`
+(ADR-0014). `Discovery` is used by `lan` only. `Audio` still has only a capability flag and
+no trait (talk/listen UI is not built yet; adding the trait now would be speculative,
+ADR-0011).
 
 ```rust
 // camdeck-core — signatures only. All futures are Send. Traits are object-safe via BoxFuture (no async-trait).
@@ -245,7 +246,7 @@ pub struct Capabilities {
     pub snapshot: Option<SnapshotCaps>,
     pub audio: Option<AudioCaps>,       // v1: reported, not used by the UI
     pub playback: Option<PlaybackCaps>, // v1: always None for `lan`
-    pub events: Option<EventCaps>,      // v1: flag only; no Events trait until ONVIF O4
+    pub events: Option<EventCaps>,      // a device with alarms also implements `Events` (ADR-0014)
     pub probed_at: Option<SystemTime>,  // None = not probed yet → UI shows only Live
 }
 pub struct LiveCaps   { pub streams: Vec<StreamInfo> }
@@ -254,7 +255,7 @@ pub struct PtzCaps    { pub continuous: bool, pub presets: bool, pub absolute: b
 pub struct SnapshotCaps { pub device_side: bool }   // false: core encodes a decoded frame
 pub struct AudioCaps  { pub listen: bool, pub talk: bool }
 pub struct PlaybackCaps { pub sd: bool, pub cloud: bool }
-pub struct EventCaps  { pub kinds: Vec<EventKind> }
+pub struct EventCaps  { pub kinds: Vec<EventKind> } // Motion, Person, Vehicle, Sound, Doorbell, Other(String)
 
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
@@ -327,6 +328,8 @@ pub trait Device: Send + Sync {
     fn live(&self) -> Option<&dyn LiveStream> { None }
     fn ptz(&self) -> Option<&dyn Ptz> { None }
     fn snapshot(&self) -> Option<&dyn Snapshot> { None }
+    fn playback(&self) -> Option<&dyn Playback> { None }
+    fn events(&self) -> Option<&dyn Events> { None } // ADR-0014; None for lan until a follow-up adds ONVIF PullPoint
 }
 
 pub trait LiveStream: Send + Sync {
@@ -372,6 +375,14 @@ pub trait Snapshot: Send + Sync {
     /// the default snapshot path is a decoded frame ([imou §6 conclusion 4]).
     fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>>; // Image { mime, bytes }
 }
+
+/// A device's alarm history (ADR-0014). New alarms arrive as `ProviderEvent::Alarm`;
+/// `list`/`picture` serve the notification centre's history panel and are pull-based.
+pub trait Events: Send + Sync {
+    fn list(&self, limit: u32, before: Option<SystemTime>) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>>;
+    fn picture<'a>(&'a self, id: &'a AlarmId) -> BoxFuture<'a, Result<Image, Error>>; // NotSupported if !has_picture
+}
+pub struct AlarmEvent { pub id: AlarmId, pub device_id: DeviceId, pub kind: EventKind, pub at: SystemTime, pub has_picture: bool }
 
 pub trait Discovery: Send + Sync {
     /// One scan round; results are candidates, not devices, until the user adds them.

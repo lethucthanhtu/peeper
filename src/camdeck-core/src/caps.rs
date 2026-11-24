@@ -76,11 +76,42 @@ pub enum DecodeMode {
     Cpu,
 }
 
-/// Reserved for v2 events; nothing in v1 produces it.
+/// An alarm kind (ADR-0014). `Other` carries the vendor's own string, lowercased, for a
+/// kind this enum does not name yet.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EventKind {
     Motion,
+    Person,
+    Vehicle,
+    Sound,
+    Doorbell,
     Other(Arc<str>),
+}
+
+impl EventKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            EventKind::Motion => "motion",
+            EventKind::Person => "person",
+            EventKind::Vehicle => "vehicle",
+            EventKind::Sound => "sound",
+            EventKind::Doorbell => "doorbell",
+            EventKind::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for EventKind {
+    fn from(s: &str) -> Self {
+        match s {
+            "motion" => EventKind::Motion,
+            "person" => EventKind::Person,
+            "vehicle" => EventKind::Vehicle,
+            "sound" => EventKind::Sound,
+            "doorbell" => EventKind::Doorbell,
+            other => EventKind::Other(other.into()),
+        }
+    }
 }
 
 /// Reserved for v2 HTTP sources; nothing in v1 produces it.
@@ -102,7 +133,7 @@ pub struct Capabilities {
     pub audio: Option<AudioCaps>,
     /// v1: always None for `lan`.
     pub playback: Option<PlaybackCaps>,
-    /// v1: flag only.
+    /// ADR-0014: a device with alarms also implements the `Events` trait.
     pub events: Option<EventCaps>,
     /// None = not probed yet; the UI then shows only Live.
     pub probed_at: Option<SystemTime>,

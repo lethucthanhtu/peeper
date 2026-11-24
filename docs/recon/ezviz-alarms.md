@@ -1,0 +1,164 @@
+# EZVIZ cloud alarms/notifications reconnaissance
+
+Added 2026-11-24 for the V3 notification feature. Scope: how the EZVIZ mobile app learns
+about motion/person/sound/doorbell alarms, so `camdeck-bridge-ezviz` can offer an `events`
+capability without logging in to a real account or calling the real cloud while writing
+this document. Same evidence policy as `docs/recon/ezviz-protocols.md`: **Confirmed**
+(read directly in upstream source), **Reported-by-users** (community threads/issue
+trackers), **Unknown** (needs a probe against a live account — owner action, later step).
+
+Source: pyEzvizApi by RenierM26, Apache-2.0 (`client.py`, `api_endpoints.py`, `mqtt.py`,
+`camera.py`, `utils.py`), read as reference only; no code executed, no account used. Same
+non-reproduction rule as `ezviz-protocols.md` §8: the MQTT app key/secret and the exact
+sign-on nonce scheme are not reproduced here.
+
+## 1. Two ways the EZVIZ app learns about an alarm
+
+| Path | Transport | Status |
+|---|---|---|
+| **Poll** `GET /v3/alarms/v2/advanced` (`API_ENDPOINT_ALARMINFO_GET`) | HTTPS, same session as everything else in §8 of `ezviz-protocols.md` | **Confirmed** (endpoint, params) |
+| **Poll** `GET /v3/unifiedmsg/list` (`API_ENDPOINT_UNIFIEDMSG_LIST_GET`) | HTTPS | **Confirmed** (endpoint); newer, paged, covers more message types than alarms alone |
+| **Push** MQTT over TCP port `1882`, after `POST {pushAddr}/v1/getClientId` then `POST {pushAddr}/api/push/start` | MQTT v3.1.1, plain TCP (not TLS) to a `pushX.ezvizlife.com`-style host taken from `service_urls.pushAddr` in the login token | **Confirmed** (registration flow and ports); **Unknown** whether the push host for this account is reachable/allowed under the owner's current "no real cloud calls while writing this" rule |
+
+### 1.1 Poll: `get_alarminfo`
+
+- `GET /v3/alarms/v2/advanced?deviceSerials=<serial>&queryType=-1&limit=<n>&stype=-1`
+  (**Confirmed**, `client.py`). `stype=-1`/`queryType=-1` mean "all types". `limit` is the
+  page size pyEzvizApi asks for (it defaults to `1`, i.e. "just the latest").
+- Response: `meta.code` 200 on success (same envelope as the rest of the account API,
+  `ezviz-protocols.md` §8.4). The alarm list is per-serial; a multi-camera account needs
+  one call per device, or the unified list below for all devices at once.
+- Retries: pyEzvizApi retries while `meta.code == 500` ("server busy"), up to
+  `max_retries` (**Confirmed**).
+
+### 1.2 Poll: unified message list
+
+- `GET /v3/unifiedmsg/list` (**Confirmed** endpoint existence; exact query parameters are
+  **Reported-by-users**/inferred from the wrapper signature: `serials` CSV, `s_type` filter,
+  `limit` 1..50, `date` `YYYYMMDD`, and `end_time` used as a cursor — the previous
+  response's `msgId`, with an empty string meaning "most recent"). This is a cursor-paged
+  list, newest first, and is the richer source: alarms, chime presses, doorbell calls and
+  device messages share one feed with a `type`/`subtype` discriminator
+  (`UnifiedMessageSubtype`, **Unknown** exact integer values without a live account; the
+  library exposes them as an enum it does not publish the numbers for in the parts read).
+- **Chosen for the bridge's polling path** because it already paginates with a stable
+  cursor (`msgId`), unlike `get_alarminfo`'s bare `limit`.
+
+### 1.3 Push: MQTT (channel 99 / "push")
+
+Three-step handshake (**Confirmed**, `mqtt.py`):
+
+1. `POST {pushAddr}/v1/getClientId` with HTTP Basic auth of a static app key/secret pair
+   baked into pyEzvizApi (**not reproduced here**, same rule as the featureCode decision in
+   `ezviz-protocols.md` §8) → `{ data: { clientId } }`.
+2. `POST {pushAddr}/api/push/start` with `{ appKey, clientId, clientType: 5, sessionId,
+   username, token: "123456" }` (the session id and username come from the account login
+   token) → `{ ticket }`.
+3. Connect to `{pushAddr}:1882` over plain TCP with MQTT v3.1.1, `clientId` as the MQTT
+   client id, the static app key as username and the static app secret as password
+   (**Confirmed** shape; the `ticket` from step 2 is stored but, per the DeepWiki source
+   read, not sent as the MQTT password — the static secret is). Subscribe to
+   `{appKey}/#`, QoS 2.
+4. Payloads are a proprietary comma-separated `ext` string decoded positionally
+   (`EXT_FIELD_NAMES`), **Confirmed** fields include `device_serial` (index 2),
+   `alert_type_code` (index 4), `time` (index 1) and `msgId` (index 15). The exact
+   `alert_type_code` → human alarm kind table is **Unknown** without a live payload capture
+   (pyEzvizApi's mapping was not fully read; reproducing a vendor code table from the
+   library's internals would cross into copying the thing we are told not to reproduce, so
+   the bridge does not hardcode it — see §3).
+5. `pushAddr` is **not** `api*.ezvizlife.com`; it is a separate push domain the account
+   token hands back after login (observed name pattern `pushX.ezvizlife.com` in community
+   write-ups, **Reported-by-users**; the exact value for the owner's account is **Unknown**
+   until a real login is run).
+
+### 1.4 Decision: poll, not push, for v1 of this feature
+
+The bridge polls `/v3/unifiedmsg/list` instead of opening the MQTT channel, for three
+reasons that follow directly from the evidence above and from `AGENTS.md`'s "owner allows
+private cloud APIs, but reverse engineering is for understanding, not for recreating a
+vendor's exact security surface" framing:
+
+1. **Offline-testable.** Polling is an ordinary HTTPS GET, so it fits the existing
+   `CloudApi`/`HttpApi`/`FakeApi` seam (`ezviz-protocols.md` §8, `architecture.md` §2.1) and
+   the existing wiremock-based test story. MQTT needs a second protocol stack
+   (a TCP+MQTT client) inside a crate whose only allowed external deps are
+   `reqwest`/`rustls`/`tokio`/`serde`/… (`architecture.md` §2 table) — adding an MQTT crate
+   is a workspace-dependency change this task should not make unilaterally.
+2. **The MQTT payload decode table is the one piece of pyEzvizApi internals this recon
+   could not fully verify from the parts read (`alert_type_code` meanings).** Shipping a
+   guessed table risks silently mis-classifying alarms; a guessed poll response field is at
+   least self-describing JSON.
+3. **Rate budget.** Polling `unifiedmsg/list` every 30–60 s per account is well inside the
+   documented personal-tier limits (`ezviz-protocols.md` §5.3: 20 calls/min/device on the
+   free trial), unlike a background MQTT connection that stays open for the app's lifetime.
+
+**Follow-up** (recorded, not built here): if the owner later confirms the `pushAddr`/MQTT
+handshake against the real account and wants push latency, add a `camdeck-bridge-ezviz`
+MQTT client behind a feature flag once the `alert_type_code` table is confirmed from a real
+payload capture (never guessed). Until then every `event.alarm` the bridge emits comes from
+the poller in §2.
+
+## 2. What the bridge polls and how it maps to `EventKind`
+
+Mapping chosen for the fixture/fake alarm feed and for the real poller alike, based on the
+`UnifiedMessageSubtype` names visible in the library's public surface and the `camera.py`
+alarm-type strings referenced by Home Assistant's EZVIZ integration (**Reported-by-users**
+for the exact string spellings; the bridge treats anything it does not recognise as
+`EventKind::Other(<raw string>)` rather than guessing):
+
+| Vendor hint (string seen in alarm/message payloads) | `EventKind` |
+|---|---|
+| contains `person` or `human` | `Person` |
+| contains `car`, `vehicle` | `Vehicle` |
+| contains `sound`, `audio` | `Sound` |
+| contains `visitor`, `doorbell`, `ring` | `Doorbell` |
+| contains `motion` (default/fallback for a plain alarm with no sub-type) | `Motion` |
+| anything else | `Other(raw)` |
+
+**Unverified against a live account** (same caveat style as `ezviz-protocols.md` §8.6):
+the exact field name and string spellings of the sub-type in a real `unifiedmsg/list`
+response; whether `get_alarminfo`'s per-device call is still needed as a fallback for
+accounts/firmwares that do not populate the unified list; the real per-call and per-day
+rate limit behaviour (observed only as documented limits, not probed); whether a picture
+URL in the message is directly fetchable with the session header or needs a signed
+one-time URL (`ezviz-protocols.md` §8 describes a comparable pattern for the `encryptkey`
+media call, so the bridge's `events.picture` assumes a similarly-authenticated `GET` and
+the real response will confirm or correct this on the owner's first live run).
+
+## 3. Rate limits and polling interval
+
+- Documented personal-tier limit: 20 calls/min/device, 10 000 calls/day for the whole
+  account (`ezviz-protocols.md` §5.3, **Confirmed** from the pricing page). One
+  `unifiedmsg/list` call per account (not per device) stays far under this even at a 30 s
+  interval (2 880 calls/day for one account).
+- The bridge's poller (§4) starts at 30 s and backs off on error exactly like the existing
+  2-minute device-list poll (`devices.rs`, `POLL_EVERY`) backs off on a failed refresh:
+  doubling, capped at 5 min, reset after a success. This reuses the shape already in the
+  codebase rather than inventing a new backoff policy.
+
+## 4. Where this lands in the bridge
+
+- New module `src/camdeck-bridge-ezviz/src/alarms.rs`: an `AlarmBook` (per-account cache of
+  the newest alarms, newest first, capped at 200 per device, deduplicated by alarm id —
+  mirrors `devices.rs`'s `DeviceBook` shape) plus the poller task that calls `CloudApi`,
+  maps vendor payload to `EventKind` per §2, and feeds new alarms through the same
+  `tokio::sync::mpsc` the account manager already uses for `devices.changed`-style
+  notifications.
+- `CloudApi` gets one new method, `alarms(serial, cursor) -> Vec<CloudAlarm>`, with an
+  `HttpApi` implementation calling `/v3/unifiedmsg/list` and a `FakeApi` implementation
+  returning scripted fixture alarms (so the poller, the dedup and the backoff are testable
+  without a network, the same pattern `api::fake` already uses for login/devices/PTZ).
+- `events.picture` is served by a capped-size fetch (≤ 2 MB decoded, same ceiling as
+  `snapshot.get` in `docs/bridge-protocol.md` §8) through the same `CloudApi` seam; the
+  `FakeApi` path returns a small fixture PNG so tests never touch a network.
+
+## 5. Explicitly out of scope here
+
+- Real MQTT push (§1.4).
+- Per-alarm video clip download (`cloud_video_download` in the CLI reference) — only the
+  still picture is wired up; a "watch the clip" affordance is a later task.
+- LAN/ONVIF motion events (`PullPoint`/`BaseNotification`) — tracked separately; see
+  `docs/recon/ezviz-protocols.md` §6 table row "Events (motion/human)" (`Unknown` on the
+  H8c without an on-device probe). If a LAN camera has a cloud twin, the twin's cloud
+  alarms are shown and no separate ONVIF subscription is added in this change, per the
+  "LAN tile with cloud twin uses the twin's events, no duplicates" rule.

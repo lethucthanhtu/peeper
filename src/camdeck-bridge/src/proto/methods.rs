@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 // ---- Method names -----------------------------------------------------------------------
 
@@ -62,12 +61,16 @@ pub const PTZ_PRESETS_SET: &str = "ptz.presets.set";
 pub const PTZ_PRESETS_REMOVE: &str = "ptz.presets.remove";
 /// `snapshot.get` request.
 pub const SNAPSHOT_GET: &str = "snapshot.get";
-/// `events.subscribe` request [reserved].
+/// `events.subscribe` request (bp §8, v1.1).
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
-/// `events.unsubscribe` request [reserved].
+/// `events.unsubscribe` request.
 pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";
-/// `event` notification [reserved].
-pub const EVENT: &str = "event";
+/// `events.list` request: paged alarm history, newest first.
+pub const EVENTS_LIST: &str = "events.list";
+/// `events.picture` request: the still picture for one alarm.
+pub const EVENTS_PICTURE: &str = "events.picture";
+/// `event.alarm` notification (bridge → core): a new alarm.
+pub const EVENT_ALARM: &str = "event.alarm";
 /// `audio.talk.open` request [reserved].
 pub const AUDIO_TALK_OPEN: &str = "audio.talk.open";
 /// `playback.list` request.
@@ -284,10 +287,10 @@ pub struct PlaybackCaps {
     pub cloud: bool,
 }
 
-/// Event capabilities [reserved].
+/// Event capabilities (ADR-0014).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EventCaps {
-    /// Event kinds such as `motion`.
+    /// Event kinds such as `motion`, `person`, `vehicle`, `sound`, `doorbell`.
     #[serde(default)]
     pub kinds: Vec<String>,
 }
@@ -902,19 +905,21 @@ pub struct PlaybackOpenParams {
     pub key: Option<SecretValue>,
 }
 
-// ---- Events [reserved] (bp §8) ----------------------------------------------------------
+// ---- Events (bp §8, v1.1, ADR-0014) --------------------------------------------------------
 
-/// `events.subscribe` params [reserved].
+/// `events.subscribe` params.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EventsSubscribeParams {
     /// Devices.
     pub device_ids: Vec<String>,
-    /// Event kinds.
+    /// Event kinds (`"motion"`, `"person"`, `"vehicle"`, `"sound"`, `"doorbell"`, or any
+    /// other vendor string); empty means every kind the device reports.
+    #[serde(default)]
     pub kinds: Vec<String>,
 }
 
-/// `events.subscribe` result [reserved].
+/// `events.subscribe` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionParams {
@@ -922,26 +927,76 @@ pub struct SubscriptionParams {
     pub subscription_id: String,
 }
 
-/// `event` notification [reserved].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// `events.unsubscribe` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Event {
+pub struct EventsUnsubscribeParams {
     /// Subscription id.
     pub subscription_id: String,
+}
+
+/// One alarm, shared by `event.alarm`, `events.list` and the fixture (bp §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WireAlarm {
+    /// Alarm id, unique and stable per device for dedup.
+    pub id: String,
     /// Device id.
     pub device_id: String,
-    /// Event kind.
+    /// Event kind (bp §5).
     pub kind: String,
     /// RFC 3339 time.
     pub at: String,
-    /// Kind-specific data.
+    /// Whether `events.picture` has a still for this alarm.
+    #[serde(default)]
+    pub has_picture: bool,
+}
+
+/// `event.alarm` notification (bridge → core).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventAlarm {
+    /// Subscription id from `events.subscribe`.
+    pub subscription_id: String,
+    /// The alarm.
+    pub alarm: WireAlarm,
+}
+
+/// `events.list` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsListParams {
+    /// Device id.
+    pub device_id: String,
+    /// Page size, newest first.
+    pub limit: u32,
+    /// Only alarms strictly older than this (RFC 3339); absent for the newest page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
+    pub before: Option<String>,
+}
+
+/// `events.list` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsListResult {
+    /// Alarms, newest first.
+    pub alarms: Vec<WireAlarm>,
+}
+
+/// `events.picture` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsPictureParams {
+    /// Device id.
+    pub device_id: String,
+    /// Alarm id.
+    pub alarm_id: String,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn wire_names_match_bridge_protocol() {
@@ -1010,6 +1065,18 @@ mod tests {
                 talk: false
             })
         );
+    }
+
+    #[test]
+    fn event_alarm_round_trips_camel_case() {
+        let json = r#"{"subscriptionId":"sub-1","alarm":{"id":"a-1","deviceId":"ezviz:CAM-1",
+            "kind":"person","at":"2026-11-24T10:00:00Z","hasPicture":true}}"#;
+        let e: EventAlarm = serde_json::from_str(json).unwrap();
+        assert_eq!(e.alarm.kind, "person");
+        assert!(e.alarm.has_picture);
+        let back = serde_json::to_value(&e).unwrap();
+        assert_eq!(back["alarm"]["hasPicture"], true);
+        assert_eq!(back["alarm"]["deviceId"], "ezviz:CAM-1");
     }
 
     #[test]

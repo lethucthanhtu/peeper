@@ -11,9 +11,9 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use url::Url;
 
-use crate::caps::{Capabilities, DeviceInfo, StreamId};
+use crate::caps::{Capabilities, DeviceInfo, EventKind, StreamId};
 use crate::error::Error;
-use crate::ids::{DeviceId, PresetId, PresetKey, ProviderId, SessionId};
+use crate::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId, SessionId};
 use crate::secret::SecretString;
 use crate::source::SourceDescriptor;
 
@@ -44,6 +44,19 @@ pub enum ProviderEvent {
     StreamEnded(SessionId),
     /// A bridge's `stream.ended` with `reason == "auth"`; the tile runner asks for a verification code.
     StreamAuthFailed(SessionId),
+    /// A new alarm (ADR-0014). The notification centre appends it and decides whether to
+    /// toast, based on the user's per-camera/per-kind settings.
+    Alarm(AlarmEvent),
+}
+
+/// One alarm as the app sees it, independent of brand (ADR-0014).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlarmEvent {
+    pub id: AlarmId,
+    pub device_id: DeviceId,
+    pub kind: EventKind,
+    pub at: std::time::SystemTime,
+    pub has_picture: bool,
 }
 
 /// A device the user entered by hand (or edited). `Debug` never shows the secret.
@@ -100,6 +113,9 @@ pub trait Device: Send + Sync {
         None
     }
     fn playback(&self) -> Option<&dyn Playback> {
+        None
+    }
+    fn events(&self) -> Option<&dyn Events> {
         None
     }
 }
@@ -215,6 +231,20 @@ pub trait Snapshot: Send + Sync {
     /// Device-side snapshot (ONVIF GetSnapshotUri, bridge `snapshot.get`). Optional:
     /// the default snapshot path encodes a decoded frame.
     fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>>;
+}
+
+/// A device's alarm history (ADR-0014). New alarms arrive as `ProviderEvent::Alarm`;
+/// `list`/`picture` are for the notification centre's history panel and are pull-based.
+pub trait Events: Send + Sync {
+    /// Up to `limit` alarms strictly older than `before` (or the newest if `before` is
+    /// `None`), newest first.
+    fn list(
+        &self,
+        limit: u32,
+        before: Option<std::time::SystemTime>,
+    ) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>>;
+    /// The still picture for one alarm. `NotSupported` if `AlarmEvent::has_picture` was false.
+    fn picture<'a>(&'a self, id: &'a AlarmId) -> BoxFuture<'a, Result<Image, Error>>;
 }
 
 pub trait Discovery: Send + Sync {

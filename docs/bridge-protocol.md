@@ -1,7 +1,7 @@
 # camdeck-bridge/1 — bridge protocol specification
 
 Status: normative, version **1.1** (1.0 on 2026-11-22, revised after design review; 1.1 adds
-device audio capabilities, see §4.2). Source:
+device audio capabilities and the `events` capability, see §4.2). Source:
 [prior-art-and-bridge-protocol §2] (`docs/recon/prior-art-and-bridge-protocol.md`), adopted by
 ADR-0003, ADR-0010 and ADR-0011.
 Machine-readable form: `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json`
@@ -158,6 +158,11 @@ happens anyway.
   `protocolVersion: "1.0"` and reports no `audio` on its devices; the core then maps the
   device to `Capabilities.audio = None` (no speaker button). A 1.0 core talking to a 1.1
   bridge is answered with 1.0 and ignores the extra `audio` values.
+- **1.1** also moves `events.subscribe`/`events.unsubscribe`/`event` (renamed `event.alarm`)
+  from [reserved] to [v1] and adds `events.list`/`events.picture` (ADR-0014). A bridge with
+  no alarms reports no `events` capability and answers every `events.*` method with −32010,
+  which the core treats as "this account has no alarms", the same fallback shape as `audio`
+  above.
 
 ## 5. Common types
 
@@ -339,13 +344,27 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `ptz.presets.list` | `{ deviceId }` → `{ presets: [{ id, name }] }` | [v1] |
 | `ptz.presets.goto` | `{ deviceId, presetId }` → `null` | [v1] |
 | `ptz.presets.set` / `ptz.presets.remove` | `{ deviceId, presetId?, name? }` → `{ presetId }` / `null` | [reserved] |
-| `snapshot.get` | `{ deviceId, maxWidth? }` → `{ mime, data (base64, ≤ 2 MB decoded) }` or `{ mime, url, auth? }` | [v1] |
-| `events.subscribe` | `{ deviceIds, kinds }` → `{ subscriptionId }` | [reserved] |
-| `events.unsubscribe` | `{ subscriptionId }` → `null` | [reserved] |
-| `event` (notification) | `{ subscriptionId, deviceId, kind, at, data? }` | [reserved] |
+| `events.subscribe` | `{ deviceIds, kinds? }` → `{ subscriptionId }` | [v1] (ADR-0014, MINOR-compatible, 1.1) |
+| `events.unsubscribe` | `{ subscriptionId }` → `null` | [v1] |
+| `event.alarm` (notification, bridge → core) | `{ subscriptionId, alarm: Alarm }` | [v1] |
+| `events.list` | `{ deviceId, limit, before? }` → `{ alarms: Alarm[] }`, newest first | [v1] |
+| `events.picture` | `{ deviceId, alarmId }` → `{ mime, data (base64, ≤ 2 MB decoded) }` or `{ mime, url, auth? }`, same shape as `snapshot.get`'s result | [v1] |
 | `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved]: `audio.talk` stays `false` in every bridge, so it is never called |
 | `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |
 | `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName?, key? }` → descriptor like `stream.open` | [v1] |
+
+An `Alarm` is `{ id, deviceId, kind, at, hasPicture }`. `kind` is one of `motion`, `person`,
+`vehicle`, `sound`, `doorbell`, or another vendor string the core does not yet name (shown as
+`Other` on the core side, ADR-0014). `id` is unique and stable per device, so the core can
+dedup an alarm it already has (for example after a reconnect replays recent history).
+`events.subscribe` with an empty `deviceIds` subscribes to every device of the account; an
+empty `kinds` subscribes to every kind the device reports. The core subscribes once, with
+both empty, right after `account.connect` succeeds, and never calls `events.unsubscribe` in
+v1 (the subscription ends when the bridge process does). A bridge MAY ignore `deviceIds`/
+`kinds` it does not distinguish and send every alarm regardless; the core filters again
+client-side against the user's per-camera/per-kind settings. A bridge with no alarms
+(`capabilities.events` absent) answers every `events.*` method with −32010, which the core
+treats as "this account has no alarms" and does not retry.
 
 `from` and `to` are RFC 3339 UTC strings. `source` is `"sd"` (default) or `"cloud"`; a bridge
 without it answers −32010. `playback.list` returns the recorded segments clipped to the
@@ -377,9 +396,14 @@ on release. The bridge's own timeout is only the safety net.
 | `Ptz::continuous_move/stop` | `ptz.move` (repeated) / `ptz.stop` |
 | `Ptz::presets/goto_preset` | `ptz.presets.list` / `ptz.presets.goto` |
 | `Snapshot::snapshot` | `snapshot.get` |
+| `Events::list/picture` | `events.list` / `events.picture` |
+| `ProviderEvent::Alarm` | `event.alarm` (after an implicit `events.subscribe` to every device/kind at account connect) |
 | `BridgeProvider` login/account methods (inherent, not a core trait) | `login.*`, `account.*` |
 
-v1 has no `Events` core trait; `events.*` stays reserved.
+ADR-0014: `events.*` moved from reserved to v1 once `camdeck-bridge-ezviz` had a real
+implementation to call it. The core subscribes to every device and kind right after
+`account.connect` succeeds; there is no per-tile subscribe/unsubscribe in v1 (the UI's
+per-camera/per-kind notification settings filter client-side, not at the bridge).
 
 ## 10. Errors
 

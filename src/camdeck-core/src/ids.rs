@@ -79,6 +79,11 @@ string_id!(
     /// Key of a LAN preset in the preset table.
     PresetKey
 );
+string_id!(
+    /// An alarm as a bridge or LAN provider names it; unique per device, stable across
+    /// polls so the poller can dedup (ADR-0014).
+    AlarmId
+);
 
 impl DeviceId {
     pub fn lan(uuid: &str) -> Self {

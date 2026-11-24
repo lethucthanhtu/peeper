@@ -108,9 +108,20 @@ pub fn schema_json() -> String {
         ),
         (
             EVENTS_UNSUBSCRIBE,
-            request::<SubscriptionParams, ()>(&mut g),
+            request::<EventsUnsubscribeParams, ()>(&mut g),
         ),
-        (EVENT, notification::<Event>(&mut g, BRIDGE_TO_CORE)),
+        (
+            EVENTS_LIST,
+            request::<EventsListParams, EventsListResult>(&mut g),
+        ),
+        (
+            EVENTS_PICTURE,
+            request::<EventsPictureParams, SnapshotGetResult>(&mut g),
+        ),
+        (
+            EVENT_ALARM,
+            notification::<EventAlarm>(&mut g, BRIDGE_TO_CORE),
+        ),
         (AUDIO_TALK_OPEN, request::<Value, Value>(&mut g)),
         (
             PLAYBACK_LIST,
@@ -251,7 +262,9 @@ mod tests {
             SNAPSHOT_GET,
             EVENTS_SUBSCRIBE,
             EVENTS_UNSUBSCRIBE,
-            EVENT,
+            EVENTS_LIST,
+            EVENTS_PICTURE,
+            EVENT_ALARM,
             AUDIO_TALK_OPEN,
             PLAYBACK_LIST,
             PLAYBACK_OPEN,

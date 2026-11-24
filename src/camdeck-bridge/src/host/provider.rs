@@ -16,13 +16,13 @@ use camdeck_core::caps::{
     PlaybackCaps, PtzCaps, SnapshotCaps, StreamId, StreamInfo,
 };
 use camdeck_core::error::Error;
-use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
+use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
-    BoxFuture, Device, DeviceSpec, Image, LiveStream, Playback, PlaybackSegment, PlaybackSource,
-    Preset, Provider, ProviderCapabilities, ProviderEvent, ProviderHealth, Ptz, PtzVelocity,
-    Snapshot, StreamSession,
+    AlarmEvent, BoxFuture, Device, DeviceSpec, Events, Image, LiveStream, Playback,
+    PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities, ProviderEvent,
+    ProviderHealth, Ptz, PtzVelocity, Snapshot, StreamSession,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -35,10 +35,12 @@ use super::rpc::{RpcClient, default_timeout};
 use super::supervisor::{AccountReplay, BridgeState, SupervisorHandle};
 use crate::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, CredentialsUpdated, DeviceIdParams,
-    DevicesList, DevicesListParams, LoginCancelParams, LoginStartParams, LoginSubmitParams,
-    LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams, PresetGoto,
-    PresetsList, PtzMoveParams, SecretValue, SessionParams, SnapshotGetParams, SnapshotGetResult,
-    StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireCodec, WireDevice,
+    DevicesList, DevicesListParams, EventAlarm, EventsListParams, EventsListResult,
+    EventsPictureParams, EventsSubscribeParams, LoginCancelParams, LoginStartParams,
+    LoginSubmitParams, LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams,
+    PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams, SnapshotGetParams,
+    SnapshotGetResult, StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm,
+    WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -294,6 +296,7 @@ impl BridgeProvider {
         self.inner
             .call::<_, Value>(m::ACCOUNT_CONNECT, params)
             .await?;
+        self.inner.subscribe_events().await;
         Ok(())
     }
 
@@ -402,6 +405,8 @@ impl Inner {
                 };
                 if let Err(e) = self.call::<_, Value>(m::ACCOUNT_CONNECT, params).await {
                     tracing::warn!(account = %account_id, error = %e, "account.connect after login failed");
+                } else {
+                    self.subscribe_events().await;
                 }
                 Ok(LoginStep::Complete {
                     login_id,
@@ -473,6 +478,36 @@ impl Inner {
     fn emit(&self, ev: ProviderEvent) {
         // No subscribers is fine.
         let _ = self.events.send(ev);
+    }
+
+    /// Subscribes to every device and kind of every account (bp §8, ADR-0014). Best effort:
+    /// a bridge with no `events` capability answers −32010, which is not an error worth
+    /// surfacing since most accounts simply have no alarms.
+    async fn subscribe_events(&self) {
+        let params = EventsSubscribeParams {
+            device_ids: Vec::new(),
+            kinds: Vec::new(),
+        };
+        if let Err(e) = self
+            .call::<_, Value>(m::EVENTS_SUBSCRIBE, params)
+            .await
+        {
+            tracing::debug!(error = %e, "events.subscribe not available");
+        }
+    }
+
+    /// Maps a [`WireAlarm`] to the core's brand-blind [`AlarmEvent`]. The device id must
+    /// carry this bridge's prefix (bp §5); any other error is `Protocol`, never panics,
+    /// since the payload comes from an untrusted bridge process.
+    fn map_alarm(&self, a: &WireAlarm) -> Result<AlarmEvent, Error> {
+        Ok(AlarmEvent {
+            id: AlarmId::new(a.id.clone()),
+            device_id: self.device_id(&a.device_id)?,
+            kind: EventKind::from(a.kind.as_str()),
+            at: parse_rfc3339(&a.at)
+                .ok_or_else(|| Error::Protocol(format!("invalid alarm time {:?}", a.at)))?,
+            has_picture: a.has_picture,
+        })
     }
 
     fn device_id(&self, wire_id: &str) -> Result<DeviceId, Error> {
@@ -575,6 +610,13 @@ async fn on_notification(inner: &Inner, method: &str, params: Value) {
                 Err(_) => tracing::warn!("malformed account.credentialsUpdated"),
             }
         }
+        m::EVENT_ALARM => match serde_json::from_value::<EventAlarm>(params) {
+            Ok(note) => match inner.map_alarm(&note.alarm) {
+                Ok(alarm) => inner.emit(ProviderEvent::Alarm(alarm)),
+                Err(e) => tracing::warn!(error = %e, "malformed event.alarm"),
+            },
+            Err(e) => tracing::warn!(error = %e, "malformed event.alarm"),
+        },
         _ => {}
     }
 }
@@ -733,14 +775,7 @@ fn map_caps(d: &WireDevice) -> Capabilities {
             cloud: p.cloud,
         }),
         events: c.events.as_ref().map(|e| EventCaps {
-            kinds: e
-                .kinds
-                .iter()
-                .map(|k| match k.as_str() {
-                    "motion" => EventKind::Motion,
-                    other => EventKind::Other(other.into()),
-                })
-                .collect(),
+            kinds: e.kinds.iter().map(|k| EventKind::from(k.as_str())).collect(),
         }),
         probed_at: Some(SystemTime::now()),
     }
@@ -794,6 +829,10 @@ impl Device for BridgeDevice {
             .playback
             .is_some_and(|p| p.sd || p.cloud)
             .then_some(self as &dyn Playback)
+    }
+
+    fn events(&self) -> Option<&dyn Events> {
+        self.caps.events.is_some().then_some(self as &dyn Events)
     }
 }
 
@@ -1099,6 +1138,51 @@ impl Snapshot for BridgeDevice {
                 // Fetching over HTTP is not part of v1.
                 SnapshotGetResult::Url { .. } => Err(Error::NotSupported {
                     capability: CapabilityKind::Snapshot,
+                }),
+            }
+        })
+    }
+}
+
+impl Events for BridgeDevice {
+    fn list(
+        &self,
+        limit: u32,
+        before: Option<SystemTime>,
+    ) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>> {
+        Box::pin(async move {
+            let params = EventsListParams {
+                device_id: self.wire_id.clone(),
+                limit,
+                before: before.map(format_rfc3339).transpose()?,
+            };
+            let res: EventsListResult = self.call(m::EVENTS_LIST, params).await?;
+            res.alarms
+                .iter()
+                .map(|a| self.inner.map_alarm(a))
+                .collect()
+        })
+    }
+
+    fn picture<'a>(&'a self, id: &'a AlarmId) -> BoxFuture<'a, Result<Image, Error>> {
+        Box::pin(async move {
+            let params = EventsPictureParams {
+                device_id: self.wire_id.clone(),
+                alarm_id: id.as_str().to_owned(),
+            };
+            match self.call(m::EVENTS_PICTURE, params).await? {
+                SnapshotGetResult::Inline { mime, data } => {
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(data)
+                        .map_err(|e| Error::Protocol(format!("alarm picture data: {e}")))?;
+                    Ok(Image {
+                        mime: static_mime(&mime),
+                        bytes,
+                    })
+                }
+                // Fetching over HTTP is not part of v1.
+                SnapshotGetResult::Url { .. } => Err(Error::NotSupported {
+                    capability: CapabilityKind::Events,
                 }),
             }
         })
