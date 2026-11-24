@@ -596,16 +596,16 @@ impl Sup {
                     }
                     Watched::Failed { reason, message } => {
                         why = (reason, message);
-                        if let Job::Playback { begin, end } = spec.job {
-                            if let Some(delivered) = last_ts {
-                                let resume_begin = (delivered - PLAYBACK_RESPAWN_OVERLAP_SECS)
-                                    .max(begin)
-                                    .min(end - 1);
-                                spec.job = Job::Playback {
-                                    begin: resume_begin,
-                                    end,
-                                };
-                            }
+                        if let Job::Playback { begin, end } = spec.job
+                            && let Some(delivered) = last_ts
+                        {
+                            let resume_begin = (delivered - PLAYBACK_RESPAWN_OVERLAP_SECS)
+                                .max(begin)
+                                .min(end - 1);
+                            spec.job = Job::Playback {
+                                begin: resume_begin,
+                                end,
+                            };
                         }
                     }
                 }
