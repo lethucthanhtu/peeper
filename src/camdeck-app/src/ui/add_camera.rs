@@ -327,7 +327,7 @@ pub fn capabilities_summary(c: &Capabilities) -> String {
     if c.snapshot.is_some() {
         parts.push(i18n::t(Key::CapSnapshot).to_owned());
     }
-    if c.audio.is_some() {
+    if c.audio.is_some_and(|a| a.listen) {
         parts.push(i18n::t(Key::CapAudio).to_owned());
     }
     if parts.is_empty() {

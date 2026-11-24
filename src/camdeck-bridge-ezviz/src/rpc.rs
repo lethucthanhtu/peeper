@@ -38,8 +38,9 @@ use crate::ptz::{PtzController, clamp_timeout, plan};
 use crate::session::{Accounts, Notify, rpc_err};
 use crate::stream::{HelperCmd, StreamManager};
 
-/// The only protocol version this bridge speaks.
-pub const PROTOCOL_VERSION: &str = "1.0";
+/// The newest protocol version this bridge speaks. 1.1 adds the `audio` capability; a core
+/// that offers only 1.0 is answered with 1.0 and ignores the extra field.
+pub const PROTOCOL_VERSION: &str = "1.1";
 /// The only login flow this bridge offers.
 const LOGIN_FLOW: &str = "user_input";
 
@@ -394,7 +395,7 @@ fn initialize(p: &Value) -> Result<Value, RpcError> {
     }
     let Some(best) = best else {
         let mut e = RpcError::new(INCOMPATIBLE, "no common protocol version");
-        e.data = Some(json!({"supported": [PROTOCOL_VERSION]}));
+        e.data = Some(json!({"supported": [PROTOCOL_VERSION, "1.0"]}));
         return Err(e);
     };
     let chosen = if best <= ours { best } else { ours };
@@ -407,6 +408,7 @@ fn initialize(p: &Value) -> Result<Value, RpcError> {
             "live": {"kinds": ["pipe"]},
             "ptz": {"continuous": true, "presets": true},
             "snapshot": false,
+            "audio": {"listen": true, "talk": false},
             "playback": {"sd": true, "cloud": false}
         }
     }))
@@ -419,7 +421,17 @@ mod tests {
     #[test]
     fn initialize_picks_the_highest_common_version() {
         let r = initialize(&json!({"protocolVersions": ["1.1", "1.0"]})).unwrap();
-        assert_eq!(r["protocolVersion"], "1.0");
+        assert_eq!(r["protocolVersion"], "1.1");
+        let r = initialize(&json!({"protocolVersions": ["1.2", "1.0"]})).unwrap();
+        assert_eq!(
+            r["protocolVersion"], "1.1",
+            "the lower of the offer and ours"
+        );
+        let r = initialize(&json!({"protocolVersions": ["1.0"]})).unwrap();
+        assert_eq!(r["protocolVersion"], "1.0", "a 1.0 core still works");
+        assert_eq!(r["capabilities"]["audio"]["listen"], true);
+        assert_eq!(r["capabilities"]["audio"]["talk"], false);
+        let r = initialize(&json!({"protocolVersions": ["1.1", "1.0"]})).unwrap();
         assert_eq!(r["bridge"]["id"], "ezviz");
         assert_eq!(r["capabilities"]["snapshot"], false);
         assert_eq!(r["capabilities"]["live"]["kinds"], json!(["pipe"]));
@@ -431,7 +443,7 @@ mod tests {
     fn initialize_rejects_another_major() {
         let e = initialize(&json!({"protocolVersions": ["2.0"]})).unwrap_err();
         assert_eq!(e.code, INCOMPATIBLE);
-        assert_eq!(e.data.unwrap()["supported"], json!(["1.0"]));
+        assert_eq!(e.data.unwrap()["supported"], json!(["1.1", "1.0"]));
         let e = initialize(&json!({})).unwrap_err();
         assert_eq!(e.code, INVALID_PARAMS);
     }

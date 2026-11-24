@@ -3,4 +3,4 @@ name = "EZVIZ"
 version = "0.1.0"
 exec = "camdeck-bridge-ezviz.exe"
 brands = ["EZVIZ"]
-protocol = { min = "1.0", max = "1.0" }
+protocol = { min = "1.0", max = "1.1" }

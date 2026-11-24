@@ -18,7 +18,7 @@ fn bridge_manifest_is_discovered() {
     assert_eq!(manifest.name, "EZVIZ");
     assert_eq!(manifest.brands, ["EZVIZ"]);
     assert_eq!(manifest.protocol.min, "1.0");
-    assert_eq!(manifest.protocol.max, "1.0");
+    assert_eq!(manifest.protocol.max, "1.1");
     assert_eq!(
         manifest.exec.file_name().and_then(|n| n.to_str()),
         Some("camdeck-bridge-ezviz.exe")

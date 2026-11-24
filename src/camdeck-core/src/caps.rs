@@ -96,7 +96,9 @@ pub struct Capabilities {
     pub live: Option<LiveCaps>,
     pub ptz: Option<PtzCaps>,
     pub snapshot: Option<SnapshotCaps>,
-    /// v1: reported, not used by the UI.
+    /// The UI uses `listen` to show the speaker button (ADR-0015). `talk` is reported
+    /// false for now: push-to-talk is not shipped (the EZVIZ H8c has no documented LAN
+    /// backchannel).
     pub audio: Option<AudioCaps>,
     /// v1: always None for `lan`.
     pub playback: Option<PlaybackCaps>,

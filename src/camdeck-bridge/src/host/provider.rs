@@ -1413,4 +1413,25 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn audio_caps_are_mapped_and_an_old_bridge_has_none() {
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"ezviz:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"audio":{"listen":true,"talk":false}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            map_caps(&w).audio,
+            Some(AudioCaps {
+                listen: true,
+                talk: false
+            })
+        );
+        // A 1.0 bridge sends no `audio` field at all.
+        let old: WireDevice = serde_json::from_str(
+            r#"{"id":"ezviz:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"playback":{"sd":true,"cloud":false}}}"#,
+        )
+        .unwrap();
+        assert_eq!(map_caps(&old).audio, None);
+    }
 }

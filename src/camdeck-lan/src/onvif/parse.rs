@@ -247,6 +247,8 @@ pub struct Profile {
     pub height: Option<u32>,
     pub codec: Option<Codec>,
     pub has_ptz: bool,
+    /// The profile carries an audio source or encoder configuration (the camera has a microphone).
+    pub has_audio: bool,
 }
 
 fn codec(s: &str) -> Option<Codec> {
@@ -257,8 +259,17 @@ fn codec(s: &str) -> Option<Codec> {
     }
 }
 
-/// Media1 (`VideoEncoderConfiguration`, `PTZConfiguration`) or Media2
-/// (`Configurations/VideoEncoder`, `Configurations/PTZ`) profiles.
+/// Profile children that mean the camera has a microphone: Media1 configurations and Media2
+/// `Configurations/*` entries.
+const AUDIO_NODES: [&str; 4] = [
+    "AudioEncoderConfiguration",
+    "AudioSourceConfiguration",
+    "AudioEncoder",
+    "AudioSource",
+];
+
+/// Media1 (`VideoEncoderConfiguration`, `PTZConfiguration`, `AudioEncoderConfiguration`) or Media2
+/// (`Configurations/VideoEncoder`, `Configurations/PTZ`, `Configurations/AudioEncoder`) profiles.
 pub fn parse_profiles(xml: &[u8]) -> Vec<Profile> {
     let Ok(root) = parse_tree(xml) else {
         return Vec::new();
@@ -277,6 +288,7 @@ pub fn parse_profiles(xml: &[u8]) -> Vec<Profile> {
                 height: res.and_then(|r| r.find_num("Height")),
                 codec: enc.and_then(|e| e.find_text("Encoding")).and_then(codec),
                 has_ptz: p.find("PTZConfiguration").is_some() || p.find("PTZ").is_some(),
+                has_audio: AUDIO_NODES.iter().any(|n| p.find(n).is_some()),
             })
         })
         .collect()
@@ -494,6 +506,31 @@ mod tests {
         assert!(p2[0].has_ptz);
         assert_eq!(p2[1].codec, Some(Codec::H264));
         assert_eq!(p2[1].height, Some(360));
+    }
+
+    const AUDIO_MEDIA1: &[u8] = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trt:GetProfilesResponse><trt:Profiles token="P1" fixed="true"><tt:Name>main</tt:Name><tt:VideoEncoderConfiguration token="V1"><tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>1920</tt:Width><tt:Height>1080</tt:Height></tt:Resolution></tt:VideoEncoderConfiguration><tt:AudioSourceConfiguration token="AS1"><tt:SourceToken>A</tt:SourceToken></tt:AudioSourceConfiguration><tt:AudioEncoderConfiguration token="AE1"><tt:Encoding>G711</tt:Encoding></tt:AudioEncoderConfiguration></trt:Profiles><trt:Profiles token="P2" fixed="true"><tt:Name>sub</tt:Name><tt:VideoEncoderConfiguration token="V2"><tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>640</tt:Width><tt:Height>360</tt:Height></tt:Resolution></tt:VideoEncoderConfiguration></trt:Profiles></trt:GetProfilesResponse></s:Body></s:Envelope>"#;
+
+    const AUDIO_MEDIA2: &[u8] = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:GetProfilesResponse><tr2:Profiles token="P1" fixed="true"><tr2:Name>main</tr2:Name><tr2:Configurations><tr2:VideoEncoder token="V1"><tt:Encoding>H265</tt:Encoding><tt:Resolution><tt:Width>2560</tt:Width><tt:Height>1440</tt:Height></tt:Resolution></tr2:VideoEncoder><tr2:AudioEncoder token="AE1"><tt:Encoding>AAC</tt:Encoding></tr2:AudioEncoder></tr2:Configurations></tr2:Profiles></tr2:GetProfilesResponse></s:Body></s:Envelope>"#;
+
+    #[test]
+    fn profiles_with_audio_configuration_are_flagged() {
+        let p1 = parse_profiles(AUDIO_MEDIA1);
+        assert_eq!(p1.len(), 2);
+        assert!(p1[0].has_audio);
+        assert!(!p1[1].has_audio);
+        let p2 = parse_profiles(AUDIO_MEDIA2);
+        assert_eq!(p2.len(), 1);
+        assert!(p2[0].has_audio);
+    }
+
+    #[test]
+    fn profiles_without_audio_configuration_are_not_flagged() {
+        for p in parse_profiles(fixture!("profiles_media1.xml"))
+            .into_iter()
+            .chain(parse_profiles(fixture!("profiles_media2.xml")))
+        {
+            assert!(!p.has_audio, "{}", p.token);
+        }
     }
 
     #[test]

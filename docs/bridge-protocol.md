@@ -1,6 +1,7 @@
 # camdeck-bridge/1 — bridge protocol specification
 
-Status: normative, version **1.0** (2026-11-22, revised after design review). Source:
+Status: normative, version **1.1** (1.0 on 2026-11-22, revised after design review; 1.1 adds
+device audio capabilities, see §4.2). Source:
 [prior-art-and-bridge-protocol §2] (`docs/recon/prior-art-and-bridge-protocol.md`), adopted by
 ADR-0003, ADR-0010 and ADR-0011.
 Machine-readable form: `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json`
@@ -40,7 +41,7 @@ Each bridge lives in `<camdeck.exe dir>\bridges\<id>\` with a `bridge.toml`:
 id = "fake"                       # [a-z0-9-]{1,32}, unique, used in device ids
 name = "CamDeck fake bridge"
 version = "1.0.0"                 # bridge's own semver
-protocol = { min = "1.0", max = "1.0" }
+protocol = { min = "1.0", max = "1.1" }
 exec = "camdeck-bridge-fake.exe"  # relative to the manifest directory
 brands = ["Fake"]                 # display only
 memory_limit_mb = 128             # optional; the core caps it at 256
@@ -104,7 +105,7 @@ Request params:
 
 ```json
 {
-  "protocolVersions": ["1.0"],
+  "protocolVersions": ["1.1", "1.0"],
   "core": { "name": "CamDeck", "version": "0.1.0" },
   "locale": "vi-VN",
   "dataDir": "E:\\Applications\\CamDeck\\data\\bridges\\fake",
@@ -119,7 +120,7 @@ Result:
 
 ```json
 {
-  "protocolVersion": "1.0",
+  "protocolVersion": "1.1",
   "bridge": { "id": "fake", "name": "CamDeck fake bridge", "version": "1.0.0" },
   "capabilities": {
     "account": { "loginFlows": ["user_input"], "multiAccount": false },
@@ -127,7 +128,7 @@ Result:
     "live": { "kinds": ["rtsp"] },
     "ptz": { "continuous": true, "presets": true, "absolute": false, "relative": false },
     "snapshot": true,
-    "audio": { "listen": false, "talk": false },
+    "audio": { "listen": true, "talk": false },
     "playback": { "sd": false, "cloud": false },
     "events": { "kinds": ["motion"] }
   }
@@ -148,6 +149,15 @@ happens anyway.
   codes. Anything else is a MAJOR change.
 - Receivers ignore unknown fields (§3). A sender MUST NOT rely on the peer understanding a
   field introduced in a MINOR above the negotiated one.
+- **1.1** gives the audio capability fields a meaning: `capabilities.audio` of `initialize`
+  and the optional `audio: { listen, talk }` of a `WireDevice` (§6). `listen: true` means the
+  stream's records may include audio (types `4`, `5`, `6`, §7.3) and the core may play them
+  (ADR-0015). `talk` stays `false` in every bridge: `audio.talk.open` remains reserved (§8).
+  The fields existed in 1.0 but were always `false` or absent.
+  **Compatibility:** a core offers `["1.1", "1.0"]`. A bridge that only knows 1.0 answers
+  `protocolVersion: "1.0"` and reports no `audio` on its devices; the core then maps the
+  device to `Capabilities.audio = None` (no speaker button). A 1.0 core talking to a 1.1
+  bridge is answered with 1.0 and ignores the extra `audio` values.
 
 ## 5. Common types
 
@@ -333,7 +343,7 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `events.subscribe` | `{ deviceIds, kinds }` → `{ subscriptionId }` | [reserved] |
 | `events.unsubscribe` | `{ subscriptionId }` → `null` | [reserved] |
 | `event` (notification) | `{ subscriptionId, deviceId, kind, at, data? }` | [reserved] |
-| `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved] |
+| `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved]: `audio.talk` stays `false` in every bridge, so it is never called |
 | `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |
 | `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName?, key? }` → descriptor like `stream.open` | [v1] |
 
@@ -480,7 +490,7 @@ in CI.
 
 ## Appendix A. Reference bridge: EZVIZ
 
-`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no field and no error code, so the protocol stays at 1.x. It implements the `pipe` descriptor (§7.3), `stream.*` and `playback.*`. This appendix only records the values it chooses within the protocol.
+`camdeck-bridge-ezviz` is the first real bridge. It uses `camdeck-bridge/1` as written above. It adds no field and no error code of its own; it needs protocol 1.1 only to report `audio.listen` (§4.2). It implements the `pipe` descriptor (§7.3), `stream.*` and `playback.*`. This appendix only records the values it chooses within the protocol.
 
 Manifest: `id = "ezviz"`, `exec = "camdeck-bridge-ezviz.exe"`, installed at `<camdeck.exe dir>\bridges\ezviz\` (architecture §2.2).
 
@@ -515,6 +525,8 @@ When EZVIZ asks for a second factor, `login.submit` returns a second `user_input
 **PTZ.** `ptz.move` follows §8 and keeps the safety rule: `timeoutMs` defaults to 1000 and is clamped to 100..=10000. The bridge sends the stop command itself when the timer ends. `ptz.stop` stops at once. The vector's dominant axis picks the direction, and its magnitude maps to EZVIZ speed 1..=10 (pyezvizapi's range).
 
 **Presets.** The bridge implements the preset methods, so `initialize` reports `presets: true`, but no public source documents a cloud preset endpoint. With the real cloud every device therefore reports `ptz.presets: false`, and the preset methods return `NOT_SUPPORTED`. Only `--fake` fixtures have presets.
+
+**Audio.** The helper's PS stream carries G.711 or AAC audio next to the video. The bridge reports `audio: { listen: true, talk: false }` for every camera, because the EZVIZ device list has no audio flag. Audio records use the same PTS clock as video (§7.3). Talk is not offered: the H8c has no documented LAN backchannel (`docs/recon/ezviz-talk.md`).
 
 **Live and SD playback.** Media comes from the separate 32-bit helper `ezviz-cas.exe` next to the bridge. The bridge spawns one helper per stream session (`live`, or `playback --begin --end` in unix seconds, or `search` for `playback.list`). It sends the request (session ids, feature code, serial, channel, stream) as one JSON line on the helper's stdin, never in argv or the environment. The helper connects to the core's pipe and writes §7.3 records. The bridge reads only the first line of its stderr (fixed text, secrets scrubbed, at most 160 characters) for the `message` of `stream.ended`.
 

@@ -85,7 +85,9 @@ const BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
 const BACKOFF_JITTER: f64 = 0.2;
 /// How long shutdown waits for the stderr log to be flushed.
 const LOG_FLUSH: Duration = Duration::from_secs(2);
-const PROTOCOL_VERSION: &str = "1.0";
+/// Versions offered in `initialize`, newest first. 1.1 adds the device `audio` capability;
+/// a bridge that only speaks 1.0 answers 1.0 and simply omits the field.
+const PROTOCOL_VERSIONS: [&str; 2] = ["1.1", "1.0"];
 const STATE_HISTORY: usize = 64;
 const NOTE_BUFFER: usize = 256;
 
@@ -410,7 +412,7 @@ impl Actor {
     ) -> Outcome {
         let id = self.manifest.id.clone();
         let params = InitializeParams {
-            protocol_versions: vec![PROTOCOL_VERSION.to_owned()],
+            protocol_versions: PROTOCOL_VERSIONS.map(str::to_owned).to_vec(),
             core: CoreInfo {
                 name: "CamDeck".to_owned(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -1139,7 +1141,7 @@ mod tests {
         ];
         assert_eq!(p.methods(), order);
         let seen = p.seen.lock().unwrap().clone();
-        assert_eq!(seen[0].1["protocolVersions"], json!(["1.0"]));
+        assert_eq!(seen[0].1["protocolVersions"], json!(["1.1", "1.0"]));
         assert_eq!(
             seen[2].1,
             json!({"accountId": "acc-1", "credentials": {"token": {"secret": "FAKE-TOKEN"}}})

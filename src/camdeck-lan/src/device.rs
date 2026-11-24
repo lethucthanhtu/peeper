@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use camdeck_core::caps::{
-    Capabilities, CapabilityKind, Codec, DeviceInfo, LiveCaps, PtzCaps, SnapshotCaps, StreamId,
-    StreamInfo,
+    AudioCaps, Capabilities, CapabilityKind, Codec, DeviceInfo, LiveCaps, PtzCaps, SnapshotCaps,
+    StreamId, StreamInfo,
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, PresetKey, SessionId};
@@ -302,6 +302,7 @@ impl LanDevice {
             live: Some(LiveCaps { streams }),
             ptz,
             snapshot,
+            audio: audio_caps(&profiles),
             probed_at: Some(SystemTime::now()),
             ..Capabilities::default()
         };
@@ -515,6 +516,15 @@ fn preset_streams(spec: &DeviceSpec) -> Vec<StreamInfo> {
     streams
 }
 
+/// Listen is offered when any ONVIF profile carries an audio configuration. Push-to-talk is
+/// not shipped, so `talk` stays false.
+fn audio_caps(profiles: &[Profile]) -> Option<AudioCaps> {
+    profiles.iter().any(|p| p.has_audio).then_some(AudioCaps {
+        listen: true,
+        talk: false,
+    })
+}
+
 fn default_caps(spec: &DeviceSpec) -> Capabilities {
     Capabilities {
         live: Some(LiveCaps {
@@ -625,7 +635,28 @@ impl Snapshot for LanDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::check_host;
+    use super::{audio_caps, check_host};
+    use crate::onvif::parse::Profile;
+
+    fn profile(has_audio: bool) -> Profile {
+        Profile {
+            token: "P".to_owned(),
+            width: None,
+            height: None,
+            codec: None,
+            has_ptz: false,
+            has_audio,
+        }
+    }
+
+    #[test]
+    fn audio_caps_follow_the_profiles() {
+        assert_eq!(audio_caps(&[]), None);
+        assert_eq!(audio_caps(&[profile(false), profile(false)]), None);
+        let caps = audio_caps(&[profile(false), profile(true)]).unwrap();
+        assert!(caps.listen);
+        assert!(!caps.talk);
+    }
 
     #[test]
     fn hosts_are_checked_and_ipv6_bracketed() {

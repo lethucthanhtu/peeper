@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{
-    DeviceCapabilities, DeviceLiveCaps, PlaybackCaps, PtzCaps, WireCodec, WireDevice, WireStream,
+    AudioCaps, DeviceCapabilities, DeviceLiveCaps, PlaybackCaps, PtzCaps, WireCodec, WireDevice,
+    WireStream,
 };
 use tokio::time::Instant;
 
@@ -39,6 +40,9 @@ pub fn serial_of(device_id: &str) -> Option<&str> {
 
 /// A camera as the core sees it. Remote live (`main` and `sub`) and SD-card playback come
 /// through the media helper; there is no snapshot (the cloud has no still-picture call).
+/// Audio: the remote PS stream carries the camera's audio track, so `listen` is reported
+/// for every camera; `talk` stays false (no two-way audio call in this bridge, and
+/// `audio.talk.open` answers not supported).
 pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
     WireDevice {
         id: device_id(&d.serial),
@@ -71,6 +75,10 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                 cloud: false,
             }),
             snapshot: false,
+            audio: Some(AudioCaps {
+                listen: true,
+                talk: false,
+            }),
             ..DeviceCapabilities::default()
         },
     }
@@ -275,6 +283,15 @@ mod tests {
         assert!(pb.sd && !pb.cloud);
         let fixed = to_wire("ezv-1", &fixed("S2"));
         assert!(fixed.capabilities.ptz.is_none());
+    }
+
+    #[test]
+    fn every_camera_reports_listen_but_not_talk() {
+        for d in [cam("S1", "Hall"), fixed("S2")] {
+            let audio = to_wire("ezv-1", &d).capabilities.audio.expect("audio caps");
+            assert!(audio.listen, "the remote stream carries audio");
+            assert!(!audio.talk, "no push-to-talk");
+        }
     }
 
     #[test]

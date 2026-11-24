@@ -981,6 +981,38 @@ mod tests {
     }
 
     #[test]
+    fn device_audio_caps_round_trip_and_default_to_absent() {
+        let with: DeviceCapabilities =
+            serde_json::from_str(r#"{"audio":{"listen":true,"talk":false}}"#).unwrap();
+        assert_eq!(
+            with.audio,
+            Some(AudioCaps {
+                listen: true,
+                talk: false
+            })
+        );
+        let v = serde_json::to_value(&with).unwrap();
+        assert_eq!(
+            v["audio"],
+            serde_json::json!({"listen": true, "talk": false})
+        );
+        // A 1.0 bridge sends no `audio`; it stays absent and is not serialized back.
+        let old: DeviceCapabilities = serde_json::from_str(r#"{"snapshot":false}"#).unwrap();
+        assert_eq!(old.audio, None);
+        assert!(serde_json::to_value(&old).unwrap().get("audio").is_none());
+        // A missing flag inside `audio` means false.
+        let partial: DeviceCapabilities =
+            serde_json::from_str(r#"{"audio":{"listen":true}}"#).unwrap();
+        assert_eq!(
+            partial.audio,
+            Some(AudioCaps {
+                listen: true,
+                talk: false
+            })
+        );
+    }
+
+    #[test]
     fn bp_examples_parse() {
         let r: InitializeResult = serde_json::from_str(
             r#"{"protocolVersion":"1.0","bridge":{"id":"fake","name":"F","version":"1.0.0"},
