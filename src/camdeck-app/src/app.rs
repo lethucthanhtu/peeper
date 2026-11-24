@@ -5,8 +5,9 @@
 //! [`apply`] executes them. Tiles start on the first frame; bridges after the first painted
 //! frame so the window appears before any bridge process launches.
 //!
-//! At startup the composition root installs the dialog services with [`install_dialogs`]
-//! and offers the Studio import once with [`CamDeckApp::offer_import`].
+//! At startup the composition root offers the Studio import once with
+//! [`CamDeckApp::offer_import`]. Dialog services are passed explicitly per frame via
+//! [`ui::DialogContext`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,45 +19,8 @@ use camdeck_core::traits::Discovery;
 
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
-use crate::ui::{self, add_camera, bridges, import, settings};
+use crate::ui::{self, DialogContext, bridges, import};
 use crate::wiring::{Runtime, apply};
-
-/// Installs the services of the settings, add-camera, import and bridges dialogs; without
-/// them each dialog shows "Chưa sẵn sàng".
-pub fn install_dialogs(ctx: &egui::Context, rt: &Runtime, discovery: Option<Arc<dyn Discovery>>) {
-    let dir = rt.config.data_dir().clone();
-    settings::install(
-        ctx,
-        settings::SettingsServices {
-            data_dir: dir.root().to_path_buf(),
-        },
-    );
-    add_camera::install(
-        ctx,
-        add_camera::AddCameraServices {
-            store: rt.store.clone(),
-            discovery: discovery.clone(),
-            handle: rt.handle.clone(),
-        },
-    );
-    bridges::install(
-        ctx,
-        bridges::BridgesServices {
-            bridges_root: rt.bridges_root.clone(),
-            logs_dir: dir.logs(),
-            states: rt.bridge_states(),
-            login_steps: rt.login_steps.clone(),
-        },
-    );
-    import::install(
-        ctx,
-        import::ImportServices {
-            data_dir: dir,
-            discovery,
-            handle: rt.handle.clone(),
-        },
-    );
-}
 
 /// `Msg::OpenImport` on first start: a Studio profile is found under `roots` and no import
 /// was recorded in `dir` yet.
@@ -77,6 +41,8 @@ enum Phase {
 pub struct CamDeckApp {
     pub state: AppState,
     pub rt: Runtime,
+    discovery: Option<Arc<dyn Discovery>>,
+    bridge_states: bridges::StateLookup,
     /// Keeps the tokio runtime alive for the lifetime of the window.
     _tokio: Option<tokio::runtime::Runtime>,
     shell: Option<Guard>,
@@ -88,17 +54,34 @@ impl CamDeckApp {
     pub fn new(
         state: AppState,
         rt: Runtime,
+        discovery: Option<Arc<dyn Discovery>>,
         tokio: Option<tokio::runtime::Runtime>,
         shell: Option<Guard>,
         exe_dir: PathBuf,
     ) -> CamDeckApp {
+        let bridge_states = rt.bridge_states();
         CamDeckApp {
             state,
             rt,
+            discovery,
+            bridge_states,
             _tokio: tokio,
             shell,
             exe_dir,
             phase: Phase::Skeleton,
+        }
+    }
+
+    /// Borrows the explicit services context passed to dialog renderers.
+    pub fn dialog_context(&self) -> DialogContext<'_> {
+        DialogContext {
+            data_dir: self.rt.data_dir(),
+            store: &self.rt.store,
+            discovery: self.discovery.as_ref(),
+            runtime_handle: &self.rt.handle,
+            bridges_root: &self.rt.bridges_root,
+            bridge_states: &self.bridge_states,
+            login_steps: &self.rt.login_steps,
         }
     }
 
@@ -155,7 +138,8 @@ impl eframe::App for CamDeckApp {
         let first = self.phase != Phase::Running;
         let incoming = self.incoming();
         self.dispatch(incoming);
-        let msgs = ui::draw(ui, frame, &self.state, &self.rt.tiles);
+        let dialogs = self.dialog_context();
+        let msgs = ui::draw(ui, frame, &self.state, &self.rt.tiles, &dialogs);
         self.dispatch(msgs);
         if first {
             // The skeleton is painted first; then tiles, then bridges on the next frame.
@@ -224,21 +208,21 @@ mod tests {
     fn app(tokio: &tokio::runtime::Runtime, home: &Path) -> CamDeckApp {
         let rt = runtime(tokio, home);
         let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
-        CamDeckApp::new(state, rt, None, None, home.to_path_buf())
+        CamDeckApp::new(state, rt, None, None, None, home.to_path_buf())
     }
 
     #[test]
-    fn dialogs_are_installed_at_startup() {
+    fn dialog_context_exposes_runtime_services() {
         let tokio = tokio_rt();
         let home = tempfile::tempdir().unwrap();
-        let rt = runtime(&tokio, home.path());
-        let ctx = egui::Context::default();
-        assert!(!settings::installed(&ctx));
-        install_dialogs(&ctx, &rt, None);
-        assert!(settings::installed(&ctx));
-        assert!(add_camera::installed(&ctx));
-        assert!(import::installed(&ctx));
-        assert!(bridges::installed(&ctx));
+        let app = app(&tokio, home.path());
+        let dialogs = app.dialog_context();
+        assert_eq!(dialogs.data_dir.root(), app.rt.data_dir().root());
+        assert_eq!(dialogs.bridges_root, app.rt.bridges_root.as_path());
+        assert!(dialogs.discovery.is_none());
+        assert_eq!((dialogs.bridge_states)("ezviz"), None);
+        assert!(Arc::ptr_eq(dialogs.store, &app.rt.store));
+        assert!(Arc::ptr_eq(dialogs.login_steps, &app.rt.login_steps));
     }
 
     #[test]

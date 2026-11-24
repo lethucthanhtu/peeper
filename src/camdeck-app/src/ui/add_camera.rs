@@ -3,10 +3,6 @@
 //! The "Thêm camera" dialog: a WS-Discovery scan list, the manual form, a connection test,
 //! and the list of existing LAN cameras with edit, delete and "change password".
 //!
-//! `show` only gets `&AppState`, so the services it needs (secret store, discovery, runtime
-//! handle) are put into egui temp memory once by [`install`]. Everything the dialog remembers
-//! between frames lives in one `Arc<Mutex<Memory>>` in egui temp memory.
-//!
 //! The secret is optional (a LAN camera may have no password). It lives only in the form
 //! buffer. [`submit_new`] moves it into the `SecretStore` and clears the buffer; `AppState`
 //! and the messages never carry it. Editing a camera never touches the stored secret unless
@@ -21,10 +17,11 @@ use camdeck_config::model::CameraConfig;
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
 use camdeck_core::secret::{SecretError, SecretStore, SecretString};
-use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice, Discovery};
+use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice};
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::presets::{preset, presets, suggest_preset};
 
+use super::DialogContext;
 use crate::state::{AppState, CameraView, Msg};
 
 /// How long one WS-Discovery scan listens.
@@ -33,34 +30,6 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 const GENERIC: &str = "generic";
 const OK_COLOR: egui::Color32 = egui::Color32::from_rgb(90, 180, 110);
 const ERR_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 100, 100);
-
-/// What the dialog needs from the composition root.
-pub struct AddCameraServices {
-    pub store: Arc<dyn SecretStore>,
-    /// `None` hides the scan list.
-    pub discovery: Option<Arc<dyn Discovery>>,
-    /// Runs scans and probes.
-    pub handle: tokio::runtime::Handle,
-}
-
-fn services_id() -> egui::Id {
-    egui::Id::unique("camdeck.add_camera.services")
-}
-
-/// Makes the services available to [`show`]. Call once at startup.
-pub fn install(ctx: &egui::Context, services: AddCameraServices) {
-    let services = Arc::new(services);
-    ctx.data_mut(|d| d.insert_temp(services_id(), services));
-}
-
-/// Whether [`install`] ran for this context.
-pub fn installed(ctx: &egui::Context) -> bool {
-    services(ctx).is_some()
-}
-
-fn services(ctx: &egui::Context) -> Option<Arc<AddCameraServices>> {
-    ctx.data(|d| d.get_temp::<Arc<AddCameraServices>>(services_id()))
-}
 
 // ---------------------------------------------------------------------------------------
 // Pure form logic
@@ -413,14 +382,14 @@ enum TestState {
 
 /// Starts one scan on the runtime. A later scan replaces the slot, so an older one that
 /// finishes late writes into a slot nobody reads.
-fn start_scan(ctx: &egui::Context, svc: &AddCameraServices, mem: &mut Memory) {
-    let Some(discovery) = svc.discovery.clone() else {
+fn start_scan(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut Memory) {
+    let Some(discovery) = dialogs.discovery.cloned() else {
         return;
     };
     let slot: Slot<ScanState> = Arc::new(Mutex::new(ScanState::Running));
     mem.scan = slot.clone();
     let ctx = ctx.clone();
-    let task = svc.handle.spawn(async move {
+    let task = dialogs.runtime_handle.spawn(async move {
         let result = discovery
             .scan(SCAN_TIMEOUT)
             .await
@@ -436,7 +405,7 @@ fn start_scan(ctx: &egui::Context, svc: &AddCameraServices, mem: &mut Memory) {
 /// is used and nothing is written.
 fn start_test(
     ctx: &egui::Context,
-    svc: &AddCameraServices,
+    dialogs: &DialogContext<'_>,
     form: &CameraForm,
     existing: Option<&DeviceId>,
 ) -> Result<Slot<TestState>, FormError> {
@@ -453,16 +422,17 @@ fn start_test(
     };
     let cred = CredentialRef::lan(&uuid);
     if temporary && !form.secret.is_empty() {
-        svc.store
+        dialogs
+            .store
             .set(&cred, &SecretString::from(form.secret.as_str()))
             .map_err(store_error)?;
     }
     let spec = spec_of(&cfg);
-    let store = svc.store.clone();
+    let store = dialogs.store.clone();
     let slot: Slot<TestState> = Arc::new(Mutex::new(TestState::Running));
     let out = slot.clone();
     let ctx = ctx.clone();
-    let task = svc.handle.spawn(async move {
+    let task = dialogs.runtime_handle.spawn(async move {
         let result = match LanDevice::new(&uuid, spec, store.clone()) {
             Ok(device) => device
                 .probe()
@@ -553,9 +523,8 @@ fn begin_edit(mem: &mut Memory, cam: &CameraView) {
 }
 
 /// Body of the Add camera dialog window.
-pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+pub fn show(ui: &mut egui::Ui, state: &AppState, dialogs: &DialogContext<'_>) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    let svc = services(&ctx);
     let shared = memory(&ctx);
     let mut guard = lock(&shared);
     let mem = &mut *guard;
@@ -566,12 +535,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         *mem = Memory::default();
     }
     mem.last_pass = Some(pass);
-    if !mem.scan_started
-        && let Some(svc) = &svc
-        && svc.discovery.is_some()
-    {
+    if !mem.scan_started && dialogs.discovery.is_some() {
         mem.scan_started = true;
-        start_scan(&ctx, svc, mem);
+        start_scan(&ctx, dialogs, mem);
     }
     if mem
         .editing
@@ -582,17 +548,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     }
 
     ui.set_min_width(440.0);
-    if svc.is_none() {
-        ui.weak("Chưa sẵn sàng");
-    }
     camera_list(ui, state, mem, &mut msgs);
     if mem.editing.is_none() {
-        scan_section(ui, &ctx, svc.as_deref(), mem);
+        scan_section(ui, &ctx, dialogs, mem);
     }
     form_section(ui, mem);
-    actions(ui, &ctx, state, svc.as_deref(), mem, &mut msgs);
+    actions(ui, &ctx, state, dialogs, mem, &mut msgs);
     if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
-        secret_section(ui, svc.as_deref(), original, mem, &mut msgs);
+        secret_section(ui, dialogs, original, mem, &mut msgs);
     }
     result_lines(ui, mem);
     msgs
@@ -648,12 +611,12 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut Memory, msgs: &mut
 fn scan_section(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
-    svc: Option<&AddCameraServices>,
+    dialogs: &DialogContext<'_>,
     mem: &mut Memory,
 ) {
-    let Some(svc) = svc.filter(|s| s.discovery.is_some()) else {
+    if dialogs.discovery.is_none() {
         return;
-    };
+    }
     let scan = lock(&mem.scan).clone();
     let running = matches!(scan, ScanState::Running);
     ui.horizontal(|ui| {
@@ -662,7 +625,7 @@ fn scan_section(
             .add_enabled(!running, egui::Button::new("Quét lại"))
             .clicked()
         {
-            start_scan(ctx, svc, mem);
+            start_scan(ctx, dialogs, mem);
         }
     });
     let mut picked = None;
@@ -777,7 +740,7 @@ fn actions(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     state: &AppState,
-    svc: Option<&AddCameraServices>,
+    dialogs: &DialogContext<'_>,
     mem: &mut Memory,
     msgs: &mut Vec<Msg>,
 ) {
@@ -785,12 +748,8 @@ fn actions(
     let testing = matches!(*lock(&mem.test), TestState::Running);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(svc.is_some() && !testing, egui::Button::new("Thử"))
-            .clicked()
-            && let Some(svc) = svc
-        {
-            match start_test(ctx, svc, &mem.form, mem.editing.as_ref()) {
+        if ui.add_enabled(!testing, egui::Button::new("Thử")).clicked() {
+            match start_test(ctx, dialogs, &mem.form, mem.editing.as_ref()) {
                 Ok(slot) => {
                     mem.test = slot;
                     mem.status = None;
@@ -815,12 +774,8 @@ fn actions(
                 }
             }
             None => {
-                if ui
-                    .add_enabled(svc.is_some(), egui::Button::new("Thêm"))
-                    .clicked()
-                    && let Some(svc) = svc
-                {
-                    match submit_new(&mut mem.form, svc.store.as_ref()) {
+                if ui.button("Thêm").clicked() {
+                    match submit_new(&mut mem.form, dialogs.store.as_ref()) {
                         Ok(msg) => {
                             msgs.push(msg);
                             msgs.push(Msg::CloseDialog);
@@ -837,7 +792,7 @@ fn actions(
 /// "Đổi mật khẩu" for the camera being edited.
 fn secret_section(
     ui: &mut egui::Ui,
-    svc: Option<&AddCameraServices>,
+    dialogs: &DialogContext<'_>,
     original: &CameraView,
     mem: &mut Memory,
     msgs: &mut Vec<Msg>,
@@ -851,13 +806,14 @@ fn secret_section(
                 .hint_text("Mật khẩu / mã xác minh mới")
                 .desired_width(200.0),
         );
-        let can = svc.is_some() && !mem.new_secret.is_empty();
         if ui
-            .add_enabled(can, egui::Button::new("Đổi mật khẩu"))
+            .add_enabled(
+                !mem.new_secret.is_empty(),
+                egui::Button::new("Đổi mật khẩu"),
+            )
             .clicked()
-            && let Some(svc) = svc
         {
-            match change_secret(&original.id, &mut mem.new_secret, svc.store.as_ref()) {
+            match change_secret(&original.id, &mut mem.new_secret, dialogs.store.as_ref()) {
                 Ok(()) => {
                     msgs.extend(secret_changed_msgs(original));
                     mem.status = Some(Status::ok("Đã lưu mật khẩu mới."));
@@ -865,12 +821,8 @@ fn secret_section(
                 Err(e) => mem.status = Some(Status::err(&e)),
             }
         }
-        if ui
-            .add_enabled(svc.is_some(), egui::Button::new("Xoá mật khẩu đã lưu"))
-            .clicked()
-            && let Some(svc) = svc
-        {
-            match clear_secret(&original.id, svc.store.as_ref()) {
+        if ui.button("Xoá mật khẩu đã lưu").clicked() {
+            match clear_secret(&original.id, dialogs.store.as_ref()) {
                 Ok(()) => {
                     msgs.extend(secret_changed_msgs(original));
                     mem.status = Some(Status::ok("Đã xoá mật khẩu đã lưu."));

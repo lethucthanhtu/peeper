@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use camdeck_app::app::{self, CamDeckApp};
+use camdeck_app::app::CamDeckApp;
 use camdeck_app::single_instance::{self, Instance};
 use camdeck_app::state::AppState;
 use camdeck_app::ui::import;
@@ -130,9 +130,15 @@ fn run(
                 front.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 front.send_viewport_cmd(egui::ViewportCommand::Focus);
             }));
-            app::install_dialogs(&ctx, &rt, Some(discovery as Arc<dyn Discovery>));
             // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
-            let mut app = CamDeckApp::new(state, rt, Some(tokio), Some(shell), exe_dir);
+            let mut app = CamDeckApp::new(
+                state,
+                rt,
+                Some(discovery as Arc<dyn Discovery>),
+                Some(tokio),
+                Some(shell),
+                exe_dir,
+            );
             app.offer_import(&import::studio_roots());
             Ok(match perf_report {
                 Some(path) => Box::new(perf::start(path, app)),

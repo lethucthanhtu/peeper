@@ -1,9 +1,6 @@
 //! Owner: T23. UI: bridges.
 //!
-//! One row per bridge manifest: enable switch, state, accounts and the login form. The bridge
-//! list, live state and pending login steps come from [`BridgesServices`], installed once by the
-//! composition root with [`install`]. Without it the dialog still lists the bridges saved in the
-//! settings and shows a muted note instead of the live parts.
+//! One row per bridge manifest: enable switch, state, accounts and the login form.
 //!
 //! Secrets typed in the login form live in dialog memory only until "Gửi" or "Huỷ", then they
 //! are moved into the message (or dropped) and the buffers are emptied.
@@ -21,6 +18,7 @@ use camdeck_bridge::proto::methods::{FieldKind, LoginStep};
 use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 
+use super::DialogContext;
 use super::theme::{color, radius, space};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
@@ -28,36 +26,6 @@ use crate::wiring::serials_match;
 
 /// Looks up the live supervisor state of a bridge by id.
 pub type StateLookup = Arc<dyn Fn(&str) -> Option<BridgeState> + Send + Sync>;
-
-/// What the bridges dialog needs from the composition root.
-pub struct BridgesServices {
-    /// Folder holding `<id>\bridge.toml`.
-    pub bridges_root: PathBuf,
-    /// `<DataDir>\logs`.
-    pub logs_dir: PathBuf,
-    /// Live supervisor state of a bridge; `None` while it never ran.
-    pub states: StateLookup,
-    /// Login steps waiting for the user, by bridge id.
-    pub login_steps: Arc<Mutex<HashMap<String, LoginStep>>>,
-}
-
-fn services_id() -> egui::Id {
-    egui::Id::unique("camdeck.bridges.services")
-}
-
-/// Makes `services` available to [`show`]. Call once at startup.
-pub fn install(ctx: &egui::Context, services: BridgesServices) {
-    ctx.data_mut(|d| d.insert_temp(services_id(), Arc::new(services)));
-}
-
-/// Whether [`install`] ran for this context.
-pub fn installed(ctx: &egui::Context) -> bool {
-    services(ctx).is_some()
-}
-
-fn services(ctx: &egui::Context) -> Option<Arc<BridgesServices>> {
-    ctx.data(|d| d.get_temp::<Arc<BridgesServices>>(services_id()))
-}
 
 /// A device a bridge lists, as the dialog shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,20 +53,6 @@ pub struct LanCamera {
 pub struct CloudSnapshot {
     pub devices: Vec<CloudDeviceView>,
     pub lan: Vec<LanCamera>,
-}
-
-fn cloud_id() -> egui::Id {
-    egui::Id::unique("camdeck.bridges.cloud")
-}
-
-/// Hands the dialog the devices to list. `ui::draw` calls it every frame the dialog is open.
-pub fn provide_cloud(ctx: &egui::Context, snapshot: CloudSnapshot) {
-    ctx.data_mut(|d| d.insert_temp(cloud_id(), Arc::new(snapshot)));
-}
-
-fn cloud(ctx: &egui::Context) -> Arc<CloudSnapshot> {
-    ctx.data(|d| d.get_temp::<Arc<CloudSnapshot>>(cloud_id()))
-        .unwrap_or_default()
 }
 
 /// What a cloud device row offers.
@@ -237,53 +191,31 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Body of the Bridges dialog window.
-pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    cloud: &CloudSnapshot,
+) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    let svc = services(&ctx);
     let shared = memory(&ctx);
     let mut guard = lock(&shared);
     let mem = &mut *guard;
     let mut msgs = Vec::new();
 
-    let cloud = cloud(&ctx);
-    let rows = match &svc {
-        Some(s) => {
-            if mem.rows.is_none() {
-                mem.rows = Some(scan(&s.bridges_root));
-            }
-            if ui.button("Làm mới").clicked() {
-                mem.rows = Some(scan(&s.bridges_root));
-            }
-            mem.rows.clone().unwrap_or_default()
-        }
-        None => {
-            ui.weak("Chưa có dịch vụ cầu nối: chỉ hiện cấu hình đã lưu.");
-            state
-                .settings
-                .bridges
-                .keys()
-                .map(|id| Row {
-                    id: id.clone(),
-                    name: id.clone(),
-                    version: String::new(),
-                })
-                .collect()
-        }
-    };
+    if mem.rows.is_none() {
+        mem.rows = Some(scan(dialogs.bridges_root));
+    }
+    if ui.button("Làm mới").clicked() {
+        mem.rows = Some(scan(dialogs.bridges_root));
+    }
+    let rows = mem.rows.clone().unwrap_or_default();
     if rows.is_empty() {
         ui.weak("Không tìm thấy cầu nối nào.");
     }
     for row in &rows {
         ui.separator();
-        bridge_row(
-            ui,
-            state,
-            svc.as_deref(),
-            &cloud,
-            &mut mem.buffers,
-            row,
-            &mut msgs,
-        );
+        bridge_row(ui, state, dialogs, cloud, &mut mem.buffers, row, &mut msgs);
     }
     msgs
 }
@@ -291,14 +223,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
 fn bridge_row(
     ui: &mut egui::Ui,
     state: &AppState,
-    svc: Option<&BridgesServices>,
+    dialogs: &DialogContext<'_>,
     cloud: &CloudSnapshot,
     buffers: &mut HashMap<String, HashMap<String, String>>,
     row: &Row,
     msgs: &mut Vec<Msg>,
 ) {
     let cfg = state.settings.bridges.get(&row.id);
-    let bridge_state = svc.and_then(|s| (s.states)(&row.id));
+    let bridge_state = (dialogs.bridge_states)(&row.id);
     ui.push_id(&row.id, |ui| {
         ui.horizontal(|ui| {
             let mut enabled = cfg.is_some_and(|c| c.enabled);
@@ -309,9 +241,7 @@ fn bridge_row(
             ui.label(state_label(bridge_state));
         });
 
-        if let Some(s) = svc
-            && let Some(path) = log_path_if_disabled(&s.logs_dir, &row.id, bridge_state)
-        {
+        if let Some(path) = log_path_if_disabled(&dialogs.data_dir.logs(), &row.id, bridge_state) {
             ui.horizontal(|ui| {
                 ui.label(format!("Nhật ký: {}", path.display()));
                 if ui.button("Thử lại").clicked() {
@@ -348,17 +278,10 @@ fn bridge_row(
 
         cloud_devices(ui, state, cloud, &row.id, msgs);
 
-        match svc {
-            Some(s) => {
-                if ui.button("Đăng nhập").clicked() {
-                    msgs.push(Msg::BridgeLoginStart(row.id.clone()));
-                }
-                login_form(ui, s, buffers, &row.id, msgs);
-            }
-            None => {
-                ui.weak("Đăng nhập chưa khả dụng.");
-            }
+        if ui.button("Đăng nhập").clicked() {
+            msgs.push(Msg::BridgeLoginStart(row.id.clone()));
         }
+        login_form(ui, dialogs, buffers, &row.id, msgs);
     });
 }
 
@@ -402,12 +325,12 @@ fn cloud_devices(
 
 fn login_form(
     ui: &mut egui::Ui,
-    svc: &BridgesServices,
+    dialogs: &DialogContext<'_>,
     buffers: &mut HashMap<String, HashMap<String, String>>,
     id: &str,
     msgs: &mut Vec<Msg>,
 ) {
-    let step = lock(&svc.login_steps).get(id).cloned();
+    let step = lock(dialogs.login_steps).get(id).cloned();
     let Some((fields, error)) = step.as_ref().and_then(login_form_fields) else {
         return;
     };
@@ -433,12 +356,12 @@ fn login_form(
         if ui.add(super::primary_button("Gửi")).clicked() {
             let values = take_login_values(&fields, bufs);
             msgs.push(Msg::BridgeLoginSubmit(id.to_owned(), values));
-            lock(&svc.login_steps).remove(id);
+            lock(dialogs.login_steps).remove(id);
         }
         if ui.button("Huỷ").clicked() {
             bufs.values_mut().for_each(String::clear);
             msgs.push(Msg::BridgeLoginCancel(id.to_owned()));
-            lock(&svc.login_steps).remove(id);
+            lock(dialogs.login_steps).remove(id);
         }
     });
 }

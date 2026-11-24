@@ -8,10 +8,6 @@
 //! their address filled in; for the others the user types an IP. "Nhập" turns the cameras that
 //! have an address into LAN cameras (preset `ezviz-h8c`, `needs_secret = true`) and sends
 //! [`Msg::ImportCameras`]. The secret is never asked here: the camera tile asks for it later.
-//!
-//! The services (data folder, discovery, tokio handle) come from the composition root through
-//! [`install`], like the other T23 dialogs. Without them the dialog still shows the preview and
-//! accepts typed addresses.
 
 use std::ffi::OsString;
 use std::net::IpAddr;
@@ -29,9 +25,10 @@ use camdeck_config::import_done::{ImportDone, read_import_done};
 use camdeck_config::model::CameraConfig;
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
-use camdeck_core::traits::{DiscoveredDevice, Discovery};
+use camdeck_core::traits::DiscoveredDevice;
 use camdeck_lan::discovery::match_serials;
 
+use super::DialogContext;
 use super::settings::{DirRejected, accept_dir};
 use crate::state::{AppState, Msg};
 
@@ -43,38 +40,6 @@ const IMPORT_DONE_VERSION: u32 = 1;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Dev-only override of the Studio folder (ignored by release builds).
 const STUDIO_DIR_ENV: &str = "CAMDECK_STUDIO_DIR";
-
-// ---------------------------------------------------------------------------------------
-// Services
-// ---------------------------------------------------------------------------------------
-
-/// What the import dialog needs from the composition root.
-pub struct ImportServices {
-    /// Where `import-done.toml` lives; read to tell the user about an earlier import.
-    pub data_dir: DataDir,
-    /// `None` when no provider can scan; the user then types every address.
-    pub discovery: Option<Arc<dyn Discovery>>,
-    /// Runs the scan.
-    pub handle: tokio::runtime::Handle,
-}
-
-fn services_id() -> egui::Id {
-    egui::Id::unique("camdeck.import.services")
-}
-
-/// Makes `services` available to [`show`]. Call once at startup.
-pub fn install(ctx: &egui::Context, services: ImportServices) {
-    ctx.data_mut(|d| d.insert_temp(services_id(), Arc::new(services)));
-}
-
-/// Whether [`install`] ran for this context.
-pub fn installed(ctx: &egui::Context) -> bool {
-    services(ctx).is_some()
-}
-
-fn services(ctx: &egui::Context) -> Option<Arc<ImportServices>> {
-    ctx.data(|d| d.get_temp::<Arc<ImportServices>>(services_id()))
-}
 
 // ---------------------------------------------------------------------------------------
 // Studio folder lookup
@@ -290,11 +255,9 @@ fn memory(ctx: &egui::Context) -> Shared {
     })
 }
 
-fn open(mem: &mut ImportMemory, ctx: &egui::Context, svc: Option<&ImportServices>) {
+fn open(mem: &mut ImportMemory, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
     mem.opened = true;
-    mem.previous = svc
-        .and_then(|s| read_import_done(&s.data_dir))
-        .map(|d| d.imported_at);
+    mem.previous = read_import_done(dialogs.data_dir).map(|d| d.imported_at);
     let loaded = load_studio(&studio_roots());
     if let Loaded::Ready { result, .. } = &loaded {
         mem.ips = vec![String::new(); result.cameras.len()];
@@ -302,21 +265,20 @@ fn open(mem: &mut ImportMemory, ctx: &egui::Context, svc: Option<&ImportServices
     let scan_wanted = matches!(&loaded, Loaded::Ready { result, .. } if !result.cameras.is_empty());
     mem.loaded = Some(loaded);
     if scan_wanted {
-        start_scan(mem, ctx, svc);
+        start_scan(mem, ctx, dialogs);
     }
 }
 
 /// Starts a scan on the runtime; the result lands in `mem.found` via [`poll_scan`].
-fn start_scan(mem: &mut ImportMemory, ctx: &egui::Context, svc: Option<&ImportServices>) {
+fn start_scan(mem: &mut ImportMemory, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
     mem.scan = None;
     mem.found = None;
-    let Some(svc) = svc else { return };
-    let Some(discovery) = svc.discovery.clone() else {
+    let Some(discovery) = dialogs.discovery.cloned() else {
         return;
     };
     let slot: ScanSlot = Arc::default();
     let (out, ctx) = (slot.clone(), ctx.clone());
-    svc.handle.spawn(async move {
+    dialogs.runtime_handle.spawn(async move {
         let result = discovery
             .scan(SCAN_TIMEOUT)
             .await
@@ -345,9 +307,8 @@ fn poll_scan(mem: &mut ImportMemory) {
 const RED: egui::Color32 = egui::Color32::from_rgb(220, 70, 70);
 
 /// Body of the Import dialog window.
-pub fn show(ui: &mut egui::Ui, _state: &AppState) -> Vec<Msg> {
+pub fn show(ui: &mut egui::Ui, _state: &AppState, dialogs: &DialogContext<'_>) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    let svc = services(&ctx);
     let shared = memory(&ctx);
     let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let mem = &mut *guard;
@@ -359,20 +320,18 @@ pub fn show(ui: &mut egui::Ui, _state: &AppState) -> Vec<Msg> {
     }
     mem.last_pass = pass;
     if !mem.opened {
-        open(mem, &ctx, svc.as_deref());
+        open(mem, &ctx, dialogs);
     }
     poll_scan(mem);
 
-    let can_scan = svc.as_ref().is_some_and(|s| s.discovery.is_some());
-    if svc.is_none() {
-        ui.weak("Chưa có dịch vụ quét mạng; hãy nhập địa chỉ IP thủ công.");
-    } else if !can_scan {
+    let can_scan = dialogs.discovery.is_some();
+    if !can_scan {
         ui.weak("Không có bộ quét mạng; hãy nhập địa chỉ IP thủ công.");
     }
 
     let (msgs, rescan) = draw(ui, mem, can_scan);
     if rescan {
-        start_scan(mem, &ctx, svc.as_deref());
+        start_scan(mem, &ctx, dialogs);
     }
     msgs
 }

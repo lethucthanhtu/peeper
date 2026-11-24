@@ -4,9 +4,6 @@
 //! folder picker (no `rfd` dependency), so the snapshot folder text field is the picker: the
 //! user types or pastes a path and presses "Áp dụng". [`accept_dir`] decides whether CamDeck may
 //! write there; it is also used by the Studio import for `PhotoPath`.
-//!
-//! The data folder comes from [`SettingsServices`], installed once by the composition root with
-//! [`install`]. Without it the dialog still works and shows "—" for the data folder.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -16,6 +13,7 @@ use eframe::egui;
 
 use camdeck_core::caps::DecodeMode;
 
+use super::DialogContext;
 use crate::state::{AppState, Msg};
 
 /// Why [`accept_dir`] refused a folder.
@@ -72,31 +70,6 @@ fn rejected_text(e: DirRejected) -> &'static str {
     }
 }
 
-/// What the settings dialog needs from the composition root.
-#[derive(Clone, Debug)]
-pub struct SettingsServices {
-    /// The CamDeck data folder, shown read-only.
-    pub data_dir: PathBuf,
-}
-
-fn services_id() -> egui::Id {
-    egui::Id::unique("camdeck.settings.services")
-}
-
-/// Makes `services` available to [`show`]. Call once at startup.
-pub fn install(ctx: &egui::Context, services: SettingsServices) {
-    ctx.data_mut(|d| d.insert_temp(services_id(), Arc::new(services)));
-}
-
-/// Whether [`install`] ran for this context.
-pub fn installed(ctx: &egui::Context) -> bool {
-    services(ctx).is_some()
-}
-
-fn services(ctx: &egui::Context) -> Option<Arc<SettingsServices>> {
-    ctx.data(|d| d.get_temp::<Arc<SettingsServices>>(services_id()))
-}
-
 /// What the dialog remembers between frames.
 #[derive(Default)]
 struct SettingsMemory {
@@ -118,7 +91,7 @@ fn memory(ctx: &egui::Context) -> Shared {
 const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
 /// Body of the Settings dialog window.
-pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+pub fn show(ui: &mut egui::Ui, state: &AppState, dialogs: &DialogContext<'_>) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
     let shared = memory(&ctx);
     let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -196,10 +169,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     ui.separator();
 
     ui.strong("Thư mục dữ liệu");
-    match services(&ctx) {
-        Some(s) => ui.label(s.data_dir.display().to_string()),
-        None => ui.weak("—"),
-    };
+    ui.label(dialogs.data_dir.root().display().to_string());
     msgs
 }
 

@@ -15,19 +15,37 @@ pub mod snapshot;
 pub mod theme;
 pub mod tile;
 
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
 use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke};
 
+use camdeck_bridge::proto::methods::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
+use camdeck_config::paths::DataDir;
 use camdeck_core::caps::Capabilities;
 use camdeck_core::frame::{DecodedFrame, TileSize};
 use camdeck_core::ids::DeviceId;
-use camdeck_core::secret::SecretString;
+use camdeck_core::secret::{SecretStore, SecretString};
+use camdeck_core::traits::Discovery;
 use camdeck_media::path::TileView;
 
 use crate::i18n;
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
 use theme::{color, radius, size, space, text};
+
+/// Services provided by the composition root to the dialog screens.
+pub struct DialogContext<'a> {
+    pub data_dir: &'a DataDir,
+    pub store: &'a Arc<dyn SecretStore>,
+    pub discovery: Option<&'a Arc<dyn Discovery>>,
+    pub runtime_handle: &'a tokio::runtime::Handle,
+    pub bridges_root: &'a Path,
+    pub bridge_states: &'a bridges::StateLookup,
+    pub login_steps: &'a Arc<Mutex<HashMap<String, LoginStep>>>,
+}
 
 /// What the UI reads from the running tiles. Implemented by the composition root.
 pub trait TileSource {
@@ -91,6 +109,7 @@ pub fn draw(
     frame: &mut eframe::Frame,
     state: &AppState,
     tiles: &dyn TileSource,
+    dialogs: &DialogContext<'_>,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
     let mut msgs = Vec::new();
@@ -120,10 +139,7 @@ pub fn draw(
             .show(ui, |ui| msgs.extend(sidebar(ui, state, &hidden)));
     }
 
-    if state.dialogs.open == Some(Dialog::Bridges) {
-        bridges::provide_cloud(&ctx, tiles.cloud());
-    }
-    msgs.extend(dialog(&ctx, state));
+    msgs.extend(dialog(&ctx, state, tiles, dialogs));
     msgs.extend(toasts(&ctx, state));
 
     egui::CentralPanel::no_frame()
@@ -802,7 +818,12 @@ fn verify_code_dialog(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec
     msgs
 }
 
-fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
+fn dialog(
+    ctx: &egui::Context,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    dialogs: &DialogContext<'_>,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let Some(which) = state.dialogs.open.clone() else {
         return msgs;
@@ -828,10 +849,13 @@ fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
         .open(&mut open)
         .show(ctx, |ui| {
             msgs.extend(match &which {
-                Dialog::Settings => settings::show(ui, state),
-                Dialog::AddCamera => add_camera::show(ui, state),
-                Dialog::Import => import::show(ui, state),
-                Dialog::Bridges => bridges::show(ui, state),
+                Dialog::Settings => settings::show(ui, state, dialogs),
+                Dialog::AddCamera => add_camera::show(ui, state, dialogs),
+                Dialog::Import => import::show(ui, state, dialogs),
+                Dialog::Bridges => {
+                    let cloud = tiles.cloud();
+                    bridges::show(ui, state, dialogs, &cloud)
+                }
                 Dialog::VerifyCode(id) => verify_code_dialog(ui, state, id),
             });
         });
