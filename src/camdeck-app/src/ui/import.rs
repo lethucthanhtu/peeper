@@ -32,6 +32,7 @@ use camdeck_lan::discovery::match_serials;
 use super::DialogContext;
 use super::settings::{DirRejected, accept_dir};
 use super::theme::{self, ButtonKind, DialogAction};
+use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
 const IMPORT_PRESET: &str = "ezviz-h8c";
@@ -162,8 +163,8 @@ pub fn photo_dir(r: &ImportResult) -> PhotoDir {
 
 fn skipped_reason(why: DirRejected) -> &'static str {
     match why {
-        DirRejected::SystemDrive => "nằm trên ổ hệ thống (C:)",
-        DirRejected::NotAbsolute => "không phải đường dẫn tuyệt đối",
+        DirRejected::SystemDrive => i18n::t(Key::ImportSkipReasonCDrive),
+        DirRejected::NotAbsolute => i18n::t(Key::ImportSkipReasonRelative),
     }
 }
 
@@ -318,7 +319,7 @@ pub fn show(
 
     let can_scan = dialogs.discovery.is_some();
     if !can_scan {
-        ui.weak("Không có bộ quét mạng; hãy nhập địa chỉ IP thủ công.");
+        ui.weak(i18n::t(Key::ImportNoScanner));
     }
 
     let outcome = draw(ui, mem, can_scan, popup_was_open);
@@ -328,6 +329,46 @@ pub fn show(
         start_scan(mem, &ctx, dialogs);
     }
     outcome.msgs
+}
+
+/// Collapsed "Details" section: source path, previous import, Studio layout, snapshot-folder
+/// status and (when a scan finished) the number of devices found. Its id is a fixed salt, not
+/// derived from the translated heading, so the open state survives a language change.
+fn details_section(
+    ui: &mut egui::Ui,
+    root: &Path,
+    previous: Option<&str>,
+    result: &ImportResult,
+    photo: &PhotoDir,
+    scan_count: Option<usize>,
+) {
+    egui::CollapsingHeader::new(i18n::t(Key::ImportDetails))
+        .id_salt("camdeck.import.details")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.label(i18n::import_source(root));
+            if let Some(at) = previous {
+                ui.weak(i18n::import_previous(at));
+            }
+            if let Some(layout) = &result.layout {
+                ui.label(i18n::import_layout(
+                    usize::from(layout.layout_count),
+                    layout.slots.len(),
+                ));
+            }
+            match photo {
+                PhotoDir::None => {}
+                PhotoDir::Accepted(p) => {
+                    ui.label(i18n::import_photo_accepted(p));
+                }
+                PhotoDir::Skipped(p, why) => {
+                    ui.weak(i18n::import_photo_skipped(p, skipped_reason(*why)));
+                }
+            }
+            if let Some(n) = scan_count {
+                ui.label(i18n::import_found_devices(n));
+            }
+        });
 }
 
 /// Draws the dialog; returns emitted messages plus whether to rescan or reset dialog state.
@@ -355,18 +396,15 @@ fn draw(
         other => {
             match other {
                 Some(Loaded::Failed(e)) => {
-                    ui.colored_label(
-                        theme::color::DANGER,
-                        format!("Không đọc được dữ liệu EZVIZ Studio: {e}"),
-                    );
+                    ui.colored_label(theme::palette().danger, i18n::import_load_failed(e));
                 }
                 _ => {
-                    ui.label("Không tìm thấy dữ liệu EZVIZ Studio.");
+                    ui.label(i18n::t(Key::ImportNotFound));
                 }
             }
             let clicked = theme::dialog_actions_with_focus(
                 ui,
-                &[DialogAction::primary("Đóng")],
+                &[DialogAction::primary(i18n::t(Key::Close))],
                 std::mem::take(focus_first),
             );
             let mut reset = false;
@@ -382,17 +420,20 @@ fn draw(
         }
     };
 
-    ui.label(format!("Nguồn: {}", root.display()));
-    if let Some(at) = previous {
-        ui.weak(format!(
-            "Đã nhập lần trước lúc {at}. Nhập lại sẽ thêm camera mới."
-        ));
-    }
+    let photo = photo_dir(result);
     if result.cameras.is_empty() {
-        ui.label("Không có camera nào trong dữ liệu EZVIZ Studio.");
+        ui.label(i18n::t(Key::ImportEmpty));
+        details_section(
+            ui,
+            root.as_path(),
+            previous.as_deref(),
+            result,
+            &photo,
+            None,
+        );
         let clicked = theme::dialog_actions_with_focus(
             ui,
-            &[DialogAction::primary("Đóng")],
+            &[DialogAction::primary(i18n::t(Key::Close))],
             std::mem::take(focus_first),
         );
         let mut reset = false;
@@ -407,46 +448,49 @@ fn draw(
         };
     }
 
-    ui.strong(format!("Camera ({})", result.cameras.len()));
+    ui.label(i18n::t(Key::ImportHelper));
     let found_list: &[DiscoveredDevice] = match &*found {
         Some(Ok(devices)) => devices,
         _ => &[],
     };
     let discovered = found_ips(&result.cameras, found_list);
+    let danger = theme::palette().danger;
     let mut field_enter = false;
     egui::ScrollArea::vertical()
+        .id_salt("camdeck.import.cameras.scroll")
         .max_height(220.0)
         .show(ui, |ui| {
             egui::Grid::new("camdeck.import.cameras")
                 .num_columns(3)
                 .striped(true)
                 .show(ui, |ui| {
-                    ui.strong("Tên");
-                    ui.strong("Số sê-ri");
-                    ui.strong("Địa chỉ IP");
+                    ui.strong(i18n::t(Key::ImportColName));
+                    ui.strong(i18n::t(Key::ImportColSerial));
+                    ui.strong(i18n::t(Key::ImportColIp));
                     ui.end_row();
                     for (i, cam) in result.cameras.iter().enumerate() {
                         ui.label(&cam.name);
                         ui.label(&cam.serial);
                         match (discovered.get(i).copied().flatten(), ips.get_mut(i)) {
                             (Some(ip), _) => {
-                                ui.label(format!("{ip} (đã tìm thấy)"));
+                                ui.label(ip.to_string())
+                                    .on_hover_text(i18n::t(Key::ImportIpFoundTip));
                             }
                             (None, Some(buf)) => {
                                 let invalid =
                                     !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
                                 ui.horizontal(|ui| {
                                     let mut edit = egui::TextEdit::singleline(buf)
-                                        .hint_text("Địa chỉ IP")
+                                        .hint_text(i18n::t(Key::ImportColIp))
                                         .desired_width(140.0);
                                     if invalid {
-                                        edit = edit.text_color(theme::color::DANGER);
+                                        edit = edit.text_color(danger);
                                     }
                                     let resp = ui.add(edit);
                                     theme::focus_if(ui, &resp, std::mem::take(focus_first));
                                     field_enter |= theme::text_edit_enter(ui, &resp);
                                     if invalid {
-                                        ui.colored_label(theme::color::DANGER, "không hợp lệ");
+                                        ui.colored_label(danger, i18n::t(Key::ImportIpInvalid));
                                     }
                                 });
                             }
@@ -459,61 +503,46 @@ fn draw(
                 });
         });
 
-    if let Some(layout) = &result.layout {
-        ui.label(format!(
-            "Bố cục Studio: {} ô, {} camera được gán",
-            layout.layout_count,
-            layout.slots.len()
-        ));
-    }
-
-    let photo = photo_dir(result);
-    match &photo {
-        PhotoDir::None => {}
-        PhotoDir::Accepted(p) => {
-            ui.label(format!("Thư mục ảnh: {} (sẽ được áp dụng)", p.display()));
-        }
-        PhotoDir::Skipped(p, why) => {
-            ui.weak(format!(
-                "Bỏ qua thư mục ảnh {}: {}",
-                p.display(),
-                skipped_reason(*why)
-            ));
-        }
-    }
-
     ui.horizontal(|ui| {
         if scanning {
             ui.spinner();
-            ui.label("Đang quét mạng...");
+            ui.label(i18n::t(Key::ImportScanning));
         } else if let Some(Err(e)) = &*found {
-            ui.colored_label(
-                theme::color::DANGER,
-                format!("Quét mạng thất bại: {e}. Hãy nhập địa chỉ IP thủ công."),
-            );
-        } else if found.is_some() {
-            ui.label(format!("Tìm thấy {} thiết bị trên mạng.", found_list.len()));
+            ui.colored_label(danger, i18n::import_scan_failed(e));
         }
-        if theme::add_button(ui, ButtonKind::Secondary, "Quét lại", can_scan && !scanning).clicked()
+        if theme::add_button(
+            ui,
+            ButtonKind::Secondary,
+            i18n::t(Key::AddCamRescan),
+            can_scan && !scanning,
+        )
+        .clicked()
         {
             rescan = true;
         }
     });
 
+    let scan_count = found.as_ref().and_then(|f| f.as_ref().ok()).map(Vec::len);
+    details_section(
+        ui,
+        root.as_path(),
+        previous.as_deref(),
+        result,
+        &photo,
+        scan_count,
+    );
+
     let matches = address_matches(&result.cameras, &discovered, ips);
     let configs = imported_to_configs(result, &matches);
-    ui.label(format!(
-        "Sẽ nhập {} camera. Camera chưa có địa chỉ IP sẽ bị bỏ qua; mật khẩu nhập sau.",
-        configs.len()
-    ));
     let ready = !configs.is_empty();
+    let import_label = i18n::import_action_count(configs.len());
     let clicked = theme::dialog_actions_with_focus(
         ui,
         &[
-            DialogAction::secondary("Bỏ qua"),
-            DialogAction::primary("Nhập")
+            DialogAction::secondary(i18n::t(Key::Skip)),
+            DialogAction::primary(&import_label)
                 .enabled(ready)
-                .disabled_tip("Cần địa chỉ IP cho ít nhất một camera."),
+                .disabled_tip(i18n::t(Key::ImportNeedIpTip)),
         ],
         std::mem::take(focus_first),
     );
@@ -768,6 +797,46 @@ mod tests {
         assert_eq!(done.source_root, root);
         assert!(done.imported_at.ends_with('Z'), "{}", done.imported_at);
         assert!(!format!("{done:?}").contains("SENTINEL"));
+    }
+
+    #[test]
+    fn skip_reasons_come_from_the_catalogue_and_differ() {
+        let c = skipped_reason(DirRejected::SystemDrive);
+        let rel = skipped_reason(DirRejected::NotAbsolute);
+        assert_eq!(c, i18n::t(Key::ImportSkipReasonCDrive));
+        assert_eq!(rel, i18n::t(Key::ImportSkipReasonRelative));
+        assert_ne!(c, rel);
+    }
+
+    #[test]
+    fn empty_studio_closes_on_enter_and_resets() {
+        let mut mem = ImportState {
+            opened: true,
+            loaded: Some(Loaded::Ready {
+                root: PathBuf::from(r"E:\Studio"),
+                result: result(Vec::new()),
+            }),
+            ..ImportState::default()
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let enter = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut out = None;
+        theme::run_headless(&ctx, enter, |ui| {
+            out = Some(draw(ui, &mut mem, false, false))
+        });
+        let out = out.unwrap();
+        assert!(out.reset);
+        assert!(matches!(out.msgs.as_slice(), [Msg::CloseDialog]));
     }
 
     #[test]
