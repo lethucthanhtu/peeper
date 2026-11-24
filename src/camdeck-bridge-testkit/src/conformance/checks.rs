@@ -686,8 +686,16 @@ fn files_containing(dir: &Path, secrets: &[String]) -> Vec<String> {
 /// in `dataDir`, or on stdout outside `{"secret"}` values.
 async fn no_leak(ctx: &Ctx) -> CheckResult {
     let mut fixture = ctx.fixture_json.clone();
-    let Some(password) = fixture.pointer_mut("/fields/password") else {
-        return Err("the fixture has no fields.password to replace with the sentinel".into());
+    let target = if fixture.pointer("/fields/appSecret").is_some() {
+        fixture.pointer_mut("/fields/appSecret")
+    } else {
+        fixture.pointer_mut("/fields/password")
+    };
+    let Some(password) = target else {
+        return Err(
+            "the fixture has no fields.password or fields.appSecret to replace with the sentinel"
+                .into(),
+        );
     };
     *password = json!(SENTINEL);
     let dir = TempDir::new("fixture")?;
