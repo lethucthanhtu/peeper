@@ -46,21 +46,30 @@ foreach ($file in $sources) {
 $lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal')
 if ($lines | Where-Object { $_ -match '\bwgpu' }) { throw 'camdeck-app depends on wgpu' }
 
-# 4. TLS lives only in camdeck-bridge-ezviz (ADR-0012). The app's normal tree must have none.
+# 4. TLS lives only in bridge crates (ADR-0012). The app's normal tree must have none.
 $lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
 $tls = '^(rustls|ring|aws-lc|native-tls|openssl|hyper-rustls|tokio-rustls|rustls-platform-verifier|webpki)[ -]'
 $bad = $lines | Where-Object { $_ -match $tls } | Sort-Object -Unique
 if ($bad) { throw "camdeck-app pulls in a TLS crate: $($bad -join ', ')" }
 
-# 5. The EZVIZ bridge is out-of-process and standalone: wire types only, no other camdeck crate.
-$lines = Get-Tree @('-p', 'camdeck-bridge-ezviz', '-e', 'normal', '--prefix', 'none')
-$bad = $lines | Where-Object { $_ -match '^camdeck-' -and $_ -notmatch '^camdeck-bridge-ezviz ' -and $_ -notmatch '^camdeck-bridge ' } | Sort-Object -Unique
-if ($bad) { throw "camdeck-bridge-ezviz pulls in: $($bad -join ', ')" }
+# 5. Every bridge (found by its bridge.toml, ADR-0017) is out-of-process and builds alone: wire
+# types and the bridge SDK only, no other camdeck crate.
+. (Join-Path $PSScriptRoot 'bridges.ps1')
+$bridges = @(Get-CamDeckBridges)
+$appTree = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
+foreach ($b in $bridges) {
+    $lines = Get-Tree @('-p', $b.Crate, '-e', 'normal', '--prefix', 'none')
+    $allowed = '^(' + [regex]::Escape($b.Crate) + '|camdeck-bridge|camdeck-bridge-sdk) '
+    $bad = $lines | Where-Object { $_ -match '^camdeck-' -and $_ -notmatch $allowed } | Sort-Object -Unique
+    if ($bad) { throw "$($b.Crate) pulls in: $($bad -join ', ')" }
+    if ($appTree | Where-Object { $_ -match ('^' + [regex]::Escape($b.Crate) + ' ') }) { throw "camdeck-app depends on $($b.Crate)" }
 
-# 6. The 32-bit ezviz-cas helper (helpers\ezviz-cas, own workspace) ships next to the bridge and
-# is never linked into the app: camdeck-app's normal tree must not contain it.
-$lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
-if ($lines | Where-Object { $_ -match '^ezviz-cas[ -]' }) { throw 'camdeck-app depends on ezviz-cas' }
+    # 6. A bridge's helpers (own workspaces) ship next to it and are never linked into the app.
+    foreach ($h in $b.Helpers) {
+        $name = [IO.Path]::GetFileNameWithoutExtension($h.Exe)
+        if ($appTree | Where-Object { $_ -match ('^' + [regex]::Escape($name) + '[ -]') }) { throw "camdeck-app depends on $name" }
+    }
+}
 
 # 7. UI color tokens: no Color32:: or from_rgb literals in src/camdeck-app/src/ui outside theme.rs.
 # ui/bridges.rs and ui/record.rs are allow-listed because they are maintained by concurrent workers.

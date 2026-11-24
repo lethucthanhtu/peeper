@@ -28,7 +28,7 @@ exceptions = [
     { crate = "clipboard-win", allow = ["BSL-1.0"] },
     # egui's bundled default fonts.
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
-    # Mozilla root CA data; rustls-platform-verifier (EZVIZ bridge, ADR-0012) uses it only on
+    # Mozilla root CA data; rustls-platform-verifier (bridges, ADR-0012) uses it only on
     # non-Windows targets, so it is not linked into the Windows build.
     { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
@@ -37,9 +37,11 @@ exceptions = [
 multiple-versions = "allow"
 deny = [
     { crate = "rusqlite", reason = "no SQLite in v1" },
-    # TLS is allowed only in the EZVIZ bridge: rustls with the ring provider (ADR-0012).
-    # scripts/check-deps.ps1 also checks that camdeck-app's own tree has no TLS crate.
-    { crate = "rustls", wrappers = ["camdeck-bridge-ezviz", "reqwest", "hyper-rustls", "tokio-rustls", "rustls-platform-verifier"], reason = "TLS only in camdeck-bridge-ezviz (ADR-0012)" },
+    # TLS is allowed only in bridge crates: rustls with the ring provider (ADR-0012).
+    # Run through scripts/deny.ps1, which adds every bridge crate (found by its bridge.toml,
+    # ADR-0017) to this wrapper list. scripts/check-deps.ps1 also checks that camdeck-app's own
+    # tree has no TLS crate.
+    { crate = "rustls", wrappers = ["reqwest", "hyper-rustls", "tokio-rustls", "rustls-platform-verifier"], reason = "TLS only in bridge crates (ADR-0012)" },
     { crate = "native-tls", reason = "one TLS stack only: rustls with ring (ADR-0012)" },
     { crate = "openssl", reason = "one TLS stack only: rustls with ring (ADR-0012)" },
     { crate = "openssl-sys", reason = "one TLS stack only: rustls with ring (ADR-0012)" },

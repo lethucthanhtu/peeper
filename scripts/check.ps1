@@ -1,9 +1,13 @@
 # Local CI. Runs under Windows PowerShell 5.1 and pwsh 7. Stops at the first failure.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
+. (Join-Path $PSScriptRoot 'bridges.ps1')
 
 $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel).Trim()
 Set-Location $repo
+# Every bridge crate, found by its bridge.toml (ADR-0017); no step below names a vendor.
+$bridges = @(Get-CamDeckBridges)
+$excludeBridges = @($bridges | ForEach-Object { '--exclude'; $_.Crate })
 
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
     Write-Host "==> $Name"
@@ -26,46 +30,55 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 Invoke-Step 'fmt' { cargo fmt --all -- --check }
 Invoke-Step 'clippy' { cargo clippy --workspace --all-targets --all-features -- -D warnings }
 Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-default-features }
-# The EZVIZ bridge is built in its own cargo run: one run with camdeck-app would unify the
-# reqwest features and put rustls into camdeck.exe (ADR-0012). Both `cargo build -p` runs build
-# the crates' bins (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck, camdeck-bridge-ezviz).
+# Each bridge is built in its own cargo run: one run with camdeck-app would unify the reqwest
+# features and put rustls into camdeck.exe (ADR-0012). The runs build the crates' bins
+# (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck and every bridge exe).
 Invoke-Step 'build test binaries' {
     cargo build -p camdeck-bridge-testkit -p camdeck-app
-    if ($LASTEXITCODE -ne 0) { return }
-    cargo build -p camdeck-bridge-ezviz
+    foreach ($b in $bridges) {
+        if ($LASTEXITCODE -ne 0) { return }
+        cargo build -p $b.Crate
+    }
 }
-# The 32-bit ezviz-cas helper is its own workspace (not covered by --workspace above); package.ps1
-# copies its exe into bridges\ezviz.
-Invoke-Step 'ezviz-cas helper (i686)' {
-    $m = Join-Path $repo 'helpers\ezviz-cas\Cargo.toml'
-    cargo fmt --manifest-path $m -- --check
-    if ($LASTEXITCODE -ne 0) { return }
-    cargo clippy --manifest-path $m --target i686-pc-windows-msvc --all-targets -- -D warnings
-    if ($LASTEXITCODE -ne 0) { return }
-    cargo test --manifest-path $m --target i686-pc-windows-msvc
-    if ($LASTEXITCODE -ne 0) { return }
-    cargo build --manifest-path $m --target i686-pc-windows-msvc
+# Bridge helpers are their own workspaces (not covered by --workspace above); package.ps1 copies
+# their exes next to the bridge exe.
+foreach ($b in $bridges) {
+    foreach ($h in $b.Helpers) {
+        Invoke-Step "helper $($h.Exe) ($($h.Target))" {
+            cargo fmt --manifest-path $h.Manifest -- --check
+            if ($LASTEXITCODE -ne 0) { return }
+            cargo clippy --manifest-path $h.Manifest --target $h.Target --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { return }
+            cargo test --manifest-path $h.Manifest --target $h.Target
+            if ($LASTEXITCODE -ne 0) { return }
+            cargo build --manifest-path $h.Manifest --target $h.Target
+        }
+    }
 }
 Invoke-Step 'package layout (debug)' { & (Join-Path $PSScriptRoot 'package.ps1') -Profile debug -NoBuild; $global:LASTEXITCODE = 0 }
-Invoke-Step 'ezviz conformance' {
-    $debugDir = Join-Path $env:CARGO_TARGET_DIR 'debug'
-    & (Join-Path $debugDir 'camdeck-bridge-conformance.exe') `
-        --bridge (Join-Path $debugDir 'bridges\ezviz\camdeck-bridge-ezviz.exe') `
-        --fixture (Join-Path $repo 'src\camdeck-bridge-ezviz\fixtures\fake.json')
+foreach ($b in $bridges) {
+    Invoke-Step "$($b.Id) conformance" {
+        $debugDir = Join-Path $env:CARGO_TARGET_DIR 'debug'
+        & (Join-Path $debugDir 'camdeck-bridge-conformance.exe') `
+            --bridge (Join-Path (Join-Path (Join-Path $debugDir 'bridges') $b.Id) $b.Exec) `
+            --fixture $b.Fixture
+    }
 }
-# camdeck-lan also uses reqwest. Building the EZVIZ bridge in the same cargo run would turn on
+# camdeck-lan also uses reqwest. Building a TLS bridge in the same cargo run would turn on
 # reqwest's rustls-no-provider for camdeck-lan too, and its HTTP client would then panic for lack
-# of a crypto provider (ADR-0012). So the bridge is tested in its own run.
+# of a crypto provider (ADR-0012). So each bridge is tested in its own run.
 # helper_decode runs the i686 helper built above; it must not skip here.
 Invoke-Step 'nextest' {
     $env:CAMDECK_REQUIRE_HELPER = '1'
-    cargo nextest run --workspace --all-features --exclude camdeck-bridge-ezviz
+    cargo nextest run --workspace --all-features @excludeBridges
 }
-Invoke-Step 'nextest ezviz bridge' {
-    $env:CAMDECK_REQUIRE_CONFORMANCE = '1'
-    cargo nextest run -p camdeck-bridge-ezviz --all-features
+foreach ($b in $bridges) {
+    Invoke-Step "nextest $($b.Crate)" {
+        $env:CAMDECK_REQUIRE_CONFORMANCE = '1'
+        cargo nextest run -p $b.Crate --all-features
+    }
 }
-Invoke-Step 'deny' { cargo deny check }
+Invoke-Step 'deny' { & (Join-Path $PSScriptRoot 'deny.ps1') }
 Invoke-Step 'audit' { cargo audit }
 Invoke-Step 'check-deps' { & (Join-Path $PSScriptRoot 'check-deps.ps1'); $global:LASTEXITCODE = 0 }
 Invoke-Step 'third-party notices' {

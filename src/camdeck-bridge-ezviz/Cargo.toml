@@ -9,6 +9,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# Shipped next to the bridge exe by scripts/package.ps1 (see scripts/bridges.ps1): the 32-bit
+# helper that drives Studio's libCASClient, built from its own workspace.
+[package.metadata.camdeck]
+helpers = [{ manifest = "../../helpers/ezviz-cas/Cargo.toml", target = "i686-pc-windows-msvc", exe = "ezviz-cas.exe" }]
+
 [lib]
 name = "camdeck_bridge_ezviz"
 path = "src/lib.rs"
