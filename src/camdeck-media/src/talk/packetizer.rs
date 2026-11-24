@@ -47,7 +47,7 @@ impl Packetizer {
         self.pending.extend_from_slice(samples);
         let full = self.pending.len() / FRAME_SAMPLES;
         let mut out = Vec::with_capacity(full);
-        for chunk in self.pending.chunks_exact(FRAME_SAMPLES) {
+        for chunk in self.pending.as_chunks::<FRAME_SAMPLES>().0 {
             let payload: Vec<u8> = chunk
                 .iter()
                 .map(|&s| self.codec.encode(to_i16(s)))

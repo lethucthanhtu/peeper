@@ -467,7 +467,10 @@ mod tests {
         while h.status() == TalkStatus::Connecting {
             h.changed().await;
         }
-        assert_eq!(h.status(), TalkStatus::Failed(TalkError::Mic(MicError::Missing)));
+        assert_eq!(
+            h.status(),
+            TalkStatus::Failed(TalkError::Mic(MicError::Missing))
+        );
         server.abort();
     }
 

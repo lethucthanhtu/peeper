@@ -45,6 +45,8 @@ pub enum Icon {
     WindowMinimize,
     WindowMaximize,
     WindowRestore,
+    /// Microphone: push-to-talk.
+    Mic,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -317,6 +319,26 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 (13.5, 10.5),
                 (10.5, 10.5),
             ]);
+        }
+        Icon::Mic => {
+            // Capsule, the cradle under it, then the stand and its foot.
+            painter.rect_stroke(
+                Rect::from_min_max(p(6.0, 1.5), p(10.0, 9.5)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[
+                (3.5, 7.5),
+                (4.0, 9.5),
+                (5.5, 11.0),
+                (8.0, 11.8),
+                (10.5, 11.0),
+                (12.0, 9.5),
+                (12.5, 7.5),
+            ]);
+            line(&[(8.0, 11.8), (8.0, 14.5)]);
+            line(&[(5.5, 14.5), (10.5, 14.5)]);
         }
     }
 }

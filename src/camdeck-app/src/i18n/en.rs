@@ -116,6 +116,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AudioUnmute => "Unmute",
         Key::AudioMute => "Mute",
         Key::AudioFailed => "Can't play sound — check the speakers",
+        Key::TalkHold => "Hold to talk",
+        Key::Talking => "Talking",
+        Key::TalkMicMissing => "No microphone found",
+        Key::TalkMicDenied => {
+            "Windows blocks the microphone — allow it in Settings › Privacy › Microphone"
+        }
+        Key::TalkUnsupported => "This camera can't take talk",
+        Key::TalkAuth => "Wrong camera password — can't talk",
+        Key::TalkFailed => "Can't talk to the camera",
         Key::TileMore => "More",
         Key::AudioVolume => "Volume",
         Key::Dismiss => "Dismiss",

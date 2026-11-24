@@ -39,6 +39,8 @@ pub struct TileInput<'a> {
     pub selected: bool,
     /// How long this tile has been recording, if it is.
     pub recording: Option<std::time::Duration>,
+    /// The push-to-talk phase, while this tile talks.
+    pub talking: Option<crate::talk::TalkPhase>,
 }
 
 /// Where a camera's video comes from.
@@ -390,6 +392,14 @@ fn scrim(painter: &egui::Painter, rect: Rect, dark: Color32, down: bool) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// The talking pill text; an ellipsis while the backchannel connects.
+fn talking_label(phase: crate::talk::TalkPhase) -> String {
+    match phase {
+        crate::talk::TalkPhase::Connecting => format!("{}\u{2026}", i18n::talking()),
+        crate::talk::TalkPhase::Talking => i18n::talking().to_owned(),
+    }
+}
+
 fn pill(painter: &egui::Painter, at: egui::Pos2, label: &str, fg: Color32, bg: Color32) -> Rect {
     let galley = painter.layout_no_wrap(label.to_owned(), theme_font(text::CAPTION), fg);
     let r = Rect::from_min_size(at, galley.size() + egui::vec2(12.0, 4.0));
@@ -479,6 +489,25 @@ pub fn show(
         pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(500));
+    }
+
+    if let Some(phase) = input.talking {
+        let below_record = if input.recording.is_some() {
+            size::TILE_BAR_H
+        } else {
+            0.0
+        };
+        let at = egui::pos2(
+            rect.min.x + space::SM,
+            rect.min.y + size::TILE_BAR_H + space::SM + below_record,
+        );
+        pill(
+            &painter,
+            at,
+            &talking_label(phase),
+            color::ACCENT,
+            color::SCRIM,
+        );
     }
 
     if input.debug {
@@ -688,6 +717,7 @@ mod tests {
             source: Source::Lan,
             selected: false,
             recording: None,
+            talking: None,
         };
         assert_eq!(ptz_hint(&input), None);
         input.ptz_probe_failed = true;

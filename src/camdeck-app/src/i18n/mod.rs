@@ -194,6 +194,13 @@ define_keys! {
     AudioUnmute,
     AudioMute,
     AudioFailed,
+    TalkHold,
+    Talking,
+    TalkMicMissing,
+    TalkMicDenied,
+    TalkUnsupported,
+    TalkAuth,
+    TalkFailed,
     TileMore,
     AudioVolume,
     Dismiss,
@@ -979,6 +986,28 @@ pub fn audio_mute() -> &'static str {
 /// Speaker button when the sound output could not start.
 pub fn audio_failed() -> &'static str {
     t(Key::AudioFailed)
+}
+
+/// Push-to-talk button tooltip.
+pub fn talk_hold() -> &'static str {
+    t(Key::TalkHold)
+}
+
+/// Tile pill while the microphone is sent to the camera.
+pub fn talking() -> &'static str {
+    t(Key::Talking)
+}
+
+/// Error toast when push-to-talk fails.
+pub fn talk_failed(why: crate::talk::TalkFailure) -> &'static str {
+    use crate::talk::TalkFailure as F;
+    t(match why {
+        F::MicMissing => Key::TalkMicMissing,
+        F::MicDenied => Key::TalkMicDenied,
+        F::Unsupported => Key::TalkUnsupported,
+        F::Auth => Key::TalkAuth,
+        F::Failed => Key::TalkFailed,
+    })
 }
 
 /// Tile overflow menu button.

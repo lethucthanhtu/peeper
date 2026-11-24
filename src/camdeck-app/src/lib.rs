@@ -13,6 +13,7 @@ pub mod perf;
 #[allow(unsafe_code)]
 pub mod single_instance;
 pub mod state;
+pub mod talk;
 pub mod ui;
 /// The old name of [`composition`], kept so existing callers compile.
 pub mod wiring {

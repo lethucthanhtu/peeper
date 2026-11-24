@@ -361,6 +361,7 @@ pub fn show_with(
             source: tile::Source::of(camera.map_or("", |c| c.provider.as_str())),
             selected: ctx_tile.selected,
             recording: state.recordings.get(&id).map(|t| t.elapsed()),
+            talking: state.talk.phase(&id),
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));

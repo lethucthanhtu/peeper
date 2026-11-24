@@ -57,8 +57,14 @@ mod tests {
 
     #[test]
     fn rtpmap_needs_g711_at_8khz_mono() {
-        assert_eq!(TalkCodec::from_rtpmap("pcmu", 8000, 1), Some(TalkCodec::Mulaw));
-        assert_eq!(TalkCodec::from_rtpmap("PCMA", 8000, 1), Some(TalkCodec::Alaw));
+        assert_eq!(
+            TalkCodec::from_rtpmap("pcmu", 8000, 1),
+            Some(TalkCodec::Mulaw)
+        );
+        assert_eq!(
+            TalkCodec::from_rtpmap("PCMA", 8000, 1),
+            Some(TalkCodec::Alaw)
+        );
         assert_eq!(TalkCodec::from_rtpmap("PCMA", 8000, 2), None);
         assert_eq!(TalkCodec::from_rtpmap("PCMU", 16000, 1), None);
         assert_eq!(TalkCodec::from_rtpmap("G726-32", 8000, 1), None);

@@ -21,6 +21,6 @@ pub mod secret;
 pub mod select;
 pub mod session;
 #[allow(unsafe_code)]
-pub mod talk;
-#[allow(unsafe_code)]
 pub mod snapshot;
+#[allow(unsafe_code)]
+pub mod talk;

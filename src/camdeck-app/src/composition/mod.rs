@@ -34,12 +34,14 @@ mod cloud;
 mod ptz_fallback;
 mod ptz_routing;
 mod runtime;
+mod talk;
 mod tiles;
 
 pub use cloud::CloudDevices;
 use ptz_fallback::ptz;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
+pub use talk::{probe_device, probe_report};
 use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_device_of};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
@@ -116,6 +118,15 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
             ));
         }
         rt.tiles.lan.insert(id.clone(), lan);
+        if let Some(main) = rt.tiles.opener(&id, talk::TALK_STREAM) {
+            rt.handle.spawn(talk::probe(
+                id.clone(),
+                main,
+                rt.store.clone(),
+                rt.tiles.talk_probes.clone(),
+                rt.notifier(),
+            ));
+        }
     }
     let Some(opener) = rt.tiles.opener(&id, stream) else {
         return;
@@ -357,6 +368,25 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 Err(e) => n.send(Msg::Recording(id, RecordEvent::Failed(e))),
             }
         }
+        Effect::StartTalk(id, seq) => {
+            if let Some((_, h)) = rt.tiles.talk.take() {
+                h.abort();
+            }
+            let Some(opener) = rt.tiles.opener(&id, talk::TALK_STREAM) else {
+                n.send(Msg::TalkUpdate(
+                    id,
+                    seq,
+                    crate::talk::TalkUpdate::Failed(crate::talk::TalkFailure::Failed),
+                ));
+                return;
+            };
+            let mic = Arc::new(camdeck_media::talk::capture::WasapiMic);
+            let task =
+                rt.handle
+                    .spawn(talk::run(id.clone(), seq, opener, rt.store.clone(), mic, n));
+            rt.tiles.talk = Some((id, task.abort_handle()));
+        }
+        Effect::StopTalk(id) => rt.tiles.stop_talk(&id),
         Effect::StopRecording(id) => {
             if let Some(h) = rt.tiles.handles.get(&id) {
                 h.stop_recording();

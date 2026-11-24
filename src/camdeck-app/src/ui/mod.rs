@@ -16,6 +16,7 @@ pub mod ptz;
 pub mod record;
 pub mod settings;
 pub mod snapshot;
+pub mod talk;
 pub mod theme;
 pub mod tile;
 pub mod titlebar;
@@ -286,6 +287,7 @@ pub fn draw(
     ));
     msgs.extend(toasts(&ctx, state));
 
+    let mut talk_held: Option<DeviceId> = None;
     egui::CentralPanel::no_frame()
         .frame(
             egui::Frame::new()
@@ -325,21 +327,48 @@ pub fn draw(
             ui_state.tile_menus.retain(|id| state.camera(id).is_some());
             let ptz_state = &mut ui_state.ptz;
             let tile_menus = &mut ui_state.tile_menus;
+            let held = &mut talk_held;
             let mut overlay = |ui: &mut egui::Ui,
                                id: &DeviceId,
                                tile: &grid::OverlayCtx,
                                caps: Option<&Capabilities>| {
                 let mut out = Vec::new();
+                let can_talk = talk::can_talk(caps);
                 let more_open = tile_menus.contains(id);
                 if tile.hovered || more_open {
-                    let (action_msgs, still_open) =
-                        tile_actions(ui, state, id, tile, tiles.audio(id), more_open);
+                    let (action_msgs, still_open, mic) =
+                        tile_actions(ui, state, id, tile, tiles.audio(id), more_open, can_talk);
                     out.extend(action_msgs);
                     if still_open {
                         tile_menus.insert(id.clone());
                     } else {
                         tile_menus.remove(id);
                     }
+                    if mic {
+                        *held = Some(id.clone());
+                    }
+                }
+                if can_talk && tile.hovered && caps.is_some_and(|c| ptz::ptz_controls(c).arrows) {
+                    let r = ptz::pad_radius(tile.rect);
+                    let at = egui::Rect::from_min_size(
+                        tile.rect.max
+                            - egui::vec2(
+                                space::MD + 2.0 * r + space::SM + TILE_ACTION,
+                                space::MD + TILE_ACTION,
+                            ),
+                        egui::vec2(TILE_ACTION, TILE_ACTION),
+                    );
+                    let mic = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                            talk::button(ui, state, id, TILE_ACTION)
+                        })
+                        .inner;
+                    if mic {
+                        *held = Some(id.clone());
+                    }
+                }
+                if can_talk && talk::space_held(ui.ctx(), tile) {
+                    *held = Some(id.clone());
                 }
                 out.extend(ptz::show(ui, state, id, caps, tile, ptz_state));
                 out
@@ -353,6 +382,9 @@ pub fn draw(
                 &mut overlay,
             ));
         });
+    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+    let held = talk::effective(talk_held, focused, state.playback.is_some());
+    msgs.extend(talk::hold_msg(state, held));
     let grid = &ui_state.grid;
     msgs.extend(audio::sync(state, tiles, |id| {
         state.playback.is_none() && grid.shown(id)
@@ -361,9 +393,11 @@ pub fn draw(
     msgs
 }
 
-/// Overflow, speaker, playback, record, snapshot, fullscreen and remove-from-grid, top-right of
-/// a hovered tile (or a tile whose overflow menu is open), inside its name bar. Speaker and
-/// overflow show only when the stream has audio.
+/// Push-to-talk, overflow, speaker, playback, record, snapshot, fullscreen and
+/// remove-from-grid, top-right of a hovered tile (or a tile whose overflow menu is open),
+/// inside its name bar. Speaker and overflow show only when the stream has audio, the mic
+/// only when the camera has a backchannel. Returns the messages, whether the overflow menu
+/// stays open and whether the mic is held.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -371,11 +405,13 @@ fn tile_actions(
     tile: &grid::OverlayCtx,
     tile_audio: audio::TileAudio,
     more_was_open: bool,
-) -> (Vec<Msg>, bool) {
+    can_talk: bool,
+) -> (Vec<Msg>, bool, bool) {
     let mut out = Vec::new();
     let mut more_open = false;
+    let mut mic = false;
     let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 220.0, tile.rect.top()),
+        egui::pos2(tile.rect.right() - 250.0, tile.rect.top()),
         egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
     );
     ui.scope_builder(
@@ -424,9 +460,12 @@ fn tile_actions(
                 audio::show_sized(ui, state, id, tile_audio, TILE_ACTION, more_was_open);
             out.extend(audio_msgs);
             more_open = is_open;
+            if can_talk {
+                mic = talk::button(ui, state, id, TILE_ACTION);
+            }
         },
     );
-    (out, more_open)
+    (out, more_open, mic)
 }
 
 fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
@@ -1459,12 +1498,15 @@ mod tests {
         theme::install(&ctx);
         // egui hit-tests against the previous frame's widgets, so lay the bar out first.
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            let _ = tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false);
+            let _ = tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false, true);
         });
         let mut got = Vec::new();
         for pressed in [true, false] {
             theme::run_headless(&ctx, grid::tests::click_frame(x, pressed), |ui| {
-                got.extend(tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false).0);
+                let (msgs, _, mic) =
+                    tile_actions(ui, &state, &id, &tile, audio::TileAudio::Ready, false, true);
+                assert!(!mic, "the X is not the mic");
+                got.extend(msgs);
             });
         }
         assert!(
@@ -1679,8 +1721,15 @@ mod tests {
                 let was_open = menus.contains(&id);
                 if tile.hovered || was_open {
                     rendered_bar = true;
-                    let (_, still_open) =
-                        tile_actions(ui, &state, &id, tile, audio::TileAudio::Ready, was_open);
+                    let (_, still_open, _) = tile_actions(
+                        ui,
+                        &state,
+                        &id,
+                        tile,
+                        audio::TileAudio::Ready,
+                        was_open,
+                        false,
+                    );
                     if still_open {
                         menus.insert(id.clone());
                     } else {

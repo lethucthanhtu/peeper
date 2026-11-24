@@ -289,6 +289,10 @@ pub enum Msg {
     SetVolume(DeviceId, f32),
     /// The tile was hidden or paused: its audio stops and stays muted.
     StopAudio(DeviceId),
+    /// The tile the user holds push-to-talk on this frame, sent only when it changes.
+    TalkHold(Option<DeviceId>),
+    /// Status of talk number `u64` on a device.
+    TalkUpdate(DeviceId, u64, crate::talk::TalkUpdate),
     Recording(DeviceId, RecordEvent),
     OpenSettings,
     OpenAddCamera,
@@ -403,6 +407,9 @@ pub enum Effect {
     /// Device, camera name (for the file name) and the recording folder.
     StartRecording(DeviceId, String, PathBuf),
     StopRecording(DeviceId),
+    /// Open the microphone and talk to the device; the `u64` tags its status updates.
+    StartTalk(DeviceId, u64),
+    StopTalk(DeviceId),
     ResumeAll,
     ActivateWindow,
     BridgeEnable(String, bool),
@@ -459,6 +466,8 @@ pub struct AppState {
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
     pub audio: AudioState,
+    /// Push-to-talk (ADR-0017).
+    pub talk: crate::talk::TalkState,
     pub notifications: NotificationCenter,
     playback_seq: u64,
 }
@@ -496,6 +505,7 @@ impl AppState {
             playback: None,
             recordings: HashMap::new(),
             audio: AudioState::default(),
+            talk: crate::talk::TalkState::default(),
             notifications: NotificationCenter::default(),
             playback_seq: 0,
         };
@@ -642,6 +652,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.place(id.clone());
             let mut fx = vec![Effect::SaveConfig, Effect::SaveLayout];
             if existed {
+                state.talk.forget(&id);
                 fx.push(Effect::StopTile(id.clone()));
             }
             fx.push(Effect::StartTile(id));
@@ -655,6 +666,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *slot = cam.into();
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.talk.forget(&id);
             vec![
                 Effect::SaveConfig,
                 Effect::StopTile(id.clone()),
@@ -686,6 +698,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.audio.plays(&id) {
                 state.audio.on = None;
             }
+            state.talk.forget(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -1073,6 +1086,30 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::TalkHold(held) => {
+            let held = held.filter(|id| state.camera(id).is_some() && state.playback.is_none());
+            state
+                .talk
+                .hold(held)
+                .into_iter()
+                .map(|cmd| match cmd {
+                    crate::talk::TalkCmd::Start(id, seq) => Effect::StartTalk(id, seq),
+                    crate::talk::TalkCmd::Stop(id) => Effect::StopTalk(id),
+                })
+                .collect()
+        }
+        Msg::TalkUpdate(id, seq, up) => {
+            if let Some(why) = state.talk.update(&id, seq, up) {
+                let b = Banner {
+                    kind: BannerKind::Error,
+                    text: crate::i18n::talk_failed(why).to_owned(),
+                };
+                if !state.banners.contains(&b) {
+                    state.banners.push(b);
+                }
+            }
+            Vec::new()
+        }
         Msg::ShellActivate => vec![Effect::ActivateWindow],
         Msg::Resumed => vec![Effect::ResumeAll],
         Msg::OpenPlayback {
@@ -1414,6 +1451,36 @@ mod tests {
         update(&mut st, Msg::RemoveCamera(a.clone()));
         assert_eq!(st.audio.on, None);
         assert_eq!(st.audio.volume(&a), 1.0, "volume is forgotten too");
+    }
+
+    #[test]
+    fn talk_hold_starts_stops_and_reports_failures() {
+        use crate::talk::{TalkFailure, TalkUpdate};
+        let a = DeviceId::lan("a");
+        let mut st = state_with(&a);
+        assert!(update(&mut st, Msg::TalkHold(Some(DeviceId::lan("missing")))).is_empty());
+        let fx = update(&mut st, Msg::TalkHold(Some(a.clone())));
+        assert!(matches!(&fx[..], [Effect::StartTalk(id, 1)] if *id == a));
+        update(
+            &mut st,
+            Msg::TalkUpdate(a.clone(), 1, TalkUpdate::Failed(TalkFailure::MicMissing)),
+        );
+        assert!(!st.talk.is_on(&a));
+        assert!(
+            st.banners
+                .iter()
+                .any(|b| b.kind == BannerKind::Error && b.text.contains("micro"))
+        );
+        let fx = update(&mut st, Msg::TalkHold(None));
+        assert!(fx.is_empty(), "a failed talk has nothing to stop");
+
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        let fx = update(&mut st, Msg::TalkHold(None));
+        assert!(matches!(&fx[..], [Effect::StopTalk(id)] if *id == a));
+
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        update(&mut st, Msg::RemoveCamera(a.clone()));
+        assert!(!st.talk.is_on(&a), "the tile teardown ends the talk");
     }
 
     #[test]

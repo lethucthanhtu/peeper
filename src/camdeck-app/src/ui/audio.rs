@@ -56,7 +56,13 @@ pub fn sync(
     for cam in &state.cameras {
         let plays = state.audio.plays(&cam.id);
         let visible = shown(&cam.id);
-        tiles.set_audio(&cam.id, plays && visible, state.audio.volume(&cam.id));
+        // Half-duplex (ADR-0017): a talking tile's own audio is muted, there is no AEC.
+        let talking = state.talk.is_on(&cam.id);
+        tiles.set_audio(
+            &cam.id,
+            plays && visible && !talking,
+            state.audio.volume(&cam.id),
+        );
         if plays && !visible {
             out.push(Msg::StopAudio(cam.id.clone()));
         }
@@ -229,5 +235,22 @@ mod tests {
             update(&mut st, m);
         }
         assert_eq!(st.audio.on, None);
+    }
+
+    #[test]
+    fn a_talking_tile_is_muted_without_losing_its_audio_choice() {
+        let a = DeviceId::lan("a");
+        let mut st = state(&[&a]);
+        let tiles = Fake::default();
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+
+        assert!(sync(&st, &tiles, |_| true).is_empty(), "no StopAudio");
+        assert_eq!(tiles.set.borrow().as_slice(), &[(a.clone(), false, 1.0)]);
+
+        update(&mut st, Msg::TalkHold(None));
+        tiles.set.borrow_mut().clear();
+        sync(&st, &tiles, |_| true);
+        assert_eq!(tiles.set.borrow().as_slice(), &[(a, true, 1.0)]);
     }
 }

@@ -173,8 +173,10 @@ mod tests {
 
     #[test]
     fn aac_backchannel_is_reported_but_unsupported() {
-        let s = sdp("m=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/16000/1\r\n\
-             a=fmtp:97 streamtype=5\r\na=sendonly\r\n");
+        let s = sdp(
+            "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/16000/1\r\n\
+             a=fmtp:97 streamtype=5\r\na=sendonly\r\n",
+        );
         let b = backchannels(&s);
         assert_eq!(b.len(), 1);
         assert_eq!(

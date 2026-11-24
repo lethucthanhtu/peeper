@@ -28,6 +28,10 @@ struct Args {
     /// Run for 60 s, write a JSON perf report to this file, then exit.
     #[arg(long, value_name = "FILE")]
     perf_report: Option<PathBuf>,
+    /// Print the ONVIF talk backchannel a LAN camera (id or name) offers, then exit. The
+    /// window build has no console: pipe the output, e.g. `camdeck --probe-talk Gate | more`.
+    #[arg(long, value_name = "DEVICE")]
+    probe_talk: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -43,6 +47,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
+    if let Some(device) = args.probe_talk {
+        return probe_talk(&dir, &device);
+    }
 
     // 2. Single instance.
     let hash16 = dir.canonical_hash16();
@@ -67,6 +75,44 @@ fn main() -> ExitCode {
             single_instance::message_box_error("CamDeck", &i18n::startup_failed(&e));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `--probe-talk`: one read-only DESCRIBE; prints formats and the verdict, never secrets.
+fn probe_talk(dir: &camdeck_config::paths::DataDir, wanted: &str) -> ExitCode {
+    let config = ConfigStore::new(dir.clone()).load_config().value;
+    let Some(cam) = config
+        .camera
+        .iter()
+        .filter(|c| c.provider.as_str() == "lan")
+        .find(|c| c.id.as_str() == wanted || c.name.eq_ignore_ascii_case(wanted))
+    else {
+        println!("{wanted}: no LAN camera with this id or name");
+        return ExitCode::FAILURE;
+    };
+    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
+    let lan = LanProvider::new(secrets.clone(), None);
+    lan.load(camdeck_app::wiring::lan_configs(std::slice::from_ref(cam)));
+    let Some(device) = lan.device(&cam.id) else {
+        println!("{wanted}: the camera config is invalid");
+        return ExitCode::FAILURE;
+    };
+    let tokio = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(t) => t,
+        Err(e) => {
+            println!("starting the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = tokio.block_on(camdeck_app::wiring::probe_device(device, secrets));
+    print!("{}", camdeck_app::wiring::probe_report(&cam.name, &result));
+    if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

@@ -298,6 +298,10 @@ pub struct Tiles {
     ffmpeg_missing: HashSet<DeviceId>,
     ffmpeg_unreported: HashSet<DeviceId>,
     pub(super) playback: Option<PlaybackTile>,
+    /// Backchannel probe results of LAN tiles (ADR-0017).
+    pub(super) talk_probes: super::talk::TalkProbes,
+    /// The running talk task, at most one.
+    pub(super) talk: Option<(DeviceId, tokio::task::AbortHandle)>,
     pub(super) playback_ffmpeg_missing: bool,
     /// Tiles whose recording outcome is not reported yet; kept past the tile's stop.
     recorders: Vec<(DeviceId, Arc<TileHandle>)>,
@@ -385,6 +389,14 @@ impl Tiles {
         self.ephemeral.remove(id);
         self.ffmpeg_missing.remove(id);
         self.ffmpeg_unreported.remove(id);
+        self.stop_talk(id);
+    }
+
+    /// Aborts the talk of `id`, if it is the one running.
+    pub(super) fn stop_talk(&mut self, id: &DeviceId) {
+        if let Some((_, h)) = self.talk.take_if(|(on, _)| on == id) {
+            h.abort();
+        }
     }
 
     pub fn stop_playback(&mut self) {
@@ -527,6 +539,9 @@ impl TileSource for Tiles {
             if let Some(p) = caps.ptz.as_mut().filter(|_| own_presets && presets_own) {
                 p.presets = true;
             }
+        }
+        if lock(&self.talk_probes).get(id).copied().unwrap_or(false) {
+            caps.audio.get_or_insert_default().talk = true;
         }
         Some(caps)
     }
