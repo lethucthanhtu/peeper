@@ -87,3 +87,7 @@ path = "sentinel.rs"
 [[test]]
 name = "perf"
 path = "perf.rs"
+
+[[test]]
+name = "support_harness"
+path = "support_harness.rs"

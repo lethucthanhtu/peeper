@@ -55,13 +55,3 @@ pub fn bin_path(name: &str) -> PathBuf {
     );
     path
 }
-
-#[cfg(test)]
-mod smoke {
-    use super::tool;
-
-    #[test]
-    fn support_finds_no_tool_named_nonexistent() {
-        assert!(tool("nonexistent").is_none());
-    }
-}

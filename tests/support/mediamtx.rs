@@ -177,7 +177,7 @@ fn describe_ok(port: u16, req: &str) -> bool {
     buf[..n].starts_with(b"RTSP/1.0 200")
 }
 
-fn base64(input: &[u8]) -> String {
+pub(crate) fn base64(input: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in input.chunks(3) {
@@ -199,7 +199,7 @@ fn base64(input: &[u8]) -> String {
 }
 
 /// SHA-256 (FIPS 180-4); the tests crate has no hashing dependency.
-fn sha256(msg: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(msg: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -266,15 +266,6 @@ fn sha256(msg: &[u8]) -> [u8; 32] {
         o.copy_from_slice(&x.to_be_bytes());
     }
     out
-}
-
-#[test]
-fn sha256_known_vector() {
-    // FIPS 180-2 example "abc".
-    assert_eq!(
-        base64(&sha256(b"abc")),
-        "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
-    );
 }
 
 impl Drop for MediaMtx {
