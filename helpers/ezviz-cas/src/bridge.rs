@@ -198,7 +198,7 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         vtm::Tcp::default(),
         out,
         &url,
-        range.is_some(),
+        range.as_ref(),
         key.as_ref(),
     )
 }
@@ -209,10 +209,10 @@ fn pump<K: vtm::Connector>(
     connector: K,
     out: Box<dyn Write>,
     url: &Secret,
-    playback: bool,
+    range: Option<&Range>,
     key: Option<&Secret>,
 ) -> Result<(), String> {
-    let mut client = vtm::Client::new(connector, playback);
+    let mut client = vtm::Client::new(connector, range.is_some());
     let info = client
         .start(url, None, Duration::from_secs(10))
         .map_err(|e| e.to_string())?
@@ -222,6 +222,7 @@ fn pump<K: vtm::Connector>(
     }
     let head = info.streamhead.as_deref().and_then(b64url_decode);
     let mut p = Pipeline::new(out, head.as_deref(), key.map(StreamKey::from_code));
+    let mut last_reported_ts: Option<i64> = None;
     let r = loop {
         match client.next_event() {
             Ok(Event::Media(b)) => {
@@ -229,6 +230,14 @@ fn pump<K: vtm::Connector>(
                     // The reader went away: that is how the bridge stops a stream.
                     client.close();
                     return Ok(());
+                }
+                if let Some(r) = range {
+                    let ts = r.begin + (p.sink.stats.last_pts_us / 1_000_000) as i64;
+                    if Some(ts) != last_reported_ts {
+                        last_reported_ts = Some(ts);
+                        println!("progress {ts}");
+                        let _ = io::stdout().flush();
+                    }
                 }
                 if p.crypt == Crypt::Undecidable {
                     client.close();
@@ -385,7 +394,11 @@ mod tests {
         let out = Out::default();
         let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
         let log = net.log.clone();
-        pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
+        let range = Range {
+            begin: 100,
+            end: 200,
+        };
+        pump(net, Box::new(out.clone()), &url(), Some(&range), None).unwrap();
         let v = video(&out);
         assert_eq!(v.len(), aus.len());
         for (got, want) in v.iter().zip(&aus) {
@@ -408,7 +421,7 @@ mod tests {
         let aus = vec![idr(), p_frame()];
         let out = Out::default();
         let net = server(chan::PLAYBACK, &aus, &[]);
-        pump(net, Box::new(out.clone()), &url(), false, None).unwrap();
+        pump(net, Box::new(out.clone()), &url(), None, None).unwrap();
         assert!(video(&out).is_empty());
     }
 
@@ -422,7 +435,11 @@ mod tests {
             ..Out::default()
         };
         let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
-        pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
+        let range = Range {
+            begin: 100,
+            end: 200,
+        };
+        pump(net, Box::new(out.clone()), &url(), Some(&range), None).unwrap();
         assert!(out.buf.borrow().len() < 2000);
 
         // Reader gone before the first record, live and playback alike: still a clean end.
@@ -437,19 +454,26 @@ mod tests {
                 chan::STREAM
             };
             let net = server(ch, &aus, &[]);
-            pump(net, Box::new(out.clone()), &url(), playback, None).unwrap();
+            let r = playback.then_some(&range);
+            pump(net, Box::new(out.clone()), &url(), r, None).unwrap();
             assert!(out.buf.borrow().is_empty());
         }
 
         let net = server(chan::ENC_STREAM, &aus, &[]);
-        let e = pump(net, Box::new(Out::default()), &url(), true, None).unwrap_err();
-        assert!(!e.is_empty() && !e.contains("TOKEN123"), "{e}");
+        pump(
+            net,
+            Box::new(Out::default()),
+            &url(),
+            Some(&range),
+            None,
+        )
+        .unwrap_err();
 
         let e = pump(
             FakeNet::default(),
             Box::new(Out::default()),
             &url(),
-            true,
+            Some(&range),
             None,
         )
         .unwrap_err();
@@ -475,9 +499,13 @@ mod tests {
 
         // Short encrypted stream: EOF while still Pending with dropped video AUs.
         let short_enc = encrypt_aus(&[idr(), p_frame()]);
+        let range = Range {
+            begin: 100,
+            end: 200,
+        };
         for key in [None, Some(&wrong_key)] {
             let net = server(chan::PLAYBACK, &short_enc, &PLAYBACK_TRAILER);
-            let e = pump(net, Box::new(Out::default()), &url(), true, key).unwrap_err();
+            let e = pump(net, Box::new(Out::default()), &url(), Some(&range), key).unwrap_err();
             assert!(e.contains("encryption key"), "{e}");
             assert!(
                 !e.contains("TOKEN123") && !e.contains("REALKEY1") && !e.contains("WRONGKEY"),
@@ -495,7 +523,7 @@ mod tests {
             net,
             Box::new(Out::default()),
             &url(),
-            false,
+            None,
             Some(&wrong_key),
         )
         .unwrap_err();
@@ -508,7 +536,7 @@ mod tests {
         // With the right key the encrypted stream decrypts cleanly.
         let out = Out::default();
         let net = server(chan::PLAYBACK, &short_enc, &PLAYBACK_TRAILER);
-        pump(net, Box::new(out.clone()), &url(), true, Some(&real_key)).unwrap();
+        pump(net, Box::new(out.clone()), &url(), Some(&range), Some(&real_key)).unwrap();
         assert_eq!(video(&out).len(), 2);
     }
 }

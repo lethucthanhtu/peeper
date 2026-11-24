@@ -248,28 +248,37 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         Ok(written)
     };
     macro_rules! emit {
-        ($rec:expr) => {{
+        ($rec:expr, $pts_us:expr) => {{
             let Ok(count) = put($rec) else {
                 return Ok(());
             };
+            if let Some((b, _)) = range {
+                let ts = b + ($pts_us / 1_000_000) as i64;
+                println!("progress {ts}");
+                let _ = io::stdout().flush();
+            }
             if crash && count >= CRASH_AFTER_RECORDS {
                 return Err((3, "fake crash".into()));
             }
         }};
     }
 
-    emit!(record(T_CONFIG, 0, &config_payload(&echo)));
-    emit!(record(T_H264, 0, &idr_payload()));
+    emit!(record(T_CONFIG, 0, &config_payload(&echo)), 0);
+    emit!(record(T_H264, 0, &idr_payload()), 0);
     let started = Instant::now();
     let mut pts = 0u64;
     let mut frames = 0u32;
     loop {
         sleep(FRAME_EVERY);
-        pts += FRAME_EVERY.as_micros() as u64;
+        pts += if range.is_some() {
+            5_000_000
+        } else {
+            FRAME_EVERY.as_micros() as u64
+        };
         frames += 1;
-        emit!(record(T_H264, pts, P_SLICE));
+        emit!(record(T_H264, pts, P_SLICE), pts);
         if range.is_some() && frames >= PLAYBACK_FRAMES {
-            emit!(record(T_END, pts, &[]));
+            emit!(record(T_END, pts, &[]), pts);
             return Ok(());
         }
         if started.elapsed() > LIVE_LIMIT {

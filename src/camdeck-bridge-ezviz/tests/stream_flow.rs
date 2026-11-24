@@ -523,6 +523,41 @@ async fn playback_streams_the_range_then_ends_as_expired() {
 }
 
 #[tokio::test]
+async fn playback_respawn_resumes_from_last_timestamp_minus_overlap() {
+    let (mut c, _) = start(opts_with_helper()).await;
+    let mut pipe = pipe_server();
+    let open = c
+        .playback(CRASH_CAM, FROM, TO, &pipe)
+        .await
+        .expect("playback.open");
+    let id = open["sessionId"].as_str().unwrap().to_string();
+
+    let mut configs = Vec::new();
+    while configs.len() < 2 {
+        match pipe.event().await {
+            Event::Rec(r) if r.kind == T_CONFIG => configs.push(r.text()),
+            Event::Rec(_) => {}
+            Event::Disconnected => {}
+        }
+    }
+    assert!(
+        configs[0].contains(&format!("begin={T0} end={}", T0 + 3600)),
+        "first config: {}",
+        configs[0]
+    );
+    assert!(
+        configs[1].contains(&format!("begin={} end={}", T0 + 3, T0 + 3600)),
+        "respawned config: {}",
+        configs[1]
+    );
+
+    let ended = c.note(m::STREAM_ENDED).await;
+    assert_eq!(ended["sessionId"], id.as_str());
+    assert_eq!(ended["reason"], "error");
+    assert_eq!(ended["message"], "fake crash");
+}
+
+#[tokio::test]
 async fn seek_is_a_new_playback_open_with_a_new_range() {
     let (mut c, _) = start(opts_with_helper()).await;
     let mut first = pipe_server();

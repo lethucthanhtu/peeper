@@ -12,8 +12,9 @@
 //! - When the helper exits the supervisor respawns it (a live stream on any exit, a playback on
 //!   a non-zero exit) after 0.5 s, 1 s and 2 s. The fourth exit within 60 s ends the session:
 //!   `stream.ended {sessionId, reason, message}` and the session is dropped. Every respawn
-//!   re-reads the cloud session, so a refreshed token is used. A respawned playback starts its
-//!   range again from the beginning.
+//!   re-reads the cloud session, so a refreshed token is used. A respawned playback resumes
+//!   from the last delivered timestamp minus a small overlap (2 s) instead of starting again
+//!   from the beginning.
 //! - A playback helper that exits 0 has delivered its whole range: `stream.ended` with reason
 //!   `expired` (the section 7.2 reason closest to "ran to its end").
 //! - `stream.close` kills the helper, waits for it and stops the supervisor, so no process is
@@ -29,7 +30,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -77,6 +78,8 @@ const FAIL_WINDOW: Duration = Duration::from_secs(60);
 const MAX_REASON_CHARS: usize = 160;
 /// Bytes of helper stderr read for the first line.
 const STDERR_READ: u64 = 512;
+/// Overlap in seconds subtracted when resuming a respawned playback helper.
+const PLAYBACK_RESPAWN_OVERLAP_SECS: i64 = 2;
 /// Largest `search` answer accepted.
 const MAX_SEARCH_OUT: usize = 4 * 1024 * 1024;
 /// `CREATE_NO_WINDOW`: no console window for the helper.
@@ -212,7 +215,7 @@ async fn spawn_child(
         .args(spec.job.args())
         .kill_on_drop(true)
         .stdin(Stdio::piped())
-        .stdout(if spec.job.is_search() {
+        .stdout(if spec.job.is_search() || matches!(spec.job, Job::Playback { .. }) {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -284,32 +287,64 @@ fn reason_for(text: &str) -> &'static str {
     }
 }
 
-/// A running helper and the task reading its first stderr line.
+/// A running helper and the tasks reading its stderr and stdout streams.
 struct Spawned {
     child: Child,
     stderr: Option<JoinHandle<String>>,
+    stdout: Option<JoinHandle<()>>,
+    last_ts: Arc<AtomicI64>,
 }
 
 impl Spawned {
-    fn new(mut child: Child, secrets: Vec<SecretString>) -> Self {
+    fn new(mut child: Child, secrets: Vec<SecretString>, is_playback: bool) -> Self {
         let stderr = child
             .stderr
             .take()
             .map(|e| tokio::spawn(read_first_line(e, secrets)));
-        Spawned { child, stderr }
+        let last_ts = Arc::new(AtomicI64::new(-1));
+        let stdout = if is_playback {
+            child.stdout.take().map(|out| {
+                let ts = last_ts.clone();
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(out).lines();
+                    while let Ok(Some(line)) = reader.next_line().await {
+                        if let Some(val) = parse_progress(&line) {
+                            ts.store(val, Ordering::Relaxed);
+                        }
+                    }
+                })
+            })
+        } else {
+            None
+        };
+        Spawned {
+            child,
+            stderr,
+            stdout,
+            last_ts,
+        }
     }
 
-    /// The scrubbed stderr text, once the process has exited.
-    async fn stderr_text(&mut self) -> String {
-        match self.stderr.take() {
+    /// The scrubbed stderr text and wait for stdout drain, once the process has exited.
+    async fn finish_streams(&mut self) -> String {
+        let text = match self.stderr.take() {
             Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
                 .await
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default(),
             None => String::new(),
+        };
+        if let Some(task) = self.stdout.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
         }
+        text
     }
+}
+
+fn parse_progress(line: &str) -> Option<i64> {
+    let s = line.strip_prefix("progress ").unwrap_or(line).trim();
+    s.parse::<i64>().ok()
 }
 
 /// Reads the first line of stderr (bounded), drains the rest, and returns it scrubbed.
@@ -460,23 +495,25 @@ impl Sup {
         id: &str,
         job: Job,
         stop: &mut oneshot::Receiver<()>,
-    ) -> Watched {
+    ) -> (Watched, Option<i64>) {
         let status = tokio::select! {
             _ = &mut *stop => {
                 let _ = run.child.kill().await;
-                return Watched::Stopped;
+                return (Watched::Stopped, None);
             }
             s = run.child.wait() => s,
         };
-        let text = run.stderr_text().await;
+        let text = run.finish_streams().await;
+        let last_ts = run.last_ts.load(Ordering::Relaxed);
+        let last_ts = (last_ts >= 0).then_some(last_ts);
         let code = status.ok().and_then(|s| s.code());
         log(
             "info",
             "media helper exited",
-            json!({"session": id, "code": code, "reason": text}),
+            json!({"session": id, "code": code, "reason": text, "last_ts": last_ts}),
         );
         if matches!(job, Job::Playback { .. }) && code == Some(0) {
-            return Watched::Finished;
+            return (Watched::Finished, last_ts);
         }
         let message = if text.is_empty() {
             match code {
@@ -486,10 +523,13 @@ impl Sup {
         } else {
             text
         };
-        Watched::Failed {
-            reason: reason_for(&message),
-            message,
-        }
+        (
+            Watched::Failed {
+                reason: reason_for(&message),
+                message,
+            },
+            last_ts,
+        )
     }
 
     /// A fresh cloud session and a new helper process.
@@ -502,9 +542,10 @@ impl Sup {
             (reason, rpc_err(&e).message)
         })?;
         let secrets = secrets_of(&session, spec.key.as_ref());
+        let is_playback = matches!(spec.job, Job::Playback { .. });
         spawn_child(&self.helper, &session, spec)
             .await
-            .map(|c| Spawned::new(c, secrets))
+            .map(|c| Spawned::new(c, secrets, is_playback))
             .map_err(|e| ("error", e.message))
     }
 
@@ -524,13 +565,14 @@ impl Sup {
     }
 
     /// The supervisor loop for one session.
-    async fn run(self, id: String, spec: Spec, first: Spawned, mut stop: oneshot::Receiver<()>) {
+    async fn run(self, id: String, mut spec: Spec, first: Spawned, mut stop: oneshot::Receiver<()>) {
         let mut cur = Some(first);
         let mut exits: VecDeque<Instant> = VecDeque::new();
         let mut why: (&'static str, String) = ("error", String::new());
         loop {
             if let Some(run) = cur.take() {
-                match Self::watch(run, &id, spec.job, &mut stop).await {
+                let (watched, last_ts) = Self::watch(run, &id, spec.job, &mut stop).await;
+                match watched {
                     Watched::Stopped => return,
                     Watched::Finished => {
                         self.end(&id, "expired", "playback range finished".into())
@@ -544,7 +586,20 @@ impl Sup {
                         self.end(&id, "auth", message).await;
                         return;
                     }
-                    Watched::Failed { reason, message } => why = (reason, message),
+                    Watched::Failed { reason, message } => {
+                        why = (reason, message);
+                        if let Job::Playback { begin, end } = spec.job {
+                            if let Some(delivered) = last_ts {
+                                let resume_begin = (delivered - PLAYBACK_RESPAWN_OVERLAP_SECS)
+                                    .max(begin)
+                                    .min(end - 1);
+                                spec.job = Job::Playback {
+                                    begin: resume_begin,
+                                    end,
+                                };
+                            }
+                        }
+                    }
                 }
             }
             let Some(delay) = failure_delay(&mut exits, Instant::now()) else {
@@ -703,8 +758,9 @@ impl StreamManager {
                 job,
             };
             let secrets = secrets_of(&session, spec.key.as_ref());
+            let is_playback = matches!(spec.job, Job::Playback { .. });
             let child = spawn_child(&helper, &session, &spec).await?;
-            Ok::<_, RpcError>((helper, spec, Spawned::new(child, secrets)))
+            Ok::<_, RpcError>((helper, spec, Spawned::new(child, secrets, is_playback)))
         })
         .await
         .map_err(|_| RpcError::new(TIMEOUT, "timed out starting the stream"))??;
@@ -1123,7 +1179,7 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let first = Spawned::new(child, Vec::new());
+        let first = Spawned::new(child, Vec::new(), false);
 
         let live: Live = Arc::new(StdMutex::new(HashMap::new()));
         let (dummy_stop, _dummy_rx) = oneshot::channel();
