@@ -1,18 +1,21 @@
 //! Owner: T23. UI: settings.
 //!
-//! Decode mode, snapshot folder, log level and the (read-only) data folder. There is no native
-//! folder picker (no `rfd` dependency), so the snapshot folder text field is the picker: the
-//! user types or pastes a path and presses "Áp dụng". [`accept_dir`] decides whether CamDeck may
-//! write there; it is also used by the Studio import for `PhotoPath`.
+//! Appearance (language, theme), storage folders, and a collapsed Advanced section (decode mode,
+//! log level, read-only data folder). There is no native folder picker (no `rfd` dependency), so
+//! the folder text fields are the picker: the user types or pastes a path and presses Apply.
+//! [`accept_dir`] decides whether CamDeck may write there; it is also used by the Studio import
+//! for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use eframe::egui;
 
+use camdeck_config::model::{LanguagePref, ThemePref};
 use camdeck_core::caps::DecodeMode;
 
 use super::{DialogContext, theme};
+use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,10 +61,10 @@ fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
 }
 
 fn rejected_text(e: DirRejected) -> &'static str {
-    match e {
-        DirRejected::SystemDrive => "Không thể lưu vào ổ C:. Hãy chọn thư mục trên ổ khác.",
-        DirRejected::NotAbsolute => "Đường dẫn phải là đường dẫn tuyệt đối.",
-    }
+    i18n::t(match e {
+        DirRejected::SystemDrive => Key::DirRejectedSystemDrive,
+        DirRejected::NotAbsolute => Key::DirRejectedNotAbsolute,
+    })
 }
 
 #[derive(Debug, Default)]
@@ -85,29 +88,47 @@ fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
     accept_dir(Path::new(input.trim())).map(|p| Msg::SetRecordDir(Some(p)))
 }
 
-/// The "Thư mục ghi hình" row. Enter only submits from its own field, so it never steals the
+/// A labelled folder field with Reset / Apply actions. Returns whether Enter was pressed in the
+/// field and which action (0 = reset, 1 = apply) was clicked.
+fn folder_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    input: &mut String,
+    custom: bool,
+    focus: bool,
+) -> (bool, Option<usize>) {
+    let label = ui.label(label);
+    let edit = ui
+        .add(egui::TextEdit::singleline(input).desired_width(360.0))
+        .labelled_by(label.id)
+        .on_hover_text(i18n::t(Key::SettingsDirTooltip));
+    theme::focus_if(ui, &edit, focus);
+    let field_enter = theme::text_edit_enter(ui, &edit);
+    let actions = [
+        theme::DialogAction::secondary(i18n::t(Key::ResetDefault)).enabled(custom),
+        theme::DialogAction::primary(i18n::t(Key::Apply)),
+    ];
+    (field_enter, theme::dialog_actions(ui, &actions))
+}
+
+fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
+    if let Some(e) = error {
+        ui.colored_label(theme::palette().error, rejected_text(e));
+    }
+}
+
+/// The recordings folder row. Enter only submits from its own field, so it never steals the
 /// dialog's Enter from the snapshot folder.
 fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirField) -> Option<Msg> {
     let mut msg = None;
     ui.push_id("camdeck.settings.record_dir", |ui| {
-        ui.strong(crate::i18n::record_dir());
         let custom = state.settings.record_dir.is_some();
-        ui.label(format!(
-            "Hiện tại: {}{}",
-            state.record_dir().display(),
-            if custom { "" } else { " (mặc định)" }
-        ));
         if !field.loaded {
             field.input = state.record_dir().display().to_string();
             field.loaded = true;
         }
-        let edit = ui.add(egui::TextEdit::singleline(&mut field.input).desired_width(360.0));
-        let field_enter = theme::text_edit_enter(ui, &edit);
-        let actions = [
-            theme::DialogAction::secondary("Mặc định").enabled(custom),
-            theme::DialogAction::primary("Áp dụng"),
-        ];
-        let clicked = theme::dialog_actions(ui, &actions);
+        let (field_enter, clicked) =
+            folder_field(ui, i18n::record_dir(), &mut field.input, custom, false);
         if clicked == Some(1) || field_enter {
             match record_dir_msg(&field.input) {
                 Ok(m) => {
@@ -121,11 +142,34 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
             field.loaded = false;
             msg = Some(Msg::SetRecordDir(None));
         }
-        if let Some(e) = field.error {
-            ui.colored_label(theme::color::DANGER, rejected_text(e));
-        }
+        error_line(ui, field.error);
     });
     msg
+}
+
+/// A label followed by a combo box over `options`; returns the newly picked option, if any.
+/// The label names the combo for assistive technology.
+fn pref_combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    label: &str,
+    current: T,
+    options: &[T],
+    text: fn(T) -> &'static str,
+) -> Option<T> {
+    let mut picked = None;
+    let label = ui.label(label);
+    let combo = egui::ComboBox::from_id_salt(id)
+        .selected_text(text(current))
+        .show_ui(ui, |ui| {
+            for &opt in options {
+                if ui.selectable_label(current == opt, text(opt)).clicked() && current != opt {
+                    picked = Some(opt);
+                }
+            }
+        });
+    let _ = combo.response.labelled_by(label.id);
+    picked
 }
 
 impl SettingsState {
@@ -149,37 +193,48 @@ pub fn show(
     let mut msgs = Vec::new();
     let popup_was_open = egui::Popup::is_any_open(ui.ctx());
 
-    ui.strong("Giải mã video");
-    ui.horizontal(|ui| {
-        for (mode, label) in [(DecodeMode::Auto, "Tự động"), (DecodeMode::Cpu, "CPU")] {
-            if ui.radio(state.settings.decode == mode, label).clicked()
-                && state.settings.decode != mode
-            {
-                msgs.push(Msg::SetDecodeMode(mode));
+    ui.strong(i18n::t(Key::SettingsAppearance));
+    egui::Grid::new("camdeck.settings.appearance")
+        .num_columns(2)
+        .show(ui, |ui| {
+            if let Some(pref) = pref_combo(
+                ui,
+                "camdeck.settings.language",
+                i18n::t(Key::SettingsLanguage),
+                state.settings.language,
+                &[LanguagePref::System, LanguagePref::Vi, LanguagePref::En],
+                i18n::language_pref_label,
+            ) {
+                msgs.push(Msg::SetLanguage(pref));
             }
-        }
-    });
+            ui.end_row();
+            if let Some(pref) = pref_combo(
+                ui,
+                "camdeck.settings.theme",
+                i18n::t(Key::SettingsTheme),
+                state.settings.theme,
+                &[ThemePref::System, ThemePref::Light, ThemePref::Dark],
+                i18n::theme_pref_label,
+            ) {
+                msgs.push(Msg::SetTheme(pref));
+            }
+            ui.end_row();
+        });
     ui.separator();
 
-    ui.strong("Thư mục lưu ảnh");
+    ui.strong(i18n::t(Key::SettingsStorage));
     let custom = state.settings.snapshot_dir.is_some();
-    ui.label(format!(
-        "Hiện tại: {}{}",
-        state.snapshot_dir().display(),
-        if custom { "" } else { " (mặc định)" }
-    ));
     if !mem.loaded {
         mem.input = state.snapshot_dir().display().to_string();
         mem.loaded = true;
     }
-    let edit = ui.add(egui::TextEdit::singleline(&mut mem.input).desired_width(360.0));
-    theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
-    let field_enter = theme::text_edit_enter(ui, &edit);
-    let actions = [
-        theme::DialogAction::secondary("Mặc định").enabled(custom),
-        theme::DialogAction::primary("Áp dụng"),
-    ];
-    let clicked = theme::dialog_actions(ui, &actions);
+    let (field_enter, clicked) = folder_field(
+        ui,
+        i18n::t(Key::SettingsSnapshotsDir),
+        &mut mem.input,
+        custom,
+        std::mem::take(&mut mem.focus_first),
+    );
     let apply = clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open);
     if apply {
         match snapshot_dir_msg(&mem.input) {
@@ -194,39 +249,75 @@ pub fn show(
         mem.loaded = false;
         msgs.push(Msg::SetSnapshotDir(None));
     }
-    if let Some(e) = mem.error {
-        ui.colored_label(theme::color::ERROR, rejected_text(e));
-    }
-    ui.separator();
+    error_line(ui, mem.error);
+    ui.add_space(theme::space::SM);
 
     msgs.extend(record_dir_row(ui, state, &mut mem.record));
     ui.separator();
 
-    ui.strong("Mức nhật ký");
-    let current = state.settings.log_level.as_deref();
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("camdeck.settings.log_level")
-            .selected_text(current.unwrap_or("Mặc định"))
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_none(), "Mặc định").clicked() && current.is_some()
-                {
-                    msgs.push(Msg::SetLogLevel(None));
-                }
-                for level in LOG_LEVELS {
-                    if ui.selectable_label(current == Some(level), level).clicked()
-                        && current != Some(level)
-                    {
-                        msgs.push(Msg::SetLogLevel(Some(level.to_owned())));
-                    }
-                }
-            });
-        ui.weak("áp dụng sau khi khởi động lại");
-    });
-    ui.separator();
-
-    ui.strong("Thư mục dữ liệu");
-    ui.label(dialogs.data_dir.root().display().to_string());
+    // The id is language independent so switching language keeps the section open or closed.
+    egui::CollapsingHeader::new(i18n::t(Key::SettingsAdvanced))
+        .id_salt("camdeck.settings.advanced")
+        .default_open(false)
+        .show(ui, |ui| {
+            egui::Grid::new("camdeck.settings.advanced_grid")
+                .num_columns(2)
+                .show(ui, |ui| advanced_rows(ui, state, dialogs, &mut msgs));
+        });
     msgs
+}
+
+/// The rows of the collapsed Advanced section: decode mode, log level and the data folder.
+fn advanced_rows(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    msgs: &mut Vec<Msg>,
+) {
+    ui.label(i18n::t(Key::SettingsDecode));
+    ui.horizontal(|ui| {
+        for (mode, label) in [
+            (DecodeMode::Auto, i18n::t(Key::SettingsDecodeAuto)),
+            (DecodeMode::Cpu, i18n::t(Key::SettingsDecodeCpu)),
+        ] {
+            let resp = ui
+                .radio(state.settings.decode == mode, label)
+                .on_hover_text(i18n::t(Key::SettingsDecodeTooltip));
+            if resp.clicked() && state.settings.decode != mode {
+                msgs.push(Msg::SetDecodeMode(mode));
+            }
+        }
+    });
+    ui.end_row();
+
+    let current = state.settings.log_level.as_deref();
+    let log_label = ui.label(i18n::t(Key::SettingsLogLevel));
+    let combo = egui::ComboBox::from_id_salt("camdeck.settings.log_level")
+        .selected_text(current.unwrap_or(i18n::t(Key::SettingsLogDefault)))
+        .show_ui(ui, |ui| {
+            let default_picked = ui
+                .selectable_label(current.is_none(), i18n::t(Key::SettingsLogDefault))
+                .clicked();
+            if default_picked && current.is_some() {
+                msgs.push(Msg::SetLogLevel(None));
+            }
+            for level in LOG_LEVELS {
+                if ui.selectable_label(current == Some(level), level).clicked()
+                    && current != Some(level)
+                {
+                    msgs.push(Msg::SetLogLevel(Some(level.to_owned())));
+                }
+            }
+        });
+    combo
+        .response
+        .labelled_by(log_label.id)
+        .on_hover_text(i18n::t(Key::SettingsLogRestartTip));
+    ui.end_row();
+
+    ui.label(i18n::t(Key::SettingsDataDir));
+    ui.label(dialogs.data_dir.root().display().to_string());
+    ui.end_row();
 }
 
 #[cfg(test)]
@@ -375,5 +466,109 @@ mod tests {
             "expected SetSnapshotDir(Some({target})), got {sent:?}"
         );
         assert!(mem.error.is_none());
+    }
+
+    /// Restores the default test language even when an assertion panics.
+    struct RestoreVi;
+
+    impl Drop for RestoreVi {
+        fn drop(&mut self) {
+            crate::i18n::set_lang(crate::i18n::Lang::Vi);
+        }
+    }
+
+    fn collect_text(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push_str(t.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text(s, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn settings_dialog_follows_the_active_language() {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: super::super::bridges::StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+
+        let _restore = RestoreVi;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = SettingsState::default();
+        // Two frames so layout-sizing passes settle; the text of the second frame is returned.
+        let mut render = || {
+            let mut text = String::new();
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let _ = show(ui, &state, &dialogs_ctx, &mut mem);
+                });
+                out.textures_delta.clear();
+                text.clear();
+                out.shapes
+                    .iter()
+                    .for_each(|c| collect_text(&c.shape, &mut text));
+            }
+            text
+        };
+
+        crate::i18n::set_lang(crate::i18n::Lang::Vi);
+        let vi = render();
+        for want in [
+            "Giao diện",
+            "Ngôn ngữ",
+            "Chế độ màu",
+            "Lưu trữ",
+            "Ảnh chụp",
+            "Nâng cao",
+        ] {
+            assert!(
+                vi.contains(want),
+                "Vietnamese label {want:?} missing in {vi:?}"
+            );
+        }
+
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let en = render();
+        for want in [
+            "Appearance",
+            "Language",
+            "Theme",
+            "Storage",
+            "Snapshots",
+            "Advanced",
+        ] {
+            assert!(
+                en.contains(want),
+                "English label {want:?} missing in {en:?}"
+            );
+        }
+        assert!(!en.contains("Giao diện"), "stale Vietnamese text in {en:?}");
     }
 }

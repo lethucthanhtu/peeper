@@ -189,6 +189,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
         Key::SettingsLogLevel => "Mức nhật ký",
+        Key::SettingsLogDefault => "Mặc định",
         Key::SettingsLogRestartTip => "Áp dụng sau khi khởi động lại.",
         Key::SettingsDataDir => "Thư mục dữ liệu",
         Key::DirRejectedSystemDrive => "Chọn thư mục ngoài ổ C:.",

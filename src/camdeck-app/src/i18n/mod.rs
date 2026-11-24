@@ -263,6 +263,7 @@ define_keys! {
     SettingsDecodeCpu,
     SettingsDecodeTooltip,
     SettingsLogLevel,
+    SettingsLogDefault,
     SettingsLogRestartTip,
     SettingsDataDir,
     DirRejectedSystemDrive,

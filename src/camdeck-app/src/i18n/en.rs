@@ -189,6 +189,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Auto prefers GPU; switch to CPU if video glitches.",
         Key::SettingsLogLevel => "Log level",
+        Key::SettingsLogDefault => "Default",
         Key::SettingsLogRestartTip => "Applies after restart.",
         Key::SettingsDataDir => "Data folder",
         Key::DirRejectedSystemDrive => "Pick a folder outside drive C:.",
