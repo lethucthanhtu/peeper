@@ -22,11 +22,15 @@ fn conformance(extra: &[&str]) -> Output {
 }
 
 #[test]
-fn fake_bridge_passes_all_12() {
+fn fake_bridge_passes_every_check() {
     let out = conformance(&[]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
-    assert_eq!(stdout.matches("PASS").count(), 12, "{stdout}");
+    assert_eq!(
+        stdout.matches("PASS").count(),
+        camdeck_bridge_testkit::conformance::checks::CHECK_COUNT,
+        "{stdout}"
+    );
     assert!(!stdout.contains("FAIL"), "{stdout}");
 }
 

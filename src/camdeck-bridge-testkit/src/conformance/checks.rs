@@ -22,8 +22,16 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Check 9: the `moving: false` deadline after the `ptz.move` response.
 const PTZ_DEADLINE: Duration = Duration::from_millis(1500);
 
-/// The 12 checks, in order.
-pub fn checks() -> [Check; 12] {
+/// Check 13: the `Content-Length` announced in the oversize header, 1 MiB above the limit.
+const OVERSIZE: usize = 5 * 1024 * 1024;
+/// Check 14: a feature no bridge knows; a bridge must never echo it.
+const UNKNOWN_FEATURE: &str = "x-conformance-unknown";
+
+/// How many checks [`checks`] returns.
+pub const CHECK_COUNT: usize = 16;
+
+/// The checks, in order.
+pub fn checks() -> [Check; CHECK_COUNT] {
     [
         Check {
             n: 1,
@@ -84,6 +92,26 @@ pub fn checks() -> [Check; 12] {
             n: 12,
             name: "stdin eof",
             run: |c| Box::pin(stdin_eof(c)),
+        },
+        Check {
+            n: 13,
+            name: "oversize frame",
+            run: |c| Box::pin(oversize_frame(c)),
+        },
+        Check {
+            n: 14,
+            name: "features",
+            run: |c| Box::pin(features(c)),
+        },
+        Check {
+            n: 15,
+            name: "events",
+            run: |c| Box::pin(events(c)),
+        },
+        Check {
+            n: 16,
+            name: "audio",
+            run: |c| Box::pin(audio(c)),
         },
     ]
 }
@@ -383,13 +411,16 @@ async fn tolerance(ctx: &Ctx) -> CheckResult {
         .notify("conformance.unknownNotification", json!({"a": 1}))
         .await?;
     bridge.notify("$/conformance.unknown", json!({})).await?;
-    bridge
+    let err = bridge
         .call_err(
             "conformance.unknownMethod",
-            json!({}),
+            json!({"value": SENTINEL}),
             codes::METHOD_NOT_FOUND.into(),
         )
         .await?;
+    if err.to_string().contains(SENTINEL) {
+        return Err("the -32601 error echoes a submitted param value".into());
+    }
     bridge
         .call(m::PING, json!({"x-conformance-unknown": true}))
         .await?;
@@ -802,14 +833,221 @@ async fn stdin_eof(ctx: &Ctx) -> CheckResult {
     ))
 }
 
+/// Check 13: a header announcing more than 4 MiB ends the bridge before it reads the body
+/// (bp section 3). The body is never sent, so a bridge that waits for it times out.
+async fn oversize_frame(ctx: &Ctx) -> CheckResult {
+    let mut bridge = ctx.spawn()?;
+    bridge.initialize().await?;
+    let started = Instant::now();
+    bridge
+        .send_bytes(format!("Content-Length: {OVERSIZE}\r\n\r\n").as_bytes())
+        .await?;
+    let status = bridge
+        .wait_exit(EXIT_TIMEOUT)
+        .await
+        .map_err(|e| format!("after a {OVERSIZE}-byte header: {e}"))?;
+    Ok(format!(
+        "exit code {:?} after {} ms",
+        status.code(),
+        started.elapsed().as_millis()
+    ))
+}
+
+/// The `features` of an `initialize` result; absent means none (bp section 4.3).
+fn echoed_features(init: &Value) -> Result<Vec<String>, String> {
+    match init.get("features") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|f| {
+                f.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("features holds a non-string: {f}"))
+            })
+            .collect(),
+        Some(other) => Err(format!("features is not an array: {other}")),
+    }
+}
+
+/// Check 14: the bridge echoes only features the core offered, never an unknown one, and
+/// none when none were offered (bp section 4.3).
+async fn features(ctx: &Ctx) -> CheckResult {
+    let mut summary = Vec::new();
+    for offer in [vec![m::FEATURE_SETTINGS, UNKNOWN_FEATURE], Vec::new()] {
+        let mut bridge = ctx.spawn()?;
+        let mut params = initialize_params(&["1.2", "1.1", "1.0"], bridge.data_dir());
+        if !offer.is_empty() {
+            params["features"] = json!(offer);
+        }
+        let init = bridge.call(m::INITIALIZE, params).await?;
+        let echoed = echoed_features(&init)?;
+        if let Some(f) = echoed.iter().find(|f| !offer.contains(&f.as_str())) {
+            return Err(format!("echoed {f:?}, which was not offered ({offer:?})"));
+        }
+        summary.push(format!("offered {offer:?}, echoed {echoed:?}"));
+    }
+    Ok(summary.join("; "))
+}
+
+/// One `Alarm` of `events.list` for `device` (bp section 8).
+fn check_alarm(alarm: &Value, device: &str) -> Result<String, String> {
+    let id = alarm
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("an alarm has no id: {alarm}"))?;
+    if alarm.get("deviceId").and_then(Value::as_str) != Some(device) {
+        return Err(format!("alarm {id} is not for {device}"));
+    }
+    if alarm
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Err(format!("alarm {id} has no kind"));
+    }
+    if !alarm.get("hasPicture").is_some_and(Value::is_boolean) {
+        return Err(format!("alarm {id} has no boolean hasPicture"));
+    }
+    alarm
+        .get("at")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("alarm {id} has no at"))
+}
+
+/// Check 15: without `events` every `events.*` method yields -32010; with it,
+/// `events.subscribe`, `events.list` (well-formed alarms, newest first) and
+/// `events.unsubscribe` succeed (bp section 8).
+async fn events(ctx: &Ctx) -> CheckResult {
+    let mut s = logged_in(ctx).await?;
+    let first = s.devices.first().map(device_id).unwrap_or_default();
+    let subscribe = json!({"deviceIds": [], "kinds": []});
+    let list = json!({"deviceId": first, "limit": 10});
+    if !has_cap(&s.capabilities, "events") {
+        let unsupported = codes::NOT_SUPPORTED.into();
+        s.bridge
+            .call_err(m::EVENTS_SUBSCRIBE, subscribe, unsupported)
+            .await?;
+        s.bridge.call_err(m::EVENTS_LIST, list, unsupported).await?;
+        return Ok("no events capability: -32010 for events.subscribe, events.list".into());
+    }
+    let sub = s.bridge.call(m::EVENTS_SUBSCRIBE, subscribe).await?;
+    let sub_id = sub
+        .get("subscriptionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("events.subscribe gave no subscriptionId: {sub}"))?
+        .to_owned();
+    let mut listed = 0;
+    if let Some(device) = s
+        .devices
+        .iter()
+        .find(|d| has_cap(d.get("capabilities").unwrap_or(&Value::Null), "events"))
+        .map(device_id)
+    {
+        let r = s
+            .bridge
+            .call(m::EVENTS_LIST, json!({"deviceId": device, "limit": 10}))
+            .await?;
+        let alarms = r
+            .get("alarms")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("events.list gave no alarms array for {device}"))?;
+        let mut times = Vec::new();
+        for alarm in alarms {
+            times.push(check_alarm(alarm, &device)?);
+        }
+        if times.windows(2).any(|w| w[0] < w[1]) {
+            return Err(format!("events.list for {device} is not newest first"));
+        }
+        listed = alarms.len();
+    }
+    s.bridge
+        .call(m::EVENTS_UNSUBSCRIBE, json!({"subscriptionId": sub_id}))
+        .await?;
+    Ok(format!(
+        "subscribed, listed {listed} alarm(s), unsubscribed"
+    ))
+}
+
+/// Check 16: `audio` flags are booleans, and `audio.talk.open` yields -32010 on a device
+/// without `audio.talk` (bp sections 5 and 8).
+async fn audio(ctx: &Ctx) -> CheckResult {
+    let mut s = logged_in(ctx).await?;
+    let mut probed = Vec::new();
+    for device in s.devices.clone() {
+        let id = device_id(&device);
+        let audio = device.pointer("/capabilities/audio").cloned();
+        if let Some(audio) = &audio {
+            for flag in ["listen", "talk"] {
+                if audio.get(flag).is_some_and(|v| !v.is_boolean()) {
+                    return Err(format!("{id}: audio.{flag} is not a boolean"));
+                }
+            }
+        }
+        let talk = audio
+            .as_ref()
+            .and_then(|a| a.get("talk"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !talk {
+            s.bridge
+                .call_err(
+                    m::AUDIO_TALK_OPEN,
+                    json!({"deviceId": id, "codec": "pcmu"}),
+                    codes::NOT_SUPPORTED.into(),
+                )
+                .await
+                .map_err(|e| format!("{id}: {e}"))?;
+            probed.push(id);
+        }
+    }
+    if probed.is_empty() {
+        return Ok("not applicable: every device has audio.talk".into());
+    }
+    Ok(format!(
+        "-32010 for audio.talk.open on {}",
+        probed.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn twelve_numbered_checks() {
+    fn checks_are_numbered_in_order() {
         let numbers: Vec<u8> = checks().iter().map(|c| c.n).collect();
-        assert_eq!(numbers, (1..=12).collect::<Vec<u8>>());
+        let want: Vec<u8> = (1..=CHECK_COUNT as u8).collect();
+        assert_eq!(numbers, want);
+    }
+
+    #[test]
+    fn echoed_features_reads_absent_and_lists() {
+        assert_eq!(echoed_features(&json!({})), Ok(vec![]));
+        assert_eq!(
+            echoed_features(&json!({"features": ["settings"]})),
+            Ok(vec!["settings".to_owned()])
+        );
+        assert!(echoed_features(&json!({"features": "settings"})).is_err());
+        assert!(echoed_features(&json!({"features": [1]})).is_err());
+    }
+
+    #[test]
+    fn alarm_shape() {
+        let ok = json!({"id": "a1", "deviceId": "x:1", "kind": "motion",
+            "at": "2026-11-25T00:00:00Z", "hasPicture": false});
+        assert_eq!(
+            check_alarm(&ok, "x:1"),
+            Ok("2026-11-25T00:00:00Z".to_owned())
+        );
+        assert!(check_alarm(&ok, "x:2").is_err());
+        let mut bad = ok.clone();
+        bad["hasPicture"] = json!("no");
+        assert!(check_alarm(&bad, "x:1").is_err());
+        bad = ok;
+        bad["kind"] = json!("");
+        assert!(check_alarm(&bad, "x:1").is_err());
     }
 
     #[test]

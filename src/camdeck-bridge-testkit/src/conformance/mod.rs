@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use camdeck_bridge::proto::{framing, methods as m};
 use jsonschema::Validator;
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncReadExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -33,7 +33,7 @@ pub type CheckResult = Result<String, String>;
 
 /// One conformance check of bp §13.
 pub struct Check {
-    /// Check number, 1 to 12.
+    /// Check number, 1 to [`checks::CHECK_COUNT`].
     pub n: u8,
     /// Short name.
     pub name: &'static str,
@@ -428,6 +428,19 @@ impl BridgeUnderTest {
     pub async fn send_raw(&mut self, body: &[u8]) -> Result<(), String> {
         let stdin = self.stdin.as_mut().ok_or("stdin already closed")?;
         framing::write_frame(stdin, body)
+            .await
+            .map_err(|e| format!("cannot write to the bridge: {e}"))
+    }
+
+    /// Writes `bytes` to stdin as they are, with no framing (check 13).
+    pub async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let stdin = self.stdin.as_mut().ok_or("stdin already closed")?;
+        stdin
+            .write_all(bytes)
+            .await
+            .map_err(|e| format!("cannot write to the bridge: {e}"))?;
+        stdin
+            .flush()
             .await
             .map_err(|e| format!("cannot write to the bridge: {e}"))
     }

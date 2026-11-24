@@ -568,10 +568,21 @@ and runs these checks ([bridge §2.10]). A bridge is conformant if all applicabl
 11. A frame carrying invalid JSON yields a −32700 response with `"id": null`, and the bridge
     still answers `$/ping` afterwards.
 12. Closing stdin ends the process within 3 s.
+13. A header announcing a frame above 4 MiB (§3) ends the process before the body is read
+    (the check never sends the body).
+14. Features (§4.3): offered `["settings", "x-conformance-unknown"]`, the bridge echoes a
+    subset and never the unknown one; offered none, it echoes none.
+15. Events (§8): without `capabilities.events`, `events.subscribe` and `events.list` yield
+    −32010. With it, `events.subscribe` returns a `subscriptionId`, `events.list` on a device
+    with `events` returns well-formed alarms for that device, newest first, and
+    `events.unsubscribe` succeeds.
+16. Audio: `audio` flags are booleans, and `audio.talk.open` on a device without
+    `audio.talk` yields −32010.
 
-`camdeck-bridge-fake` (crate `camdeck-bridge-testkit`, which also builds
-`camdeck-bridge-conformance`) is the reference implementation and MUST pass all 12 checks
-in CI.
+Check 4 also sends a sentinel value in the unknown method's params and fails if the error
+echoes it. `camdeck-bridge-fake` (crate `camdeck-bridge-testkit`, which also builds
+`camdeck-bridge-conformance`) is the reference implementation and MUST pass every check in
+CI; so MUST every bridge in the workspace (`tests/conformance.rs` in its crate).
 
 ## 14. Example transcript (framing headers omitted)
 
