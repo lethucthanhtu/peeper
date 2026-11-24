@@ -182,6 +182,10 @@ pub struct Machine {
     hidden_since: Option<Instant>,
     /// `DeviceLost` was entered from `Live`, so `GpuRestored` resumes instead of reopening.
     lost_from_live: bool,
+    /// An active recording needs the demux kept open when the view pauses.
+    keep_stream: bool,
+    /// `Paused` stopped only the decoder so an active recording could keep running.
+    paused_with_stream: bool,
     tuning: SessionTuning,
 }
 
@@ -196,8 +200,21 @@ impl Machine {
             invalid_streak: 0,
             hidden_since: None,
             lost_from_live: false,
+            keep_stream: false,
+            paused_with_stream: false,
             tuning,
         }
+    }
+
+    /// Updates whether an active recording needs the stream kept open while paused.
+    /// Returns [`Action::CloseSession`] when a paused tile was only holding its stream for it.
+    pub fn set_keep_stream(&mut self, keep: bool, state: &State) -> Option<Action> {
+        self.keep_stream = keep;
+        if !keep && *state == State::Paused && self.paused_with_stream {
+            self.paused_with_stream = false;
+            return Some(Action::CloseSession);
+        }
+        None
     }
 
     /// One transition. `rnd` in `0.0..=1.0` is the backoff jitter input (0.5 = none).
@@ -225,6 +242,16 @@ impl Machine {
             Event::Visible => {
                 self.hidden_since = None;
                 if state == State::Paused {
+                    if self.paused_with_stream {
+                        self.paused_with_stream = false;
+                        return (
+                            State::Live {
+                                since: now,
+                                healthy_since: now,
+                            },
+                            vec![Action::ResumeDecoder],
+                        );
+                    }
                     return self.open(now);
                 }
                 return (state, vec![]);
@@ -237,11 +264,21 @@ impl Machine {
                         State::Opening { .. } => vec![Action::CloseSession],
                         State::Live { healthy_since, .. } => {
                             self.leave_live(*healthy_since, now);
-                            vec![Action::CloseSession]
+                            if self.keep_stream {
+                                self.paused_with_stream = true;
+                                vec![Action::StopDecoder]
+                            } else {
+                                vec![Action::CloseSession]
+                            }
                         }
                         State::Refreshing { healthy_since, .. } => {
                             self.leave_live(*healthy_since, now);
-                            vec![Action::AbortRefresh, Action::CloseSession]
+                            if self.keep_stream {
+                                self.paused_with_stream = true;
+                                vec![Action::AbortRefresh, Action::StopDecoder]
+                            } else {
+                                vec![Action::AbortRefresh, Action::CloseSession]
+                            }
                         }
                         _ => vec![],
                     };
@@ -404,7 +441,21 @@ impl Machine {
                 _ => (state, vec![]),
             },
             State::Paused => match ev {
-                Event::Close => (State::Closed, vec![]),
+                Event::Close => {
+                    let actions = if self.paused_with_stream {
+                        self.paused_with_stream = false;
+                        vec![Action::CloseSession]
+                    } else {
+                        vec![]
+                    };
+                    (State::Closed, actions)
+                }
+                Event::StreamEnded | Event::MediaError(_) | Event::ProviderDown
+                    if self.paused_with_stream =>
+                {
+                    self.paused_with_stream = false;
+                    (State::Paused, vec![Action::CloseSession])
+                }
                 _ => (state, vec![]),
             },
             State::Closed => (state, vec![]),
@@ -1580,5 +1631,99 @@ mod tests {
             assert_eq!(a, vec![ShowHint(Hint::ProviderUnavailable)], "{cap:?}");
             assert!(!a.contains(&ShowHint(Hint::LiveNotSupported)), "{cap:?}");
         }
+    }
+
+    #[test]
+    fn hidden_with_keep_stream_stops_decoder_and_visible_resumes() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live(t0);
+        assert_eq!(mc.set_keep_stream(true, &s), None);
+
+        let (s, a) = mc.next(s, Event::Hidden, t0, 0.5);
+        assert_eq!(s, live(t0));
+        assert_eq!(a, vec![ScheduleTick(t0 + HIDDEN_PAUSE)]);
+
+        // After hidden_pause, view enters Paused with StopDecoder instead of CloseSession.
+        let t1 = t0 + HIDDEN_PAUSE;
+        let (s, a) = mc.next(s, Event::Tick, t1, 0.5);
+        assert_eq!(s, State::Paused);
+        assert_eq!(a, vec![StopDecoder]);
+
+        // Showing again resumes decoding directly into Live without reopening.
+        let t2 = t1 + secs(5);
+        let (s, a) = mc.next(s, Event::Visible, t2, 0.5);
+        assert_eq!(s, live(t2));
+        assert_eq!(a, vec![ResumeDecoder]);
+    }
+
+    #[test]
+    fn hidden_refreshing_with_keep_stream_aborts_refresh_and_stops_decoder() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = State::Refreshing {
+            deadline: t0 + REFRESH_TIMEOUT,
+            healthy_since: t0,
+        };
+        assert_eq!(mc.set_keep_stream(true, &s), None);
+        let (s, _) = mc.next(s, Event::Hidden, t0, 0.5);
+        let (s, a) = mc.next(s, Event::Tick, t0 + HIDDEN_PAUSE, 0.5);
+        assert_eq!(s, State::Paused);
+        assert_eq!(a, vec![AbortRefresh, StopDecoder]);
+    }
+
+    #[test]
+    fn releasing_keep_stream_while_paused_closes_session() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live(t0);
+        mc.set_keep_stream(true, &s);
+        let (s, _) = mc.next(s, Event::Hidden, t0, 0.5);
+        let (s, a) = mc.next(s, Event::Tick, t0 + HIDDEN_PAUSE, 0.5);
+        assert_eq!(s, State::Paused);
+        assert_eq!(a, vec![StopDecoder]);
+
+        assert_eq!(mc.set_keep_stream(false, &s), Some(CloseSession));
+        assert_eq!(mc.set_keep_stream(false, &s), None);
+
+        // Once the kept stream is released, Visible opens a fresh session.
+        let t2 = t0 + HIDDEN_PAUSE + secs(2);
+        let (s, a) = mc.next(s, Event::Visible, t2, 0.5);
+        assert_eq!(s, State::Opening { since: t2 });
+        assert_eq!(a, vec![Open]);
+    }
+
+    #[test]
+    fn stream_end_and_close_while_paused_with_stream_close_session() {
+        for ev in [
+            Event::StreamEnded,
+            Event::MediaError(MediaError::Decoder("eof".into())),
+            Event::ProviderDown,
+        ] {
+            let t0 = Instant::now();
+            let mut mc = m();
+            let s = live(t0);
+            mc.set_keep_stream(true, &s);
+            let (s, _) = mc.next(s, Event::Hidden, t0, 0.5);
+            let (s, _) = mc.next(s, Event::Tick, t0 + HIDDEN_PAUSE, 0.5);
+            let (s, a) = mc.next(s, ev, t0 + HIDDEN_PAUSE + secs(1), 0.5);
+            assert_eq!(s, State::Paused);
+            assert_eq!(a, vec![CloseSession]);
+            // Next Visible opens a new session rather than trying to resume a dead one.
+            let t2 = t0 + HIDDEN_PAUSE + secs(2);
+            let (s, a) = mc.next(s, Event::Visible, t2, 0.5);
+            assert_eq!(s, State::Opening { since: t2 });
+            assert_eq!(a, vec![Open]);
+        }
+
+        let t0 = Instant::now();
+        let mut mc = m();
+        let s = live(t0);
+        mc.set_keep_stream(true, &s);
+        let (s, _) = mc.next(s, Event::Hidden, t0, 0.5);
+        let (s, _) = mc.next(s, Event::Tick, t0 + HIDDEN_PAUSE, 0.5);
+        let (s, a) = mc.next(s, Event::Close, t0 + HIDDEN_PAUSE + secs(1), 0.5);
+        assert_eq!(s, State::Closed);
+        assert_eq!(a, vec![CloseSession]);
     }
 }

@@ -95,9 +95,13 @@ mod tests {
         assert_eq!(record_button(&st, &id), RecordButton::Disabled);
         st.tiles.insert(id.clone(), view(StateKind::Opening));
         assert_eq!(record_button(&st, &id), RecordButton::Disabled);
+        st.tiles.insert(id.clone(), view(StateKind::Paused));
+        assert_eq!(record_button(&st, &id), RecordButton::Disabled);
         st.tiles.insert(id.clone(), view(StateKind::Live));
         assert_eq!(record_button(&st, &id), RecordButton::Start);
         st.recordings.insert(id.clone(), Instant::now());
+        assert_eq!(record_button(&st, &id), RecordButton::Stop);
+        st.tiles.insert(id.clone(), view(StateKind::Paused));
         assert_eq!(record_button(&st, &id), RecordButton::Stop);
         st.tiles.insert(id.clone(), view(StateKind::Reconnecting));
         assert_eq!(record_button(&st, &id), RecordButton::Stop);

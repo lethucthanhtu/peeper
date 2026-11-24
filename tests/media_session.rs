@@ -696,3 +696,212 @@ async fn device_snapshot_failure_falls_back_once() {
     // (this crate has no tracing subscriber to capture it).
     tile.handle.close();
 }
+
+/// Composition-level test against a real MediaMTX RTSP stream: hiding a recording tile pauses
+/// decoding after `hidden_pause` while keeping the demux/recorder running, preserves the
+/// recording start timestamp for the red dot / timer when shown again, and stops cleanly on
+/// explicit stop or stream end while paused.
+#[tokio::test]
+async fn composition_hidden_and_paused_tile_keeps_recording() {
+    use camdeck_app::state::{AppState, Msg, RecordEvent, update};
+    use camdeck_app::ui::TileSource;
+    use camdeck_app::ui::record::{RecordButton, record_button};
+    use camdeck_app::wiring::{Runtime, apply};
+    use camdeck_config::model::{CameraConfig, Config, Layout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+    use camdeck_lan::provider::LanProvider;
+
+    let Some(mut mtx) = MediaMtx::start(&[("cam", Fixture::H264_720p)], None) else {
+        return;
+    };
+    let hidden_pause = Duration::from_millis(150);
+    let opener = Arc::new(FakeOpener::new(mtx.url("cam"), "r"));
+    let tile = spawn(
+        opener.clone(),
+        Opts {
+            tuning: SessionTuning {
+                hidden_pause,
+                ..SessionTuning::default()
+            },
+            ..Opts::default()
+        },
+    );
+    let live = tile
+        .log
+        .wait(0, StateKind::Live, Duration::from_secs(10))
+        .await;
+
+    let home = temp_home();
+    let rec_dir = home.path().join("recordings");
+    let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+    let id = DeviceId::lan("rec-1");
+    let mut cfg = Config::default();
+    cfg.recordings.dir = Some(rec_dir.clone());
+    cfg.camera.push(CameraConfig::new(
+        id.clone(),
+        "Gate",
+        ProviderId::new("lan"),
+        PresetKey::new("generic"),
+        "127.0.0.1",
+    ));
+    let mut state = AppState::new(&data_dir, &cfg, Layout::default());
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let lan = Arc::new(LanProvider::new(store.clone(), None));
+    let mut rt = Runtime::new(
+        tokio::runtime::Handle::current(),
+        Arc::new(ConfigStore::new(data_dir)),
+        store,
+        lan,
+        home.path().join("bridges"),
+    );
+    let handle = Arc::new(tile.handle);
+    rt.tiles.slots.insert(id.clone(), tile.slot.clone());
+    rt.tiles.handles.insert(id.clone(), handle.clone());
+
+    let dispatch = |state: &mut AppState, rt: &mut Runtime, msgs: Vec<Msg>| {
+        for m in msgs {
+            for fx in update(state, m) {
+                apply(fx, state, rt);
+            }
+        }
+    };
+    let pump = |state: &mut AppState, rt: &mut Runtime| {
+        let mut msgs = rt.drain_msgs();
+        msgs.extend(rt.tiles.drain_updates());
+        if let Some(v) = rt.tiles.view(&id) {
+            msgs.push(Msg::TileUpdate(id.clone(), v));
+        }
+        dispatch(state, rt, msgs);
+    };
+
+    pump(&mut state, &mut rt);
+    assert_eq!(record_button(&state, &id), RecordButton::Start);
+
+    // 1. Start recording while live.
+    dispatch(&mut state, &mut rt, vec![Msg::ToggleRecord(id.clone())]);
+    pump(&mut state, &mut rt);
+    let started_at = *state.recordings.get(&id).expect("recording started");
+    assert_eq!(record_button(&state, &id), RecordButton::Stop);
+
+    // 2. Hide tile and let hidden_pause elapse: tile enters Paused, decoder stops, recording keeps running.
+    rt.tiles.set_visible(&id, false);
+    let paused = tile
+        .log
+        .wait(live, StateKind::Paused, Duration::from_secs(3))
+        .await;
+    pump(&mut state, &mut rt);
+    assert_eq!(state.tiles[&id].state, StateKind::Paused);
+    assert_eq!(opener.closes(), 0, "stream kept open while recording");
+    assert_eq!(
+        state.recordings.get(&id),
+        Some(&started_at),
+        "recording timer preserved while paused"
+    );
+    assert_eq!(record_button(&state, &id), RecordButton::Stop);
+
+    // Drain any already-decoded frame, then verify decoder stays stopped while paused.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let _ = tile.slot.take();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        tile.slot.take().is_none(),
+        "decoder should stay stopped while tile is paused"
+    );
+    pump(&mut state, &mut rt);
+    assert_eq!(state.recordings.get(&id), Some(&started_at));
+
+    // 3. Show tile again: resumes decoding on the same session, timer keeps original start.
+    rt.tiles.set_visible(&id, true);
+    let resumed = tile
+        .log
+        .wait(paused, StateKind::Live, Duration::from_secs(5))
+        .await;
+    assert_eq!(
+        opener.opens(),
+        1,
+        "resumed decoder without reopening stream"
+    );
+    wait_until(
+        "decoded frames resume after visible",
+        Duration::from_secs(5),
+        || tile.slot.take().is_some(),
+    )
+    .await;
+    pump(&mut state, &mut rt);
+    assert_eq!(state.recordings.get(&id), Some(&started_at));
+    assert!(started_at.elapsed() >= Duration::from_millis(700));
+
+    // 4. Explicit stop writes the MP4 and clears the indicator.
+    wait_until("first recording opens file", Duration::from_secs(6), || {
+        std::fs::read_dir(&rec_dir)
+            .map(|it| it.count())
+            .unwrap_or(0)
+            >= 1
+    })
+    .await;
+    dispatch(&mut state, &mut rt, vec![Msg::ToggleRecord(id.clone())]);
+    let mut saved = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while saved.is_none() && Instant::now() < deadline {
+        for m in rt.tiles.drain_updates() {
+            if let Msg::Recording(_, RecordEvent::Saved(Some(ref p))) = m {
+                saved = Some(p.clone());
+            }
+            dispatch(&mut state, &mut rt, vec![m]);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let first_mp4 = saved.expect("first recording saved");
+    assert!(std::fs::metadata(&first_mp4).unwrap().len() > 0);
+    assert!(state.recordings.is_empty());
+
+    // 5. Start a second recording, hide -> Paused, wait for a keyframe to open the file while
+    //    paused, then kill the stream: stream end stops recording and finishes the file.
+    dispatch(&mut state, &mut rt, vec![Msg::ToggleRecord(id.clone())]);
+    pump(&mut state, &mut rt);
+    assert!(state.recordings.contains_key(&id));
+    rt.tiles.set_visible(&id, false);
+    tile.log
+        .wait(resumed, StateKind::Paused, Duration::from_secs(3))
+        .await;
+    wait_until(
+        "second recording opens file while paused",
+        Duration::from_secs(6),
+        || {
+            std::fs::read_dir(&rec_dir)
+                .map(|it| it.count())
+                .unwrap_or(0)
+                >= 2
+        },
+    )
+    .await;
+
+    mtx.kill_publisher("cam");
+    let mut second_saved = None;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while second_saved.is_none() && Instant::now() < deadline {
+        for m in rt.tiles.drain_updates() {
+            if let Msg::Recording(_, RecordEvent::Saved(p)) = &m {
+                second_saved = Some(p.clone());
+            }
+            dispatch(&mut state, &mut rt, vec![m]);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let second_mp4 = second_saved
+        .expect("stream end while paused reports Saved")
+        .expect("second recording wrote a file");
+    assert!(std::fs::metadata(&second_mp4).unwrap().len() > 0);
+    assert!(state.recordings.is_empty());
+    wait_until(
+        "paused stream closed on stream end",
+        Duration::from_secs(5),
+        || opener.closes() >= 1,
+    )
+    .await;
+
+    rt.tiles.finish_recordings(Duration::from_secs(1));
+    rt.tiles.stop(&id);
+}

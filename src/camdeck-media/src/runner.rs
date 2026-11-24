@@ -607,22 +607,38 @@ impl Runner {
         }
     }
 
-    /// Keeps the recording on the live pipeline; any other state ends it (stream end,
-    /// reconnect, pause, close), as does a recorder that stopped on its own (disk full).
+    /// Keeps the recording on the live (or recording-paused) pipeline; ends it on stream end,
+    /// reconnect, close, or a recorder failure (disk full). Releases a paused stream once the
+    /// recording is gone.
     fn sync_record(&mut self) {
-        let Some(rec) = &self.rec else {
-            return;
-        };
-        let live = matches!(self.state, State::Live { .. } | State::Refreshing { .. });
-        match &self.cur {
-            Some(s) if live && rec.is_active() => s.pipe.set_recorder(Some(Arc::clone(rec))),
-            cur => {
+        let keep = match (&self.rec, &self.cur) {
+            (Some(rec), Some(s))
+                if rec.is_active()
+                    && matches!(
+                        self.state,
+                        State::Live { .. } | State::Refreshing { .. } | State::Paused
+                    ) =>
+            {
+                s.pipe.set_recorder(Some(Arc::clone(rec)));
+                true
+            }
+            (Some(rec), cur) => {
                 if let Some(s) = cur {
                     s.pipe.set_recorder(None);
                 }
                 rec.stop();
                 self.rec = None;
+                false
             }
+            (None, cur) => {
+                if let Some(s) = cur {
+                    s.pipe.set_recorder(None);
+                }
+                false
+            }
+        };
+        if let Some(Action::CloseSession) = self.machine.set_keep_stream(keep, &self.state) {
+            self.close_all();
         }
     }
 
@@ -1484,5 +1500,108 @@ mod tests {
             runner.rec.is_none(),
             "an opening tile has nothing to record"
         );
+    }
+
+    async fn pause_recording_runner(runner: &mut Runner, handle: &TileHandle) {
+        handle.set_visible(false);
+        runner.apply_ui();
+        runner.settle().await;
+        assert_eq!(runner.state.kind(), StateKind::Live);
+        tokio::time::advance(runner.tuning.hidden_pause).await;
+        runner.on_wake(Wake::Timer).await;
+        runner.settle().await;
+        assert_eq!(runner.state, State::Paused);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hidden_and_paused_tile_keeps_recording_and_resumes_on_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        let rec = Arc::clone(runner.rec.as_ref().unwrap());
+        let started = rec.since();
+
+        pause_recording_runner(&mut runner, &handle).await;
+        assert!(runner.cur.is_some(), "session stays open while recording");
+        assert!(rec.is_active(), "recording keeps running while paused");
+        assert_eq!(handle.recording(), Some((started, RecordState::Recording)));
+
+        handle.set_visible(true);
+        runner.apply_ui();
+        runner.settle().await;
+        assert_eq!(runner.state.kind(), StateKind::Live);
+        assert!(runner.cur.is_some());
+        assert!(rec.is_active());
+        assert_eq!(handle.recording(), Some((started, RecordState::Recording)));
+
+        runner.close_all();
+        assert!(rec.stop_and_wait(Duration::from_secs(5)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_recording_while_paused_closes_kept_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+
+        pause_recording_runner(&mut runner, &handle).await;
+        assert!(runner.cur.is_some());
+
+        handle.stop_recording();
+        drain_ctrl(&mut runner);
+        runner.publish();
+        assert!(runner.rec.is_none());
+        assert!(
+            runner.cur.is_none(),
+            "kept session closes when recording stops"
+        );
+        assert_eq!(runner.state, State::Paused);
+        assert!(handle.finish_recording(Duration::from_secs(5)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stream_end_while_paused_stops_recording_and_closes_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig, id) = live_runner().await;
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        let rec = Arc::clone(runner.rec.as_ref().unwrap());
+
+        pause_recording_runner(&mut runner, &handle).await;
+
+        runner
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(id))))
+            .await;
+        runner.settle().await;
+        assert_eq!(runner.state, State::Paused);
+        assert!(runner.cur.is_none());
+        assert!(runner.rec.is_none());
+        assert!(!rec.is_active());
+        assert!(rec.stop_and_wait(Duration::from_secs(5)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopped_recorder_while_paused_closes_kept_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        handle.start_recording("Cam", dir.path()).unwrap();
+        drain_ctrl(&mut runner);
+        let rec = Arc::clone(runner.rec.as_ref().unwrap());
+
+        pause_recording_runner(&mut runner, &handle).await;
+
+        // Simulate the recorder stopping on its own (e.g. DiskFull) without Ctrl::Record(None).
+        rec.stop();
+        assert!(rec.stop_and_wait(Duration::from_secs(5)));
+        runner.on_wake(Wake::Poll).await;
+        runner.settle().await;
+        assert!(runner.rec.is_none());
+        assert!(
+            runner.cur.is_none(),
+            "paused stream released once recorder ends"
+        );
+        assert_eq!(runner.state, State::Paused);
     }
 }

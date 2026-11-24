@@ -55,7 +55,8 @@ Key requirements:
 - Good: Disk-full detected at write time (`ENOSPC` / Windows 112) → `RecordError::DiskFull` → UI banner.
 - Bad: `avformat` is LGPL; `THIRD_PARTY_NOTICES.md` must list it (already done for other ffmpeg features).
 - Good: Timestamps follow the stream's own RTP / PS PTS rebased to 0, falling back to the arrival clock only when absent or discontinuous.
-- Bad: A hidden tile that pauses or a tile that reconnects stops the recording via `sync_record`; the writer finishes the file as-is.
+- Good: Hiding or pausing a recording tile stops only its decoder (`Action::StopDecoder`) while keeping the demux and record tap alive; showing the tile resumes decoding (`Action::ResumeDecoder`), and stopping or failing the recording while paused releases the session.
+- Bad: A tile that reconnects or loses its stream stops the recording via `sync_record` — the writer finishes the file as-is.
 - Bad: Extra guardrail complexity in `scripts/check-deps.ps1` to prevent `avformat` leakage outside `recorder.rs`.
 
 ## Sources

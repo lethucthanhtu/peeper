@@ -563,4 +563,70 @@ mod tests {
         assert!(tiles.drain_updates().is_empty(), "reported only once");
         assert!(tiles.watches.is_empty(), "closed receiver dropped");
     }
+
+    /// Composition-level test: pausing and unpausing a tile view while recording keeps the
+    /// recording entry and its original start timestamp intact, so the red dot / timer and Stop
+    /// button stay correct when the tile returns.
+    #[test]
+    fn paused_tile_update_preserves_recording_indicator_and_stop_button() {
+        use camdeck_config::model::{CameraConfig, Config, Layout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::ids::{PresetKey, ProviderId};
+
+        use crate::state::{AppState, Msg, RecordEvent, update};
+        use crate::ui::record::{RecordButton, record_button};
+
+        let id = DeviceId::lan("rec-cam");
+        let dir = DataDir::resolve(
+            Some(r"E:\unused".into()),
+            std::path::Path::new(r"E:\unused"),
+        );
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Gate",
+            ProviderId::new("lan"),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        let mut state = AppState::new(&dir, &cfg, Layout::default());
+
+        let (tx, rx) = watch::channel(TileView {
+            state: StateKind::Live,
+            path: None,
+            hint: None,
+            stream: StreamId::Main,
+        });
+        let mut tiles = Tiles::default();
+        tiles.watches.insert(id.clone(), rx);
+        tx.send_modify(|v| v.state = StateKind::Live);
+        for m in tiles.drain_updates() {
+            update(&mut state, m);
+        }
+
+        let started_at = Instant::now() - Duration::from_secs(12);
+        update(
+            &mut state,
+            Msg::Recording(id.clone(), RecordEvent::Started(started_at)),
+        );
+        assert_eq!(record_button(&state, &id), RecordButton::Stop);
+
+        // Tile hides and pauses: view updates to Paused, recording stays alive with original start.
+        tx.send_modify(|v| v.state = StateKind::Paused);
+        for m in tiles.drain_updates() {
+            update(&mut state, m);
+        }
+        assert_eq!(state.tiles[&id].state, StateKind::Paused);
+        assert_eq!(state.recordings.get(&id), Some(&started_at));
+        assert_eq!(record_button(&state, &id), RecordButton::Stop);
+
+        // Tile shown again: view returns to Live, timer keeps the original start Instant.
+        tx.send_modify(|v| v.state = StateKind::Live);
+        for m in tiles.drain_updates() {
+            update(&mut state, m);
+        }
+        assert_eq!(state.tiles[&id].state, StateKind::Live);
+        assert_eq!(state.recordings.get(&id), Some(&started_at));
+        assert_eq!(record_button(&state, &id), RecordButton::Stop);
+    }
 }

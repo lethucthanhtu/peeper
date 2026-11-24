@@ -696,7 +696,8 @@ impl PipelineHandle {
         self.shared.visible.store(visible, Relaxed);
     }
 
-    /// Drops the decoder (device loss); access units are discarded until `resume_decoder`.
+    /// Drops the decoder (device loss or paused recording tile); access units are discarded
+    /// until `resume_decoder`.
     pub fn stop_decoder(&self) {
         let _ = self.ctrl.send(Ctrl::Stop);
     }

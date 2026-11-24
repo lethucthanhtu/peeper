@@ -449,17 +449,6 @@ pub fn show(
         badge_bg,
     );
 
-    if let Some(elapsed) = input.recording {
-        let at = egui::pos2(
-            rect.min.x + space::SM,
-            rect.min.y + size::TILE_BAR_H + space::SM,
-        );
-        let label = format!("\u{25CF} {}", i18n::record_elapsed(elapsed));
-        pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(500));
-    }
-
     if let Some(o) = input.view.and_then(overlay_for) {
         msgs.extend(card(ui, rect, input, &o, password, picture));
     } else if !picture {
@@ -471,6 +460,17 @@ pub fn show(
             theme_font(text::BODY),
             color::TEXT_FAINT,
         );
+    }
+
+    if let Some(elapsed) = input.recording {
+        let at = egui::pos2(
+            rect.min.x + space::SM,
+            rect.min.y + size::TILE_BAR_H + space::SM,
+        );
+        let label = format!("\u{25CF} {}", i18n::record_elapsed(elapsed));
+        pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
     }
 
     if input.debug {
