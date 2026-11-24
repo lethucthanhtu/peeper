@@ -215,11 +215,13 @@ async fn spawn_child(
         .args(spec.job.args())
         .kill_on_drop(true)
         .stdin(Stdio::piped())
-        .stdout(if spec.job.is_search() || matches!(spec.job, Job::Playback { .. }) {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdout(
+            if spec.job.is_search() || matches!(spec.job, Job::Playback { .. }) {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            },
+        )
         .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -565,7 +567,13 @@ impl Sup {
     }
 
     /// The supervisor loop for one session.
-    async fn run(self, id: String, mut spec: Spec, first: Spawned, mut stop: oneshot::Receiver<()>) {
+    async fn run(
+        self,
+        id: String,
+        mut spec: Spec,
+        first: Spawned,
+        mut stop: oneshot::Receiver<()>,
+    ) {
         let mut cur = Some(first);
         let mut exits: VecDeque<Instant> = VecDeque::new();
         let mut why: (&'static str, String) = ("error", String::new());
