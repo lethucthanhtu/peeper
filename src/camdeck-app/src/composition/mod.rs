@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use camdeck_bridge::host::job::JobSpawner;
 use camdeck_bridge::host::manifest::{Manifest, discover};
@@ -26,24 +26,21 @@ use camdeck_config::import_done::write_import_done;
 use camdeck_config::model::CameraConfig;
 use camdeck_config::paths::DataDir;
 use camdeck_config::store::ConfigStore;
-use camdeck_core::caps::{Capabilities, CapabilityKind, DecodeMode, StreamId};
+use camdeck_core::caps::{Capabilities, DecodeMode, StreamId};
 use camdeck_core::error::Error;
-use camdeck_core::frame::{DecodedFrame, FrameSlot, RepaintFn, TileSize};
-use camdeck_core::ids::{DeviceId, SessionId};
-use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
-use camdeck_core::source::SourceDescriptor;
+use camdeck_core::frame::{FrameSlot, RepaintFn};
+use camdeck_core::ids::DeviceId;
+use camdeck_core::secret::{SecretError, SecretStore};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
-    BoxFuture, Device, DeviceSpec, Image, PlaybackSource, Preset, Provider, ProviderEvent,
-    ProviderHealth, Snapshot, SourceOpener, StreamSession,
+    Device, DeviceSpec, PlaybackSource, Preset, Provider, ProviderEvent, ProviderHealth, Snapshot,
+    SourceOpener,
 };
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::provider::{LanDeviceConfig, LanProvider};
 use camdeck_media::d3d::D3d11Factory;
 use camdeck_media::device_manager::DeviceManager;
-use camdeck_media::path::TileView;
 use camdeck_media::runner::{TileHandle, TileRunner};
-use camdeck_media::session::{Hint, StateKind};
 use secrecy::ExposeSecret;
 use tokio::sync::{broadcast, watch};
 
@@ -52,7 +49,6 @@ use crate::state::{
     AccountOp, AppState, Banner, BannerKind, Effect, Msg, PlaybackListError, PtzCmd,
 };
 use crate::ui::TileSource;
-use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
 /// Longest wait for all bridges together when the app closes: their grace period plus
 /// time to flush logs.
@@ -62,15 +58,17 @@ const LOGIN_FLOW: &str = "user_input";
 
 mod cloud;
 mod ptz_routing;
+mod tiles;
 
 pub use cloud::CloudDevices;
 use cloud::watch_cloud;
+use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, ptz_device_of};
+pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
 pub use ptz_routing::{
     CloudCandidate, PTZ_TIMEOUT, PlaybackCandidate, PlaybackRoute, PtzRoute, match_cloud_by_serial,
     match_cloud_playback_by_serial, playback_route, ptz_route, serials_match,
 };
-use ptz_routing::{PtzPins, pin_ptz};
 
 // ---- Config to providers ----------------------------------------------------------------
 
@@ -97,67 +95,6 @@ pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
         .collect()
 }
 
-/// Where the PTZ of LAN tile `dev` goes now: the cloud device that stands in for a LAN
-/// camera without ONVIF PTZ, else the tile's own device.
-fn ptz_device_of(lan: &LanDevice, dev: &Arc<TileDevice>, cloud: &CloudDevices) -> Arc<TileDevice> {
-    let route = ptz_route(
-        &lan.capabilities(),
-        lan.ptz_probe_failed(),
-        lan.info().serial.as_deref(),
-        &cloud.candidates(),
-    );
-    match route {
-        PtzRoute::Cloud(id) => cloud
-            .find(&id)
-            .map_or_else(|| dev.clone(), TileDevice::ready),
-        PtzRoute::Lan => dev.clone(),
-    }
-}
-
-// ---- Openers ----------------------------------------------------------------------------
-
-fn not_live() -> Error {
-    Error::NotSupported {
-        capability: CapabilityKind::Live,
-    }
-}
-
-fn not_playback() -> Error {
-    Error::NotSupported {
-        capability: CapabilityKind::Playback,
-    }
-}
-
-struct PlaybackOpener {
-    dev: Arc<TileDevice>,
-    from: SystemTime,
-    to: SystemTime,
-    source: PlaybackSource,
-}
-
-impl SourceOpener for PlaybackOpener {
-    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
-        Box::pin(async move {
-            let dev = self.dev.get().await?;
-            match dev.playback() {
-                Some(pb) => pb.open(self.from, self.to, self.source).await,
-                None => Err(not_playback()),
-            }
-        })
-    }
-
-    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if let Some(dev) = self.dev.cached()
-                && let Some(pb) = dev.playback()
-                && pb.close(session).await.is_err()
-            {
-                tracing::debug!("closing a playback session failed");
-            }
-        })
-    }
-}
-
 fn unix_to_system_time(unix: i64) -> SystemTime {
     if unix >= 0 {
         SystemTime::UNIX_EPOCH + Duration::from_secs(unix as u64)
@@ -170,419 +107,6 @@ fn system_time_to_unix(t: SystemTime) -> i64 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(d) => d.as_secs() as i64,
         Err(e) => -(e.duration().as_secs() as i64),
-    }
-}
-
-struct DeviceOpener {
-    device: Arc<dyn Device>,
-    stream: StreamId,
-}
-
-impl SourceOpener for DeviceOpener {
-    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
-        Box::pin(async move {
-            match self.device.live() {
-                Some(live) => live.open(self.stream.clone()).await,
-                None => Err(not_live()),
-            }
-        })
-    }
-
-    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if let Some(live) = self.device.live()
-                && live.close(session).await.is_err()
-            {
-                tracing::debug!("closing a stream session failed");
-            }
-        })
-    }
-}
-
-/// Opens `stream` of `device` for a tile runner.
-pub fn opener_for(device: Arc<dyn Device>, stream: StreamId) -> Arc<dyn SourceOpener> {
-    Arc::new(DeviceOpener { device, stream })
-}
-
-/// A tile's device: known up front (LAN) or looked up from its provider on first use
-/// (bridge devices only exist once the bridge lists them).
-pub struct TileDevice {
-    id: DeviceId,
-    provider: Option<Arc<dyn Provider>>,
-    cell: Mutex<Option<Arc<dyn Device>>>,
-}
-
-impl TileDevice {
-    pub fn ready(device: Arc<dyn Device>) -> Arc<Self> {
-        Arc::new(TileDevice {
-            id: device.id().clone(),
-            provider: None,
-            cell: Mutex::new(Some(device)),
-        })
-    }
-
-    pub fn lazy(id: DeviceId, provider: Arc<dyn Provider>) -> Arc<Self> {
-        Arc::new(TileDevice {
-            id,
-            provider: Some(provider),
-            cell: Mutex::new(None),
-        })
-    }
-
-    pub fn cached(&self) -> Option<Arc<dyn Device>> {
-        lock(&self.cell).clone()
-    }
-
-    pub async fn get(&self) -> Result<Arc<dyn Device>, Error> {
-        if let Some(d) = self.cached() {
-            return Ok(d);
-        }
-        let offline = || Error::Offline {
-            device: Some(self.id.clone()),
-        };
-        let provider = self.provider.as_ref().ok_or_else(offline)?;
-        let dev = provider
-            .devices()
-            .await?
-            .into_iter()
-            .find(|d| d.id() == &self.id)
-            .ok_or_else(offline)?;
-        *lock(&self.cell) = Some(dev.clone());
-        Ok(dev)
-    }
-}
-
-struct LazyOpener {
-    dev: Arc<TileDevice>,
-    stream: StreamId,
-}
-
-impl SourceOpener for LazyOpener {
-    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
-        Box::pin(async move {
-            let dev = self.dev.get().await?;
-            match dev.live() {
-                Some(live) => live.open(self.stream.clone()).await,
-                None => Err(not_live()),
-            }
-        })
-    }
-
-    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if let Some(dev) = self.dev.cached()
-                && let Some(live) = dev.live()
-                && live.close(session).await.is_err()
-            {
-                tracing::debug!("closing a stream session failed");
-            }
-        })
-    }
-}
-
-/// Uses a secret the user typed for this session only instead of the stored one.
-struct EphemeralOpener {
-    inner: Arc<dyn SourceOpener>,
-    secret: SecretString,
-}
-
-impl SourceOpener for EphemeralOpener {
-    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
-        Box::pin(async move {
-            let mut s = self.inner.open().await?;
-            if let SourceDescriptor::Rtsp { auth, .. } = &mut s.source {
-                let secret = AuthSecret::Ephemeral(self.secret.clone());
-                match auth {
-                    Some(a) => a.secret = secret,
-                    None => {
-                        *auth = Some(RtspAuth {
-                            username: None,
-                            secret,
-                        })
-                    }
-                }
-            }
-            Ok(s)
-        })
-    }
-
-    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
-        self.inner.close(session)
-    }
-}
-
-/// The device snapshot, when the device has one.
-struct DeviceSnapshot(Arc<TileDevice>);
-
-impl Snapshot for DeviceSnapshot {
-    fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>> {
-        Box::pin(async move {
-            let dev = self.0.get().await?;
-            match dev.snapshot() {
-                Some(s) => s.snapshot(max_width).await,
-                None => Err(Error::NotSupported {
-                    capability: CapabilityKind::Snapshot,
-                }),
-            }
-        })
-    }
-}
-
-// ---- Tiles ------------------------------------------------------------------------------
-
-/// Active recorded-video playback runner.
-struct PlaybackTile {
-    device: DeviceId,
-    handle: Arc<TileHandle>,
-    slot: Arc<FrameSlot>,
-}
-
-/// What the UI sees of every running tile.
-#[derive(Default)]
-pub struct Tiles {
-    /// `Arc` so a snapshot can run on the runtime while the UI keeps the handle.
-    pub handles: HashMap<DeviceId, Arc<TileHandle>>,
-    pub slots: HashMap<DeviceId, Arc<FrameSlot>>,
-    watches: HashMap<DeviceId, watch::Receiver<TileView>>,
-    devices: HashMap<DeviceId, Arc<TileDevice>>,
-    /// LAN devices of running tiles, for their PTZ probe state.
-    lan: HashMap<DeviceId, Arc<LanDevice>>,
-    /// Devices of the running bridges: the PTZ fallback of LAN tiles and the bridges dialog.
-    cloud: CloudDevices,
-    /// The PTZ device a moving tile uses, kept until its stop (see [`pin_ptz`]).
-    ptz_pinned: PtzPins<DeviceId, Arc<TileDevice>>,
-    /// Serials of LAN tiles that ran before, so a stopped tile still hides its cloud twin.
-    lan_serials: HashMap<DeviceId, String>,
-    ephemeral: HashMap<DeviceId, SecretString>,
-    /// Tiles that cannot start because FFmpeg is missing; reported once.
-    ffmpeg_missing: HashSet<DeviceId>,
-    ffmpeg_unreported: HashSet<DeviceId>,
-    playback: Option<PlaybackTile>,
-    playback_ffmpeg_missing: bool,
-}
-
-/// The view of a tile that cannot play because FFmpeg is missing.
-pub fn ffmpeg_missing_view() -> TileView {
-    TileView {
-        state: StateKind::Closed,
-        path: None,
-        hint: Some(Hint::FfmpegMissing),
-        stream: StreamId::Main,
-    }
-}
-
-impl Tiles {
-    /// Every tile view that changed since the last call.
-    pub fn drain_updates(&mut self) -> Vec<Msg> {
-        let mut out = Vec::new();
-        self.watches.retain(|id, rx| match rx.has_changed() {
-            Ok(true) => {
-                out.push(Msg::TileUpdate(id.clone(), rx.borrow_and_update().clone()));
-                true
-            }
-            Ok(false) => true,
-            // The runner ended: report its last view once, then forget the receiver.
-            Err(_) => {
-                out.push(Msg::TileUpdate(id.clone(), rx.borrow().clone()));
-                false
-            }
-        });
-        for id in self.ffmpeg_unreported.drain() {
-            out.push(Msg::TileUpdate(id, ffmpeg_missing_view()));
-        }
-        out
-    }
-
-    pub fn stop(&mut self, id: &DeviceId) {
-        if let Some(h) = self.handles.remove(id) {
-            h.close();
-        }
-        self.slots.remove(id);
-        self.watches.remove(id);
-        self.devices.remove(id);
-        if let Some(lan) = self.lan.remove(id)
-            && let Some(serial) = lan.info().serial
-        {
-            self.lan_serials.insert(id.clone(), serial);
-        }
-        self.ptz_pinned.remove(id);
-        self.ephemeral.remove(id);
-        self.ffmpeg_missing.remove(id);
-        self.ffmpeg_unreported.remove(id);
-    }
-
-    pub fn stop_playback(&mut self) {
-        if let Some(pb) = self.playback.take() {
-            pb.handle.close();
-        }
-        self.playback_ffmpeg_missing = false;
-    }
-
-    pub fn ids(&self) -> Vec<DeviceId> {
-        self.handles.keys().cloned().collect()
-    }
-
-    fn mark_ffmpeg_missing(&mut self, id: DeviceId) {
-        self.ffmpeg_missing.insert(id.clone());
-        self.ffmpeg_unreported.insert(id);
-    }
-
-    /// The LAN tiles whose PTZ goes to a cloud device now.
-    fn cloud_ptz_tiles(&self) -> Vec<DeviceId> {
-        self.lan
-            .keys()
-            .filter(|id| self.ptz_via_cloud(id))
-            .cloned()
-            .collect()
-    }
-
-    /// The device a PTZ command of tile `id` goes to, pinned for the length of a move.
-    fn ptz_target(&mut self, id: &DeviceId, cmd: &PtzCmd) -> Option<Arc<TileDevice>> {
-        let fresh = self.ptz_device(id);
-        pin_ptz(&mut self.ptz_pinned, id, cmd, fresh, Instant::now())
-    }
-
-    fn ptz_device(&self, id: &DeviceId) -> Option<Arc<TileDevice>> {
-        let dev = self.devices.get(id)?;
-        Some(match self.lan.get(id) {
-            Some(lan) => ptz_device_of(lan, dev, &self.cloud),
-            None => dev.clone(),
-        })
-    }
-
-    /// The opener for `stream` of tile `id`, with its ephemeral secret if one was entered.
-    fn opener(&self, id: &DeviceId, stream: StreamId) -> Option<Arc<dyn SourceOpener>> {
-        let dev = self.devices.get(id)?.clone();
-        let base: Arc<dyn SourceOpener> = match dev.cached() {
-            Some(d) if dev.provider.is_none() => opener_for(d, stream),
-            _ => Arc::new(LazyOpener { dev, stream }),
-        };
-        Some(match self.ephemeral.get(id) {
-            Some(secret) => Arc::new(EphemeralOpener {
-                inner: base,
-                secret: secret.clone(),
-            }),
-            None => base,
-        })
-    }
-}
-
-impl TileSource for Tiles {
-    fn view(&self, id: &DeviceId) -> Option<TileView> {
-        if self.ffmpeg_missing.contains(id) {
-            return Some(ffmpeg_missing_view());
-        }
-        self.handles.get(id).map(|h| h.state().borrow().clone())
-    }
-
-    fn take_frame(&self, id: &DeviceId) -> Option<DecodedFrame> {
-        self.slots.get(id)?.take()
-    }
-
-    fn set_visible(&self, id: &DeviceId, visible: bool) {
-        if let Some(h) = self.handles.get(id) {
-            h.set_visible(visible);
-        }
-    }
-
-    fn set_target(&self, id: &DeviceId, size: TileSize) {
-        if let Some(h) = self.handles.get(id) {
-            h.set_target(size);
-        }
-    }
-
-    /// The PTZ part is the cloud device's when the cloud stands in for the camera's PTZ.
-    fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {
-        let dev = self.devices.get(id)?;
-        let mut caps = dev.cached()?.capabilities();
-        if let Some(ptz) = self.ptz_device(id).filter(|p| !Arc::ptr_eq(p, dev)) {
-            caps.ptz = ptz.cached().and_then(|d| d.capabilities().ptz);
-        }
-        Some(caps)
-    }
-
-    fn ptz_probe_failed(&self, id: &DeviceId) -> bool {
-        self.lan.get(id).is_some_and(|d| d.ptz_probe_failed())
-    }
-
-    fn ptz_via_cloud(&self, id: &DeviceId) -> bool {
-        self.ptz_device(id)
-            .zip(self.devices.get(id))
-            .is_some_and(|(p, d)| !Arc::ptr_eq(&p, d))
-    }
-
-    fn serial(&self, id: &DeviceId) -> Option<String> {
-        match self.lan.get(id) {
-            Some(lan) => lan
-                .info()
-                .serial
-                .or_else(|| self.lan_serials.get(id).cloned()),
-            None => self
-                .lan_serials
-                .get(id)
-                .cloned()
-                .or_else(|| self.cloud.find(id)?.info().serial),
-        }
-    }
-
-    fn cloud(&self) -> CloudSnapshot {
-        let devices = self
-            .cloud
-            .all()
-            .into_iter()
-            .map(|(bridge_id, d)| {
-                let info = d.info();
-                CloudDeviceView {
-                    bridge_id,
-                    id: d.id().clone(),
-                    name: info.name,
-                    model: info.model,
-                    serial: info.serial,
-                    online: info.online,
-                    ptz: d.capabilities().ptz.is_some(),
-                }
-            })
-            .collect();
-        let lan = self
-            .lan
-            .values()
-            .map(|d| {
-                let info = d.info();
-                LanCamera {
-                    id: d.id().clone(),
-                    name: info.name,
-                    serial: info.serial,
-                }
-            })
-            .collect();
-        CloudSnapshot { devices, lan }
-    }
-
-    fn playback_view(&self) -> Option<TileView> {
-        if self.playback_ffmpeg_missing {
-            return Some(ffmpeg_missing_view());
-        }
-        self.playback
-            .as_ref()
-            .map(|pb| pb.handle.state().borrow().clone())
-    }
-
-    fn take_playback_frame(&self) -> Option<DecodedFrame> {
-        self.playback.as_ref()?.slot.take()
-    }
-
-    fn set_playback_target(&self, size: TileSize) {
-        if let Some(pb) = &self.playback {
-            pb.handle.set_target(size);
-        }
-    }
-
-    fn playback_via_cloud(&self, id: &DeviceId) -> bool {
-        !id.as_str().starts_with("bridge:")
-            && self
-                .serial(id)
-                .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
-                .is_some()
     }
 }
 
@@ -1567,29 +1091,6 @@ mod tests {
         assert!(rt.ensure_gpu(DecodeMode::Cpu).is_none());
     }
 
-    /// Regression: the runner dropping its sender must not swallow the final view.
-    #[test]
-    fn drain_updates_keeps_the_final_view_of_a_closed_runner() {
-        let id = DeviceId::lan("6f1c");
-        let (tx, rx) = watch::channel(TileView {
-            state: StateKind::Opening,
-            path: None,
-            hint: None,
-            stream: StreamId::Main,
-        });
-        let mut tiles = Tiles::default();
-        tiles.watches.insert(id.clone(), rx);
-        tx.send_modify(|v| v.state = StateKind::Closed);
-        drop(tx);
-        let msgs = tiles.drain_updates();
-        assert!(
-            matches!(&msgs[..], [Msg::TileUpdate(i, v)] if *i == id && v.state == StateKind::Closed),
-            "final view lost"
-        );
-        assert!(tiles.drain_updates().is_empty(), "reported only once");
-        assert!(tiles.watches.is_empty(), "closed receiver dropped");
-    }
-
     /// Bridges that ignore `shutdown` until their grace period runs out stop together.
     #[tokio::test(start_paused = true)]
     async fn bridges_shut_down_concurrently() {
@@ -1617,7 +1118,7 @@ mod ptz_login_tests {
     use camdeck_bridge::proto::methods::LoginField;
     use camdeck_core::caps::{DeviceInfo, PtzCaps};
     use camdeck_core::ids::PresetId;
-    use camdeck_core::traits::{Ptz, PtzVelocity};
+    use camdeck_core::traits::{BoxFuture, Ptz, PtzVelocity};
 
     use super::*;
 
