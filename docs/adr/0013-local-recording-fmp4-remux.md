@@ -43,7 +43,7 @@ Key requirements:
   - Bounded `sync_channel(128)`; non-blocking `try_send`; drop non-keyframes until next keyframe when full.
   - First keyframe opens the file via `Mp4::create`; new codec or changed parameter sets on a keyframe rolls to a new file via `Mp4::finish` + new `create`.
   - `movflags=frag_keyframe+empty_moov+default_base_moof`, `frag_duration=2 s`, `AVFMT_FLAG_FLUSH_PACKETS`.
-  - Timestamps from arrival clock at 90 kHz time base; last sample duration 40 ms.
+  - Timestamps follow the stream's PTS (RTP / PS) rebased to 0 and kept monotonic at a 90 kHz time base, falling back to the arrival clock when absent, non-increasing, or jumping past 10 s; last sample duration 40 ms.
   - Writer thread named `camdeck-record`; shutdown wait bounded at 1 s (`RECORDING_CLOSE_TIMEOUT`).
 
 ## Consequences
@@ -54,7 +54,7 @@ Key requirements:
 - Good: `avformat-63.dll` is already shipped; no new runtime dependency beyond LGPL `avformat`.
 - Good: Disk-full detected at write time (`ENOSPC` / Windows 112) → `RecordError::DiskFull` → UI banner.
 - Bad: `avformat` is LGPL; `THIRD_PARTY_NOTICES.md` must list it (already done for other ffmpeg features).
-- Bad: Timestamps come from the arrival clock, not RTP; PTS accuracy is lower than RTP-sourced timestamps.
+- Good: Timestamps follow the stream's own RTP / PS PTS rebased to 0, falling back to the arrival clock only when absent or discontinuous.
 - Bad: A hidden tile that pauses or a tile that reconnects stops the recording via `sync_record`; the writer finishes the file as-is.
 - Bad: Extra guardrail complexity in `scripts/check-deps.ps1` to prevent `avformat` leakage outside `recorder.rs`.
 

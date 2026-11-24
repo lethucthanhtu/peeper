@@ -523,6 +523,7 @@ mod tests {
                 is_key: false,
                 w: 0,
                 h: 0,
+                pts_us: None,
             };
             let mut out = out_parts.output(&shared);
             dec.decode(&au, &mut out).expect("no fatal error");

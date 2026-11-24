@@ -63,11 +63,12 @@ impl Default for Timing {
     }
 }
 
-/// One parsed record. The timestamp is read and dropped: the decoder paces on arrival.
+/// One parsed record.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Record {
     Video {
         codec: Codec,
+        pts_us: u64,
         data: Vec<u8>,
     },
     Config(Vec<u8>),
@@ -120,14 +121,17 @@ pub(crate) async fn read_record<R: AsyncRead + Unpin>(
         }
     })?;
     let ty = body[0];
+    let pts_us = u64::from_le_bytes(body[1..RECORD_HEADER].try_into().unwrap());
     body.drain(..RECORD_HEADER);
     Ok(Some(match ty {
         T_H264 => Record::Video {
             codec: Codec::H264,
+            pts_us,
             data: body,
         },
         T_H265 => Record::Video {
             codec: Codec::H265,
+            pts_us,
             data: body,
         },
         T_CONFIG => Record::Config(body),
@@ -157,7 +161,12 @@ impl Assembler {
         }
     }
 
-    pub fn video(&mut self, codec: Codec, data: Vec<u8>) -> Result<AccessUnit, MediaError> {
+    pub fn video(
+        &mut self,
+        codec: Codec,
+        pts_us: u64,
+        data: Vec<u8>,
+    ) -> Result<AccessUnit, MediaError> {
         match self.codec {
             None => self.codec = Some(codec),
             Some(c) if c != codec => {
@@ -189,6 +198,7 @@ impl Assembler {
             is_key,
             w: self.w,
             h: self.h,
+            pts_us: i64::try_from(pts_us).ok(),
         })
     }
 }
@@ -628,7 +638,11 @@ pub(crate) async fn pump(
                 Ok(Some(Record::End)) => return Ok(()),
                 Ok(Some(Record::Skipped)) => {}
                 Ok(Some(Record::Config(data))) => asm.config(data),
-                Ok(Some(Record::Video { codec, data })) => {
+                Ok(Some(Record::Video {
+                    codec,
+                    pts_us,
+                    data,
+                })) => {
                     if sender.is_none()
                         && let Some(f) = start.take()
                     {
@@ -637,7 +651,7 @@ pub(crate) async fn pump(
                     let Some(tx) = sender.as_ref() else {
                         return Ok(());
                     };
-                    let au = asm.video(codec, data)?;
+                    let au = asm.video(codec, pts_us, data)?;
                     shared.tap(codec, &au);
                     if !gate.admit(au.is_key) {
                         shared.skips.fetch_add(1, Relaxed);
@@ -749,6 +763,7 @@ mod tests {
             got,
             Record::Video {
                 codec: Codec::H264,
+                pts_us: 42,
                 data: au
             }
         );
@@ -761,6 +776,7 @@ mod tests {
             parse(&rec(2, 0, &au)).await.unwrap().unwrap(),
             Record::Video {
                 codec: Codec::H265,
+                pts_us: 0,
                 data: au
             }
         );
@@ -822,17 +838,19 @@ mod tests {
     fn config_is_prepended_to_a_bare_keyframe() {
         let mut a = Assembler::default();
         a.config(h264_config());
-        let au = a.video(Codec::H264, h264_idr()).unwrap();
+        let au = a.video(Codec::H264, 1_000, h264_idr()).unwrap();
         assert!(au.is_key);
         assert_eq!((au.w, au.h), (1280, 720));
+        assert_eq!(au.pts_us, Some(1_000));
         let mut want = h264_config();
         want.extend(h264_idr());
         assert_eq!(au.data, want);
         // A delta frame is passed through untouched.
-        let p = a.video(Codec::H264, h264_p(1)).unwrap();
+        let p = a.video(Codec::H264, 41_000, h264_p(1)).unwrap();
         assert!(!p.is_key);
         assert_eq!(p.data, h264_p(1));
         assert_eq!((p.w, p.h), (1280, 720));
+        assert_eq!(p.pts_us, Some(41_000));
     }
 
     #[test]
@@ -841,7 +859,7 @@ mod tests {
         a.config(annex_b(&["6742c01e", "68ce"]));
         let mut own = h264_config();
         own.extend(h264_idr());
-        let au = a.video(Codec::H264, own.clone()).unwrap();
+        let au = a.video(Codec::H264, 0, own.clone()).unwrap();
         assert_eq!(au.data, own);
         assert_eq!((au.w, au.h), (1280, 720));
     }
@@ -849,7 +867,7 @@ mod tests {
     #[test]
     fn keyframe_without_any_config_is_passed_on() {
         let mut a = Assembler::default();
-        let au = a.video(Codec::H264, h264_idr()).unwrap();
+        let au = a.video(Codec::H264, 0, h264_idr()).unwrap();
         assert!(au.is_key);
         assert_eq!((au.w, au.h), (0, 0));
         assert_eq!(au.data, h264_idr());
@@ -860,20 +878,20 @@ mod tests {
         let mut a = Assembler::default();
         a.config(annex_b(&[H265_VPS, H265_SPS, H265_PPS]));
         let idr = annex_b(&["2601af08"]); // IDR_W_RADL
-        let au = a.video(Codec::H265, idr.clone()).unwrap();
+        let au = a.video(Codec::H265, 0, idr.clone()).unwrap();
         assert!(au.is_key);
         assert_eq!((au.w, au.h), (2560, 1440));
         assert!(au.data.len() > idr.len());
         assert!(au.data.ends_with(&idr));
-        let trail = a.video(Codec::H265, annex_b(&["0201d0"])).unwrap(); // TRAIL_R
+        let trail = a.video(Codec::H265, 40_000, annex_b(&["0201d0"])).unwrap(); // TRAIL_R
         assert!(!trail.is_key);
     }
 
     #[test]
     fn a_codec_change_is_an_error() {
         let mut a = Assembler::default();
-        a.video(Codec::H264, h264_idr()).unwrap();
-        assert!(a.video(Codec::H265, annex_b(&["2601af"])).is_err());
+        a.video(Codec::H264, 0, h264_idr()).unwrap();
+        assert!(a.video(Codec::H265, 40_000, annex_b(&["2601af"])).is_err());
     }
 
     #[test]
@@ -1002,6 +1020,9 @@ mod tests {
         assert_eq!(aus[0].data, first, "config merged into the bare IDR");
         assert_eq!(aus[1].data, h264_p(1));
         assert_eq!(aus[2].data, h264_p(2));
+        assert_eq!(aus[0].pts_us, Some(0));
+        assert_eq!(aus[1].pts_us, Some(40_000));
+        assert_eq!(aus[2].pts_us, Some(80_000));
         assert!(aus.iter().all(|a| (a.w, a.h) == (1280, 720)));
     }
 

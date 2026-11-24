@@ -7,9 +7,10 @@
 //! fragmented MP4 through libavformat's mov muxer (`empty_moov` + `frag_keyframe`), so a
 //! crash leaves every finished fragment playable.
 //!
-//! Timestamps come from the arrival clock. A keyframe with a new codec or new parameter
-//! sets (resolution change, reconnect to a different stream) starts a new file. File
-//! paths are never logged.
+//! Timestamps follow the stream's PTS (RTP / PS) rebased to 0, falling back to the arrival
+//! clock when absent or discontinuous. A keyframe with a new codec or new parameter sets
+//! (resolution change, reconnect to a different stream) starts a new file. File paths are
+//! never logged.
 
 use std::ffi::{CString, c_int};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,9 @@ const TIME_BASE: ff::AVRational = ff::AVRational {
 
 /// Duration of the very last sample when nothing follows it.
 const LAST_SAMPLE: Duration = Duration::from_millis(40);
+
+/// Largest forward step in stream PTS trusted before falling back to the arrival clock.
+const MAX_PTS_STEP_US: i64 = 10_000_000;
 
 /// Why a recording stopped early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +76,9 @@ struct Packet {
     is_key: bool,
     w: u32,
     h: u32,
-    /// Since the recorder's epoch.
+    /// Stream PTS in microseconds when present (RTP / PS).
+    pts_us: Option<i64>,
+    /// Arrival time since the recorder's epoch.
     at: Duration,
 }
 
@@ -153,6 +159,7 @@ impl Recorder {
             is_key: au.is_key,
             w: au.w,
             h: au.h,
+            pts_us: au.pts_us,
             at,
         };
         match tx.try_send(packet) {
@@ -304,6 +311,36 @@ impl Writer {
     }
 }
 
+/// Falls back to the arrival clock when stream PTS is absent, non-increasing, or jumps past 10 s, so camera clock resets and missing PES timestamps cannot produce negative or multi-hour MP4 sample durations.
+#[derive(Default)]
+struct TimestampClock {
+    last_out_us: Option<i64>,
+    last_stream_us: Option<i64>,
+    last_arrival_us: i64,
+}
+
+impl TimestampClock {
+    fn next_us(&mut self, stream_pts_us: Option<i64>, arrival: Duration) -> i64 {
+        let arrival_us = i64::try_from(arrival.as_micros()).unwrap_or(i64::MAX);
+        let out_us = match self.last_out_us {
+            None => 0,
+            Some(prev_out) => {
+                let stream_step = stream_pts_us
+                    .zip(self.last_stream_us)
+                    .and_then(|(cur, prev)| cur.checked_sub(prev))
+                    .filter(|&d| d > 0 && d <= MAX_PTS_STEP_US);
+                let step =
+                    stream_step.unwrap_or_else(|| arrival_us.saturating_sub(self.last_arrival_us));
+                prev_out.saturating_add(step)
+            }
+        };
+        self.last_out_us = Some(out_us);
+        self.last_stream_us = stream_pts_us;
+        self.last_arrival_us = arrival_us;
+        out_us
+    }
+}
+
 /// A sample held back until the next one gives its duration.
 struct Held {
     data: Vec<u8>,
@@ -319,8 +356,7 @@ struct Mp4 {
     tb: ff::AVRational,
     codec: Codec,
     params: Vec<u8>,
-    /// Arrival time of the first sample.
-    base: Option<Duration>,
+    clock: TimestampClock,
     held: Option<Held>,
     last_dur: i64,
 }
@@ -350,7 +386,7 @@ impl Mp4 {
             tb: TIME_BASE,
             codec,
             params,
-            base: None,
+            clock: TimestampClock::default(),
             held: None,
             last_dur: 0,
         };
@@ -423,8 +459,7 @@ impl Mp4 {
     }
 
     fn write(&mut self, p: &Packet) -> Result<(), RecordError> {
-        let base = *self.base.get_or_insert(p.at);
-        let us = i64::try_from(p.at.saturating_sub(base).as_micros()).unwrap_or(i64::MAX);
+        let us = self.clock.next_us(p.pts_us, p.at);
         let micro = ff::AVRational {
             num: 1,
             den: 1_000_000,
@@ -601,6 +636,7 @@ mod tests {
                 is_key: false,
                 w: 64,
                 h: 64,
+                pts_us: None,
             };
             rec.push_at(Codec::H264, &au, Duration::from_millis(i * 40));
         }
@@ -621,6 +657,7 @@ mod tests {
             is_key: true,
             w: 64,
             h: 64,
+            pts_us: None,
         };
         rec.push(Codec::H264, &au);
         assert!(rec.stop_and_wait(Duration::from_secs(5)));
@@ -652,6 +689,7 @@ mod tests {
                 is_key: au.is_key,
                 w: 1280,
                 h: 720,
+                pts_us: au.pts_us,
                 at: Duration::from_millis(40 * i as u64),
             };
             mp4.write(&p).unwrap();
@@ -697,12 +735,86 @@ mod tests {
         assert!((9.5..=10.5).contains(&secs), "duration {secs} s");
     }
 
+    #[test]
+    fn jittered_arrival_follows_regular_stream_pts() {
+        let (codec, mut aus) = fixture_units("h264-720p.mp4");
+        aus.truncate(60);
+        // Arbitrary non-zero stream epoch, regular 40 ms (25 fps) PTS.
+        let pts_base: i64 = 500_000_000;
+        let pts_step: i64 = 40_000;
+        for (i, au) in aus.iter_mut().enumerate() {
+            au.pts_us = Some(pts_base + pts_step * i as i64);
+        }
+        // Heavily jittered arrival pattern (bursts of 1 ms alternating with 150 ms stalls).
+        let jitter_ms = [0u64, 2, 150, 3, 1, 120, 4, 80, 2, 100];
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start(dir.path(), "jitter").unwrap();
+        let mut arrival_ms = 0u64;
+        for (i, au) in aus.iter().enumerate() {
+            arrival_ms += jitter_ms[i % jitter_ms.len()];
+            rec.push_at(codec, au, Duration::from_millis(arrival_ms));
+            if i % 16 == 15 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        assert!(rec.stop_and_wait(Duration::from_secs(20)));
+        let RecordState::Done(Some(path)) = rec.state() else {
+            panic!("unexpected state {:?}", rec.state());
+        };
+        let info = probe(&path);
+        assert_eq!(info.packets, aus.len());
+        assert_eq!(info.first_pts, Some(0), "rebased to start at 0");
+        assert_eq!(
+            info.durations_us.len(),
+            aus.len(),
+            "every sample has a duration"
+        );
+        assert!(
+            info.durations_us.iter().all(|&d| d == pts_step),
+            "sample durations must follow PTS, not jittered arrival: {:?}",
+            &info.durations_us[..info.durations_us.len().min(10)]
+        );
+    }
+
+    #[test]
+    fn timestamp_clock_falls_back_on_missing_stuck_backwards_or_huge_jump() {
+        let ms = Duration::from_millis;
+
+        // Absent PTS: arrival clock.
+        let mut c = TimestampClock::default();
+        assert_eq!(c.next_us(None, ms(100)), 0);
+        assert_eq!(c.next_us(None, ms(145)), 45_000);
+        assert_eq!(c.next_us(None, ms(200)), 100_000);
+
+        // Stuck all-zero PTS (pipe without PES timestamps): arrival clock.
+        let mut c = TimestampClock::default();
+        assert_eq!(c.next_us(Some(0), ms(10)), 0);
+        assert_eq!(c.next_us(Some(0), ms(50)), 40_000);
+        assert_eq!(c.next_us(Some(0), ms(90)), 80_000);
+
+        // Backwards jump (e.g. respawned helper restarting at 0) falls back for the step, then resumes PTS.
+        let mut c = TimestampClock::default();
+        assert_eq!(c.next_us(Some(1_000_000), ms(0)), 0);
+        assert_eq!(c.next_us(Some(1_040_000), ms(5)), 40_000);
+        assert_eq!(c.next_us(Some(0), ms(65)), 100_000);
+        assert_eq!(c.next_us(Some(40_000), ms(70)), 140_000);
+
+        // Forward jump past MAX_PTS_STEP_US (10 s) falls back for the jump, then resumes PTS.
+        let mut c = TimestampClock::default();
+        assert_eq!(c.next_us(Some(0), ms(0)), 0);
+        assert_eq!(c.next_us(Some(40_000), ms(40)), 40_000);
+        assert_eq!(c.next_us(Some(3_600_000_000), ms(80)), 80_000);
+        assert_eq!(c.next_us(Some(3_600_040_000), ms(90)), 120_000);
+    }
+
     struct Probe {
         codec: ff::AVCodecID,
         w: u32,
         h: u32,
         packets: usize,
         duration_us: i64,
+        first_pts: Option<i64>,
+        durations_us: Vec<i64>,
     }
 
     /// Opens `path` with libavformat and counts its packets.
@@ -717,31 +829,32 @@ mod tests {
             assert_eq!((*ctx).nb_streams, 1);
             let st = *(*ctx).streams;
             let par = (*st).codecpar;
+            let micro = ff::AVRational {
+                num: 1,
+                den: 1_000_000,
+            };
             let mut pkt = ff::av_packet_alloc();
             let mut packets = 0;
             let mut first = None;
             let mut end = 0;
+            let mut durations_us = Vec::new();
             while ff::av_read_frame(ctx, pkt) >= 0 {
                 packets += 1;
                 first.get_or_insert((*pkt).pts);
                 end = end.max((*pkt).pts + (*pkt).duration);
+                durations_us.push(ff::av_rescale_q((*pkt).duration, (*st).time_base, micro));
                 ff::av_packet_unref(pkt);
             }
             let span = end - first.unwrap_or(0);
-            let duration_us = ff::av_rescale_q(
-                span,
-                (*st).time_base,
-                ff::AVRational {
-                    num: 1,
-                    den: 1_000_000,
-                },
-            );
+            let duration_us = ff::av_rescale_q(span, (*st).time_base, micro);
             let out = Probe {
                 codec: (*par).codec_id,
                 w: u32::try_from((*par).width).unwrap(),
                 h: u32::try_from((*par).height).unwrap(),
                 packets,
                 duration_us,
+                first_pts: first,
+                durations_us,
             };
             ff::av_packet_free(&mut pkt);
             ff::avformat_close_input(&mut ctx);
@@ -790,6 +903,7 @@ mod tests {
                         is_key,
                         w: 0,
                         h: 0,
+                        pts_us: None,
                     });
                 }
                 ff::av_packet_unref(pkt);

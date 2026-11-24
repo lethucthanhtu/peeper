@@ -39,6 +39,21 @@ pub(crate) struct AccessUnit {
     /// Picture size from the SDP / in-band SPS, `0` when unknown.
     pub w: u32,
     pub h: u32,
+    /// Presentation timestamp from the stream (RTP / PS), in microseconds, when present.
+    pub pts_us: Option<i64>,
+}
+
+/// Converts a retina RTP timestamp in `ts.clock_rate()` units to the nearest microsecond.
+pub(crate) fn rtp_pts_us(ts: retina::Timestamp) -> Option<i64> {
+    let rate = i128::from(ts.clock_rate().get());
+    let num = i128::from(ts.timestamp()) * 1_000_000;
+    // Nearest-µs rounding preserves 90 kHz ticks losslessly when rescaled back in the muxer.
+    let rounded = if num >= 0 {
+        (num + rate / 2) / rate
+    } else {
+        (num - rate / 2) / rate
+    };
+    i64::try_from(rounded).ok()
 }
 
 /// After the queue overflows, drop everything until the next random access point.
@@ -187,6 +202,7 @@ impl RtspStream {
                 continue;
             }
             let is_key = frame.is_random_access_point();
+            let pts_us = rtp_pts_us(frame.timestamp());
             if frame.has_new_parameters() {
                 (w, h) = dims(s.streams()[stream_i].parameters());
             }
@@ -195,6 +211,7 @@ impl RtspStream {
                 is_key,
                 w,
                 h,
+                pts_us,
             };
             // The recorder sees every unit, including those the decoder gate drops.
             shared.tap(codec, &au);
@@ -328,5 +345,17 @@ mod tests {
             }),
             true,
         );
+    }
+
+    #[test]
+    fn rtp_timestamp_converts_to_nearest_microsecond() {
+        let hz90 = std::num::NonZeroU32::new(90_000).unwrap();
+        let ts = |v: i64| retina::Timestamp::new(v, hz90, 0).unwrap();
+        assert_eq!(rtp_pts_us(ts(0)), Some(0));
+        assert_eq!(rtp_pts_us(ts(3_600)), Some(40_000));
+        assert_eq!(rtp_pts_us(ts(3_000)), Some(33_333));
+        assert_eq!(rtp_pts_us(ts(6_000)), Some(66_667));
+        assert_eq!(rtp_pts_us(ts(-3_600)), Some(-40_000));
+        assert_eq!(rtp_pts_us(ts(i64::MAX)), None);
     }
 }
