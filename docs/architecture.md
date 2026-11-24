@@ -495,8 +495,10 @@ on DX12, about 90 MB on Vulkan; [stack "UI"]) breaks G1 (ADR-0005).
   tile, or the window minimised) moves to `Paused` and closes its stream (§4.9). It
   reopens on `Visible`. While hidden for less than 10 s it keeps decoding but skips
   steps 4–7.
-- **No A/V sync and no audio playback in v1** (not in scope). Presentation is "as decoded".
-  EZVIZ wallclock quirks ([ezviz §1.3]) therefore do not affect v1.
+- **Listen is supported, talk is not.** Camera audio plays through the audio path of
+  ADR-0015 (`docs/adr/0015-audio-playback.md`); push-to-talk is not shipped. Video
+  presentation is still "as decoded" and is not delayed to match audio; audio follows the
+  video clock. EZVIZ wallclock quirks ([ezviz §1.3]) therefore do not affect video.
 
 ### 4.4 Main/sub switching
 
