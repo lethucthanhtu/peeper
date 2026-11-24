@@ -74,11 +74,11 @@ Nine packages; the cuts from the first draft are recorded in ADR-0011, and the n
 
 | Crate (path) | Kind | Responsibility (one line) | Allowed workspace deps | Allowed external deps |
 |---|---|---|---|---|
-| `camdeck-core` (`src/camdeck-core`) | lib | Capability model (traits and types), ids, error model, `SecretString`, the `SecretStore` trait, `RtspAuth`, `SourceOpener`, `DecodedFrame`/`FrameSlot`, redaction helpers. **No I/O.** Feature `test-support` adds `InMemorySecretStore`. | — | `thiserror`, `serde`, `async-trait`, `futures-core`, `secrecy`, `url` |
-| `camdeck-media` (`src/camdeck-media`) | lib | Tile sessions (§4.9), RTSP demux with retina, decode with FFmpeg D3D11VA or CPU (§4.2), the D3D11 device manager (§4.8), frame hand-off into `FrameSlot`, full-resolution snapshots. **No egui, no GL.** | core | `retina`, `ffmpeg-next`, `ffmpeg-sys-next`, `tokio`, `windows`, `tracing` |
+| `camdeck-core` (`src/camdeck-core`) | lib | Capability model (traits and types), ids, error model, `SecretString`, the `SecretStore` trait, `RtspAuth`, `SourceOpener`, `DecodedFrame`/`FrameSlot`, redaction helpers. **No I/O.** Feature `test-support` adds `InMemorySecretStore`. | — | `thiserror`, `serde`, `tokio` (`sync`), `fastrand`, `secrecy`, `url` |
+| `camdeck-media` (`src/camdeck-media`) | lib | Tile sessions (§4.9), RTSP demux with retina, decode with FFmpeg D3D11VA or CPU (§4.2), the D3D11 device manager (§4.8), frame hand-off into `FrameSlot`, full-resolution snapshots. **No egui, no GL.** | core | `retina`, `ffmpeg-sys-next` (no `ffmpeg-next`), `tokio`, `windows`, `tracing` |
 | `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest` (no TLS features), `diqwest`, `quick-xml`, `sha1`, `base64`, `rand`, `socket2`, `tokio`, `uuid`, `tracing` |
 | `camdeck-bridge` (`src/camdeck-bridge`) | lib | Module `proto`: `camdeck-bridge/1` message types, Content-Length framing codec, error codes, generated JSON Schema. Module `host` (default feature `host`): manifests, Job Object spawn, JSON-RPC client, supervisor, `BridgeProvider`. Third-party Rust bridges use `default-features = false` and get `proto` only. | core (only with `host`) | `serde`, `serde_json`, `tokio`, `thiserror`, `schemars`; with `host`: `windows`, `toml`, `tracing` |
-| `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring`, `quick-xml`, `tracing` |
+| `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring-core`, `windows-native-keyring-store`, `quick-xml`, `tracing` |
 | `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single instance (named mutex plus hidden top-level window). The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
 | `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
 | `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). The only crate with a TLS stack. `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`) | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
@@ -150,8 +150,12 @@ one tile.
 - The LAN probe copies the ONVIF `GetDeviceInformation` `SerialNumber` into
   `DeviceInfo.serial`. Bridge devices copy `WireDevice.serial`. Serials are runtime-only
   and are never written to config.
-- Two serials match when they are equal after trimming and ASCII upper-casing
-  (`match_cloud_by_serial`). The device id (`ezviz:<SERIAL>`) is not parsed for this.
+- Two serials match (`serials_match`, called by `match_cloud_by_serial` and
+  `hidden_bridge_cameras`) when, after trimming and ASCII upper-casing, they are equal or
+  the longer serial ends with the shorter one and the shorter serial is at least 8
+  characters (`MIN_SERIAL_TAIL = 8`; Hikvision-family ONVIF reports
+  `model + date + short serial` while the cloud reports only the short serial). The device
+  id (`ezviz:<SERIAL>`) is not parsed for this.
 - A cloud camera whose serial matches a LAN camera in the grid gets no tile of its own.
   The LAN tile keeps the video. The LAN serial is learnt from the ONVIF probe and kept
   after the tile stops, so a stopped tile still hides its cloud twin. A LAN camera that
@@ -189,10 +193,10 @@ packaging script and in `scripts\check.ps1` (ADR-0012).
 ### 2.3 TLS policy
 
 TLS is rustls 0.23 with the ring provider, reached through `reqwest` with
-`rustls-no-provider`. The bridge installs the ring provider itself at start-up.
-Certificates are checked against the Windows trust store with `rustls-platform-verifier`.
-`aws-lc`, `native-tls` and `openssl` are banned. Only `camdeck-bridge-ezviz` may use any of
-this. See ADR-0012.
+`rustls-no-provider` (`tls_backend_rustls()`, using reqwest's default rustls verifier;
+`rustls-platform-verifier` is not linked). The bridge installs the ring provider itself at
+start-up. `aws-lc`, `native-tls` and `openssl` are banned. Only `camdeck-bridge-ezviz` may
+use any of this. See ADR-0012.
 
 ---
 
@@ -206,7 +210,8 @@ have only capability flags in v1, and no trait yet (adding a trait now would be
 speculative; ADR-0011).
 
 ```rust
-// camdeck-core — signatures only. All futures are Send. Traits are object-safe via async-trait.
+// camdeck-core — signatures only. All futures are Send. Traits are object-safe via BoxFuture (no async-trait).
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// "lan", "bridge:<bridgeId>".
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -225,7 +230,7 @@ pub struct DeviceId(pub Arc<str>);
 pub struct CredentialRef(pub Arc<str>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CapabilityKind { Live, Ptz, Snapshot, Audio, Playback, Discovery, Events }
+pub enum CapabilityKind { Live, Ptz, Snapshot, Audio, Playback, Discovery, Events, Other }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StreamId { Main, Sub, Other(Arc<str>) }
@@ -254,7 +259,7 @@ pub struct EventCaps  { pub kinds: Vec<EventKind> }
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
     pub name: String, pub manufacturer: Option<String>, pub model: Option<String>,
-    pub firmware: Option<String>, pub online: bool,
+    pub firmware: Option<String>, pub serial: Option<String>, pub online: bool,
 }
 
 // ---- Secrets (§6.2) ----
@@ -293,54 +298,50 @@ pub enum SourceDescriptor {
     },
     // Reserved; v1 media returns Error::NotSupported for these:
     Pipe { name: String },
-    Http { kind: HttpKind, url: Url, expires_at: Option<SystemTime> }, // hls | flv | webrtc-whep
+    Http { kind: HttpKind, url: Url, expires_at: Option<SystemTime> }, // HttpKind::{Mjpeg, Flv}
 }
 
-#[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &ProviderId;
     /// Upper bound of what any device of this provider can do.
     fn capabilities(&self) -> ProviderCapabilities;
     /// Devices this provider currently knows (from config for `lan`, from devices.list for bridges).
-    async fn devices(&self) -> Result<Vec<Arc<dyn Device>>, Error>;
+    fn devices(&self) -> BoxFuture<'_, Result<Vec<Arc<dyn Device>>, Error>>;
     /// Add a device the user entered by hand. Bridges return NotSupported (they add via login).
-    async fn add_device(&self, spec: DeviceSpec) -> Result<Arc<dyn Device>, Error>;
+    fn add_device(&self, spec: DeviceSpec) -> BoxFuture<'_, Result<Arc<dyn Device>, Error>>;
     /// Change non-secret fields (name, host, ports, preset, username) in place.
-    async fn update_device(&self, id: &DeviceId, spec: DeviceSpec) -> Result<(), Error>;
-    async fn remove_device(&self, id: &DeviceId) -> Result<(), Error>;
+    fn update_device<'a>(&'a self, id: &'a DeviceId, spec: DeviceSpec) -> BoxFuture<'a, Result<(), Error>>;
+    fn remove_device<'a>(&'a self, id: &'a DeviceId) -> BoxFuture<'a, Result<(), Error>>;
     fn discovery(&self) -> Option<&dyn Discovery> { None }
-    /// Device added/removed/updated/online-state, provider health (Up/Down). Never ends while the provider lives.
-    fn changes(&self) -> BoxStream<'static, ProviderEvent>;
+    /// Device and health changes. The channel never closes while the provider lives.
+    fn subscribe(&self) -> broadcast::Receiver<ProviderEvent>;
 }
 
-#[async_trait]
 pub trait Device: Send + Sync {
     fn id(&self) -> &DeviceId;
     fn info(&self) -> DeviceInfo;
     /// Last probed set; cheap, no I/O.
     fn capabilities(&self) -> Capabilities;
     /// Probe the device and store the result ([imou §6 conclusion 2]: probe, do not assume).
-    async fn probe(&self) -> Result<Capabilities, Error>;
+    fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>>;
     fn live(&self) -> Option<&dyn LiveStream> { None }
     fn ptz(&self) -> Option<&dyn Ptz> { None }
     fn snapshot(&self) -> Option<&dyn Snapshot> { None }
 }
 
-#[async_trait]
 pub trait LiveStream: Send + Sync {
     /// Returns where to pull media from. The provider never touches media bytes.
-    async fn open(&self, stream: StreamId) -> Result<StreamSession, Error>;
-    async fn close(&self, session: &SessionId) -> Result<(), Error>;
+    fn open(&self, stream: StreamId) -> BoxFuture<'_, Result<StreamSession, Error>>;
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<(), Error>>;
 }
 pub struct StreamSession { pub id: SessionId, pub source: SourceDescriptor }
 
 /// What a tile session holds instead of a fixed descriptor: it can ask for a fresh source
 /// at any time (reconnect, expiresAt refresh, after a bridge restart). The app builds one
 /// per tile from (device, StreamId); media never sees Provider or Device.
-#[async_trait]
 pub trait SourceOpener: Send + Sync {
-    async fn open(&self) -> Result<StreamSession, Error>;
-    async fn close(&self, session: &SessionId);   // best effort; errors are logged
+    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>>;
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()>; // best effort; errors are logged
 }
 
 // ---- Frame hand-off (§4.2) ----
@@ -358,26 +359,23 @@ pub type RepaintFn = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Copy, Debug)]
 pub struct PtzVelocity { pub pan: f32, pub tilt: f32, pub zoom: f32 } // each in -1.0..=1.0
 
-#[async_trait]
 pub trait Ptz: Send + Sync {
     /// Continuous move. Callers always follow with `stop`; `timeout` is the device-side safety net.
-    async fn continuous_move(&self, v: PtzVelocity, timeout: Duration) -> Result<(), Error>;
-    async fn stop(&self) -> Result<(), Error>;
-    async fn presets(&self) -> Result<Vec<Preset>, Error>;          // NotSupported unless caps.presets
-    async fn goto_preset(&self, id: &PresetId) -> Result<(), Error>;
+    fn continuous_move(&self, v: PtzVelocity, timeout: Duration) -> BoxFuture<'_, Result<(), Error>>;
+    fn stop(&self) -> BoxFuture<'_, Result<(), Error>>;
+    fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>>;          // NotSupported unless caps.presets
+    fn goto_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>>;
 }
 
-#[async_trait]
 pub trait Snapshot: Send + Sync {
     /// Device-side snapshot (ONVIF GetSnapshotUri, bridge snapshot.get). Optional:
     /// the default snapshot path is a decoded frame ([imou §6 conclusion 4]).
-    async fn snapshot(&self, max_width: Option<u32>) -> Result<Image, Error>; // Image { mime, bytes }
+    fn snapshot(&self, max_width: Option<u32>) -> BoxFuture<'_, Result<Image, Error>>; // Image { mime, bytes }
 }
 
-#[async_trait]
 pub trait Discovery: Send + Sync {
     /// One scan round; results are candidates, not devices, until the user adds them.
-    async fn scan(&self, timeout: Duration) -> Result<Vec<DiscoveredDevice>, Error>;
+    fn scan(&self, timeout: Duration) -> BoxFuture<'_, Result<Vec<DiscoveredDevice>, Error>>;
 }
 pub struct DiscoveredDevice {
     pub endpoint: Url,               // ONVIF XAddr
@@ -529,8 +527,10 @@ reconnect loop.
 - RTSP 401/403 → `AuthFailed` (no retry until the secret changes or the user presses Retry).
 - `Offline` from ONVIF probes does not stop RTSP retries. Media and control fail separately.
 - **Image Encryption hint.** After 5 consecutive `AVERROR_INVALIDDATA` decode errors on a
-  session that delivers RTP, the tile shows the "turn off Image Encryption" hint
-  ([ezviz §1.1]) and keeps retrying with backoff.
+  session that delivers RTP, the tile emits `Hint::ImageEncryption` and keeps retrying with
+  backoff. The owner keeps camera encryption **ON** and enters the 6-character verification
+  code (`docs/superpowers/specs/2026-11-24-ezviz-account-design.md` §2); encrypted streams
+  are decrypted using the verification code rather than disabling encryption on the camera.
 - A codec or resolution change inside a session (new SPS) reopens the decoder only; the
   RTSP session stays.
 
@@ -546,7 +546,7 @@ variance. Budget per part (hardware path, 2 × 2K, tiles at 960×540):
 | eframe/glow window, egui state | 31 | ~31 MB TM idle eframe/glow [stack "UI"] |
 | Fonts: Segoe UI subset with Vietnamese glyphs + atlas | 4 | Estimate; the default egui fonts lack some Vietnamese glyphs, so one system font is loaded |
 | D3D11 device + driver user-mode heaps | 12 | Estimate; vendor-dependent, S1 measures it |
-| tokio, reqwest (no TLS in `camdeck.exe`), tracing, config, `keyring` | 2 | Estimate |
+| tokio, reqwest (no TLS in `camdeck.exe`), tracing, config, `keyring-core` / `windows-native-keyring-store` | 2 | Estimate |
 | FFmpeg DLL private pages (relocations, data) | 3 | DLL images are 30–40 MB but mostly shared/image pages, not private |
 | TLS stack | 0 | None in `camdeck.exe` (HTTPS ONVIF deferred, ADR-0011). The EZVIZ bridge has its own, in its own process (ADR-0012) |
 | Database | 0 | No sqlite (ADR-0011) |
@@ -635,7 +635,7 @@ a fake clock; a small tokio task executes the actions. It holds an `Arc<dyn Sour
 | `Reconnecting { attempt, next_at }` | backoff timer running (§4.5) |
 | `AuthFailed` | 401/403 or `Error::Auth` / `SecretError::NotFound`; waits for a secret change or Retry |
 | `SecretStoreUnavailable` | Credential Manager failed; retries every 60 s or on Retry (§6.2) |
-| `ProviderUnavailable` | the bridge is down and `open()` cannot be served; waits for `ProviderUp` |
+| `ProviderUnavailable` | the bridge is down, the device does not support live video (`Hint::LiveNotSupported`), the source/protocol is unsupported or incompatible (`Hint::ProviderUnavailable`), or FFmpeg DLLs are missing (`Hint::FfmpegMissing`); waits for `ProviderUp` or `UserRetry` |
 | `DeviceLost` | GPU device lost; waits for `GpuRestored` (§4.8) |
 | `Paused` | hidden > 10 s or minimised; stream closed |
 | `Closed` | tile removed or app exit |
@@ -643,13 +643,21 @@ a fake clock; a small tokio task executes the actions. It holds an `Arc<dyn Sour
 Events: `OpenOk`, `OpenErr(Error)`, `FirstFrame`, `MediaError`, `Stall` (10 s without a
 frame), `StreamEnded` (RTSP teardown/EOF), `ExpiresSoon`, `ProviderDown`, `ProviderUp`,
 `GpuLost`, `GpuRestored`, `Hidden`, `Visible`, `UserRetry`, `Resume` (from sleep; resets
-backoff), `Close`.
+backoff), `Close`, `Tick`.
 
-Key transitions: `OpenErr(Auth)` → `AuthFailed`; `OpenErr(Offline|Timeout|Media)` and
-`MediaError`/`Stall`/`StreamEnded` from `Live` → `Reconnecting`; `OpenErr` from a bridge
-that is not running → `ProviderUnavailable`, then `ProviderUp` → `Opening`;
-`ExpiresSoon` → `Refreshing`, and a failed refresh → `Reconnecting` once the old session
-ends; `Hidden` for 10 s → `Paused`, `Visible` → `Opening`.
+Hints (`session::Hint`): `ImageEncryption`, `EnterPassword`, `SecretStoreUnavailable`,
+`ProviderUnavailable`, `LiveNotSupported`, `FfmpegMissing`.
+
+Key transitions: `OpenErr(Auth)` / RTSP 401/403 → `AuthFailed` (`Hint::EnterPassword`);
+`OpenErr(SecretStoreUnavailable)` → `SecretStoreUnavailable` (`Hint::SecretStoreUnavailable`,
+60 s retry); `OpenErr(NotSupported)` → `ProviderUnavailable` (`Hint::LiveNotSupported`);
+`OpenErr(Incompatible|Protocol)` / `MediaError(Unsupported)` / `ProviderDown` →
+`ProviderUnavailable` (`Hint::ProviderUnavailable`); `MediaError(FfmpegMissing)` →
+`ProviderUnavailable` (`Hint::FfmpegMissing`); `OpenErr(Offline|Timeout|Media|RateLimited)`
+and `MediaError`/`Stall`/`StreamEnded` from `Live` → `Reconnecting`; `ProviderUp` /
+`UserRetry` from `ProviderUnavailable` → `Opening`; `ExpiresSoon` → `Refreshing`, and a
+failed refresh aborts back to `Live` until the old session ends; `Hidden` for 10 s →
+`Paused`, `Visible` → `Opening`.
 
 **Bridge restart.** A tile that is `Live` on a bridge-issued `rtsp` descriptor keeps
 playing while its bridge restarts, because the media goes straight to the camera
@@ -725,8 +733,11 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
   slow vendor login is not killed. The protocol requires bridges to answer `$/ping`
   concurrently with other requests ([bridge-protocol §9]).
 - Backoff: 1 s, 2 s, 4 s … capped at 5 min, ±20 % jitter ([bridge §2.9]).
-- **Restart replay:** `initialize` → `initialized` → `account.connect` for each account
-  with stored credentials. Streams are not replayed (§4.9).
+- **Login connect & restart replay:** `BridgeProvider` calls `account.connect` immediately
+  after a login reaches `Complete` (once credentials are stored and account metadata is
+  saved), so the bridge fetches devices right away without waiting for a restart. On every
+  bridge (re)start, the supervisor replays `initialize` → `initialized` → `account.connect`
+  for each account with stored credentials. Streams are not replayed (§4.9).
 - Accounts in `BAD_CREDENTIALS` or with `blockAutoReconnect` are not replayed; the UI asks
   the user to log in again.
 - Clock, randomness and the process launcher are injected (`trait Clock`, `trait Spawner`
@@ -799,7 +810,7 @@ Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never
 
 | Preset | Main | Sub | Notes / source |
 |---|---|---|---|
-| `ezviz-h8c` | `/Streaming/Channels/101` | `/Streaming/Channels/102` | User `admin`, secret = 6-char verification code. RTSP must be enabled and Image Encryption turned OFF in the EZVIZ app. Quirks: lenient SDP. ONVIF port 80, firmware ≥ V5.3.8 ([ezviz §0, §1.1–1.3]) |
+| `ezviz-h8c` | `/Streaming/Channels/101` | `/Streaming/Channels/102` | User `admin`, secret = 6-char verification code. Camera encryption stays **ON** (the owner enters the verification code; RTSP must be enabled in the EZVIZ app). Quirks: lenient SDP. ONVIF port 80, firmware ≥ V5.3.8 ([ezviz §0, §1.1–1.3]) |
 | `dahua-imou` | `/cam/realmonitor?channel=1&subtype=0` | `…&subtype=1` | User `admin`, secret = safety code. Main is often H.265, sub H.264 ([imou §1]) |
 | `generic` | user-entered path | user-entered path | — |
 
@@ -821,7 +832,8 @@ fails, the frame snapshot is used and one WARN is logged.
   `camdeck-core` (§3), so media, lan and the bridge host can resolve secrets without
   depending on config. `InMemorySecretStore` (core, feature `test-support`) is the test
   double; it has a switch that makes every call return `Unavailable`.
-- `KeyringSecretStore` (in `camdeck-config`) wraps `keyring` 4.x. Target name is
+- `KeyringSecretStore` (in `camdeck-config`) wraps `keyring-core` 1.x with
+  `windows-native-keyring-store`. Target name is
   `camdeck/<credentialRef>`: `camdeck/lan/<uuid>` for LAN cameras,
   `camdeck/bridge/<bridgeId>/<accountId>/<name>` for bridge credentials, with **one entry
   per credential key** ([stack "Secrets"]). The app wires it in at the composition root.
