@@ -49,7 +49,7 @@ impl LanProvider {
     pub fn new(store: Arc<dyn SecretStore>, discovery: Option<Arc<dyn Discovery>>) -> Self {
         let (tx, _) = broadcast::channel(EVENT_CAPACITY);
         Self {
-            id: ProviderId::new("lan"),
+            id: ProviderId::lan(),
             store,
             discovery,
             devices: Mutex::new(Vec::new()),

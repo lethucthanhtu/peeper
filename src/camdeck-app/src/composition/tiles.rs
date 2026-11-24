@@ -623,7 +623,7 @@ impl TileSource for Tiles {
     }
 
     fn playback_via_cloud(&self, id: &DeviceId) -> bool {
-        !id.as_str().starts_with("bridge:")
+        !id.is_bridge()
             && self
                 .serial(id)
                 .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
@@ -703,7 +703,7 @@ mod tests {
         cfg.camera.push(CameraConfig::new(
             id.clone(),
             "Gate",
-            ProviderId::new("lan"),
+            ProviderId::lan(),
             PresetKey::new("generic"),
             "192.0.2.10",
         ));

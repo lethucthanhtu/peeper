@@ -743,7 +743,7 @@ fn sidebar(
                 let row = camera_row(
                     ui,
                     &cam.name,
-                    tile::Source::of(cam.provider.as_str()),
+                    tile::Source::of(&cam.provider),
                     tile::status_tone(state.tiles.get(&cam.id)).color_for(p),
                     is_selected,
                     page.is_some(),

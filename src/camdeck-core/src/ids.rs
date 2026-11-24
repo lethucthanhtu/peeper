@@ -85,13 +85,126 @@ string_id!(
     AlarmId
 );
 
+string_id!(
+    /// A bridge id as its `bridge.toml` names it (`^[a-z][a-z0-9-]{1,31}$`), e.g. `ezviz`.
+    BridgeId
+);
+
+/// What a [`ProviderId`] or [`DeviceId`] names: the LAN provider or one bridge (ADR-0017).
+///
+/// This is the parsed form of the id strings; code matches on it instead of comparing
+/// `"lan"` or `"bridge:"` prefixes. The on-disk strings do not change.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ProviderKind {
+    Lan,
+    Bridge(BridgeId),
+}
+
+const LAN: &str = "lan";
+const BRIDGE_PREFIX: &str = "bridge:";
+
+impl ProviderKind {
+    /// The bridge id, or `None` for LAN.
+    pub fn bridge_id(&self) -> Option<&BridgeId> {
+        match self {
+            Self::Lan => None,
+            Self::Bridge(id) => Some(id),
+        }
+    }
+
+    pub fn is_lan(&self) -> bool {
+        matches!(self, Self::Lan)
+    }
+
+    /// The provider id string for this kind (`"lan"` or `"bridge:<id>"`).
+    pub fn provider_id(&self) -> ProviderId {
+        match self {
+            Self::Lan => ProviderId::new(LAN),
+            Self::Bridge(id) => ProviderId::new(format!("{BRIDGE_PREFIX}{id}")),
+        }
+    }
+}
+
+impl fmt::Display for ProviderKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Lan => f.write_str(LAN),
+            Self::Bridge(id) => write!(f, "{BRIDGE_PREFIX}{id}"),
+        }
+    }
+}
+
+impl From<ProviderKind> for ProviderId {
+    fn from(kind: ProviderKind) -> Self {
+        kind.provider_id()
+    }
+}
+
+impl ProviderId {
+    /// The LAN provider, `"lan"`.
+    pub fn lan() -> Self {
+        Self::new(LAN)
+    }
+
+    /// A bridge provider, `"bridge:<id>"`.
+    pub fn bridge(id: &str) -> Self {
+        Self::new(format!("{BRIDGE_PREFIX}{id}"))
+    }
+
+    /// Parses the id; `None` for a string that is neither `lan` nor `bridge:<id>`.
+    pub fn kind(&self) -> Option<ProviderKind> {
+        if self.as_str() == LAN {
+            return Some(ProviderKind::Lan);
+        }
+        match self.as_str().strip_prefix(BRIDGE_PREFIX) {
+            Some(id) if !id.is_empty() && !id.contains(':') => {
+                Some(ProviderKind::Bridge(BridgeId::from(id)))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_lan(&self) -> bool {
+        self.as_str() == LAN
+    }
+
+    /// The bridge id of a `bridge:<id>` provider.
+    pub fn bridge_id(&self) -> Option<BridgeId> {
+        self.kind().and_then(|k| k.bridge_id().cloned())
+    }
+}
+
 impl DeviceId {
     pub fn lan(uuid: &str) -> Self {
         Self(format!("lan:{uuid}").into())
     }
 
     pub fn bridge(bridge: &str, vendor: &str) -> Self {
-        Self(format!("bridge:{bridge}:{vendor}").into())
+        Self(format!("{BRIDGE_PREFIX}{bridge}:{vendor}").into())
+    }
+
+    /// Which provider owns this id: `lan:<uuid>` → LAN, `bridge:<id>:<vendor>` → that
+    /// bridge. `None` for any other form.
+    pub fn kind(&self) -> Option<ProviderKind> {
+        if self.as_str().starts_with("lan:") {
+            return Some(ProviderKind::Lan);
+        }
+        let (bridge, _) = self.bridge_parts()?;
+        Some(ProviderKind::Bridge(BridgeId::from(bridge)))
+    }
+
+    /// `(bridge id, vendor id)` of a `bridge:<id>:<vendor>` device.
+    pub fn bridge_parts(&self) -> Option<(&str, &str)> {
+        let rest = self.as_str().strip_prefix(BRIDGE_PREFIX)?;
+        match rest.split_once(':') {
+            Some((b, v)) if !b.is_empty() => Some((b, v)),
+            _ => None,
+        }
+    }
+
+    /// True for any `bridge:` id (a cloud device).
+    pub fn is_bridge(&self) -> bool {
+        self.as_str().starts_with(BRIDGE_PREFIX)
     }
 }
 
@@ -116,6 +229,36 @@ mod tests {
             &*CredentialRef::bridge("fake", "acc-1", "token").0,
             "bridge/fake/acc-1/token"
         );
+    }
+
+    #[test]
+    fn provider_kind_round_trips_the_on_disk_strings() {
+        assert_eq!(ProviderId::lan().as_str(), "lan");
+        assert_eq!(ProviderId::bridge("ezviz").as_str(), "bridge:ezviz");
+        assert_eq!(ProviderId::lan().kind(), Some(ProviderKind::Lan));
+        let b = ProviderKind::Bridge(BridgeId::from("imou"));
+        assert_eq!(ProviderId::from(b.clone()).as_str(), "bridge:imou");
+        assert_eq!(ProviderId::bridge("imou").kind(), Some(b.clone()));
+        assert_eq!(b.to_string(), "bridge:imou");
+        for bad in ["", "LAN", "bridge:", "bridge:a:b", "cloud"] {
+            assert_eq!(ProviderId::new(bad).kind(), None, "{bad:?}");
+        }
+        let json = serde_json::to_string(&ProviderId::bridge("ezviz")).unwrap();
+        assert_eq!(json, r#""bridge:ezviz""#);
+    }
+
+    #[test]
+    fn device_kind_parses_lan_and_bridge_ids() {
+        assert_eq!(DeviceId::lan("u").kind(), Some(ProviderKind::Lan));
+        let d = DeviceId::bridge("ezviz", "C1:X");
+        assert_eq!(d.bridge_parts(), Some(("ezviz", "C1:X")));
+        assert_eq!(
+            d.kind().and_then(|k| k.bridge_id().cloned()),
+            Some(BridgeId::from("ezviz"))
+        );
+        assert!(d.is_bridge());
+        assert_eq!(DeviceId::new("bridge:x").bridge_parts(), None);
+        assert_eq!(DeviceId::new("other").kind(), None);
     }
 
     #[test]

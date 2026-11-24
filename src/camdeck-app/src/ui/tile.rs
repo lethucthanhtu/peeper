@@ -7,7 +7,7 @@
 use eframe::egui::{self, Color32, Rect, Stroke};
 
 use camdeck_core::caps::Capabilities;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_media::path::{DecodePath, TileView};
 use camdeck_media::session::{Hint, StateKind};
@@ -51,9 +51,9 @@ pub enum Source {
 }
 
 impl Source {
-    /// `lan` is the LAN provider; every `bridge:*` provider is a cloud account.
-    pub fn of(provider: &str) -> Source {
-        if provider.starts_with("bridge:") {
+    /// `lan` is the LAN provider; every bridge provider is a cloud account.
+    pub fn of(provider: &ProviderId) -> Source {
+        if provider.bridge_id().is_some() {
             Source::Cloud
         } else {
             Source::Lan
@@ -764,8 +764,8 @@ mod tests {
 
     #[test]
     fn source_badge_follows_provider() {
-        assert_eq!(Source::of("lan"), Source::Lan);
-        assert_eq!(Source::of("bridge:ezviz"), Source::Cloud);
+        assert_eq!(Source::of(&ProviderId::lan()), Source::Lan);
+        assert_eq!(Source::of(&ProviderId::bridge("ezviz")), Source::Cloud);
         assert_eq!(Source::Lan.label(), "LAN");
         assert_eq!(Source::Cloud.label(), "Cloud");
     }

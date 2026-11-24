@@ -15,7 +15,7 @@ use camdeck_config::import_done::write_import_done;
 use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, ProviderKind};
 use camdeck_core::secret::SecretError;
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
@@ -75,34 +75,36 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         rt.tiles.mark_ffmpeg_missing(id);
         return;
     }
-    let provider = cam.provider.as_str();
+    let kind = cam.provider.kind();
     let mut lan_dev = None;
-    let (dev, health, events): (_, _, broadcast::Receiver<ProviderEvent>) = if provider == "lan" {
-        let Some(d) = rt.lan.device(&id) else {
-            tracing::warn!("LAN camera is not loaded");
+    let (dev, health, events): (_, _, broadcast::Receiver<ProviderEvent>) =
+        if kind == Some(ProviderKind::Lan) {
+            let Some(d) = rt.lan.device(&id) else {
+                tracing::warn!("LAN camera is not loaded");
+                return;
+            };
+            lan_dev = Some(d.clone());
+            let d: Arc<dyn Device> = d;
+            (
+                TileDevice::ready(d),
+                rt.lan_health.subscribe(),
+                rt.lan.subscribe(),
+            )
+        } else if let Some(b) = kind
+            .as_ref()
+            .and_then(ProviderKind::bridge_id)
+            .and_then(|b| rt.bridges.get(b.as_str()))
+        {
+            let p: Arc<dyn Provider> = b.provider.clone();
+            (
+                TileDevice::lazy(id.clone(), p),
+                b.health.clone(),
+                b.provider.subscribe(),
+            )
+        } else {
+            // The bridge is not running (yet); `start_bridge` starts its tiles.
             return;
         };
-        lan_dev = Some(d.clone());
-        let d: Arc<dyn Device> = d;
-        (
-            TileDevice::ready(d),
-            rt.lan_health.subscribe(),
-            rt.lan.subscribe(),
-        )
-    } else if let Some(b) = provider
-        .strip_prefix("bridge:")
-        .and_then(|b| rt.bridges.get(b))
-    {
-        let p: Arc<dyn Provider> = b.provider.clone();
-        (
-            TileDevice::lazy(id.clone(), p),
-            b.health.clone(),
-            b.provider.subscribe(),
-        )
-    } else {
-        // The bridge is not running (yet); `start_bridge` starts its tiles.
-        return;
-    };
     let decode = state.settings.decode;
     let gpu = rt.ensure_gpu(decode);
     let stream = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
@@ -700,14 +702,13 @@ fn playback_device_of(
     {
         return Some((dev.clone(), id.clone()));
     }
-    if let Some(rest) = id.as_str().strip_prefix("bridge:") {
+    if let Some((bridge_id, _)) = id.bridge_parts() {
         if let Some(dev) = tiles.cloud.find(id) {
             return dev
                 .playback()
                 .is_some()
                 .then(|| (TileDevice::ready(dev), id.clone()));
         }
-        let bridge_id = rest.split_once(':')?.0;
         let b = bridges.get(bridge_id)?;
         return Some((TileDevice::lazy(id.clone(), b.provider.clone()), id.clone()));
     }
@@ -725,9 +726,7 @@ fn provider_channels_for(
     broadcast::Receiver<ProviderEvent>,
 ) {
     if let Some(b) = target_id
-        .as_str()
-        .strip_prefix("bridge:")
-        .and_then(|rest| rest.split_once(':'))
+        .bridge_parts()
         .and_then(|(b_id, _)| rt.bridges.get(b_id))
     {
         return (b.health.clone(), b.provider.subscribe());

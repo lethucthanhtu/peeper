@@ -86,7 +86,7 @@ fn cloud_camera(d: &CloudDeviceView) -> CameraConfig {
     CameraConfig::new(
         d.id.clone(),
         d.name.clone(),
-        ProviderId::new(format!("bridge:{}", d.bridge_id)),
+        ProviderId::bridge(&d.bridge_id),
         PresetKey::from("generic"),
         "",
     )

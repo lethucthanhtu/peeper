@@ -1391,7 +1391,7 @@ mod tests {
         cfg.camera.push(CameraConfig::new(
             id.clone(),
             "Front",
-            ProviderId::new("lan"),
+            ProviderId::lan(),
             PresetKey::new("generic"),
             "192.0.2.10",
         ));

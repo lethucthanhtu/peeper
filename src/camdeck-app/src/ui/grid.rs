@@ -183,7 +183,7 @@ pub(crate) fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) ->
     let lan: Vec<String> = state
         .cameras
         .iter()
-        .filter(|c| c.provider.as_str() == "lan")
+        .filter(|c| c.provider.is_lan())
         .filter_map(|c| tiles.serial(&c.id))
         .collect();
     if lan.is_empty() {
@@ -192,7 +192,7 @@ pub(crate) fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) ->
     state
         .cameras
         .iter()
-        .filter(|c| c.provider.as_str().starts_with("bridge:"))
+        .filter(|c| c.provider.bridge_id().is_some())
         .filter(|c| hidden_by_lan(tiles.serial(&c.id).as_deref(), &lan))
         .map(|c| c.id.clone())
         .collect()
@@ -358,7 +358,7 @@ pub fn show_with(
             debug: mem.debug,
             ptz_probe_failed: tiles.ptz_probe_failed(&id),
             ptz_via_cloud: tiles.ptz_via_cloud(&id),
-            source: tile::Source::of(camera.map_or("", |c| c.provider.as_str())),
+            source: camera.map_or(tile::Source::Lan, |c| tile::Source::of(&c.provider)),
             selected: ctx_tile.selected,
             recording: state.recordings.get(&id).map(|t| t.elapsed()),
             talking: state.talk.phase(&id),
@@ -566,7 +566,7 @@ pub(crate) mod tests {
         CameraView {
             id: id.clone(),
             name: "Cổng".into(),
-            provider: camdeck_core::ids::ProviderId::new("lan"),
+            provider: camdeck_core::ids::ProviderId::lan(),
             preset: camdeck_core::ids::PresetKey::new("generic"),
             host: "127.0.0.1".into(),
             rtsp_port: 554,

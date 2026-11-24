@@ -213,7 +213,7 @@ impl BridgeProvider {
     ) -> Self {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let inner = Arc::new(Inner {
-            provider_id: ProviderId::new(format!("bridge:{bridge_id}")),
+            provider_id: ProviderId::bridge(&bridge_id),
             sup,
             bridge_id,
             store,

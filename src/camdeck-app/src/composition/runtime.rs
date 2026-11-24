@@ -21,6 +21,7 @@ use camdeck_config::store::ConfigStore;
 use camdeck_core::caps::DecodeMode;
 use camdeck_core::error::Error;
 use camdeck_core::frame::RepaintFn;
+use camdeck_core::ids::ProviderId;
 use camdeck_core::secret::SecretStore;
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{DeviceSpec, ProviderHealth};
@@ -45,7 +46,7 @@ const RECORDING_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// in the secret store under the device's credential ref.
 pub fn lan_configs(cams: &[CameraConfig]) -> Vec<LanDeviceConfig> {
     cams.iter()
-        .filter(|c| c.provider.as_str() == "lan")
+        .filter(|c| c.provider.is_lan())
         .map(|c| LanDeviceConfig {
             id: c.id.clone(),
             spec: DeviceSpec {
@@ -270,8 +271,8 @@ impl Runtime {
                 alarms_task,
             },
         );
-        let pid = format!("bridge:{id}");
-        for cam in state.cameras.iter().filter(|c| c.provider.as_str() == pid) {
+        let pid = ProviderId::bridge(&id);
+        for cam in state.cameras.iter().filter(|c| c.provider == pid) {
             start_tile(state, self, cam.id.clone());
         }
     }
@@ -468,15 +469,15 @@ pub(super) fn on_login_submitted(
 #[cfg(test)]
 mod tests {
     use camdeck_config::paths::DataDir;
-    use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+    use camdeck_core::ids::{DeviceId, PresetKey};
 
     use super::*;
 
-    fn cam(id: DeviceId, provider: &str) -> CameraConfig {
+    fn cam(id: DeviceId, provider: ProviderId) -> CameraConfig {
         let mut c = CameraConfig::new(
             id,
             "Front",
-            ProviderId::new(provider),
+            provider,
             PresetKey::new("generic"),
             "192.0.2.10",
         );
@@ -489,8 +490,11 @@ mod tests {
     fn lan_configs_never_carry_secret() {
         let lan = DeviceId::lan("6f1c");
         let cams = vec![
-            cam(lan.clone(), "lan"),
-            cam(DeviceId::bridge("fake", "CAM-0001"), "bridge:fake"),
+            cam(lan.clone(), ProviderId::lan()),
+            cam(
+                DeviceId::bridge("fake", "CAM-0001"),
+                ProviderId::bridge("fake"),
+            ),
         ];
         let out = lan_configs(&cams);
         assert_eq!(out.len(), 1, "only LAN cameras");

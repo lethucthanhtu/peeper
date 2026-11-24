@@ -165,7 +165,7 @@ fn build_config(
     }
     let key = form.preset.trim();
     let key = if key.is_empty() { GENERIC } else { key };
-    let mut cfg = CameraConfig::new(id, name, ProviderId::new("lan"), PresetKey::from(key), host);
+    let mut cfg = CameraConfig::new(id, name, ProviderId::lan(), PresetKey::from(key), host);
     if let Some(p) = parse_port(&form.rtsp_port)? {
         cfg.rtsp_port = p;
     }
@@ -621,7 +621,7 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
     let cams: Vec<&CameraView> = state
         .cameras
         .iter()
-        .filter(|c| c.provider.as_str() == "lan")
+        .filter(|c| c.provider.is_lan())
         .collect();
     if cams.is_empty() {
         return;
@@ -1042,7 +1042,7 @@ mod tests {
         CameraView {
             id: DeviceId::lan("6f1c"),
             name: "Cổng".into(),
-            provider: ProviderId::new("lan"),
+            provider: ProviderId::lan(),
             preset: PresetKey::from("ezviz-h8c"),
             host: "192.0.2.10".into(),
             rtsp_port: 554,

@@ -133,7 +133,7 @@ pub fn imported_to_configs(r: &ImportResult, matches: &[(String, IpAddr)]) -> Ve
         let mut cfg = CameraConfig::new(
             DeviceId::lan(&uuid::Uuid::new_v4().to_string()),
             name,
-            ProviderId::new("lan"),
+            ProviderId::lan(),
             preset.clone(),
             ip.to_string(),
         );
