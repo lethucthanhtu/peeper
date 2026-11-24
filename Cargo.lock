@@ -752,6 +752,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "camdeck-bridge-imou"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "camdeck-bridge",
+ "camdeck-bridge-sdk",
+ "md-5",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "camdeck-bridge-sdk"
 version = "0.1.0"
 dependencies = [

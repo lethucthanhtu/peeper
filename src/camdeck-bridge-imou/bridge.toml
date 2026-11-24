@@ -1,0 +1,10 @@
+id = "imou"
+name = "Imou"
+version = "0.1.0"
+exec = "camdeck-bridge-imou.exe"
+brands = ["Imou", "Dahua", "Lechange"]
+protocol = { min = "1.0", max = "1.2" }
+display_name = "Imou"
+# The vendor id (`imou:<serial>` on the wire) is the camera serial.
+serial = { strip_prefix = "" }
+login = "app_key"

@@ -1,0 +1,281 @@
+//! End-to-end tests for the Imou bridge JSON-RPC protocol surface over duplex stream.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
+use std::sync::Arc;
+use std::time::Duration;
+
+use camdeck_bridge::proto::codes::{INVALID_PARAMS, NOT_SUPPORTED};
+use camdeck_bridge::proto::framing::{read_frame, write_frame};
+use camdeck_bridge::proto::message::{Id, Message};
+use camdeck_bridge::proto::methods as m;
+use camdeck_bridge_imou::api::CloudApi;
+use camdeck_bridge_imou::api::fake::FakeApi;
+use camdeck_bridge_imou::rpc::{ServeOpts, serve};
+use serde_json::{Value, json};
+use tokio::io::{BufReader, DuplexStream};
+use tokio::task::JoinHandle;
+
+const CRUISER_CAM: &str = "imou:9H03FA9PAZ5E821";
+const CUE_CAM: &str = "imou:9H03FA9PAZ5E822";
+
+struct Client {
+    w: DuplexStream,
+    r: BufReader<DuplexStream>,
+    next: i64,
+    notes: Vec<(String, Value)>,
+}
+
+type RpcResult = Result<Value, (i32, String)>;
+
+fn start(api: &Arc<FakeApi>) -> (Client, JoinHandle<()>) {
+    let (c2s_w, s_r) = tokio::io::duplex(1 << 16);
+    let (s_w, s2c_r) = tokio::io::duplex(1 << 16);
+    let dyn_api: Arc<dyn CloudApi> = api.clone();
+    let handle = tokio::spawn(serve(s_r, s_w, dyn_api, ServeOpts::default()));
+    let client = Client {
+        w: c2s_w,
+        r: BufReader::new(s2c_r),
+        next: 0,
+        notes: Vec::new(),
+    };
+    (client, handle)
+}
+
+impl Client {
+    async fn send(&mut self, v: Value) {
+        write_frame(&mut self.w, v.to_string().as_bytes())
+            .await
+            .expect("write to the bridge");
+    }
+
+    async fn read_msg(&mut self) -> Message {
+        let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut self.r))
+            .await
+            .expect("timed out waiting for the bridge")
+            .expect("readable frame")
+            .expect("the bridge closed its output");
+        Message::parse(&frame).expect("the bridge sent a valid message")
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> RpcResult {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        loop {
+            match self.read_msg().await {
+                Message::Response {
+                    id: Id::Num(n),
+                    result,
+                } if n == id => return Ok(result),
+                Message::ErrorResponse {
+                    id: Id::Num(n),
+                    error,
+                } if n == id => return Err((error.code, error.message)),
+                Message::Notification { method, params } => {
+                    self.notes.push((method, params.unwrap_or(Value::Null)));
+                }
+                other => panic!("unexpected message: {other:?}"),
+            }
+        }
+    }
+
+    async fn note(&mut self, method: &str) -> Value {
+        loop {
+            if let Some(i) = self.notes.iter().position(|(n, _)| n == method) {
+                return self.notes.remove(i).1;
+            }
+            match self.read_msg().await {
+                Message::Notification { method, params } => {
+                    self.notes.push((method, params.unwrap_or(Value::Null)));
+                }
+                other => panic!("unexpected message: {other:?}"),
+            }
+        }
+    }
+
+    async fn initialize(&mut self) -> Value {
+        self.call(
+            m::INITIALIZE,
+            json!({
+                "protocolVersions": ["1.2"],
+                "features": ["settings"],
+                "dataDir": null
+            }),
+        )
+        .await
+        .expect("initialize succeeds")
+    }
+
+    async fn login_and_connect(&mut self) -> (String, Value) {
+        let start = self
+            .call(m::LOGIN_START, json!({"flow": "user_input"}))
+            .await
+            .expect("login.start succeeds");
+        let login_id = start["loginId"].as_str().expect("loginId present");
+
+        let submit = self
+            .call(
+                m::LOGIN_SUBMIT,
+                json!({
+                    "loginId": login_id,
+                    "values": {
+                        "appId": "fake-app-id",
+                        "appSecret": { "secret": "fake-app-secret" }
+                    }
+                }),
+            )
+            .await
+            .expect("login.submit succeeds");
+
+        assert_eq!(submit["step"], "complete");
+        let account_id = submit["accountId"].as_str().unwrap().to_string();
+        let creds = submit["credentials"].clone();
+
+        self.call(
+            m::ACCOUNT_CONNECT,
+            json!({
+                "accountId": account_id,
+                "credentials": creds
+            }),
+        )
+        .await
+        .expect("account.connect succeeds");
+
+        let state1 = self.note(m::ACCOUNT_STATE).await;
+        assert_eq!(state1["state"], "CONNECTING");
+        let state2 = self.note(m::ACCOUNT_STATE).await;
+        assert_eq!(state2["state"], "CONNECTED");
+
+        (account_id, creds)
+    }
+}
+
+#[tokio::test]
+async fn full_lifecycle_and_settings_flow() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+
+    let init = client.initialize().await;
+    assert_eq!(init["protocolVersion"], "1.2");
+    assert_eq!(init["bridge"]["id"], "imou");
+
+    let (account_id, _creds) = client.login_and_connect().await;
+
+    // List devices
+    let dev_list = client
+        .call(m::DEVICES_LIST, json!({"accountId": account_id}))
+        .await
+        .expect("devices.list succeeds");
+    let devices = dev_list["devices"].as_array().expect("devices array");
+    assert_eq!(devices.len(), 2);
+
+    let cruiser = devices.iter().find(|d| d["id"] == CRUISER_CAM).unwrap();
+    assert_eq!(cruiser["capabilities"]["ptz"]["continuous"], true);
+    assert_eq!(cruiser["capabilities"]["privacy"], true);
+    assert_eq!(cruiser["capabilities"]["siren"], true);
+
+    // Settings get: Privacy
+    let get_priv = client
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": CRUISER_CAM, "key": "privacy"}),
+        )
+        .await
+        .expect("settings.get privacy succeeds");
+    assert_eq!(get_priv["key"], "privacy");
+    assert_eq!(get_priv["value"], false);
+
+    // Settings set: Privacy to true
+    let set_priv = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "privacy", "value": true}),
+        )
+        .await
+        .expect("settings.set privacy succeeds");
+    assert_eq!(set_priv["value"], true);
+
+    // Settings set: Siren to true
+    let set_siren = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "siren", "value": true}),
+        )
+        .await
+        .expect("settings.set siren succeeds");
+    assert_eq!(set_siren["value"], true);
+
+    // Settings set: Night vision mode to fullColor
+    let set_night = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "nightVision", "value": "fullColor"}),
+        )
+        .await
+        .expect("settings.set nightVision succeeds");
+    assert_eq!(set_night["value"], "fullColor");
+
+    // Settings set: Invalid value type fails with INVALID_PARAMS (-32602)
+    let bad_type = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "privacy", "value": "invalid-string"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_type.0, INVALID_PARAMS);
+
+    // Settings get: Unsupported setting on fixed Cue cam fails with NOT_SUPPORTED (-32010)
+    let unsupp = client
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": CUE_CAM, "key": "alarmLight"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unsupp.0, NOT_SUPPORTED);
+
+    // PTZ presets list
+    let presets = client
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": CRUISER_CAM}))
+        .await
+        .expect("ptz.presets.list succeeds");
+    assert_eq!(presets["presets"].as_array().unwrap().len(), 2);
+
+    // PTZ presets goto
+    client
+        .call(
+            m::PTZ_PRESETS_GOTO,
+            json!({"deviceId": CRUISER_CAM, "presetId": "1"}),
+        )
+        .await
+        .expect("ptz.presets.goto succeeds");
+
+    // Events subscribe and list
+    let sub = client
+        .call(m::EVENTS_SUBSCRIBE, json!({"deviceIds": [], "kinds": []}))
+        .await
+        .expect("events.subscribe succeeds");
+    let sub_id = sub["subscriptionId"].as_str().unwrap();
+
+    let alarms = client
+        .call(
+            m::EVENTS_LIST,
+            json!({"deviceId": CRUISER_CAM, "limit": 10}),
+        )
+        .await
+        .expect("events.list succeeds");
+    assert!(!alarms["alarms"].as_array().unwrap().is_empty());
+
+    client
+        .call(m::EVENTS_UNSUBSCRIBE, json!({"subscriptionId": sub_id}))
+        .await
+        .expect("events.unsubscribe succeeds");
+
+    // Shutdown
+    client
+        .call(m::SHUTDOWN, Value::Null)
+        .await
+        .expect("shutdown succeeds");
+}

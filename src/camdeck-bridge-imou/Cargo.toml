@@ -1,0 +1,43 @@
+[package]
+name = "camdeck-bridge-imou"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "camdeck_bridge_imou"
+path = "src/lib.rs"
+
+[[bin]]
+name = "camdeck-bridge-imou"
+path = "src/main.rs"
+
+[dependencies]
+camdeck-bridge = { workspace = true, default-features = false }
+camdeck-bridge-sdk.workspace = true
+base64.workspace = true
+md-5.workspace = true
+reqwest = { workspace = true, features = ["rustls-no-provider", "json"] }
+rustls.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }
+uuid.workspace = true
+
+[dev-dependencies]
+camdeck-bridge = { workspace = true, features = ["host"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
+
+# The md-5 crate is imported as `md5`, which cargo-machete does not map back.
+[package.metadata.cargo-machete]
+ignored = ["md-5"]
