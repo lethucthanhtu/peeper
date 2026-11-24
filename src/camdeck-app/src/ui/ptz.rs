@@ -1,27 +1,32 @@
-//! Owner: T22. UI: PTZ overlay of one tile.
+//! Owner: T22, V2 UI. UI: PTZ overlay of one tile.
 //!
-//! Arrow buttons and the keyboard (arrows, `+`/`-` for zoom) drive continuous PTZ. A press
-//! sends `Move`, holding repeats it every [`REPEAT`] (each repeat is one bounded
-//! `continuous_move` in wiring), and release sends `Stop`. If the app loses focus egui clears
-//! the held keys, which sends `Stop`; the move timeout stops the camera otherwise.
+//! A round pad (bottom-right of the tile, shown on hover) and the keyboard (arrows, `+`/`-`
+//! for zoom) drive continuous PTZ. A press sends `Move`, holding repeats it every [`REPEAT`]
+//! (each repeat is one bounded `continuous_move` in wiring), and release sends `Stop`. If the
+//! app loses focus egui clears the held keys, which sends `Stop`; the move timeout stops the
+//! camera otherwise. The speed pill picks how fast the camera turns.
 
 use std::time::Duration;
 
-use eframe::egui;
+use eframe::egui::{self, Color32, CornerRadius, Rect, Stroke, Vec2};
 
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::{Preset, PtzVelocity};
 
+use super::grid::OverlayCtx;
+use super::icons::{self, Icon};
+use super::theme::{self, color, radius, space, text};
+use crate::i18n;
 use crate::state::{AppState, Msg, PtzCmd};
 
 /// How often a held direction is sent again.
 pub const REPEAT: Duration = Duration::from_millis(500);
 
-/// Fixed speed on every axis.
+/// Speed on every axis before the user picks another.
 pub const SPEED: f32 = 0.5;
 
-/// Directions held by the keyboard or the arrow buttons.
+/// Directions held by the keyboard or the pad.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HeldKeys {
     pub up: bool,
@@ -45,6 +50,76 @@ impl HeldKeys {
     }
 }
 
+/// How fast the pad and the arrow keys turn the camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PtzSpeed {
+    Slow,
+    #[default]
+    Medium,
+    Fast,
+}
+
+impl PtzSpeed {
+    pub fn value(self) -> f32 {
+        match self {
+            PtzSpeed::Slow => 0.25,
+            PtzSpeed::Medium => SPEED,
+            PtzSpeed::Fast => 1.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PtzSpeed::Slow => "Chậm",
+            PtzSpeed::Medium => "Vừa",
+            PtzSpeed::Fast => "Nhanh",
+        }
+    }
+
+    /// The next speed of the pill: slow, medium, fast, slow…
+    pub fn next(self) -> PtzSpeed {
+        match self {
+            PtzSpeed::Slow => PtzSpeed::Medium,
+            PtzSpeed::Medium => PtzSpeed::Fast,
+            PtzSpeed::Fast => PtzSpeed::Slow,
+        }
+    }
+}
+
+/// Which tile the arrow keys drive: the one under the pointer, else the selected one.
+pub fn keyboard_target(hovered: Option<usize>, selected: Option<usize>) -> Option<usize> {
+    hovered.or(selected)
+}
+
+/// The direction of a press on the round pad. `offset` is from the pad centre (egui y points
+/// down); the centre 30 % of the radius moves nothing. Eight sectors, so a press between two
+/// arrows moves diagonally.
+pub fn pad_direction(offset: Vec2, radius: f32) -> HeldKeys {
+    const DEAD_ZONE: f32 = 0.3;
+    if radius <= 0.0 || offset.length() < radius * DEAD_ZONE {
+        return HeldKeys::default();
+    }
+    let angle = (-offset.y).atan2(offset.x); // counter-clockwise from the right, y up
+    let sector = ((angle / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8);
+    let (right, up, left, down) = match sector {
+        0 => (true, false, false, false),
+        1 => (true, true, false, false),
+        2 => (false, true, false, false),
+        3 => (false, true, true, false),
+        4 => (false, false, true, false),
+        5 => (false, false, true, true),
+        6 => (false, false, false, true),
+        _ => (true, false, false, true),
+    };
+    HeldKeys {
+        up,
+        down,
+        left,
+        right,
+        ..HeldKeys::default()
+    }
+}
+
 /// Which PTZ controls a tile shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PtzControls {
@@ -60,15 +135,20 @@ pub fn ptz_controls(caps: &Capabilities) -> PtzControls {
     })
 }
 
-/// The velocity for the held keys, or `None` when nothing (or only opposite keys) is held.
+/// The velocity for the held keys at [`SPEED`], or `None` when nothing (or only opposite
+/// keys) is held.
 pub fn velocity_for(keys: HeldKeys) -> Option<PtzVelocity> {
-    fn axis(neg: bool, pos: bool) -> f32 {
-        match (neg, pos) {
-            (true, false) => -SPEED,
-            (false, true) => SPEED,
-            _ => 0.0,
-        }
-    }
+    velocity_at(keys, SPEED)
+}
+
+/// The velocity for the held keys at `speed` (clamped to 0..=1 on every axis).
+pub fn velocity_at(keys: HeldKeys, speed: f32) -> Option<PtzVelocity> {
+    let speed = speed.clamp(0.0, 1.0);
+    let axis = |neg: bool, pos: bool| match (neg, pos) {
+        (true, false) => -speed,
+        (false, true) => speed,
+        _ => 0.0,
+    };
     let v = PtzVelocity {
         pan: axis(keys.left, keys.right),
         tilt: axis(keys.down, keys.up),
@@ -80,7 +160,17 @@ pub fn velocity_for(keys: HeldKeys) -> Option<PtzVelocity> {
 /// What to send this frame: `Move` on press and every [`REPEAT`] while held, `Stop` once
 /// on release (`last_sent` is the time of the last `Move`, `None` after a `Stop`).
 pub fn ptz_tick(held: HeldKeys, last_sent: Option<Duration>, now: Duration) -> Option<PtzCmd> {
-    match (velocity_for(held), last_sent) {
+    ptz_tick_at(held, SPEED, last_sent, now)
+}
+
+/// [`ptz_tick`] at a chosen speed.
+pub fn ptz_tick_at(
+    held: HeldKeys,
+    speed: f32,
+    last_sent: Option<Duration>,
+    now: Duration,
+) -> Option<PtzCmd> {
+    match (velocity_at(held, speed), last_sent) {
         (Some(v), None) => Some(PtzCmd::Move(v)),
         (Some(v), Some(last)) if now.saturating_sub(last) >= REPEAT => Some(PtzCmd::Move(v)),
         (Some(_), Some(_)) => None,
@@ -93,7 +183,17 @@ pub fn ptz_tick(held: HeldKeys, last_sent: Option<Duration>, now: Duration) -> O
 #[derive(Clone, Copy, Debug, Default)]
 struct PtzMemory {
     held: HeldKeys,
+    speed: PtzSpeed,
     last_sent: Option<Duration>,
+}
+
+fn speed_id() -> egui::Id {
+    egui::Id::unique("camdeck.ptz.speed")
+}
+
+/// The PTZ speed shared by every tile.
+pub fn speed(ctx: &egui::Context) -> PtzSpeed {
+    ctx.data(|d| d.get_temp(speed_id())).unwrap_or_default()
 }
 
 /// PTZ overlay of one tile, drawn over the tile rect.
@@ -102,12 +202,29 @@ pub fn show(
     state: &AppState,
     id: &DeviceId,
     caps: Option<&Capabilities>,
+    tile: &OverlayCtx,
 ) -> Vec<Msg> {
     let controls = caps.map(ptz_controls).unwrap_or_default();
     let mut msgs = Vec::new();
-    if controls.presets {
+    let rect = tile.rect;
+    let ctx = ui.ctx().clone();
+    let mem_id = egui::Id::unique(("camdeck.ptz", id));
+    let mut mem: PtzMemory = ctx.data(|d| d.get_temp(mem_id)).unwrap_or_default();
+    // Stay visible while a move runs, even if the pointer slid off the tile.
+    let show_chrome = tile.hovered || mem.last_sent.is_some();
+
+    if controls.presets && show_chrome {
+        let at = Rect::from_min_size(
+            egui::pos2(rect.min.x + space::SM, rect.max.y - 28.0 - space::SM),
+            egui::vec2(150.0, 28.0),
+        );
         let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
-        if let Some(p) = presets(ui, id, list) {
+        let picked = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                presets(ui, id, list)
+            })
+            .inner;
+        if let Some(p) = picked {
             msgs.push(preset_goto(id, p));
         }
     }
@@ -115,23 +232,24 @@ pub fn show(
         return msgs;
     }
 
-    let ctx = ui.ctx().clone();
-    let hovered = ui.rect_contains_pointer(ui.max_rect());
-    let keys = if hovered && !ctx.egui_wants_keyboard_input() {
+    let keys = if tile.keyboard && !ctx.egui_wants_keyboard_input() {
         keyboard(&ctx)
     } else {
         HeldKeys::default()
     };
-    let held = keys.union(arrows(ui, id));
+    let speed_now = speed(&ctx);
+    let held = if show_chrome {
+        keys.union(pad(ui, id, rect, speed_now))
+    } else {
+        keys
+    };
 
-    let mem_id = egui::Id::unique(("camdeck.ptz", id));
-    let mut mem: PtzMemory = ctx.data(|d| d.get_temp(mem_id)).unwrap_or_default();
-    if held != mem.held && velocity_for(held).is_some() {
-        // A new direction is sent at once, not at the next repeat.
+    if (held != mem.held || speed_now != mem.speed) && velocity_for(held).is_some() {
+        // A new direction or speed is sent at once, not at the next repeat.
         mem.last_sent = None;
     }
     let now = Duration::from_secs_f64(ctx.input(|i| i.time).max(0.0));
-    match ptz_tick(held, mem.last_sent, now) {
+    match ptz_tick_at(held, speed_now.value(), mem.last_sent, now) {
         Some(PtzCmd::Move(v)) => {
             mem.last_sent = Some(now);
             msgs.push(Msg::Ptz(id.clone(), PtzCmd::Move(v)));
@@ -143,6 +261,7 @@ pub fn show(
         None => {}
     }
     mem.held = held;
+    mem.speed = speed_now;
     if mem.last_sent.is_some() {
         ctx.request_repaint_after(REPEAT);
     }
@@ -162,39 +281,128 @@ fn keyboard(ctx: &egui::Context) -> HeldKeys {
     })
 }
 
-/// The arrow pad (bottom-right of the tile); returns the buttons held this frame.
-fn arrows(ui: &mut egui::Ui, id: &DeviceId) -> HeldKeys {
-    let mut held = HeldKeys::default();
-    egui::Frame::new()
-        .fill(egui::Color32::from_black_alpha(120))
-        .corner_radius(4.0)
-        .inner_margin(4.0)
-        .show(ui, |ui| {
-            egui::Grid::new(("camdeck.ptz.pad", id))
-                .spacing([2.0, 2.0])
-                .show(ui, |ui| {
-                    let pad = |ui: &mut egui::Ui, label: &str, tip: &str| {
-                        ui.add(
-                            egui::Button::new(label)
-                                .min_size(egui::vec2(24.0, 24.0))
-                                .sense(egui::Sense::click_and_drag()),
-                        )
-                        .on_hover_text(tip)
-                        .is_pointer_button_down_on()
-                    };
-                    held.zoom_in = pad(ui, "+", "Phóng to (+)");
-                    held.up = pad(ui, "▲", "Lên (↑)");
-                    held.zoom_out = pad(ui, "−", "Thu nhỏ (-)");
-                    ui.end_row();
-                    held.left = pad(ui, "◀", "Trái (←)");
-                    ui.label("");
-                    held.right = pad(ui, "▶", "Phải (→)");
-                    ui.end_row();
-                    ui.label("");
-                    held.down = pad(ui, "▼", "Xuống (↓)");
-                    ui.end_row();
-                });
-        });
+/// Radius of the round pad for a tile.
+pub fn pad_radius(tile: Rect) -> f32 {
+    (tile.width().min(tile.height()) * 0.22).clamp(28.0, 48.0)
+}
+
+/// The round pad, the zoom buttons and the speed pill in the bottom-right corner of the
+/// tile; returns what is held this frame.
+fn pad(ui: &mut egui::Ui, id: &DeviceId, tile: Rect, speed_now: PtzSpeed) -> HeldKeys {
+    let r = pad_radius(tile);
+    let centre = tile.max - egui::vec2(space::MD + r, space::MD + r);
+    let pad_rect = Rect::from_center_size(centre, egui::vec2(2.0 * r, 2.0 * r));
+    let resp = ui
+        .interact(
+            pad_rect,
+            egui::Id::unique(("camdeck.ptz.pad", id)),
+            egui::Sense::click_and_drag(),
+        )
+        .on_hover_text(i18n::ptz_pad());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::ptz_pad()));
+    let pressed = resp.is_pointer_button_down_on();
+    let aim = ui
+        .input(|i| i.pointer.interact_pos())
+        .map(|p| pad_direction(p - centre, r))
+        .unwrap_or_default();
+    let mut held = if pressed { aim } else { HeldKeys::default() };
+
+    let painter = ui.painter_at(tile);
+    painter.circle_filled(centre, r, color::SCRIM);
+    painter.circle_stroke(centre, r, Stroke::new(1.0, Color32::from_white_alpha(40)));
+    // Light the arrows under the pointer, or being pressed.
+    let lit = if pressed || resp.hovered() {
+        aim
+    } else {
+        HeldKeys::default()
+    };
+    let s = (r * 0.42).max(12.0);
+    for (dir, icon, on) in [
+        (egui::vec2(0.0, -1.0), Icon::ChevronUp, lit.up),
+        (egui::vec2(0.0, 1.0), Icon::ChevronDown, lit.down),
+        (egui::vec2(-1.0, 0.0), Icon::ChevronLeft, lit.left),
+        (egui::vec2(1.0, 0.0), Icon::ChevronRight, lit.right),
+    ] {
+        let fg = if on { color::ACCENT } else { color::TEXT };
+        let c = centre + dir * (r * 0.62);
+        icons::paint(
+            &painter,
+            Rect::from_center_size(c, egui::vec2(s, s)),
+            icon,
+            fg,
+        );
+    }
+    painter.circle_filled(centre, r * 0.12, Color32::from_white_alpha(70));
+
+    // Zoom buttons stacked left of the pad.
+    let side = 26.0;
+    let col_x = pad_rect.min.x - space::SM - side;
+    let zoom_in_rect = Rect::from_min_size(
+        egui::pos2(col_x, pad_rect.max.y - 2.0 * side - space::XS),
+        egui::vec2(side, side),
+    );
+    let zoom_out_rect = Rect::from_min_size(
+        egui::pos2(col_x, pad_rect.max.y - side),
+        egui::vec2(side, side),
+    );
+    for (at, icon, tip, zoom_in) in [
+        (zoom_in_rect, Icon::Plus, i18n::ptz_zoom_in(), true),
+        (zoom_out_rect, Icon::Minus, i18n::ptz_zoom_out(), false),
+    ] {
+        painter.rect_filled(at, CornerRadius::same(radius::MD), color::SCRIM);
+        let down = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                icons::button_sized(ui, icon, tip, true, false, side)
+            })
+            .inner
+            .is_pointer_button_down_on();
+        if zoom_in {
+            held.zoom_in = down;
+        } else {
+            held.zoom_out = down;
+        }
+    }
+
+    // Speed pill above the pad.
+    let label = speed_now.label();
+    let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), color::TEXT);
+    let pad_xy = egui::vec2(14.0, 6.0);
+    let pill = Rect::from_min_size(
+        egui::pos2(
+            pad_rect.max.x - galley.size().x - pad_xy.x,
+            pad_rect.min.y - galley.size().y - pad_xy.y - space::XS,
+        ),
+        galley.size() + pad_xy,
+    );
+    let tip = i18n::ptz_speed(label);
+    let pr = ui
+        .interact(
+            pill,
+            egui::Id::unique(("camdeck.ptz.speed", id)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(&tip);
+    pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+    let bg = if pr.hovered() {
+        color::BG_ACTIVE
+    } else {
+        color::SCRIM
+    };
+    let rr = CornerRadius::same(radius::SM);
+    painter.rect_filled(pill, rr, bg);
+    if pr.has_focus() {
+        painter.rect_stroke(
+            pill,
+            rr,
+            Stroke::new(2.0, color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.galley(pill.min + pad_xy * 0.5, galley, color::TEXT);
+    if pr.clicked() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(speed_id(), speed_now.next()));
+    }
     held
 }
 
@@ -208,7 +416,7 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
 fn presets<'a>(ui: &mut egui::Ui, id: &DeviceId, list: &'a [Preset]) -> Option<&'a Preset> {
     let mut picked = None;
     egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
-        .selected_text("Điểm đặt")
+        .selected_text(i18n::ptz_preset())
         .show_ui(ui, |ui| {
             if list.is_empty() {
                 ui.add_enabled(false, egui::Label::new("Chưa có điểm đặt"));
@@ -344,5 +552,87 @@ mod tests {
             Some(PtzCmd::Stop)
         );
         assert_eq!(ptz_tick(HeldKeys::default(), None, ms(1200)), None);
+    }
+
+    #[test]
+    fn velocity_follows_speed() {
+        let right = HeldKeys {
+            right: true,
+            ..HeldKeys::default()
+        };
+        let pan = |s: f32| velocity_at(right, s).map(|v| v.pan);
+        assert_eq!(pan(PtzSpeed::Slow.value()), Some(0.25));
+        assert_eq!(pan(PtzSpeed::Fast.value()), Some(1.0));
+        assert_eq!(pan(3.0), Some(1.0), "clamped");
+        assert_eq!(
+            velocity_for(right),
+            velocity_at(right, PtzSpeed::Medium.value())
+        );
+        assert!(matches!(
+            ptz_tick_at(right, 1.0, None, Duration::ZERO),
+            Some(PtzCmd::Move(v)) if v.pan == 1.0
+        ));
+    }
+
+    #[test]
+    fn speed_cycles_through_three_steps() {
+        let s = PtzSpeed::default();
+        assert_eq!(s, PtzSpeed::Medium);
+        assert_eq!(s.next(), PtzSpeed::Fast);
+        assert_eq!(s.next().next(), PtzSpeed::Slow);
+        assert_eq!(s.next().next().next(), s);
+    }
+
+    #[test]
+    fn keyboard_drives_hovered_tile_then_selected() {
+        assert_eq!(keyboard_target(Some(2), Some(0)), Some(2));
+        assert_eq!(keyboard_target(None, Some(0)), Some(0));
+        assert_eq!(keyboard_target(None, None), None);
+    }
+
+    #[test]
+    fn pad_centre_is_a_dead_zone() {
+        assert_eq!(
+            pad_direction(egui::vec2(3.0, -3.0), 40.0),
+            HeldKeys::default()
+        );
+        assert_eq!(
+            pad_direction(egui::vec2(30.0, 0.0), 0.0),
+            HeldKeys::default()
+        );
+    }
+
+    #[test]
+    fn pad_maps_eight_directions() {
+        let d = |x: f32, y: f32| pad_direction(egui::vec2(x, y), 40.0);
+        let k = |up, down, left, right| HeldKeys {
+            up,
+            down,
+            left,
+            right,
+            ..HeldKeys::default()
+        };
+        assert_eq!(d(30.0, 0.0), k(false, false, false, true));
+        assert_eq!(
+            d(0.0, -30.0),
+            k(true, false, false, false),
+            "screen y up is tilt up"
+        );
+        assert_eq!(d(-30.0, 0.0), k(false, false, true, false));
+        assert_eq!(d(0.0, 30.0), k(false, true, false, false));
+        assert_eq!(d(20.0, -20.0), k(true, false, false, true));
+        assert_eq!(d(-20.0, -20.0), k(true, false, true, false));
+        assert_eq!(d(-20.0, 20.0), k(false, true, true, false));
+        assert_eq!(d(20.0, 20.0), k(false, true, false, true));
+        // A press dragged outside the ring keeps its direction.
+        assert_eq!(d(120.0, 5.0), k(false, false, false, true));
+    }
+
+    #[test]
+    fn pad_radius_is_bounded() {
+        let small = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 80.0));
+        let big = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        assert_eq!(pad_radius(small), 28.0);
+        assert_eq!(pad_radius(big), 48.0);
     }
 }

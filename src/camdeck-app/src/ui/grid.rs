@@ -147,9 +147,36 @@ fn memory(ctx: &egui::Context) -> Shared {
     })
 }
 
+/// Where a per-tile overlay draws and how the user is pointing at that tile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayCtx {
+    pub rect: egui::Rect,
+    pub slot: usize,
+    /// The pointer is over the tile: show hover chrome.
+    pub hovered: bool,
+    /// The tile is the selected one.
+    pub selected: bool,
+    /// The arrow keys drive this tile (see [`super::ptz::keyboard_target`]).
+    pub keyboard: bool,
+}
+
 /// Per-tile overlay drawn on top of a tile (PTZ, snapshot), from `ui/mod.rs`.
 pub type Overlay<'a> =
-    dyn FnMut(&mut egui::Ui, &DeviceId, egui::Rect, Option<&Capabilities>) -> Vec<Msg> + 'a;
+    dyn FnMut(&mut egui::Ui, &DeviceId, &OverlayCtx, Option<&Capabilities>) -> Vec<Msg> + 'a;
+
+fn selected_id() -> egui::Id {
+    egui::Id::unique("camdeck.selected")
+}
+
+/// The selected camera: the toolbar's snapshot and the arrow keys act on it.
+pub fn selected(ctx: &egui::Context) -> Option<DeviceId> {
+    ctx.data(|d| d.get_temp::<DeviceId>(selected_id()))
+}
+
+/// Selects a camera (from a tile click or the sidebar).
+pub fn select(ctx: &egui::Context, id: &DeviceId) {
+    ctx.data_mut(|d| d.insert_temp(selected_id(), id.clone()));
+}
 
 /// Draws the grid with no per-tile overlay.
 pub fn show(
@@ -167,7 +194,7 @@ pub fn hidden_by_lan(bridge_serial: Option<&str>, lan_serials: &[String]) -> boo
 }
 
 /// The bridge cameras that are the same camera as a LAN camera of the grid.
-fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) -> HashSet<DeviceId> {
+pub(crate) fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) -> HashSet<DeviceId> {
     let lan: Vec<String> = state
         .cameras
         .iter()
@@ -231,24 +258,71 @@ pub fn show_with(
     let kind = layout_kind(state.layout.grid, state.fullscreen.is_some());
     let now = Instant::now();
     let slots = state.page_slots();
+    let rects = tile_rects(area, state.layout.grid, state.fullscreen);
+    let sel = selected(&ctx);
+    let filled = |slot: usize| {
+        slots
+            .get(slot)
+            .cloned()
+            .flatten()
+            .filter(|id| !hidden.contains(id))
+    };
+    let hovered_slot = rects
+        .iter()
+        .find(|(slot, r)| filled(*slot).is_some() && ui.rect_contains_pointer(*r))
+        .map(|(slot, _)| *slot);
+    let selected_slot = rects
+        .iter()
+        .find(|(slot, _)| sel.is_some() && filled(*slot) == sel)
+        .map(|(slot, _)| *slot);
+    let keyboard_slot = super::ptz::keyboard_target(hovered_slot, selected_slot);
+    if let Some(fs) = state.fullscreen
+        && !ctx.egui_wants_keyboard_input()
+        && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    {
+        msgs.push(Msg::ToggleFullscreen(fs));
+    }
+    let assignable: Vec<&CameraView> = state
+        .cameras
+        .iter()
+        .filter(|c| !hidden.contains(&c.id))
+        .collect();
     let mut any = false;
-    for (slot, rect) in tile_rects(area, state.layout.grid, state.fullscreen) {
+    for (slot, rect) in rects {
+        let Some(id) = filled(slot) else {
+            let resp = tile::empty(
+                ui,
+                rect,
+                ui.scope_id().with(("camdeck.tile", slot)),
+                !assignable.is_empty(),
+            );
+            if resp.double_clicked() {
+                msgs.push(Msg::ToggleFullscreen(slot));
+            }
+            egui::Popup::menu(&resp).show(|ui| {
+                ui.set_min_width(180.0);
+                for cam in &assignable {
+                    if ui.button(&cam.name).clicked() {
+                        msgs.push(Msg::AssignTile {
+                            page: state.page,
+                            slot,
+                            device: Some(cam.id.clone()),
+                        });
+                    }
+                }
+            });
+            continue;
+        };
         let click = ui.interact(
             rect,
             ui.scope_id().with(("camdeck.tile", slot)),
             egui::Sense::click(),
         );
+        if click.clicked() {
+            select(&ctx, &id);
+        }
         if click.double_clicked() {
             msgs.push(Msg::ToggleFullscreen(slot));
-        }
-        let Some(id) = slots.get(slot).cloned().flatten() else {
-            tile::empty(ui, rect);
-            continue;
-        };
-        // The same camera as a LAN tile: the LAN tile shows it, so this slot stays empty.
-        if hidden.contains(&id) {
-            tile::empty(ui, rect);
-            continue;
         }
         any = true;
         if !minimized
@@ -269,6 +343,13 @@ pub fn show_with(
         msgs.extend(mem.choosers.observe(&id, want, now));
 
         let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
+        let ctx_tile = OverlayCtx {
+            rect,
+            slot,
+            hovered: hovered_slot == Some(slot),
+            selected: selected_slot == Some(slot),
+            keyboard: keyboard_slot == Some(slot),
+        };
         let input = tile::TileInput {
             id: &id,
             name: camera.map_or(id.as_str(), |c| c.name.as_str()),
@@ -278,10 +359,12 @@ pub fn show_with(
             debug: mem.debug,
             ptz_probe_failed: tiles.ptz_probe_failed(&id),
             ptz_via_cloud: tiles.ptz_via_cloud(&id),
+            source: tile::Source::of(camera.map_or("", |c| c.provider.as_str())),
+            selected: ctx_tile.selected,
         };
         let password = mem.passwords.entry(id.clone()).or_default();
-        msgs.extend(tile::show(ui, rect, &input, password));
-        msgs.extend(overlay(ui, &id, rect, caps.as_ref()));
+        msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));
+        msgs.extend(overlay(ui, &id, &ctx_tile, caps.as_ref()));
     }
     ui.allocate_rect(area, egui::Sense::hover());
     if any {

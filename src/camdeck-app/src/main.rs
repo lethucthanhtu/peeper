@@ -120,6 +120,7 @@ fn run(
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
             i18n::install_fonts(&ctx);
+            camdeck_app::ui::theme::install(&ctx);
             let wake = ctx.clone();
             shell.set_wake(Box::new(move || wake.request_repaint()));
             let repaint = ctx.clone();

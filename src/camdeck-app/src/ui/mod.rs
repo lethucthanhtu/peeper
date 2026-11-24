@@ -1,23 +1,31 @@
-//! Owner: T20a (entry point), then T21. egui UI: `ui::draw` and the screens.
+//! Owner: T20a (entry point), then T21; V2 UI layout. egui UI: `ui::draw` and the screens.
+//!
+//! Layout A: a slim toolbar on top, a collapsible camera list on the left, the grid in the
+//! centre, toasts bottom-right and dialogs centred. See `docs/design/ui-redesign.md`.
 
 pub mod add_camera;
 pub mod bridges;
 pub mod grid;
+pub mod icons;
 pub mod import;
 pub mod ptz;
 pub mod settings;
 pub mod snapshot;
+pub mod theme;
 pub mod tile;
 
-use eframe::egui;
+use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke};
 
-use camdeck_config::model::Grid;
+use camdeck_config::model::{Grid, Layout as GridLayout};
 use camdeck_core::caps::Capabilities;
 use camdeck_core::frame::{DecodedFrame, TileSize};
 use camdeck_core::ids::DeviceId;
 use camdeck_media::path::TileView;
 
+use crate::i18n;
 use crate::state::{AppState, BannerKind, Dialog, Msg};
+use icons::Icon;
+use theme::{color, radius, size, space, text};
 
 /// What the UI reads from the running tiles. Implemented by the composition root.
 pub trait TileSource {
@@ -45,14 +53,21 @@ pub trait TileSource {
 }
 
 /// Gap between tiles, in points.
-pub(crate) const GAP: f32 = 4.0;
+pub(crate) const GAP: f32 = size::TILE_GAP;
 
-const GRIDS: [(Grid, &str); 4] = [
-    (Grid::G1, "1"),
-    (Grid::G4, "4"),
-    (Grid::G9, "9"),
-    (Grid::G16, "16"),
-];
+const GRIDS: [(Grid, u8); 4] = [(Grid::G1, 1), (Grid::G4, 4), (Grid::G9, 9), (Grid::G16, 16)];
+
+/// Side of the icon buttons in a tile's hover bar.
+const TILE_ACTION: f32 = 26.0;
+
+/// The filled accent button: one per surface, for the main action.
+pub(crate) fn primary_button(label: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(label).color(color::ON_ACCENT).strong())
+        .fill(color::ACCENT_FILL)
+        .stroke(Stroke::NONE)
+        .corner_radius(radius::MD)
+        .min_size(egui::vec2(0.0, size::ICON_BUTTON))
+}
 
 /// Draws one frame of the UI and returns the user's messages.
 pub fn draw(
@@ -61,69 +76,294 @@ pub fn draw(
     state: &AppState,
     tiles: &dyn TileSource,
 ) -> Vec<Msg> {
-    let mut msgs = top_bar(ui, state);
-    msgs.extend(banners(ui, state));
-    if state.dialogs.open == Some(Dialog::Bridges) {
-        bridges::provide_cloud(ui.ctx(), tiles.cloud());
+    let ctx = ui.ctx().clone();
+    let mut msgs = Vec::new();
+    let hidden = grid::hidden_bridge_cameras(state, tiles);
+
+    egui::Panel::top("camdeck.toolbar")
+        .exact_size(size::TOOLBAR_H)
+        .resizable(false)
+        .frame(
+            egui::Frame::new()
+                .fill(color::BG_PANEL)
+                .stroke(Stroke::new(1.0, color::BORDER))
+                .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
+        )
+        .show(ui, |ui| msgs.extend(toolbar(ui, state)));
+
+    if sidebar_open(&ctx) {
+        egui::Panel::left("camdeck.sidebar")
+            .exact_size(size::SIDEBAR_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(color::BG_PANEL)
+                    .stroke(Stroke::new(1.0, color::BORDER))
+                    .inner_margin(egui::Margin::same(space::SM as i8)),
+            )
+            .show(ui, |ui| msgs.extend(sidebar(ui, state, &hidden)));
     }
-    msgs.extend(dialog(ui.ctx(), state));
-    let mut overlay =
-        |ui: &mut egui::Ui, id: &DeviceId, rect: egui::Rect, caps: Option<&Capabilities>| {
-            let mut out = Vec::new();
-            let inner = rect.shrink(6.0);
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(inner)
-                    .layout(egui::Layout::right_to_left(egui::Align::Min)),
-                |ui| out.extend(snapshot::show(ui, state, id)),
-            );
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(inner)
-                    .layout(egui::Layout::bottom_up(egui::Align::Max)),
-                |ui| out.extend(ptz::show(ui, state, id, caps)),
-            );
-            out
-        };
-    msgs.extend(grid::show_with(ui, frame, state, tiles, &mut overlay));
+
+    if state.dialogs.open == Some(Dialog::Bridges) {
+        bridges::provide_cloud(&ctx, tiles.cloud());
+    }
+    msgs.extend(dialog(&ctx, state));
+    msgs.extend(toasts(&ctx, state));
+
+    egui::CentralPanel::no_frame()
+        .frame(
+            egui::Frame::new()
+                .fill(color::BG_APP)
+                .inner_margin(egui::Margin::same(GAP as i8)),
+        )
+        .show(ui, |ui| {
+            if state.cameras.is_empty() {
+                msgs.extend(empty_state(ui));
+                return;
+            }
+            let mut overlay = |ui: &mut egui::Ui,
+                               id: &DeviceId,
+                               tile: &grid::OverlayCtx,
+                               caps: Option<&Capabilities>| {
+                let mut out = Vec::new();
+                if tile.hovered {
+                    out.extend(tile_actions(ui, state, id, tile));
+                }
+                out.extend(ptz::show(ui, state, id, caps, tile));
+                out
+            };
+            msgs.extend(grid::show_with(ui, frame, state, tiles, &mut overlay));
+        });
     msgs
 }
 
-fn top_bar(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+/// Snapshot and fullscreen, top-right of a hovered tile, inside its name bar.
+fn tile_actions(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: &DeviceId,
+    tile: &grid::OverlayCtx,
+) -> Vec<Msg> {
+    let mut out = Vec::new();
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(tile.rect.right() - 72.0, tile.rect.top()),
+        egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(egui::vec2(space::XS, 2.0)))
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let full = state.fullscreen == Some(tile.slot);
+            let (icon, tip) = if full {
+                (Icon::ExitFullscreen, i18n::exit_fullscreen())
+            } else {
+                (Icon::Fullscreen, i18n::fullscreen())
+            };
+            if icons::button_sized(ui, icon, tip, true, false, TILE_ACTION).clicked() {
+                out.push(Msg::ToggleFullscreen(tile.slot));
+            }
+            out.extend(snapshot::show_sized(ui, state, id, TILE_ACTION));
+        },
+    );
+    out
+}
+
+fn sidebar_id() -> egui::Id {
+    egui::Id::unique("camdeck.sidebar.open")
+}
+
+fn sidebar_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(sidebar_id()))
+        .unwrap_or(true)
+}
+
+fn toolbar(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    ui.horizontal(|ui| {
-        for (grid, label) in GRIDS {
-            if ui
-                .selectable_label(state.layout.grid == grid, label)
-                .clicked()
-                && state.layout.grid != grid
+    let ctx = ui.ctx().clone();
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = space::XS;
+        let open = sidebar_open(&ctx);
+        if icons::button(ui, Icon::Sidebar, i18n::toggle_sidebar(), true, open).clicked() {
+            ctx.data_mut(|d| d.insert_temp(sidebar_id(), !open));
+        }
+        ui.add_space(space::XS);
+        ui.label(
+            RichText::new("CamDeck")
+                .font(theme::font(text::TITLE))
+                .color(color::TEXT)
+                .strong(),
+        );
+        ui.add_space(space::LG);
+
+        segment(ui, |ui| {
+            for (grid, cells) in GRIDS {
+                let on = state.layout.grid == grid;
+                let tip = i18n::grid_layout(cells);
+                if icons::button(ui, Icon::Grid(cells), &tip, true, on).clicked() && !on {
+                    msgs.push(Msg::SetGrid(grid));
+                }
+            }
+        });
+        ui.add_space(space::SM);
+
+        let pages = state.layout.pages.len().max(1);
+        if pages > 1 {
+            if icons::button(
+                ui,
+                Icon::ChevronLeft,
+                i18n::prev_page(),
+                state.page > 0,
+                false,
+            )
+            .clicked()
             {
-                msgs.push(Msg::SetGrid(grid));
+                msgs.push(Msg::PrevPage);
+            }
+            ui.label(
+                RichText::new(i18n::page_of(state.page + 1, pages))
+                    .color(color::TEXT_MUTED)
+                    .font(theme::font(text::CAPTION)),
+            );
+            if icons::button(
+                ui,
+                Icon::ChevronRight,
+                i18n::next_page(),
+                state.page + 1 < pages,
+                false,
+            )
+            .clicked()
+            {
+                msgs.push(Msg::NextPage);
             }
         }
-        ui.separator();
-        let pages = state.layout.pages.len().max(1);
-        if ui
-            .add_enabled(state.page > 0, egui::Button::new("Trang trước"))
-            .clicked()
-        {
-            msgs.push(Msg::PrevPage);
-        }
-        ui.label(format!("Trang {}/{}", state.page + 1, pages));
-        if ui
-            .add_enabled(state.page + 1 < pages, egui::Button::new("Trang sau"))
-            .clicked()
-        {
-            msgs.push(Msg::NextPage);
-        }
-        ui.separator();
-        for (label, msg) in [
-            ("Thêm camera", Msg::OpenAddCamera),
-            ("Nhập", Msg::OpenImport),
-            ("Cầu nối", Msg::OpenBridges),
-            ("Cài đặt", Msg::OpenSettings),
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = space::XS;
+            if ui.add(primary_button(i18n::add_camera())).clicked() {
+                msgs.push(Msg::OpenAddCamera);
+            }
+            ui.add_space(space::XS);
+            if icons::button(ui, Icon::Gear, i18n::settings(), true, false).clicked() {
+                msgs.push(Msg::OpenSettings);
+            }
+            if icons::button(ui, Icon::Link, i18n::accounts_and_bridges(), true, false).clicked() {
+                msgs.push(Msg::OpenBridges);
+            }
+            divider(ui);
+            icons::button(ui, Icon::Playback, i18n::playback_soon(), false, false);
+            icons::button(ui, Icon::Record, i18n::record_soon(), false, false);
+            match grid::selected(&ctx).filter(|id| state.camera(id).is_some()) {
+                Some(id) => msgs.extend(snapshot::show(ui, state, &id)),
+                None => {
+                    icons::button(ui, Icon::Camera, i18n::snapshot_select_tile(), false, false);
+                }
+            }
+        });
+    });
+    msgs
+}
+
+/// A group of icon buttons on a sunken track (the grid switch).
+fn segment(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(color::BG_INPUT)
+        .corner_radius(radius::MD + 2)
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(add);
+        });
+}
+
+fn divider(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 20.0), Sense::hover());
+    ui.painter().vline(
+        rect.center().x,
+        rect.y_range(),
+        Stroke::new(1.0, color::BORDER),
+    );
+}
+
+/// The page that shows `id`, if it is in the layout.
+pub fn page_of(layout: &GridLayout, id: &DeviceId) -> Option<usize> {
+    layout
+        .pages
+        .iter()
+        .position(|p| p.iter().flatten().any(|d| d == id))
+}
+
+/// The page messages that move from `from` to `to`.
+pub fn page_steps(from: usize, to: usize) -> Vec<Msg> {
+    if to >= from {
+        (from..to).map(|_| Msg::NextPage).collect()
+    } else {
+        (to..from).map(|_| Msg::PrevPage).collect()
+    }
+}
+
+fn sidebar(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    hidden: &std::collections::HashSet<DeviceId>,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let ctx = ui.ctx().clone();
+    let selected = grid::selected(&ctx);
+    let cams: Vec<_> = state
+        .cameras
+        .iter()
+        .filter(|c| !hidden.contains(&c.id))
+        .collect();
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(i18n::cameras())
+                .font(theme::font(text::CAPTION))
+                .color(color::TEXT_FAINT)
+                .strong(),
+        );
+        ui.label(
+            RichText::new(cams.len().to_string())
+                .font(theme::font(text::CAPTION))
+                .color(color::TEXT_FAINT),
+        );
+    });
+    ui.add_space(space::XS);
+
+    let footer = 3.0 * (size::ICON_BUTTON + space::XS) + space::SM;
+    egui::ScrollArea::vertical()
+        .max_height((ui.available_height() - footer).max(0.0))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for cam in &cams {
+                let page = page_of(&state.layout, &cam.id);
+                let row = camera_row(
+                    ui,
+                    &cam.name,
+                    tile::Source::of(cam.provider.as_str()),
+                    tile::status_tone(state.tiles.get(&cam.id)).color(),
+                    selected.as_ref() == Some(&cam.id),
+                    page.is_some(),
+                );
+                if row.clicked() {
+                    grid::select(&ctx, &cam.id);
+                    if let Some(p) = page {
+                        msgs.extend(page_steps(state.page, p));
+                    }
+                }
+            }
+        });
+
+    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = space::XS;
+        for (icon, label, msg) in [
+            (Icon::Link, i18n::accounts_and_bridges(), Msg::OpenBridges),
+            (Icon::Import, i18n::import_cameras(), Msg::OpenImport),
+            (Icon::Plus, i18n::add_camera(), Msg::OpenAddCamera),
         ] {
-            if ui.button(label).clicked() {
+            if side_action(ui, icon, label).clicked() {
                 msgs.push(msg);
             }
         }
@@ -131,30 +371,254 @@ fn top_bar(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     msgs
 }
 
-fn banners(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
-    let mut msgs = Vec::new();
-    for (i, b) in state.banners.iter().enumerate() {
-        let color = match b.kind {
-            BannerKind::Info => egui::Color32::from_rgb(40, 70, 110),
-            BannerKind::Warning => egui::Color32::from_rgb(110, 85, 20),
-            BannerKind::Error => egui::Color32::from_rgb(120, 30, 30),
-        };
-        egui::Frame::new()
-            .fill(color)
-            .inner_margin(6.0)
-            .corner_radius(3.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.colored_label(egui::Color32::WHITE, &b.text);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Đóng").clicked() {
-                            msgs.push(Msg::DismissBanner(i));
-                        }
-                    });
-                });
-            });
+/// One camera in the sidebar: status dot, name, LAN/Cloud badge.
+fn camera_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    source: tile::Source,
+    dot: Color32,
+    selected: bool,
+    in_grid: bool,
+) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, name));
+    let resp = if in_grid {
+        resp
+    } else {
+        resp.on_hover_text(i18n::not_in_grid())
+    };
+    if !ui.is_rect_visible(rect) {
+        return resp;
     }
+    let p = ui.painter();
+    let r = egui::CornerRadius::same(radius::MD);
+    if selected {
+        p.rect_filled(rect, r, color::BG_ACTIVE);
+        p.rect_filled(
+            egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 7.0), egui::vec2(3.0, 18.0)),
+            1,
+            color::ACCENT,
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, r, color::BG_HOVER);
+    }
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect,
+            r,
+            Stroke::new(2.0, color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    p.circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 4.0, dot);
+
+    let badge_text = p.layout_no_wrap(
+        source.label().to_owned(),
+        theme::font(10.5),
+        color::TEXT_MUTED,
+    );
+    let badge = egui::Rect::from_center_size(
+        egui::pos2(
+            rect.right() - 8.0 - (badge_text.size().x + 10.0) / 2.0,
+            rect.center().y,
+        ),
+        badge_text.size() + egui::vec2(10.0, 4.0),
+    );
+    p.rect_stroke(
+        badge,
+        radius::SM,
+        Stroke::new(1.0, color::BORDER_STRONG),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(
+        badge.center() - badge_text.size() / 2.0,
+        badge_text,
+        color::TEXT_MUTED,
+    );
+
+    let name_left = rect.left() + 26.0;
+    let mut job = egui::text::LayoutJob::single_section(
+        name.to_owned(),
+        egui::TextFormat::simple(
+            theme::font(text::BODY),
+            if in_grid {
+                color::TEXT
+            } else {
+                color::TEXT_MUTED
+            },
+        ),
+    );
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width((badge.left() - 8.0 - name_left).max(0.0));
+    let galley = p.layout_job(job);
+    p.galley(
+        egui::pos2(name_left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color::TEXT,
+    );
+    resp
+}
+
+/// A full-width quiet action at the bottom of the sidebar.
+fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let r = egui::CornerRadius::same(radius::MD);
+        if resp.hovered() {
+            p.rect_filled(rect, r, color::BG_HOVER);
+        }
+        if resp.has_focus() {
+            p.rect_stroke(
+                rect,
+                r,
+                Stroke::new(2.0, color::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let fg = if resp.hovered() {
+            color::TEXT
+        } else {
+            color::TEXT_MUTED
+        };
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            egui::vec2(15.0, 15.0),
+        );
+        icons::paint(p, icon_rect, icon, fg);
+        p.text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            theme::font(text::BODY),
+            fg,
+        );
+    }
+    resp
+}
+
+/// First run: no camera yet. Three ways in, the LAN one first.
+fn empty_state(ui: &mut egui::Ui) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let area = ui.available_rect_before_wrap();
+    let card = egui::Rect::from_center_size(
+        area.center(),
+        egui::vec2(420.0_f32.min(area.width()), 260.0),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(card)
+            .layout(Layout::top_down(Align::Center)),
+        |ui| {
+            let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), Sense::hover());
+            icons::paint(ui.painter(), icon_rect, Icon::Video, color::TEXT_FAINT);
+            ui.add_space(space::MD);
+            ui.label(
+                RichText::new(i18n::empty_title())
+                    .font(theme::font(text::HEADING))
+                    .color(color::TEXT)
+                    .strong(),
+            );
+            ui.add_space(space::XS);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(i18n::empty_detail())
+                        .font(theme::font(text::BODY))
+                        .color(color::TEXT_MUTED),
+                )
+                .halign(Align::Center)
+                .wrap(),
+            );
+            ui.add_space(space::LG);
+            ui.horizontal(|ui| {
+                // Centre the row: measure once, pad the left.
+                let id = ui.scope_id().with("empty.row");
+                let w: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+                ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                let start = ui.cursor().left();
+                if ui.add(primary_button(i18n::add_camera())).clicked() {
+                    msgs.push(Msg::OpenAddCamera);
+                }
+                let quiet = |label: &str| {
+                    egui::Button::new(RichText::new(label).color(color::TEXT))
+                        .corner_radius(radius::MD)
+                        .min_size(egui::vec2(0.0, size::ICON_BUTTON))
+                };
+                if ui.add(quiet(i18n::import_cameras())).clicked() {
+                    msgs.push(Msg::OpenImport);
+                }
+                if ui.add(quiet(i18n::sign_in_ezviz())).clicked() {
+                    msgs.push(Msg::OpenBridges);
+                }
+                let used = ui.min_rect().right() - start;
+                ui.data_mut(|d| d.insert_temp(id, used));
+            });
+        },
+    );
     msgs
+}
+
+/// Banners as toasts, newest at the bottom, in the bottom-right corner.
+fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    if state.banners.is_empty() {
+        return msgs;
+    }
+    egui::Area::new(egui::Id::unique("camdeck.toasts"))
+        .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-space::LG, -space::LG))
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.spacing_mut().item_spacing.y = space::SM;
+            for (i, b) in state.banners.iter().enumerate() {
+                let (bg, edge) = toast_colors(b.kind);
+                egui::Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0, edge))
+                    .corner_radius(radius::LG)
+                    .inner_margin(egui::Margin::symmetric(space::MD as i8, space::SM as i8))
+                    .show(ui, |ui| {
+                        ui.set_width(356.0);
+                        ui.horizontal(|ui| {
+                            let (dot, _) =
+                                ui.allocate_exact_size(egui::vec2(8.0, 16.0), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 4.0, edge);
+                            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(i18n::dismiss()).color(color::TEXT),
+                                        )
+                                        .small(),
+                                    )
+                                    .clicked()
+                                {
+                                    msgs.push(Msg::DismissBanner(i));
+                                }
+                                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&b.text).color(color::TEXT))
+                                            .wrap(),
+                                    );
+                                });
+                            });
+                        });
+                    });
+            }
+        });
+    msgs
+}
+
+fn toast_colors(kind: BannerKind) -> (Color32, Color32) {
+    match kind {
+        BannerKind::Info => (color::INFO_BG, color::ACCENT),
+        BannerKind::Warning => (color::WARNING_BG, color::WARNING),
+        BannerKind::Error => (color::DANGER_BG, color::DANGER),
+    }
 }
 
 fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
@@ -163,14 +627,22 @@ fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
         return msgs;
     };
     let title = match which {
-        Dialog::Settings => "Cài đặt",
-        Dialog::AddCamera => "Thêm camera",
-        Dialog::Import => "Nhập camera",
-        Dialog::Bridges => "Cầu nối",
+        Dialog::Settings => i18n::settings(),
+        Dialog::AddCamera => i18n::add_camera(),
+        Dialog::Import => i18n::import_cameras(),
+        Dialog::Bridges => i18n::accounts_and_bridges(),
     };
     let mut open = true;
-    egui::Window::new(title)
+    egui::Window::new(RichText::new(title).font(theme::font(text::TITLE)).strong())
+        .id(egui::Id::unique(("camdeck.dialog", title)))
         .collapsible(false)
+        .pivot(Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .frame(
+            egui::Frame::window(&ctx.global_style())
+                .fill(color::BG_RAISED)
+                .inner_margin(egui::Margin::same(space::LG as i8)),
+        )
         .open(&mut open)
         .show(ctx, |ui| {
             msgs.extend(match which {
@@ -180,8 +652,50 @@ fn dialog(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
                 Dialog::Bridges => bridges::show(ui, state),
             });
         });
+    // Esc closes the dialog unless a text field is using the keyboard.
+    if !ctx.egui_wants_keyboard_input()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        open = false;
+    }
     if !open {
         msgs.push(Msg::CloseDialog);
     }
     msgs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_steps_walk_to_the_target() {
+        assert!(page_steps(1, 1).is_empty());
+        let fwd = page_steps(0, 2);
+        assert_eq!(fwd.len(), 2);
+        assert!(fwd.iter().all(|m| matches!(m, Msg::NextPage)));
+        let back = page_steps(3, 1);
+        assert_eq!(back.len(), 2);
+        assert!(back.iter().all(|m| matches!(m, Msg::PrevPage)));
+    }
+
+    #[test]
+    fn page_of_finds_the_camera() {
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let layout = GridLayout {
+            pages: vec![vec![None, Some(a.clone())], vec![Some(b.clone()), None]],
+            ..GridLayout::default()
+        };
+        assert_eq!(page_of(&layout, &a), Some(0));
+        assert_eq!(page_of(&layout, &b), Some(1));
+        assert_eq!(page_of(&layout, &DeviceId::lan("c")), None);
+    }
+
+    #[test]
+    fn toasts_use_the_status_palette() {
+        assert_eq!(toast_colors(BannerKind::Error).1, color::DANGER);
+        assert_eq!(toast_colors(BannerKind::Warning).1, color::WARNING);
+        assert_eq!(toast_colors(BannerKind::Info).1, color::ACCENT);
+    }
 }

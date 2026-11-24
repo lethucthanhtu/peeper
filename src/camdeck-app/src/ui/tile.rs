@@ -1,9 +1,10 @@
-//! Owner: T21. UI: tile.
+//! Owner: T21, V2 UI. UI: tile.
 //!
-//! One tile: the latest frame (or the device name while there is none), the Vietnamese
-//! state text, the F3 debug overlay, a Retry button, and the session-password field.
+//! One tile: the latest frame (or a quiet placeholder while there is none), the name bar
+//! (status dot, name, LAN/Cloud badge), a state card with what went wrong and what to do,
+//! the F3 debug overlay, the PTZ note, and the session-password field.
 
-use eframe::egui;
+use eframe::egui::{self, Color32, Rect, Stroke};
 
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::DeviceId;
@@ -11,10 +12,11 @@ use camdeck_core::secret::SecretString;
 use camdeck_media::path::{DecodePath, TileView};
 use camdeck_media::session::{Hint, StateKind};
 
+use super::icons::{self, Icon};
+use super::theme::{color, radius, size, space, text};
 use crate::i18n;
 use crate::state::Msg;
 
-const BG: egui::Color32 = egui::Color32::from_gray(24);
 const RETRY: &str = "Thử lại";
 const PASSWORD_HINT: &str = "Nhập mật khẩu cho phiên này";
 const SUBMIT: &str = "Xác nhận";
@@ -34,6 +36,201 @@ pub struct TileInput<'a> {
     pub ptz_probe_failed: bool,
     /// The PTZ controls drive the matching cloud device, not the camera's own ONVIF PTZ.
     pub ptz_via_cloud: bool,
+    /// Where the video comes from, for the badge.
+    pub source: Source,
+    /// The tile is the selected one (toolbar actions and keyboard PTZ go to it).
+    pub selected: bool,
+}
+
+/// Where a camera's video comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Lan,
+    Cloud,
+}
+
+impl Source {
+    /// `lan` is the LAN provider; every `bridge:*` provider is a cloud account.
+    pub fn of(provider: &str) -> Source {
+        if provider.starts_with("bridge:") {
+            Source::Cloud
+        } else {
+            Source::Lan
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Lan => "LAN",
+            Source::Cloud => "Cloud",
+        }
+    }
+}
+
+/// The colour family of a status: the dot, the card icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Online,
+    Busy,
+    Info,
+    Danger,
+    Offline,
+}
+
+impl Tone {
+    pub fn color(self) -> Color32 {
+        match self {
+            Tone::Online => color::ONLINE,
+            Tone::Busy => color::WARNING,
+            Tone::Info => color::ACCENT,
+            Tone::Danger => color::DANGER,
+            Tone::Offline => color::OFFLINE,
+        }
+    }
+}
+
+/// The status dot of a tile or a sidebar row.
+pub fn status_tone(view: Option<&TileView>) -> Tone {
+    let Some(v) = view else {
+        return Tone::Offline;
+    };
+    match v.state {
+        StateKind::Live | StateKind::Refreshing => Tone::Online,
+        StateKind::Opening | StateKind::Reconnecting | StateKind::DeviceLost => Tone::Busy,
+        StateKind::AuthFailed
+        | StateKind::SecretStoreUnavailable
+        | StateKind::ProviderUnavailable => Tone::Danger,
+        StateKind::Paused | StateKind::Closed => Tone::Offline,
+    }
+}
+
+/// A button on the state card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileAction {
+    Retry,
+    OpenBridges,
+    AddCamera,
+}
+
+impl TileAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            TileAction::Retry => RETRY,
+            TileAction::OpenBridges => i18n::open_bridges(),
+            TileAction::AddCamera => i18n::add_lan_camera(),
+        }
+    }
+
+    pub fn msg(self, id: &DeviceId) -> Msg {
+        match self {
+            TileAction::Retry => Msg::Retry(id.clone()),
+            TileAction::OpenBridges => Msg::OpenBridges,
+            TileAction::AddCamera => Msg::OpenAddCamera,
+        }
+    }
+}
+
+/// The card over a tile that is not playing: what happened, what to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileOverlay {
+    pub tone: Tone,
+    pub icon: Icon,
+    /// From [`i18n::tile_text`], so hint wording stays in one place.
+    pub title: &'static str,
+    pub detail: Option<&'static str>,
+    /// The card spins instead of showing an icon.
+    pub busy: bool,
+    /// Ask for a session password.
+    pub password: bool,
+    /// Primary first.
+    pub actions: Vec<TileAction>,
+}
+
+/// The state card of a tile, or `None` while the video plays with nothing to say.
+pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
+    let title = i18n::tile_text(view);
+    if title.is_empty() {
+        return None;
+    }
+    let retry = needs_retry(view.state);
+    let mut o = TileOverlay {
+        tone: status_tone(Some(view)),
+        icon: Icon::Warning,
+        title,
+        detail: None,
+        busy: false,
+        password: needs_password(view),
+        actions: Vec::new(),
+    };
+    match view.hint {
+        Some(Hint::ImageEncryption) => {
+            o.tone = Tone::Danger;
+            o.icon = Icon::Lock;
+            o.detail = Some(i18n::image_encryption_detail());
+            o.actions.push(TileAction::Retry);
+        }
+        Some(Hint::EnterPassword) => {
+            o.tone = Tone::Danger;
+            o.icon = Icon::Lock;
+            o.detail = Some(i18n::auth_failed_detail());
+            o.actions.push(TileAction::Retry);
+        }
+        Some(Hint::SecretStoreUnavailable) => {
+            o.tone = Tone::Danger;
+            o.icon = Icon::Lock;
+            o.detail = Some(i18n::secret_store_detail());
+            o.actions.push(TileAction::Retry);
+        }
+        Some(Hint::ProviderUnavailable) => {
+            o.tone = Tone::Danger;
+            o.icon = Icon::Link;
+            o.detail = Some(i18n::provider_detail());
+            o.actions
+                .extend([TileAction::OpenBridges, TileAction::Retry]);
+        }
+        Some(Hint::LiveNotSupported) => {
+            o.tone = Tone::Info;
+            o.icon = Icon::CloudOff;
+            o.detail = Some(i18n::live_not_supported_detail());
+            o.actions.push(TileAction::AddCamera);
+        }
+        Some(Hint::FfmpegMissing) => {
+            o.tone = Tone::Danger;
+            o.icon = Icon::Warning;
+            o.detail = Some(i18n::ffmpeg_missing_detail());
+        }
+        None => match view.state {
+            StateKind::Opening | StateKind::Reconnecting | StateKind::DeviceLost => {
+                o.busy = true;
+            }
+            StateKind::AuthFailed => {
+                o.icon = Icon::Lock;
+                o.detail = Some(i18n::auth_failed_detail());
+            }
+            StateKind::SecretStoreUnavailable => {
+                o.icon = Icon::Lock;
+                o.detail = Some(i18n::secret_store_detail());
+            }
+            StateKind::ProviderUnavailable => {
+                o.icon = Icon::Link;
+                o.detail = Some(i18n::provider_detail());
+                o.actions.push(TileAction::OpenBridges);
+            }
+            StateKind::Closed => {
+                o.icon = Icon::CloudOff;
+                o.detail = Some(i18n::offline_detail());
+                o.actions.push(TileAction::Retry);
+            }
+            StateKind::Paused => {
+                o.icon = Icon::Video;
+            }
+            StateKind::Live | StateKind::Refreshing => {}
+        },
+    }
+    if retry && !o.actions.contains(&TileAction::Retry) {
+        o.actions.push(TileAction::Retry);
+    }
+    Some(o)
 }
 
 /// The PTZ hint of a tile, if any.
@@ -88,112 +285,273 @@ pub fn debug_text(
 }
 
 /// `w`×`h` fitted inside `rect`, centred, keeping the aspect ratio.
-pub fn fit(rect: egui::Rect, w: u32, h: u32) -> egui::Rect {
+pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
     if w == 0 || h == 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return rect;
     }
     let scale = (rect.width() / w as f32).min(rect.height() / h as f32);
-    egui::Rect::from_center_size(rect.center(), egui::vec2(w as f32, h as f32) * scale)
+    Rect::from_center_size(rect.center(), egui::vec2(w as f32, h as f32) * scale)
 }
 
-/// An empty slot.
-pub fn empty(ui: &egui::Ui, rect: egui::Rect) {
-    ui.painter().rect_filled(rect, 2.0, BG);
+/// The tile outline: accent when selected, lighter when hovered.
+pub fn outline(selected: bool, hovered: bool) -> Option<Stroke> {
+    if selected {
+        Some(Stroke::new(2.0, color::ACCENT))
+    } else if hovered {
+        Some(Stroke::new(1.0, color::BORDER_STRONG))
+    } else {
+        None
+    }
+}
+
+/// An empty slot: a dashed frame and, on hover, "+ Gán camera". Returns its response.
+pub fn empty(ui: &mut egui::Ui, rect: Rect, id: egui::Id, can_assign: bool) -> egui::Response {
+    let sense = if can_assign {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let resp = ui.interact(rect, id, sense);
+    let painter = ui.painter_at(rect);
+    let r = egui::CornerRadius::same(radius::SM);
+    painter.rect_filled(rect, r, color::BG_PANEL);
+    if !can_assign {
+        return resp;
+    }
+    let hot = resp.hovered() || resp.has_focus();
+    let fg = if hot { color::TEXT } else { color::TEXT_FAINT };
+    if hot {
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            r,
+            Stroke::new(1.0, color::BORDER_STRONG),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let label =
+        painter.layout_no_wrap(i18n::assign_camera().to_owned(), theme_font(text::BODY), fg);
+    let icon = 14.0;
+    let total = icon + space::SM + label.size().x;
+    let x = rect.center().x - total / 2.0;
+    icons::paint(
+        &painter,
+        Rect::from_center_size(
+            egui::pos2(x + icon / 2.0, rect.center().y),
+            egui::vec2(icon, icon),
+        ),
+        Icon::Plus,
+        fg,
+    );
+    painter.galley(
+        egui::pos2(x + icon + space::SM, rect.center().y - label.size().y / 2.0),
+        label,
+        fg,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::assign_camera()));
+    resp
+}
+
+fn theme_font(size: f32) -> egui::FontId {
+    super::theme::font(size)
+}
+
+/// A vertical black-to-clear gradient over `rect` (top dark when `down`).
+fn scrim(painter: &egui::Painter, rect: Rect, dark: Color32, down: bool) {
+    let mut mesh = egui::Mesh::default();
+    let (top, bottom) = if down {
+        (dark, Color32::TRANSPARENT)
+    } else {
+        (Color32::TRANSPARENT, dark)
+    };
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i + 1, i + 3, i + 2);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// A small rounded label.
+fn pill(painter: &egui::Painter, at: egui::Pos2, label: &str, fg: Color32, bg: Color32) -> Rect {
+    let galley = painter.layout_no_wrap(label.to_owned(), theme_font(text::CAPTION), fg);
+    let r = Rect::from_min_size(at, galley.size() + egui::vec2(12.0, 4.0));
+    painter.rect_filled(r, egui::CornerRadius::same(radius::SM), bg);
+    painter.galley(r.min + egui::vec2(6.0, 2.0), galley, fg);
+    r
 }
 
 /// Draws one tile and returns its messages. `password` is the tile's field buffer.
+/// `hovered` reveals the chrome that only matters while the pointer is on the tile.
 pub fn show(
     ui: &mut egui::Ui,
-    rect: egui::Rect,
+    rect: Rect,
     input: &TileInput<'_>,
     password: &mut String,
+    hovered: bool,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, BG);
-    match input.texture {
-        Some((tex, (w, h))) if w > 1 && h > 1 => {
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            painter.image(tex, fit(rect, w, h), uv, egui::Color32::WHITE);
-        }
-        _ => {
-            painter.text(
-                rect.center() - egui::vec2(0.0, 22.0),
-                egui::Align2::CENTER_CENTER,
-                input.name,
-                egui::FontId::proportional(16.0),
-                egui::Color32::from_gray(140),
-            );
-        }
+    let r = egui::CornerRadius::same(radius::SM);
+    painter.rect_filled(rect, r, color::BG_TILE);
+    let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
+    if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        painter.image(tex, fit(rect, w, h), uv, Color32::WHITE);
     }
 
-    if let Some(view) = input.view {
-        let text = i18n::tile_text(view);
-        if !text.is_empty() {
-            let galley = painter.layout_no_wrap(
-                text.to_owned(),
-                egui::FontId::proportional(15.0),
-                egui::Color32::WHITE,
-            );
-            let at = egui::Rect::from_center_size(rect.center(), galley.size());
-            painter.rect_filled(at.expand(6.0), 4.0, egui::Color32::from_black_alpha(170));
-            painter.galley(at.min, galley, egui::Color32::WHITE);
-        }
+    // Name bar: status dot, name, source badge. Always shown; it is how you tell tiles apart.
+    let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H + 10.0));
+    scrim(&painter, bar, color::SCRIM_SOFT, true);
+    let mid = rect.min.y + size::TILE_BAR_H / 2.0;
+    let tone = status_tone(input.view);
+    let dot = egui::pos2(rect.min.x + space::MD, mid);
+    painter.circle_filled(dot, 4.0, tone.color());
+    let badge = input.source.label();
+    let badge_w = painter
+        .layout_no_wrap(badge.to_owned(), theme_font(text::CAPTION), color::TEXT)
+        .size()
+        .x
+        + 12.0;
+    let name_x = dot.x + space::SM + 2.0;
+    let name_max = (rect.max.x - name_x - badge_w - space::SM - 76.0).max(24.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        input.name.to_owned(),
+        theme_font(text::BODY),
+        color::TEXT,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
+    let name = painter.layout_job(job);
+    let name_w = name.size().x;
+    painter.galley(
+        egui::pos2(name_x, mid - name.size().y / 2.0),
+        name,
+        color::TEXT,
+    );
+    let badge_bg = match input.source {
+        Source::Lan => Color32::from_white_alpha(28),
+        Source::Cloud => Color32::from_rgba_unmultiplied(91, 155, 255, 60),
+    };
+    pill(
+        &painter,
+        egui::pos2(name_x + name_w + space::SM, mid - 9.0),
+        badge,
+        color::TEXT,
+        badge_bg,
+    );
+
+    if let Some(o) = input.view.and_then(overlay_for) {
+        msgs.extend(card(ui, rect, input, &o, password, picture));
+    } else if !picture {
+        // Live but no frame yet.
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            i18n::waiting_for_picture(),
+            theme_font(text::BODY),
+            color::TEXT_FAINT,
+        );
     }
 
     if input.debug {
         let text = debug_text(input.view, input.caps, input.texture.map(|t| t.1));
-        let galley = painter.layout_no_wrap(
+        let galley = painter.layout_no_wrap(text, egui::FontId::monospace(12.0), color::ONLINE);
+        let at = egui::pos2(
+            rect.min.x + space::SM,
+            rect.max.y - galley.size().y - space::SM,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(at, galley.size()).expand(3.0),
+            2.0,
+            color::SCRIM,
+        );
+        painter.galley(at, galley, color::TEXT);
+    }
+
+    if let Some(text) = ptz_hint(input).filter(|_| hovered || input.selected) {
+        pill(
+            &painter,
+            egui::pos2(
+                rect.min.x + space::SM,
+                rect.min.y + size::TILE_BAR_H + space::XS,
+            ),
             text,
-            egui::FontId::monospace(12.0),
-            egui::Color32::LIGHT_GREEN,
+            color::WARNING,
+            color::SCRIM,
         );
-        let at = rect.min + egui::vec2(6.0, 6.0);
-        painter.rect_filled(
-            egui::Rect::from_min_size(at, galley.size()).expand(3.0),
-            2.0,
-            egui::Color32::from_black_alpha(170),
-        );
-        painter.galley(at, galley, egui::Color32::WHITE);
     }
 
-    if let Some(text) = ptz_hint(input) {
-        let galley = painter.layout_no_wrap(
-            text.to_owned(),
-            egui::FontId::proportional(12.0),
-            egui::Color32::from_rgb(255, 200, 90),
-        );
-        let at = egui::pos2(rect.max.x - galley.size().x - 6.0, rect.min.y + 6.0);
-        painter.rect_filled(
-            egui::Rect::from_min_size(at, galley.size()).expand(3.0),
-            2.0,
-            egui::Color32::from_black_alpha(170),
-        );
-        painter.galley(at, galley, egui::Color32::WHITE);
+    if let Some(stroke) = outline(input.selected, hovered) {
+        painter.rect_stroke(rect, r, stroke, egui::StrokeKind::Inside);
     }
+    msgs
+}
 
-    let Some(view) = input.view else {
-        return msgs;
-    };
-    let retry = needs_retry(view.state);
-    let ask = needs_password(view);
-    if !retry && !ask {
-        return msgs;
+/// The state card in the middle of the tile.
+fn card(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    input: &TileInput<'_>,
+    o: &TileOverlay,
+    password: &mut String,
+    picture: bool,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let painter = ui.painter_at(rect);
+    if picture {
+        // Keep the last frame visible but dimmed, so the card reads on any picture.
+        painter.rect_filled(rect, egui::CornerRadius::same(radius::SM), color::SCRIM);
     }
-    let controls = egui::Rect::from_center_size(
-        rect.center() + egui::vec2(0.0, 44.0),
-        egui::vec2(rect.width().min(260.0), 56.0),
-    )
-    .intersect(rect);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
-        ui.vertical_centered(|ui| {
-            if ask {
+    let compact = rect.height() < 170.0 || rect.width() < 260.0;
+    let width = (rect.width() - 2.0 * space::LG).clamp(120.0, 340.0);
+    let area = Rect::from_center_size(
+        rect.center() + egui::vec2(0.0, size::TILE_BAR_H / 2.0),
+        egui::vec2(width, rect.height() - size::TILE_BAR_H - space::SM),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            // Centre the column vertically.
+            let est = if compact { 70.0 } else { 120.0 } + if o.password { 36.0 } else { 0.0 };
+            ui.add_space(((area.height() - est) / 2.0).max(0.0));
+            ui.spacing_mut().item_spacing.y = space::SM;
+            if o.busy {
+                ui.add(
+                    egui::Spinner::new()
+                        .size(if compact { 18.0 } else { 24.0 })
+                        .color(o.tone.color()),
+                );
+            } else if !compact {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                icons::paint(ui.painter(), r, o.icon, o.tone.color());
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(o.title)
+                        .size(if compact { text::BODY } else { text::TITLE })
+                        .color(color::TEXT)
+                        .strong(),
+                )
+                .wrap(),
+            );
+            if let Some(d) = o.detail.filter(|_| !compact) {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(d)
+                            .size(text::CAPTION + 1.0)
+                            .color(color::TEXT_MUTED),
+                    )
+                    .wrap(),
+                );
+            }
+            if o.password {
                 ui.horizontal(|ui| {
+                    let field_w = (width - 96.0).clamp(80.0, 190.0);
                     let field = ui.add(
                         egui::TextEdit::singleline(password)
                             .password(true)
                             .hint_text(PASSWORD_HINT)
-                            .desired_width(170.0),
+                            .desired_width(field_w),
                     );
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.button(SUBMIT).clicked() || enter {
@@ -201,8 +559,19 @@ pub fn show(
                     }
                 });
             }
-            if retry && ui.button(RETRY).clicked() {
-                msgs.push(Msg::Retry(input.id.clone()));
+            if !o.actions.is_empty() {
+                ui.horizontal(|ui| {
+                    for (i, a) in o.actions.iter().enumerate() {
+                        let b = if i == 0 {
+                            super::primary_button(a.label())
+                        } else {
+                            egui::Button::new(a.label())
+                        };
+                        if ui.add(b).clicked() {
+                            msgs.push(a.msg(input.id));
+                        }
+                    }
+                });
             }
         });
     });
@@ -282,6 +651,8 @@ mod tests {
             debug: false,
             ptz_probe_failed: false,
             ptz_via_cloud: false,
+            source: Source::Lan,
+            selected: false,
         };
         assert_eq!(ptz_hint(&input), None);
         input.ptz_probe_failed = true;
@@ -317,5 +688,129 @@ mod tests {
         let f = fit(r, 1600, 900);
         assert_eq!(f.size(), egui::vec2(400.0, 225.0));
         assert_eq!(f.center(), r.center());
+    }
+
+    fn hinted(state: StateKind, hint: Hint) -> TileView {
+        TileView {
+            hint: Some(hint),
+            ..view(state)
+        }
+    }
+
+    #[test]
+    fn source_badge_follows_provider() {
+        assert_eq!(Source::of("lan"), Source::Lan);
+        assert_eq!(Source::of("bridge:ezviz"), Source::Cloud);
+        assert_eq!(Source::Lan.label(), "LAN");
+        assert_eq!(Source::Cloud.label(), "Cloud");
+    }
+
+    #[test]
+    fn status_tone_per_state() {
+        assert_eq!(status_tone(None), Tone::Offline);
+        assert_eq!(status_tone(Some(&view(StateKind::Live))), Tone::Online);
+        assert_eq!(
+            status_tone(Some(&view(StateKind::Refreshing))),
+            Tone::Online
+        );
+        assert_eq!(status_tone(Some(&view(StateKind::Opening))), Tone::Busy);
+        assert_eq!(
+            status_tone(Some(&view(StateKind::Reconnecting))),
+            Tone::Busy
+        );
+        assert_eq!(
+            status_tone(Some(&view(StateKind::AuthFailed))),
+            Tone::Danger
+        );
+        assert_eq!(
+            status_tone(Some(&view(StateKind::ProviderUnavailable))),
+            Tone::Danger
+        );
+        assert_eq!(status_tone(Some(&view(StateKind::Paused))), Tone::Offline);
+        assert_eq!(status_tone(Some(&view(StateKind::Closed))), Tone::Offline);
+    }
+
+    #[test]
+    fn live_without_hint_has_no_card() {
+        assert_eq!(overlay_for(&view(StateKind::Live)), None);
+    }
+
+    #[test]
+    fn live_not_supported_offers_adding_a_lan_camera() {
+        let o = overlay_for(&hinted(StateKind::Closed, Hint::LiveNotSupported)).expect("card");
+        assert_eq!(o.tone, Tone::Info);
+        assert_eq!(o.icon, Icon::CloudOff);
+        assert_eq!(
+            o.title,
+            i18n::tile_text(&hinted(StateKind::Closed, Hint::LiveNotSupported))
+        );
+        assert_eq!(o.actions.first(), Some(&TileAction::AddCamera));
+        let id = DeviceId::lan("cam-1");
+        assert!(matches!(TileAction::AddCamera.msg(&id), Msg::OpenAddCamera));
+    }
+
+    #[test]
+    fn provider_unavailable_opens_bridges_then_retries() {
+        let o = overlay_for(&view(StateKind::ProviderUnavailable)).expect("card");
+        assert_eq!(o.actions, vec![TileAction::OpenBridges, TileAction::Retry]);
+        let o = overlay_for(&hinted(
+            StateKind::ProviderUnavailable,
+            Hint::ProviderUnavailable,
+        ))
+        .expect("card");
+        assert_eq!(o.actions, vec![TileAction::OpenBridges, TileAction::Retry]);
+        let id = DeviceId::lan("cam-1");
+        assert!(matches!(TileAction::OpenBridges.msg(&id), Msg::OpenBridges));
+        assert!(matches!(TileAction::Retry.msg(&id), Msg::Retry(d) if d == id));
+    }
+
+    #[test]
+    fn secret_store_card_asks_for_password_and_retry() {
+        let o = overlay_for(&view(StateKind::SecretStoreUnavailable)).expect("card");
+        assert!(o.password);
+        assert_eq!(o.actions, vec![TileAction::Retry]);
+        let o = overlay_for(&view(StateKind::AuthFailed)).expect("card");
+        assert!(!o.password, "a wrong password is fixed in the camera form");
+        assert_eq!(o.icon, Icon::Lock);
+        assert_eq!(o.actions, vec![TileAction::Retry]);
+    }
+
+    #[test]
+    fn image_encryption_and_closed_offer_retry() {
+        let o = overlay_for(&hinted(StateKind::AuthFailed, Hint::ImageEncryption)).expect("card");
+        assert_eq!(o.icon, Icon::Lock);
+        assert_eq!(o.actions, vec![TileAction::Retry]);
+        let o = overlay_for(&view(StateKind::Closed)).expect("card");
+        assert_eq!(o.actions, vec![TileAction::Retry]);
+    }
+
+    #[test]
+    fn connecting_states_spin_without_actions() {
+        for s in [
+            StateKind::Opening,
+            StateKind::Reconnecting,
+            StateKind::DeviceLost,
+        ] {
+            let o = overlay_for(&view(s)).expect("card");
+            assert!(o.busy, "{s:?}");
+            assert!(o.actions.is_empty(), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn ffmpeg_missing_has_no_button_that_cannot_help() {
+        let o = overlay_for(&hinted(StateKind::Closed, Hint::FfmpegMissing)).expect("card");
+        assert_eq!(o.tone, Tone::Danger);
+        assert!(!o.actions.contains(&TileAction::AddCamera));
+    }
+
+    #[test]
+    fn outline_marks_selection_over_hover() {
+        assert_eq!(outline(false, false), None);
+        assert_eq!(
+            outline(false, true).map(|s| s.color),
+            Some(color::BORDER_STRONG)
+        );
+        assert_eq!(outline(true, true).map(|s| s.color), Some(color::ACCENT));
     }
 }

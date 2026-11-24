@@ -140,6 +140,161 @@ pub fn ptz_via_cloud() -> &'static str {
     "PTZ qua đám mây EZVIZ"
 }
 
+// V2 UI: tile cards, toolbar, sidebar, empty states, PTZ.
+
+/// What a tile card says to do next, under its title.
+pub fn image_encryption_detail() -> &'static str {
+    "Sau đó bấm Thử lại."
+}
+
+pub fn auth_failed_detail() -> &'static str {
+    "Mật khẩu hoặc mã xác minh không đúng. Sửa trong Cài đặt camera rồi thử lại."
+}
+
+pub fn secret_store_detail() -> &'static str {
+    "Nhập mật khẩu để xem trong phiên này; mật khẩu không được lưu."
+}
+
+pub fn provider_detail() -> &'static str {
+    "Kiểm tra tài khoản và cầu nối, rồi thử lại."
+}
+
+pub fn live_not_supported_detail() -> &'static str {
+    "Thêm camera qua mạng LAN để xem video."
+}
+
+pub fn ffmpeg_missing_detail() -> &'static str {
+    "Cài lại CamDeck để khôi phục FFmpeg."
+}
+
+pub fn offline_detail() -> &'static str {
+    "Camera không phản hồi. Kiểm tra nguồn và mạng."
+}
+
+pub fn waiting_for_picture() -> &'static str {
+    "Đang chờ hình…"
+}
+
+pub fn open_bridges() -> &'static str {
+    "Mở Cầu nối"
+}
+
+pub fn add_lan_camera() -> &'static str {
+    "Thêm camera LAN"
+}
+
+pub fn assign_camera() -> &'static str {
+    "Gán camera"
+}
+
+pub fn add_camera() -> &'static str {
+    "Thêm camera"
+}
+
+pub fn import_cameras() -> &'static str {
+    "Nhập từ tệp"
+}
+
+pub fn accounts_and_bridges() -> &'static str {
+    "Tài khoản & cầu nối"
+}
+
+pub fn settings() -> &'static str {
+    "Cài đặt"
+}
+
+pub fn snapshot() -> &'static str {
+    "Chụp ảnh"
+}
+
+pub fn snapshot_needs_live() -> &'static str {
+    "Chỉ chụp được khi đang xem trực tiếp"
+}
+
+pub fn page_of(page: usize, pages: usize) -> String {
+    format!("Trang {page}/{pages}")
+}
+
+pub fn not_in_grid() -> &'static str {
+    "Chưa có trong lưới"
+}
+
+pub fn snapshot_select_tile() -> &'static str {
+    "Chụp ảnh (chọn một ô đang phát trước)"
+}
+
+pub fn record_soon() -> &'static str {
+    "Ghi hình (sắp có)"
+}
+
+pub fn playback_soon() -> &'static str {
+    "Xem lại (sắp có)"
+}
+
+pub fn toggle_sidebar() -> &'static str {
+    "Ẩn/hiện danh sách camera"
+}
+
+pub fn grid_layout(cells: u8) -> String {
+    format!("Bố cục {cells} ô")
+}
+
+pub fn prev_page() -> &'static str {
+    "Trang trước"
+}
+
+pub fn next_page() -> &'static str {
+    "Trang sau"
+}
+
+pub fn fullscreen() -> &'static str {
+    "Toàn màn hình (nhấp đúp)"
+}
+
+pub fn exit_fullscreen() -> &'static str {
+    "Thoát toàn màn hình (Esc)"
+}
+
+pub fn cameras() -> &'static str {
+    "Camera"
+}
+
+pub fn dismiss() -> &'static str {
+    "Đóng"
+}
+
+pub fn empty_title() -> &'static str {
+    "Chưa có camera nào"
+}
+
+pub fn empty_detail() -> &'static str {
+    "Thêm camera trong mạng LAN, nhập từ tệp, hoặc đăng nhập tài khoản EZVIZ để thấy camera đám mây."
+}
+
+pub fn sign_in_ezviz() -> &'static str {
+    "Đăng nhập EZVIZ"
+}
+
+pub fn ptz_zoom_in() -> &'static str {
+    "Phóng to (+)"
+}
+
+pub fn ptz_zoom_out() -> &'static str {
+    "Thu nhỏ (−)"
+}
+
+pub fn ptz_pad() -> &'static str {
+    "Xoay camera: giữ để di chuyển, hoặc dùng phím mũi tên"
+}
+
+pub fn ptz_speed(label: &str) -> String {
+    format!("Tốc độ PTZ: {label} (bấm để đổi)")
+}
+
+pub fn ptz_preset() -> &'static str {
+    "Vị trí đặt sẵn"
+}
+
 /// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render. If it cannot be
 /// read, logs one warning and keeps egui's default fonts.
 pub fn install_fonts(ctx: &egui::Context) {
