@@ -23,10 +23,12 @@ use std::thread::{self, JoinHandle};
 
 use tracing::warn;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
-    WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HANDLE, HINSTANCE, HWND,
+    LPARAM, LRESULT, WPARAM,
 };
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, MB_ICONERROR,
@@ -256,6 +258,40 @@ pub fn message_box_error(title: &str, text: &str) {
             MB_OK | MB_ICONERROR,
         )
     };
+}
+
+/// Primary language ID of Vietnamese in Windows `LANGID` (`LANG_VIETNAMESE = 0x2a`).
+const LANG_VIETNAMESE: u16 = 0x002a;
+const PRIMARY_LANG_MASK: u16 = 0x03ff;
+
+/// Returns `true` when the current Windows UI display language is Vietnamese.
+pub fn system_ui_language_is_vietnamese() -> bool {
+    // SAFETY: `GetUserDefaultUILanguage` takes no parameters and has no preconditions.
+    let lang_id = unsafe { GetUserDefaultUILanguage() };
+    (lang_id & PRIMARY_LANG_MASK) == LANG_VIETNAMESE
+}
+
+/// Reads Windows' `AppsUseLightTheme` registry value (`Some(true)` = light, `Some(false)` = dark,
+/// `None` if unreadable).
+pub fn system_uses_light_theme() -> Option<bool> {
+    let subkey = wide_null(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value_name = wide_null("AppsUseLightTheme");
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    // SAFETY: `subkey` and `value_name` are valid null-terminated UTF-16 strings; `data` is
+    // a writable 4-byte buffer whose byte length is passed in `size`, matching `RRF_RT_REG_DWORD`.
+    let err = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR::from_raw(subkey.as_ptr()),
+            PCWSTR::from_raw(value_name.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    (err == ERROR_SUCCESS).then_some(data != 0)
 }
 
 fn wide_null(s: &str) -> Vec<u16> {

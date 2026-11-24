@@ -574,4 +574,38 @@ mod tests {
         assert!(s.accounts("fake").is_empty());
         assert!(s.accounts("other").is_empty());
     }
+
+    #[test]
+    fn ui_language_and_theme_roundtrip_and_old_config_defaults_to_system() {
+        use crate::model::{LanguagePref, ThemePref, UiConfig};
+
+        let (_t, s) = store();
+        // Old config without [ui] loads cleanly with System defaults and zero warnings.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1\n\n[media]\ndecode = \"auto\"\n",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert!(old.backup.is_none());
+        assert_eq!(old.value.ui.language, LanguagePref::System);
+        assert_eq!(old.value.ui.theme, ThemePref::System);
+
+        // Round-trip every combination of language and theme.
+        for (language, theme) in [
+            (LanguagePref::System, ThemePref::System),
+            (LanguagePref::Vi, ThemePref::Light),
+            (LanguagePref::En, ThemePref::Dark),
+        ] {
+            let c = Config {
+                ui: UiConfig { language, theme },
+                ..Config::default()
+            };
+            s.save_config(&c).unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.value.ui, UiConfig { language, theme });
+        }
+    }
 }

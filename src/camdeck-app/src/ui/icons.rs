@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
 
-use super::theme::{color, radius, size};
+use super::theme::{self, Palette, radius, size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -234,6 +234,30 @@ pub fn button_sized(
     selected: bool,
     side: f32,
 ) -> egui::Response {
+    button_with_palette(ui, theme::palette(), icon, tip, enabled, selected, side)
+}
+
+/// Icon button drawn over dark video tiles (always uses the dark palette).
+pub fn button_on_dark(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    selected: bool,
+    side: f32,
+) -> egui::Response {
+    button_with_palette(ui, &theme::DARK, icon, tip, enabled, selected, side)
+}
+
+fn button_with_palette(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    selected: bool,
+    side: f32,
+) -> egui::Response {
     let sense = if enabled {
         Sense::click()
     } else {
@@ -244,15 +268,15 @@ pub fn button_sized(
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     if ui.is_rect_visible(rect) {
         let bg = if !enabled {
-            color::TRANSPARENT
+            p.transparent
         } else if resp.is_pointer_button_down_on() {
-            color::BORDER_STRONG
+            p.border_strong
         } else if selected {
-            color::BG_ACTIVE
+            p.bg_active
         } else if resp.hovered() {
-            color::BG_HOVER
+            p.bg_hover
         } else {
-            color::TRANSPARENT
+            p.transparent
         };
         let r = egui::CornerRadius::same(radius::MD);
         ui.painter().rect_filled(rect, r, bg);
@@ -260,16 +284,16 @@ pub fn button_sized(
             ui.painter().rect_stroke(
                 rect,
                 r,
-                Stroke::new(2.0, color::ACCENT),
+                Stroke::new(2.0, p.accent),
                 egui::StrokeKind::Inside,
             );
         }
         let fg = if !enabled {
-            color::OFFLINE
+            p.offline
         } else if selected || resp.hovered() {
-            color::TEXT
+            p.text
         } else {
-            color::TEXT_MUTED
+            p.text_muted
         };
         paint(ui.painter(), rect.shrink(side * 0.24), icon, fg);
     }

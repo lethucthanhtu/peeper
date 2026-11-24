@@ -24,13 +24,33 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<Msg> {
 }
 
 pub fn show_sized(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, side: f32) -> Vec<Msg> {
+    show_inner(ui, state, id, side, false)
+}
+
+/// Snapshot icon button drawn on top of a dark video tile.
+pub fn show_on_dark(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, side: f32) -> Vec<Msg> {
+    show_inner(ui, state, id, side, true)
+}
+
+fn show_inner(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: &DeviceId,
+    side: f32,
+    on_dark: bool,
+) -> Vec<Msg> {
     let enabled = snapshot_enabled(state.tiles.get(id));
     let tip = if enabled {
         i18n::snapshot()
     } else {
         i18n::snapshot_needs_live()
     };
-    if icons::button_sized(ui, Icon::Camera, tip, enabled, false, side).clicked() {
+    let resp = if on_dark {
+        icons::button_on_dark(ui, Icon::Camera, tip, enabled, false, side)
+    } else {
+        icons::button_sized(ui, Icon::Camera, tip, enabled, false, side)
+    };
+    if resp.clicked() {
         vec![Msg::Snapshot(id.clone())]
     } else {
         Vec::new()

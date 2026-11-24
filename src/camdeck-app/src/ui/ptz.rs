@@ -71,9 +71,9 @@ impl PtzSpeed {
 
     pub fn label(self) -> &'static str {
         match self {
-            PtzSpeed::Slow => "Chậm",
-            PtzSpeed::Medium => "Vừa",
-            PtzSpeed::Fast => "Nhanh",
+            PtzSpeed::Slow => i18n::t(i18n::Key::PtzSpeedSlow),
+            PtzSpeed::Medium => i18n::t(i18n::Key::PtzSpeedMedium),
+            PtzSpeed::Fast => i18n::t(i18n::Key::PtzSpeedFast),
         }
     }
 
@@ -370,7 +370,7 @@ fn pad(
         painter.rect_filled(at, CornerRadius::same(radius::MD), color::SCRIM);
         let btn = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                icons::button_sized(ui, icon, tip, true, false, side)
+                icons::button_on_dark(ui, icon, tip, true, false, side)
             })
             .inner;
         let down = btn.is_pointer_button_down_on() || btn.clicked();
@@ -459,7 +459,9 @@ fn presets<'a>(
         .selected_text(presets_title(list, chosen))
         .show_ui(ui, |ui| {
             if list.is_empty() {
-                ui.label(egui::RichText::new("Chưa có điểm đặt").color(color::TEXT_MUTED));
+                ui.label(
+                    egui::RichText::new(i18n::ptz_no_presets()).color(theme::palette().text_muted),
+                );
             }
             for (i, p) in list.iter().enumerate() {
                 let item = ui.selectable_label(chosen == Some(&p.id), preset_label(i, p));

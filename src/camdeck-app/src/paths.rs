@@ -74,12 +74,12 @@ pub fn data_dir_from(env_home: Option<OsString>, exe_dir: &Path) -> Result<DataD
     Ok(dir)
 }
 
-/// First line of the message box shown when the data directory is not writable.
+/// First line of the message box shown when the data directory is not writable (Vietnamese default).
 pub const DATA_DIR_ERROR: &str = "Không ghi được vào thư mục dữ liệu:";
 
-/// Full message box text: the fixed first line, then the offending path.
+/// Full message box text: the localized first line, then the offending path.
 pub fn data_dir_error_text(path: &Path) -> String {
-    format!("{DATA_DIR_ERROR}\n{}", path.display())
+    format!("{}\n{}", crate::i18n::data_dir_error(), path.display())
 }
 
 /// Shows the data-directory error in a modal message box.

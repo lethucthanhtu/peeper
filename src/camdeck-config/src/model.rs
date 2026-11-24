@@ -23,6 +23,7 @@ pub struct Config {
     pub version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_level: Option<String>,
+    pub ui: UiConfig,
     pub camera: Vec<CameraConfig>,
     pub media: MediaConfig,
     pub snapshots: SnapshotConfig,
@@ -35,6 +36,7 @@ impl Default for Config {
         Config {
             version: CURRENT,
             log_level: None,
+            ui: UiConfig::default(),
             camera: Vec::new(),
             media: MediaConfig::default(),
             snapshots: SnapshotConfig::default(),
@@ -42,6 +44,34 @@ impl Default for Config {
             bridges: BTreeMap::new(),
         }
     }
+}
+
+/// Preferred UI language (`"system"`, `"vi"`, `"en"`). Missing key defaults to `System`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LanguagePref {
+    #[default]
+    System,
+    Vi,
+    En,
+}
+
+/// Preferred colour theme (`"system"`, `"light"`, `"dark"`). Missing key defaults to `System`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePref {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// `[ui]` appearance preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    pub language: LanguagePref,
+    pub theme: ThemePref,
 }
 
 fn default_rtsp_port() -> u16 {

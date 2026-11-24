@@ -39,13 +39,33 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<Msg> {
 }
 
 pub fn show_sized(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, side: f32) -> Vec<Msg> {
+    show_inner(ui, state, id, side, false)
+}
+
+/// Record icon button drawn on top of a dark video tile.
+pub fn show_on_dark(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, side: f32) -> Vec<Msg> {
+    show_inner(ui, state, id, side, true)
+}
+
+fn show_inner(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: &DeviceId,
+    side: f32,
+    on_dark: bool,
+) -> Vec<Msg> {
     let b = record_button(state, id);
     let (tip, enabled, active) = match b {
         RecordButton::Stop => (i18n::record_stop(), true, true),
         RecordButton::Start => (i18n::record(), true, false),
         RecordButton::Disabled => (i18n::record_needs_live(), false, false),
     };
-    if icons::button_sized(ui, Icon::Record, tip, enabled, active, side).clicked() {
+    let resp = if on_dark {
+        icons::button_on_dark(ui, Icon::Record, tip, enabled, active, side)
+    } else {
+        icons::button_sized(ui, Icon::Record, tip, enabled, active, side)
+    };
+    if resp.clicked() {
         vec![Msg::ToggleRecord(id.clone())]
     } else {
         Vec::new()

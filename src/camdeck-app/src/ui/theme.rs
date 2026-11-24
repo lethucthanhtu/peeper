@@ -1,84 +1,296 @@
-//! Owner: V2 UI. Design tokens of the dark theme and the one call that applies them.
+//! Design tokens of the dark and light themes and the calls that apply them.
 //!
 //! Every colour, spacing step, radius and text size of the UI comes from here, so the
-//! screens never pick their own. See `docs/design/ui-redesign.md` for the rationale.
+//! screens never pick their own. See `docs/design/ui-redesign.md` and ADR-0014.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use camdeck_config::model::ThemePref;
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Shadow, Stroke,
 };
 
-/// Colour tokens. Graphite neutrals with one blue accent; status colours only for status.
-pub mod color {
-    use super::Color32;
+/// Active visual theme mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ThemeMode {
+    Dark = 0,
+    Light = 1,
+}
 
+impl ThemeMode {
+    fn from_u8(v: u8) -> ThemeMode {
+        match v {
+            1 => ThemeMode::Light,
+            _ => ThemeMode::Dark,
+        }
+    }
+}
+
+/// Complete colour token set for one theme mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
     /// Window background behind the grid.
-    pub const BG_APP: Color32 = Color32::from_rgb(14, 16, 19);
-    /// Toolbar and sidebar.
-    pub const BG_PANEL: Color32 = Color32::from_rgb(21, 24, 28);
+    pub bg_app: Color32,
+    /// Toolbar, sidebar, empty grid slots, playback chrome.
+    pub bg_panel: Color32,
     /// Dialogs, popups, cards.
-    pub const BG_RAISED: Color32 = Color32::from_rgb(28, 32, 38);
+    pub bg_raised: Color32,
     /// Inputs and wells inside raised surfaces.
-    pub const BG_INPUT: Color32 = Color32::from_rgb(12, 14, 17);
-    /// A tile with no picture.
-    pub const BG_TILE: Color32 = Color32::from_rgb(9, 10, 12);
-    /// Hovered row / button.
-    pub const BG_HOVER: Color32 = Color32::from_rgb(38, 43, 51);
+    pub bg_input: Color32,
+    /// A video tile with no picture (dark in both modes).
+    pub bg_tile: Color32,
+    /// Hovered row / secondary button fill.
+    pub bg_hover: Color32,
     /// Pressed / selected row.
-    pub const BG_ACTIVE: Color32 = Color32::from_rgb(46, 53, 63);
+    pub bg_active: Color32,
 
-    pub const BORDER: Color32 = Color32::from_rgb(42, 47, 54);
-    pub const BORDER_STRONG: Color32 = Color32::from_rgb(64, 72, 83);
+    pub border: Color32,
+    pub border_strong: Color32,
 
-    /// Primary text: 15.9:1 on `BG_APP`.
-    pub const TEXT: Color32 = Color32::from_rgb(230, 232, 235);
-    /// Secondary text: 7.6:1 on `BG_PANEL`.
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(163, 170, 179);
-    /// Hints and placeholders: 4.8:1 on `BG_RAISED`.
-    pub const TEXT_FAINT: Color32 = Color32::from_rgb(132, 140, 150);
+    /// Primary text (AAA >= 7:1 on app/panel/raised/input/hover).
+    pub text: Color32,
+    /// Secondary text (AA >= 4.5:1 on surfaces).
+    pub text_muted: Color32,
+    /// Hints and placeholders (AA >= 4.5:1 on app/panel/raised/input).
+    pub text_faint: Color32,
 
     /// Accent for strokes, focus rings, selected tile, links.
-    pub const ACCENT: Color32 = Color32::from_rgb(91, 155, 255);
-    /// Accent fill behind white text (primary buttons): 4.6:1 with white.
-    pub const ACCENT_FILL: Color32 = Color32::from_rgb(40, 104, 214);
-    pub const ACCENT_FILL_HOVER: Color32 = Color32::from_rgb(33, 92, 196);
-    pub const ON_ACCENT: Color32 = Color32::WHITE;
+    pub accent: Color32,
+    /// Accent fill behind `on_accent` text (primary buttons): >= 4.5:1.
+    pub accent_fill: Color32,
+    pub accent_fill_hover: Color32,
+    pub on_accent: Color32,
 
-    pub const ONLINE: Color32 = Color32::from_rgb(61, 214, 140);
-    pub const SUCCESS: Color32 = ONLINE;
-    pub const WARNING: Color32 = Color32::from_rgb(245, 181, 68);
-    pub const DANGER: Color32 = Color32::from_rgb(240, 106, 106);
-    pub const ERROR: Color32 = DANGER;
-    pub const RECORDING: Color32 = DANGER;
-    /// Danger fill behind white text (destructive buttons): 6.1:1 with white.
-    pub const DANGER_FILL: Color32 = Color32::from_rgb(184, 42, 46);
-    pub const DANGER_FILL_HOVER: Color32 = Color32::from_rgb(160, 34, 38);
-    pub const OFFLINE: Color32 = Color32::from_rgb(107, 114, 128);
+    pub online: Color32,
+    pub success: Color32,
+    pub warning: Color32,
+    pub danger: Color32,
+    pub error: Color32,
+    pub recording: Color32,
+    /// Danger fill behind `on_accent` text (destructive buttons): >= 4.5:1.
+    pub danger_fill: Color32,
+    pub danger_fill_hover: Color32,
+    pub offline: Color32,
 
-    /// Banner fills: tinted, dark enough for `TEXT` at 4.5:1 or more.
-    pub const INFO_BG: Color32 = Color32::from_rgb(22, 44, 78);
-    pub const WARNING_BG: Color32 = Color32::from_rgb(66, 48, 12);
-    pub const DANGER_BG: Color32 = Color32::from_rgb(74, 24, 26);
-    pub const RECORDING_BG: Color32 = DANGER_BG;
+    /// Tinted banner/toast backgrounds carrying `text` at >= 4.5:1.
+    pub info_bg: Color32,
+    pub warning_bg: Color32,
+    pub danger_bg: Color32,
+    pub recording_bg: Color32,
 
-    /// Fully transparent fill.
-    pub const TRANSPARENT: Color32 = Color32::TRANSPARENT;
-    /// Full white / un-tinted texture tint.
-    pub const WHITE: Color32 = Color32::WHITE;
-    pub const IMAGE_TINT: Color32 = Color32::WHITE;
+    pub transparent: Color32,
+    pub white: Color32,
+    pub image_tint: Color32,
 
-    /// Scrim under text drawn on video.
-    pub const SCRIM: Color32 = Color32::from_black_alpha(176);
-    /// Light scrim at the top edge of a tile (name bar).
-    pub const SCRIM_SOFT: Color32 = Color32::from_black_alpha(140);
+    /// Scrims and overlays drawn on dark video tiles.
+    pub scrim: Color32,
+    pub scrim_soft: Color32,
+    pub pad_stroke: Color32,
+    pub pad_dot: Color32,
+    pub badge_lan_bg: Color32,
+    pub badge_cloud_bg: Color32,
 
-    /// Circular PTZ pad outer stroke.
-    pub const PAD_STROKE: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
-    /// Circular PTZ pad center dead-zone dot.
-    pub const PAD_DOT: Color32 = Color32::from_rgba_premultiplied(70, 70, 70, 70);
+    pub window_shadow: Color32,
+    pub popup_shadow: Color32,
+}
 
-    /// Source badge backgrounds on tile header.
-    pub const BADGE_LAN_BG: Color32 = Color32::from_rgba_premultiplied(28, 28, 28, 28);
-    pub const BADGE_CLOUD_BG: Color32 = Color32::from_rgba_premultiplied(21, 36, 60, 60);
+/// Dark palette: graphite neutrals with one blue accent.
+pub const DARK: Palette = Palette {
+    bg_app: Color32::from_rgb(14, 16, 19),
+    bg_panel: Color32::from_rgb(21, 24, 28),
+    bg_raised: Color32::from_rgb(28, 32, 38),
+    bg_input: Color32::from_rgb(12, 14, 17),
+    bg_tile: Color32::from_rgb(9, 10, 12),
+    bg_hover: Color32::from_rgb(38, 43, 51),
+    bg_active: Color32::from_rgb(46, 53, 63),
+
+    border: Color32::from_rgb(42, 47, 54),
+    border_strong: Color32::from_rgb(64, 72, 83),
+
+    text: Color32::from_rgb(230, 232, 235),
+    text_muted: Color32::from_rgb(163, 170, 179),
+    text_faint: Color32::from_rgb(132, 140, 150),
+
+    accent: Color32::from_rgb(91, 155, 255),
+    accent_fill: Color32::from_rgb(40, 104, 214),
+    accent_fill_hover: Color32::from_rgb(33, 92, 196),
+    on_accent: Color32::WHITE,
+
+    online: Color32::from_rgb(61, 214, 140),
+    success: Color32::from_rgb(61, 214, 140),
+    warning: Color32::from_rgb(245, 181, 68),
+    danger: Color32::from_rgb(240, 106, 106),
+    error: Color32::from_rgb(240, 106, 106),
+    recording: Color32::from_rgb(240, 106, 106),
+    danger_fill: Color32::from_rgb(184, 42, 46),
+    danger_fill_hover: Color32::from_rgb(160, 34, 38),
+    offline: Color32::from_rgb(107, 114, 128),
+
+    info_bg: Color32::from_rgb(22, 44, 78),
+    warning_bg: Color32::from_rgb(66, 48, 12),
+    danger_bg: Color32::from_rgb(74, 24, 26),
+    recording_bg: Color32::from_rgb(74, 24, 26),
+
+    transparent: Color32::TRANSPARENT,
+    white: Color32::WHITE,
+    image_tint: Color32::WHITE,
+
+    scrim: Color32::from_black_alpha(176),
+    scrim_soft: Color32::from_black_alpha(140),
+    pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
+    pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
+    badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
+    badge_cloud_bg: Color32::from_rgba_premultiplied(21, 36, 60, 60),
+
+    window_shadow: Color32::from_black_alpha(150),
+    popup_shadow: Color32::from_black_alpha(130),
+};
+
+/// Light palette: cool paper neutrals with matching blue accent; video tiles stay dark.
+pub const LIGHT: Palette = Palette {
+    bg_app: Color32::from_rgb(238, 241, 245),
+    bg_panel: Color32::from_rgb(247, 248, 250),
+    bg_raised: Color32::from_rgb(255, 255, 255),
+    bg_input: Color32::from_rgb(243, 245, 248),
+    // Video tiles keep a dark surround in both modes.
+    bg_tile: Color32::from_rgb(9, 10, 12),
+    bg_hover: Color32::from_rgb(226, 231, 238),
+    bg_active: Color32::from_rgb(212, 220, 231),
+
+    border: Color32::from_rgb(214, 220, 228),
+    border_strong: Color32::from_rgb(176, 185, 198),
+
+    text: Color32::from_rgb(20, 24, 31),
+    text_muted: Color32::from_rgb(66, 74, 87),
+    text_faint: Color32::from_rgb(89, 98, 112),
+
+    accent: Color32::from_rgb(26, 95, 204),
+    accent_fill: Color32::from_rgb(32, 96, 206),
+    accent_fill_hover: Color32::from_rgb(24, 80, 180),
+    on_accent: Color32::WHITE,
+
+    online: Color32::from_rgb(13, 110, 65),
+    success: Color32::from_rgb(13, 110, 65),
+    warning: Color32::from_rgb(146, 86, 6),
+    danger: Color32::from_rgb(186, 36, 40),
+    error: Color32::from_rgb(186, 36, 40),
+    recording: Color32::from_rgb(186, 36, 40),
+    danger_fill: Color32::from_rgb(184, 38, 42),
+    danger_fill_hover: Color32::from_rgb(156, 30, 34),
+    offline: Color32::from_rgb(100, 108, 120),
+
+    info_bg: Color32::from_rgb(226, 238, 255),
+    warning_bg: Color32::from_rgb(254, 243, 214),
+    danger_bg: Color32::from_rgb(253, 232, 233),
+    recording_bg: Color32::from_rgb(253, 232, 233),
+
+    transparent: Color32::TRANSPARENT,
+    white: Color32::WHITE,
+    image_tint: Color32::WHITE,
+
+    scrim: Color32::from_black_alpha(176),
+    scrim_soft: Color32::from_black_alpha(140),
+    pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
+    pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
+    badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
+    badge_cloud_bg: Color32::from_rgba_premultiplied(21, 36, 60, 60),
+
+    window_shadow: Color32::from_black_alpha(44),
+    popup_shadow: Color32::from_black_alpha(32),
+};
+
+static ACTIVE_MODE: AtomicU8 = AtomicU8::new(ThemeMode::Dark as u8);
+
+pub fn current_mode() -> ThemeMode {
+    ThemeMode::from_u8(ACTIVE_MODE.load(Ordering::Relaxed))
+}
+
+pub fn set_mode(mode: ThemeMode) {
+    ACTIVE_MODE.store(mode as u8, Ordering::Relaxed);
+}
+
+pub fn palette_for(mode: ThemeMode) -> &'static Palette {
+    match mode {
+        ThemeMode::Dark => &DARK,
+        ThemeMode::Light => &LIGHT,
+    }
+}
+
+/// The active palette for chrome, dialogs, sidebar, toolbar and empty slots.
+pub fn palette() -> &'static Palette {
+    palette_for(current_mode())
+}
+
+/// Resolves a theme preference against egui's live system theme and Windows `AppsUseLightTheme`.
+pub fn resolve_theme(
+    pref: ThemePref,
+    egui_system: Option<egui::Theme>,
+    os_light: Option<bool>,
+) -> ThemeMode {
+    match pref {
+        ThemePref::Dark => ThemeMode::Dark,
+        ThemePref::Light => ThemeMode::Light,
+        ThemePref::System => match egui_system {
+            Some(egui::Theme::Light) => ThemeMode::Light,
+            Some(egui::Theme::Dark) => ThemeMode::Dark,
+            None => match os_light {
+                Some(true) => ThemeMode::Light,
+                _ => ThemeMode::Dark,
+            },
+        },
+    }
+}
+
+/// Legacy dark colour constants kept for dark-tile surfaces and compatibility.
+pub mod color {
+    use super::{Color32, DARK};
+
+    pub const BG_APP: Color32 = DARK.bg_app;
+    pub const BG_PANEL: Color32 = DARK.bg_panel;
+    pub const BG_RAISED: Color32 = DARK.bg_raised;
+    pub const BG_INPUT: Color32 = DARK.bg_input;
+    pub const BG_TILE: Color32 = DARK.bg_tile;
+    pub const BG_HOVER: Color32 = DARK.bg_hover;
+    pub const BG_ACTIVE: Color32 = DARK.bg_active;
+
+    pub const BORDER: Color32 = DARK.border;
+    pub const BORDER_STRONG: Color32 = DARK.border_strong;
+
+    pub const TEXT: Color32 = DARK.text;
+    pub const TEXT_MUTED: Color32 = DARK.text_muted;
+    pub const TEXT_FAINT: Color32 = DARK.text_faint;
+
+    pub const ACCENT: Color32 = DARK.accent;
+    pub const ACCENT_FILL: Color32 = DARK.accent_fill;
+    pub const ACCENT_FILL_HOVER: Color32 = DARK.accent_fill_hover;
+    pub const ON_ACCENT: Color32 = DARK.on_accent;
+
+    pub const ONLINE: Color32 = DARK.online;
+    pub const SUCCESS: Color32 = DARK.success;
+    pub const WARNING: Color32 = DARK.warning;
+    pub const DANGER: Color32 = DARK.danger;
+    pub const ERROR: Color32 = DARK.error;
+    pub const RECORDING: Color32 = DARK.recording;
+    pub const DANGER_FILL: Color32 = DARK.danger_fill;
+    pub const DANGER_FILL_HOVER: Color32 = DARK.danger_fill_hover;
+    pub const OFFLINE: Color32 = DARK.offline;
+
+    pub const INFO_BG: Color32 = DARK.info_bg;
+    pub const WARNING_BG: Color32 = DARK.warning_bg;
+    pub const DANGER_BG: Color32 = DARK.danger_bg;
+    pub const RECORDING_BG: Color32 = DARK.recording_bg;
+
+    pub const TRANSPARENT: Color32 = DARK.transparent;
+    pub const WHITE: Color32 = DARK.white;
+    pub const IMAGE_TINT: Color32 = DARK.image_tint;
+
+    pub const SCRIM: Color32 = DARK.scrim;
+    pub const SCRIM_SOFT: Color32 = DARK.scrim_soft;
+    pub const PAD_STROKE: Color32 = DARK.pad_stroke;
+    pub const PAD_DOT: Color32 = DARK.pad_dot;
+    pub const BADGE_LAN_BG: Color32 = DARK.badge_lan_bg;
+    pub const BADGE_CLOUD_BG: Color32 = DARK.badge_cloud_bg;
 }
 
 /// Spacing steps, in points. Nothing in the UI uses another gap.
@@ -164,26 +376,27 @@ pub fn add_kind(
 /// Builds a themed button with consistent height, radius and WCAG AA contrast.
 /// Add it with [`add_kind`] (or [`add_button`]) so hovering does not resize it.
 pub fn button(kind: ButtonKind, label: &str) -> egui::Button<'_> {
+    button_with_palette(palette(), kind, label)
+}
+
+/// Builds a themed button using an explicit palette (e.g. `&theme::DARK` over video tiles).
+pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) -> egui::Button<'a> {
     match kind {
-        ButtonKind::Primary => {
-            egui::Button::new(RichText::new(label).color(color::ON_ACCENT).strong())
-                .fill(color::ACCENT_FILL)
-                .stroke(Stroke::NONE)
-                .corner_radius(radius::MD)
-                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
-        }
-        ButtonKind::Secondary => egui::Button::new(RichText::new(label).color(color::TEXT))
-            .fill(color::BG_HOVER)
-            .stroke(Stroke::new(1.0, color::BORDER_STRONG))
+        ButtonKind::Primary => egui::Button::new(RichText::new(label).color(p.on_accent).strong())
+            .fill(p.accent_fill)
+            .stroke(Stroke::NONE)
             .corner_radius(radius::MD)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Danger => {
-            egui::Button::new(RichText::new(label).color(color::ON_ACCENT).strong())
-                .fill(color::DANGER_FILL)
-                .stroke(Stroke::NONE)
-                .corner_radius(radius::MD)
-                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
-        }
+        ButtonKind::Secondary => egui::Button::new(RichText::new(label).color(p.text))
+            .fill(p.bg_hover)
+            .stroke(Stroke::new(1.0, p.border_strong))
+            .corner_radius(radius::MD)
+            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.on_accent).strong())
+            .fill(p.danger_fill)
+            .stroke(Stroke::NONE)
+            .corner_radius(radius::MD)
+            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
     }
 }
 
@@ -193,7 +406,7 @@ pub fn paint_focus_ring(ui: &egui::Ui, resp: &egui::Response, r: u8) {
         ui.painter().rect_stroke(
             resp.rect,
             CornerRadius::same(r),
-            Stroke::new(2.0, color::ACCENT),
+            Stroke::new(2.0, palette().accent),
             egui::StrokeKind::Inside,
         );
     }
@@ -281,7 +494,7 @@ fn action_width(ui: &egui::Ui, label: &str) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font, color::TEXT);
+        .layout_no_wrap(label.to_owned(), font, palette().text);
     let pad_x = ui.spacing().button_padding.x * 2.0;
     (galley.size().x + pad_x + 2.0).max(size::DIALOG_BUTTON_MIN_W)
 }
@@ -381,15 +594,45 @@ pub fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
-/// Applies the tokens to every egui style. Call once at startup, after the fonts.
+/// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.
 pub fn install(ctx: &egui::Context) {
+    ctx.style_mut_of(egui::Theme::Dark, |s| apply_palette(s, ThemeMode::Dark));
+    ctx.style_mut_of(egui::Theme::Light, |s| apply_palette(s, ThemeMode::Light));
     ctx.set_theme(egui::Theme::Dark);
-    ctx.all_styles_mut(apply);
+    set_mode(ThemeMode::Dark);
 }
 
-/// The token values written into one egui [`egui::Style`].
+/// Syncs `ctx` and the active palette with the user's [`ThemePref`], switching live.
+pub fn sync_theme(ctx: &egui::Context, pref: ThemePref) -> ThemeMode {
+    let system = ctx.system_theme();
+    // The registry is read only when egui does not know the OS theme, never on every frame.
+    let os_light = if pref == ThemePref::System && system.is_none() {
+        crate::single_instance::system_uses_light_theme()
+    } else {
+        None
+    };
+    let mode = resolve_theme(pref, system, os_light);
+    let egui_theme = match mode {
+        ThemeMode::Dark => egui::Theme::Dark,
+        ThemeMode::Light => egui::Theme::Light,
+    };
+    if ctx.theme() != egui_theme {
+        ctx.set_theme(egui_theme);
+    }
+    set_mode(mode);
+    mode
+}
+
+/// Applies the dark token values into one egui [`egui::Style`].
 pub fn apply(style: &mut egui::Style) {
+    apply_palette(style, ThemeMode::Dark);
+}
+
+/// Writes the token values of `mode` into one egui [`egui::Style`].
+pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
     use egui::TextStyle;
+    let p = palette_for(mode);
+
     style.text_styles = [
         (TextStyle::Small, font(text::CAPTION)),
         (TextStyle::Body, font(text::BODY)),
@@ -413,70 +656,76 @@ pub fn apply(style: &mut egui::Style) {
     s.text_edit_width = 240.0;
 
     let v = &mut style.visuals;
-    *v = egui::Visuals::dark();
+    *v = match mode {
+        ThemeMode::Dark => egui::Visuals::dark(),
+        ThemeMode::Light => egui::Visuals::light(),
+    };
     v.override_text_color = None;
-    v.weak_text_color = Some(color::TEXT_FAINT);
-    v.panel_fill = color::BG_APP;
-    v.window_fill = color::BG_RAISED;
-    v.window_stroke = Stroke::new(1.0, color::BORDER);
+    v.weak_text_color = Some(p.text_faint);
+    v.panel_fill = p.bg_app;
+    v.window_fill = p.bg_raised;
+    v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(radius::LG);
     v.menu_corner_radius = CornerRadius::same(radius::MD);
     v.window_shadow = Shadow {
         offset: [0, 10],
         blur: 28,
         spread: 0,
-        color: Color32::from_black_alpha(150),
+        color: p.window_shadow,
     };
     v.popup_shadow = Shadow {
         offset: [0, 6],
         blur: 16,
         spread: 0,
-        color: Color32::from_black_alpha(130),
+        color: p.popup_shadow,
     };
-    v.extreme_bg_color = color::BG_INPUT;
-    v.text_edit_bg_color = Some(color::BG_INPUT);
-    v.faint_bg_color = color::BG_PANEL;
-    v.code_bg_color = color::BG_INPUT;
-    v.hyperlink_color = color::ACCENT;
-    v.warn_fg_color = color::WARNING;
-    v.error_fg_color = color::DANGER;
-    v.selection.bg_fill = color::ACCENT_FILL;
-    v.selection.stroke = Stroke::new(1.0, color::ON_ACCENT);
-    v.text_cursor.stroke = Stroke::new(2.0, color::ACCENT);
+    v.extreme_bg_color = p.bg_input;
+    v.text_edit_bg_color = Some(p.bg_input);
+    v.faint_bg_color = p.bg_panel;
+    v.code_bg_color = p.bg_input;
+    v.hyperlink_color = p.accent;
+    v.warn_fg_color = p.warning;
+    v.error_fg_color = p.danger;
+    v.selection.bg_fill = p.accent_fill;
+    v.selection.stroke = Stroke::new(1.0, p.on_accent);
+    v.text_cursor.stroke = Stroke::new(2.0, p.accent);
     v.striped = false;
 
     let r = CornerRadius::same(radius::MD);
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = color::BG_RAISED;
-    w.noninteractive.weak_bg_fill = color::BG_RAISED;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, color::BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, color::TEXT_MUTED);
+    w.noninteractive.bg_fill = p.bg_raised;
+    w.noninteractive.weak_bg_fill = p.bg_raised;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, p.text_muted);
     w.noninteractive.corner_radius = r;
 
-    w.inactive.bg_fill = color::BG_HOVER;
-    w.inactive.weak_bg_fill = color::BG_HOVER;
-    w.inactive.bg_stroke = Stroke::NONE;
-    w.inactive.fg_stroke = Stroke::new(1.0, color::TEXT);
+    w.inactive.bg_fill = p.bg_hover;
+    w.inactive.weak_bg_fill = p.bg_hover;
+    w.inactive.bg_stroke = match mode {
+        ThemeMode::Dark => Stroke::NONE,
+        ThemeMode::Light => Stroke::new(1.0, p.border),
+    };
+    w.inactive.fg_stroke = Stroke::new(1.0, p.text);
     w.inactive.corner_radius = r;
 
-    w.hovered.bg_fill = color::BG_ACTIVE;
-    w.hovered.weak_bg_fill = color::BG_ACTIVE;
-    w.hovered.bg_stroke = Stroke::new(1.0, color::BORDER_STRONG);
-    w.hovered.fg_stroke = Stroke::new(1.5, color::TEXT);
+    w.hovered.bg_fill = p.bg_active;
+    w.hovered.weak_bg_fill = p.bg_active;
+    w.hovered.bg_stroke = Stroke::new(1.0, p.border_strong);
+    w.hovered.fg_stroke = Stroke::new(1.5, p.text);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
 
-    w.active.bg_fill = color::BORDER_STRONG;
-    w.active.weak_bg_fill = color::BORDER_STRONG;
-    w.active.bg_stroke = Stroke::new(2.0, color::ACCENT);
-    w.active.fg_stroke = Stroke::new(1.5, color::TEXT);
+    w.active.bg_fill = p.border_strong;
+    w.active.weak_bg_fill = p.border_strong;
+    w.active.bg_stroke = Stroke::new(2.0, p.accent);
+    w.active.fg_stroke = Stroke::new(1.5, p.text);
     w.active.corner_radius = r;
     w.active.expansion = 0.0;
 
-    w.open.bg_fill = color::BG_ACTIVE;
-    w.open.weak_bg_fill = color::BG_ACTIVE;
-    w.open.bg_stroke = Stroke::new(1.0, color::BORDER_STRONG);
-    w.open.fg_stroke = Stroke::new(1.0, color::TEXT);
+    w.open.bg_fill = p.bg_active;
+    w.open.weak_bg_fill = p.bg_active;
+    w.open.bg_stroke = Stroke::new(1.0, p.border_strong);
+    w.open.fg_stroke = Stroke::new(1.0, p.text);
     w.open.corner_radius = r;
 }
 
@@ -502,48 +751,167 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::color::*;
     use super::*;
 
+    const ALL_PALETTES: [(&str, ThemeMode, &Palette); 2] = [
+        ("dark", ThemeMode::Dark, &DARK),
+        ("light", ThemeMode::Light, &LIGHT),
+    ];
+
     #[test]
-    fn text_tokens_meet_wcag_aa_on_their_surfaces() {
-        for bg in [BG_APP, BG_PANEL, BG_RAISED, BG_INPUT, BG_HOVER] {
-            assert!(contrast(TEXT, bg) >= 7.0, "TEXT on {bg:?}");
-            assert!(contrast(TEXT_MUTED, bg) >= 4.5, "TEXT_MUTED on {bg:?}");
-        }
-        for bg in [BG_APP, BG_PANEL, BG_RAISED, BG_INPUT] {
-            assert!(contrast(TEXT_FAINT, bg) >= 4.5, "TEXT_FAINT on {bg:?}");
-        }
-        for bg in [INFO_BG, WARNING_BG, DANGER_BG] {
-            assert!(contrast(TEXT, bg) >= 4.5, "banner {bg:?}");
+    fn text_tokens_meet_wcag_aa_on_their_surfaces_in_both_palettes() {
+        for (name, _, p) in ALL_PALETTES {
+            for bg in [p.bg_app, p.bg_panel, p.bg_raised, p.bg_input, p.bg_hover] {
+                assert!(
+                    contrast(p.text, bg) >= 7.0,
+                    "{name}: text on {bg:?} = {:.2}",
+                    contrast(p.text, bg)
+                );
+                assert!(
+                    contrast(p.text_muted, bg) >= 4.5,
+                    "{name}: text_muted on {bg:?} = {:.2}",
+                    contrast(p.text_muted, bg)
+                );
+            }
+            for bg in [p.bg_app, p.bg_panel, p.bg_raised, p.bg_input] {
+                assert!(
+                    contrast(p.text_faint, bg) >= 4.5,
+                    "{name}: text_faint on {bg:?} = {:.2}",
+                    contrast(p.text_faint, bg)
+                );
+            }
+            for bg in [p.info_bg, p.warning_bg, p.danger_bg] {
+                assert!(
+                    contrast(p.text, bg) >= 4.5,
+                    "{name}: banner {bg:?} = {:.2}",
+                    contrast(p.text, bg)
+                );
+            }
         }
     }
 
     #[test]
-    fn accent_fill_carries_white_text() {
-        assert!(contrast(ON_ACCENT, ACCENT_FILL) >= 4.5);
-        assert!(contrast(ON_ACCENT, ACCENT_FILL_HOVER) >= 4.5);
-        assert!(contrast(ON_ACCENT, DANGER_FILL) >= 4.5);
-        assert!(contrast(ON_ACCENT, DANGER_FILL_HOVER) >= 4.5);
-    }
-
-    #[test]
-    fn status_text_meets_wcag_aa_on_dialog_surfaces() {
-        for bg in [BG_RAISED, BG_INPUT] {
-            assert!(contrast(ONLINE, bg) >= 4.5, "ONLINE on {bg:?}");
-            assert!(contrast(DANGER, bg) >= 4.5, "DANGER on {bg:?}");
+    fn accent_fill_carries_white_text_in_both_palettes() {
+        for (name, _, p) in ALL_PALETTES {
+            assert!(
+                contrast(p.on_accent, p.accent_fill) >= 4.5,
+                "{name} accent_fill"
+            );
+            assert!(
+                contrast(p.on_accent, p.accent_fill_hover) >= 4.5,
+                "{name} accent_fill_hover"
+            );
+            assert!(
+                contrast(p.on_accent, p.danger_fill) >= 4.5,
+                "{name} danger_fill"
+            );
+            assert!(
+                contrast(p.on_accent, p.danger_fill_hover) >= 4.5,
+                "{name} danger_fill_hover"
+            );
         }
     }
 
     #[test]
-    fn applied_style_uses_aa_weak_text_and_accent_focus_stroke() {
-        let mut style = egui::Style::default();
-        apply(&mut style);
-        let weak = style.visuals.weak_text_color();
-        assert_eq!(weak, TEXT_FAINT);
-        assert!(contrast(weak, BG_RAISED) >= 4.5);
-        assert_eq!(style.visuals.widgets.active.bg_stroke.color, ACCENT);
-        assert!(style.visuals.widgets.active.bg_stroke.width >= 2.0);
+    fn status_text_meets_wcag_aa_on_dialog_surfaces_in_both_palettes() {
+        for (name, _, p) in ALL_PALETTES {
+            for bg in [p.bg_raised, p.bg_input] {
+                assert!(
+                    contrast(p.online, bg) >= 4.5,
+                    "{name}: online on {bg:?} = {:.2}",
+                    contrast(p.online, bg)
+                );
+                assert!(
+                    contrast(p.danger, bg) >= 4.5,
+                    "{name}: danger on {bg:?} = {:.2}",
+                    contrast(p.danger, bg)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn applied_style_uses_aa_weak_text_and_accent_focus_stroke_in_both_palettes() {
+        for (name, mode, p) in ALL_PALETTES {
+            let mut style = egui::Style::default();
+            apply_palette(&mut style, mode);
+            let weak = style.visuals.weak_text_color();
+            assert_eq!(weak, p.text_faint, "{name}");
+            assert!(contrast(weak, p.bg_raised) >= 4.5, "{name}");
+            assert_eq!(
+                style.visuals.widgets.active.bg_stroke.color, p.accent,
+                "{name}"
+            );
+            assert!(
+                style.visuals.widgets.active.bg_stroke.width >= 2.0,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn video_tiles_stay_dark_in_both_modes() {
+        assert_eq!(DARK.bg_tile, LIGHT.bg_tile);
+        assert!(luminance(LIGHT.bg_tile) < 0.02);
+        // Overlays on dark tiles use DARK tokens and pass WCAG AA on bg_tile.
+        for c in [
+            DARK.text,
+            DARK.text_muted,
+            DARK.text_faint,
+            DARK.online,
+            DARK.warning,
+            DARK.danger,
+            DARK.accent,
+        ] {
+            assert!(contrast(c, LIGHT.bg_tile) >= 4.5, "{c:?} on bg_tile");
+        }
+    }
+
+    #[test]
+    fn resolve_theme_follows_preference_then_egui_then_os_registry() {
+        assert_eq!(
+            resolve_theme(ThemePref::Dark, Some(egui::Theme::Light), Some(true)),
+            ThemeMode::Dark
+        );
+        assert_eq!(
+            resolve_theme(ThemePref::Light, Some(egui::Theme::Dark), Some(false)),
+            ThemeMode::Light
+        );
+        assert_eq!(
+            resolve_theme(ThemePref::System, Some(egui::Theme::Light), Some(false)),
+            ThemeMode::Light
+        );
+        assert_eq!(
+            resolve_theme(ThemePref::System, Some(egui::Theme::Dark), Some(true)),
+            ThemeMode::Dark
+        );
+        assert_eq!(
+            resolve_theme(ThemePref::System, None, Some(true)),
+            ThemeMode::Light
+        );
+        assert_eq!(
+            resolve_theme(ThemePref::System, None, Some(false)),
+            ThemeMode::Dark
+        );
+        assert_eq!(
+            resolve_theme(ThemePref::System, None, None),
+            ThemeMode::Dark
+        );
+    }
+
+    #[test]
+    fn sync_theme_switches_egui_visuals_and_active_palette_live() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        assert_eq!(sync_theme(&ctx, ThemePref::Light), ThemeMode::Light);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        assert_eq!(palette().bg_app, LIGHT.bg_app);
+        assert_eq!(ctx.global_style().visuals.panel_fill, LIGHT.bg_app);
+
+        assert_eq!(sync_theme(&ctx, ThemePref::Dark), ThemeMode::Dark);
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+        assert_eq!(palette().bg_app, DARK.bg_app);
+        assert_eq!(ctx.global_style().visuals.panel_fill, DARK.bg_app);
     }
 
     #[test]
@@ -639,30 +1007,52 @@ mod tests {
     }
 
     #[test]
-    fn status_and_focus_colours_are_visible_on_panels() {
+    fn status_and_focus_colours_are_visible_on_panels_in_both_palettes() {
         // Non-text UI components need 3:1 (WCAG 1.4.11).
-        for c in [ACCENT, ONLINE, WARNING, DANGER] {
-            assert!(contrast(c, BG_PANEL) >= 3.0, "{c:?}");
-            assert!(contrast(c, BG_TILE) >= 3.0, "{c:?}");
+        for (name, _, p) in ALL_PALETTES {
+            for c in [p.accent, p.online, p.warning, p.danger] {
+                assert!(
+                    contrast(c, p.bg_panel) >= 3.0,
+                    "{name}: {c:?} on bg_panel = {:.2}",
+                    contrast(c, p.bg_panel)
+                );
+            }
+        }
+        for c in [DARK.accent, DARK.online, DARK.warning, DARK.danger] {
+            assert!(contrast(c, DARK.bg_tile) >= 3.0, "{c:?} on bg_tile");
         }
     }
 
     #[test]
-    fn text_and_status_tokens_meet_wcag_aa_on_app_and_tile_backgrounds() {
-        for bg in [BG_APP, BG_TILE, BG_PANEL, BG_RAISED] {
-            assert!(contrast(TEXT, bg) >= 4.5, "TEXT on {bg:?}");
-            assert!(contrast(TEXT_MUTED, bg) >= 4.5, "TEXT_MUTED on {bg:?}");
-            assert!(contrast(TEXT_FAINT, bg) >= 4.5, "TEXT_FAINT on {bg:?}");
-            assert!(contrast(ERROR, bg) >= 4.5, "ERROR on {bg:?}");
-            assert!(contrast(WARNING, bg) >= 4.5, "WARNING on {bg:?}");
-            assert!(contrast(SUCCESS, bg) >= 4.5, "SUCCESS on {bg:?}");
-            assert!(contrast(RECORDING, bg) >= 4.5, "RECORDING on {bg:?}");
+    fn text_and_status_tokens_meet_wcag_aa_on_app_and_tile_backgrounds_in_both_palettes() {
+        for (name, _, p) in ALL_PALETTES {
+            for bg in [p.bg_app, p.bg_panel, p.bg_raised] {
+                assert!(contrast(p.text, bg) >= 4.5, "{name}: text on {bg:?}");
+                assert!(
+                    contrast(p.text_muted, bg) >= 4.5,
+                    "{name}: text_muted on {bg:?}"
+                );
+                assert!(
+                    contrast(p.text_faint, bg) >= 4.5,
+                    "{name}: text_faint on {bg:?}"
+                );
+                assert!(contrast(p.error, bg) >= 4.5, "{name}: error on {bg:?}");
+                assert!(contrast(p.warning, bg) >= 4.5, "{name}: warning on {bg:?}");
+                assert!(contrast(p.success, bg) >= 4.5, "{name}: success on {bg:?}");
+                assert!(
+                    contrast(p.recording, bg) >= 4.5,
+                    "{name}: recording on {bg:?}"
+                );
+            }
+            assert!(
+                contrast(p.recording, p.recording_bg) >= 4.5,
+                "{name}: recording on recording_bg"
+            );
+            assert!(
+                contrast(p.error, p.danger_bg) >= 4.5,
+                "{name}: error on danger_bg"
+            );
         }
-        assert!(
-            contrast(RECORDING, RECORDING_BG) >= 4.5,
-            "RECORDING on RECORDING_BG"
-        );
-        assert!(contrast(ERROR, DANGER_BG) >= 4.5, "ERROR on DANGER_BG");
     }
 
     #[test]

@@ -32,6 +32,8 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    // Follow Windows UI language for pre-config error boxes.
+    i18n::sync_lang(camdeck_config::model::LanguagePref::System);
 
     // 1. Data directory.
     let dir = match paths::data_dir() {
@@ -55,13 +57,14 @@ fn main() -> ExitCode {
     // 3. Logging (the level from config is read cheaply before the store is shared).
     let store = ConfigStore::new(dir.clone());
     let loaded = store.load_config();
+    i18n::sync_lang(loaded.value.ui.language);
     let _log = logging::init(&dir, loaded.value.log_level.as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "CamDeck starting");
     match run(dir, store, loaded, shell, args.perf_report) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "CamDeck stopped with an error");
-            single_instance::message_box_error("CamDeck", &format!("CamDeck could not start: {e}"));
+            single_instance::message_box_error("CamDeck", &i18n::startup_failed(&e));
             ExitCode::FAILURE
         }
     }
@@ -121,6 +124,7 @@ fn run(
             let ctx = cc.egui_ctx.clone();
             i18n::install_fonts(&ctx);
             camdeck_app::ui::theme::install(&ctx);
+            camdeck_app::ui::theme::sync_theme(&ctx, state.settings.theme);
             let wake = ctx.clone();
             shell.set_wake(Box::new(move || wake.request_repaint()));
             let repaint = ctx.clone();

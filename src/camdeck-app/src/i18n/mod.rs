@@ -1,0 +1,1311 @@
+//! Typed compile-time i18n catalogue (ADR-0014).
+//!
+//! Adding a new language requires one new table module (`i18n/<lang>.rs`), adding its
+//! variant to [`Lang`] / `LanguagePref`, and wiring one match arm in [`tr`]. Every key is
+//! checked exhaustively at compile time.
+
+mod en;
+mod vi;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use eframe::egui;
+
+use camdeck_config::model::LanguagePref;
+use camdeck_core::error::Error;
+use camdeck_media::path::TileView;
+use camdeck_media::session::{Hint, StateKind};
+
+/// Active display language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Lang {
+    Vi = 0,
+    En = 1,
+}
+
+impl Lang {
+    pub const ALL: &'static [Lang] = &[Lang::Vi, Lang::En];
+
+    fn from_u8(v: u8) -> Lang {
+        match v {
+            1 => Lang::En,
+            _ => Lang::Vi,
+        }
+    }
+}
+
+/// Active process language. Defaults to `Vi` so unit tests that do not configure a language
+/// remain deterministic; startup calls [`sync_lang`] before showing any UI.
+static CURRENT_LANG: AtomicU8 = AtomicU8::new(Lang::Vi as u8);
+
+pub fn current() -> Lang {
+    Lang::from_u8(CURRENT_LANG.load(Ordering::Relaxed))
+}
+
+pub fn set_lang(lang: Lang) {
+    CURRENT_LANG.store(lang as u8, Ordering::Relaxed);
+}
+
+/// Resolves a user preference against whether the OS UI language is Vietnamese.
+pub fn resolve(pref: LanguagePref, system_is_vi: bool) -> Lang {
+    match pref {
+        LanguagePref::Vi => Lang::Vi,
+        LanguagePref::En => Lang::En,
+        LanguagePref::System => {
+            if system_is_vi {
+                Lang::Vi
+            } else {
+                Lang::En
+            }
+        }
+    }
+}
+
+/// Detects the Windows UI language (`vi` → Vietnamese, everything else → English).
+pub fn detect_system() -> Lang {
+    resolve(
+        LanguagePref::System,
+        crate::single_instance::system_ui_language_is_vietnamese(),
+    )
+}
+
+/// Resolves `pref` and applies it immediately for all subsequent string lookups.
+pub fn sync_lang(pref: LanguagePref) -> Lang {
+    let lang = resolve(
+        pref,
+        crate::single_instance::system_ui_language_is_vietnamese(),
+    );
+    set_lang(lang);
+    lang
+}
+
+macro_rules! define_keys {
+    ($($variant:ident),* $(,)?) => {
+        /// Every user-visible string key in CamDeck.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Key {
+            $($variant,)*
+        }
+
+        impl Key {
+            pub const ALL: &'static [Key] = &[$(Key::$variant,)*];
+        }
+    };
+}
+
+define_keys! {
+    // Tile status & hints
+    TileHintEncryptionKey,
+    TileHintImageEncryption,
+    TileHintFfmpegMissing,
+    TileHintEnterPassword,
+    TileHintSecretStoreUnavailable,
+    TileHintProviderUnavailable,
+    TileHintLiveNotSupported,
+    TileStateOpening,
+    TileStateReconnecting,
+    TileStatePaused,
+    TileStateClosed,
+    ImageEncryptionDetail,
+    EncryptionKeyDetail,
+    AuthFailedDetail,
+    SecretStoreDetail,
+    ProviderDetail,
+    LiveNotSupportedDetail,
+    FfmpegMissingDetail,
+    OfflineDetail,
+    WaitingForPicture,
+    EnterVerificationCode,
+    OpenBridges,
+    AddLanCamera,
+    AssignCamera,
+    NotInGrid,
+    TilePasswordHint,
+    TileSubmit,
+    PtzProbeFailed,
+    PtzViaCloud,
+
+    // Error kinds (never carry raw error details or secrets)
+    ErrNotSupported,
+    ErrAuth,
+    ErrOffline,
+    ErrTimeout,
+    ErrRateLimited,
+    ErrVendor,
+    ErrIncompatible,
+    ErrProtocol,
+    ErrSecretStoreUnavailable,
+    ErrMedia,
+    ErrIo,
+    ErrInternal,
+
+    // Banners & toasts
+    SnapshotSaved,
+    SnapshotFailed,
+    RecordingSaved,
+    RecordingDiskFull,
+    RecordingIoFailed,
+    SettingsSaveFailed,
+    LayoutSaveFailed,
+    BridgeNotRunning,
+    BridgeNotInstalled,
+    LoginExpired,
+    LoginCheckFields,
+    LoginDone,
+    LoginFailed,
+    LoginRetry,
+    AccountActionFailed,
+    VerifyCodeSaved,
+    VerifyCodeEphemeral,
+    PlaybackListFailed,
+
+    // Startup errors
+    DataDirError,
+    StartupFailed,
+
+    // Common actions & shell chrome
+    AddCamera,
+    ImportCameras,
+    AccountsAndBridges,
+    Settings,
+    Cameras,
+    Snapshot,
+    SnapshotNeedsLive,
+    SnapshotSelectTile,
+    Record,
+    RecordStop,
+    RecordNeedsLive,
+    RecordSelectTile,
+    RecordDir,
+    Playback,
+    PlaybackSoon,
+    PlaybackSelectTile,
+    PlaybackBackToLive,
+    ToggleSidebar,
+    GridLayout,
+    PageOf,
+    PrevPage,
+    NextPage,
+    Fullscreen,
+    ExitFullscreen,
+    RemoveFromGrid,
+    Dismiss,
+    CloseDialog,
+    Cancel,
+    Retry,
+    Save,
+    Close,
+    Apply,
+    ResetDefault,
+    Delete,
+    Confirm,
+    Edit,
+    Refresh,
+    Skip,
+    Submit,
+    EmptyTitle,
+    EmptyDetail,
+    SignInEzviz,
+
+    // PTZ
+    PtzZoomIn,
+    PtzZoomOut,
+    PtzPad,
+    PtzSpeed,
+    PtzSpeedSlow,
+    PtzSpeedMedium,
+    PtzSpeedFast,
+    PtzPreset,
+    PtzPresetNumbered,
+    PtzNoPresets,
+
+    // Playback
+    PlaybackSdBadge,
+    PlaybackViaCloudBadge,
+    PlaybackPrevDay,
+    PlaybackNextDay,
+    PlaybackToday,
+    PlaybackRefresh,
+    PlaybackLoading,
+    PlaybackUnsupportedTitle,
+    PlaybackUnsupportedDetail,
+    PlaybackEmptyTitle,
+    PlaybackEmptyDetail,
+    PlaybackFailedTitle,
+    PlaybackPickSegment,
+    PlaybackPlayLatest,
+    PlaybackSegmentsCount,
+
+    // Verify code dialog
+    VerifyCodeTitle,
+    VerifyCodeDetail,
+    VerifyCodeTooltip,
+    VerifyCodeHint,
+
+    // Settings dialog
+    SettingsAppearance,
+    SettingsLanguage,
+    SettingsTheme,
+    SettingsStorage,
+    SettingsAdvanced,
+    LangSystem,
+    LangVi,
+    LangEn,
+    ThemeSystem,
+    ThemeLight,
+    ThemeDark,
+    SettingsSnapshotsDir,
+    SettingsDirTooltip,
+    SettingsDecode,
+    SettingsDecodeAuto,
+    SettingsDecodeCpu,
+    SettingsDecodeTooltip,
+    SettingsLogLevel,
+    SettingsLogRestartTip,
+    SettingsDataDir,
+    DirRejectedSystemDrive,
+    DirRejectedNotAbsolute,
+
+    // Add / Edit camera dialog
+    AddCamSavedHeading,
+    AddCamScanHeading,
+    AddCamRescan,
+    AddCamScanning,
+    AddCamScanFailed,
+    AddCamScanEmpty,
+    AddCamUse,
+    AddCamDetailsHeading,
+    AddCamEditHeading,
+    AddCamName,
+    AddCamIp,
+    AddCamBrand,
+    AddCamPassword,
+    AddCamPasswordOptional,
+    AddCamAdvanced,
+    AddCamUsername,
+    AddCamRtspPort,
+    AddCamOnvifPort,
+    AddCamMainPath,
+    AddCamSubPath,
+    AddCamPresetHintEzviz,
+    AddCamPresetHintImou,
+    AddCamPresetHintGeneric,
+    AddCamTest,
+    AddCamTesting,
+    AddCamTestOk,
+    AddCamTestFailed,
+    AddCamAdd,
+    AddCamPasswordSection,
+    AddCamNewPasswordHint,
+    AddCamClearPassword,
+    AddCamPasswordSaved,
+    AddCamPasswordCleared,
+    AddCamErrMissingName,
+    AddCamErrMissingHost,
+    AddCamErrBadHost,
+    AddCamErrBadPort,
+    AddCamErrEmptySecret,
+    AddCamErrStore,
+    CapLive,
+    CapLiveStreams,
+    CapSnapshot,
+    CapAudio,
+    CapNone,
+
+    // Bridges dialog
+    BridgesHelper,
+    BridgesNone,
+    BridgeStateNotRunning,
+    BridgeStateStarting,
+    BridgeStateRunning,
+    BridgeStateIncompatible,
+    BridgeStateCrashed,
+    BridgeStateBackoff,
+    BridgeStateDisabled,
+    BridgeDisabledHint,
+    BridgeLogTooltip,
+    BridgeConnect,
+    BridgeDisconnect,
+    BridgeSignOut,
+    BridgeSignIn,
+    CloudOnline,
+    CloudOffline,
+    CloudHasPtz,
+    CloudAdd,
+    CloudAddTooltip,
+    CloudInGrid,
+    CloudMatchesLan,
+    CloudMatchesLanTooltip,
+    CaptchaRefresh,
+    CaptchaUnreadable,
+    CaptchaAlt,
+
+    // Import dialog
+    ImportDialogTitle,
+    ImportHelper,
+    ImportNoScanner,
+    ImportLoadFailed,
+    ImportNotFound,
+    ImportEmpty,
+    ImportColName,
+    ImportColSerial,
+    ImportColIp,
+    ImportIpFoundTip,
+    ImportIpInvalid,
+    ImportScanning,
+    ImportScanFailed,
+    ImportFoundDevices,
+    ImportDetails,
+    ImportSource,
+    ImportPrevious,
+    ImportLayout,
+    ImportPhotoAccepted,
+    ImportPhotoSkipped,
+    ImportSkipReasonCDrive,
+    ImportSkipReasonRelative,
+    ImportActionCount,
+    ImportNeedIpTip,
+}
+
+/// Looks up `key` in a specific language.
+pub fn tr(lang: Lang, key: Key) -> &'static str {
+    match lang {
+        Lang::Vi => vi::lookup(key),
+        Lang::En => en::lookup(key),
+    }
+}
+
+/// Looks up `key` in the active language.
+pub fn t(key: Key) -> &'static str {
+    tr(current(), key)
+}
+
+fn fmt1(lang: Lang, key: Key, k1: &str, v1: &str) -> String {
+    tr(lang, key).replace(k1, v1)
+}
+
+fn fmt2(lang: Lang, key: Key, k1: &str, v1: &str, k2: &str, v2: &str) -> String {
+    tr(lang, key).replace(k1, v1).replace(k2, v2)
+}
+
+/// The text shown over a tile. Empty while the video plays.
+pub fn tile_text_in(lang: Lang, view: &TileView) -> &'static str {
+    match view.hint {
+        Some(Hint::EncryptionKey) => return tr(lang, Key::TileHintEncryptionKey),
+        Some(Hint::ImageEncryption) => return tr(lang, Key::TileHintImageEncryption),
+        Some(Hint::FfmpegMissing) => return tr(lang, Key::TileHintFfmpegMissing),
+        Some(Hint::EnterPassword) => return tr(lang, Key::TileHintEnterPassword),
+        Some(Hint::SecretStoreUnavailable) => return tr(lang, Key::TileHintSecretStoreUnavailable),
+        Some(Hint::ProviderUnavailable) => return tr(lang, Key::TileHintProviderUnavailable),
+        Some(Hint::LiveNotSupported) => return tr(lang, Key::TileHintLiveNotSupported),
+        None => {}
+    }
+    match view.state {
+        StateKind::Opening => tr(lang, Key::TileStateOpening),
+        StateKind::Live | StateKind::Refreshing => "",
+        StateKind::Reconnecting | StateKind::DeviceLost => tr(lang, Key::TileStateReconnecting),
+        StateKind::AuthFailed => tr(lang, Key::TileHintEnterPassword),
+        StateKind::SecretStoreUnavailable => tr(lang, Key::TileHintSecretStoreUnavailable),
+        StateKind::ProviderUnavailable => tr(lang, Key::TileHintProviderUnavailable),
+        StateKind::Paused => tr(lang, Key::TileStatePaused),
+        StateKind::Closed => tr(lang, Key::TileStateClosed),
+    }
+}
+
+pub fn tile_text(view: &TileView) -> &'static str {
+    tile_text_in(current(), view)
+}
+
+/// A short name of an error kind; carries no error details, so no secrets.
+pub fn error_kind_in(lang: Lang, e: &Error) -> &'static str {
+    let key = match e {
+        Error::NotSupported { .. } => Key::ErrNotSupported,
+        Error::Auth { .. } => Key::ErrAuth,
+        Error::Offline { .. } => Key::ErrOffline,
+        Error::Timeout => Key::ErrTimeout,
+        Error::RateLimited { .. } => Key::ErrRateLimited,
+        Error::Vendor { .. } => Key::ErrVendor,
+        Error::Incompatible { .. } => Key::ErrIncompatible,
+        Error::Protocol(_) => Key::ErrProtocol,
+        Error::SecretStoreUnavailable(_) => Key::ErrSecretStoreUnavailable,
+        Error::Media(_) => Key::ErrMedia,
+        Error::Io(_) => Key::ErrIo,
+        Error::Internal(_) => Key::ErrInternal,
+    };
+    tr(lang, key)
+}
+
+pub fn error_kind(e: &Error) -> &'static str {
+    error_kind_in(current(), e)
+}
+
+pub fn snapshot_saved(path: &Path) -> String {
+    fmt1(
+        current(),
+        Key::SnapshotSaved,
+        "{path}",
+        &path.display().to_string(),
+    )
+}
+
+pub fn snapshot_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(lang, Key::SnapshotFailed, "{error}", error_kind_in(lang, e))
+}
+
+pub fn recording_saved(path: &Path) -> String {
+    fmt1(
+        current(),
+        Key::RecordingSaved,
+        "{path}",
+        &path.display().to_string(),
+    )
+}
+
+pub fn recording_failed(e: camdeck_media::recorder::RecordError) -> String {
+    match e {
+        camdeck_media::recorder::RecordError::DiskFull => t(Key::RecordingDiskFull).to_owned(),
+        camdeck_media::recorder::RecordError::Io => t(Key::RecordingIoFailed).to_owned(),
+    }
+}
+
+pub fn settings_save_failed() -> &'static str {
+    t(Key::SettingsSaveFailed)
+}
+
+pub fn layout_save_failed() -> &'static str {
+    t(Key::LayoutSaveFailed)
+}
+
+pub fn bridge_not_running(id: &str) -> String {
+    fmt1(current(), Key::BridgeNotRunning, "{id}", id)
+}
+
+pub fn bridge_not_installed(id: &str) -> String {
+    fmt1(current(), Key::BridgeNotInstalled, "{id}", id)
+}
+
+pub fn login_expired() -> &'static str {
+    t(Key::LoginExpired)
+}
+
+pub fn login_check_fields() -> &'static str {
+    t(Key::LoginCheckFields)
+}
+
+pub fn login_done(id: &str) -> String {
+    fmt1(current(), Key::LoginDone, "{id}", id)
+}
+
+pub fn login_failed(id: &str, e: &Error) -> String {
+    let lang = current();
+    fmt2(
+        lang,
+        Key::LoginFailed,
+        "{id}",
+        id,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn login_retry(id: &str, e: &Error) -> String {
+    let lang = current();
+    fmt2(
+        lang,
+        Key::LoginRetry,
+        "{id}",
+        id,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn captcha_refresh() -> &'static str {
+    t(Key::CaptchaRefresh)
+}
+
+pub fn captcha_unreadable() -> &'static str {
+    t(Key::CaptchaUnreadable)
+}
+
+pub fn captcha_alt() -> &'static str {
+    t(Key::CaptchaAlt)
+}
+
+pub fn account_action_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(
+        lang,
+        Key::AccountActionFailed,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn cloud_online(online: bool) -> &'static str {
+    if online {
+        t(Key::CloudOnline)
+    } else {
+        t(Key::CloudOffline)
+    }
+}
+
+pub fn cloud_has_ptz() -> &'static str {
+    t(Key::CloudHasPtz)
+}
+
+pub fn cloud_add() -> &'static str {
+    t(Key::CloudAdd)
+}
+
+pub fn cloud_add_tooltip() -> &'static str {
+    t(Key::CloudAddTooltip)
+}
+
+pub fn cloud_in_grid() -> &'static str {
+    t(Key::CloudInGrid)
+}
+
+pub fn cloud_matches_lan(lan_name: &str) -> String {
+    fmt1(current(), Key::CloudMatchesLan, "{name}", lan_name)
+}
+
+pub fn cloud_matches_lan_tooltip() -> &'static str {
+    t(Key::CloudMatchesLanTooltip)
+}
+
+pub fn ptz_via_cloud() -> &'static str {
+    t(Key::PtzViaCloud)
+}
+
+pub fn ptz_probe_failed() -> &'static str {
+    t(Key::PtzProbeFailed)
+}
+
+pub fn tile_password_hint() -> &'static str {
+    t(Key::TilePasswordHint)
+}
+
+pub fn tile_submit() -> &'static str {
+    t(Key::TileSubmit)
+}
+
+pub fn image_encryption_detail() -> &'static str {
+    t(Key::ImageEncryptionDetail)
+}
+
+pub fn encryption_key_detail() -> &'static str {
+    t(Key::EncryptionKeyDetail)
+}
+
+pub fn enter_verification_code() -> &'static str {
+    t(Key::EnterVerificationCode)
+}
+
+pub fn verify_code_title() -> &'static str {
+    t(Key::VerifyCodeTitle)
+}
+
+pub fn verify_code_detail() -> &'static str {
+    t(Key::VerifyCodeDetail)
+}
+
+pub fn verify_code_tooltip() -> &'static str {
+    t(Key::VerifyCodeTooltip)
+}
+
+pub fn verify_code_hint() -> &'static str {
+    t(Key::VerifyCodeHint)
+}
+
+pub fn verify_code_submit() -> &'static str {
+    t(Key::Save)
+}
+
+pub fn cancel() -> &'static str {
+    t(Key::Cancel)
+}
+
+pub fn retry() -> &'static str {
+    t(Key::Retry)
+}
+
+pub fn verify_code_saved() -> &'static str {
+    t(Key::VerifyCodeSaved)
+}
+
+pub fn verify_code_ephemeral() -> &'static str {
+    t(Key::VerifyCodeEphemeral)
+}
+
+pub fn auth_failed_detail() -> &'static str {
+    t(Key::AuthFailedDetail)
+}
+
+pub fn secret_store_detail() -> &'static str {
+    t(Key::SecretStoreDetail)
+}
+
+pub fn provider_detail() -> &'static str {
+    t(Key::ProviderDetail)
+}
+
+pub fn live_not_supported_detail() -> &'static str {
+    t(Key::LiveNotSupportedDetail)
+}
+
+pub fn ffmpeg_missing_detail() -> &'static str {
+    t(Key::FfmpegMissingDetail)
+}
+
+pub fn offline_detail() -> &'static str {
+    t(Key::OfflineDetail)
+}
+
+pub fn waiting_for_picture() -> &'static str {
+    t(Key::WaitingForPicture)
+}
+
+pub fn open_bridges() -> &'static str {
+    t(Key::OpenBridges)
+}
+
+pub fn add_lan_camera() -> &'static str {
+    t(Key::AddLanCamera)
+}
+
+pub fn assign_camera() -> &'static str {
+    t(Key::AssignCamera)
+}
+
+pub fn add_camera() -> &'static str {
+    t(Key::AddCamera)
+}
+
+pub fn import_cameras() -> &'static str {
+    t(Key::ImportCameras)
+}
+
+pub fn import_dialog_title() -> &'static str {
+    t(Key::ImportDialogTitle)
+}
+
+pub fn accounts_and_bridges() -> &'static str {
+    t(Key::AccountsAndBridges)
+}
+
+pub fn settings() -> &'static str {
+    t(Key::Settings)
+}
+
+pub fn snapshot() -> &'static str {
+    t(Key::Snapshot)
+}
+
+pub fn snapshot_needs_live() -> &'static str {
+    t(Key::SnapshotNeedsLive)
+}
+
+pub fn page_of(page: usize, pages: usize) -> String {
+    fmt2(
+        current(),
+        Key::PageOf,
+        "{page}",
+        &page.to_string(),
+        "{pages}",
+        &pages.to_string(),
+    )
+}
+
+pub fn not_in_grid() -> &'static str {
+    t(Key::NotInGrid)
+}
+
+pub fn snapshot_select_tile() -> &'static str {
+    t(Key::SnapshotSelectTile)
+}
+
+pub fn record() -> &'static str {
+    t(Key::Record)
+}
+
+pub fn record_stop() -> &'static str {
+    t(Key::RecordStop)
+}
+
+pub fn record_needs_live() -> &'static str {
+    t(Key::RecordNeedsLive)
+}
+
+pub fn record_select_tile() -> &'static str {
+    t(Key::RecordSelectTile)
+}
+
+/// Elapsed recording time on a tile: `mm:ss`, or `h:mm:ss` from one hour.
+pub fn record_elapsed(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+pub fn record_dir() -> &'static str {
+    t(Key::RecordDir)
+}
+
+pub fn playback_soon() -> &'static str {
+    t(Key::PlaybackSoon)
+}
+
+pub fn playback() -> &'static str {
+    t(Key::Playback)
+}
+
+pub fn playback_select_tile() -> &'static str {
+    t(Key::PlaybackSelectTile)
+}
+
+pub fn playback_back_to_live() -> &'static str {
+    t(Key::PlaybackBackToLive)
+}
+
+pub fn playback_sd_badge() -> &'static str {
+    t(Key::PlaybackSdBadge)
+}
+
+pub fn playback_via_cloud_badge() -> &'static str {
+    t(Key::PlaybackViaCloudBadge)
+}
+
+pub fn playback_prev_day() -> &'static str {
+    t(Key::PlaybackPrevDay)
+}
+
+pub fn playback_next_day() -> &'static str {
+    t(Key::PlaybackNextDay)
+}
+
+pub fn playback_today() -> &'static str {
+    t(Key::PlaybackToday)
+}
+
+pub fn playback_refresh() -> &'static str {
+    t(Key::PlaybackRefresh)
+}
+
+pub fn playback_loading() -> &'static str {
+    t(Key::PlaybackLoading)
+}
+
+pub fn playback_unsupported_title() -> &'static str {
+    t(Key::PlaybackUnsupportedTitle)
+}
+
+pub fn playback_unsupported_detail() -> &'static str {
+    t(Key::PlaybackUnsupportedDetail)
+}
+
+pub fn playback_empty_title() -> &'static str {
+    t(Key::PlaybackEmptyTitle)
+}
+
+pub fn playback_empty_detail() -> &'static str {
+    t(Key::PlaybackEmptyDetail)
+}
+
+pub fn playback_failed_title() -> &'static str {
+    t(Key::PlaybackFailedTitle)
+}
+
+pub fn playback_pick_segment() -> &'static str {
+    t(Key::PlaybackPickSegment)
+}
+
+pub fn playback_play_latest() -> &'static str {
+    t(Key::PlaybackPlayLatest)
+}
+
+pub fn playback_segments_count(n: usize) -> String {
+    fmt1(
+        current(),
+        Key::PlaybackSegmentsCount,
+        "{count}",
+        &n.to_string(),
+    )
+}
+
+pub fn playback_list_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(
+        lang,
+        Key::PlaybackListFailed,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn toggle_sidebar() -> &'static str {
+    t(Key::ToggleSidebar)
+}
+
+pub fn grid_layout(cells: u8) -> String {
+    fmt1(current(), Key::GridLayout, "{cells}", &cells.to_string())
+}
+
+pub fn prev_page() -> &'static str {
+    t(Key::PrevPage)
+}
+
+pub fn next_page() -> &'static str {
+    t(Key::NextPage)
+}
+
+pub fn fullscreen() -> &'static str {
+    t(Key::Fullscreen)
+}
+
+pub fn exit_fullscreen() -> &'static str {
+    t(Key::ExitFullscreen)
+}
+
+/// Empties a grid slot; the camera stays configured.
+pub fn remove_from_grid() -> &'static str {
+    t(Key::RemoveFromGrid)
+}
+
+pub fn cameras() -> &'static str {
+    t(Key::Cameras)
+}
+
+pub fn dismiss() -> &'static str {
+    t(Key::Dismiss)
+}
+
+pub fn close_dialog() -> &'static str {
+    t(Key::CloseDialog)
+}
+
+pub fn empty_title() -> &'static str {
+    t(Key::EmptyTitle)
+}
+
+pub fn empty_detail() -> &'static str {
+    t(Key::EmptyDetail)
+}
+
+pub fn sign_in_ezviz() -> &'static str {
+    t(Key::SignInEzviz)
+}
+
+pub fn ptz_zoom_in() -> &'static str {
+    t(Key::PtzZoomIn)
+}
+
+pub fn ptz_zoom_out() -> &'static str {
+    t(Key::PtzZoomOut)
+}
+
+pub fn ptz_pad() -> &'static str {
+    t(Key::PtzPad)
+}
+
+pub fn ptz_speed(label: &str) -> String {
+    fmt1(current(), Key::PtzSpeed, "{label}", label)
+}
+
+pub fn ptz_preset() -> &'static str {
+    t(Key::PtzPreset)
+}
+
+/// A preset the camera gave no name, by its 1-based position.
+pub fn ptz_preset_numbered(n: usize) -> String {
+    fmt1(current(), Key::PtzPresetNumbered, "{n}", &n.to_string())
+}
+
+pub fn ptz_no_presets() -> &'static str {
+    t(Key::PtzNoPresets)
+}
+
+pub fn data_dir_error() -> &'static str {
+    t(Key::DataDirError)
+}
+
+pub fn startup_failed(err: &impl std::fmt::Display) -> String {
+    fmt1(current(), Key::StartupFailed, "{error}", &err.to_string())
+}
+
+pub fn language_pref_label(pref: LanguagePref) -> &'static str {
+    match pref {
+        LanguagePref::System => t(Key::LangSystem),
+        LanguagePref::Vi => t(Key::LangVi),
+        LanguagePref::En => t(Key::LangEn),
+    }
+}
+
+pub fn theme_pref_label(pref: camdeck_config::model::ThemePref) -> &'static str {
+    use camdeck_config::model::ThemePref;
+    match pref {
+        ThemePref::System => t(Key::ThemeSystem),
+        ThemePref::Light => t(Key::ThemeLight),
+        ThemePref::Dark => t(Key::ThemeDark),
+    }
+}
+
+pub fn bridge_backoff(secs: u64) -> String {
+    fmt1(
+        current(),
+        Key::BridgeStateBackoff,
+        "{secs}",
+        &secs.to_string(),
+    )
+}
+
+pub fn bridge_log_tooltip(path: &Path) -> String {
+    fmt1(
+        current(),
+        Key::BridgeLogTooltip,
+        "{path}",
+        &path.display().to_string(),
+    )
+}
+
+pub fn add_cam_scan_failed(err: &str) -> String {
+    fmt1(current(), Key::AddCamScanFailed, "{error}", err)
+}
+
+pub fn add_cam_test_ok(summary: &str) -> String {
+    fmt1(current(), Key::AddCamTestOk, "{summary}", summary)
+}
+
+pub fn add_cam_test_failed(err: &str) -> String {
+    fmt1(current(), Key::AddCamTestFailed, "{error}", err)
+}
+
+pub fn cap_live_streams(streams: &str) -> String {
+    fmt1(current(), Key::CapLiveStreams, "{streams}", streams)
+}
+
+pub fn preset_hint(preset_key: &str) -> Option<&'static str> {
+    match preset_key {
+        "ezviz-h8c" => Some(t(Key::AddCamPresetHintEzviz)),
+        "dahua-imou" => Some(t(Key::AddCamPresetHintImou)),
+        "generic" => Some(t(Key::AddCamPresetHintGeneric)),
+        _ => None,
+    }
+}
+
+pub fn import_load_failed(err: &str) -> String {
+    fmt1(current(), Key::ImportLoadFailed, "{error}", err)
+}
+
+pub fn import_scan_failed(err: &str) -> String {
+    fmt1(current(), Key::ImportScanFailed, "{error}", err)
+}
+
+pub fn import_found_devices(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::ImportFoundDevices,
+        "{count}",
+        &count.to_string(),
+    )
+}
+
+pub fn import_source(path: &Path) -> String {
+    fmt1(
+        current(),
+        Key::ImportSource,
+        "{path}",
+        &path.display().to_string(),
+    )
+}
+
+pub fn import_previous(at: &str) -> String {
+    fmt1(current(), Key::ImportPrevious, "{at}", at)
+}
+
+pub fn import_layout(cells: usize, assigned: usize) -> String {
+    fmt2(
+        current(),
+        Key::ImportLayout,
+        "{cells}",
+        &cells.to_string(),
+        "{assigned}",
+        &assigned.to_string(),
+    )
+}
+
+pub fn import_photo_accepted(path: &Path) -> String {
+    fmt1(
+        current(),
+        Key::ImportPhotoAccepted,
+        "{path}",
+        &path.display().to_string(),
+    )
+}
+
+pub fn import_photo_skipped(path: &Path, reason: &str) -> String {
+    fmt2(
+        current(),
+        Key::ImportPhotoSkipped,
+        "{path}",
+        &path.display().to_string(),
+        "{reason}",
+        reason,
+    )
+}
+
+pub fn import_action_count(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::ImportActionCount,
+        "{count}",
+        &count.to_string(),
+    )
+}
+
+/// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render. If it cannot be
+/// read, logs one warning and keeps egui's default fonts.
+pub fn install_fonts(ctx: &egui::Context) {
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
+    let path = std::path::Path::new(&windir)
+        .join("Fonts")
+        .join("segoeui.ttf");
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "Segoe UI not found; using default fonts");
+            return;
+        }
+    };
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "segoeui".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    defs.families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "segoeui".to_owned());
+    // Monospace keeps its own font first and falls back to Segoe UI for diacritics.
+    defs.families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .push("segoeui".to_owned());
+    ctx.set_fonts(defs);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn placeholders(s: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut rest = s;
+        while let Some(start) = rest.find('{') {
+            rest = &rest[start + 1..];
+            if let Some(end) = rest.find('}') {
+                out.insert(rest[..end].to_owned());
+                rest = &rest[end + 1..];
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_key_has_non_empty_translation_and_matching_placeholders_in_all_languages() {
+        assert!(!Key::ALL.is_empty());
+        for &key in Key::ALL {
+            let vi_str = tr(Lang::Vi, key);
+            let en_str = tr(Lang::En, key);
+            assert!(!vi_str.trim().is_empty(), "missing VI for {key:?}");
+            assert!(!en_str.trim().is_empty(), "missing EN for {key:?}");
+            assert_eq!(
+                placeholders(vi_str),
+                placeholders(en_str),
+                "placeholder mismatch for {key:?}: VI={vi_str:?}, EN={en_str:?}"
+            );
+            for &lang in Lang::ALL {
+                assert!(
+                    !tr(lang, key).trim().is_empty(),
+                    "missing {lang:?} for {key:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn system_language_resolution_maps_vi_to_vi_and_others_to_en() {
+        assert_eq!(resolve(LanguagePref::System, true), Lang::Vi);
+        assert_eq!(resolve(LanguagePref::System, false), Lang::En);
+        assert_eq!(resolve(LanguagePref::Vi, false), Lang::Vi);
+        assert_eq!(resolve(LanguagePref::En, true), Lang::En);
+    }
+
+    #[test]
+    fn vietnamese_catalogue_preserves_diacritics() {
+        let with_diacritics = Key::ALL
+            .iter()
+            .filter(|&&k| !tr(Lang::Vi, k).is_ascii())
+            .count();
+        assert!(
+            with_diacritics > Key::ALL.len() / 2,
+            "expected most Vietnamese strings to carry diacritics, got {with_diacritics}/{}",
+            Key::ALL.len()
+        );
+    }
+
+    #[test]
+    fn snapshot_banners_work_in_both_languages() {
+        let path = Path::new("E:/snaps/cam.jpg");
+        set_lang(Lang::Vi);
+        assert_eq!(
+            snapshot_saved(path),
+            format!("Đã lưu ảnh: {}", path.display())
+        );
+        assert_eq!(
+            snapshot_failed(&Error::Timeout),
+            "Chụp ảnh thất bại: hết thời gian chờ."
+        );
+        set_lang(Lang::En);
+        assert_eq!(
+            snapshot_saved(path),
+            format!("Snapshot saved: {}", path.display())
+        );
+        assert_eq!(
+            snapshot_failed(&Error::Timeout),
+            "Snapshot failed: timed out."
+        );
+        set_lang(Lang::Vi);
+    }
+
+    #[test]
+    fn recording_strings_are_localized() {
+        use camdeck_media::recorder::RecordError;
+        use std::time::Duration;
+        let path = Path::new("E:/rec/cam.mp4");
+        set_lang(Lang::Vi);
+        assert_eq!(
+            recording_saved(path),
+            format!("Đã lưu video: {}", path.display())
+        );
+        assert!(recording_failed(RecordError::DiskFull).contains("ổ đĩa đầy"));
+        assert!(recording_failed(RecordError::Io).starts_with("Ghi hình thất bại"));
+        assert_eq!(record_elapsed(Duration::from_secs(0)), "00:00");
+        assert_eq!(record_elapsed(Duration::from_millis(83_900)), "01:23");
+        assert_eq!(record_elapsed(Duration::from_secs(3_725)), "1:02:05");
+        assert_eq!(record_dir(), "Ghi hình");
+
+        set_lang(Lang::En);
+        assert!(recording_saved(path).starts_with("Video saved:"));
+        assert!(recording_failed(RecordError::DiskFull).contains("disk full"));
+        assert_eq!(record_dir(), "Recordings");
+        set_lang(Lang::Vi);
+    }
+
+    #[test]
+    fn error_kind_hides_details() {
+        let e = Error::Vendor {
+            code: "1".into(),
+            message: "FAKE-PASSWORD".into(),
+        };
+        assert_eq!(error_kind_in(Lang::Vi, &e), "lỗi nhà sản xuất");
+        assert_eq!(error_kind_in(Lang::En, &e), "vendor error");
+        set_lang(Lang::Vi);
+        assert!(!snapshot_failed(&e).contains("FAKE-PASSWORD"));
+        set_lang(Lang::En);
+        assert!(!snapshot_failed(&e).contains("FAKE-PASSWORD"));
+        set_lang(Lang::Vi);
+    }
+
+    #[test]
+    fn cloud_labels_are_localized() {
+        set_lang(Lang::Vi);
+        assert_eq!(cloud_online(true), "Trực tuyến");
+        assert_eq!(cloud_online(false), "Ngoại tuyến");
+        assert_eq!(cloud_has_ptz(), "PTZ");
+        assert_eq!(cloud_add(), "Thêm");
+        assert_eq!(cloud_in_grid(), "Trên lưới");
+        assert!(cloud_matches_lan("Sân sau").contains("Sân sau"));
+        assert_eq!(ptz_via_cloud(), "PTZ qua đám mây EZVIZ");
+
+        set_lang(Lang::En);
+        assert_eq!(cloud_online(true), "Online");
+        assert_eq!(cloud_online(false), "Offline");
+        assert_eq!(cloud_add(), "Add");
+        assert_eq!(cloud_in_grid(), "In grid");
+        assert!(cloud_matches_lan("Backyard").contains("Backyard"));
+        assert_eq!(ptz_via_cloud(), "PTZ via EZVIZ cloud");
+        set_lang(Lang::Vi);
+    }
+
+    /// Every banner the wiring shows never leaks error details or secrets in either language.
+    #[test]
+    fn wiring_banners_are_secret_free_in_all_languages() {
+        let e = Error::Vendor {
+            code: "FAKE-CODE-123".into(),
+            message: "SENTINEL-7f3a9c-DO-NOT-LEAK".into(),
+        };
+        for &lang in Lang::ALL {
+            set_lang(lang);
+            let banners = [
+                settings_save_failed().to_owned(),
+                layout_save_failed().to_owned(),
+                bridge_not_running("fake"),
+                bridge_not_installed("fake"),
+                login_expired().to_owned(),
+                login_check_fields().to_owned(),
+                login_done("fake"),
+                login_failed("fake", &e),
+                login_retry("fake", &e),
+                account_action_failed(&e),
+                playback_list_failed(&e),
+            ];
+            for b in &banners {
+                assert!(
+                    !b.contains("FAKE-CODE-123") && !b.contains("SENTINEL"),
+                    "{lang:?}: {b:?}"
+                );
+            }
+        }
+        set_lang(Lang::Vi);
+        assert_eq!(
+            login_failed("fake", &e),
+            "Đăng nhập fake thất bại: lỗi nhà sản xuất."
+        );
+    }
+
+    #[test]
+    fn encryption_key_and_live_not_supported_hints_are_clear() {
+        let make = |state, hint| TileView {
+            state,
+            path: None,
+            hint: Some(hint),
+            stream: camdeck_core::caps::StreamId::Main,
+        };
+        assert_eq!(
+            tile_text_in(Lang::Vi, &make(StateKind::AuthFailed, Hint::EncryptionKey)),
+            "Sai hoặc thiếu mã xác minh camera"
+        );
+        assert_eq!(
+            tile_text_in(Lang::En, &make(StateKind::AuthFailed, Hint::EncryptionKey)),
+            "Missing or wrong verification code"
+        );
+        let live_vi = tile_text_in(
+            Lang::Vi,
+            &make(StateKind::ProviderUnavailable, Hint::LiveNotSupported),
+        );
+        assert_eq!(live_vi, "Cầu nối này không hỗ trợ xem video trực tiếp");
+        assert!(!live_vi.contains("đang phát triển"), "{live_vi}");
+    }
+}

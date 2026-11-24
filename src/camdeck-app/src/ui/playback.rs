@@ -12,11 +12,11 @@ use time::{
 use camdeck_core::frame::TileSize;
 use camdeck_core::ids::DeviceId;
 
+use super::TileSource;
 use super::grid::physical_size;
 use super::icons::{self, Icon};
 use super::theme::{self, color, radius, size, space, text};
 use super::tile::{self, TileAction};
-use super::{TileSource, primary_button};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
 use crate::state::{AppState, Msg, PlaybackState, PlaybackStatus};
@@ -229,10 +229,11 @@ fn top_bar(
         i18n::playback_sd_badge()
     };
 
+    let p = theme::palette();
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         egui::Frame::new()
-            .fill(color::BG_PANEL)
-            .stroke(Stroke::new(1.0, color::BORDER))
+            .fill(p.bg_panel)
+            .stroke(Stroke::new(1.0, p.border))
             .corner_radius(radius::MD)
             .inner_margin(egui::Margin::symmetric(space::SM as i8, 0))
             .show(ui, |ui| {
@@ -247,23 +248,15 @@ fn top_bar(
                     ui.label(
                         RichText::new(cam_name)
                             .font(theme::font(text::TITLE))
-                            .color(color::TEXT)
+                            .color(p.text)
                             .strong(),
                     );
 
                     badge_pill(
                         ui,
                         badge,
-                        if via_cloud {
-                            color::INFO_BG
-                        } else {
-                            color::BG_ACTIVE
-                        },
-                        if via_cloud {
-                            color::ACCENT
-                        } else {
-                            color::TEXT_MUTED
-                        },
+                        if via_cloud { p.info_bg } else { p.bg_active },
+                        if via_cloud { p.accent } else { p.text_muted },
                     );
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -284,11 +277,7 @@ fn top_bar(
                             egui::Button::new(
                                 RichText::new(i18n::playback_today())
                                     .font(theme::font(text::CAPTION))
-                                    .color(if is_today {
-                                        color::TEXT_FAINT
-                                    } else {
-                                        color::TEXT
-                                    }),
+                                    .color(if is_today { p.text_faint } else { p.text }),
                             )
                             .corner_radius(radius::MD)
                             .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
@@ -321,7 +310,7 @@ fn top_bar(
                         ui.label(
                             RichText::new(format_day(pb.day))
                                 .font(theme::font(text::BODY))
-                                .color(color::TEXT)
+                                .color(p.text)
                                 .strong(),
                         );
 
@@ -349,43 +338,40 @@ fn top_bar(
 }
 
 fn back_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), theme::font(text::BODY), color::TEXT);
+    let p = theme::palette();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::font(text::BODY), p.text);
     let pad = space::SM;
     let icon_w = 14.0;
     let w = pad + icon_w + space::XS + galley.size().x + pad;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if ui.is_rect_visible(rect) {
-        let p = ui.painter();
+        let painter = ui.painter();
         let bg = if resp.is_pointer_button_down_on() {
-            color::BORDER_STRONG
+            p.border_strong
         } else if resp.hovered() {
-            color::BG_HOVER
+            p.bg_hover
         } else {
-            color::TRANSPARENT
+            p.transparent
         };
-        p.rect_filled(rect, egui::CornerRadius::same(radius::MD), bg);
+        painter.rect_filled(rect, egui::CornerRadius::same(radius::MD), bg);
         if resp.has_focus() {
-            p.rect_stroke(
+            painter.rect_stroke(
                 rect,
                 egui::CornerRadius::same(radius::MD),
-                Stroke::new(2.0, color::ACCENT),
+                Stroke::new(2.0, p.accent),
                 egui::StrokeKind::Inside,
             );
         }
-        let fg = if resp.hovered() {
-            color::TEXT
-        } else {
-            color::TEXT_MUTED
-        };
+        let fg = if resp.hovered() { p.text } else { p.text_muted };
         let icon_rect = Rect::from_center_size(
             Pos2::new(rect.left() + pad + icon_w / 2.0, rect.center().y),
             egui::vec2(icon_w, icon_w),
         );
-        icons::paint(p, icon_rect, Icon::ChevronLeft, fg);
-        p.galley(
+        icons::paint(painter, icon_rect, Icon::ChevronLeft, fg);
+        painter.galley(
             Pos2::new(
                 icon_rect.right() + space::XS,
                 rect.center().y - galley.size().y / 2.0,
@@ -663,20 +649,13 @@ fn state_card(
                     ui.add_space(((ui.available_width() - *actions_width) / 2.0).max(0.0));
                     let start = ui.cursor().left();
                     for (i, (label, msg)) in spec.actions.into_iter().enumerate() {
-                        let resp = if i == 0 {
-                            theme::add_kind(
-                                ui,
-                                theme::ButtonKind::Primary,
-                                primary_button(label),
-                                true,
-                            )
+                        let kind = if i == 0 {
+                            theme::ButtonKind::Primary
                         } else {
-                            ui.add(
-                                egui::Button::new(RichText::new(label).color(color::TEXT))
-                                    .corner_radius(radius::MD)
-                                    .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
-                            )
+                            theme::ButtonKind::Secondary
                         };
+                        let btn = theme::button_with_palette(&theme::DARK, kind, label);
+                        let resp = theme::add_kind(ui, kind, btn, true);
                         theme::paint_focus_ring(ui, &resp, radius::MD);
                         if resp.clicked() {
                             msgs.push(msg);
@@ -691,11 +670,12 @@ fn state_card(
 }
 
 fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg> {
+    let p = theme::palette();
     let mut msgs = Vec::new();
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         egui::Frame::new()
-            .fill(color::BG_PANEL)
-            .stroke(Stroke::new(1.0, color::BORDER))
+            .fill(p.bg_panel)
+            .stroke(Stroke::new(1.0, p.border))
             .corner_radius(radius::MD)
             .inner_margin(egui::Margin::symmetric(space::MD as i8, space::SM as i8))
             .show(ui, |ui| {
@@ -706,7 +686,7 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                     ui.label(
                         RichText::new(i18n::playback_segments_count(pb.segments.len()))
                             .font(theme::font(text::CAPTION))
-                            .color(color::TEXT_MUTED),
+                            .color(p.text_muted),
                     );
                     if let Some((from, to)) = pb.playing {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -718,7 +698,7 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                             ui.label(
                                 RichText::new(range)
                                     .font(theme::font(text::CAPTION))
-                                    .color(color::ACCENT)
+                                    .color(p.accent)
                                     .strong(),
                             );
                         });
@@ -740,11 +720,8 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                     let hover_t =
                         pb.day_start_unix + (f64::from(frac) * DAY_SECS as f64).round() as i64;
                     let x = pos.x.clamp(track_rect.left(), track_rect.right());
-                    ui.painter().vline(
-                        x,
-                        track_rect.y_range(),
-                        Stroke::new(1.0, color::TEXT_MUTED),
-                    );
+                    ui.painter()
+                        .vline(x, track_rect.y_range(), Stroke::new(1.0, p.text_muted));
                     resp = resp.on_hover_text(format_hms(hover_t, pb.day_start_unix));
                 }
 
@@ -775,16 +752,8 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                                     format_hm(s, pb.day_start_unix),
                                     format_hm(e, pb.day_start_unix)
                                 );
-                                let fg = if active {
-                                    color::ON_ACCENT
-                                } else {
-                                    color::TEXT
-                                };
-                                let bg = if active {
-                                    color::ACCENT_FILL
-                                } else {
-                                    color::BG_HOVER
-                                };
+                                let fg = if active { p.on_accent } else { p.text };
+                                let bg = if active { p.accent_fill } else { p.bg_hover };
                                 let btn = egui::Button::new(
                                     RichText::new(label)
                                         .font(theme::font(text::CAPTION))
@@ -792,7 +761,7 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                                 )
                                 .fill(bg)
                                 .stroke(if active {
-                                    Stroke::new(1.0, color::ACCENT)
+                                    Stroke::new(1.0, p.accent)
                                 } else {
                                     Stroke::NONE
                                 })
@@ -815,6 +784,7 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
 }
 
 fn paint_ruler(painter: &egui::Painter, rect: Rect) {
+    let p = theme::palette();
     let step = if rect.width() < 480.0 { 6 } else { 3 };
     let mut h = 0;
     while h <= 24 {
@@ -823,7 +793,7 @@ fn paint_ruler(painter: &egui::Painter, rect: Rect) {
         painter.vline(
             x,
             (rect.bottom() - 4.0)..=rect.bottom(),
-            Stroke::new(1.0, color::BORDER_STRONG),
+            Stroke::new(1.0, p.border_strong),
         );
         let align = if h == 0 {
             Align2::LEFT_TOP
@@ -837,19 +807,20 @@ fn paint_ruler(painter: &egui::Painter, rect: Rect) {
             align,
             format!("{h:02}:00"),
             theme::font(10.5),
-            color::TEXT_FAINT,
+            p.text_faint,
         );
         h += step;
     }
 }
 
 fn paint_track(painter: &egui::Painter, track: Rect, pb: &PlaybackState) {
+    let p = theme::palette();
     let r = egui::CornerRadius::same(radius::MD);
-    painter.rect_filled(track, r, color::BG_INPUT);
+    painter.rect_filled(track, r, p.bg_input);
     painter.rect_stroke(
         track,
         r,
-        Stroke::new(1.0, color::BORDER),
+        Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
     );
 
@@ -858,17 +829,17 @@ fn paint_track(painter: &egui::Painter, track: Rect, pb: &PlaybackState) {
     for &(s, e) in &pb.segments {
         let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, s, e);
         let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
-        painter.rect_filled(bar, bar_r, color::ACCENT_FILL);
+        painter.rect_filled(bar, bar_r, p.accent_fill);
     }
 
     if let Some((pf, pt)) = pb.playing {
         let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, pf, pt);
         let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
-        painter.rect_filled(bar, bar_r, color::ACCENT);
+        painter.rect_filled(bar, bar_r, p.accent);
 
         let head_f = ((pf - pb.day_start_unix) as f32 / DAY_SECS as f32).clamp(0.0, 1.0);
         let head_x = inner.left() + head_f * inner.width();
-        painter.vline(head_x, track.y_range(), Stroke::new(2.0, color::ON_ACCENT));
+        painter.vline(head_x, track.y_range(), Stroke::new(2.0, p.text));
     }
 }
 

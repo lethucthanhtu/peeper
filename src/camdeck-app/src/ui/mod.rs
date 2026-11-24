@@ -35,7 +35,7 @@ use camdeck_media::path::TileView;
 use crate::i18n;
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
-use theme::{color, radius, size, space, text};
+use theme::{radius, size, space, text};
 
 /// Services provided by the composition root to the dialog screens.
 pub struct DialogContext<'a> {
@@ -179,11 +179,6 @@ const GRIDS: [(Grid, u8); 4] = [(Grid::G1, 1), (Grid::G4, 4), (Grid::G9, 9), (Gr
 
 const TILE_ACTION: f32 = 26.0;
 
-/// The filled accent button: one per surface, for the main action.
-pub(crate) fn primary_button(label: &str) -> egui::Button<'_> {
-    theme::button(theme::ButtonKind::Primary, label)
-}
-
 /// Draws one frame of the UI and returns the user's messages.
 pub fn draw(
     ui: &mut egui::Ui,
@@ -194,6 +189,10 @@ pub fn draw(
     ui_state: &mut UiState,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
+    i18n::sync_lang(state.settings.language);
+    theme::sync_theme(&ctx, state.settings.theme);
+    let p = theme::palette();
+
     let mut msgs = Vec::new();
     let hidden = grid::hidden_bridge_cameras(state, tiles);
 
@@ -202,8 +201,8 @@ pub fn draw(
         .resizable(false)
         .frame(
             egui::Frame::new()
-                .fill(color::BG_PANEL)
-                .stroke(Stroke::new(1.0, color::BORDER))
+                .fill(p.bg_panel)
+                .stroke(Stroke::new(1.0, p.border))
                 .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
         )
         .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
@@ -214,8 +213,8 @@ pub fn draw(
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(color::BG_PANEL)
-                    .stroke(Stroke::new(1.0, color::BORDER))
+                    .fill(p.bg_panel)
+                    .stroke(Stroke::new(1.0, p.border))
                     .inner_margin(egui::Margin::same(space::SM as i8)),
             )
             .show(ui, |ui| {
@@ -229,7 +228,7 @@ pub fn draw(
     egui::CentralPanel::no_frame()
         .frame(
             egui::Frame::new()
-                .fill(color::BG_APP)
+                .fill(p.bg_app)
                 .inner_margin(egui::Margin::same(GAP as i8)),
         )
         .show(ui, |ui| {
@@ -319,12 +318,12 @@ fn tile_actions(
             } else {
                 (Icon::Fullscreen, i18n::fullscreen())
             };
-            if icons::button_sized(ui, icon, tip, true, false, TILE_ACTION).clicked() {
+            if icons::button_on_dark(ui, icon, tip, true, false, TILE_ACTION).clicked() {
                 out.push(Msg::ToggleFullscreen(tile.slot));
             }
-            out.extend(snapshot::show_sized(ui, state, id, TILE_ACTION));
-            out.extend(record::show_sized(ui, state, id, TILE_ACTION));
-            if icons::button_sized(
+            out.extend(snapshot::show_on_dark(ui, state, id, TILE_ACTION));
+            out.extend(record::show_on_dark(ui, state, id, TILE_ACTION));
+            if icons::button_on_dark(
                 ui,
                 Icon::Playback,
                 i18n::playback(),
@@ -347,6 +346,7 @@ fn tile_actions(
 }
 
 fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
+    let p = theme::palette();
     let mut msgs = Vec::new();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
@@ -365,7 +365,7 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
         ui.label(
             RichText::new("CamDeck")
                 .font(theme::font(text::TITLE))
-                .color(color::TEXT)
+                .color(p.text)
                 .strong(),
         );
         ui.add_space(space::LG);
@@ -396,7 +396,7 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             }
             ui.label(
                 RichText::new(i18n::page_of(state.page + 1, pages))
-                    .color(color::TEXT_MUTED)
+                    .color(p.text_muted)
                     .font(theme::font(text::CAPTION)),
             );
             if icons::button(
@@ -484,8 +484,10 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
 
 /// A group of icon buttons on a sunken track (the grid switch).
 fn segment(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let p = theme::palette();
     egui::Frame::new()
-        .fill(color::BG_INPUT)
+        .fill(p.bg_input)
+        .stroke(Stroke::new(1.0, p.border))
         .corner_radius(radius::MD + 2)
         .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
@@ -499,7 +501,7 @@ fn divider(ui: &mut egui::Ui) {
     ui.painter().vline(
         rect.center().x,
         rect.y_range(),
-        Stroke::new(1.0, color::BORDER),
+        Stroke::new(1.0, theme::palette().border),
     );
 }
 
@@ -526,6 +528,7 @@ fn sidebar(
     hidden: &std::collections::HashSet<DeviceId>,
     selected: &mut Option<DeviceId>,
 ) -> Vec<Msg> {
+    let p = theme::palette();
     let mut msgs = Vec::new();
     let cams: Vec<_> = state
         .cameras
@@ -537,13 +540,13 @@ fn sidebar(
         ui.label(
             RichText::new(i18n::cameras())
                 .font(theme::font(text::CAPTION))
-                .color(color::TEXT_FAINT)
+                .color(p.text_faint)
                 .strong(),
         );
         ui.label(
             RichText::new(cams.len().to_string())
                 .font(theme::font(text::CAPTION))
-                .color(color::TEXT_FAINT),
+                .color(p.text_faint),
         );
     });
     ui.add_space(space::XS);
@@ -563,7 +566,7 @@ fn sidebar(
                     ui,
                     &cam.name,
                     tile::Source::of(cam.provider.as_str()),
-                    tile::status_tone(state.tiles.get(&cam.id)).color(),
+                    tile::status_tone(state.tiles.get(&cam.id)).color_for(p),
                     is_selected,
                     page.is_some(),
                 );
@@ -619,33 +622,30 @@ fn camera_row(
     if !ui.is_rect_visible(rect) {
         return resp;
     }
+    let pal = theme::palette();
     let p = ui.painter();
     let r = egui::CornerRadius::same(radius::MD);
     if selected {
-        p.rect_filled(rect, r, color::BG_ACTIVE);
+        p.rect_filled(rect, r, pal.bg_active);
         p.rect_filled(
             egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 7.0), egui::vec2(3.0, 18.0)),
             1,
-            color::ACCENT,
+            pal.accent,
         );
     } else if resp.hovered() {
-        p.rect_filled(rect, r, color::BG_HOVER);
+        p.rect_filled(rect, r, pal.bg_hover);
     }
     if resp.has_focus() {
         p.rect_stroke(
             rect,
             r,
-            Stroke::new(2.0, color::ACCENT),
+            Stroke::new(2.0, pal.accent),
             egui::StrokeKind::Inside,
         );
     }
     p.circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 4.0, dot);
 
-    let badge_text = p.layout_no_wrap(
-        source.label().to_owned(),
-        theme::font(10.5),
-        color::TEXT_MUTED,
-    );
+    let badge_text = p.layout_no_wrap(source.label().to_owned(), theme::font(10.5), pal.text_muted);
     let badge = egui::Rect::from_center_size(
         egui::pos2(
             rect.right() - 8.0 - (badge_text.size().x + 10.0) / 2.0,
@@ -656,13 +656,13 @@ fn camera_row(
     p.rect_stroke(
         badge,
         radius::SM,
-        Stroke::new(1.0, color::BORDER_STRONG),
+        Stroke::new(1.0, pal.border_strong),
         egui::StrokeKind::Inside,
     );
     p.galley(
         badge.center() - badge_text.size() / 2.0,
         badge_text,
-        color::TEXT_MUTED,
+        pal.text_muted,
     );
 
     let name_left = rect.left() + 26.0;
@@ -670,11 +670,7 @@ fn camera_row(
         name.to_owned(),
         egui::TextFormat::simple(
             theme::font(text::BODY),
-            if in_grid {
-                color::TEXT
-            } else {
-                color::TEXT_MUTED
-            },
+            if in_grid { pal.text } else { pal.text_muted },
         ),
     );
     job.wrap =
@@ -683,7 +679,7 @@ fn camera_row(
     p.galley(
         egui::pos2(name_left, rect.center().y - galley.size().y / 2.0),
         galley,
-        color::TEXT,
+        pal.text,
     );
     resp
 }
@@ -694,23 +690,24 @@ fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if ui.is_rect_visible(rect) {
+        let pal = theme::palette();
         let p = ui.painter();
         let r = egui::CornerRadius::same(radius::MD);
         if resp.hovered() {
-            p.rect_filled(rect, r, color::BG_HOVER);
+            p.rect_filled(rect, r, pal.bg_hover);
         }
         if resp.has_focus() {
             p.rect_stroke(
                 rect,
                 r,
-                Stroke::new(2.0, color::ACCENT),
+                Stroke::new(2.0, pal.accent),
                 egui::StrokeKind::Inside,
             );
         }
         let fg = if resp.hovered() {
-            color::TEXT
+            pal.text
         } else {
-            color::TEXT_MUTED
+            pal.text_muted
         };
         let icon_rect = egui::Rect::from_center_size(
             egui::pos2(rect.left() + 16.0, rect.center().y),
@@ -730,6 +727,7 @@ fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
 
 /// First run: no camera yet. Three ways in, the LAN one first.
 fn empty_state(ui: &mut egui::Ui, row_width: &mut f32) -> Vec<Msg> {
+    let pal = theme::palette();
     let mut msgs = Vec::new();
     let area = ui.available_rect_before_wrap();
     let card = egui::Rect::from_center_size(
@@ -742,12 +740,12 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32) -> Vec<Msg> {
             .layout(Layout::top_down(Align::Center)),
         |ui| {
             let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), Sense::hover());
-            icons::paint(ui.painter(), icon_rect, Icon::Video, color::TEXT_FAINT);
+            icons::paint(ui.painter(), icon_rect, Icon::Video, pal.text_faint);
             ui.add_space(space::MD);
             ui.label(
                 RichText::new(i18n::empty_title())
                     .font(theme::font(text::HEADING))
-                    .color(color::TEXT)
+                    .color(pal.text)
                     .strong(),
             );
             ui.add_space(space::XS);
@@ -755,7 +753,7 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32) -> Vec<Msg> {
                 egui::Label::new(
                     RichText::new(i18n::empty_detail())
                         .font(theme::font(text::BODY))
-                        .color(color::TEXT_MUTED),
+                        .color(pal.text_muted),
                 )
                 .halign(Align::Center)
                 .wrap(),
@@ -803,6 +801,7 @@ fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
     if state.banners.is_empty() {
         return msgs;
     }
+    let pal = theme::palette();
     egui::Area::new(egui::Id::unique("camdeck.toasts"))
         .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-space::LG, -space::LG))
         .order(egui::Order::Foreground)
@@ -826,7 +825,7 @@ fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
                             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                                 let close = ui.add(
                                     egui::Button::new(
-                                        RichText::new(i18n::dismiss()).color(color::TEXT),
+                                        RichText::new(i18n::dismiss()).color(pal.text),
                                     )
                                     .small(),
                                 );
@@ -836,7 +835,7 @@ fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
                                     ui.add(
-                                        egui::Label::new(RichText::new(&b.text).color(color::TEXT))
+                                        egui::Label::new(RichText::new(&b.text).color(pal.text))
                                             .wrap(),
                                     );
                                 });
@@ -849,10 +848,11 @@ fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
 }
 
 fn toast_colors(kind: BannerKind) -> (Color32, Color32) {
+    let p = theme::palette();
     match kind {
-        BannerKind::Info => (color::INFO_BG, color::ACCENT),
-        BannerKind::Warning => (color::WARNING_BG, color::WARNING),
-        BannerKind::Error => (color::DANGER_BG, color::DANGER),
+        BannerKind::Info => (p.info_bg, p.accent),
+        BannerKind::Warning => (p.warning_bg, p.warning),
+        BannerKind::Error => (p.danger_bg, p.danger),
     }
 }
 
@@ -870,15 +870,16 @@ fn verify_code_dialog(
     id: &DeviceId,
     mem: &mut VerifyCodeState,
 ) -> Vec<Msg> {
+    let pal = theme::palette();
     let mut msgs = Vec::new();
     let popup_was_open = egui::Popup::is_any_open(ui.ctx());
     let cam_name = state.camera(id).map_or(id.as_str(), |c| c.name.as_str());
 
-    ui.set_max_width(360.0);
+    ui.set_max_width(340.0);
     ui.label(
         RichText::new(cam_name)
             .font(theme::font(text::BODY))
-            .color(color::TEXT)
+            .color(pal.text)
             .strong(),
     );
     ui.add_space(space::XS);
@@ -886,17 +887,20 @@ fn verify_code_dialog(
         egui::Label::new(
             RichText::new(i18n::verify_code_detail())
                 .font(theme::font(text::BODY))
-                .color(color::TEXT_MUTED),
+                .color(pal.text_muted),
         )
         .wrap(),
-    );
+    )
+    .on_hover_text(i18n::verify_code_tooltip());
     ui.add_space(space::MD);
-    let edit = ui.add(
-        egui::TextEdit::singleline(&mut mem.buf)
-            .password(true)
-            .hint_text(i18n::verify_code_hint())
-            .desired_width(f32::INFINITY),
-    );
+    let edit = ui
+        .add(
+            egui::TextEdit::singleline(&mut mem.buf)
+                .password(true)
+                .hint_text(i18n::verify_code_hint())
+                .desired_width(f32::INFINITY),
+        )
+        .on_hover_text(i18n::verify_code_tooltip());
     theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
     let field_enter = theme::text_edit_enter(ui, &edit);
     let can_submit = !mem.buf.trim().is_empty();
@@ -932,24 +936,25 @@ fn dialog(
     let Some(which) = state.dialogs.open.clone() else {
         return msgs;
     };
+    let pal = theme::palette();
     let popup_was_open = egui::Popup::is_any_open(ctx);
-    let title = match which {
-        Dialog::Settings => i18n::settings(),
-        Dialog::AddCamera => i18n::add_camera(),
-        Dialog::Import => i18n::import_cameras(),
-        Dialog::Bridges => i18n::accounts_and_bridges(),
-        Dialog::VerifyCode(_) => i18n::verify_code_title(),
+    let (stable_id, title) = match which {
+        Dialog::Settings => ("settings", i18n::settings()),
+        Dialog::AddCamera => ("add_camera", i18n::add_camera()),
+        Dialog::Import => ("import", i18n::import_dialog_title()),
+        Dialog::Bridges => ("bridges", i18n::accounts_and_bridges()),
+        Dialog::VerifyCode(_) => ("verify_code", i18n::verify_code_title()),
     };
     let mut open = true;
     egui::Window::new(title)
-        .id(egui::Id::unique(("camdeck.dialog", title)))
+        .id(egui::Id::unique(("camdeck.dialog", stable_id)))
         .title_bar(false)
         .collapsible(false)
         .pivot(Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
         .frame(
             egui::Frame::window(&ctx.global_style())
-                .fill(color::BG_RAISED)
+                .fill(pal.bg_raised)
                 .inner_margin(egui::Margin::same(space::LG as i8)),
         )
         .show(ctx, |ui| {
@@ -957,7 +962,7 @@ fn dialog(
                 ui.label(
                     RichText::new(title)
                         .font(theme::font(text::TITLE))
-                        .color(color::TEXT)
+                        .color(pal.text)
                         .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1027,9 +1032,16 @@ mod tests {
 
     #[test]
     fn toasts_use_the_status_palette() {
-        assert_eq!(toast_colors(BannerKind::Error).1, color::DANGER);
-        assert_eq!(toast_colors(BannerKind::Warning).1, color::WARNING);
-        assert_eq!(toast_colors(BannerKind::Info).1, color::ACCENT);
+        theme::set_mode(theme::ThemeMode::Dark);
+        assert_eq!(toast_colors(BannerKind::Error).1, theme::DARK.danger);
+        assert_eq!(toast_colors(BannerKind::Warning).1, theme::DARK.warning);
+        assert_eq!(toast_colors(BannerKind::Info).1, theme::DARK.accent);
+
+        theme::set_mode(theme::ThemeMode::Light);
+        assert_eq!(toast_colors(BannerKind::Error).1, theme::LIGHT.danger);
+        assert_eq!(toast_colors(BannerKind::Warning).1, theme::LIGHT.warning);
+        assert_eq!(toast_colors(BannerKind::Info).1, theme::LIGHT.accent);
+        theme::set_mode(theme::ThemeMode::Dark);
     }
 
     #[test]

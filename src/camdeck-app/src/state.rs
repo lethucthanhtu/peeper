@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use camdeck_config::import_done::ImportDone;
-use camdeck_config::model::{BridgeConfig, CameraConfig, Config, Grid, Layout};
+use camdeck_config::model::{
+    BridgeConfig, CameraConfig, Config, Grid, LanguagePref, Layout, ThemePref,
+};
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{DecodeMode, StreamId};
 use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
@@ -132,6 +134,8 @@ pub struct PlaybackState {
 /// Settings that are saved to `config.toml`, plus the default snapshot folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsView {
+    pub language: LanguagePref,
+    pub theme: ThemePref,
     pub decode: DecodeMode,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
@@ -197,6 +201,8 @@ pub enum Msg {
     OpenImport,
     OpenBridges,
     CloseDialog,
+    SetLanguage(LanguagePref),
+    SetTheme(ThemePref),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
@@ -317,6 +323,8 @@ impl AppState {
             tiles: HashMap::new(),
             dialogs: Dialogs::default(),
             settings: SettingsView {
+                language: config.ui.language,
+                theme: config.ui.theme,
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
@@ -348,6 +356,8 @@ impl AppState {
             bridges: self.settings.bridges.clone(),
             ..Config::default()
         };
+        c.ui.language = self.settings.language;
+        c.ui.theme = self.settings.theme;
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
@@ -664,6 +674,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::CloseDialog => {
             state.dialogs.open = None;
             Vec::new()
+        }
+        Msg::SetLanguage(language) => {
+            state.settings.language = language;
+            crate::i18n::sync_lang(language);
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetTheme(theme) => {
+            state.settings.theme = theme;
+            vec![Effect::SaveConfig]
         }
         Msg::SetDecodeMode(mode) => {
             state.settings.decode = mode;

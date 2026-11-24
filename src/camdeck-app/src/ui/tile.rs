@@ -13,14 +13,11 @@ use camdeck_media::path::{DecodePath, TileView};
 use camdeck_media::session::{Hint, StateKind};
 
 use super::icons::{self, Icon};
-use super::theme::{color, radius, size, space, text};
+use super::theme::{self, Palette, color, radius, size, space, text};
 use crate::i18n;
 use crate::state::Msg;
 
-const RETRY: &str = "Thử lại";
-const PASSWORD_HINT: &str = "Nhập mật khẩu cho phiên này";
-const SUBMIT: &str = "Xác nhận";
-/// Shown when the camera's capability probe could not tell whether it has PTZ.
+/// Shown when the camera's capability probe could not tell whether it has PTZ (Vietnamese default).
 pub const PTZ_PROBE_FAILED: &str = "Không dò được PTZ";
 
 /// What the grid knows about one tile this frame.
@@ -81,12 +78,16 @@ pub enum Tone {
 
 impl Tone {
     pub fn color(self) -> Color32 {
+        self.color_for(&theme::DARK)
+    }
+
+    pub fn color_for(self, p: &Palette) -> Color32 {
         match self {
-            Tone::Online => color::ONLINE,
-            Tone::Busy => color::WARNING,
-            Tone::Info => color::ACCENT,
-            Tone::Danger => color::DANGER,
-            Tone::Offline => color::OFFLINE,
+            Tone::Online => p.online,
+            Tone::Busy => p.warning,
+            Tone::Info => p.accent,
+            Tone::Danger => p.danger,
+            Tone::Offline => p.offline,
         }
     }
 }
@@ -118,7 +119,7 @@ pub enum TileAction {
 impl TileAction {
     pub fn label(self) -> &'static str {
         match self {
-            TileAction::Retry => RETRY,
+            TileAction::Retry => i18n::retry(),
             TileAction::EnterVerificationCode => i18n::enter_verification_code(),
             TileAction::OpenBridges => i18n::open_bridges(),
             TileAction::AddCamera => i18n::add_lan_camera(),
@@ -249,7 +250,7 @@ pub fn ptz_hint(input: &TileInput<'_>) -> Option<&'static str> {
     if input.ptz_via_cloud {
         return Some(crate::i18n::ptz_via_cloud());
     }
-    input.ptz_probe_failed.then_some(PTZ_PROBE_FAILED)
+    input.ptz_probe_failed.then(crate::i18n::ptz_probe_failed)
 }
 
 pub fn needs_retry(state: StateKind) -> bool {
@@ -313,8 +314,9 @@ pub fn outline(selected: bool, hovered: bool) -> Option<Stroke> {
     }
 }
 
-/// An empty slot: a dashed frame and, on hover, "+ Gán camera". Returns its response.
+/// An empty slot: follows the active theme; on hover, "+ Assign camera". Returns its response.
 pub fn empty(ui: &mut egui::Ui, rect: Rect, id: egui::Id, can_assign: bool) -> egui::Response {
+    let p = theme::palette();
     let sense = if can_assign {
         egui::Sense::click()
     } else {
@@ -323,17 +325,23 @@ pub fn empty(ui: &mut egui::Ui, rect: Rect, id: egui::Id, can_assign: bool) -> e
     let resp = ui.interact(rect, id, sense);
     let painter = ui.painter_at(rect);
     let r = egui::CornerRadius::same(radius::SM);
-    painter.rect_filled(rect, r, color::BG_PANEL);
+    painter.rect_filled(rect, r, p.bg_panel);
+    painter.rect_stroke(
+        rect,
+        r,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
     if !can_assign {
         return resp;
     }
     let hot = resp.hovered() || resp.has_focus();
-    let fg = if hot { color::TEXT } else { color::TEXT_FAINT };
+    let fg = if hot { p.text } else { p.text_faint };
     if hot {
         painter.rect_stroke(
             rect.shrink(1.0),
             r,
-            Stroke::new(1.0, color::BORDER_STRONG),
+            Stroke::new(1.0, p.border_strong),
             egui::StrokeKind::Inside,
         );
     }
@@ -567,11 +575,19 @@ fn card(
                     let field = ui.add(
                         egui::TextEdit::singleline(password)
                             .password(true)
-                            .hint_text(PASSWORD_HINT)
+                            .hint_text(i18n::tile_password_hint())
                             .desired_width(field_w),
                     );
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button(SUBMIT).clicked() || enter {
+                    if ui
+                        .add(theme::button_with_palette(
+                            &theme::DARK,
+                            theme::ButtonKind::Secondary,
+                            i18n::tile_submit(),
+                        ))
+                        .clicked()
+                        || enter
+                    {
                         msgs.extend(submit_password(input.id, password));
                     }
                 });
@@ -579,13 +595,13 @@ fn card(
             if !o.actions.is_empty() {
                 ui.horizontal(|ui| {
                     for (i, a) in o.actions.iter().enumerate() {
-                        let resp = if i == 0 {
-                            let b = super::primary_button(a.label());
-                            super::theme::add_kind(ui, super::theme::ButtonKind::Primary, b, true)
+                        let kind = if i == 0 {
+                            theme::ButtonKind::Primary
                         } else {
-                            ui.add(egui::Button::new(a.label()))
+                            theme::ButtonKind::Secondary
                         };
-                        if resp.clicked() {
+                        let b = theme::button_with_palette(&theme::DARK, kind, a.label());
+                        if theme::add_kind(ui, kind, b, true).clicked() {
                             msgs.push(a.msg(input.id));
                         }
                     }
