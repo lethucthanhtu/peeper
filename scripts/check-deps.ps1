@@ -34,4 +34,9 @@ $lines = Get-Tree @('-p', 'camdeck-bridge-ezviz', '-e', 'normal', '--prefix', 'n
 $bad = $lines | Where-Object { $_ -match '^camdeck-' -and $_ -notmatch '^camdeck-bridge-ezviz ' -and $_ -notmatch '^camdeck-bridge ' } | Sort-Object -Unique
 if ($bad) { throw "camdeck-bridge-ezviz pulls in: $($bad -join ', ')" }
 
+# 6. The 32-bit ezviz-cas helper (helpers\ezviz-cas, own workspace) ships next to the bridge and
+# is never linked into the app: camdeck-app's normal tree must not contain it.
+$lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
+if ($lines | Where-Object { $_ -match '^ezviz-cas[ -]' }) { throw 'camdeck-app depends on ezviz-cas' }
+
 Write-Host 'check-deps: OK'

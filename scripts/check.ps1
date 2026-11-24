@@ -34,6 +34,18 @@ Invoke-Step 'build test binaries' {
     if ($LASTEXITCODE -ne 0) { return }
     cargo build -p camdeck-bridge-ezviz
 }
+# The 32-bit ezviz-cas helper is its own workspace (not covered by --workspace above); package.ps1
+# copies its exe into bridges\ezviz.
+Invoke-Step 'ezviz-cas helper (i686)' {
+    $m = Join-Path $repo 'helpers\ezviz-cas\Cargo.toml'
+    cargo fmt --manifest-path $m -- --check
+    if ($LASTEXITCODE -ne 0) { return }
+    cargo clippy --manifest-path $m --target i686-pc-windows-msvc --all-targets -- -D warnings
+    if ($LASTEXITCODE -ne 0) { return }
+    cargo test --manifest-path $m --target i686-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { return }
+    cargo build --manifest-path $m --target i686-pc-windows-msvc
+}
 Invoke-Step 'package layout (debug)' { & (Join-Path $PSScriptRoot 'package.ps1') -Profile debug -NoBuild; $global:LASTEXITCODE = 0 }
 Invoke-Step 'ezviz conformance' {
     $debugDir = Join-Path $env:CARGO_TARGET_DIR 'debug'

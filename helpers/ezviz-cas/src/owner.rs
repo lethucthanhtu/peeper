@@ -216,7 +216,7 @@ fn steps(args: &Args, run: &mut Run) -> Result<(), String> {
         }
     };
 
-    let url = crate::cloud::live_url(&server, &res, &token, now_ms());
+    let url = crate::cloud::live_url(&server, &res, &token, 1, now_ms());
     run.keep(&url);
     let live = stream(
         run,

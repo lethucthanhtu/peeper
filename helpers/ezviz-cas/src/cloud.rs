@@ -653,8 +653,19 @@ pub fn b64url_decode(s: &str) -> Option<Vec<u8>> {
 
 /// `ysproto://host:port/live?...` for the VTM stream-info request. Parameters from
 /// `streamBizUrl` come first; the fixed keys override them in place (Python dict order).
-pub fn live_url(server: &VtmServer, res: &Resource, token: &Secret, timestamp_ms: u64) -> Secret {
-    ysproto(server, "live", &live_params(res, token, timestamp_ms, 9))
+/// `stream` is the quality: 1 = main, 2 = sub.
+pub fn live_url(
+    server: &VtmServer,
+    res: &Resource,
+    token: &Secret,
+    stream: u8,
+    timestamp_ms: u64,
+) -> Secret {
+    ysproto(
+        server,
+        "live",
+        &live_params(res, token, stream, timestamp_ms, 9),
+    )
 }
 
 /// SD-card playback selector (pyEzvizApi `build_vtm_playback_url`): the live parameters with
@@ -669,7 +680,7 @@ pub fn playback_url(
     lid: Option<&str>,
     timestamp_ms: u64,
 ) -> Secret {
-    let mut p = live_params(res, token, timestamp_ms, 3);
+    let mut p = live_params(res, token, 1, timestamp_ms, 3);
     p.retain(|(k, _)| k != "vip");
     let rnd = (timestamp_ms & 0x7fff_ffff).to_string();
     let mut extra = vec![
@@ -689,6 +700,7 @@ pub fn playback_url(
 fn live_params(
     res: &Resource,
     token: &Secret,
+    stream: u8,
     timestamp_ms: u64,
     client_type: u32,
 ) -> Vec<(String, String)> {
@@ -696,7 +708,7 @@ fn live_params(
     let fixed = [
         ("dev", res.serial.clone()),
         ("chn", res.channel.to_string()),
-        ("stream", "1".into()),
+        ("stream", stream.to_string()),
         ("cln", client_type.to_string()),
         ("isp", "0".into()),
         ("auth", "1".into()),
@@ -1049,12 +1061,17 @@ mod tests {
             }
         );
         assert!(p.vtm_for("R2").is_none(), "invalid port dropped");
-        let url = live_url(s, r, &Secret::new("TOK EN"), 1700000000000);
+        let url = live_url(s, r, &Secret::new("TOK EN"), 1, 1700000000000);
         assert_eq!(
             url.expose(),
             "ysproto://vtm.example:8554/live?biz=4&chn=1&pd=a+b&dev=BC1234567&stream=1&cln=9&isp=0&auth=1&ssn=TOK+EN&vip=0&timestamp=1700000000000"
         );
         assert_eq!(format!("{url:?}"), "<redacted>");
+        let sub = live_url(s, r, &Secret::new("TOK EN"), 2, 1700000000000);
+        assert_eq!(
+            sub.expose(),
+            "ysproto://vtm.example:8554/live?biz=4&chn=1&pd=a+b&dev=BC1234567&stream=2&cln=9&isp=0&auth=1&ssn=TOK+EN&vip=0&timestamp=1700000000000"
+        );
         let pb = playback_url(
             s,
             r,

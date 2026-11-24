@@ -5,10 +5,14 @@
 //!
 //! ```json
 //! {"api_host": "...", "session_id": "...", "feature_code": "...", "serial": "...",
-//!  "channel": 1, "key": "<encryptkey, optional>", "pipe": "\\\\.\\pipe\\camdeck-..."}
+//!  "channel": 1, "stream": 1, "key": "<encryptkey, optional>", "pipe": "\\\\.\\pipe\\camdeck-..."}
 //! ```
 //!
+//! `stream` is the live quality, integer 1 = main (default) or 2 = sub; anything else is a bad
+//! request. Playback always uses 1.
+//!
 //! - `live` writes §7.3 records to `pipe` (or stdout) until the stream ends or the pipe closes.
+//!   With a `pipe`, nothing goes to stdout; the process exits 0 when the pipe reader closes.
 //! - `playback --begin UNIX --end UNIX` does the same for an SD-card range. Seek is a new
 //!   `playback` with a new range, and stop means closing the pipe or ending the process, as the
 //!   VTM protocol has no in-stream seek (docs/recon/ezviz-netstream-re.md §VTM).
@@ -38,6 +42,8 @@ pub struct Request {
     pub feature_code: String,
     pub serial: String,
     pub channel: u32,
+    /// Live quality: 1 = main, 2 = sub.
+    pub stream: u8,
     pub key: Option<Secret>,
     pub pipe: Option<String>,
 }
@@ -60,6 +66,13 @@ impl Request {
                 .and_then(Value::as_u64)
                 .and_then(|c| u32::try_from(c).ok())
                 .unwrap_or(1),
+            stream: match v.get("stream") {
+                None => 1,
+                Some(x) => match x.as_u64() {
+                    Some(n @ (1 | 2)) => n as u8,
+                    _ => return Err("stream"),
+                },
+            },
             key: s("key").map(Secret::new),
             pipe: s("pipe").map(str::to_string),
         })
@@ -163,7 +176,7 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         None => cloud.encrypt_key(&res.serial).ok(),
     };
     let url = match &range {
-        None => live_url(&server, &res, &token, now_ms()),
+        None => live_url(&server, &res, &token, req.stream, now_ms()),
         Some(r) => playback_url(
             &server,
             &res,
@@ -257,6 +270,25 @@ mod tests {
             (d.channel, d.key.is_none(), d.pipe.is_none()),
             (1, true, true)
         );
+        assert_eq!(d.stream, 1, "main stream by default");
+    }
+
+    #[test]
+    fn request_stream_is_one_or_two() {
+        let with = |stream: &str| {
+            Request::parse(&format!(
+                r#"{{"api_host":"a","session_id":"s","feature_code":"f","serial":"C"{stream}}}"#
+            ))
+        };
+        assert_eq!(with(r#","stream":1"#).unwrap().stream, 1);
+        assert_eq!(with(r#","stream":2"#).unwrap().stream, 2);
+        for bad in ["0", "3", "-1", "1.5", r#""2""#, "null", "true", "256"] {
+            assert_eq!(
+                with(&format!(r#","stream":{bad}"#)).err(),
+                Some("stream"),
+                "stream {bad}"
+            );
+        }
     }
 
     #[test]
@@ -384,6 +416,22 @@ mod tests {
         let net = server(chan::PLAYBACK, &aus, &PLAYBACK_TRAILER);
         pump(net, Box::new(out.clone()), &url(), true, None).unwrap();
         assert!(out.buf.borrow().len() < 2000);
+
+        // Reader gone before the first record, live and playback alike: still a clean end.
+        for playback in [false, true] {
+            let out = Out {
+                fail_after: Some(0),
+                ..Out::default()
+            };
+            let ch = if playback {
+                chan::PLAYBACK
+            } else {
+                chan::STREAM
+            };
+            let net = server(ch, &aus, &[]);
+            pump(net, Box::new(out.clone()), &url(), playback, None).unwrap();
+            assert!(out.buf.borrow().is_empty());
+        }
 
         let net = server(chan::ENC_STREAM, &aus, &[]);
         let e = pump(net, Box::new(Out::default()), &url(), true, None).unwrap_err();
