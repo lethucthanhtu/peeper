@@ -3,7 +3,7 @@
 #   <target>\<profile>\bridges\<id>\bridge.toml
 #   <target>\<profile>\bridges\<id>\<exec from bridge.toml>
 #   <target>\<profile>\bridges\<id>\<helper exes>   (see below)
-# Bridges are the workspace crates with a bridge.toml (scripts\bridges.ps1, ADR-0017). A bridge
+# Bridges are the workspace crates with a bridge.toml (scripts\bridges.ps1, ADR-0018). A bridge
 # may list helpers in [package.metadata.camdeck]; each is its own workspace and lockfile, built
 # for its own target (output under <target>\<triple>\<profile>). Helpers are not members of the
 # main workspace and must never end up in camdeck.exe's dependency tree (scripts\check-deps.ps1).

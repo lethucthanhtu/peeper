@@ -1,6 +1,6 @@
 # Runs `cargo deny check` with every bridge crate added to the rustls wrapper list: TLS is
 # allowed only inside bridges (ADR-0012), and bridges are found by their bridge.toml
-# (ADR-0017), so deny.toml does not name them. Assumes env.ps1 is loaded.
+# (ADR-0018), so deny.toml does not name them. Assumes env.ps1 is loaded.
 # Windows PowerShell 5.1 syntax.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'bridges.ps1')

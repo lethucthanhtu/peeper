@@ -135,7 +135,7 @@ pub struct Capabilities {
     pub playback: Option<PlaybackCaps>,
     /// ADR-0016: a device with alarms also implements the `Events` trait.
     pub events: Option<EventCaps>,
-    /// Capability v2 flags (ADR-0017): device controls a bridge may report.
+    /// Capability v2 flags (ADR-0018): device controls a bridge may report.
     pub controls: ControlCaps,
     /// None = not probed yet; the UI then shows only Live.
     pub probed_at: Option<SystemTime>,
@@ -187,7 +187,7 @@ pub struct EventCaps {
     pub kinds: Vec<EventKind>,
 }
 
-/// Capability v2 flags (ADR-0017). All false by default; the LAN provider reports none.
+/// Capability v2 flags (ADR-0018). All false by default; the LAN provider reports none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControlCaps {
     pub privacy: bool,

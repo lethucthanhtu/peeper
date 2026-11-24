@@ -1,4 +1,4 @@
-# ADR-0017: Manifest-driven bridges, zero core edits
+# ADR-0018: Manifest-driven bridges, zero core edits
 
 - Status: accepted
 - Date: 2026-11-25

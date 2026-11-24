@@ -1,4 +1,4 @@
-# Bridge discovery for the scripts (ADR-0017): a bridge is a workspace package whose directory
+# Bridge discovery for the scripts (ADR-0018): a bridge is a workspace package whose directory
 # holds a bridge.toml. Nothing here names a vendor. Dot-source after env.ps1.
 # Windows PowerShell 5.1 syntax.
 #

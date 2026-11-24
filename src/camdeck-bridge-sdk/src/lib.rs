@@ -1,4 +1,4 @@
-//! The building blocks of a camdeck bridge (camdeck-bridge/1 over stdio, ADR-0017).
+//! The building blocks of a camdeck bridge (camdeck-bridge/1 over stdio, ADR-0018).
 //!
 //! A bridge implements [`Bridge`] and calls [`serve`] with stdin and stdout. The SDK owns
 //! the parts every bridge would otherwise rewrite:

@@ -2,7 +2,7 @@
 
 Status: normative, version **1.2** (1.0 on 2026-11-22, revised after design review; 1.1 adds
 device audio capabilities and the `events` capability; 1.2 adds the capability v2 flags and
-`settings.get`/`settings.set`, see §4.2 and ADR-0017). Source:
+`settings.get`/`settings.set`, see §4.2 and ADR-0018). Source:
 [prior-art-and-bridge-protocol §2] (`docs/recon/prior-art-and-bridge-protocol.md`), adopted by
 ADR-0003, ADR-0010 and ADR-0011.
 Machine-readable form: `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json`
@@ -183,7 +183,7 @@ happens anyway.
   which the core treats as "this account has no alarms", the same fallback shape as `audio`
   above.
 - **1.2** adds the capability v2 flags (§5.2) and `settings.get`/`settings.set` (§8.1),
-  ADR-0017. Every new flag is optional and defaults to `false`, so a 1.1 message is a valid
+  ADR-0018. Every new flag is optional and defaults to `false`, so a 1.1 message is a valid
   1.2 message and a 1.1 bridge simply reports none of them.
   **Compatibility:** a core offers `["1.2", "1.1", "1.0"]`. The core MUST NOT call
   `settings.*` on a device whose flag for that key is absent, which covers every 1.1 bridge.

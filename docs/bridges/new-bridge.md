@@ -2,7 +2,7 @@
 
 A bridge connects one camera brand's cloud (or LAN protocol) to CamDeck. It is its own
 process and speaks camdeck-bridge/1 over stdin/stdout (`docs/bridge-protocol.md`, "bp"
-below). Since ADR-0017 a new bridge needs no edit to `camdeck-core`, `camdeck-bridge`,
+below). Since ADR-0018 a new bridge needs no edit to `camdeck-core`, `camdeck-bridge`,
 `camdeck-app` or `scripts/`, unless it brings a capability no bridge has yet. Use
 `src/camdeck-bridge-ezviz` as the worked example.
 

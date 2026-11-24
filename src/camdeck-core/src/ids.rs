@@ -90,7 +90,7 @@ string_id!(
     BridgeId
 );
 
-/// What a [`ProviderId`] or [`DeviceId`] names: the LAN provider or one bridge (ADR-0017).
+/// What a [`ProviderId`] or [`DeviceId`] names: the LAN provider or one bridge (ADR-0018).
 ///
 /// This is the parsed form of the id strings; code matches on it instead of comparing
 /// `"lan"` or `"bridge:"` prefixes. The on-disk strings do not change.

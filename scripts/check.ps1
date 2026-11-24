@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel).Trim()
 Set-Location $repo
-# Every bridge crate, found by its bridge.toml (ADR-0017); no step below names a vendor.
+# Every bridge crate, found by its bridge.toml (ADR-0018); no step below names a vendor.
 $bridges = @(Get-CamDeckBridges)
 $excludeBridges = @($bridges | ForEach-Object { '--exclude'; $_.Crate })
 

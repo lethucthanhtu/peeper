@@ -288,7 +288,7 @@ fn initialize<B: Bridge>(bridge: &B, peer: &Peer, p: &Value) -> Result<Value, Rp
     };
     let chosen = if best <= ours { best } else { ours };
 
-    // An absent or malformed list means "none" (ADR-0017); a non-string entry is skipped.
+    // An absent or malformed list means "none" (ADR-0018); a non-string entry is skipped.
     let offered_features: Vec<&str> = p
         .get("features")
         .and_then(Value::as_array)

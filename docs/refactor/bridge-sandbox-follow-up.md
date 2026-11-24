@@ -1,6 +1,6 @@
 # Follow-up: bridge sandbox hardening
 
-Out of scope for ADR-0017 (manifest-driven bridges). Recorded here so the next worker can
+Out of scope for ADR-0018 (manifest-driven bridges). Recorded here so the next worker can
 pick it up. Source: `tools/specs/v3/research-arch-review.md`, security notes, item 7.
 
 Today a bridge runs with the user's full rights inside a Job Object (memory cap, kill on

@@ -52,7 +52,7 @@ $tls = '^(rustls|ring|aws-lc|native-tls|openssl|hyper-rustls|tokio-rustls|rustls
 $bad = $lines | Where-Object { $_ -match $tls } | Sort-Object -Unique
 if ($bad) { throw "camdeck-app pulls in a TLS crate: $($bad -join ', ')" }
 
-# 5. Every bridge (found by its bridge.toml, ADR-0017) is out-of-process and builds alone: wire
+# 5. Every bridge (found by its bridge.toml, ADR-0018) is out-of-process and builds alone: wire
 # types and the bridge SDK only, no other camdeck crate.
 . (Join-Path $PSScriptRoot 'bridges.ps1')
 $bridges = @(Get-CamDeckBridges)
