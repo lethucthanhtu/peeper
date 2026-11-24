@@ -420,16 +420,125 @@ fn h265_sps_dims(nal: &[u8]) -> Option<(u32, u32)> {
     plausible(w, h)
 }
 
+fn current_user_sid() -> io::Result<String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = HANDLE::default();
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
+            .map_err(|e| io::Error::other(format!("open process token: {e}")))?;
+    }
+    struct HandleGuard(HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+    let _guard = HandleGuard(token);
+
+    let mut len = 0u32;
+    unsafe {
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+    }
+    if len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buf = vec![0u8; len as usize];
+    unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast()),
+            len,
+            &mut len,
+        )
+        .map_err(|e| io::Error::other(format!("get token user: {e}")))?;
+    }
+
+    let token_user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+    let mut sid_pwstr = windows::core::PWSTR::null();
+    unsafe {
+        ConvertSidToStringSidW(token_user.User.Sid, &mut sid_pwstr)
+            .map_err(|e| io::Error::other(format!("convert sid to string: {e}")))?;
+    }
+    let sid_str = unsafe { sid_pwstr.to_string() }
+        .map_err(|e| io::Error::other(format!("decode sid string: {e}")))?;
+    unsafe {
+        LocalFree(Some(HLOCAL(sid_pwstr.0 as _)));
+    }
+    Ok(sid_str)
+}
+
+struct PipeSecurity {
+    attrs: windows::Win32::Security::SECURITY_ATTRIBUTES,
+    sd: windows::Win32::Security::PSECURITY_DESCRIPTOR,
+}
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.sd.0.is_null() {
+                windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(
+                    self.sd.0,
+                )));
+            }
+        }
+    }
+}
+
+impl PipeSecurity {
+    fn for_current_user() -> io::Result<Self> {
+        use windows::Win32::Foundation::FALSE;
+        use windows::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+        use windows::core::PCWSTR;
+
+        let sid = current_user_sid()?;
+        let sddl = format!("D:P(A;;GA;;;{sid})");
+        let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
+
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(wide.as_ptr()),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+            .map_err(|e| io::Error::other(format!("convert sddl: {e}")))?;
+        }
+
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: FALSE,
+        };
+
+        Ok(Self { attrs, sd })
+    }
+}
+
 fn new_server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-    // Inbound only: the helper writes and the core never answers. That also keeps the
-    // default ACL from granting other accounts write access. Remote clients are refused.
-    ServerOptions::new()
-        .access_inbound(true)
-        .access_outbound(false)
-        .pipe_mode(PipeMode::Byte)
-        .first_pipe_instance(first)
-        .reject_remote_clients(true)
-        .create(name)
+    let mut sec = PipeSecurity::for_current_user()?;
+    unsafe {
+        ServerOptions::new()
+            .access_inbound(true)
+            .access_outbound(false)
+            .pipe_mode(PipeMode::Byte)
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .create_with_security_attributes_raw(
+                name,
+                &mut sec.attrs as *mut _ as *mut std::ffi::c_void,
+            )
+    }
 }
 
 enum Wait {
@@ -1041,6 +1150,71 @@ mod tests {
         assert!(
             new_server(&name, true).is_err(),
             "first_pipe_instance(true)"
+        );
+    }
+
+    #[tokio::test]
+    async fn pipe_security_descriptor_allows_only_current_user() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+        use windows::Win32::Security::Authorization::{
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+            SE_KERNEL_OBJECT,
+        };
+        use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+
+        let name = unique_name();
+        let server = new_server(&name, true).unwrap();
+        let handle = HANDLE(server.as_raw_handle() as _);
+
+        let mut p_sd = PSECURITY_DESCRIPTOR::default();
+        let ret = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                None,
+                None,
+                Some(&mut p_sd),
+            )
+        };
+        assert!(ret.is_ok(), "GetSecurityInfo failed: {ret:?}");
+
+        let mut sddl_pwstr = windows::core::PWSTR::null();
+        unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                p_sd,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut sddl_pwstr,
+                None,
+            )
+            .unwrap();
+        }
+        let sddl = unsafe { sddl_pwstr.to_string().unwrap() };
+        unsafe {
+            LocalFree(Some(HLOCAL(sddl_pwstr.0 as _)));
+            LocalFree(Some(HLOCAL(p_sd.0)));
+        }
+
+        let user_sid = current_user_sid().unwrap();
+        assert!(
+            sddl.contains(&user_sid),
+            "SDDL must contain current user SID: {sddl}"
+        );
+        assert!(
+            sddl.contains("D:P(A;;FA;;;") || sddl.contains("D:P(A;;GA;;;"),
+            "SDDL must be a protected DACL with full access: {sddl}"
+        );
+        assert!(
+            !sddl.contains(";;;WD)"),
+            "SDDL must not grant access to Everyone (WD): {sddl}"
+        );
+        assert!(
+            !sddl.contains(";;;AU)"),
+            "SDDL must not grant access to Authenticated Users (AU): {sddl}"
         );
     }
 }
