@@ -1,4 +1,4 @@
-//! Owner: T20b. Composition: config to providers to media.
+//! Composition: config to providers to media.
 //!
 //! [`apply`] executes the reducer's [`Effect`]s against a [`Runtime`]: it saves config and
 //! layout, starts and stops tile runners, forwards PTZ, snapshot and bridge operations, and
@@ -145,7 +145,8 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
 }
 
 /// `config.toml` from `state`, keeping the bridge accounts already on disk: bridges save
-/// them directly through [`ConfigStore`]'s [`BridgeAccountStore`] impl, so the copy in
+/// them directly through [`ConfigStore`](camdeck_config::store::ConfigStore)'s
+/// [`BridgeAccountStore`](camdeck_bridge::host::provider::BridgeAccountStore) impl, so the copy in
 /// `state` may be stale.
 fn save_config(state: &AppState, rt: &Runtime, n: &Notifier) {
     let result = rt.config.modify_config(|disk| {
@@ -606,13 +607,12 @@ fn provider_channels_for(
 }
 
 async fn snapshot(h: &TileHandle, name: &str, dir: &Path) -> Result<PathBuf, Error> {
-    let dir = dir.to_path_buf();
-    let d = dir.clone();
-    tokio::task::spawn_blocking(move || std::fs::create_dir_all(&d))
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))?
-        .map_err(|e| Error::Io(e.kind().to_string()))?;
-    h.snapshot(name, &dir).await
+    let d = dir.to_path_buf();
+    // A failed join can only be a panic; the write below then reports the real error.
+    if let Ok(Err(e)) = tokio::task::spawn_blocking(move || std::fs::create_dir_all(d)).await {
+        return Err(Error::Io(e.kind().to_string()));
+    }
+    h.snapshot(name, dir).await
 }
 
 #[cfg(test)]
