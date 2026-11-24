@@ -13,8 +13,8 @@ use eframe::egui;
 use secrecy::SecretString;
 
 use camdeck_bridge::host::manifest::discover;
+use camdeck_bridge::host::provider::{FieldKind, LoginStep};
 use camdeck_bridge::host::supervisor::BridgeState;
-use camdeck_bridge::proto::methods::{FieldKind, LoginStep};
 use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
@@ -364,7 +364,7 @@ fn login_form(
 mod tests {
     use std::time::Duration;
 
-    use camdeck_bridge::proto::methods::LoginField;
+    use camdeck_bridge::host::provider::LoginField;
     use secrecy::ExposeSecret;
 
     use super::*;

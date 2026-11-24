@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke};
 
-use camdeck_bridge::proto::methods::LoginStep;
+use camdeck_bridge::host::provider::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::Capabilities;
