@@ -194,13 +194,7 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         ),
         None => Box::new(io::stdout()),
     };
-    pump(
-        vtm::Tcp::default(),
-        out,
-        &url,
-        range.as_ref(),
-        key.as_ref(),
-    )
+    pump(vtm::Tcp::default(), out, &url, range.as_ref(), key.as_ref())
 }
 
 /// Runs one VTM stream into `out` as §7.3 records. A write error means the reader (the
@@ -460,14 +454,8 @@ mod tests {
         }
 
         let net = server(chan::ENC_STREAM, &aus, &[]);
-        pump(
-            net,
-            Box::new(Out::default()),
-            &url(),
-            Some(&range),
-            None,
-        )
-        .unwrap_err();
+        let e = pump(net, Box::new(Out::default()), &url(), Some(&range), None).unwrap_err();
+        assert!(!e.is_empty() && !e.contains("TOKEN123"), "{e}");
 
         let e = pump(
             FakeNet::default(),
@@ -536,7 +524,14 @@ mod tests {
         // With the right key the encrypted stream decrypts cleanly.
         let out = Out::default();
         let net = server(chan::PLAYBACK, &short_enc, &PLAYBACK_TRAILER);
-        pump(net, Box::new(out.clone()), &url(), Some(&range), Some(&real_key)).unwrap();
+        pump(
+            net,
+            Box::new(out.clone()),
+            &url(),
+            Some(&range),
+            Some(&real_key),
+        )
+        .unwrap();
         assert_eq!(video(&out).len(), 2);
     }
 }
