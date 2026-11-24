@@ -56,7 +56,11 @@ Invoke-Step 'ezviz conformance' {
 # camdeck-lan also uses reqwest. Building the EZVIZ bridge in the same cargo run would turn on
 # reqwest's rustls-no-provider for camdeck-lan too, and its HTTP client would then panic for lack
 # of a crypto provider (ADR-0012). So the bridge is tested in its own run.
-Invoke-Step 'nextest' { cargo nextest run --workspace --all-features --exclude camdeck-bridge-ezviz }
+# helper_decode runs the i686 helper built above; it must not skip here.
+Invoke-Step 'nextest' {
+    $env:CAMDECK_REQUIRE_HELPER = '1'
+    cargo nextest run --workspace --all-features --exclude camdeck-bridge-ezviz
+}
 Invoke-Step 'nextest ezviz bridge' {
     $env:CAMDECK_REQUIRE_CONFORMANCE = '1'
     cargo nextest run -p camdeck-bridge-ezviz --all-features

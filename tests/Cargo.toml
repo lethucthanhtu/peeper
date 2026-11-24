@@ -91,3 +91,7 @@ path = "perf.rs"
 [[test]]
 name = "support_harness"
 path = "support_harness.rs"
+
+[[test]]
+name = "helper_decode"
+path = "helper_decode.rs"

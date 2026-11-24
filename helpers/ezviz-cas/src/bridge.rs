@@ -46,6 +46,10 @@ pub struct Request {
     pub stream: u8,
     pub key: Option<Secret>,
     pub pipe: Option<String>,
+    /// Debug builds only: stream from this `ysproto://` URL without asking the cloud, so tests
+    /// can run the real helper offline against a local VTM server.
+    #[cfg(debug_assertions)]
+    pub vtm_url: Option<Secret>,
 }
 
 impl Request {
@@ -75,6 +79,8 @@ impl Request {
             },
             key: s("key").map(Secret::new),
             pipe: s("pipe").map(str::to_string),
+            #[cfg(debug_assertions)]
+            vtm_url: s("vtm_url").map(Secret::new),
         })
     }
 }
@@ -156,6 +162,18 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
+    #[cfg(debug_assertions)]
+    if let Some(url) = &req.vtm_url {
+        let key = req.key.as_ref();
+        return pump(
+            vtm::Tcp::default(),
+            open_out(&req)?,
+            url,
+            range.as_ref(),
+            key,
+        );
+    }
+
     let pl = cloud.page_list().map_err(|e| cloud_err("pagelist", e))?;
     let res: Resource = pl
         .find(&req.serial, Some(req.channel))
@@ -187,14 +205,23 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
             now_ms(),
         ),
     };
-    let out: Box<dyn Write> = match &req.pipe {
+    pump(
+        vtm::Tcp::default(),
+        open_out(&req)?,
+        &url,
+        range.as_ref(),
+        key.as_ref(),
+    )
+}
+
+fn open_out(req: &Request) -> Result<Box<dyn Write>, String> {
+    Ok(match &req.pipe {
         Some(p) => Box::new(
             crate::sink::connect_pipe(p, Duration::from_secs(10))
                 .map_err(|_| "pipe connect failed")?,
         ),
         None => Box::new(io::stdout()),
-    };
-    pump(vtm::Tcp::default(), out, &url, range.as_ref(), key.as_ref())
+    })
 }
 
 /// Runs one VTM stream into `out` as §7.3 records. A write error means the reader (the
@@ -282,6 +309,12 @@ mod tests {
             (1, true, true)
         );
         assert_eq!(d.stream, 1, "main stream by default");
+        assert!(d.vtm_url.is_none());
+        let u = Request::parse(
+            r#"{"api_host":"a","session_id":"s","feature_code":"f","serial":"C","vtm_url":"ysproto://127.0.0.1:1/live?ssn=TOKEN123"}"#,
+        )
+        .unwrap();
+        assert!(!format!("{:?}", u.vtm_url).contains("TOKEN123"));
     }
 
     #[test]
