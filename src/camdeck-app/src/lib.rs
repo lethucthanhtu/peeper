@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod composition;
 #[allow(unsafe_code)]
 pub mod gl_upload;
 pub mod i18n;
@@ -12,4 +13,7 @@ pub mod perf;
 pub mod single_instance;
 pub mod state;
 pub mod ui;
-pub mod wiring;
+/// The old name of [`composition`], kept so existing callers compile.
+pub mod wiring {
+    pub use crate::composition::*;
+}
