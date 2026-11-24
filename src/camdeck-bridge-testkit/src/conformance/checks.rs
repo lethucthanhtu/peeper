@@ -223,6 +223,23 @@ fn device_streams(device: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Kinds the runner offers in `stream.open`, like the core (bp §7.1).
+const PREFER: [&str; 2] = ["rtsp", "pipe"];
+
+/// `stream.open` params offering RTSP and a pipe name. No server listens on the pipe: the
+/// runner checks the descriptor only, never the media.
+fn open_params(device_id: &str, stream: &str) -> Value {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    json!({
+        "deviceId": device_id,
+        "stream": stream,
+        "prefer": PREFER,
+        "pipeName": format!(r"\\.\pipe\camdeck-conformance-{nonce:x}"),
+    })
+}
+
 fn device_id(device: &Value) -> String {
     device
         .get("id")
@@ -253,10 +270,7 @@ async fn schema(ctx: &Ctx) -> CheckResult {
         let stream = device_streams(&device).remove(0);
         let opened = s
             .bridge
-            .call(
-                m::STREAM_OPEN,
-                json!({"deviceId": device_id(&device), "stream": stream, "prefer": ["rtsp"]}),
-            )
+            .call(m::STREAM_OPEN, open_params(&device_id(&device), &stream))
             .await?;
         if let Some(session_id) = opened.get("sessionId") {
             s.bridge
@@ -487,13 +501,10 @@ async fn stream_descriptor(ctx: &Ctx) -> CheckResult {
     };
     let id = device_id(&device);
     let stream = device_streams(&device).remove(0);
-    let prefer = ["rtsp"];
+    let prefer = PREFER;
     let d = s
         .bridge
-        .call(
-            m::STREAM_OPEN,
-            json!({"deviceId": id, "stream": stream, "prefer": prefer}),
-        )
+        .call(m::STREAM_OPEN, open_params(&id, &stream))
         .await?;
     let kind = d
         .get("kind")
@@ -506,16 +517,13 @@ async fn stream_descriptor(ctx: &Ctx) -> CheckResult {
         .get("url")
         .and_then(Value::as_str)
         .ok_or("descriptor has no url")?;
-    let scheme = url.split("://").next().unwrap_or_default();
-    if !matches!(scheme, "rtsp" | "rtsps") {
-        return Err(format!("kind rtsp with a {scheme:?} URL"));
-    }
-    let host = authority(url).ok_or("descriptor url has no authority")?;
-    if host.contains('@') {
-        return Err("descriptor url carries userinfo".into());
-    }
-    if host.is_empty() {
-        return Err("descriptor url has no host".into());
+    if kind == "pipe" {
+        // bp §7.3: the core reads its own pipe; the URL is informative only.
+        if url.contains('@') {
+            return Err("pipe descriptor url carries userinfo".into());
+        }
+    } else {
+        rtsp_url_ok(url)?;
     }
     let codec = d
         .get("codec")
@@ -532,6 +540,22 @@ async fn stream_descriptor(ctx: &Ctx) -> CheckResult {
     }
     let auth = check_auth(d.get("auth"))?;
     Ok(format!("{id} {stream}: {kind} {codec}, {auth}"))
+}
+
+/// `kind: "rtsp"` URL rules: an rtsp(s) scheme, a host, and no userinfo.
+fn rtsp_url_ok(url: &str) -> Result<(), String> {
+    let scheme = url.split("://").next().unwrap_or_default();
+    if !matches!(scheme, "rtsp" | "rtsps") {
+        return Err(format!("kind rtsp with a {scheme:?} URL"));
+    }
+    let host = authority(url).ok_or("descriptor url has no authority")?;
+    if host.contains('@') {
+        return Err("descriptor url carries userinfo".into());
+    }
+    if host.is_empty() {
+        return Err("descriptor url has no host".into());
+    }
+    Ok(())
 }
 
 /// Check 7: Calls on capabilities a device lacks give −32010.
@@ -651,10 +675,7 @@ async fn no_leak(ctx: &Ctx) -> CheckResult {
         let stream = device_streams(&device).remove(0);
         let _ = s
             .bridge
-            .request(
-                m::STREAM_OPEN,
-                json!({"deviceId": device_id(&device), "stream": stream, "prefer": ["rtsp"]}),
-            )
+            .request(m::STREAM_OPEN, open_params(&device_id(&device), &stream))
             .await?;
     }
     shut_down(&mut s.bridge).await?;

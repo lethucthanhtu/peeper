@@ -28,7 +28,7 @@ retina.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
 url.workspace = true
 windows = { workspace = true, features = [

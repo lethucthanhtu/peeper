@@ -117,6 +117,11 @@ struct Rig {
 impl Rig {
     /// Starts the fake bridge in `--fake` mode and a provider that calls it `bridge_id`.
     async fn start(bridge_id: &str) -> Rig {
+        Rig::start_with(bridge_id, &[]).await
+    }
+
+    /// Like [`Rig::start`] with extra fake-bridge flags (for example `--stream-pipe`).
+    async fn start_with(bridge_id: &str, flags: &[&str]) -> Rig {
         let home = tempdir().unwrap();
         let logs = tempdir().unwrap();
         let store = Arc::new(InMemorySecretStore::new());
@@ -133,7 +138,10 @@ impl Rig {
         });
         let tuning = SupervisorTuning {
             rand_unit: || 0.0,
-            extra_args: vec!["--fake".into()],
+            extra_args: std::iter::once("--fake")
+                .chain(flags.iter().copied())
+                .map(str::to_owned)
+                .collect(),
             ..SupervisorTuning::default()
         };
         let sup = Supervisor::start(
@@ -392,6 +400,58 @@ async fn continuous_move_sends_one_move_with_timeout() {
         1,
         "no hold task repeats the move"
     );
+    rig.shutdown().await;
+}
+
+/// The core owns the pipe: it offers `rtsp` first and `pipe` second with a fresh unguessable
+/// name, and a bridge that answers `kind:"pipe"` yields a `Pipe` descriptor carrying that
+/// name (not the bridge's `url`).
+#[tokio::test(flavor = "multi_thread")]
+async fn pipe_reply_yields_core_named_pipe_source() {
+    let rig = Rig::start_with("fake", &["--stream-pipe"]).await;
+    let cam = rig.device("bridge:fake:CAM-0001").await;
+    let first = cam.live().unwrap().open(StreamId::Main).await.unwrap();
+    let second = cam.live().unwrap().open(StreamId::Main).await.unwrap();
+
+    let sent = rig.sent_params("stream.open");
+    assert_eq!(sent.len(), 2);
+    for p in &sent {
+        assert_eq!(p["prefer"], json!(["rtsp", "pipe"]));
+    }
+    let names: Vec<&str> = sent
+        .iter()
+        .map(|p| p["pipeName"].as_str().unwrap())
+        .collect();
+    assert_ne!(names[0], names[1], "a new pipe name per open");
+
+    for (session, name) in [(&first, names[0]), (&second, names[1])] {
+        let SourceDescriptor::Pipe { name: got } = &session.source else {
+            panic!("pipe source, got {:?}", session.source);
+        };
+        assert_eq!(
+            got, name,
+            "the descriptor carries the name the core offered"
+        );
+        let hex = got
+            .strip_prefix(r"\\.\pipe\camdeck-fake-")
+            .unwrap_or_else(|| panic!("unexpected pipe name {got}"));
+        assert_eq!(hex.len(), 32);
+        assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!got.contains("decoy"), "the bridge's own url is ignored");
+    }
+    rig.shutdown().await;
+}
+
+/// Without `--stream-pipe` the fake answers `rtsp`, and the extra `pipe` offer changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn rtsp_reply_still_yields_rtsp_source_with_pipe_offered() {
+    let rig = Rig::start("fake").await;
+    let cam = rig.device("bridge:fake:CAM-0001").await;
+    let session = cam.live().unwrap().open(StreamId::Main).await.unwrap();
+    assert!(matches!(session.source, SourceDescriptor::Rtsp { .. }));
+    let sent = rig.sent_params("stream.open");
+    assert_eq!(sent[0]["prefer"], json!(["rtsp", "pipe"]));
+    assert!(sent[0]["pipeName"].is_string());
     rig.shutdown().await;
 }
 

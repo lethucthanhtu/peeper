@@ -713,6 +713,7 @@ dependencies = [
  "camdeck-core",
  "fastrand",
  "futures",
+ "getrandom 0.4.3",
  "jsonschema",
  "schemars",
  "secrecy",

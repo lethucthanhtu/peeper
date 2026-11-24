@@ -745,22 +745,62 @@ fn has_userinfo(url: &str) -> bool {
     authority.contains('@')
 }
 
+/// A fresh pipe name `\\.\pipe\camdeck-<bridge>-<32 hex>` for one `stream.open`. The 128 random
+/// bits come from the OS CSPRNG, so only the helper that was told the name can find the pipe.
+fn new_pipe_name(bridge_id: &str) -> Result<String, Error> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|e| Error::Internal(format!("pipe name entropy: {e}")))?;
+    Ok(pipe_name_from(bridge_id, random))
+}
+
+fn pipe_name_from(bridge_id: &str, random: [u8; 16]) -> String {
+    use std::fmt::Write as _;
+    let bridge: String = bridge_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut name = format!(r"\\.\pipe\camdeck-{bridge}-");
+    for b in random {
+        let _ = write!(name, "{b:02x}");
+    }
+    name
+}
+
 impl LiveStream for BridgeDevice {
     fn open(&self, stream: StreamId) -> BoxFuture<'_, Result<StreamSession, Error>> {
         Box::pin(async move {
             // Read before the call: a session is never tagged with a newer process than the
             // one that issued it, so a stale close is skipped rather than misdirected.
             let generation = self.inner.sup.generation();
+            // The core owns the pipe (bp 7.3): the name is made here, never taken from the
+            // bridge, and a fresh one per open keeps sessions apart.
+            let pipe_name = new_pipe_name(&self.inner.bridge_id)?;
             let params = StreamOpenParams {
                 device_id: self.wire_id.clone(),
                 stream: stream.as_str().to_owned(),
-                prefer: vec![StreamKind::Rtsp],
+                prefer: vec![StreamKind::Rtsp, StreamKind::Pipe],
+                pipe_name: Some(pipe_name.clone()),
             };
             let res: StreamOpenResult = self.call(m::STREAM_OPEN, params).await?;
-            if res.kind != StreamKind::Rtsp {
-                return Err(Error::NotSupported {
-                    capability: CapabilityKind::Live,
-                });
+            match res.kind {
+                StreamKind::Rtsp => {}
+                StreamKind::Pipe => {
+                    return Ok(StreamSession {
+                        id: session_id(&res.session_id, generation),
+                        source: SourceDescriptor::Pipe { name: pipe_name },
+                    });
+                }
+                _ => {
+                    return Err(Error::NotSupported {
+                        capability: CapabilityKind::Live,
+                    });
+                }
             }
             if has_userinfo(&res.url) {
                 // Credentials in a URL break bp §6.4; treat the bridge as faulty.
@@ -1062,6 +1102,24 @@ mod tests {
         assert!(has_userinfo("rtsp://u@cam"));
         assert!(!has_userinfo("rtsp://cam/x@y"));
         assert!(!has_userinfo("rtsp://cam:554/a?b=c@d"));
+    }
+
+    #[test]
+    fn pipe_names_are_per_bridge_and_unguessable() {
+        let a = new_pipe_name("fake").unwrap();
+        let b = new_pipe_name("fake").unwrap();
+        assert_ne!(a, b);
+        let hex = a.strip_prefix(r"\\.\pipe\camdeck-fake-").expect("prefix");
+        assert_eq!(hex.len(), 32);
+        assert!(hex.bytes().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn pipe_name_sanitises_the_bridge_id() {
+        assert_eq!(
+            pipe_name_from(r"a b\c.d-E_1", [0xab; 16]),
+            format!(r"\\.\pipe\camdeck-a_b_c_d-E_1-{}", "ab".repeat(16))
+        );
     }
 
     #[test]

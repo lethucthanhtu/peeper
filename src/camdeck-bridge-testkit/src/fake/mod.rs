@@ -529,9 +529,22 @@ fn stream_open(shared: &Shared, p: &Value) -> Result<Value, RpcError> {
     {
         return Err(not_supported("only rtsp streams"));
     }
+    let wants_pipe = p.get("pipeName").is_some_and(Value::is_string)
+        && p.get("prefer")
+            .and_then(Value::as_array)
+            .is_some_and(|k| k.iter().any(|k| k.as_str() == Some("pipe")));
     let mut st = shared.state();
     let url = st.fixture.stream_url(d.vendor_id, &stream);
     let session_id = st.new_session();
+    if shared.faults.stream_pipe && wants_pipe {
+        // The url is a decoy: the core must connect to its own `pipeName`.
+        return Ok(json!({
+            "sessionId": session_id,
+            "kind": "pipe",
+            "url": r"\\.\pipe\camdeck-decoy",
+            "codec": "h264"
+        }));
+    }
     Ok(json!({
         "sessionId": session_id,
         "kind": "rtsp",

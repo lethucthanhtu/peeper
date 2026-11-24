@@ -49,6 +49,9 @@ struct Args {
     /// Exit with a non-zero code instead of 0 when stdin is closed.
     #[arg(long)]
     crash_on_eof: bool,
+    /// Answer `stream.open` with `kind: "pipe"` when the host offers a pipe name.
+    #[arg(long)]
+    stream_pipe: bool,
 }
 
 #[tokio::main]
@@ -85,6 +88,7 @@ async fn main() -> ExitCode {
         slow_ping: args.slow_ping,
         reply_to_notifications: args.reply_to_notifications,
         crash_on_eof: args.crash_on_eof,
+        stream_pipe: args.stream_pipe,
     };
     log("info", "fake bridge started", json!({"fake": faults.fake}));
     let exit = serve(tokio::io::stdin(), tokio::io::stdout(), faults, fixture).await;

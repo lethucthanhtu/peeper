@@ -62,7 +62,9 @@ pub enum SourceDescriptor {
         /// Refresh the source before this time.
         expires_at: Option<SystemTime>,
     },
-    /// Reserved; v1 media returns `Error::NotSupported { capability: Live }`.
+    /// A Windows named pipe (`\\.\pipe\...`) the core creates and the bridge helper connects
+    /// to as the client (bridge protocol 7.3). It carries length-prefixed H.264/H.265 access
+    /// units; the record type says which codec, so there is no codec hint here.
     Pipe { name: String },
     /// Reserved; v1 media returns `Error::NotSupported { capability: Live }`.
     Http {

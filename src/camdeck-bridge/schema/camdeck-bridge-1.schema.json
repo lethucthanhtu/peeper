@@ -201,7 +201,7 @@
               "type": "null"
             }
           ],
-          "description": "Playback [reserved]."
+          "description": "Playback."
         },
         "ptz": {
           "anyOf": [
@@ -336,7 +336,7 @@
               "type": "null"
             }
           ],
-          "description": "Playback [reserved]."
+          "description": "Playback."
         },
         "ptz": {
           "anyOf": [
@@ -709,7 +709,7 @@
       "type": "object"
     },
     "KeepaliveResult": {
-      "description": "`stream.keepalive` result [reserved].",
+      "description": "`stream.keepalive` result.",
       "properties": {
         "expiresAt": {
           "description": "New expiry.",
@@ -967,7 +967,7 @@
       "type": "object"
     },
     "PlaybackCaps": {
-      "description": "Playback capabilities [reserved].",
+      "description": "Playback capabilities.",
       "properties": {
         "cloud": {
           "default": false,
@@ -1345,7 +1345,7 @@
         },
         {
           "const": "pipe",
-          "description": "Named pipe [reserved].",
+          "description": "Named pipe created by the core; framed access units (bp §7.3).",
           "type": "string"
         }
       ]
@@ -1356,6 +1356,13 @@
         "deviceId": {
           "description": "Device id.",
           "type": "string"
+        },
+        "pipeName": {
+          "description": "Named pipe the core created for `kind: \"pipe\"` (bp §7.3); absent when `prefer` has\nno `pipe`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "prefer": {
           "description": "Descriptor kinds the core can play, best first.",

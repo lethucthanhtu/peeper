@@ -44,7 +44,7 @@ pub const DEVICES_CHANGED: &str = "devices.changed";
 pub const STREAM_OPEN: &str = "stream.open";
 /// `stream.close` request (bp §7.2).
 pub const STREAM_CLOSE: &str = "stream.close";
-/// `stream.keepalive` request [reserved].
+/// `stream.keepalive` request.
 pub const STREAM_KEEPALIVE: &str = "stream.keepalive";
 /// `stream.ended` notification.
 pub const STREAM_ENDED: &str = "stream.ended";
@@ -70,9 +70,9 @@ pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";
 pub const EVENT: &str = "event";
 /// `audio.talk.open` request [reserved].
 pub const AUDIO_TALK_OPEN: &str = "audio.talk.open";
-/// `playback.list` request [reserved].
+/// `playback.list` request.
 pub const PLAYBACK_LIST: &str = "playback.list";
-/// `playback.open` request [reserved].
+/// `playback.open` request.
 pub const PLAYBACK_OPEN: &str = "playback.open";
 /// `$/fake.ptzState` notification, fake bridge only (bp §13 Check 9).
 pub const FAKE_PTZ_STATE: &str = "$/fake.ptzState";
@@ -205,7 +205,7 @@ pub struct BridgeCapabilities {
     /// Audio [reserved].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioCaps>,
-    /// Playback [reserved].
+    /// Playback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playback: Option<PlaybackCaps>,
     /// Events [reserved].
@@ -273,7 +273,7 @@ pub struct AudioCaps {
     pub talk: bool,
 }
 
-/// Playback capabilities [reserved].
+/// Playback capabilities.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlaybackCaps {
     /// SD card playback.
@@ -529,7 +529,7 @@ pub struct DeviceCapabilities {
     /// Audio [reserved].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioCaps>,
-    /// Playback [reserved].
+    /// Playback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playback: Option<PlaybackCaps>,
     /// Events [reserved].
@@ -602,6 +602,10 @@ pub struct StreamOpenParams {
     pub stream: String,
     /// Descriptor kinds the core can play, best first.
     pub prefer: Vec<StreamKind>,
+    /// Named pipe the core created for `kind: "pipe"` (bp §7.3); absent when `prefer` has
+    /// no `pipe`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipe_name: Option<String>,
 }
 
 /// Stream descriptor kind.
@@ -619,7 +623,7 @@ pub enum StreamKind {
     /// WebRTC WHEP [reserved].
     #[serde(rename = "webrtc-whep")]
     WebrtcWhep,
-    /// Named pipe [reserved].
+    /// Named pipe created by the core; framed access units (bp §7.3).
     #[serde(rename = "pipe")]
     Pipe,
 }
@@ -662,7 +666,7 @@ pub struct WireAuth {
 /// `stream.close` params.
 pub type StreamCloseParams = SessionParams;
 
-/// `stream.keepalive` result [reserved].
+/// `stream.keepalive` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct KeepaliveResult {

@@ -40,6 +40,9 @@ pub struct Faults {
     pub reply_to_notifications: bool,
     /// `--crash-on-eof`: exit with [`CRASH_ON_EOF_EXIT_CODE`] instead of 0 when stdin is closed.
     pub crash_on_eof: bool,
+    /// `--stream-pipe`: answer `stream.open` with `kind: "pipe"` when the host offers a
+    /// `pipeName` (bp 7.3). The bogus `url` proves the host uses its own pipe name.
+    pub stream_pipe: bool,
 }
 
 /// Writes the sorted variable *names* (never values), one per line, prefixed `ENV `.

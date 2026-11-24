@@ -17,6 +17,7 @@ host = [
     "dep:camdeck-core",
     "dep:fastrand",
     "dep:futures",
+    "dep:getrandom",
     "dep:secrecy",
     "dep:toml",
     "dep:tracing",
@@ -46,6 +47,7 @@ base64 = { workspace = true, optional = true }
 camdeck-core = { workspace = true, optional = true }
 fastrand = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 secrecy = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }

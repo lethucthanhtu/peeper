@@ -1013,8 +1013,11 @@ mod tests {
                 guard.0 = None;
                 Ok(StreamSession {
                     id: SessionId::new("fake-session"),
-                    source: SourceDescriptor::Pipe {
-                        name: "fake".into(),
+                    // Http stays unsupported, so starting the pipeline has no side effects.
+                    source: SourceDescriptor::Http {
+                        kind: camdeck_core::caps::HttpKind::Mjpeg,
+                        url: url::Url::parse("http://127.0.0.1/fake").unwrap(),
+                        expires_at: None,
                     },
                 })
             })

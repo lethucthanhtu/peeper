@@ -1,7 +1,8 @@
 //! Owner: T16. One live stream: RTSP demux task, decoder thread and `FrameSlot` hand-off.
 //!
-//! `Pipeline::start` spawns a tokio task that connects and demuxes (see [`demux`]) and,
-//! once connected, a decoder `std::thread` fed through a bounded queue. The decoder picks
+//! `Pipeline::start` spawns a tokio task that connects and demuxes (see [`demux`]) or serves
+//! a named pipe a bridge helper writes into (see [`pipe`]) and,
+//! once the codec is known, a decoder `std::thread` fed through a bounded queue. The decoder picks
 //! the decode path at the first keyframe (`path::select_path`), opens D3D11VA or FFmpeg CPU
 //! decode, scales every frame to the tile size and puts it in the current slot. Events go
 //! out through a tokio channel with `try_send`, so the pipeline never blocks on the UI.
@@ -9,6 +10,7 @@
 pub mod decode_cpu;
 pub mod decode_hw;
 pub mod demux;
+pub mod pipe;
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -231,8 +233,8 @@ pub struct Pipeline;
 
 impl Pipeline {
     /// Starts demuxing and decoding `desc` into `slot`. Must be called inside a tokio
-    /// runtime. Failures arrive as events; a non-RTSP source reports
-    /// `Error(MediaError::Unsupported)` (v1 supports live RTSP only).
+    /// runtime. Failures arrive as events; RTSP and named-pipe sources are supported, an
+    /// HTTP source reports `Error(MediaError::Unsupported)`.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         desc: SourceDescriptor,
@@ -276,7 +278,22 @@ impl Pipeline {
                     .await;
                 }))
             }
-            SourceDescriptor::Pipe { .. } | SourceDescriptor::Http { .. } => {
+            SourceDescriptor::Pipe { name } => {
+                let cfg = DecoderCfg {
+                    shared: shared.clone(),
+                    events: events.clone(),
+                    ctrl: ctrl_rx,
+                    repaint,
+                    decode_mode,
+                    env_cpu,
+                    gpu,
+                };
+                let shared = shared.clone();
+                Some(tokio::spawn(async move {
+                    run_pipe(name, pipe::Timing::default(), shared, events, cfg).await;
+                }))
+            }
+            SourceDescriptor::Http { .. } => {
                 tracing::info!(
                     "{}",
                     Error::NotSupported {
@@ -336,6 +353,35 @@ async fn run_demux(
     let res = stream.pump(tx, &shared).await;
     if shared.is_closed() || shared.failed.load(Relaxed) {
         return;
+    }
+    let _ = events.try_send(match res {
+        Ok(()) => PipelineEvent::Ended,
+        Err(e) => PipelineEvent::Error(e),
+    });
+}
+
+/// Serves a named pipe and feeds the decoder thread, which starts with the first video record.
+async fn run_pipe(
+    name: String,
+    timing: pipe::Timing,
+    shared: Arc<Shared>,
+    events: mpsc::Sender<PipelineEvent>,
+    cfg: DecoderCfg,
+) {
+    let start = |codec: Codec| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE_DEPTH);
+        std::thread::Builder::new()
+            .name("camdeck-decode".into())
+            .spawn(move || DecoderThread::new(cfg, codec, rx).run())
+            .map(|_| tx)
+            .map_err(|e| MediaError::Decoder(format!("spawn decoder thread: {e}")))
+    };
+    let res = pipe::pump(&name, timing, &shared, start).await;
+    if shared.is_closed() || shared.failed.load(Relaxed) {
+        return;
+    }
+    if res.is_err() {
+        shared.failed.store(true, Relaxed);
     }
     let _ = events.try_send(match res {
         Ok(()) => PipelineEvent::Ended,
@@ -748,8 +794,10 @@ pub(crate) mod tests {
     async fn non_rtsp_source_reports_unsupported() {
         let (tx, mut rx) = mpsc::channel(4);
         let _h = Pipeline::start(
-            SourceDescriptor::Pipe {
-                name: "fake".into(),
+            SourceDescriptor::Http {
+                kind: camdeck_core::caps::HttpKind::Mjpeg,
+                url: url::Url::parse("http://127.0.0.1/fake").unwrap(),
+                expires_at: None,
             },
             None,
             Arc::new(FrameSlot::default()),
