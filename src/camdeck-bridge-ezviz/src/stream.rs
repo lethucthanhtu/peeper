@@ -11,7 +11,9 @@
 //!   `stream.open` (`pipeName`); the helper writes bridge-protocol section 7.3 records to it.
 //! - When the helper exits the supervisor respawns it (a live stream on any exit, a playback on
 //!   a non-zero exit) after 0.5 s, 1 s and 2 s. The fourth exit within 60 s ends the session:
-//!   `stream.ended {sessionId, reason, message}` and the session is dropped. Every respawn
+//!   `stream.ended {sessionId, reason, message}` and the session is dropped. Two helpers in a
+//!   row that each die within 5 s of spawn with the same stderr reason end it at once: more
+//!   respawns would fail the same way, and the core can show why sooner (ADR-0021). Every respawn
 //!   re-reads the cloud session, so a refreshed token is used. A respawned playback resumes
 //!   from the last delivered timestamp minus a small overlap (2 s) instead of starting again
 //!   from the beginning.
@@ -78,6 +80,8 @@ const BACKOFF: [Duration; 3] = [
 ];
 /// Helper exits older than this no longer count towards giving up.
 const FAIL_WINDOW: Duration = Duration::from_secs(60);
+/// A helper that exits sooner than this after its spawn never got going.
+const QUICK_EXIT: Duration = Duration::from_secs(5);
 /// Longest helper stderr line kept, in characters.
 const MAX_REASON_CHARS: usize = 160;
 /// Longest helper stderr line read, in bytes; the rest of a longer line is dropped.
@@ -299,6 +303,7 @@ struct Spawned {
     stderr: Option<JoinHandle<String>>,
     stdout: Option<JoinHandle<()>>,
     last_ts: Arc<AtomicI64>,
+    started: Instant,
 }
 
 impl Spawned {
@@ -328,6 +333,7 @@ impl Spawned {
             stderr,
             stdout,
             last_ts,
+            started: Instant::now(),
         }
     }
 
@@ -527,6 +533,18 @@ fn failure_delay(exits: &mut VecDeque<Instant>, now: Instant) -> Option<Duration
     BACKOFF.get(exits.len() - 1).copied()
 }
 
+/// Records a helper exit after `ran` with `message`; `true` when it is the second quick exit
+/// in a row with the same message, so respawning again would only fail the same way.
+fn repeats_quick_failure(prev: &mut Option<String>, ran: Duration, message: &str) -> bool {
+    if ran >= QUICK_EXIT {
+        *prev = None;
+        return false;
+    }
+    let same = prev.as_deref() == Some(message);
+    *prev = Some(message.to_owned());
+    same
+}
+
 /// A session the manager keeps.
 struct Running {
     stop: oneshot::Sender<()>,
@@ -564,6 +582,8 @@ enum Watched {
     Failed {
         reason: &'static str,
         message: String,
+        /// How long the helper ran.
+        ran: Duration,
     },
 }
 
@@ -582,6 +602,7 @@ impl Sup {
             }
             s = run.child.wait() => s,
         };
+        let ran = run.started.elapsed();
         let text = run.finish_streams().await;
         let last_ts = run.last_ts.load(Ordering::Relaxed);
         let last_ts = (last_ts >= 0).then_some(last_ts);
@@ -606,6 +627,7 @@ impl Sup {
             Watched::Failed {
                 reason: reason_for(&message),
                 message,
+                ran,
             },
             last_ts,
         )
@@ -654,6 +676,7 @@ impl Sup {
         let mut cur = Some(first);
         let mut exits: VecDeque<Instant> = VecDeque::new();
         let mut why: (&'static str, String) = ("error", String::new());
+        let mut quick: Option<String> = None;
         loop {
             if let Some(run) = cur.take() {
                 let (watched, last_ts) = Self::watch(run, &id, spec.job, &mut stop).await;
@@ -667,11 +690,20 @@ impl Sup {
                     Watched::Failed {
                         reason: "auth",
                         message,
+                        ..
                     } => {
                         self.end(&id, "auth", message).await;
                         return;
                     }
-                    Watched::Failed { reason, message } => {
+                    Watched::Failed {
+                        reason,
+                        message,
+                        ran,
+                    } => {
+                        if repeats_quick_failure(&mut quick, ran, &message) {
+                            self.end(&id, reason, message).await;
+                            return;
+                        }
                         why = (reason, message);
                         if let Job::Playback { begin, end } = spec.job
                             && let Some(delivered) = last_ts
@@ -1203,6 +1235,32 @@ mod tests {
         assert!(step(&mut exits, 1).is_some());
         assert!(step(&mut exits, 2).is_some());
         assert_eq!(step(&mut exits, 100), Some(BACKOFF[0]));
+    }
+
+    #[test]
+    fn the_same_quick_failure_twice_ends_the_session() {
+        let quick = Duration::from_millis(1800);
+        let mut prev = None;
+        assert!(!repeats_quick_failure(
+            &mut prev,
+            quick,
+            "error: login 0x2000"
+        ));
+        assert!(repeats_quick_failure(
+            &mut prev,
+            quick,
+            "error: login 0x2000"
+        ));
+        // A different message restarts the count.
+        let mut prev = None;
+        assert!(!repeats_quick_failure(&mut prev, quick, "error: a"));
+        assert!(!repeats_quick_failure(&mut prev, quick, "error: b"));
+        assert!(repeats_quick_failure(&mut prev, quick, "error: b"));
+        // A helper that ran a while broke later, not at the start: keep respawning.
+        let mut prev = None;
+        assert!(!repeats_quick_failure(&mut prev, quick, "error: a"));
+        assert!(!repeats_quick_failure(&mut prev, QUICK_EXIT, "error: a"));
+        assert!(!repeats_quick_failure(&mut prev, quick, "error: a"));
     }
 
     #[test]
