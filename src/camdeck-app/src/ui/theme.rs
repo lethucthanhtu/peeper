@@ -629,6 +629,17 @@ pub fn sync_theme(ctx: &egui::Context, pref: ThemePref) -> ThemeMode {
     mode
 }
 
+/// Scroll bars for every `ScrollArea`: solid, so the bar takes its own gutter instead of
+/// floating over the content, with a gap on both sides so it never touches a button.
+pub fn scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 8.0,
+        bar_inner_margin: space::SM,
+        bar_outer_margin: space::XS / 2.0,
+        ..egui::style::ScrollStyle::solid()
+    }
+}
+
 /// Applies the dark token values into one egui [`egui::Style`].
 pub fn apply(style: &mut egui::Style) {
     apply_palette(style, ThemeMode::Dark);
@@ -660,6 +671,7 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
     s.indent = space::LG;
     s.combo_width = 160.0;
     s.text_edit_width = 240.0;
+    s.scroll = scroll_style();
 
     let v = &mut style.visuals;
     *v = match mode {
@@ -763,6 +775,60 @@ mod tests {
         ("dark", ThemeMode::Dark, &DARK),
         ("light", ThemeMode::Light, &LIGHT),
     ];
+
+    #[test]
+    fn every_palette_reserves_a_scroll_bar_gutter() {
+        for (name, mode, _) in ALL_PALETTES {
+            let mut style = egui::Style::default();
+            apply_palette(&mut style, mode);
+            let s = &style.spacing.scroll;
+            assert!(
+                !s.floating,
+                "{name}: scroll bars must not float over content"
+            );
+            assert!(s.bar_inner_margin >= space::SM, "{name}: gap to content");
+        }
+    }
+
+    #[test]
+    fn full_width_button_in_a_scroll_area_keeps_a_gap_from_the_bar() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(300.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut outer = egui::Rect::NOTHING;
+        let mut button = egui::Rect::NOTHING;
+        // The bar fades in once the area knows its content overflows; let
+        // the animation finish.
+        for frame in 0..30 {
+            let input = egui::RawInput {
+                time: Some(frame as f64 / 10.0),
+                ..input.clone()
+            };
+            run_headless(&ctx, input, |ui| {
+                outer = ui.max_rect();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for i in 0..40 {
+                        let r = ui.add_sized([ui.available_width(), 24.0], egui::Button::new("x"));
+                        if i == 0 {
+                            button = r.rect;
+                        }
+                    }
+                });
+            });
+        }
+        let s = scroll_style();
+        let gutter = s.bar_width + s.bar_inner_margin + s.bar_outer_margin;
+        assert!(
+            button.right() <= outer.right() - gutter + 0.5,
+            "button {button:?} runs under the scroll bar of {outer:?}"
+        );
+    }
 
     #[test]
     fn text_tokens_meet_wcag_aa_on_their_surfaces_in_both_palettes() {
