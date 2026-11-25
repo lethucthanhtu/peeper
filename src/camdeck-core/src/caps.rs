@@ -195,11 +195,98 @@ pub struct ControlCaps {
     pub alarm_light: bool,
     pub image_flip: bool,
     pub night_vision: bool,
+    /// Supported night vision modes in display order (empty when `night_vision` is false).
+    pub night_vision_modes: Vec<NightVisionMode>,
     pub detection_sensitivity: bool,
+    pub human_detection: bool,
+    pub vehicle_detection: bool,
     pub defence_mode: bool,
     pub tracking: bool,
     pub device_settings: Option<DeviceSettingsCaps>,
     pub clip_export: bool,
+}
+
+/// Minimum motion detection sensitivity level (brand-agnostic 1..=6 scale).
+pub const SENSITIVITY_MIN: u8 = 1;
+/// Maximum motion detection sensitivity level (brand-agnostic 1..=6 scale).
+pub const SENSITIVITY_MAX: u8 = 6;
+
+/// Brand-agnostic night vision mode (bridge protocol §8.1 `nightVision`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NightVisionMode {
+    Smart,
+    Color,
+    Ir,
+    Off,
+}
+
+impl NightVisionMode {
+    /// Every mode in canonical display order.
+    pub const ALL: [Self; 4] = [Self::Smart, Self::Color, Self::Ir, Self::Off];
+
+    /// Wire string used in `settings.get` / `settings.set`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Smart => "smart",
+            Self::Color => "color",
+            Self::Ir => "ir",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parses a canonical wire mode string (case-insensitive).
+    #[must_use]
+    pub fn from_wire(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "smart" | "intelligent" | "auto" => Some(Self::Smart),
+            "color" | "colour" | "fullcolor" | "full_color" => Some(Self::Color),
+            "ir" | "bw" | "infrared" => Some(Self::Ir),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// Detection and night-vision settings exposed through [`crate::traits::CameraSettings`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CameraSettingKey {
+    DetectionSensitivity,
+    HumanDetection,
+    VehicleDetection,
+    NightVision,
+}
+
+impl CameraSettingKey {
+    /// Every camera setting key in read order.
+    pub const ALL: [Self; 4] = [
+        Self::DetectionSensitivity,
+        Self::HumanDetection,
+        Self::VehicleDetection,
+        Self::NightVision,
+    ];
+
+    /// True if `caps` flags this setting.
+    #[must_use]
+    pub fn supported_by(self, caps: &ControlCaps) -> bool {
+        match self {
+            Self::DetectionSensitivity => caps.detection_sensitivity,
+            Self::HumanDetection => caps.human_detection,
+            Self::VehicleDetection => caps.vehicle_detection,
+            Self::NightVision => caps.night_vision,
+        }
+    }
+}
+
+/// Typed value of a [`CameraSettingKey`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CameraSettingValue {
+    /// Motion detection sensitivity (`1..=6`).
+    Sensitivity(u8),
+    /// On/off toggle (human or vehicle detection).
+    Switch(bool),
+    /// Night vision mode.
+    NightVision(NightVisionMode),
 }
 
 /// An on/off quick control a device may offer (bridge protocol §8.1 switch keys).
@@ -303,5 +390,36 @@ mod tests {
             .filter(|c| c.supported_by(&some))
             .collect();
         assert_eq!(on, [QuickControl::Privacy, QuickControl::Siren]);
+    }
+
+    #[test]
+    fn camera_settings_and_night_vision_modes_round_trip() {
+        for mode in NightVisionMode::ALL {
+            assert_eq!(NightVisionMode::from_wire(mode.as_str()), Some(mode));
+        }
+        assert_eq!(
+            NightVisionMode::from_wire("Intelligent"),
+            Some(NightVisionMode::Smart)
+        );
+        assert_eq!(
+            NightVisionMode::from_wire("FullColor"),
+            Some(NightVisionMode::Color)
+        );
+        assert_eq!(
+            NightVisionMode::from_wire("Infrared"),
+            Some(NightVisionMode::Ir)
+        );
+        assert_eq!(NightVisionMode::from_wire("unknown"), None);
+
+        let caps = ControlCaps {
+            detection_sensitivity: true,
+            human_detection: true,
+            night_vision: true,
+            ..ControlCaps::default()
+        };
+        assert!(CameraSettingKey::DetectionSensitivity.supported_by(&caps));
+        assert!(CameraSettingKey::HumanDetection.supported_by(&caps));
+        assert!(!CameraSettingKey::VehicleDetection.supported_by(&caps));
+        assert!(CameraSettingKey::NightVision.supported_by(&caps));
     }
 }

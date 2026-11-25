@@ -11,7 +11,10 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use url::Url;
 
-use crate::caps::{Capabilities, DeviceInfo, EventKind, QuickControl, StreamId};
+use crate::caps::{
+    CameraSettingKey, CameraSettingValue, Capabilities, DeviceInfo, EventKind, QuickControl,
+    StreamId,
+};
 use crate::error::Error;
 use crate::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId, SessionId};
 use crate::secret::SecretString;
@@ -120,6 +123,10 @@ pub trait Device: Send + Sync {
     }
     /// Present when the device flags at least one [`QuickControl`].
     fn quick_controls(&self) -> Option<&dyn QuickControls> {
+        None
+    }
+    /// Present when the device flags at least one [`CameraSettingKey`].
+    fn camera_settings(&self) -> Option<&dyn CameraSettings> {
         None
     }
 }
@@ -260,6 +267,19 @@ pub trait QuickControls: Send + Sync {
     fn get(&self, control: QuickControl) -> BoxFuture<'_, Result<bool, Error>>;
     /// Turns the control on or off and returns the state now in effect.
     fn set(&self, control: QuickControl, on: bool) -> BoxFuture<'_, Result<bool, Error>>;
+}
+
+/// Detection and night vision camera settings. Each call is `NotSupported` unless the
+/// device's `ControlCaps` flags the setting.
+pub trait CameraSettings: Send + Sync {
+    /// Reads the current setting value.
+    fn get(&self, key: CameraSettingKey) -> BoxFuture<'_, Result<CameraSettingValue, Error>>;
+    /// Updates the setting and returns the value now in effect.
+    fn set(
+        &self,
+        key: CameraSettingKey,
+        value: CameraSettingValue,
+    ) -> BoxFuture<'_, Result<CameraSettingValue, Error>>;
 }
 
 /// A device's alarm history (ADR-0016). New alarms arrive as `ProviderEvent::Alarm`;

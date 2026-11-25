@@ -12,8 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use camdeck_core::caps::{
-    AudioCaps, Capabilities, CapabilityKind, Codec, ControlCaps, DeviceInfo, DeviceSettingsCaps,
-    EventCaps, EventKind, LiveCaps, PlaybackCaps, PtzCaps, QuickControl, SnapshotCaps, StreamId,
+    AudioCaps, CameraSettingKey, CameraSettingValue, Capabilities, CapabilityKind, Codec,
+    ControlCaps, DeviceInfo, DeviceSettingsCaps, EventCaps, EventKind, LiveCaps, NightVisionMode,
+    PlaybackCaps, PtzCaps, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN, SnapshotCaps, StreamId,
     StreamInfo,
 };
 use camdeck_core::error::Error;
@@ -21,7 +22,7 @@ use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, 
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
-    AlarmEvent, BoxFuture, Device, DeviceSpec, Events, Image, LiveStream, Playback,
+    AlarmEvent, BoxFuture, CameraSettings, Device, DeviceSpec, Events, Image, LiveStream, Playback,
     PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities, ProviderEvent,
     ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamSession,
 };
@@ -874,13 +875,29 @@ fn map_caps(d: &WireDevice) -> Capabilities {
 }
 
 fn map_controls(c: &m::ControlCaps) -> ControlCaps {
+    let mut night_vision_modes = Vec::new();
+    if c.night_vision {
+        for raw in &c.night_vision_modes {
+            if let Some(mode) = NightVisionMode::from_wire(raw)
+                && !night_vision_modes.contains(&mode)
+            {
+                night_vision_modes.push(mode);
+            }
+        }
+        if night_vision_modes.is_empty() {
+            night_vision_modes.extend(NightVisionMode::ALL);
+        }
+    }
     ControlCaps {
         privacy: c.privacy,
         siren: c.siren,
         alarm_light: c.alarm_light,
         image_flip: c.image_flip,
         night_vision: c.night_vision,
+        night_vision_modes,
         detection_sensitivity: c.detection_sensitivity,
+        human_detection: c.human_detection,
+        vehicle_detection: c.vehicle_detection,
         defence_mode: c.defence_mode,
         tracking: c.tracking,
         device_settings: c.device_settings.as_ref().map(|d| DeviceSettingsCaps {
@@ -953,6 +970,14 @@ impl Device for BridgeDevice {
         (any && self.inner.sup.has_feature(m::FEATURE_SETTINGS))
             .then_some(self as &dyn QuickControls)
     }
+
+    fn camera_settings(&self) -> Option<&dyn CameraSettings> {
+        let any = CameraSettingKey::ALL
+            .iter()
+            .any(|k| k.supported_by(&self.caps.controls));
+        (any && self.inner.sup.has_feature(m::FEATURE_SETTINGS))
+            .then_some(self as &dyn CameraSettings)
+    }
 }
 
 /// The `settings.*` key behind a quick control.
@@ -963,6 +988,67 @@ fn setting_key(c: QuickControl) -> SettingKey {
         QuickControl::Siren => SettingKey::Siren,
         QuickControl::AlarmLight => SettingKey::AlarmLight,
         QuickControl::ImageFlip => SettingKey::ImageFlip,
+    }
+}
+
+/// The `settings.*` key behind a camera setting.
+fn camera_setting_key(k: CameraSettingKey) -> SettingKey {
+    match k {
+        CameraSettingKey::DetectionSensitivity => SettingKey::DetectionSensitivity,
+        CameraSettingKey::HumanDetection => SettingKey::HumanDetection,
+        CameraSettingKey::VehicleDetection => SettingKey::VehicleDetection,
+        CameraSettingKey::NightVision => SettingKey::NightVision,
+    }
+}
+
+fn to_wire_camera_setting(
+    key: CameraSettingKey,
+    value: CameraSettingValue,
+) -> Result<SettingValue, Error> {
+    match (key, value) {
+        (CameraSettingKey::DetectionSensitivity, CameraSettingValue::Sensitivity(level)) => {
+            if !(SENSITIVITY_MIN..=SENSITIVITY_MAX).contains(&level) {
+                return Err(Error::Protocol(format!(
+                    "sensitivity {level} out of range {SENSITIVITY_MIN}..={SENSITIVITY_MAX}"
+                )));
+            }
+            Ok(SettingValue::Level(u32::from(level)))
+        }
+        (
+            CameraSettingKey::HumanDetection | CameraSettingKey::VehicleDetection,
+            CameraSettingValue::Switch(on),
+        ) => Ok(SettingValue::Switch(on)),
+        (CameraSettingKey::NightVision, CameraSettingValue::NightVision(mode)) => {
+            Ok(SettingValue::Mode(mode.as_str().to_owned()))
+        }
+        _ => Err(Error::Protocol(format!(
+            "setting {key:?} does not accept {value:?}"
+        ))),
+    }
+}
+
+fn from_wire_camera_setting(
+    key: CameraSettingKey,
+    value: SettingValue,
+) -> Result<CameraSettingValue, Error> {
+    match (key, value) {
+        (CameraSettingKey::DetectionSensitivity, SettingValue::Level(level)) => {
+            let clamped = level.clamp(u32::from(SENSITIVITY_MIN), u32::from(SENSITIVITY_MAX)) as u8;
+            Ok(CameraSettingValue::Sensitivity(clamped))
+        }
+        (
+            CameraSettingKey::HumanDetection | CameraSettingKey::VehicleDetection,
+            SettingValue::Switch(on),
+        ) => Ok(CameraSettingValue::Switch(on)),
+        (CameraSettingKey::NightVision, SettingValue::Mode(raw)) => {
+            NightVisionMode::from_wire(&raw)
+                .map(CameraSettingValue::NightVision)
+                .ok_or_else(|| Error::Protocol(format!("unknown nightVision mode {raw:?}")))
+        }
+        (_, other) => Err(Error::Protocol(format!(
+            "unexpected value {:?} for setting {key:?}",
+            other.value_type()
+        ))),
     }
 }
 
@@ -987,6 +1073,27 @@ impl QuickControls for BridgeDevice {
                 self.setting_set(setting_key(control), SettingValue::Switch(on))
                     .await?,
             )
+        })
+    }
+}
+
+impl CameraSettings for BridgeDevice {
+    fn get(&self, key: CameraSettingKey) -> BoxFuture<'_, Result<CameraSettingValue, Error>> {
+        Box::pin(async move {
+            let wire = self.setting_get(camera_setting_key(key)).await?;
+            from_wire_camera_setting(key, wire)
+        })
+    }
+
+    fn set(
+        &self,
+        key: CameraSettingKey,
+        value: CameraSettingValue,
+    ) -> BoxFuture<'_, Result<CameraSettingValue, Error>> {
+        Box::pin(async move {
+            let wire_in = to_wire_camera_setting(key, value)?;
+            let wire_out = self.setting_set(camera_setting_key(key), wire_in).await?;
+            from_wire_camera_setting(key, wire_out)
         })
     }
 }

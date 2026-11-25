@@ -256,7 +256,10 @@ MUST ignore a flag it does not know, so a later MINOR can add more.
 | `alarmLight` | bool | strobe or white light | `alarmLight` |
 | `imageFlip` | bool | flip the picture | `imageFlip` |
 | `nightVision` | bool | night vision mode | `nightVision` |
+| `nightVisionModes` | string[] | optional list of canonical modes (`smart`, `color`, `ir`, `off`) supported by the device | — |
 | `detectionSensitivity` | bool | motion detection sensitivity | `detectionSensitivity` |
+| `humanDetection` | bool | human detection on/off | `humanDetection` |
+| `vehicleDetection` | bool | vehicle detection on/off | `vehicleDetection` |
 | `defenceMode` | bool | arm/disarm or a defence schedule mode | `defenceMode` |
 | `tracking` | bool | motion tracking | `tracking` |
 | `deviceSettings` | `{ reboot?, storage?, statusLed? }` | device maintenance | `statusLed` |
@@ -451,9 +454,10 @@ by the key:
 
 | Key | Value | Flag |
 |---|---|---|
-| `privacy`, `siren`, `alarmLight`, `imageFlip`, `tracking`, `statusLed` | boolean (on/off) | the flag of the same name; `statusLed` is `deviceSettings.statusLed` |
-| `detectionSensitivity` | integer ≥ 0, vendor scale | `detectionSensitivity` |
-| `nightVision`, `defenceMode` | string, vendor mode name | the flag of the same name |
+| `privacy`, `siren`, `alarmLight`, `imageFlip`, `humanDetection`, `vehicleDetection`, `tracking`, `statusLed` | boolean (on/off) | the flag of the same name; `statusLed` is `deviceSettings.statusLed` |
+| `detectionSensitivity` | integer 1–6 (vendor scale) | `detectionSensitivity` |
+| `nightVision` | string (`smart`, `color`, `ir`, `off`) | `nightVision` |
+| `defenceMode` | string, vendor mode name | `defenceMode` |
 
 The core sends `settings.*` only when `settings` was negotiated (§4.3). It MUST NOT send a
 key whose flag the device does not report, nor a value of the wrong

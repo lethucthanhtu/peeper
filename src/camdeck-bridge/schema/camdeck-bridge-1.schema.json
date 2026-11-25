@@ -208,6 +208,10 @@
           ],
           "description": "Events [reserved]."
         },
+        "humanDetection": {
+          "description": "Human detection on/off.",
+          "type": "boolean"
+        },
         "imageFlip": {
           "description": "Image flip.",
           "type": "boolean"
@@ -226,6 +230,13 @@
         "nightVision": {
           "description": "Night vision mode.",
           "type": "boolean"
+        },
+        "nightVisionModes": {
+          "description": "Supported canonical night vision modes (`smart`, `color`, `ir`, `off`). Absent means\nthe standard set when `nightVision` is true.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "playback": {
           "anyOf": [
@@ -264,6 +275,10 @@
         },
         "tracking": {
           "description": "Auto tracking.",
+          "type": "boolean"
+        },
+        "vehicleDetection": {
+          "description": "Vehicle detection on/off.",
           "type": "boolean"
         }
       },
@@ -390,6 +405,10 @@
           ],
           "description": "Events [reserved]."
         },
+        "humanDetection": {
+          "description": "Human detection on/off.",
+          "type": "boolean"
+        },
         "imageFlip": {
           "description": "Image flip.",
           "type": "boolean"
@@ -408,6 +427,13 @@
         "nightVision": {
           "description": "Night vision mode.",
           "type": "boolean"
+        },
+        "nightVisionModes": {
+          "description": "Supported canonical night vision modes (`smart`, `color`, `ir`, `off`). Absent means\nthe standard set when `nightVision` is true.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "playback": {
           "anyOf": [
@@ -446,6 +472,10 @@
         },
         "tracking": {
           "description": "Auto tracking.",
+          "type": "boolean"
+        },
+        "vehicleDetection": {
+          "description": "Vehicle detection on/off.",
           "type": "boolean"
         }
       },
@@ -1592,12 +1622,22 @@
         },
         {
           "const": "nightVision",
-          "description": "Night vision; a mode such as `auto`, `on`, `off`, `smart`.",
+          "description": "Night vision; a mode such as `smart`, `color`, `ir`, `off`.",
           "type": "string"
         },
         {
           "const": "detectionSensitivity",
-          "description": "Detection sensitivity; a level from 0 (off) upwards.",
+          "description": "Detection sensitivity; a level from 1 to 6.",
+          "type": "string"
+        },
+        {
+          "const": "humanDetection",
+          "description": "Human detection; a switch.",
+          "type": "string"
+        },
+        {
+          "const": "vehicleDetection",
+          "description": "Vehicle detection; a switch.",
           "type": "string"
         },
         {

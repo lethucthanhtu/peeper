@@ -353,9 +353,19 @@ pub struct ControlCaps {
     /// Night vision mode.
     #[serde(default, skip_serializing_if = "is_false")]
     pub night_vision: bool,
+    /// Supported canonical night vision modes (`smart`, `color`, `ir`, `off`). Absent means
+    /// the standard set when `nightVision` is true.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub night_vision_modes: Vec<String>,
     /// Motion detection sensitivity.
     #[serde(default, skip_serializing_if = "is_false")]
     pub detection_sensitivity: bool,
+    /// Human detection on/off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub human_detection: bool,
+    /// Vehicle detection on/off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub vehicle_detection: bool,
     /// Defence (arm/disarm) mode.
     #[serde(default, skip_serializing_if = "is_false")]
     pub defence_mode: bool,
@@ -1101,10 +1111,14 @@ pub enum SettingKey {
     AlarmLight,
     /// Image flip; a switch.
     ImageFlip,
-    /// Night vision; a mode such as `auto`, `on`, `off`, `smart`.
+    /// Night vision; a mode such as `smart`, `color`, `ir`, `off`.
     NightVision,
-    /// Detection sensitivity; a level from 0 (off) upwards.
+    /// Detection sensitivity; a level from 1 to 6.
     DetectionSensitivity,
+    /// Human detection; a switch.
+    HumanDetection,
+    /// Vehicle detection; a switch.
+    VehicleDetection,
     /// Defence mode; a mode such as `home`, `away`, `sleep`, `off`.
     DefenceMode,
     /// Auto tracking; a switch.
@@ -1135,6 +1149,8 @@ impl SettingKey {
             | Self::Siren
             | Self::AlarmLight
             | Self::ImageFlip
+            | Self::HumanDetection
+            | Self::VehicleDetection
             | Self::Tracking
             | Self::StatusLed => SettingType::Switch,
         }
@@ -1150,6 +1166,8 @@ impl SettingKey {
             Self::ImageFlip => caps.image_flip,
             Self::NightVision => caps.night_vision,
             Self::DetectionSensitivity => caps.detection_sensitivity,
+            Self::HumanDetection => caps.human_detection,
+            Self::VehicleDetection => caps.vehicle_detection,
             Self::DefenceMode => caps.defence_mode,
             Self::Tracking => caps.tracking,
             Self::StatusLed => caps.device_settings.as_ref().is_some_and(|d| d.status_led),
