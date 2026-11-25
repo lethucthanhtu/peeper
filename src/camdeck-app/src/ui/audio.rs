@@ -76,18 +76,19 @@ pub fn more_popup_id(id: &DeviceId) -> egui::Id {
     egui::Id::unique(("camdeck.tile.more", id))
 }
 
-/// Detection and night-vision settings offered by a tile's camera.
+/// Detection, night-vision and defence mode settings offered by a tile's camera.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OfferedSettings {
     pub sensitivity: bool,
     pub human: bool,
     pub vehicle: bool,
     pub night_vision: Vec<camdeck_core::caps::NightVisionMode>,
+    pub defence_mode: bool,
 }
 
 impl OfferedSettings {
     pub fn has_detection(&self) -> bool {
-        self.sensitivity || self.human || self.vehicle
+        self.sensitivity || self.human || self.vehicle || self.defence_mode
     }
 
     pub fn is_empty(&self) -> bool {
@@ -369,6 +370,7 @@ mod tests {
                 human: true,
                 vehicle: true,
                 night_vision: camdeck_core::caps::NightVisionMode::ALL.to_vec(),
+                defence_mode: false,
             },
         };
         let ctx = egui::Context::default();

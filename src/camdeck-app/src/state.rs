@@ -24,6 +24,7 @@ use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
+use crate::picture_cache::PictureCache;
 use crate::quick::{QuickMsg, QuickOut};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -390,6 +391,10 @@ pub enum Msg {
     FilterAlarmsCamera(Option<DeviceId>),
     FilterAlarmsKind(Option<EventKind>),
     FetchAlarmPicture(DeviceId, AlarmId),
+    FetchPrevPicture(DeviceId, AlarmId),
+    FetchNextPicture(DeviceId, AlarmId),
+    /// Opens playback at the alarm's timestamp (also fetches its picture first).
+    OpenPlaybackAt(DeviceId, AlarmId, i64),
     AlarmPictureLoaded(DeviceId, AlarmId, Result<Image, String>),
     CloseAlarmPicture,
     NotificationClick(DeviceId, AlarmId),
@@ -461,6 +466,10 @@ pub enum Effect {
         device_id: DeviceId,
     },
     FetchAlarmPicture(DeviceId, AlarmId),
+    FetchPrevPicture(DeviceId, AlarmId),
+    FetchNextPicture(DeviceId, AlarmId),
+    /// `i64` is the alarm's unix timestamp.
+    OpenPlaybackAt(DeviceId, AlarmId, i64),
     FocusCamera(DeviceId),
 }
 
@@ -490,6 +499,7 @@ pub struct AppState {
     pub quick: crate::quick::QuickState,
     pub cam_settings: crate::cam_settings::CamSettingsState,
     pub notifications: NotificationCenter,
+    pub picture_cache: PictureCache,
     playback_seq: u64,
 }
 
@@ -530,6 +540,7 @@ impl AppState {
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),
             notifications: NotificationCenter::default(),
+            picture_cache: PictureCache::new(PictureCache::DEFAULT_MAX_BYTES),
             playback_seq: 0,
         };
         s.normalize_layout();
@@ -1427,9 +1438,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::FetchAlarmPicture(dev_id, alarm_id) => {
             vec![Effect::FetchAlarmPicture(dev_id, alarm_id)]
         }
+        Msg::FetchPrevPicture(dev_id, alarm_id) => {
+            vec![Effect::FetchPrevPicture(dev_id, alarm_id)]
+        }
+        Msg::FetchNextPicture(dev_id, alarm_id) => {
+            vec![Effect::FetchNextPicture(dev_id, alarm_id)]
+        }
+        Msg::OpenPlaybackAt(dev_id, alarm_id, alarm_unix) => {
+            state.notifications.open = false;
+            vec![Effect::OpenPlaybackAt(dev_id, alarm_id, alarm_unix)]
+        }
         Msg::AlarmPictureLoaded(dev_id, alarm_id, res) => {
             match res {
                 Ok(img) => {
+                    // Cache thumbnail for list/toast
+                    // The picture cache itself is populated by the UI layer, which has
+                    // access to the live `egui::Context` needed to allocate a texture.
                     state.notifications.viewing_picture = Some((dev_id, alarm_id, Some(img)));
                 }
                 Err(e) => {

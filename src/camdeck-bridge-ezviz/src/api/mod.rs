@@ -15,6 +15,7 @@ use camdeck_bridge::proto::codes;
 use camdeck_bridge::proto::methods::SecretValue;
 use md5::{Digest, Md5};
 use secrecy::{ExposeSecret, SecretString};
+use serde_json::Value;
 
 pub mod fake;
 pub mod http;
@@ -248,6 +249,8 @@ pub struct CloudControls {
     pub smart_fill_light: bool,
     /// `FEATURE_INFO` reports `VideoAdjustment.ImageFlip`.
     pub image_flip_iot: bool,
+    /// Defence mode: group switchDefenceMode endpoint available.
+    pub defence_mode: bool,
 }
 
 /// A PTZ direction the cloud understands.
@@ -520,6 +523,25 @@ pub trait CloudApi: Send + Sync + 'static {
         enabled: bool,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         let _ = (s, serial, enabled);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Switches the defence mode for a device group: 0=off, 1=away, 2=home/sleep.
+    fn switch_defence_mode<'a>(
+        &'a self,
+        s: &'a Session,
+        group_id: i64,
+        mode: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, group_id, mode);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Reads the defence schedule (plan2) for a device.
+    fn defence_schedule<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Value, ApiError>> {
+        let _ = (s, serial);
         Box::pin(async { Err(ApiError::NotSupported) })
     }
 }

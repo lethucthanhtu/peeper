@@ -76,8 +76,8 @@ pub fn show(
     out
 }
 
-/// Draws the compact Detection (1–6 sensitivity stepper + human/vehicle chips) and Night
-/// vision (segmented mode control) groups.
+/// Draws the compact Detection (1–6 sensitivity stepper + human/vehicle chips), Night
+/// vision (segmented mode control), and Defence mode groups.
 pub fn show_settings(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -87,7 +87,7 @@ pub fn show_settings(
     let mut out = Vec::new();
     let p = theme::palette();
 
-    if offered.has_detection() {
+    if offered.sensitivity || offered.human || offered.vehicle {
         ui.label(
             RichText::new(i18n::detection_group())
                 .size(text::CAPTION)
@@ -189,6 +189,35 @@ pub fn show_settings(
         }
     }
 
+    if offered.defence_mode {
+        if offered.has_detection() || !offered.night_vision.is_empty() {
+            ui.separator();
+        }
+        ui.label(
+            RichText::new(i18n::defence_schedule_title())
+                .size(text::CAPTION)
+                .color(p.text_muted)
+                .strong(),
+        );
+        let active = state.cam_settings.defence_mode(id);
+        let busy = state.cam_settings.busy(id, CameraSettingKey::DefenceMode);
+        let modes = camdeck_core::caps::DefenceMode::ALL;
+        if let Some(chosen) = segmented_modes_defence(ui, &modes, active, !busy) {
+            out.push(Msg::CamSettings(CamSettingsMsg::Set(
+                id.clone(),
+                CameraSettingKey::DefenceMode,
+                CameraSettingValue::DefenceMode(chosen),
+            )));
+        }
+        // Read-only note if schedule edit not supported
+        ui.add_space(space::XS);
+        ui.label(
+            RichText::new(i18n::defence_schedule_readonly())
+                .size(text::CAPTION)
+                .color(p.text_faint),
+        );
+    }
+
     out
 }
 
@@ -241,6 +270,46 @@ fn segmented_modes(
                     .stroke(Stroke::NONE)
                     .corner_radius(CornerRadius::same(radius::SM))
                     .min_size(egui::vec2(0.0, 24.0));
+                    let resp = ui.add_enabled(enabled, btn);
+                    theme::paint_focus_ring(ui, &resp, radius::SM);
+                    if resp.clicked() && !selected {
+                        picked = Some(mode);
+                    }
+                }
+            });
+        });
+    picked
+}
+
+fn segmented_modes_defence(
+    ui: &mut egui::Ui,
+    modes: &[camdeck_core::caps::DefenceMode],
+    active: Option<camdeck_core::caps::DefenceMode>,
+    enabled: bool,
+) -> Option<camdeck_core::caps::DefenceMode> {
+    let p = theme::palette();
+    let mut picked = None;
+    egui::Frame::new()
+        .fill(p.bg_input)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(radius::MD))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for &mode in modes {
+                    let selected = active == Some(mode);
+                    let label = i18n::defence_mode_label(mode);
+                    let (fill, fg) = if selected {
+                        (p.accent_fill, p.on_accent)
+                    } else {
+                        (p.transparent, p.text_muted)
+                    };
+                    let btn = egui::Button::new(RichText::new(label).size(text::CAPTION).color(fg))
+                        .fill(fill)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(radius::SM))
+                        .min_size(egui::vec2(0.0, 24.0));
                     let resp = ui.add_enabled(enabled, btn);
                     theme::paint_focus_ring(ui, &resp, radius::SM);
                     if resp.clicked() && !selected {
@@ -318,6 +387,51 @@ mod tests {
                 NightVisionMode::Color,
                 NightVisionMode::Ir,
             ],
+            defence_mode: false,
+        };
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for lang in [Lang::Vi, Lang::En] {
+            i18n::set_lang(lang);
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                theme::set_mode(mode);
+                theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                    let msgs = show_settings(ui, &st, &id, &offered);
+                    assert!(msgs.is_empty());
+                });
+            }
+        }
+        i18n::set_lang(Lang::Vi);
+        theme::set_mode(ThemeMode::Dark);
+    }
+
+    #[test]
+    fn defence_mode_renders_when_offered() {
+        let id = DeviceId::lan("cam-1");
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Front",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+        st.cam_settings.update(CamSettingsMsg::Read(
+            id.clone(),
+            CameraSettingKey::DefenceMode,
+            Some(CameraSettingValue::DefenceMode(
+                camdeck_core::caps::DefenceMode::Off,
+            )),
+        ));
+        let offered = OfferedSettings {
+            sensitivity: false,
+            human: false,
+            vehicle: false,
+            night_vision: vec![],
+            defence_mode: true,
         };
 
         let ctx = egui::Context::default();

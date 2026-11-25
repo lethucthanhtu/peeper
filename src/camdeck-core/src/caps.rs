@@ -248,22 +248,24 @@ impl NightVisionMode {
     }
 }
 
-/// Detection and night-vision settings exposed through [`crate::traits::CameraSettings`].
+/// Detection, night-vision and defence mode settings exposed through [`crate::traits::CameraSettings`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CameraSettingKey {
     DetectionSensitivity,
     HumanDetection,
     VehicleDetection,
     NightVision,
+    DefenceMode,
 }
 
 impl CameraSettingKey {
     /// Every camera setting key in read order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::DetectionSensitivity,
         Self::HumanDetection,
         Self::VehicleDetection,
         Self::NightVision,
+        Self::DefenceMode,
     ];
 
     /// True if `caps` flags this setting.
@@ -274,6 +276,44 @@ impl CameraSettingKey {
             Self::HumanDetection => caps.human_detection,
             Self::VehicleDetection => caps.vehicle_detection,
             Self::NightVision => caps.night_vision,
+            Self::DefenceMode => caps.defence_mode,
+        }
+    }
+}
+
+/// Brand-agnostic defence mode (bridge protocol §8.1 `DefenceMode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DefenceMode {
+    Home,
+    Away,
+    Sleep,
+    Off,
+}
+
+impl DefenceMode {
+    /// Every mode in canonical display order.
+    pub const ALL: [Self; 4] = [Self::Off, Self::Home, Self::Away, Self::Sleep];
+
+    /// Wire string used in `settings.get` / `settings.set`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::Away => "away",
+            Self::Sleep => "sleep",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parses a canonical wire mode string (case-insensitive).
+    #[must_use]
+    pub fn from_wire(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "home" => Some(Self::Home),
+            "away" => Some(Self::Away),
+            "sleep" => Some(Self::Sleep),
+            "off" => Some(Self::Off),
+            _ => None,
         }
     }
 }
@@ -287,6 +327,8 @@ pub enum CameraSettingValue {
     Switch(bool),
     /// Night vision mode.
     NightVision(NightVisionMode),
+    /// Defence mode.
+    DefenceMode(DefenceMode),
 }
 
 /// An on/off quick control a device may offer (bridge protocol §8.1 switch keys).
@@ -421,5 +463,31 @@ mod tests {
         assert!(CameraSettingKey::HumanDetection.supported_by(&caps));
         assert!(!CameraSettingKey::VehicleDetection.supported_by(&caps));
         assert!(CameraSettingKey::NightVision.supported_by(&caps));
+        assert!(!CameraSettingKey::DefenceMode.supported_by(&caps)); // defence_mode not set
+    }
+
+    #[test]
+    fn defence_mode_round_trip_and_gating() {
+        // DefenceMode enum round-trip
+        for mode in DefenceMode::ALL {
+            assert_eq!(DefenceMode::from_wire(mode.as_str()), Some(mode));
+        }
+        assert_eq!(DefenceMode::from_wire("unknown"), None);
+
+        // Wire strings
+        assert_eq!(DefenceMode::Home.as_str(), "home");
+        assert_eq!(DefenceMode::Away.as_str(), "away");
+        assert_eq!(DefenceMode::Sleep.as_str(), "sleep");
+        assert_eq!(DefenceMode::Off.as_str(), "off");
+
+        // Capability gating: DefenceMode requires defence_mode flag
+        let no_defence = ControlCaps::default();
+        assert!(!CameraSettingKey::DefenceMode.supported_by(&no_defence));
+
+        let with_defence = ControlCaps {
+            defence_mode: true,
+            ..ControlCaps::default()
+        };
+        assert!(CameraSettingKey::DefenceMode.supported_by(&with_defence));
     }
 }

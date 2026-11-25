@@ -3,14 +3,15 @@
 //! `NightVision_Model`), and IoT feature endpoints (smart fill light and IoT image flip).
 //! Request shapes follow pyezvizapi; see `docs/recon/ezviz-quick-controls.md`.
 
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::super::wire::{
     SwitchList, decode_json_object, feature_video_section, parse_sensitivity, status_optionals,
     support_ext_has, value_as_bool, value_as_i64,
 };
-use super::{HttpApi, MAX_PAGES, valid_serial};
+use super::{HttpApi, MAX_PAGES, Reply, valid_serial};
+use crate::api::http::map_code;
 use crate::api::{ApiError, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, Session};
 
 /// `supportExt` keys: siren (SupportAlarmVoice 7, SupportSiren 214).
@@ -131,6 +132,9 @@ pub(super) fn from_page(
         night_vision_off: support_ext_has(support_ext, &CLOSE_IR_KEYS) || has_ir_switch,
         smart_fill_light: opt.smart_fill_light.is_some(),
         image_flip_iot: opt.image_flip_iot.is_some(),
+        // Defence mode: available when the group switchDefenceMode endpoint exists
+        // This is not detectable from device-level APIs; we'll enable it based on account-level check
+        defence_mode: false,
     }
 }
 
@@ -401,6 +405,63 @@ impl HttpApi {
             )?
             .json(&json!({ "value": { "enabled": enabled } }));
         device_call(self.authorised(rb).await)
+    }
+
+    /// `POST /v3/userdevices/v1/group/switchDefenceMode` — switch defence mode for a group.
+    /// mode: 0=off, 1=away, 2=home/sleep
+    pub(super) async fn switch_defence_mode_impl(
+        &self,
+        session: &Session,
+        group_id: i64,
+        mode: u8,
+    ) -> Result<(), ApiError> {
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::POST,
+                &host,
+                "/v3/userdevices/v1/group/switchDefenceMode",
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .json(&json!({ "groupId": group_id, "mode": mode }));
+        device_call(self.authorised(rb).await)
+    }
+
+    /// `GET /api/device/defence/plan2` — read defence schedule for a device.
+    pub(super) async fn defence_schedule_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+    ) -> Result<Value, ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::GET,
+                &host,
+                "/api/device/defence/plan2",
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .query(&[("deviceSerial", serial)]);
+        let (status, bytes) = self.exec_capped(rb, 64 * 1024).await?;
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if status != StatusCode::OK {
+            return Err(ApiError::Offline(format!(
+                "defence schedule HTTP {}",
+                status.as_u16()
+            )));
+        }
+        let reply = Reply {
+            status,
+            body: body.clone(),
+        };
+        let code = reply.code()?;
+        if code != 200 {
+            return Err(map_code(code));
+        }
+        Ok(body)
     }
 }
 

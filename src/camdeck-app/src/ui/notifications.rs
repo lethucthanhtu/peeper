@@ -3,7 +3,7 @@
 use eframe::egui::{self, Align, Align2, Layout, RichText, Sense};
 
 use camdeck_core::caps::EventKind;
-use camdeck_core::ids::AlarmId;
+use camdeck_core::ids::{AlarmId, DeviceId};
 use camdeck_core::traits::Image;
 
 use super::TileSource;
@@ -11,14 +11,18 @@ use super::icons::{self, Icon};
 use super::modal::{self, ModalSpec, PanelSpec};
 use super::theme::{self, DialogAction, radius, space, text};
 use crate::i18n::{self, Key};
+use crate::picture_cache::LIST_THUMB_MAX;
 use crate::state::{AppState, Msg};
 
 #[derive(Default)]
 pub struct NotificationsUiState {
     pub picture_texture: Option<(AlarmId, egui::TextureHandle)>,
+    // For prev/next in picture viewer
+    pub current_view_index: Option<usize>,
+    pub current_view_device: Option<DeviceId>,
 }
 
-/// Decodes an alarm picture into an `egui::ColorImage`.
+/// Decodes an alarm picture into an `egui::ColorImage` (full size).
 pub fn decode_alarm_image(image: &Image) -> Option<egui::ColorImage> {
     let format = match image.mime {
         "image/png" => image::ImageFormat::Png,
@@ -48,7 +52,7 @@ pub fn show_panel(
     let mut msgs = Vec::new();
 
     // 1. Picture viewer window (if active)
-    if let Some((_dev_id, alarm_id, maybe_img)) = &state.notifications.viewing_picture {
+    if let Some((dev_id, alarm_id, maybe_img)) = &state.notifications.viewing_picture {
         let pal = theme::palette();
         let viewport = ctx.content_rect();
         let img_max_w = modal::max_window_width(viewport.width(), 640.0) - 2.0 * space::LG;
@@ -63,6 +67,87 @@ pub fn show_panel(
             ui_state,
             |ui, ui_state| {
                 ui.add_space(space::XS);
+
+                // Toolbar: prev / next / playback-at / close
+                ui.horizontal(|ui| {
+                    let has_prev = ui_state.current_view_index.is_some_and(|i| i > 0);
+                    let has_next = {
+                        if let Some(idx) = ui_state.current_view_index {
+                            let filtered: Vec<_> = state
+                                .notifications
+                                .alarms
+                                .iter()
+                                .filter(|a| a.device_id == *dev_id && a.has_picture)
+                                .collect();
+                            idx + 1 < filtered.len()
+                        } else {
+                            false
+                        }
+                    };
+
+                    if has_prev {
+                        if icons::button(
+                            ui,
+                            Icon::ChevronLeft,
+                            i18n::t(Key::NotificationsPrevPicture),
+                            true,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            msgs.push(Msg::FetchPrevPicture(dev_id.clone(), alarm_id.clone()));
+                        }
+                    } else {
+                        ui.add_space(32.0);
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let has_pb = tiles
+                            .capabilities(dev_id)
+                            .and_then(|c| c.playback)
+                            .is_some();
+                        if has_pb
+                            && icons::button(
+                                ui,
+                                Icon::Playback,
+                                i18n::t(Key::NotificationsPlaybackAt),
+                                true,
+                                false,
+                            )
+                            .clicked()
+                            && let Some(alarm) = state
+                                .notifications
+                                .alarms
+                                .iter()
+                                .find(|a| a.id == *alarm_id)
+                        {
+                            msgs.push(Msg::OpenPlaybackAt(
+                                dev_id.clone(),
+                                alarm_id.clone(),
+                                alarm
+                                    .at
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_secs() as i64,
+                            ));
+                        }
+                        if has_next
+                            && icons::button(
+                                ui,
+                                Icon::ChevronRight,
+                                i18n::t(Key::NotificationsNextPicture),
+                                true,
+                                false,
+                            )
+                            .clicked()
+                        {
+                            msgs.push(Msg::FetchNextPicture(dev_id.clone(), alarm_id.clone()));
+                        }
+                    });
+                });
+
+                ui.add_space(space::XS);
+
                 match maybe_img {
                     Some(img) => {
                         if ui_state.picture_texture.as_ref().map(|(id, _)| id) != Some(alarm_id)
@@ -100,6 +185,8 @@ pub fn show_panel(
 
         if outcome.closed || outcome.value == Some(true) {
             ui_state.picture_texture = None;
+            ui_state.current_view_index = None;
+            ui_state.current_view_device = None;
             msgs.push(Msg::CloseAlarmPicture);
         }
     }
@@ -270,12 +357,30 @@ pub fn show_panel(
                         .inner_margin(egui::Margin::symmetric(space::SM as i8, space::XS as i8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                // Unread indicator dot
-                                let (dot_rect, _) =
-                                    ui.allocate_exact_size(egui::vec2(6.0, 16.0), Sense::hover());
-                                if is_unread {
-                                    ui.painter()
-                                        .circle_filled(dot_rect.center(), 3.0, pal.accent);
+                                // Thumbnail (lazy-loaded, small)
+                                if alarm.has_picture {
+                                    // For now show placeholder; actual thumbnail rendering needs mutable cache access
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(
+                                            LIST_THUMB_MAX as f32,
+                                            LIST_THUMB_MAX as f32 * 0.75,
+                                        ),
+                                        Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(rect, radius::SM, pal.bg_input);
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        radius::SM,
+                                        egui::Stroke::new(1.0, pal.border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.painter().text(
+                                        rect.center(),
+                                        Align2::CENTER_CENTER,
+                                        "🖼",
+                                        theme::font(text::BODY),
+                                        pal.text_faint,
+                                    );
                                 }
 
                                 // Camera name and Kind
@@ -342,4 +447,17 @@ pub fn show_panel(
     );
 
     msgs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_strings_exist() {
+        // Just ensure the keys compile
+        let _ = Key::NotificationsPrevPicture;
+        let _ = Key::NotificationsNextPicture;
+        let _ = Key::NotificationsPlaybackAt;
+    }
 }

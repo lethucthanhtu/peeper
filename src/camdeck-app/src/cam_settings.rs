@@ -94,6 +94,14 @@ impl CamSettingsState {
         }
     }
 
+    #[must_use]
+    pub fn defence_mode(&self, id: &DeviceId) -> Option<camdeck_core::caps::DefenceMode> {
+        match self.get(id, CameraSettingKey::DefenceMode) {
+            Some(CameraSettingValue::DefenceMode(mode)) => Some(mode),
+            _ => None,
+        }
+    }
+
     /// Drops everything known about a removed or edited camera.
     pub fn forget(&mut self, id: &DeviceId) {
         self.slots.retain(|(d, _), _| d != id);

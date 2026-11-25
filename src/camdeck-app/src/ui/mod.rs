@@ -31,13 +31,14 @@ use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke
 use camdeck_bridge::host::provider::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
 use camdeck_config::paths::DataDir;
-use camdeck_core::caps::Capabilities;
+use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, Capabilities};
 use camdeck_core::frame::{DecodedFrame, TileSize};
 use camdeck_core::ids::DeviceId;
 use camdeck_core::secret::{SecretStore, SecretString};
 use camdeck_core::traits::Discovery;
 use camdeck_media::path::TileView;
 
+use crate::cam_settings::CamSettingsMsg;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
@@ -220,7 +221,7 @@ pub trait TileSource {
     fn quick_controls(&self, _id: &DeviceId) -> Vec<camdeck_core::caps::QuickControl> {
         Vec::new()
     }
-    /// The detection & night-vision settings the tile's camera offers.
+    /// The detection, night-vision & defence mode settings the tile's camera offers.
     fn camera_settings(&self, _id: &DeviceId) -> audio::OfferedSettings {
         audio::OfferedSettings::default()
     }
@@ -274,7 +275,7 @@ pub fn draw(
                 .stroke(Stroke::new(1.0, p.border))
                 .inner_margin(toolbar_margin),
         )
-        .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
+        .show(ui, |ui| msgs.extend(toolbar(ui, state, tiles, ui_state)));
 
     if ui_state.sidebar_open {
         egui::Panel::left("camdeck.sidebar")
@@ -499,7 +500,12 @@ fn tile_actions(
     (out, more_open, mic)
 }
 
-fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
+fn toolbar(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    ui_state: &mut UiState,
+) -> Vec<Msg> {
     let p = theme::palette();
     let frameless = !state.settings.system_title_bar;
     let bar_rect = ui.max_rect();
@@ -585,6 +591,49 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             if theme::add_button(ui, theme::ButtonKind::Primary, i18n::add_camera(), true).clicked()
             {
                 msgs.push(Msg::OpenAddCamera);
+            }
+            ui.add_space(space::XS);
+            // Global defence mode toggle (when any camera supports it)
+            if state.cameras.iter().any(|c| {
+                tiles
+                    .capabilities(&c.id)
+                    .map(|caps| caps.controls.defence_mode)
+                    .unwrap_or(false)
+            }) {
+                ui.add_space(space::SM);
+                divider(ui);
+                ui.add_space(space::SM);
+                // Show current mode and toggle
+                if let Some(first_defence) = state.cameras.iter().find_map(|c| {
+                    tiles
+                        .capabilities(&c.id)
+                        .filter(|caps| caps.controls.defence_mode)
+                        .map(|_| c.id.clone())
+                }) {
+                    let current_mode = state
+                        .cam_settings
+                        .defence_mode(&first_defence)
+                        .unwrap_or(camdeck_core::caps::DefenceMode::Off);
+                    let mode_label = i18n::defence_mode_label(current_mode);
+                    if theme::add_button(ui, theme::ButtonKind::Secondary, mode_label, true)
+                        .clicked()
+                    {
+                        // Cycle through modes: off -> home -> away -> sleep -> off
+                        let modes = camdeck_core::caps::DefenceMode::ALL;
+                        let current_idx =
+                            modes.iter().position(|&m| m == current_mode).unwrap_or(0);
+                        let next_mode = modes[(current_idx + 1) % modes.len()];
+                        msgs.push(Msg::CamSettings(CamSettingsMsg::Set(
+                            first_defence,
+                            CameraSettingKey::DefenceMode,
+                            CameraSettingValue::DefenceMode(next_mode),
+                        )));
+                    }
+                    // Tooltip shows full label
+                    if ui.rect_contains_pointer(ui.max_rect()) {
+                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                    }
+                }
             }
             ui.add_space(space::XS);
             if icons::button(ui, Icon::Gear, i18n::settings(), true, false).clicked() {

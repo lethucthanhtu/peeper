@@ -13,9 +13,9 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use camdeck_core::caps::{
     AudioCaps, CameraSettingKey, CameraSettingValue, Capabilities, CapabilityKind, Codec,
-    ControlCaps, DeviceInfo, DeviceSettingsCaps, EventCaps, EventKind, LiveCaps, NightVisionMode,
-    PlaybackCaps, PtzCaps, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN, SnapshotCaps, StreamId,
-    StreamInfo,
+    ControlCaps, DefenceMode, DeviceInfo, DeviceSettingsCaps, EventCaps, EventKind, LiveCaps,
+    NightVisionMode, PlaybackCaps, PtzCaps, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN,
+    SnapshotCaps, StreamId, StreamInfo,
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
@@ -998,6 +998,7 @@ fn camera_setting_key(k: CameraSettingKey) -> SettingKey {
         CameraSettingKey::HumanDetection => SettingKey::HumanDetection,
         CameraSettingKey::VehicleDetection => SettingKey::VehicleDetection,
         CameraSettingKey::NightVision => SettingKey::NightVision,
+        CameraSettingKey::DefenceMode => SettingKey::DefenceMode,
     }
 }
 
@@ -1019,6 +1020,9 @@ fn to_wire_camera_setting(
             CameraSettingValue::Switch(on),
         ) => Ok(SettingValue::Switch(on)),
         (CameraSettingKey::NightVision, CameraSettingValue::NightVision(mode)) => {
+            Ok(SettingValue::Mode(mode.as_str().to_owned()))
+        }
+        (CameraSettingKey::DefenceMode, CameraSettingValue::DefenceMode(mode)) => {
             Ok(SettingValue::Mode(mode.as_str().to_owned()))
         }
         _ => Err(Error::Protocol(format!(
@@ -1045,6 +1049,9 @@ fn from_wire_camera_setting(
                 .map(CameraSettingValue::NightVision)
                 .ok_or_else(|| Error::Protocol(format!("unknown nightVision mode {raw:?}")))
         }
+        (CameraSettingKey::DefenceMode, SettingValue::Mode(raw)) => DefenceMode::from_wire(&raw)
+            .map(CameraSettingValue::DefenceMode)
+            .ok_or_else(|| Error::Protocol(format!("unknown defence mode {raw:?}"))),
         (_, other) => Err(Error::Protocol(format!(
             "unexpected value {:?} for setting {key:?}",
             other.value_type()

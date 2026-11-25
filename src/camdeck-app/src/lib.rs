@@ -11,6 +11,7 @@ pub mod logging;
 pub mod notify_toast;
 pub mod paths;
 pub mod perf;
+pub mod picture_cache;
 pub mod quick;
 #[allow(unsafe_code)]
 pub mod single_instance;

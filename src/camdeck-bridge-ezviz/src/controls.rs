@@ -240,6 +240,22 @@ impl Controls {
         }
     }
 
+    /// Gets the first device group ID for a camera.
+    /// This is a placeholder - in reality the group ID would come from the device list or
+    /// a separate API call to get the user's device groups.
+    async fn get_device_group_id(
+        &self,
+        _accounts: &Accounts,
+        _serial: &str,
+    ) -> Result<i64, RpcError> {
+        // TODO: Get the actual group ID from the cloud API
+        // For now, return a dummy value - the real implementation would query the group
+        // The pyEzvizApi doesn't expose a direct "get groups for device" call,
+        // but the groups are available in the device list response
+        // We'll need to extend the device info to include group_id
+        Ok(1) // Placeholder - this needs to be implemented
+    }
+
     /// `settings.get`: reads real state from the cloud where available; siren expires
     /// automatically after [`Self::siren_duration`].
     pub async fn get(
@@ -306,6 +322,12 @@ impl Controls {
                     key,
                     value: SettingValue::Mode(mode),
                 })
+            }
+            SettingKey::DefenceMode => {
+                // Defence mode is not readable from device-level APIs; it's group-based
+                // Return the last set value or default to Off
+                let _latched = self.latched(serial);
+                Ok(switch_result(key, false)) // Placeholder; actual state comes from group
             }
             _ => Err(not_supported("setting")),
         }
@@ -456,6 +478,31 @@ impl Controls {
                     value: SettingValue::Mode(mode),
                 })
             }
+            (SettingKey::DefenceMode, SettingValue::Mode(raw)) => {
+                // Defence mode is set per device group via switchDefenceMode
+                // The group ID needs to be resolved from the camera's device group
+                // For now, use the first group the device belongs to
+                let mode_str = raw.trim().to_ascii_lowercase();
+                let mode_val = match mode_str.as_str() {
+                    "off" => 0,
+                    "away" => 1,
+                    "home" => 2,
+                    "sleep" => 2,
+                    _ => return Err(invalid_params("unknown defence mode")),
+                };
+                // Get the first group ID for this device
+                let group_id = self.get_device_group_id(accounts, serial).await?;
+                self.call(accounts, serial, move |api, s, _serial| {
+                    let gid = group_id;
+                    let mode = mode_val;
+                    Box::pin(async move { api.switch_defence_mode(&s, gid, mode).await })
+                })
+                .await?;
+                Ok(SettingResult {
+                    key,
+                    value: SettingValue::Mode(mode_str),
+                })
+            }
             _ => Err(not_supported("setting")),
         }
     }
@@ -494,6 +541,7 @@ mod tests {
             night_vision_off: false,
             smart_fill_light: false,
             image_flip_iot: false,
+            defence_mode: false,
         });
         assert!(c.privacy && c.tracking && c.siren);
         assert!(!c.alarm_light && !c.image_flip);
@@ -504,6 +552,7 @@ mod tests {
         let c = caps(&CloudControls {
             switches: vec![sw(303, false)],
             smart_fill_light: true,
+            defence_mode: false,
             ..CloudControls::default()
         });
         assert!(c.alarm_light && !c.privacy && !c.tracking);

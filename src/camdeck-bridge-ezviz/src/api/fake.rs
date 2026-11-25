@@ -663,6 +663,7 @@ impl FakeApi {
                     night_vision_off: d.night_vision_off,
                     smart_fill_light: d.smart_fill_light.is_some(),
                     image_flip_iot: d.image_flip_iot.is_some(),
+                    defence_mode: false, // Not supported in fake yet
                 },
             })
             .collect())

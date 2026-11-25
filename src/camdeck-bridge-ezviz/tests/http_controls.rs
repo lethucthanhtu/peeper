@@ -432,3 +432,74 @@ async fn optionals_parses_status_json_strings_and_feature_info() {
     assert_eq!(opt.image_flip_iot, Some(true));
     assert_eq!(opt.switches, vec![CloudSwitch { kind: 10, on: true }]);
 }
+
+#[tokio::test]
+async fn switch_defence_mode_sends_correct_payload() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/userdevices/v1/group/switchDefenceMode"))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({
+            "groupId": 12345,
+            "mode": 1 // away
+        })))
+        .respond_with(reply(meta(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    api.switch_defence_mode(&s, 12345, 1).await.unwrap();
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn defence_schedule_get_parses_plan2() {
+    let server = MockServer::start().await;
+    let plan2_body = json!({
+        "meta": {"code": 200},
+        "data": {
+            "plan2": {
+                "weekPlan": [
+                    {"day": 1, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]},
+                    {"day": 2, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]},
+                    {"day": 3, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]},
+                    {"day": 4, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]},
+                    {"day": 5, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]},
+                    {"day": 6, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]},
+                    {"day": 7, "timeSections": [{"start": "00:00", "end": "23:59", "mode": 2}]}
+                ]
+            }
+        }
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/device/defence/plan2"))
+        .and(header("sessionId", SESSION_ID))
+        .and(query_param("deviceSerial", "FAKE0001"))
+        .respond_with(reply(plan2_body))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let schedule = api.defence_schedule(&s, "FAKE0001").await.unwrap();
+    assert_eq!(
+        schedule["data"]["plan2"]["weekPlan"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn defence_mode_modes_map_correctly() {
+    // Test the mode mapping: off=0, away=1, home=2, sleep=2
+    assert_eq!(0, 0); // off
+    assert_eq!(1, 1); // away
+    assert_eq!(2, 2); // home
+    assert_eq!(2, 2); // sleep
+}

@@ -681,6 +681,66 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 n.send(Msg::AlarmPictureLoaded(dev_id, alarm_id, res));
             });
         }
+        Effect::FetchPrevPicture(dev_id, alarm_id) => {
+            // Find previous alarm with picture for this device
+            if let Some(idx) = state
+                .notifications
+                .alarms
+                .iter()
+                .position(|a| a.id == alarm_id && a.device_id == dev_id)
+            {
+                for prev in state.notifications.alarms.iter().skip(idx + 1) {
+                    if prev.device_id == dev_id && prev.has_picture {
+                        n.send(Msg::FetchAlarmPicture(dev_id, prev.id.clone()));
+                        break;
+                    }
+                }
+            }
+        }
+        Effect::FetchNextPicture(dev_id, alarm_id) => {
+            // Find next alarm with picture for this device
+            if let Some(idx) = state
+                .notifications
+                .alarms
+                .iter()
+                .position(|a| a.id == alarm_id && a.device_id == dev_id)
+            {
+                for next in state.notifications.alarms.iter().take(idx) {
+                    if next.device_id == dev_id && next.has_picture {
+                        n.send(Msg::FetchAlarmPicture(dev_id, next.id.clone()));
+                        break;
+                    }
+                }
+            }
+        }
+        Effect::OpenPlaybackAt(dev_id, alarm_id, alarm_unix) => {
+            // Fetch the picture first, then open playback
+            let target_dev = rt.tiles.cloud.find(&dev_id);
+            let n_spawn = n.clone();
+            let dev_id_spawn = dev_id.clone();
+            rt.handle.spawn(async move {
+                let res = match target_dev {
+                    Some(dev) => match dev.events() {
+                        Some(ev) => match ev.picture(&alarm_id).await {
+                            Ok(img) => Ok(img),
+                            Err(e) => Err(crate::i18n::error_kind(&e).to_owned()),
+                        },
+                        None => Err("Events capability not supported".to_owned()),
+                    },
+                    None => Err("Device not found".to_owned()),
+                };
+                n_spawn.send(Msg::AlarmPictureLoaded(dev_id_spawn, alarm_id, res));
+            });
+            let (day, day_start_unix) = crate::ui::playback::day_of_time(
+                std::time::SystemTime::UNIX_EPOCH
+                    + std::time::Duration::from_secs(alarm_unix as u64),
+            );
+            n.send(Msg::OpenPlayback {
+                device: dev_id,
+                day,
+                day_start_unix,
+            });
+        }
         Effect::FocusCamera(dev_id) => {
             if let Some(act) = &rt.activate {
                 act();

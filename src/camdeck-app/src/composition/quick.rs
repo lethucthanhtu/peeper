@@ -45,6 +45,7 @@ pub(super) fn offered_settings(dev: &dyn Device) -> OfferedSettings {
         } else {
             Vec::new()
         },
+        defence_mode: caps.defence_mode,
     }
 }
 

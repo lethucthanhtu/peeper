@@ -793,6 +793,21 @@ impl CloudApi for HttpApi {
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(self.set_image_flip_iot_impl(s, serial, enabled))
     }
+    fn switch_defence_mode<'a>(
+        &'a self,
+        s: &'a Session,
+        group_id: i64,
+        mode: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.switch_defence_mode_impl(s, group_id, mode))
+    }
+    fn defence_schedule<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Value, ApiError>> {
+        Box::pin(self.defence_schedule_impl(s, serial))
+    }
 }
 
 struct Reply {

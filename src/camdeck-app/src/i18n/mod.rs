@@ -227,6 +227,14 @@ define_keys! {
     NightVisionColor,
     NightVisionIr,
     NightVisionOff,
+    // Defence mode
+    DefenceModeHome,
+    DefenceModeAway,
+    DefenceModeSleep,
+    DefenceModeOff,
+    DefenceModeCurrent,
+    DefenceScheduleTitle,
+    DefenceScheduleReadOnly,
     AudioVolume,
     Dismiss,
     CloseDialog,
@@ -343,6 +351,9 @@ define_keys! {
     NotificationsViewPlayback,
     NotificationsPictureError,
     NotificationsPictureLoading,
+    NotificationsPrevPicture,
+    NotificationsNextPicture,
+    NotificationsPlaybackAt,
     EventKindMotion,
     EventKindPerson,
     EventKindVehicle,
@@ -1087,6 +1098,33 @@ pub fn night_vision_mode(mode: camdeck_core::caps::NightVisionMode) -> &'static 
         M::Ir => Key::NightVisionIr,
         M::Off => Key::NightVisionOff,
     })
+}
+
+pub fn defence_mode_label(mode: camdeck_core::caps::DefenceMode) -> &'static str {
+    use camdeck_core::caps::DefenceMode as DM;
+    t(match mode {
+        DM::Home => Key::DefenceModeHome,
+        DM::Away => Key::DefenceModeAway,
+        DM::Sleep => Key::DefenceModeSleep,
+        DM::Off => Key::DefenceModeOff,
+    })
+}
+
+pub fn defence_mode_current(mode: camdeck_core::caps::DefenceMode) -> String {
+    fmt1(
+        current(),
+        Key::DefenceModeCurrent,
+        "{mode}",
+        defence_mode_label(mode),
+    )
+}
+
+pub fn defence_schedule_title() -> &'static str {
+    t(Key::DefenceScheduleTitle)
+}
+
+pub fn defence_schedule_readonly() -> &'static str {
+    t(Key::DefenceScheduleReadOnly)
 }
 
 pub fn privacy_on() -> &'static str {
