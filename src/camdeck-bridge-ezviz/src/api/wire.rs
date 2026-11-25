@@ -375,6 +375,45 @@ pub(crate) struct UnifiedMsgItem {
     pub alert_type: Option<String>,
     #[serde(rename = "picUrl", deserialize_with = "lenient_string")]
     pub pic_url: Option<String>,
+    /// The vendor's title ("Human detected"); pyEzvizApi falls back to `detail` and
+    /// `sampleName`.
+    #[serde(deserialize_with = "lenient_string")]
+    pub title: Option<String>,
+    #[serde(deserialize_with = "lenient_string")]
+    pub detail: Option<String>,
+    #[serde(rename = "sampleName", deserialize_with = "lenient_string")]
+    pub sample_name: Option<String>,
+    /// Extra fields; `ext.alarmType` is the numeric alarm code (pyEzvizApi). Some builds
+    /// send `ext` as a JSON string, which [`UnifiedMsgItem::alarm_type`] also reads.
+    pub ext: serde_json::Value,
+}
+
+impl UnifiedMsgItem {
+    /// `ext.alarmType` as a string, whether `ext` is an object or a JSON-encoded string.
+    pub fn alarm_type(&self) -> Option<String> {
+        let parsed;
+        let ext = match &self.ext {
+            serde_json::Value::String(raw) => {
+                parsed = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+                &parsed
+            }
+            other => other,
+        };
+        match ext.get("alarmType")? {
+            serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+            serde_json::Value::Number(n) if n.as_i64() != Some(0) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The first non-empty of `title`, `detail` and `sampleName`.
+    pub fn display_title(&self) -> Option<String> {
+        [&self.title, &self.detail, &self.sample_name]
+            .into_iter()
+            .flatten()
+            .find(|t| !t.trim().is_empty())
+            .cloned()
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -395,6 +434,25 @@ pub(crate) struct UnifiedMsgPayload {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unified_msg_item_reads_alarm_type_from_object_or_string_ext() {
+        let obj: UnifiedMsgItem = serde_json::from_value(json!({
+            "ext": {"alarmType": 10002}, "title": "", "detail": "Motion detected"
+        }))
+        .unwrap();
+        assert_eq!(obj.alarm_type().as_deref(), Some("10002"));
+        assert_eq!(obj.display_title().as_deref(), Some("Motion detected"));
+        let text: UnifiedMsgItem =
+            serde_json::from_value(json!({"ext": "{\"alarmType\":\"10015\"}"})).unwrap();
+        assert_eq!(text.alarm_type().as_deref(), Some("10015"));
+        let zero: UnifiedMsgItem =
+            serde_json::from_value(json!({"ext": {"alarmType": 0}, "subType": "2701"})).unwrap();
+        assert_eq!(zero.alarm_type(), None);
+        let none: UnifiedMsgItem = serde_json::from_value(json!({"ext": [1, 2]})).unwrap();
+        assert_eq!(none.alarm_type(), None);
+        assert_eq!(none.display_title(), None);
+    }
 
     #[test]
     fn meta_code_reads_meta_or_result_code() {

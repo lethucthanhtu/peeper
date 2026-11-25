@@ -401,9 +401,30 @@ define_keys! {
     EventKindMotion,
     EventKindPerson,
     EventKindVehicle,
+    EventKindPet,
+    EventKindFace,
+    EventKindLineCrossing,
+    EventKindIntrusion,
+    EventKindPir,
     EventKindSound,
+    EventKindBabyCry,
     EventKindDoorbell,
+    EventKindTamper,
+    EventKindSceneChange,
+    EventKindVideoLoss,
+    EventKindDoorContact,
+    EventKindEmergency,
+    EventKindSmoke,
+    EventKindGas,
+    EventKindWaterLeak,
+    EventKindLowBattery,
+    EventKindStorage,
+    EventKindOffline,
+    EventKindOnline,
+    EventKindPrivacy,
+    EventKindDefence,
     EventKindOther,
+    EventKindRawCode,
     TimeJustNow,
     TimeMinutesAgo,
     TimeHoursAgo,
@@ -674,14 +695,40 @@ pub fn captcha_unreadable() -> &'static str {
 }
 
 pub fn event_kind_label(kind: &camdeck_core::caps::EventKind) -> &'static str {
+    use camdeck_core::caps::EventKind as K;
     match kind {
-        camdeck_core::caps::EventKind::Motion => t(Key::EventKindMotion),
-        camdeck_core::caps::EventKind::Person => t(Key::EventKindPerson),
-        camdeck_core::caps::EventKind::Vehicle => t(Key::EventKindVehicle),
-        camdeck_core::caps::EventKind::Sound => t(Key::EventKindSound),
-        camdeck_core::caps::EventKind::Doorbell => t(Key::EventKindDoorbell),
-        camdeck_core::caps::EventKind::Other(_) => t(Key::EventKindOther),
+        K::Motion => t(Key::EventKindMotion),
+        K::Person => t(Key::EventKindPerson),
+        K::Vehicle => t(Key::EventKindVehicle),
+        K::Pet => t(Key::EventKindPet),
+        K::Face => t(Key::EventKindFace),
+        K::LineCrossing => t(Key::EventKindLineCrossing),
+        K::Intrusion => t(Key::EventKindIntrusion),
+        K::Pir => t(Key::EventKindPir),
+        K::Sound => t(Key::EventKindSound),
+        K::BabyCry => t(Key::EventKindBabyCry),
+        K::Doorbell => t(Key::EventKindDoorbell),
+        K::Tamper => t(Key::EventKindTamper),
+        K::SceneChange => t(Key::EventKindSceneChange),
+        K::VideoLoss => t(Key::EventKindVideoLoss),
+        K::DoorContact => t(Key::EventKindDoorContact),
+        K::Emergency => t(Key::EventKindEmergency),
+        K::Smoke => t(Key::EventKindSmoke),
+        K::Gas => t(Key::EventKindGas),
+        K::WaterLeak => t(Key::EventKindWaterLeak),
+        K::LowBattery => t(Key::EventKindLowBattery),
+        K::Storage => t(Key::EventKindStorage),
+        K::Offline => t(Key::EventKindOffline),
+        K::Online => t(Key::EventKindOnline),
+        K::Privacy => t(Key::EventKindPrivacy),
+        K::Defence => t(Key::EventKindDefence),
+        K::Other(_) => t(Key::EventKindOther),
     }
+}
+
+/// The tooltip for an alarm kind the app does not know: the vendor's raw code.
+pub fn event_kind_raw_code(code: &str) -> String {
+    fmt1(current(), Key::EventKindRawCode, "{code}", code)
 }
 
 pub fn format_relative_time(then: std::time::SystemTime) -> String {

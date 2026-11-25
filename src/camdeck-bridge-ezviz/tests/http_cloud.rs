@@ -170,3 +170,51 @@ async fn the_cloud_plan_comes_from_the_pagelist_cloud_status() {
         ]
     );
 }
+
+/// Alarm list fixture: the numeric `ext.alarmType` wins over `subType`, the doorbell
+/// `subType` 2701 is read when `ext.alarmType` is 0, and the title is carried along for
+/// the classifier (recon `ezviz-alarms.md` §2). Fake serials only.
+#[tokio::test]
+async fn alarms_read_ext_alarm_type_sub_type_and_title() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(reply(json!({
+            "meta": {"code": 200},
+            "data": {"list": [
+                {"msgId": "m3", "deviceSerial": "FAKE0001", "time": "2025-01-01T10:00:00Z",
+                 "subType": "9904", "ext": {"alarmType": 10002}, "title": "Human detected"},
+                {"msgId": "m2", "deviceSerial": "FAKE0001", "time": "2025-01-01T09:00:00Z",
+                 "subType": "2701", "ext": "{\"alarmType\":0}", "detail": "Someone rang"},
+                {"msgId": "m1", "deviceSerial": "FAKE0002", "time": "2025-01-01T08:00:00Z",
+                 "subType": "9904", "sampleName": "Vehicle detected"}
+            ]}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let got = api(&server).alarms(&session(), None).await.unwrap();
+    let rows: Vec<_> = got
+        .iter()
+        .map(|a| (a.raw_kind.as_str(), a.title.as_deref()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("10002", Some("Human detected")),
+            ("2701", Some("Someone rang")),
+            ("9904", Some("Vehicle detected")),
+        ]
+    );
+    let kinds: Vec<_> = got
+        .iter()
+        .map(|a| {
+            camdeck_bridge_ezviz::alarms::classify_kind(
+                &a.raw_kind,
+                a.title.as_deref().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(kinds, vec!["motion", "doorbell", "vehicle"]);
+}

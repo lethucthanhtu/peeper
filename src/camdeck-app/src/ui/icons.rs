@@ -59,6 +59,74 @@ pub enum Icon {
     Flip,
     /// Filled dot in a ring: the status LED.
     Led,
+    /// Calendar page: jump to today.
+    Calendar,
+    /// Speed lines: motion detected.
+    Motion,
+    /// Head and shoulders: a person.
+    Person,
+    /// Car side view: a vehicle.
+    Car,
+    /// Paw print: a pet.
+    Paw,
+    /// Face frame with eyes: face detection.
+    Face,
+    /// Face with an open mouth: a baby crying.
+    Baby,
+    /// Doorbell plate with a button.
+    Doorbell,
+    /// A line with an arrow crossing it.
+    LineCross,
+    /// A dashed area with a dot inside: region intrusion.
+    Region,
+    /// Arcs from a sensor: PIR.
+    Pir,
+    /// Hatched lens: tampering or a covered lens.
+    Tamper,
+    /// Battery outline with a low level.
+    Battery,
+    /// Memory card with a notched corner.
+    SdCard,
+    /// Shield: defence (arming) mode.
+    Shield,
+    /// Flame: smoke or gas.
+    Flame,
+    /// Water drop: leak.
+    Drop,
+    /// Open door: a door or window contact.
+    Door,
+}
+
+/// The icon for an event kind, shared by toasts, the notification centre and settings.
+pub fn event_kind_icon(kind: &camdeck_core::caps::EventKind) -> Icon {
+    use camdeck_core::caps::EventKind as K;
+    match kind {
+        K::Motion => Icon::Motion,
+        K::Person => Icon::Person,
+        K::Vehicle => Icon::Car,
+        K::Pet => Icon::Paw,
+        K::Face => Icon::Face,
+        K::LineCrossing => Icon::LineCross,
+        K::Intrusion => Icon::Region,
+        K::Pir => Icon::Pir,
+        K::Sound => Icon::Speaker,
+        K::BabyCry => Icon::Baby,
+        K::Doorbell => Icon::Doorbell,
+        K::Tamper => Icon::Tamper,
+        K::SceneChange => Icon::Camera,
+        K::VideoLoss => Icon::Video,
+        K::DoorContact => Icon::Door,
+        K::Emergency => Icon::Siren,
+        K::Smoke | K::Gas => Icon::Flame,
+        K::WaterLeak => Icon::Drop,
+        K::LowBattery => Icon::Battery,
+        K::Storage => Icon::SdCard,
+        K::Offline => Icon::CloudOff,
+        K::Online => Icon::Link,
+        K::Privacy => Icon::EyeOff,
+        K::Defence => Icon::Shield,
+        K::Other(_) => Icon::Warning,
+    }
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -407,6 +475,211 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             painter.circle_filled(p(8.0, 8.0), 2.5 * s, fg);
             painter.circle_stroke(p(8.0, 8.0), 5.5 * s, st);
         }
+        Icon::Calendar => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(2.5, 3.5), p(13.5, 13.5)),
+                s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(2.5, 6.5), (13.5, 6.5)]);
+            line(&[(5.5, 2.0), (5.5, 4.5)]);
+            line(&[(10.5, 2.0), (10.5, 4.5)]);
+            painter.rect_filled(Rect::from_min_max(p(5.0, 8.5), p(8.0, 11.5)), 0.5 * s, fg);
+        }
+        Icon::Motion => {
+            line(&[(1.5, 5.0), (6.0, 5.0)]);
+            line(&[(3.0, 8.0), (8.0, 8.0)]);
+            line(&[(1.5, 11.0), (6.0, 11.0)]);
+            line(&[(9.5, 3.5), (14.0, 8.0), (9.5, 12.5)]);
+        }
+        Icon::Person => {
+            painter.circle_stroke(p(8.0, 5.0), 2.75 * s, st);
+            line(&[
+                (2.5, 14.5),
+                (3.5, 11.0),
+                (6.0, 9.5),
+                (10.0, 9.5),
+                (12.5, 11.0),
+                (13.5, 14.5),
+            ]);
+        }
+        Icon::Car => {
+            line(&[
+                (1.5, 11.5),
+                (1.5, 8.5),
+                (4.0, 8.0),
+                (5.5, 5.0),
+                (10.5, 5.0),
+                (12.5, 8.0),
+                (14.5, 8.5),
+                (14.5, 11.5),
+                (1.5, 11.5),
+            ]);
+            painter.circle_filled(p(4.5, 11.8), 1.6 * s, fg);
+            painter.circle_filled(p(11.5, 11.8), 1.6 * s, fg);
+        }
+        Icon::Paw => {
+            painter.circle_filled(p(8.0, 10.5), 3.0 * s, fg);
+            for (x, y) in [(3.5, 6.5), (6.3, 4.0), (9.7, 4.0), (12.5, 6.5)] {
+                painter.circle_filled(p(x, y), 1.4 * s, fg);
+            }
+        }
+        Icon::Face => {
+            corners(&line);
+            painter.circle_filled(p(6.0, 7.0), 1.0 * s, fg);
+            painter.circle_filled(p(10.0, 7.0), 1.0 * s, fg);
+            line(&[(6.0, 10.5), (8.0, 11.5), (10.0, 10.5)]);
+        }
+        Icon::Baby => {
+            painter.circle_stroke(p(8.0, 8.5), 6.0 * s, st);
+            line(&[(5.0, 7.0), (7.0, 7.5)]);
+            line(&[(11.0, 7.0), (9.0, 7.5)]);
+            painter.circle_stroke(p(8.0, 11.0), 1.4 * s, st);
+            line(&[(7.0, 2.5), (8.0, 1.5), (9.0, 2.5)]);
+        }
+        Icon::Doorbell => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(4.0, 1.5), p(12.0, 14.5)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            painter.circle_stroke(p(8.0, 10.0), 2.0 * s, st);
+            line(&[(6.5, 4.5), (9.5, 4.5)]);
+        }
+        Icon::LineCross => {
+            line(&[(8.0, 1.5), (8.0, 14.5)]);
+            line(&[(2.0, 8.0), (13.5, 8.0)]);
+            line(&[(10.5, 5.0), (13.5, 8.0), (10.5, 11.0)]);
+        }
+        Icon::Region => {
+            corners(&line);
+            line(&[(7.0, 2.0), (9.0, 2.0)]);
+            line(&[(7.0, 14.0), (9.0, 14.0)]);
+            line(&[(2.0, 7.0), (2.0, 9.0)]);
+            line(&[(14.0, 7.0), (14.0, 9.0)]);
+            painter.circle_filled(p(8.0, 8.0), 2.0 * s, fg);
+        }
+        Icon::Pir => {
+            painter.circle_filled(p(3.0, 8.0), 1.5 * s, fg);
+            line(&[(6.0, 5.0), (7.0, 8.0), (6.0, 11.0)]);
+            line(&[(9.0, 3.0), (10.5, 8.0), (9.0, 13.0)]);
+            line(&[(12.0, 1.5), (14.0, 8.0), (12.0, 14.5)]);
+        }
+        Icon::Tamper => {
+            painter.circle_stroke(p(8.0, 8.0), 6.0 * s, st);
+            line(&[(4.0, 9.5), (9.5, 4.0)]);
+            line(&[(5.5, 12.0), (12.0, 5.5)]);
+        }
+        Icon::Battery => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(1.5, 4.5), p(13.0, 11.5)),
+                s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(14.5, 6.5), (14.5, 9.5)]);
+            painter.rect_filled(Rect::from_min_max(p(3.0, 6.0), p(5.5, 10.0)), 0.0, fg);
+        }
+        Icon::SdCard => {
+            line(&[
+                (6.0, 1.5),
+                (13.0, 1.5),
+                (13.0, 14.5),
+                (3.0, 14.5),
+                (3.0, 4.5),
+                (6.0, 1.5),
+            ]);
+            line(&[(7.0, 4.0), (7.0, 6.5)]);
+            line(&[(9.5, 4.0), (9.5, 6.5)]);
+        }
+        Icon::Shield => {
+            line(&[
+                (8.0, 1.5),
+                (13.5, 3.5),
+                (13.0, 9.0),
+                (8.0, 14.5),
+                (3.0, 9.0),
+                (2.5, 3.5),
+                (8.0, 1.5),
+            ]);
+            line(&[(5.5, 8.0), (7.5, 10.0), (11.0, 6.0)]);
+        }
+        Icon::Flame => {
+            line(&[
+                (8.0, 1.5),
+                (12.0, 6.5),
+                (12.5, 10.5),
+                (10.5, 13.8),
+                (8.0, 14.5),
+                (5.5, 13.8),
+                (3.5, 10.5),
+                (4.0, 7.5),
+                (6.0, 9.0),
+                (8.0, 1.5),
+            ]);
+        }
+        Icon::Drop => {
+            line(&[
+                (8.0, 1.5),
+                (12.0, 8.0),
+                (12.0, 10.5),
+                (10.5, 13.5),
+                (8.0, 14.5),
+                (5.5, 13.5),
+                (4.0, 10.5),
+                (4.0, 8.0),
+                (8.0, 1.5),
+            ]);
+        }
+        Icon::Door => {
+            line(&[(2.5, 14.5), (13.5, 14.5)]);
+            line(&[(4.0, 14.5), (4.0, 1.5), (12.0, 1.5), (12.0, 14.5)]);
+            line(&[(4.0, 1.5), (9.0, 3.0), (9.0, 14.5)]);
+            painter.circle_filled(p(7.5, 8.5), 0.9 * s, fg);
+        }
+    }
+}
+
+/// Four corner brackets framing the 16-unit grid (face and region icons).
+fn corners(line: &dyn Fn(&[(f32, f32)])) {
+    line(&[(2.0, 5.0), (2.0, 2.0), (5.0, 2.0)]);
+    line(&[(11.0, 2.0), (14.0, 2.0), (14.0, 5.0)]);
+    line(&[(2.0, 11.0), (2.0, 14.0), (5.0, 14.0)]);
+    line(&[(11.0, 14.0), (14.0, 14.0), (14.0, 11.0)]);
+}
+
+/// A non-interactive icon of `side` points, laid out like a small label.
+pub fn glyph(ui: &mut egui::Ui, icon: Icon, side: f32, fg: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
+    paint(ui.painter(), rect, icon, fg);
+    resp
+}
+
+/// An alarm kind as icon + short title. Unknown vendor codes show the raw
+/// code on hover, so nothing the camera sends is hidden.
+pub fn event_kind_chip(
+    ui: &mut egui::Ui,
+    kind: &camdeck_core::caps::EventKind,
+    font: egui::FontId,
+    fg: Color32,
+) -> egui::Response {
+    let side = font.size;
+    let resp = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            glyph(ui, event_kind_icon(kind), side, fg);
+            ui.label(
+                egui::RichText::new(crate::i18n::event_kind_label(kind))
+                    .font(font)
+                    .color(fg),
+            );
+        })
+        .response;
+    match kind.raw() {
+        Some(code) => resp.on_hover_text(crate::i18n::event_kind_raw_code(code)),
+        None => resp,
     }
 }
 

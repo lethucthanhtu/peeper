@@ -939,6 +939,7 @@ impl CloudApi for FakeApi {
                     id: a.id.clone(),
                     serial: a.serial.clone(),
                     raw_kind: a.raw_kind.clone(),
+                    title: None,
                     at: a.at.clone(),
                     pic_url: a.has_picture.then(|| format!("fake:///alarm/{}", a.id)),
                 })

@@ -602,18 +602,20 @@ impl HttpApi {
         Ok(items
             .into_iter()
             .filter_map(|item| {
+                let title = item.display_title();
+                let alarm_type = item.alarm_type();
                 let id = non_empty(item.msg_id)?;
                 let serial = non_empty(item.device_serial)?;
                 let at = non_empty(item.time)?;
-                let raw_kind = item
-                    .sub_type
-                    .filter(|s| !s.is_empty())
+                let raw_kind = alarm_type
+                    .or(item.sub_type.filter(|s| !s.is_empty()))
                     .or(item.alert_type)
                     .unwrap_or_default();
                 Some(CloudAlarm {
                     id,
                     serial,
                     raw_kind,
+                    title,
                     at,
                     pic_url: non_empty(item.pic_url),
                 })

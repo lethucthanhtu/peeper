@@ -171,9 +171,13 @@ pub struct NotificationConfig {
     pub enabled: bool,
     /// Per-camera toggle: camera id -> enabled (defaults to true if missing).
     pub cameras: BTreeMap<String, bool>,
-    /// Set of enabled event kinds (motion, person, vehicle, sound, doorbell...).
-    /// Defaults to all standard kinds enabled.
+    /// Legacy allow-list for the first five kinds (motion, person, vehicle,
+    /// sound, doorbell). A legacy kind missing here is off. Kept so old config
+    /// files keep their choices; see [`NotificationConfig::kind_enabled`].
     pub kinds: Vec<String>,
+    /// Kinds the user turned off. Any kind not listed is on, so kinds added
+    /// later (and unknown vendor codes, filed under `other`) notify by default.
+    pub off_kinds: Vec<String>,
     /// Optional Do Not Disturb schedule (start hour/min, end hour/min, 24-hour local time).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dnd: Option<DndSchedule>,
@@ -191,7 +195,36 @@ impl Default for NotificationConfig {
                 "sound".into(),
                 "doorbell".into(),
             ],
+            // EZVIZ does not push "back online" by default; neither do we.
+            off_kinds: vec!["online".into()],
             dnd: None,
+        }
+    }
+}
+
+/// The kinds the legacy `kinds` allow-list governs.
+const LEGACY_KINDS: [&str; 5] = ["motion", "person", "vehicle", "sound", "doorbell"];
+
+impl NotificationConfig {
+    /// Whether alarms of `kind` (an `EventKind` string, or `other`) notify.
+    pub fn kind_enabled(&self, kind: &str) -> bool {
+        if self.off_kinds.iter().any(|k| k == kind) {
+            return false;
+        }
+        !LEGACY_KINDS.contains(&kind) || self.kinds.iter().any(|k| k == kind)
+    }
+
+    /// Turn notifications for `kind` on or off, keeping both lists in step.
+    pub fn set_kind_enabled(&mut self, kind: &str, on: bool) {
+        self.off_kinds.retain(|k| k != kind);
+        if !on {
+            self.off_kinds.push(kind.to_string());
+        }
+        if LEGACY_KINDS.contains(&kind) {
+            self.kinds.retain(|k| k != kind);
+            if on {
+                self.kinds.push(kind.to_string());
+            }
         }
     }
 }
@@ -425,5 +458,45 @@ dir = 'E:/Rec'
                 .unwrap()
                 .contains("clip_dir")
         );
+    }
+
+    #[test]
+    fn notification_kinds_default_on_except_online() {
+        let n = NotificationConfig::default();
+        for k in [
+            "motion",
+            "person",
+            "doorbell",
+            "line_crossing",
+            "smoke",
+            "other",
+        ] {
+            assert!(n.kind_enabled(k), "{k}");
+        }
+        assert!(!n.kind_enabled("online"));
+    }
+
+    #[test]
+    fn legacy_allow_list_is_honoured_and_toggles_stay_consistent() {
+        // An old file with only the allow-list: motion was turned off.
+        let mut n: NotificationConfig = toml::from_str(
+            "enabled = true
+kinds = [\"person\"]
+",
+        )
+        .unwrap();
+        assert!(!n.kind_enabled("motion"));
+        assert!(n.kind_enabled("person"));
+        assert!(n.kind_enabled("pet"), "new kinds are on");
+        n.set_kind_enabled("motion", true);
+        assert!(n.kind_enabled("motion"));
+        n.set_kind_enabled("pet", false);
+        assert!(!n.kind_enabled("pet"));
+        n.set_kind_enabled("person", false);
+        assert!(!n.kind_enabled("person"));
+        assert!(!n.kinds.iter().any(|k| k == "person"));
+        n.set_kind_enabled("person", true);
+        assert!(n.kind_enabled("person"));
+        assert_eq!(n.off_kinds, vec!["online".to_string(), "pet".to_string()]);
     }
 }

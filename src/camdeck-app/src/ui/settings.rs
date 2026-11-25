@@ -14,7 +14,7 @@ use eframe::egui;
 use camdeck_config::model::{LanguagePref, ThemePref};
 use camdeck_core::caps::DecodeMode;
 
-use super::{DialogContext, modal, theme};
+use super::{DialogContext, icons, modal, theme};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -366,28 +366,33 @@ pub fn show_body(
             .id_salt("camdeck.settings.notif_kinds")
             .default_open(false)
             .show(ui, |ui| {
-                let standard_kinds = [
-                    ("motion", Key::EventKindMotion),
-                    ("person", Key::EventKindPerson),
-                    ("vehicle", Key::EventKindVehicle),
-                    ("sound", Key::EventKindSound),
-                    ("doorbell", Key::EventKindDoorbell),
-                ];
-                ui.horizontal_wrapped(|ui| {
-                    for (kind_str, key) in standard_kinds {
-                        let mut enabled = notif_cfg.kinds.iter().any(|k| k == kind_str);
-                        if ui.checkbox(&mut enabled, i18n::t(key)).changed() {
-                            if enabled {
-                                if !notif_cfg.kinds.iter().any(|k| k == kind_str) {
-                                    notif_cfg.kinds.push(kind_str.into());
+                let other = camdeck_core::caps::EventKind::Other("".into());
+                let kinds = camdeck_core::caps::EventKind::KNOWN
+                    .iter()
+                    .chain(std::iter::once(&other));
+                let fg = theme::palette().text_muted;
+                egui::Grid::new("camdeck.settings.notif_kinds.grid")
+                    .num_columns(2)
+                    .spacing([theme::space::LG, theme::space::XS])
+                    .show(ui, |ui| {
+                        for (i, kind) in kinds.enumerate() {
+                            let key = kind.filter_key();
+                            let mut enabled = notif_cfg.kind_enabled(key);
+                            ui.horizontal(|ui| {
+                                icons::glyph(ui, icons::event_kind_icon(kind), 14.0, fg);
+                                if ui
+                                    .checkbox(&mut enabled, i18n::event_kind_label(kind))
+                                    .changed()
+                                {
+                                    notif_cfg.set_kind_enabled(key, enabled);
+                                    notif_changed = true;
                                 }
-                            } else {
-                                notif_cfg.kinds.retain(|k| k != kind_str);
+                            });
+                            if i % 2 == 1 {
+                                ui.end_row();
                             }
-                            notif_changed = true;
                         }
-                    }
-                });
+                    });
             });
 
         if !state.cameras.is_empty() {

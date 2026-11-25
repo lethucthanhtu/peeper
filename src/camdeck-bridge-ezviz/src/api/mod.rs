@@ -340,8 +340,11 @@ pub struct CloudAlarm {
     pub id: String,
     /// Camera serial.
     pub serial: String,
-    /// Vendor sub-type/alert hint, not yet mapped to a canonical kind.
+    /// Vendor alarm code (`ext.alarmType`, else `subType`/`alertType`), not yet mapped to a
+    /// canonical kind.
     pub raw_kind: String,
+    /// The vendor's own title for the alarm ("Human detected"), a fallback hint.
+    pub title: Option<String>,
     /// RFC 3339 alarm time.
     pub at: String,
     /// URL of a still picture for this alarm, when the cloud has one.

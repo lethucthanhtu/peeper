@@ -14,6 +14,22 @@ use crate::i18n::{self, Key};
 use crate::picture_cache::{LIST_THUMB_MAX, PictureCache, get_or_insert_list_thumb};
 use crate::state::{AppState, Msg};
 
+/// The kinds the filter offers: those present in the list, named kinds in
+/// their fixed order first, then each unknown vendor code once.
+fn filter_kinds(alarms: &[crate::state::AlarmView]) -> Vec<EventKind> {
+    let mut out: Vec<EventKind> = EventKind::KNOWN
+        .iter()
+        .filter(|k| alarms.iter().any(|a| &a.kind == *k))
+        .cloned()
+        .collect();
+    for a in alarms {
+        if a.kind.raw().is_some() && !out.contains(&a.kind) {
+            out.push(a.kind.clone());
+        }
+    }
+    out
+}
+
 #[derive(Default)]
 pub struct NotificationsUiState {
     pub picture_texture: Option<(AlarmId, egui::TextureHandle)>,
@@ -300,16 +316,12 @@ pub fn show_panel(
                         {
                             msgs.push(Msg::FilterAlarmsKind(None));
                         }
-                        let kinds = [
-                            EventKind::Motion,
-                            EventKind::Person,
-                            EventKind::Vehicle,
-                            EventKind::Sound,
-                            EventKind::Doorbell,
-                        ];
-                        for k in kinds {
+                        for k in filter_kinds(&state.notifications.alarms) {
                             let is_sel = current_kind == Some(&k);
-                            let lbl = i18n::event_kind_label(&k);
+                            let lbl = match k.raw() {
+                                Some(code) => format!("{} {code}", i18n::event_kind_label(&k)),
+                                None => i18n::event_kind_label(&k).to_owned(),
+                            };
                             if ui.selectable_label(is_sel, lbl).clicked() && !is_sel {
                                 msgs.push(Msg::FilterAlarmsKind(Some(k)));
                             }
@@ -423,10 +435,11 @@ pub fn show_panel(
                                                 .color(pal.text)
                                                 .strong(),
                                         );
-                                        ui.label(
-                                            RichText::new(i18n::event_kind_label(&alarm.kind))
-                                                .font(theme::font(text::CAPTION))
-                                                .color(pal.text_muted),
+                                        icons::event_kind_chip(
+                                            ui,
+                                            &alarm.kind,
+                                            theme::font(text::CAPTION),
+                                            pal.text_muted,
                                         );
                                     });
                                     let rel_time = i18n::format_relative_time(alarm.at);
@@ -500,5 +513,57 @@ mod tests {
         let _ = Key::NotificationsPrevPicture;
         let _ = Key::NotificationsNextPicture;
         let _ = Key::NotificationsPlaybackAt;
+    }
+
+    fn view(kind: EventKind) -> crate::state::AlarmView {
+        crate::state::AlarmView {
+            id: AlarmId::new("a"),
+            device_id: DeviceId::new("ezviz:cam"),
+            camera_name: "Gate".into(),
+            kind,
+            at: std::time::SystemTime::UNIX_EPOCH,
+            has_picture: false,
+            read: false,
+        }
+    }
+
+    #[test]
+    fn kind_filter_lists_present_kinds_and_keeps_unknown_codes() {
+        let alarms = [
+            view(EventKind::from("10099")),
+            view(EventKind::Person),
+            view(EventKind::Motion),
+            view(EventKind::Person),
+            view(EventKind::from("10099")),
+        ];
+        let kinds = filter_kinds(&alarms);
+        assert_eq!(
+            kinds,
+            vec![
+                EventKind::Motion,
+                EventKind::Person,
+                EventKind::from("10099")
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_kind_chip_shows_a_generic_title_and_the_code() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let r = icons::event_kind_chip(
+                ui,
+                &EventKind::from("10099"),
+                theme::font(text::CAPTION),
+                theme::palette().text_muted,
+            );
+            assert!(r.rect.width() > 0.0);
+        });
+        assert_eq!(
+            i18n::event_kind_label(&EventKind::from("10099")),
+            i18n::t(Key::EventKindOther)
+        );
+        assert!(i18n::event_kind_raw_code("10099").contains("10099"));
     }
 }

@@ -76,41 +76,137 @@ pub enum DecodeMode {
     Cpu,
 }
 
-/// An alarm kind (ADR-0016). `Other` carries the vendor's own string, lowercased, for a
-/// kind this enum does not name yet.
+/// An alarm kind (ADR-0016). Brand-agnostic: bridges map their vendor codes onto these
+/// names. `Other` carries the vendor's raw string or code, lowercased, for a kind this enum
+/// does not name yet; it is shown as a generic alert, never dropped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EventKind {
     Motion,
     Person,
     Vehicle,
+    Pet,
+    Face,
+    LineCrossing,
+    Intrusion,
+    /// Passive-infrared body sensor.
+    Pir,
+    /// Loud or abnormal sound.
     Sound,
+    BabyCry,
     Doorbell,
+    /// Lens covered or the camera moved.
+    Tamper,
+    /// Scene change or defocus.
+    SceneChange,
+    VideoLoss,
+    /// Door or window contact opened.
+    DoorContact,
+    /// Emergency or SOS button.
+    Emergency,
+    Smoke,
+    Gas,
+    WaterLeak,
+    /// Battery low.
+    LowBattery,
+    /// SD card or storage error or full.
+    Storage,
+    /// Device went offline.
+    Offline,
+    /// Device came back online.
+    Online,
+    /// Privacy mode turned on or off.
+    Privacy,
+    /// Defence (arming) mode changed.
+    Defence,
     Other(Arc<str>),
 }
 
 impl EventKind {
+    /// Every named kind, in display order.
+    pub const KNOWN: [EventKind; 25] = [
+        EventKind::Motion,
+        EventKind::Person,
+        EventKind::Vehicle,
+        EventKind::Pet,
+        EventKind::Face,
+        EventKind::LineCrossing,
+        EventKind::Intrusion,
+        EventKind::Pir,
+        EventKind::Sound,
+        EventKind::BabyCry,
+        EventKind::Doorbell,
+        EventKind::Tamper,
+        EventKind::SceneChange,
+        EventKind::VideoLoss,
+        EventKind::DoorContact,
+        EventKind::Emergency,
+        EventKind::Smoke,
+        EventKind::Gas,
+        EventKind::WaterLeak,
+        EventKind::LowBattery,
+        EventKind::Storage,
+        EventKind::Offline,
+        EventKind::Online,
+        EventKind::Privacy,
+        EventKind::Defence,
+    ];
+
     pub fn as_str(&self) -> &str {
         match self {
             EventKind::Motion => "motion",
             EventKind::Person => "person",
             EventKind::Vehicle => "vehicle",
+            EventKind::Pet => "pet",
+            EventKind::Face => "face",
+            EventKind::LineCrossing => "line_crossing",
+            EventKind::Intrusion => "intrusion",
+            EventKind::Pir => "pir",
             EventKind::Sound => "sound",
+            EventKind::BabyCry => "baby_cry",
             EventKind::Doorbell => "doorbell",
+            EventKind::Tamper => "tamper",
+            EventKind::SceneChange => "scene_change",
+            EventKind::VideoLoss => "video_loss",
+            EventKind::DoorContact => "door_contact",
+            EventKind::Emergency => "emergency",
+            EventKind::Smoke => "smoke",
+            EventKind::Gas => "gas",
+            EventKind::WaterLeak => "water_leak",
+            EventKind::LowBattery => "low_battery",
+            EventKind::Storage => "storage",
+            EventKind::Offline => "offline",
+            EventKind::Online => "online",
+            EventKind::Privacy => "privacy",
+            EventKind::Defence => "defence",
             EventKind::Other(s) => s,
+        }
+    }
+
+    /// The vendor code of an unknown kind; `None` for a named kind.
+    pub fn raw(&self) -> Option<&str> {
+        match self {
+            EventKind::Other(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The key the notification filter uses: the kind string, or `other`
+    /// for every unknown vendor code.
+    pub fn filter_key(&self) -> &str {
+        match self {
+            EventKind::Other(_) => "other",
+            k => k.as_str(),
         }
     }
 }
 
 impl From<&str> for EventKind {
     fn from(s: &str) -> Self {
-        match s {
-            "motion" => EventKind::Motion,
-            "person" => EventKind::Person,
-            "vehicle" => EventKind::Vehicle,
-            "sound" => EventKind::Sound,
-            "doorbell" => EventKind::Doorbell,
-            other => EventKind::Other(other.into()),
-        }
+        EventKind::KNOWN
+            .iter()
+            .find(|k| k.as_str() == s)
+            .cloned()
+            .unwrap_or_else(|| EventKind::Other(s.into()))
     }
 }
 
@@ -414,6 +510,19 @@ pub struct StorageCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_named_event_kind_round_trips_through_its_string() {
+        let mut seen = std::collections::HashSet::new();
+        for k in EventKind::KNOWN {
+            assert!(seen.insert(k.as_str().to_owned()), "duplicate {k:?}");
+            assert_eq!(EventKind::from(k.as_str()), k);
+            assert_eq!(k.raw(), None);
+        }
+        let unknown = EventKind::from("10099");
+        assert_eq!(unknown, EventKind::Other("10099".into()));
+        assert_eq!(unknown.raw(), Some("10099"));
+    }
 
     #[test]
     fn stream_id_serde_is_a_plain_string() {

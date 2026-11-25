@@ -1629,11 +1629,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
 
             // Kind toggle
-            if should_toast {
-                let kind_str = alarm.kind.as_str();
-                if !notif_cfg.kinds.iter().any(|k| k == kind_str) {
-                    should_toast = false;
-                }
+            if should_toast && !notif_cfg.kind_enabled(alarm.kind.filter_key()) {
+                should_toast = false;
             }
 
             // Do Not Disturb schedule

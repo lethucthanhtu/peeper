@@ -34,24 +34,56 @@ pub fn next_interval(current: Duration, ok: bool) -> Duration {
     }
 }
 
-/// Maps a raw vendor alarm sub-type/alert hint to the wire `EventKind` string (recon §2).
-/// Anything unrecognised is returned unchanged, lowercased only for the match itself, so
-/// the core's `EventKind::Other` keeps the vendor's own spelling rather than losing it.
-pub fn classify_kind(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
-    if has(&["person", "human"]) {
-        "person".to_string()
-    } else if has(&["car", "vehicle"]) {
-        "vehicle".to_string()
-    } else if has(&["sound", "audio"]) {
-        "sound".to_string()
-    } else if has(&["visitor", "doorbell", "ring"]) {
-        "doorbell".to_string()
-    } else if has(&["motion"]) || lower.is_empty() {
-        "motion".to_string()
-    } else {
-        raw.to_string()
+/// EZVIZ numeric alarm codes and the wire kind each maps to (recon `ezviz-alarms.md` §2).
+/// `true` marks a code confirmed in the open.ys7 alarm-type list, the OpenSDK header or
+/// pyEzvizApi; `false` marks one inferred from the app's message filters.
+pub const CODES: &[(&str, &str, bool)] = &[
+    ("10000", "pir", true),
+    ("10001", "emergency", true),
+    ("10002", "motion", true),
+    ("10003", "baby_cry", true),
+    ("10004", "door_contact", true),
+    ("10005", "smoke", true),
+    ("10006", "gas", true),
+    ("10008", "water_leak", true),
+    ("10009", "emergency", true),
+    ("10010", "pir", true),
+    ("10011", "tamper", true),
+    ("10012", "video_loss", true),
+    ("10013", "line_crossing", true),
+    ("10014", "intrusion", true),
+    ("10015", "face", true),
+    ("10016", "doorbell", true),
+    ("10019", "door_contact", true),
+    ("10020", "scene_change", true),
+    ("10021", "tamper", true),
+    ("10022", "sound", true),
+    ("12021", "tamper", true),
+    ("2701", "doorbell", true),
+    ("2402", "motion", false),
+    ("2403", "person", false),
+    ("2404", "vehicle", false),
+    ("2405", "sound", false),
+];
+
+/// Codes that only say "an alarm happened": the title decides, else motion.
+const GENERIC_CODES: &[&str] = &["", "0", "0000", "9904", "2401"];
+
+/// Maps an EZVIZ alarm to the wire `EventKind` string (recon §2): the numeric code first
+/// ([`CODES`]), then the vendor's text in the code or title, then motion for the generic
+/// "alarm" codes. Anything else keeps the raw code, so the core shows a generic alert
+/// with the code in its tooltip instead of dropping it.
+pub fn classify_kind(code: &str, title: &str) -> String {
+    let code = code.trim();
+    if let Some((_, kind, _)) = CODES.iter().find(|(c, _, _)| *c == code) {
+        return (*kind).to_string();
+    }
+    let hint = camdeck_bridge::proto::alarm_kinds::kind_from_text(code)
+        .or_else(|| camdeck_bridge::proto::alarm_kinds::kind_from_text(title));
+    match hint {
+        Some(kind) => kind.to_string(),
+        None if GENERIC_CODES.contains(&code) => "motion".to_string(),
+        None => code.to_string(),
     }
 }
 
@@ -127,7 +159,7 @@ impl AlarmBook {
                 wire: WireAlarm {
                     id: a.id.clone(),
                     device_id: device_id(&a.serial),
-                    kind: classify_kind(&a.raw_kind),
+                    kind: classify_kind(&a.raw_kind, a.title.as_deref().unwrap_or("")),
                     at: a.at,
                     has_picture: a.pic_url.is_some(),
                 },
@@ -184,6 +216,7 @@ mod tests {
             id: id.into(),
             serial: serial.into(),
             raw_kind: raw_kind.into(),
+            title: None,
             at: at.into(),
             pic_url: pic.then(|| format!("https://example.invalid/{id}")),
         }
@@ -191,17 +224,56 @@ mod tests {
 
     #[test]
     fn classify_kind_matches_recon_table() {
-        assert_eq!(classify_kind("Human_detect"), "person");
-        assert_eq!(classify_kind("person"), "person");
-        assert_eq!(classify_kind("CAR_ALARM"), "vehicle");
-        assert_eq!(classify_kind("vehicle_detect"), "vehicle");
-        assert_eq!(classify_kind("sound_alarm"), "sound");
-        assert_eq!(classify_kind("audio_detect"), "sound");
-        assert_eq!(classify_kind("visitor_ring"), "doorbell");
-        assert_eq!(classify_kind("doorbell"), "doorbell");
-        assert_eq!(classify_kind("motion_alarm"), "motion");
-        assert_eq!(classify_kind(""), "motion");
-        assert_eq!(classify_kind("weird_vendor_code_7"), "weird_vendor_code_7");
+        assert_eq!(classify_kind("Human_detect", ""), "person");
+        assert_eq!(classify_kind("person", ""), "person");
+        assert_eq!(classify_kind("CAR_ALARM", ""), "vehicle");
+        assert_eq!(classify_kind("vehicle_detect", ""), "vehicle");
+        assert_eq!(classify_kind("sound_alarm", ""), "sound");
+        assert_eq!(classify_kind("audio_detect", ""), "sound");
+        assert_eq!(classify_kind("visitor_ring", ""), "doorbell");
+        assert_eq!(classify_kind("doorbell", ""), "doorbell");
+        assert_eq!(classify_kind("motion_alarm", ""), "motion");
+        assert_eq!(classify_kind("", ""), "motion");
+        assert_eq!(
+            classify_kind("weird_vendor_code_7", ""),
+            "weird_vendor_code_7"
+        );
+    }
+
+    #[test]
+    fn numeric_codes_map_before_the_title() {
+        assert_eq!(classify_kind("10002", "Human detected"), "motion");
+        assert_eq!(classify_kind("10003", ""), "baby_cry");
+        assert_eq!(classify_kind("10011", ""), "tamper");
+        assert_eq!(classify_kind("10013", ""), "line_crossing");
+        assert_eq!(classify_kind("10014", ""), "intrusion");
+        assert_eq!(classify_kind("10015", ""), "face");
+        assert_eq!(classify_kind("2701", ""), "doorbell");
+        assert_eq!(classify_kind(" 10016 ", ""), "doorbell");
+    }
+
+    #[test]
+    fn generic_alarm_codes_use_the_title_then_fall_back_to_motion() {
+        assert_eq!(classify_kind("9904", "Human detected"), "person");
+        assert_eq!(classify_kind("0000", "Vehicle detected"), "vehicle");
+        assert_eq!(classify_kind("9904", ""), "motion");
+        assert_eq!(classify_kind("0", "Something moved"), "motion");
+    }
+
+    #[test]
+    fn unknown_codes_keep_their_raw_code_never_dropped() {
+        assert_eq!(classify_kind("10099", ""), "10099");
+        assert_eq!(classify_kind("10099", "Smart alert"), "10099");
+    }
+
+    #[test]
+    fn every_mapped_code_is_a_known_core_kind() {
+        for (code, kind, _) in CODES {
+            assert!(
+                camdeck_core::caps::EventKind::from(*kind).raw().is_none(),
+                "{code} maps to unknown kind {kind}"
+            );
+        }
     }
 
     #[test]

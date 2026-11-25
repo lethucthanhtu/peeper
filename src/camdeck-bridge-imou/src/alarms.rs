@@ -31,22 +31,17 @@ pub fn next_interval(current: Duration, had_new_alarms: bool) -> Duration {
     }
 }
 
-/// Maps vendor alarm types to standardized camdeck event kinds.
+/// Maps an Imou alarm type (`humanDetect`, `videoMotion`, `crossLine`, …; recon
+/// `ezviz-alarms.md` §3) to the wire `EventKind` string through the brand-agnostic text
+/// hints. Empty means plain motion; anything unrecognised keeps its raw spelling so the
+/// core shows a generic alert with the code instead of dropping it.
 #[must_use]
 pub fn classify_kind(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
-
-    if has(&["person", "human", "body"]) {
-        "person".to_string()
-    } else if has(&["car", "vehicle", "truck"]) {
-        "vehicle".to_string()
-    } else if has(&["sound", "audio", "crying", "glass", "barking"]) {
-        "sound".to_string()
-    } else if has(&["motion", "pir", "md"]) || lower.is_empty() {
-        "motion".to_string()
-    } else {
-        raw.to_string()
+    let raw = raw.trim();
+    match camdeck_bridge::proto::alarm_kinds::kind_from_text(raw) {
+        Some(kind) => kind.to_string(),
+        None if raw.is_empty() || raw.eq_ignore_ascii_case("md") => "motion".to_string(),
+        None => raw.to_string(),
     }
 }
 
@@ -182,5 +177,24 @@ impl AlarmBook {
             .iter()
             .find(|r| r.wire.id == alarm_id)
             .and_then(|r| r.pic_url.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imou_alarm_types_map_to_shared_kinds() {
+        assert_eq!(classify_kind("humanDetect"), "person");
+        assert_eq!(classify_kind("videoMotion"), "motion");
+        assert_eq!(classify_kind("faceDetect"), "face");
+        assert_eq!(classify_kind("crossLine"), "line_crossing");
+        assert_eq!(classify_kind("crossRegion"), "intrusion");
+        assert_eq!(classify_kind("babyCry"), "baby_cry");
+        assert_eq!(classify_kind("audioAbnormal"), "sound");
+        assert_eq!(classify_kind("MD"), "motion");
+        assert_eq!(classify_kind(""), "motion");
+        assert_eq!(classify_kind("customAlarm42"), "customAlarm42");
     }
 }

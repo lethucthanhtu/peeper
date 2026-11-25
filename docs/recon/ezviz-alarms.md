@@ -100,20 +100,87 @@ the poller in §2.
 
 ## 2. What the bridge polls and how it maps to `EventKind`
 
-Mapping chosen for the fixture/fake alarm feed and for the real poller alike, based on the
-`UnifiedMessageSubtype` names visible in the library's public surface and the `camera.py`
-alarm-type strings referenced by Home Assistant's EZVIZ integration (**Reported-by-users**
-for the exact string spellings; the bridge treats anything it does not recognise as
-`EventKind::Other(<raw string>)` rather than guessing):
+Since v3.1 the kinds are typed and brand-agnostic (`camdeck_core::caps::EventKind`, ADR-0019).
+The bridge reads the code from `ext.alarmType` (an object or a JSON string), else
+`subType`, else `alertType`; the title from `title`, else `detail`, else `sampleName`.
+`camdeck_bridge_ezviz::alarms::classify_kind(code, title)` then applies, in order:
 
-| Vendor hint (string seen in alarm/message payloads) | `EventKind` |
-|---|---|
-| contains `person` or `human` | `Person` |
-| contains `car`, `vehicle` | `Vehicle` |
-| contains `sound`, `audio` | `Sound` |
-| contains `visitor`, `doorbell`, `ring` | `Doorbell` |
-| contains `motion` (default/fallback for a plain alarm with no sub-type) | `Motion` |
-| anything else | `Other(raw)` |
+1. the numeric table below;
+2. text hints in the code (`camdeck_bridge::proto::alarm_kinds::kind_from_text`);
+3. text hints in the title (so a generic code titled "Human detected" becomes `person`);
+4. `motion` for the generic codes `""`, `0`, `0000`, `9904`, `2401`;
+5. otherwise the raw code, which the app shows as a generic "Alert" with the code in a
+   tooltip. Nothing is dropped.
+
+Sources: **C1** = open.ys7 alarm-type list (<https://open.ys7.com/help/en/480>),
+**C2** = OpenSDK header `OpenNetStreamDefine.h`
+(<http://open.ys7.com/doc/en/pc/_open_net_stream_definel_8_8h.html>),
+**C3** = pyEzvizApi (`constants.py`, `intercom_events.py`, `devices/camera.py`),
+**I** = inferred from the app's message-filter type names (not seen in a live payload).
+
+| EZVIZ code | Meaning | `EventKind` | Status |
+|---|---|---|---|
+| 10000 | PIR | `pir` | confirmed (C1, C2) |
+| 10001 | Emergency button | `emergency` | confirmed (C1, C2) |
+| 10002 | Motion detection | `motion` | confirmed (C1, C2) |
+| 10003 | Baby cry | `baby_cry` | confirmed (C1, C2) |
+| 10004 | Magnetic contact | `door_contact` | confirmed (C1, C2) |
+| 10005 | Smoke detector | `smoke` | confirmed (C1, C2) |
+| 10006 | Gas detector | `gas` | confirmed (C1, C2) |
+| 10008 | Water leak | `water_leak` | confirmed (C1, C2) |
+| 10009 | Emergency button alarm | `emergency` | confirmed (C1) |
+| 10010 | PIR alarm | `pir` | confirmed (C1) |
+| 10011 | Video tampering | `tamper` | confirmed (C1) |
+| 10012 | Video loss | `video_loss` | confirmed (C1) |
+| 10013 | Line crossing | `line_crossing` | confirmed (C1) |
+| 10014 | Intrusion | `intrusion` | confirmed (C1) |
+| 10015 | Face detection | `face` | confirmed (C1) |
+| 10016 | Doorbell | `doorbell` | confirmed (C1) |
+| 10019 | Open/close detector | `door_contact` | confirmed (C1) |
+| 10020 | Scene change | `scene_change` | confirmed (C1) |
+| 10021 | Defocus | `tamper` | confirmed (C1) |
+| 10022 | Audio exception | `sound` | confirmed (C1) |
+| 12021 | Sensor tampered | `tamper` | confirmed (C1) |
+| 2701 | Doorbell ring (`subType`) | `doorbell` | confirmed (C3) |
+| 2402 | Motion (filter type) | `motion` | inferred (I) |
+| 2403 | Person (filter type) | `person` | inferred (I) |
+| 2404 | Vehicle (filter type) | `vehicle` | inferred (I) |
+| 2405 | Sound (filter type) | `sound` | inferred (I) |
+| 10018, 10023-10025 | Curtain, baggage, object removal, parking | `Other(code)` | confirmed codes, no camdeck kind |
+| any other | - | `Other(code)` | shown as "Alert" + code |
+
+Text hints (inferred; the H8c titles still need a live check) are lowercase substrings,
+e.g. `human`/`person` -> `person`, `vehicle`/`car` -> `vehicle`, `pet`/`animal` -> `pet`,
+`crossline`/`tripwire` -> `line_crossing`, `intrusion`/`region` -> `intrusion`,
+`ringing`/`visitor`/`intercom` -> `doorbell`, `sdcard`/`storage` -> `storage`,
+`battery` -> `low_battery`, `cover`/`shelter` -> `tamper`, `motion` -> `motion`; the full
+list is `TEXT_HINTS` in `src/camdeck-bridge/src/proto/alarm_kinds.rs`.
+The specific kinds win over the generic ones (the table in `alarm_kinds.rs` is ordered).
+
+### 2.1 Imou
+
+The Imou bridge maps its string message types through the same text hints
+(`camdeck_bridge_imou::alarms::classify_kind`); sources: Imou open-platform docs and
+Imou-Home-Assistant.
+
+| Imou type | `EventKind` | Status |
+|---|---|---|
+| `videoMotion`, `md`, empty | `motion` | confirmed |
+| `humanDetect` | `person` | confirmed |
+| `faceDetect` | `face` | confirmed |
+| `crossLine` | `line_crossing` | confirmed |
+| `crossRegion` | `intrusion` | confirmed |
+| `babyCry` | `baby_cry` | confirmed |
+| `audioAbnormal` | `sound` | confirmed |
+| numeric Imou types | `Other(code)` | not mapped (no public table) |
+
+### 2.2 Notification defaults
+
+Every kind notifies by default, matching the EZVIZ app, except `online` ("back online"),
+which the EZVIZ app does not push by default (inferred). Settings has one switch per kind
+plus one for unknown codes (`other`). The config keeps the old allow-list `kinds` for the
+first five kinds and adds the deny-list `off_kinds` for everything else, so old files keep
+their choices and new kinds start on.
 
 **Unverified against a live account** (same caveat style as `ezviz-protocols.md` §8.6):
 the exact field name and string spellings of the sub-type in a real `unifiedmsg/list`
