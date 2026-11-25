@@ -17,7 +17,7 @@ use serde::Deserialize;
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudControls, CloudDevice,
     CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState, CloudSwitch,
-    LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    CloudVideo, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -123,6 +123,9 @@ pub struct FakeDevice {
     /// Storage cards; empty means no card.
     #[serde(default)]
     pub storage: Vec<FakeStorageDef>,
+    /// Cloud recordings as `[start, stop]` unix seconds; `None` means no cloud plan.
+    #[serde(default)]
+    pub cloud: Option<Vec<[i64; 2]>>,
 }
 
 /// A storage card on a fake camera.
@@ -305,6 +308,11 @@ pub fn default_devices() -> Vec<FakeDevice> {
                 capacity_mib: Some(29_808),
                 free_mib: Some(3_532),
             }],
+            // 2025-01-01 00:10:00Z-00:10:30Z and 00:40:00Z-00:41:00Z.
+            cloud: Some(vec![
+                [1_735_690_200, 1_735_690_230],
+                [1_735_692_000, 1_735_692_060],
+            ]),
         },
         FakeDevice {
             serial: "FAKE0000002".into(),
@@ -331,6 +339,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             image_flip_iot: None,
             wifi_signal: None,
             storage: Vec::new(),
+            cloud: None,
         },
     ]
 }
@@ -357,6 +366,11 @@ pub enum FakeCall {
     },
     /// `storage`.
     Storage {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `cloud_videos`.
+    CloudVideos {
         /// Camera serial.
         serial: String,
     },
@@ -724,6 +738,7 @@ impl FakeApi {
                 presets: !d.presets.is_empty(),
                 local_ip: None,
                 wifi_signal: d.wifi_signal,
+                cloud_plan: d.cloud.is_some(),
                 controls: CloudControls {
                     switches: Self::switches_of(&st, d),
                     siren: d.siren,
@@ -1031,6 +1046,33 @@ impl CloudApi for FakeApi {
             self.control(&st, s, serial, |_| true)?;
             let d = self.device(serial)?;
             Ok(d.storage.iter().enumerate().map(fake_card).collect())
+        })
+    }
+
+    fn cloud_videos<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudVideo>, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::CloudVideos {
+                serial: serial.to_string(),
+            });
+            self.check(&st, s)?;
+            // No plan: the camera has no cloud recordings to list.
+            let list = self
+                .device(serial)?
+                .cloud
+                .as_ref()
+                .ok_or(ApiError::NotSupported)?;
+            Ok(list
+                .iter()
+                .map(|&[start_unix, stop_unix]| CloudVideo {
+                    start_unix,
+                    stop_unix,
+                })
+                .collect())
         })
     }
 

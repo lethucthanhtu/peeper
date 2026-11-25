@@ -190,6 +190,15 @@ pub(crate) struct PagelistPayload {
     /// Serial → IoT feature metadata, present when `FEATURE_INFO` is asked for.
     #[serde(rename = "FEATURE_INFO", deserialize_with = "lenient_map")]
     pub feature_info: HashMap<String, Value>,
+    /// Serial -> cloud plan, present when `CLOUD` is asked for.
+    #[serde(rename = "CLOUD", deserialize_with = "lenient_map")]
+    pub cloud: HashMap<String, Value>,
+}
+
+/// An active cloud plan: `CLOUD[serial].status == 1` (EZVIZ open-platform convention:
+/// -2 unsupported, -1 never opened, 0 not activated, 1 active, 2 expired; unconfirmed).
+pub(crate) fn cloud_plan_active(entry: Option<&Value>) -> bool {
+    entry.and_then(|v| v.get("status")).and_then(value_as_i64) == Some(1)
 }
 
 /// One row of the pagelist `SWITCH` section: `{type, enable, channelNo?}`.

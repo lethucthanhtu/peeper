@@ -178,6 +178,18 @@ pub struct CloudDevice {
     pub controls: CloudControls,
     /// Wi-Fi signal in percent (pagelist `WIFI.signal`), when the camera is on Wi-Fi.
     pub wifi_signal: Option<u8>,
+    /// The camera has an active cloud plan (pagelist `CLOUD.status == 1`; unconfirmed,
+    /// see `docs/recon/clips-and-cloud.md`).
+    pub cloud_plan: bool,
+}
+
+/// One cloud recording, in unix seconds. URLs from the answer are not kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudVideo {
+    /// Start.
+    pub start_unix: i64,
+    /// Stop; after `start_unix`.
+    pub stop_unix: i64,
 }
 
 /// State of one storage card as `queryStorageStatus` reports it.
@@ -609,6 +621,15 @@ pub trait CloudApi: Send + Sync + 'static {
         s: &'a Session,
         serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<CloudStorage>, ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Lists the camera's latest cloud recordings, oldest first.
+    fn cloud_videos<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudVideo>, ApiError>> {
         let _ = (s, serial);
         Box::pin(async { Err(ApiError::NotSupported) })
     }

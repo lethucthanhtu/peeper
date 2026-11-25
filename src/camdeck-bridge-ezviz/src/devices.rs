@@ -78,7 +78,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             }),
             playback: Some(PlaybackCaps {
                 sd: true,
-                cloud: false,
+                cloud: d.cloud_plan,
             }),
             snapshot: false,
             audio: Some(AudioCaps {
@@ -263,6 +263,7 @@ mod tests {
             local_ip: None,
             controls: CloudControls::default(),
             wifi_signal: Some(64),
+            cloud_plan: false,
         }
     }
 
@@ -299,6 +300,16 @@ mod tests {
         assert_eq!(names, ["main", "sub"]);
         let pb = w.capabilities.playback.expect("playback caps");
         assert!(pb.sd && !pb.cloud);
+        assert!(w.capabilities.controls.clip_export);
+        let planned = CloudDevice {
+            cloud_plan: true,
+            ..cam("S3", "planned")
+        };
+        let pb = to_wire("ezv-1", &planned)
+            .capabilities
+            .playback
+            .expect("playback");
+        assert!(pb.sd && pb.cloud);
         let fixed = to_wire("ezv-1", &fixed("S2"));
         assert!(fixed.capabilities.ptz.is_none());
     }

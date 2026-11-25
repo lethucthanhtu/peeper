@@ -497,7 +497,7 @@ async fn devices_parse_serial_ptz_and_local_ip() {
         .and(query_param("offset", "0"))
         .and(query_param(
             "filter",
-            "CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO",
+            "CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO,CLOUD",
         ))
         .respond_with(json_reply(json!({
             "meta": {"code": 200},

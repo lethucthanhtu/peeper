@@ -28,10 +28,11 @@ use super::wire::{
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice,
-    CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, LoginOutcome, LoginRequest,
+    CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest,
     PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
 
+mod cloud;
 mod controls;
 mod maintenance;
 
@@ -442,7 +443,7 @@ impl HttpApi {
                     session,
                     &host,
                     page_no,
-                    "CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO",
+                    "CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO,CLOUD",
                 )
                 .await?;
             let has_next = page.page.as_ref().is_some_and(|p| p.has_next);
@@ -483,6 +484,7 @@ impl HttpApi {
                         page.feature_info.get(&serial),
                     ),
                     wifi_signal,
+                    cloud_plan: super::wire::cloud_plan_active(page.cloud.get(&serial)),
                     serial,
                 });
             }
@@ -906,6 +908,13 @@ impl CloudApi for HttpApi {
         serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<CloudStorage>, ApiError>> {
         Box::pin(self.storage_impl(s, serial))
+    }
+    fn cloud_videos<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudVideo>, ApiError>> {
+        Box::pin(self.cloud_videos_impl(s, serial))
     }
 }
 

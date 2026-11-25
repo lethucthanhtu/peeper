@@ -170,9 +170,18 @@ fn fixture() -> FakeFixture {
         image_flip: false,
         ..FakeDevice::default()
     };
+    // The hall camera has a cloud plan with two recordings inside FROM..TO and one after.
+    let hall = FakeDevice {
+        cloud: Some(vec![
+            [1_735_690_200, 1_735_690_230],
+            [1_735_692_000, 1_735_692_060],
+            [1_735_700_000, 1_735_700_100],
+        ]),
+        ..dev("FAKE0000001", "Hall")
+    };
     FakeFixture {
         devices: Some(vec![
-            dev("FAKE0000001", "Hall"),
+            hall,
             dev(CRASH_SERIAL, "Crash"),
             dev(OFFLINE_SERIAL, "Offline"),
         ]),
@@ -659,13 +668,28 @@ async fn playback_checks_its_parameters() {
                "prefer": ["pipe"], "pipeName": pipe_name})
     };
 
-    // Cloud playback does not exist.
-    for (method, params) in [
-        (m::PLAYBACK_LIST, list("cloud", FROM, TO)),
-        (m::PLAYBACK_OPEN, open("cloud", FROM, TO, pipe)),
-    ] {
-        assert_eq!(c.call(method, params).await.unwrap_err().0, NOT_SUPPORTED);
-    }
+    // Cloud recordings are listed, clipped to the range, but cannot be played.
+    let got = c
+        .call(m::PLAYBACK_LIST, list("cloud", FROM, TO))
+        .await
+        .expect("cloud list");
+    assert_eq!(
+        got,
+        json!({"segments": [
+            {"from": "2025-01-01T00:10:00Z", "to": "2025-01-01T00:10:30Z"},
+            {"from": "2025-01-01T00:40:00Z", "to": "2025-01-01T00:41:00Z"},
+        ]})
+    );
+    let err = c
+        .call(m::PLAYBACK_OPEN, open("cloud", FROM, TO, pipe))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, NOT_SUPPORTED);
+    // A camera without a cloud plan has nothing to list.
+    let no_plan = json!({"deviceId": format!("ezviz:{CRASH_SERIAL}"), "source": "cloud",
+                         "from": FROM, "to": TO});
+    let err = c.call(m::PLAYBACK_LIST, no_plan).await.unwrap_err();
+    assert_eq!(err.0, NOT_SUPPORTED);
     let rtsp_only = json!({"deviceId": CAM, "from": FROM, "to": TO,
                            "prefer": ["rtsp"], "pipeName": pipe});
     assert_eq!(

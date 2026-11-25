@@ -96,6 +96,8 @@ pub fn caps(c: &CloudControls) -> ControlCaps {
             storage: true,
             status_led: pick(&c.switches, &STATUS_LED).is_some(),
         }),
+        // Every camera has SD playback, which the app remuxes into a clip.
+        clip_export: true,
         ..ControlCaps::default()
     }
 }
@@ -548,6 +550,7 @@ mod tests {
                     storage: true,
                     status_led: false,
                 }),
+                clip_export: true,
                 ..ControlCaps::default()
             }
         );

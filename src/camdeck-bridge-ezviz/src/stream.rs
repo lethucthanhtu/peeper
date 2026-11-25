@@ -64,6 +64,8 @@ const MAX_PIPE_NAME: usize = 200;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// A `search` helper run may take this long.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest wait for the cloud recording list.
+const CLOUD_LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Longest range `playback.list` and `playback.open` accept.
 const MAX_RANGE_SECS: i64 = 7 * 24 * 3600;
 /// Delays before the first, second and third respawn.
@@ -402,11 +404,18 @@ fn parse_range(from: &str, to: &str) -> Result<(i64, i64), RpcError> {
     Ok((b, e))
 }
 
-/// Only SD playback exists: `cloud` is not supported, anything else is a bad value.
-fn check_source(source: &str) -> Result<(), RpcError> {
+/// Where recordings come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Sd,
+    Cloud,
+}
+
+/// `sd` or `cloud`; anything else is a bad value.
+fn check_source(source: &str) -> Result<Source, RpcError> {
     match source {
-        "sd" => Ok(()),
-        "cloud" => Err(not_supported("cloud playback")),
+        "sd" => Ok(Source::Sd),
+        "cloud" => Ok(Source::Cloud),
         _ => Err(invalid_params("source must be sd or cloud")),
     }
 }
@@ -714,7 +723,10 @@ impl StreamManager {
     /// `playback.open`: like `stream.open`, for a recorded range of the SD card.
     pub async fn playback_open(&self, params: Value) -> Result<Value, RpcError> {
         let p: PlaybackOpenParams = parse(m::PLAYBACK_OPEN, params)?;
-        check_source(&p.source)?;
+        // Cloud recordings are listed only; the media helper cannot play them yet.
+        if check_source(&p.source)? == Source::Cloud {
+            return Err(not_supported("cloud playback"));
+        }
         if !p.prefer.is_empty() && !p.prefer.contains(&StreamKind::Pipe) {
             return Err(not_supported("stream kinds other than pipe"));
         }
@@ -824,19 +836,53 @@ impl StreamManager {
         }
     }
 
-    /// `playback.list`: the SD-card recordings in a range, from the helper's `search`.
+    /// `playback.list`: the SD-card recordings in a range, from the helper's `search`, or
+    /// the cloud recordings when `source` is `cloud` and the camera has a cloud plan.
     pub async fn playback_list(&self, params: Value) -> Result<Value, RpcError> {
         let p: PlaybackListParams = parse(m::PLAYBACK_LIST, params)?;
-        check_source(&p.source)?;
+        let source = check_source(&p.source)?;
         let (begin, end) = parse_range(&p.from, &p.to)?;
-        let records = tokio::time::timeout(SEARCH_TIMEOUT, self.search(&p.device_id, begin, end))
-            .await
-            .map_err(|_| RpcError::new(TIMEOUT, "timed out searching the SD card"))??;
+        let records = match source {
+            Source::Sd => {
+                tokio::time::timeout(SEARCH_TIMEOUT, self.search(&p.device_id, begin, end))
+                    .await
+                    .map_err(|_| RpcError::new(TIMEOUT, "timed out searching the SD card"))??
+            }
+            Source::Cloud => tokio::time::timeout(CLOUD_LIST_TIMEOUT, self.cloud(&p.device_id))
+                .await
+                .map_err(|_| RpcError::new(TIMEOUT, "timed out listing cloud recordings"))??,
+        };
         let segments: Vec<Value> = clip_segments(&records, begin, end)
             .into_iter()
             .map(|(s, e)| json!({"from": rfc3339(s), "to": rfc3339(e)}))
             .collect();
         Ok(json!({ "segments": segments }))
+    }
+
+    /// The camera's cloud recordings; `NOT_SUPPORTED` without a cloud plan.
+    async fn cloud(&self, device_id: &str) -> Result<Vec<[i64; 2]>, RpcError> {
+        let device = self.accounts.device(device_id).await?;
+        let planned = device
+            .capabilities
+            .playback
+            .as_ref()
+            .is_some_and(|pb| pb.cloud);
+        if !planned {
+            return Err(not_supported("cloud playback without a cloud plan"));
+        }
+        let serial = serial_of(&device.id)
+            .ok_or_else(|| invalid_params(format!("unknown device {device_id}")))?;
+        let videos = self
+            .accounts
+            .on_camera(&serial, |api, s, serial| {
+                Box::pin(async move { api.cloud_videos(&s, &serial).await })
+            })
+            .await
+            .map_err(|e| rpc_err(&e))?;
+        Ok(videos
+            .into_iter()
+            .map(|v| [v.start_unix, v.stop_unix])
+            .collect())
     }
 
     async fn search(
@@ -902,7 +948,7 @@ impl StreamManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use camdeck_bridge::proto::codes::{INVALID_PARAMS, NOT_SUPPORTED};
+    use camdeck_bridge::proto::codes::INVALID_PARAMS;
 
     fn pipe_err(name: Option<&str>) -> i32 {
         validate_pipe(name).unwrap_err().code
@@ -964,9 +1010,9 @@ mod tests {
     }
 
     #[test]
-    fn only_sd_is_a_source() {
-        assert!(check_source("sd").is_ok());
-        assert_eq!(check_source("cloud").unwrap_err().code, NOT_SUPPORTED);
+    fn sd_and_cloud_are_the_sources() {
+        assert_eq!(check_source("sd").unwrap(), Source::Sd);
+        assert_eq!(check_source("cloud").unwrap(), Source::Cloud);
         assert_eq!(check_source("usb").unwrap_err().code, INVALID_PARAMS);
     }
 
