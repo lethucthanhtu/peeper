@@ -16,8 +16,8 @@ use serde::Deserialize;
 
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudControls, CloudDevice,
-    CloudNightVision, CloudOptionals, CloudPreset, CloudSwitch, LoginOutcome, LoginRequest,
-    PtzAction, PtzDirection, Session,
+    CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState, CloudSwitch,
+    LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -114,6 +114,27 @@ pub struct FakeDevice {
     /// Starting IoT image flip state, if supported.
     #[serde(default)]
     pub image_flip_iot: Option<bool>,
+    /// Wi-Fi signal in percent, if on Wi-Fi.
+    #[serde(default)]
+    pub wifi_signal: Option<u8>,
+    /// Storage cards; empty means no card.
+    #[serde(default)]
+    pub storage: Vec<FakeStorageDef>,
+}
+
+/// A storage card on a fake camera.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FakeStorageDef {
+    /// Vendor status: `0` normal, `2` unformatted, `3` formatting, other error.
+    #[serde(default)]
+    pub status: u8,
+    /// Capacity in MiB.
+    #[serde(default)]
+    pub capacity_mib: Option<u64>,
+    /// Free space in MiB.
+    #[serde(default)]
+    pub free_mib: Option<u64>,
 }
 
 /// A switch row on a fake camera.
@@ -125,6 +146,23 @@ pub struct FakeSwitchDef {
     /// Starting state.
     #[serde(default)]
     pub on: bool,
+}
+
+fn fake_card((i, c): (usize, &FakeStorageDef)) -> CloudStorage {
+    const MIB: u64 = 1024 * 1024;
+    CloudStorage {
+        index: u32::try_from(i).unwrap_or(u32::MAX),
+        name: None,
+        state: match c.status {
+            0 => CloudStorageState::Normal,
+            2 => CloudStorageState::Unformatted,
+            3 => CloudStorageState::Formatting,
+            _ => CloudStorageState::Error,
+        },
+        total_bytes: c.capacity_mib.map(|m| m.saturating_mul(MIB)),
+        free_bytes: c.free_mib.map(|m| m.saturating_mul(MIB)),
+        format_progress: None,
+    }
 }
 
 fn yes() -> bool {
@@ -245,6 +283,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
                     on: false,
                 },
                 FakeSwitchDef { kind: 10, on: true },
+                FakeSwitchDef { kind: 3, on: true },
             ],
             siren: true,
             alarm_light: true,
@@ -256,6 +295,12 @@ pub fn default_devices() -> Vec<FakeDevice> {
             night_vision_off: true,
             smart_fill_light: None,
             image_flip_iot: None,
+            wifi_signal: Some(78),
+            storage: vec![FakeStorageDef {
+                status: 0,
+                capacity_mib: Some(29_808),
+                free_mib: Some(3_532),
+            }],
         },
         FakeDevice {
             serial: "FAKE0000002".into(),
@@ -279,6 +324,8 @@ pub fn default_devices() -> Vec<FakeDevice> {
             night_vision_off: false,
             smart_fill_light: None,
             image_flip_iot: None,
+            wifi_signal: None,
+            storage: Vec::new(),
         },
     ]
 }
@@ -298,6 +345,16 @@ pub enum FakeCall {
     Logout,
     /// `devices`.
     Devices,
+    /// `reboot`.
+    Reboot {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `storage`.
+    Storage {
+        /// Camera serial.
+        serial: String,
+    },
     /// `ptz`.
     Ptz {
         /// Camera serial.
@@ -652,6 +709,7 @@ impl FakeApi {
                 ptz: d.ptz,
                 presets: !d.presets.is_empty(),
                 local_ip: None,
+                wifi_signal: d.wifi_signal,
                 controls: CloudControls {
                     switches: Self::switches_of(&st, d),
                     siren: d.siren,
@@ -909,6 +967,32 @@ impl CloudApi for FakeApi {
                 on,
             });
             self.control(&st, s, serial, |d| d.siren)
+        })
+    }
+
+    fn reboot<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Reboot {
+                serial: serial.to_string(),
+            });
+            self.control(&st, s, serial, |_| true)
+        })
+    }
+
+    fn storage<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudStorage>, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Storage {
+                serial: serial.to_string(),
+            });
+            self.control(&st, s, serial, |_| true)?;
+            let d = self.device(serial)?;
+            Ok(d.storage.iter().enumerate().map(fake_card).collect())
         })
     }
 

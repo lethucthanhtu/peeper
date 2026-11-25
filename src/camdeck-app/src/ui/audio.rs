@@ -103,6 +103,8 @@ pub struct MoreMenu {
     pub audio: TileAudio,
     pub quick: Vec<camdeck_core::caps::QuickControl>,
     pub settings: OfferedSettings,
+    /// The tile has a Device sheet (info, storage, restart).
+    pub device: bool,
 }
 
 impl MoreMenu {
@@ -111,12 +113,16 @@ impl MoreMenu {
             audio,
             quick: Vec::new(),
             settings: OfferedSettings::default(),
+            device: false,
         }
     }
 
     /// Whether the More button shows at all.
     pub fn shown(&self) -> bool {
-        self.audio != TileAudio::None || !self.quick.is_empty() || !self.settings.is_empty()
+        self.audio != TileAudio::None
+            || !self.quick.is_empty()
+            || !self.settings.is_empty()
+            || self.device
     }
 }
 
@@ -185,6 +191,20 @@ pub fn show_sized(
                         theme::paint_focus_ring(ui, &slider, radius::MD);
                         if slider.changed() {
                             out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+                        }
+                    }
+                    if menu.device {
+                        let above = menu.audio != TileAudio::None
+                            || !menu.quick.is_empty()
+                            || !menu.settings.is_empty();
+                        if above {
+                            ui.separator();
+                        }
+                        let kind = theme::ButtonKind::Secondary;
+                        let label = i18n::t(i18n::Key::DeviceSheet);
+                        if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
+                            out.push(Msg::Maint(crate::maintenance::MaintMsg::Open(id.clone())));
+                            ui.close();
                         }
                     }
                 });
@@ -345,6 +365,7 @@ mod tests {
             audio: TileAudio::None,
             quick: vec![camdeck_core::caps::QuickControl::Privacy],
             settings: OfferedSettings::default(),
+            device: false,
         };
         assert!(quick.shown());
         let det = MoreMenu {
@@ -354,8 +375,14 @@ mod tests {
                 sensitivity: true,
                 ..OfferedSettings::default()
             },
+            device: false,
         };
         assert!(det.shown());
+        let device = MoreMenu {
+            device: true,
+            ..MoreMenu::audio(TileAudio::None)
+        };
+        assert!(device.shown());
     }
 
     #[test]
@@ -372,6 +399,7 @@ mod tests {
                 night_vision: camdeck_core::caps::NightVisionMode::ALL.to_vec(),
                 defence_mode: false,
             },
+            device: true,
         };
         let ctx = egui::Context::default();
         theme::install(&ctx);

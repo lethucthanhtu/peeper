@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use camdeck_bridge::proto::methods::{SettingKey, SettingValue};
+use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageCard};
 use secrecy::ExposeSecret;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -23,6 +23,8 @@ use super::{
     AlarmPicture, ApiError, BoxFut, CloudAlarm, CloudApi, CloudChannel, CloudDevice, CloudPreset,
     DAILY_TOKEN_LIMIT, DEFAULT_API_HOST, Session, account_id_for,
 };
+
+mod maintenance;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -666,5 +668,17 @@ impl CloudApi for HttpApi {
                 bytes: bytes.to_vec(),
             })
         })
+    }
+
+    fn reboot<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.reboot_impl(s, serial))
+    }
+
+    fn storage<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<StorageCard>, ApiError>> {
+        Box::pin(self.storage_impl(s, serial))
     }
 }

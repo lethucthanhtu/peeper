@@ -212,6 +212,27 @@ define_keys! {
     QuickFlipTip,
     QuickSiren,
     QuickSirenTip,
+    QuickStatusLed,
+    QuickStatusLedTip,
+    DeviceSheet,
+    DeviceModel,
+    DeviceFirmware,
+    DeviceSerial,
+    DeviceWifi,
+    DeviceUnknown,
+    StorageTitle,
+    StorageLoading,
+    StorageReadFailed,
+    StorageNoCard,
+    StorageCardN,
+    StorageNormal,
+    StorageUnformatted,
+    StorageFormatting,
+    StorageError,
+    StorageFree,
+    RebootButton,
+    RebootConfirm,
+    TileRestarting,
     SirenConfirm,
     SirenStart,
     SirenOn,
@@ -1064,6 +1085,7 @@ pub fn quick_control(c: camdeck_core::caps::QuickControl) -> (&'static str, &'st
         Q::AlarmLight => (Key::QuickAlarmLight, Key::QuickAlarmLightTip),
         Q::ImageFlip => (Key::QuickFlip, Key::QuickFlipTip),
         Q::Siren => (Key::QuickSiren, Key::QuickSirenTip),
+        Q::StatusLed => (Key::QuickStatusLed, Key::QuickStatusLedTip),
     };
     (t(label), t(tip))
 }
@@ -1127,6 +1149,23 @@ pub fn defence_schedule_title() -> &'static str {
 
 pub fn defence_schedule_readonly() -> &'static str {
     t(Key::DefenceScheduleReadOnly)
+}
+
+/// "Card {n}", for a storage card without a name.
+pub fn storage_card_n(n: u32) -> String {
+    fmt1(current(), Key::StorageCardN, "{n}", &n.to_string())
+}
+
+/// "{free} free of {total}" with already formatted sizes.
+pub fn storage_free(free: &str, total: &str) -> String {
+    fmt2(
+        current(),
+        Key::StorageFree,
+        "{free}",
+        free,
+        "{total}",
+        total,
+    )
 }
 
 pub fn privacy_on() -> &'static str {

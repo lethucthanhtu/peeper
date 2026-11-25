@@ -289,3 +289,41 @@ async fn camera_settings_round_trip_and_gating_through_host_and_sdk() {
     // Fixed camera offers no detection or night-vision settings.
     assert!(fixed.camera_settings().is_none());
 }
+
+#[tokio::test]
+async fn maintenance_and_status_led_round_trip_through_host_and_sdk() {
+    use camdeck_core::caps::StorageState;
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, fixed) = signed_in(&api, root.path()).await;
+
+    let flags = ptz.capabilities().controls.device_settings.expect("flags");
+    assert!(flags.reboot && flags.storage && flags.status_led);
+    let maint = ptz.maintenance().expect("the PTZ camera can restart");
+    let cards = maint.storage().await.unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].state, StorageState::Normal);
+    assert_eq!(cards[0].free_bytes, Some(3_532 * 1024 * 1024));
+    maint.reboot().await.unwrap();
+    assert!(api.calls().contains(&FakeCall::Reboot {
+        serial: "FAKE0000001".into()
+    }));
+
+    let fixed_maint = fixed.maintenance().expect("reboot and storage are flagged");
+    assert!(fixed_maint.storage().await.unwrap().is_empty());
+    let fixed_flags = fixed.capabilities().controls.device_settings.unwrap();
+    assert!(!fixed_flags.status_led);
+
+    let controls = ptz.quick_controls().unwrap();
+    assert!(controls.get(QuickControl::StatusLed).await.unwrap());
+    assert!(!controls.set(QuickControl::StatusLed, false).await.unwrap());
+    assert_eq!(api.switch_state("FAKE0000001", 3), Some(false));
+    let fixed_controls = fixed.quick_controls().unwrap();
+    assert!(matches!(
+        fixed_controls.set(QuickControl::StatusLed, true).await,
+        Err(Error::NotSupported { .. })
+    ));
+
+    api.fail_controls("2009");
+    assert!(maint.reboot().await.is_err());
+}

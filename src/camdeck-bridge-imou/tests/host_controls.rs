@@ -209,3 +209,33 @@ async fn quick_controls_and_camera_settings_round_trip_through_host_and_sdk() {
         Err(Error::NotSupported { .. })
     ));
 }
+
+#[tokio::test]
+async fn maintenance_and_status_led_round_trip_through_host_and_sdk() {
+    use camdeck_core::caps::StorageState;
+
+    let api = Arc::new(FakeApi::standard());
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, cruiser, cue) = signed_in(&api, root.path()).await;
+
+    let ds = cruiser
+        .capabilities()
+        .controls
+        .device_settings
+        .expect("Imou cameras offer device settings");
+    assert!(ds.reboot && ds.storage && ds.status_led);
+
+    let maint = cruiser.maintenance().expect("Cruiser offers maintenance");
+    let cards = maint.storage().await.unwrap();
+    assert_eq!(cards[0].state, StorageState::Normal);
+    assert_eq!(cards[0].total_bytes, Some(31_254_904_832));
+    let cue_cards = cue.maintenance().unwrap().storage().await.unwrap();
+    assert_eq!(cue_cards[0].state, StorageState::Absent);
+    maint.reboot().await.unwrap();
+    assert_eq!(api.reboots(), vec!["9H03FA9PAZ5E821".to_string()]);
+
+    let qc = cruiser.quick_controls().unwrap();
+    assert!(qc.get(QuickControl::StatusLed).await.unwrap());
+    assert!(!qc.set(QuickControl::StatusLed, false).await.unwrap());
+    assert!(!qc.get(QuickControl::StatusLed).await.unwrap());
+}

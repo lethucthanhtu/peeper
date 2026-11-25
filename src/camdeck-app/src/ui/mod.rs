@@ -6,6 +6,7 @@
 pub mod add_camera;
 pub mod audio;
 pub mod bridges;
+pub mod device_sheet;
 pub mod grid;
 pub mod icons;
 pub mod import;
@@ -225,6 +226,10 @@ pub trait TileSource {
     fn camera_settings(&self, _id: &DeviceId) -> audio::OfferedSettings {
         audio::OfferedSettings::default()
     }
+    /// What the tile's Device sheet shows; `None` hides the More menu entry.
+    fn device_sheet(&self, _id: &DeviceId) -> Option<device_sheet::DeviceSheetInfo> {
+        None
+    }
 }
 
 pub(crate) const GAP: f32 = size::TILE_GAP;
@@ -293,6 +298,7 @@ pub fn draw(
     }
 
     msgs.extend(dialog(&ctx, state, tiles, dialogs, &mut ui_state.dialogs));
+    msgs.extend(device_sheet::show(&ctx, state, tiles));
     msgs.extend(notifications::show_panel(
         &ctx,
         state,
@@ -421,6 +427,7 @@ fn more_menu(tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
         audio: tiles.audio(id),
         quick: tiles.quick_controls(id),
         settings: tiles.camera_settings(id),
+        device: tiles.device_sheet(id).is_some(),
     }
 }
 

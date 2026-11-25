@@ -339,15 +339,18 @@ pub enum QuickControl {
     Siren,
     AlarmLight,
     ImageFlip,
+    /// The device's status LED.
+    StatusLed,
 }
 
 impl QuickControl {
     /// Every control, in the order a UI shows them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Privacy,
         Self::Tracking,
         Self::AlarmLight,
         Self::ImageFlip,
+        Self::StatusLed,
         Self::Siren,
     ];
 
@@ -360,6 +363,7 @@ impl QuickControl {
             Self::Siren => caps.siren,
             Self::AlarmLight => caps.alarm_light,
             Self::ImageFlip => caps.image_flip,
+            Self::StatusLed => caps.device_settings.is_some_and(|d| d.status_led),
         }
     }
 }
@@ -381,6 +385,30 @@ pub struct DeviceInfo {
     /// camera to the same camera reported by a cloud bridge by this value.
     pub serial: Option<String>,
     pub online: bool,
+    /// Wi-Fi signal strength in percent, when the vendor reports it.
+    pub wifi_signal: Option<u8>,
+}
+
+/// State of one storage card (see [`crate::traits::Maintenance::storage`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StorageState {
+    Normal,
+    Unformatted,
+    Formatting,
+    Absent,
+    Error,
+}
+
+/// One storage card of a device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageCard {
+    pub index: u32,
+    pub name: Option<String>,
+    pub state: StorageState,
+    pub total_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+    /// Percent, while `state` is `Formatting`.
+    pub format_progress: Option<u8>,
 }
 
 #[cfg(test)]

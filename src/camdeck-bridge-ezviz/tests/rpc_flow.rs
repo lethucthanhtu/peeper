@@ -933,3 +933,58 @@ async fn siren_auto_stops_after_alarm_duration() {
     tokio::time::advance(Duration::from_secs(35)).await;
     assert_eq!(c.call(m::SETTINGS_GET, get).await.unwrap()["value"], false);
 }
+
+#[tokio::test]
+async fn reboot_storage_and_status_led_round_trip() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    let id = |d: &str| json!({"deviceId": d});
+
+    // The PTZ camera has one formatted card; the fixed camera has none.
+    let storage = c.call(m::DEVICE_STORAGE, id(PTZ_CAM)).await.unwrap();
+    let cards = storage["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["state"], "normal");
+    assert_eq!(cards[0]["totalBytes"], 29_808_u64 * 1024 * 1024);
+    let none = c.call(m::DEVICE_STORAGE, id(FIXED_CAM)).await.unwrap();
+    assert_eq!(none, json!({"cards": []}));
+
+    c.call(m::DEVICE_REBOOT, id(PTZ_CAM)).await.unwrap();
+    assert!(api.calls().contains(&FakeCall::Reboot {
+        serial: "FAKE0000001".into()
+    }));
+
+    // The status LED is switch type 3 and goes through settings.*.
+    let get = json!({"deviceId": PTZ_CAM, "key": "statusLed"});
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get.clone()).await.unwrap()["value"],
+        true
+    );
+    c.call(
+        m::SETTINGS_SET,
+        json!({"deviceId": PTZ_CAM, "key": "statusLed", "value": false}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(api.switch_state("FAKE0000001", 3), Some(false));
+    let e = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": FIXED_CAM, "key": "statusLed"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.0, NOT_SUPPORTED);
+
+    // A camera the cloud cannot reach fails the reboot with a non-gating error.
+    api.fail_controls("2009");
+    let e = c.call(m::DEVICE_REBOOT, id(PTZ_CAM)).await.unwrap_err();
+    assert!(e.0 != 0 && e.0 != NOT_SUPPORTED, "{e:?}");
+    let e = c
+        .call(m::DEVICE_REBOOT, id("ezviz:UNKNOWN"))
+        .await
+        .unwrap_err();
+    assert!(e.0 != 0, "{e:?}");
+}

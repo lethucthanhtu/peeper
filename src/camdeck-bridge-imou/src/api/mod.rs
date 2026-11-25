@@ -11,7 +11,7 @@ use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicU32;
 
 use camdeck_bridge::proto::codes;
-use camdeck_bridge::proto::methods::{SecretValue, SettingKey, SettingValue};
+use camdeck_bridge::proto::methods::{SecretValue, SettingKey, SettingValue, StorageCard};
 use md5::{Digest, Md5};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -300,6 +300,20 @@ pub trait CloudApi: Send + Sync + 'static {
         s: &'a Session,
         url: &'a str,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>>;
+
+    /// Restarts the camera (`restartDevice`).
+    fn reboot<'a>(&'a self, _s: &'a Session, _serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
+    /// Reads the SD card state and size (`deviceSdcardStatus` + `deviceStorage`).
+    fn storage<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<StorageCard>, ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
 }
 
 /// Stable account ID for an App ID: `imo-` plus first 12 hex characters of MD5.

@@ -23,7 +23,7 @@ use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
     self as m, AccountState, AccountStateKind, CredentialsUpdated, DevicesChanged, EventAlarm,
     FieldKind, LoginField, LoginStep, LoginValue, SecretValue, SettingKey, SettingValue,
-    SnapshotGetResult, SubscriptionParams, WireAlarm, WireDevice,
+    SnapshotGetResult, StorageCard, SubscriptionParams, WireAlarm, WireDevice,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -623,6 +623,26 @@ impl Accounts {
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
             Box::pin(async move { api.turn_collection(&s, &serial, collection_id).await })
+        })
+        .await
+    }
+
+    pub async fn reboot(&self, serial: &str) -> Result<(), ApiError> {
+        let account = self.account_for_serial(serial)?;
+        let serial = serial.to_string();
+        self.with_session(&account, move |api, s| {
+            let serial = serial.clone();
+            Box::pin(async move { api.reboot(&s, &serial).await })
+        })
+        .await
+    }
+
+    pub async fn storage(&self, serial: &str) -> Result<Vec<StorageCard>, ApiError> {
+        let account = self.account_for_serial(serial)?;
+        let serial = serial.to_string();
+        self.with_session(&account, move |api, s| {
+            let serial = serial.clone();
+            Box::pin(async move { api.storage(&s, &serial).await })
         })
         .await
     }

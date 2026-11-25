@@ -144,7 +144,8 @@ fn capabilities() -> Value {
         "detectionSensitivity": true,
         "humanDetection": true,
         "vehicleDetection": true,
-        "tracking": true
+        "tracking": true,
+        "deviceSettings": {"reboot": true, "storage": true, "statusLed": true}
     })
 }
 
@@ -325,6 +326,17 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
                 .await?;
             to_json(&r)
         }
+        m::DEVICE_REBOOT => {
+            let p: DeviceIdParams = parse(method, params)?;
+            let (serial, caps) = control_device(ctx, &p.device_id).await?;
+            crate::maintenance::reboot(&ctx.accounts, &serial, &caps).await?;
+            to_json(&m::Empty {})
+        }
+        m::DEVICE_STORAGE => {
+            let p: DeviceIdParams = parse(method, params)?;
+            let (serial, caps) = control_device(ctx, &p.device_id).await?;
+            to_json(&crate::maintenance::storage(&ctx.accounts, &serial, &caps).await?)
+        }
         m::PTZ_PRESETS_SET | m::PTZ_PRESETS_REMOVE | m::SNAPSHOT_GET | m::AUDIO_TALK_OPEN => {
             Err(not_supported(method))
         }
@@ -485,6 +497,10 @@ mod tests {
             assert_eq!(c[flag], true, "{flag}");
         }
         assert!(c.get("defenceMode").is_none());
+        assert_eq!(
+            c["deviceSettings"],
+            json!({"reboot": true, "storage": true, "statusLed": true})
+        );
     }
 
     #[test]

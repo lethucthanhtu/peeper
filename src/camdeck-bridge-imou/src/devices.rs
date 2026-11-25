@@ -113,15 +113,12 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
         vehicle_detection: has_vehicle,
         defence_mode: false,
         tracking: has_tracking,
-        device_settings: if has_led {
-            Some(DeviceSettingsCaps {
-                reboot: false,
-                storage: false,
-                status_led: true,
-            })
-        } else {
-            None
-        },
+        // Every cloud camera accepts restartDevice; storage needs an SD slot.
+        device_settings: Some(DeviceSettingsCaps {
+            reboot: true,
+            storage: has_token("localstorage"),
+            status_led: has_led,
+        }),
         clip_export: false,
     };
 
@@ -134,6 +131,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
         firmware: d.firmware.clone(),
         serial: Some(d.serial.clone()),
         online: d.online,
+        wifi_signal: None,
         capabilities: DeviceCapabilities {
             ptz,
             live: Some(DeviceLiveCaps {

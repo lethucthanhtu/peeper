@@ -517,6 +517,10 @@ impl TileSource for Tiles {
             .map(|d| super::quick::offered_settings(d.as_ref()))
             .unwrap_or_default()
     }
+
+    fn device_sheet(&self, id: &DeviceId) -> Option<crate::ui::device_sheet::DeviceSheetInfo> {
+        self.sheet_info(id)
+    }
     fn view(&self, id: &DeviceId) -> Option<TileView> {
         if self.ffmpeg_missing.contains(id) {
             return Some(ffmpeg_missing_view());

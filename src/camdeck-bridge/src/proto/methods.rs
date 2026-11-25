@@ -81,6 +81,12 @@ pub const PLAYBACK_OPEN: &str = "playback.open";
 pub const SETTINGS_GET: &str = "settings.get";
 /// `settings.set` request (v1.2).
 pub const SETTINGS_SET: &str = "settings.set";
+/// `device.reboot` request (v1.2): restart one device. Gated on
+/// `deviceSettings.reboot`; an action, so it has no [`SettingKey`].
+pub const DEVICE_REBOOT: &str = "device.reboot";
+/// `device.storage` request (v1.2): the state of each storage card. Gated on
+/// `deviceSettings.storage`; a list of records, so it has no [`SettingKey`].
+pub const DEVICE_STORAGE: &str = "device.storage";
 /// `$/fake.ptzState` notification, fake bridge only (bp §13 Check 9).
 pub const FAKE_PTZ_STATE: &str = "$/fake.ptzState";
 
@@ -395,6 +401,54 @@ pub struct DeviceSettingsCaps {
     pub status_led: bool,
 }
 
+/// State of one storage card (`device.storage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageState {
+    /// Mounted and usable.
+    Normal,
+    /// Present but needs formatting before use.
+    Unformatted,
+    /// Being formatted now.
+    Formatting,
+    /// No card in the slot.
+    Absent,
+    /// Present but failing, or a state the bridge does not know.
+    Error,
+}
+
+/// One storage card in a `device.storage` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCard {
+    /// Slot index as the vendor reports it.
+    #[serde(default)]
+    pub index: u32,
+    /// Vendor name of the card, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Card state.
+    pub state: StorageState,
+    /// Capacity in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    /// Free space in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_bytes: Option<u64>,
+    /// Format progress in percent while `state` is `formatting`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_progress: Option<u8>,
+}
+
+/// `device.storage` result. An empty list means the device has no card slot data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageResult {
+    /// One entry per card slot.
+    #[serde(default)]
+    pub cards: Vec<StorageCard>,
+}
+
 // ---- Login (bp §6.1) --------------------------------------------------------------------
 
 /// `login.start` params.
@@ -634,6 +688,9 @@ pub struct WireDevice {
     /// Serial number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
+    /// Wi-Fi signal strength in percent (0-100), when the vendor reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wifi_signal: Option<u8>,
     /// Online now.
     pub online: bool,
     /// What this device can do; a subset of the bridge capabilities.

@@ -139,6 +139,11 @@ pub fn schema_json() -> String {
             SETTINGS_SET,
             request::<SettingsSetParams, SettingResult>(&mut g),
         ),
+        (DEVICE_REBOOT, request::<DeviceIdParams, Empty>(&mut g)),
+        (
+            DEVICE_STORAGE,
+            request::<DeviceIdParams, StorageResult>(&mut g),
+        ),
         (
             FAKE_PTZ_STATE,
             notification::<FakePtzState>(&mut g, BRIDGE_TO_CORE),

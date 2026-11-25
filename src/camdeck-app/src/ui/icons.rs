@@ -57,6 +57,8 @@ pub enum Icon {
     Bulb,
     /// Two mirrored triangles: flip the picture.
     Flip,
+    /// Filled dot in a ring: the status LED.
+    Led,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -400,6 +402,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 fg,
                 Stroke::NONE,
             ));
+        }
+        Icon::Led => {
+            painter.circle_filled(p(8.0, 8.0), 2.5 * s, fg);
+            painter.circle_stroke(p(8.0, 8.0), 5.5 * s, st);
         }
     }
 }

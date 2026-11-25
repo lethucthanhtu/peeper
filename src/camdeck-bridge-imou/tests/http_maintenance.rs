@@ -1,0 +1,187 @@
+//! Wiremock tests for the Imou maintenance calls (restart, SD card state and sizes,
+//! breathing light). Fake credentials and fake serials only; nothing here contacts an
+//! Imou host and no camera is restarted.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+
+use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageState};
+use camdeck_bridge_imou::api::client::{HttpApi, install_crypto_provider};
+use camdeck_bridge_imou::api::{ApiError, CloudApi, Session};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SERIAL: &str = "FAKEIMOU0001";
+
+fn session(base_url: &str) -> Session {
+    Session {
+        account_id: "imo-test".into(),
+        app_id: "test-app-id".into(),
+        app_secret: SecretString::from("test-app-secret"),
+        access_token: SecretString::from("test-access-token"),
+        token_expires_at: 1_735_000_000,
+        api_domain: base_url.to_string(),
+        daily_token_requests: Arc::new(AtomicU32::new(0)),
+        daily_token_reset_date: Arc::new(std::sync::Mutex::new("2026-11-25".into())),
+    }
+}
+
+async fn start() -> (MockServer, HttpApi) {
+    install_crypto_provider();
+    let server = MockServer::start().await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    (server, api)
+}
+
+async fn answer(server: &MockServer, route: &str, code: &str, data: Value) {
+    Mock::given(method("POST"))
+        .and(path(format!("/openapi/{route}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {"code": code, "msg": "fake", "data": data}
+        })))
+        .mount(server)
+        .await;
+}
+
+async fn params(server: &MockServer, n: usize) -> Value {
+    let reqs = server.received_requests().await.unwrap();
+    let body: Value = serde_json::from_slice(&reqs[n].body).unwrap();
+    body["params"].clone()
+}
+
+#[tokio::test]
+async fn restart_device_sends_token_and_device_id() {
+    let (server, api) = start().await;
+    answer(&server, "restartDevice", "0", json!({})).await;
+    api.reboot(&session(&server.uri()), SERIAL).await.unwrap();
+    let p = params(&server, 0).await;
+    assert_eq!(p["deviceId"], SERIAL);
+    assert_eq!(p["token"], "test-access-token");
+}
+
+#[tokio::test]
+async fn restart_maps_offline_and_vendor_errors() {
+    let (server, api) = start().await;
+    answer(&server, "restartDevice", "DV1007", json!({})).await;
+    let err = api
+        .reboot(&session(&server.uri()), SERIAL)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::DeviceOffline), "{err:?}");
+
+    let (server, api) = start().await;
+    answer(&server, "restartDevice", "OP1011", json!({})).await;
+    let err = api
+        .reboot(&session(&server.uri()), SERIAL)
+        .await
+        .unwrap_err();
+    assert!(!matches!(err, ApiError::DeviceOffline), "{err:?}");
+}
+
+#[tokio::test]
+async fn an_unreachable_cloud_fails_the_restart() {
+    // A port that was bound and released: nothing listens there. (A dropped wiremock
+    // server goes back to a shared pool and may answer for another test.)
+    install_crypto_provider();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let base = format!("http://127.0.0.1:{port}");
+    let api = HttpApi::with_base_url(&base).unwrap();
+    assert!(api.reboot(&session(&base), SERIAL).await.is_err());
+}
+
+#[tokio::test]
+async fn a_normal_card_reads_its_sizes() {
+    let (server, api) = start().await;
+    answer(
+        &server,
+        "deviceSdcardStatus",
+        "0",
+        json!({"status": "normal"}),
+    )
+    .await;
+    answer(
+        &server,
+        "deviceStorage",
+        "0",
+        json!({"totalBytes": 31_254_904_832_u64, "usedBytes": 27_553_759_232_u64}),
+    )
+    .await;
+    let cards = api.storage(&session(&server.uri()), SERIAL).await.unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].state, StorageState::Normal);
+    assert_eq!(cards[0].total_bytes, Some(31_254_904_832));
+    assert_eq!(cards[0].free_bytes, Some(3_701_145_600));
+    assert_eq!(params(&server, 0).await["deviceId"], SERIAL);
+    assert_eq!(params(&server, 1).await["deviceId"], SERIAL);
+}
+
+#[tokio::test]
+async fn no_card_and_a_bad_card_skip_the_size_call() {
+    for (status, want) in [
+        ("empty", StorageState::Absent),
+        ("abnormal", StorageState::Error),
+    ] {
+        let (server, api) = start().await;
+        answer(
+            &server,
+            "deviceSdcardStatus",
+            "0",
+            json!({"status": status}),
+        )
+        .await;
+        let cards = api.storage(&session(&server.uri()), SERIAL).await.unwrap();
+        assert_eq!(cards[0].state, want, "{status}");
+        assert_eq!(cards[0].total_bytes, None);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn storage_of_an_offline_camera_is_offline() {
+    let (server, api) = start().await;
+    answer(&server, "deviceSdcardStatus", "DV1007", json!({})).await;
+    let err = api
+        .storage(&session(&server.uri()), SERIAL)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::DeviceOffline), "{err:?}");
+}
+
+#[tokio::test]
+async fn breathing_light_reads_and_writes_on_off() {
+    let (server, api) = start().await;
+    answer(
+        &server,
+        "getDeviceCameraStatus",
+        "0",
+        json!({"status": "on"}),
+    )
+    .await;
+    answer(&server, "modifyBreathingLight", "0", json!({})).await;
+    let s = session(&server.uri());
+    let cur = api
+        .get_setting(&s, SERIAL, SettingKey::StatusLed)
+        .await
+        .unwrap();
+    assert_eq!(cur, SettingValue::Switch(true));
+    assert_eq!(params(&server, 0).await["enableType"], "breathingLight");
+    let set = api
+        .set_setting(
+            &s,
+            SERIAL,
+            SettingKey::StatusLed,
+            &SettingValue::Switch(false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(set, SettingValue::Switch(false));
+    assert_eq!(params(&server, 1).await["status"], "off");
+}

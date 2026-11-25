@@ -13,7 +13,7 @@ use url::Url;
 
 use crate::caps::{
     CameraSettingKey, CameraSettingValue, Capabilities, DeviceInfo, EventKind, QuickControl,
-    StreamId,
+    StorageCard, StreamId,
 };
 use crate::error::Error;
 use crate::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId, SessionId};
@@ -127,6 +127,10 @@ pub trait Device: Send + Sync {
     }
     /// Present when the device flags at least one [`CameraSettingKey`].
     fn camera_settings(&self) -> Option<&dyn CameraSettings> {
+        None
+    }
+    /// Present when the device flags reboot or storage in `DeviceSettingsCaps`.
+    fn maintenance(&self) -> Option<&dyn Maintenance> {
         None
     }
 }
@@ -280,6 +284,16 @@ pub trait CameraSettings: Send + Sync {
         key: CameraSettingKey,
         value: CameraSettingValue,
     ) -> BoxFuture<'_, Result<CameraSettingValue, Error>>;
+}
+
+/// Device housekeeping: remote reboot and storage status. Each call is `NotSupported`
+/// unless the device's `DeviceSettingsCaps` flags it.
+pub trait Maintenance: Send + Sync {
+    /// Asks the device to restart. Returns once the cloud accepted the request; the
+    /// device then drops offline for a while.
+    fn reboot(&self) -> BoxFuture<'_, Result<(), Error>>;
+    /// The state of each storage card. Empty when the device reports no slot.
+    fn storage(&self) -> BoxFuture<'_, Result<Vec<StorageCard>, Error>>;
 }
 
 /// A device's alarm history (ADR-0016). New alarms arrive as `ProviderEvent::Alarm`;

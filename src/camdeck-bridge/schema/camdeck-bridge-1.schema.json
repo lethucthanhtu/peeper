@@ -1820,6 +1820,105 @@
       ],
       "description": "`snapshot.get` result."
     },
+    "StorageCard": {
+      "description": "One storage card in a `device.storage` result.",
+      "properties": {
+        "formatProgress": {
+          "description": "Format progress in percent while `state` is `formatting`.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "freeBytes": {
+          "description": "Free space in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "index": {
+          "default": 0,
+          "description": "Slot index as the vendor reports it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Vendor name of the card, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/StorageState",
+          "description": "Card state."
+        },
+        "totalBytes": {
+          "description": "Capacity in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "StorageResult": {
+      "description": "`device.storage` result. An empty list means the device has no card slot data.",
+      "properties": {
+        "cards": {
+          "default": [],
+          "description": "One entry per card slot.",
+          "items": {
+            "$ref": "#/$defs/StorageCard"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "StorageState": {
+      "description": "State of one storage card (`device.storage`).",
+      "oneOf": [
+        {
+          "const": "normal",
+          "description": "Mounted and usable.",
+          "type": "string"
+        },
+        {
+          "const": "unformatted",
+          "description": "Present but needs formatting before use.",
+          "type": "string"
+        },
+        {
+          "const": "formatting",
+          "description": "Being formatted now.",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "No card in the slot.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Present but failing, or a state the bridge does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "StreamEnded": {
       "description": "`stream.ended` notification.",
       "properties": {
@@ -2117,6 +2216,16 @@
             "string",
             "null"
           ]
+        },
+        "wifiSignal": {
+          "description": "Wi-Fi signal strength in percent (0-100), when the vendor reports it.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2266,6 +2375,26 @@
       "kind": "request",
       "params": true,
       "result": true
+    },
+    "device.reboot": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/DeviceIdParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "device.storage": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/DeviceIdParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StorageResult"
+      }
     },
     "devices.changed": {
       "direction": "bridge->core",

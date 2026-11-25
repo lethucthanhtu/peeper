@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU32;
 
-use camdeck_bridge::proto::methods::{SettingKey, SettingValue};
+use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageCard, StorageState};
 use secrecy::SecretString;
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -76,6 +76,7 @@ pub struct FakeApi {
     settings: Mutex<HashMap<String, CameraSettingsState>>,
     collections: Mutex<HashMap<String, Vec<CloudPreset>>>,
     alarms: Mutex<Vec<CloudAlarm>>,
+    reboots: Mutex<Vec<String>>,
 }
 
 impl FakeApi {
@@ -125,7 +126,17 @@ impl FakeApi {
             settings: Mutex::new(HashMap::new()),
             collections: Mutex::new(collections),
             alarms: Mutex::new(alarms),
+            reboots: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Serials that received a reboot, oldest first.
+    #[must_use]
+    pub fn reboots(&self) -> Vec<String> {
+        self.reboots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Builds with the standard test fixture.
@@ -360,6 +371,46 @@ impl CloudApi for FakeApi {
                 mime: "image/gif",
                 bytes: TINY_GIF.to_vec(),
             })
+        })
+    }
+
+    fn reboot<'a>(&'a self, _s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            self.reboots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(serial.to_string());
+            Ok(())
+        })
+    }
+
+    /// The cruiser has a 29 GiB card; every other camera reports an empty slot.
+    fn storage<'a>(
+        &'a self,
+        _s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<StorageCard>, ApiError>> {
+        Box::pin(async move {
+            let card = if serial == "9H03FA9PAZ5E821" {
+                StorageCard {
+                    index: 0,
+                    name: None,
+                    state: StorageState::Normal,
+                    total_bytes: Some(31_254_904_832),
+                    free_bytes: Some(3_701_145_600),
+                    format_progress: None,
+                }
+            } else {
+                StorageCard {
+                    index: 0,
+                    name: None,
+                    state: StorageState::Absent,
+                    total_bytes: None,
+                    free_bytes: None,
+                    format_progress: None,
+                }
+            };
+            Ok(vec![card])
         })
     }
 }

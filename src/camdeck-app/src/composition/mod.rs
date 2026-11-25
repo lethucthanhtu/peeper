@@ -31,6 +31,7 @@ use crate::ui::TileSource;
 
 mod alarms;
 mod cloud;
+mod maintenance;
 mod ptz_fallback;
 mod ptz_routing;
 mod quick;
@@ -394,6 +395,9 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::QuickSet(id, c, on, seq) => quick::set(rt, id, c, on, seq, n),
         Effect::QuickWatchSiren(id, seq, delay) => quick::watch_siren(rt, id, seq, delay, n),
         Effect::CamSettingsRead(id) => quick::read_settings(rt, id, n),
+        Effect::MaintStorage(id) => maintenance::read_storage(rt, id, n),
+        Effect::MaintReboot(id) => maintenance::reboot(rt, id, n),
+        Effect::MaintSchedule(id, seq, d) => maintenance::schedule(rt, id, seq, d, n),
         Effect::CamSettingsSet(id, key, val, seq) => quick::set_setting(rt, id, key, val, seq, n),
         Effect::StopRecording(id) => {
             if let Some(h) = rt.tiles.handles.get(&id) {
@@ -888,6 +892,7 @@ mod ptz_login_tests {
                 firmware: None,
                 serial: None,
                 online: true,
+                wifi_signal: None,
             }
         }
         fn capabilities(&self) -> Capabilities {

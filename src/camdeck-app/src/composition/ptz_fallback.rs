@@ -233,6 +233,7 @@ mod tests {
                 firmware: None,
                 serial: Some(SERIAL.into()),
                 online: true,
+                wifi_signal: None,
             }
         }
         fn capabilities(&self) -> Capabilities {

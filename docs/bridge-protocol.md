@@ -238,6 +238,8 @@ version and the capabilities, not by a feature.
 ```
 
 An absent capability means "not supported". `codec` is one of `h264`, `h265`, `mjpeg`.
+A device MAY also carry `serial` and `wifiSignal` (Wi-Fi signal strength in percent, 0–100,
+when the vendor reports it). The core shows the serial masked and never logs it.
 
 ### 5.2 Capability v2 flags (1.2)
 
@@ -422,6 +424,8 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName?, key? }` → descriptor like `stream.open` | [v1] |
 | `settings.get` | `{ deviceId, key }` → `{ key, value }` | [v1] (1.2, §8.1) |
 | `settings.set` | `{ deviceId, key, value }` → `{ key, value }`, the value now in effect | [v1] (1.2, §8.1) |
+| `device.reboot` | `{ deviceId }` → `null` | [v1] (1.2, §8.2) |
+| `device.storage` | `{ deviceId }` → `{ cards: StorageCard[] }` | [v1] (1.2, §8.2) |
 
 An `Alarm` is `{ id, deviceId, kind, at, hasPicture }`. `kind` is one of `motion`, `person`,
 `vehicle`, `sound`, `doorbell`, or another vendor string the core does not yet name (shown as
@@ -464,6 +468,20 @@ key whose flag the device does not report, nor a value of the wrong
 JSON type; it checks both before sending. A bridge answers −32010 for a key it does not
 support on that device and −32602 for a wrong value. `settings.set` returns the value the
 camera now uses, which MAY differ from the one sent (for example a clamped level).
+
+### 8.2 Device maintenance (1.2)
+
+`device.reboot` restarts the device and returns once the vendor accepted the request; the
+device then drops offline for a while. `device.storage` reads the state of each storage card.
+Both are methods, not setting keys: a restart is an action with no value to read back, and
+storage is a list of records, which does not fit one typed value per key (§8.1). The core
+sends them only when the device reports `deviceSettings.reboot` / `deviceSettings.storage`;
+a bridge answers −32010 otherwise.
+
+A `StorageCard` is `{ index, name?, state, totalBytes?, freeBytes?, formatProgress? }`.
+`state` is one of `normal`, `unformatted`, `formatting`, `absent`, `error`. Sizes are bytes
+and only present when the vendor reports them. An empty `cards` list means the device reports
+no card slot data. SD format is not part of 1.2.
 
 ## 9. Health
 

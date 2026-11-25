@@ -24,6 +24,7 @@ use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
+use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
 
@@ -304,6 +305,8 @@ pub enum Msg {
     Quick(crate::quick::QuickMsg),
     /// Detection and night vision settings of a tile.
     CamSettings(crate::cam_settings::CamSettingsMsg),
+    /// The device sheet of a tile: storage and restart.
+    Maint(crate::maintenance::MaintMsg),
     Recording(DeviceId, RecordEvent),
     OpenSettings,
     OpenAddCamera,
@@ -435,6 +438,12 @@ pub enum Effect {
     CamSettingsRead(DeviceId),
     /// Set a detection or night-vision setting; `u64` tags the result.
     CamSettingsSet(DeviceId, CameraSettingKey, CameraSettingValue, u64),
+    /// Read the storage cards of a device.
+    MaintStorage(DeviceId),
+    /// Restart a device.
+    MaintReboot(DeviceId),
+    /// Send reconnect tick `u64` of a restarting device after `Duration`.
+    MaintSchedule(DeviceId, u64, Duration),
     ResumeAll,
     ActivateWindow,
     BridgeEnable(String, bool),
@@ -508,6 +517,7 @@ pub struct AppState {
     pub talk: crate::talk::TalkState,
     pub quick: crate::quick::QuickState,
     pub cam_settings: crate::cam_settings::CamSettingsState,
+    pub maint: crate::maintenance::MaintState,
     pub notifications: NotificationCenter,
     playback_seq: u64,
 }
@@ -548,6 +558,7 @@ impl AppState {
             talk: crate::talk::TalkState::default(),
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),
+            maint: crate::maintenance::MaintState::default(),
             notifications: NotificationCenter::default(),
             playback_seq: 0,
         };
@@ -713,6 +724,20 @@ fn cam_settings_effects(state: &mut AppState, out: Vec<CamSettingsOut>) -> Vec<E
     fx
 }
 
+fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for o in out {
+        match o {
+            MaintOut::ReadStorage(id) => fx.push(Effect::MaintStorage(id)),
+            MaintOut::Reboot(id) => fx.push(Effect::MaintReboot(id)),
+            MaintOut::Schedule(id, seq, d) => fx.push(Effect::MaintSchedule(id, seq, d)),
+            MaintOut::RetryTile(id) => fx.push(Effect::RetryTile(id)),
+            MaintOut::Failed => push_quick_failed_banner(state),
+        }
+    }
+    fx
+}
+
 fn push_quick_failed_banner(state: &mut AppState) {
     let b = Banner {
         kind: BannerKind::Error,
@@ -736,6 +761,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.talk.forget(&id);
                 state.quick.forget(&id);
                 state.cam_settings.forget(&id);
+                state.maint.forget(&id);
                 fx.push(Effect::StopTile(id.clone()));
             }
             fx.push(Effect::StartTile(id));
@@ -752,6 +778,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.talk.forget(&id);
             state.quick.forget(&id);
             state.cam_settings.forget(&id);
+            state.maint.forget(&id);
             vec![
                 Effect::SaveConfig,
                 Effect::StopTile(id.clone()),
@@ -786,6 +813,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.talk.forget(&id);
             state.quick.forget(&id);
             state.cam_settings.forget(&id);
+            state.maint.forget(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -880,6 +908,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 StateKind::Reconnecting | StateKind::DeviceLost | StateKind::ProviderUnavailable
             );
             state.tiles.insert(id.clone(), view);
+            state.maint.stream_changed(&id, live);
             let out = state.quick.stream_changed(&id, live, failed);
             let mut fx = quick_effects(state, out);
             if live && !was_live {
@@ -1229,6 +1258,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             let out = state.cam_settings.update(m);
             cam_settings_effects(state, out)
+        }
+        Msg::Maint(m) => {
+            let known = match &m {
+                MaintMsg::Open(id)
+                | MaintMsg::Storage(id, _)
+                | MaintMsg::RebootDone(id, _)
+                | MaintMsg::Tick(id, _) => state.camera(id).is_some(),
+                MaintMsg::Close
+                | MaintMsg::AskReboot
+                | MaintMsg::CancelReboot
+                | MaintMsg::ConfirmReboot => true,
+            };
+            if !known {
+                return Vec::new();
+            }
+            let out = state.maint.update(m);
+            maint_effects(state, out)
         }
         Msg::ShellActivate => vec![Effect::ActivateWindow],
         Msg::Resumed => vec![Effect::ResumeAll],

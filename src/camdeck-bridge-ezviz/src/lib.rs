@@ -21,6 +21,7 @@ pub mod api;
 pub mod controls;
 pub mod devices;
 pub mod fake_helper;
+pub mod maintenance;
 pub use camdeck_bridge_sdk::log;
 pub mod ptz;
 pub mod rpc;

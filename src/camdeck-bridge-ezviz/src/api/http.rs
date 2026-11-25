@@ -28,11 +28,12 @@ use super::wire::{
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice,
-    CloudOptionals, CloudPreset, CloudSwitch, LoginOutcome, LoginRequest, PTZ_SPEED_MAX,
-    PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
+    CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, LoginOutcome, LoginRequest,
+    PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
 
 mod controls;
+mod maintenance;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -458,6 +459,11 @@ impl HttpApi {
                             .get(&serial)
                             .and_then(|c| usable_ip(c.local_ip.as_deref()))
                     });
+                let wifi_signal = page
+                    .wifi
+                    .get(&serial)
+                    .and_then(|w| w.signal)
+                    .map(|v| u8::try_from(v.clamp(0, 100)).unwrap_or(0));
                 devices.push(CloudDevice {
                     name: non_empty(info.name).unwrap_or_else(|| serial.clone()),
                     model: non_empty(info.device_type)
@@ -474,6 +480,7 @@ impl HttpApi {
                         page.status.get(&serial),
                         page.feature_info.get(&serial),
                     ),
+                    wifi_signal,
                     serial,
                 });
             }
@@ -877,6 +884,16 @@ impl CloudApi for HttpApi {
         serial: &'a str,
     ) -> BoxFut<'a, Result<Value, ApiError>> {
         Box::pin(self.defence_schedule_impl(s, serial))
+    }
+    fn reboot<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.reboot_impl(s, serial))
+    }
+    fn storage<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudStorage>, ApiError>> {
+        Box::pin(self.storage_impl(s, serial))
     }
 }
 

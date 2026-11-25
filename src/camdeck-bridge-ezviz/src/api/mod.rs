@@ -174,6 +174,39 @@ pub struct CloudDevice {
     pub local_ip: Option<String>,
     /// Quick controls the cloud says this camera has.
     pub controls: CloudControls,
+    /// Wi-Fi signal in percent (pagelist `WIFI.signal`), when the camera is on Wi-Fi.
+    pub wifi_signal: Option<u8>,
+}
+
+/// State of one storage card as `queryStorageStatus` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudStorageState {
+    /// Mounted and usable.
+    Normal,
+    /// Present but not formatted.
+    Unformatted,
+    /// Being formatted now.
+    Formatting,
+    /// Card error or an unknown status code.
+    Error,
+}
+
+/// One storage card. Capacity fields are optional: the entry shape is not
+/// confirmed against a real camera (see docs/recon/device-maintenance.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudStorage {
+    /// Card index on the camera.
+    pub index: u32,
+    /// Vendor name, if any.
+    pub name: Option<String>,
+    /// Card state.
+    pub state: CloudStorageState,
+    /// Capacity in bytes, if reported.
+    pub total_bytes: Option<u64>,
+    /// Free space in bytes, if reported.
+    pub free_bytes: Option<u64>,
+    /// Format progress in percent while formatting.
+    pub format_progress: Option<u8>,
 }
 
 /// One on/off switch as the cloud's `SWITCH` list reports it.
@@ -549,6 +582,20 @@ pub trait CloudApi: Send + Sync + 'static {
         s: &'a Session,
         serial: &'a str,
     ) -> BoxFut<'a, Result<Value, ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Restarts the camera (`sysOper`, `oper=1`).
+    fn reboot<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Reads the camera's storage cards. An empty list means no card.
+    fn storage<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<Vec<CloudStorage>, ApiError>> {
         let _ = (s, serial);
         Box::pin(async { Err(ApiError::NotSupported) })
     }

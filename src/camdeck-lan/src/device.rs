@@ -541,6 +541,7 @@ fn default_info(spec: &DeviceSpec) -> DeviceInfo {
         model: None,
         firmware: None,
         serial: None,
+        wifi_signal: None,
         online: false,
     }
 }

@@ -132,6 +132,8 @@ fn capabilities() -> Value {
         "vehicleDetection": true,
         "tracking": true,
         "deviceSettings": {
+            "reboot": true,
+            "storage": true,
             "statusLed": true
         }
     })
@@ -340,6 +342,14 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
                 .alarm_picture(&p.device_id, &p.alarm_id)
                 .await
                 .map_err(|e| rpc_err(&e))
+        }
+        m::DEVICE_REBOOT => {
+            let p: DeviceIdParams = parse(method, params)?;
+            to_json(&crate::maintenance::reboot(&ctx.accounts, &p.device_id).await?)
+        }
+        m::DEVICE_STORAGE => {
+            let p: DeviceIdParams = parse(method, params)?;
+            to_json(&crate::maintenance::storage(&ctx.accounts, &p.device_id).await?)
         }
         m::PTZ_PRESETS_SET
         | m::PTZ_PRESETS_REMOVE

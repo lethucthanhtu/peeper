@@ -145,7 +145,7 @@ fn to_switches(list: &SwitchList) -> Vec<CloudSwitch> {
         .collect()
 }
 
-fn check_serial(serial: &str) -> Result<(), ApiError> {
+pub(super) fn check_serial(serial: &str) -> Result<(), ApiError> {
     if valid_serial(serial) {
         Ok(())
     } else {
@@ -154,7 +154,7 @@ fn check_serial(serial: &str) -> Result<(), ApiError> {
 }
 
 /// 2009 is "device not reachable" on the device calls.
-fn device_call(result: Result<Value, ApiError>) -> Result<(), ApiError> {
+pub(super) fn device_call(result: Result<Value, ApiError>) -> Result<(), ApiError> {
     match result {
         Ok(_) => Ok(()),
         Err(ApiError::Vendor { code }) if code == "2009" => Err(ApiError::DeviceOffline),

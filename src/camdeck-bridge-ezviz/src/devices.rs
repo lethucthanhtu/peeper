@@ -56,6 +56,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
         model: d.model.clone(),
         firmware: d.firmware.clone(),
         serial: Some(d.serial.clone()),
+        wifi_signal: d.wifi_signal,
         online: d.online,
         capabilities: DeviceCapabilities {
             ptz: d.ptz.then(|| PtzCaps {
@@ -259,6 +260,7 @@ mod tests {
             presets: true,
             local_ip: None,
             controls: CloudControls::default(),
+            wifi_signal: Some(64),
         }
     }
 
@@ -285,6 +287,7 @@ mod tests {
         assert_eq!(w.account_id, "ezv-1");
         assert_eq!(w.manufacturer.as_deref(), Some("EZVIZ"));
         assert_eq!(w.serial.as_deref(), Some("S1"));
+        assert_eq!(w.wifi_signal, Some(64));
         let ptz = w.capabilities.ptz.expect("ptz caps");
         assert!(ptz.continuous && ptz.presets);
         assert!(!w.capabilities.snapshot);
@@ -322,10 +325,10 @@ mod tests {
 
     #[test]
     fn controls_become_v2_flags() {
-        assert_eq!(
-            to_wire("a", &cam("S1", "x")).capabilities.controls,
-            Default::default()
-        );
+        let bare = to_wire("a", &cam("S1", "x")).capabilities.controls;
+        assert!(!bare.privacy && !bare.siren && !bare.tracking);
+        let dev = bare.device_settings.expect("device settings");
+        assert!(dev.reboot && dev.storage && !dev.status_led);
         let d = CloudDevice {
             controls: CloudControls {
                 switches: vec![CloudSwitch { kind: 7, on: true }],

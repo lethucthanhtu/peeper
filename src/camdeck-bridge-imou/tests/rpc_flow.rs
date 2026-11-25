@@ -389,3 +389,69 @@ async fn siren_auto_stops_after_alarm_duration() {
         false
     );
 }
+
+#[tokio::test]
+async fn reboot_storage_and_status_led_round_trip() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+    client.initialize().await;
+    let (account_id, _creds) = client.login_and_connect().await;
+    let list = client
+        .call(m::DEVICES_LIST, json!({"accountId": account_id}))
+        .await
+        .expect("devices.list succeeds");
+    let devices = list["devices"].as_array().unwrap();
+    for d in devices {
+        assert_eq!(d["capabilities"]["deviceSettings"]["reboot"], true, "{d}");
+        assert_eq!(d["capabilities"]["deviceSettings"]["storage"], true, "{d}");
+        assert_eq!(
+            d["capabilities"]["deviceSettings"]["statusLed"], true,
+            "{d}"
+        );
+    }
+
+    let storage = client
+        .call(m::DEVICE_STORAGE, json!({"deviceId": CRUISER_CAM}))
+        .await
+        .expect("device.storage succeeds");
+    let card = &storage["cards"][0];
+    assert_eq!(card["state"], "normal");
+    assert_eq!(card["totalBytes"], 31_254_904_832_u64);
+    assert_eq!(card["freeBytes"], 3_701_145_600_u64);
+
+    let empty = client
+        .call(m::DEVICE_STORAGE, json!({"deviceId": CUE_CAM}))
+        .await
+        .expect("device.storage on the Cue succeeds");
+    assert_eq!(empty["cards"][0]["state"], "absent");
+
+    client
+        .call(m::DEVICE_REBOOT, json!({"deviceId": CRUISER_CAM}))
+        .await
+        .expect("device.reboot succeeds");
+    assert_eq!(api.reboots(), vec!["9H03FA9PAZ5E821".to_string()]);
+
+    let led = client
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": CRUISER_CAM, "key": "statusLed"}),
+        )
+        .await
+        .expect("statusLed get succeeds");
+    assert_eq!(led["value"], true);
+    let off = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "statusLed", "value": false}),
+        )
+        .await
+        .expect("statusLed set succeeds");
+    assert_eq!(off["value"], false);
+
+    assert!(
+        client
+            .call(m::DEVICE_REBOOT, json!({"deviceId": "imou:NOPE"}))
+            .await
+            .is_err()
+    );
+}

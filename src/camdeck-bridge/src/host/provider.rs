@@ -15,16 +15,16 @@ use camdeck_core::caps::{
     AudioCaps, CameraSettingKey, CameraSettingValue, Capabilities, CapabilityKind, Codec,
     ControlCaps, DefenceMode, DeviceInfo, DeviceSettingsCaps, EventCaps, EventKind, LiveCaps,
     NightVisionMode, PlaybackCaps, PtzCaps, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN,
-    SnapshotCaps, StreamId, StreamInfo,
+    SnapshotCaps, StorageCard, StorageState, StreamId, StreamInfo,
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
-    AlarmEvent, BoxFuture, CameraSettings, Device, DeviceSpec, Events, Image, LiveStream, Playback,
-    PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities, ProviderEvent,
-    ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamSession,
+    AlarmEvent, BoxFuture, CameraSettings, Device, DeviceSpec, Events, Image, LiveStream,
+    Maintenance, Playback, PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities,
+    ProviderEvent, ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamSession,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -43,7 +43,8 @@ use crate::proto::methods::{
     LoginSubmitParams, LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams,
     PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams, SettingKey, SettingResult,
     SettingValue, SettingsGetParams, SettingsSetParams, SnapshotGetParams, SnapshotGetResult,
-    StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm, WireCodec, WireDevice,
+    StorageResult, StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm,
+    WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -828,6 +829,7 @@ fn map_info(d: &WireDevice) -> DeviceInfo {
         firmware: d.firmware.clone(),
         serial: d.serial.clone(),
         online: d.online,
+        wifi_signal: d.wifi_signal.map(|s| s.min(100)),
     }
 }
 
@@ -978,6 +980,14 @@ impl Device for BridgeDevice {
         (any && self.inner.sup.has_feature(m::FEATURE_SETTINGS))
             .then_some(self as &dyn CameraSettings)
     }
+
+    fn maintenance(&self) -> Option<&dyn Maintenance> {
+        self.controls
+            .device_settings
+            .as_ref()
+            .is_some_and(|d| d.reboot || d.storage)
+            .then_some(self as &dyn Maintenance)
+    }
 }
 
 /// The `settings.*` key behind a quick control.
@@ -988,6 +998,7 @@ fn setting_key(c: QuickControl) -> SettingKey {
         QuickControl::Siren => SettingKey::Siren,
         QuickControl::AlarmLight => SettingKey::AlarmLight,
         QuickControl::ImageFlip => SettingKey::ImageFlip,
+        QuickControl::StatusLed => SettingKey::StatusLed,
     }
 }
 
@@ -1080,6 +1091,67 @@ impl QuickControls for BridgeDevice {
                 self.setting_set(setting_key(control), SettingValue::Switch(on))
                     .await?,
             )
+        })
+    }
+}
+
+impl BridgeDevice {
+    /// The `deviceSettings` flag `pick` selects, or `NotSupported`.
+    fn check_device_setting(
+        &self,
+        pick: impl Fn(&m::DeviceSettingsCaps) -> bool,
+    ) -> Result<(), Error> {
+        if self.controls.device_settings.as_ref().is_some_and(pick) {
+            Ok(())
+        } else {
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })
+        }
+    }
+}
+
+fn map_storage_state(s: m::StorageState) -> StorageState {
+    match s {
+        m::StorageState::Normal => StorageState::Normal,
+        m::StorageState::Unformatted => StorageState::Unformatted,
+        m::StorageState::Formatting => StorageState::Formatting,
+        m::StorageState::Absent => StorageState::Absent,
+        m::StorageState::Error => StorageState::Error,
+    }
+}
+
+fn map_storage_card(c: m::StorageCard) -> StorageCard {
+    // A free size above the capacity is a vendor glitch; clamp it so the UI never shows
+    // more than 100 % free.
+    let free_bytes = match (c.free_bytes, c.total_bytes) {
+        (Some(f), Some(t)) => Some(f.min(t)),
+        (f, _) => f,
+    };
+    StorageCard {
+        index: c.index,
+        name: c.name,
+        state: map_storage_state(c.state),
+        total_bytes: c.total_bytes,
+        free_bytes,
+        format_progress: c.format_progress.map(|p| p.min(100)),
+    }
+}
+
+impl Maintenance for BridgeDevice {
+    fn reboot(&self) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            self.check_device_setting(|d| d.reboot)?;
+            let _: m::Empty = self.call(m::DEVICE_REBOOT, self.device_params()).await?;
+            Ok(())
+        })
+    }
+
+    fn storage(&self) -> BoxFuture<'_, Result<Vec<StorageCard>, Error>> {
+        Box::pin(async move {
+            self.check_device_setting(|d| d.storage)?;
+            let r: StorageResult = self.call(m::DEVICE_STORAGE, self.device_params()).await?;
+            Ok(r.cards.into_iter().map(map_storage_card).collect())
         })
     }
 }

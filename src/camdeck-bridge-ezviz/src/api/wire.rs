@@ -158,6 +158,9 @@ pub(crate) struct DeviceInfo {
 pub(crate) struct WifiEntry {
     #[serde(deserialize_with = "lenient_string")]
     pub address: Option<String>,
+    /// Signal strength in percent.
+    #[serde(deserialize_with = "lenient_i64")]
+    pub signal: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]

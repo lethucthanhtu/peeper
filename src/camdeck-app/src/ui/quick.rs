@@ -27,6 +27,7 @@ fn icon(c: QuickControl) -> Icon {
         QuickControl::AlarmLight => Icon::Bulb,
         QuickControl::ImageFlip => Icon::Flip,
         QuickControl::Siren => Icon::Siren,
+        QuickControl::StatusLed => Icon::Led,
     }
 }
 

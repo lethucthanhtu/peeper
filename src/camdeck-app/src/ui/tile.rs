@@ -44,6 +44,8 @@ pub struct TileInput<'a> {
     pub talking: Option<crate::talk::TalkPhase>,
     /// The camera's privacy mode is on: a calm card instead of a stream error.
     pub privacy_on: bool,
+    /// The camera was asked to restart and has not come back yet.
+    pub restarting: bool,
     /// The camera's siren sounds: a pill that stops it.
     pub siren_on: bool,
 }
@@ -172,8 +174,24 @@ pub fn privacy_overlay() -> TileOverlay {
     }
 }
 
-/// The card over the tile, if any: privacy first, then the stream state.
+/// The card of a camera that is restarting: wait, it reconnects by itself.
+pub fn restarting_overlay() -> TileOverlay {
+    TileOverlay {
+        tone: Tone::Info,
+        icon: Icon::EyeOff,
+        title: i18n::t(i18n::Key::TileRestarting),
+        detail: None,
+        busy: true,
+        password: false,
+        actions: Vec::new(),
+    }
+}
+
+/// The card over the tile, if any: restarting, privacy, then the stream state.
 pub fn overlay_of(input: &TileInput<'_>) -> Option<TileOverlay> {
+    if input.restarting {
+        return Some(restarting_overlay());
+    }
     if input.privacy_on {
         return Some(privacy_overlay());
     }
@@ -780,6 +798,7 @@ mod tests {
             recording: None,
             talking: None,
             privacy_on: false,
+            restarting: false,
             siren_on: false,
         };
         assert_eq!(overlay_of(&input), None);
@@ -789,6 +808,11 @@ mod tests {
         assert!(o.actions.is_empty(), "privacy is not an error");
         assert_eq!(o.title, i18n::privacy_on());
         input.privacy_on = false;
+        input.restarting = true;
+        let o = overlay_of(&input).expect("restarting card");
+        assert!(o.busy && o.actions.is_empty());
+        assert_eq!(o.title, i18n::t(i18n::Key::TileRestarting));
+        input.restarting = false;
         assert!(matches!(
             siren_stop(&id),
             Msg::Quick(crate::quick::QuickMsg::Set(

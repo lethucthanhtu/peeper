@@ -363,6 +363,7 @@ pub fn show_with(
             recording: state.recordings.get(&id).map(|t| t.elapsed()),
             talking: state.talk.phase(&id),
             privacy_on: state.quick.privacy_on(&id),
+            restarting: state.maint.restarting(&id),
             siren_on: state.quick.siren_on(&id),
         };
         let password = mem.passwords.entry(id.clone()).or_default();

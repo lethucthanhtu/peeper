@@ -15,7 +15,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use camdeck_bridge::proto::methods::{ControlCaps, SettingKey, SettingResult, SettingValue};
+use camdeck_bridge::proto::methods::{
+    ControlCaps, DeviceSettingsCaps, SettingKey, SettingResult, SettingValue,
+};
 use camdeck_bridge_sdk::{RpcError, invalid_params, not_supported};
 use serde_json::json;
 use tokio::time::Instant;
@@ -35,6 +37,8 @@ const PRIVACY: [u32; 2] = [7, 21];
 const TRACKING: [u32; 2] = [650, 25];
 /// Alarm light switch type.
 const ALARM_LIGHT: [u32; 1] = [303];
+/// Status LED switch type (`DeviceSwitchType.LIGHT = 3`).
+const STATUS_LED: [u32; 1] = [3];
 /// Infrared light switch type (`INFRARED_LIGHT = 10`).
 const IR_SWITCH: u32 = 10;
 /// Human intelligent detection fallback switch type (`HUMAN_INTELLIGENT_DETECTION = 200`).
@@ -47,6 +51,7 @@ fn switch_kinds(key: SettingKey) -> Option<&'static [u32]> {
         SettingKey::Privacy => Some(&PRIVACY),
         SettingKey::Tracking => Some(&TRACKING),
         SettingKey::AlarmLight => Some(&ALARM_LIGHT),
+        SettingKey::StatusLed => Some(&STATUS_LED),
         _ => None,
     }
 }
@@ -84,6 +89,13 @@ pub fn caps(c: &CloudControls) -> ControlCaps {
         detection_sensitivity: c.detection_sensitivity,
         human_detection: c.human_detection,
         vehicle_detection: c.vehicle_detection,
+        // Every cloud camera takes `sysOper` and `queryStorageStatus`; a camera
+        // without a card answers with an empty list.
+        device_settings: Some(DeviceSettingsCaps {
+            reboot: true,
+            storage: true,
+            status_led: pick(&c.switches, &STATUS_LED).is_some(),
+        }),
         ..ControlCaps::default()
     }
 }
@@ -528,7 +540,22 @@ mod tests {
 
     #[test]
     fn flags_follow_switch_rows_and_support_ext() {
-        assert_eq!(caps(&CloudControls::default()), ControlCaps::default());
+        assert_eq!(
+            caps(&CloudControls::default()),
+            ControlCaps {
+                device_settings: Some(DeviceSettingsCaps {
+                    reboot: true,
+                    storage: true,
+                    status_led: false,
+                }),
+                ..ControlCaps::default()
+            }
+        );
+        let led = caps(&CloudControls {
+            switches: vec![sw(3, true)],
+            ..CloudControls::default()
+        });
+        assert!(led.device_settings.is_some_and(|d| d.status_led));
         let c = caps(&CloudControls {
             switches: vec![sw(21, false), sw(25, true)],
             siren: true,
