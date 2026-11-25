@@ -15,7 +15,8 @@ use serde::Deserialize;
 
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudControls, CloudDevice,
-    CloudPreset, CloudSwitch, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    CloudNightVision, CloudOptionals, CloudPreset, CloudSwitch, LoginOutcome, LoginRequest,
+    PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -57,7 +58,7 @@ pub struct FakePresetDef {
 }
 
 /// A fake camera.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FakeDevice {
     /// Serial number.
@@ -91,6 +92,27 @@ pub struct FakeDevice {
     /// Can flip the picture.
     #[serde(default)]
     pub image_flip: bool,
+    /// Starting motion sensitivity (`1..=6`), if supported.
+    #[serde(default)]
+    pub detection_sensitivity: Option<u8>,
+    /// Starting human detection state, if supported.
+    #[serde(default)]
+    pub human_detection: Option<bool>,
+    /// Starting vehicle detection state, if supported.
+    #[serde(default)]
+    pub vehicle_detection: Option<bool>,
+    /// Starting `NightVision_Model` graphicType (`0` IR, `1` colour, `2` smart), if supported.
+    #[serde(default)]
+    pub night_vision_model: Option<u8>,
+    /// Whether the camera can turn night-vision IR off.
+    #[serde(default)]
+    pub night_vision_off: bool,
+    /// Starting IoT smart fill light state, if supported.
+    #[serde(default)]
+    pub smart_fill_light: Option<bool>,
+    /// Starting IoT image flip state, if supported.
+    #[serde(default)]
+    pub image_flip_iot: Option<bool>,
 }
 
 /// A switch row on a fake camera.
@@ -221,10 +243,18 @@ pub fn default_devices() -> Vec<FakeDevice> {
                     kind: 303,
                     on: false,
                 },
+                FakeSwitchDef { kind: 10, on: true },
             ],
             siren: true,
             alarm_light: true,
             image_flip: true,
+            detection_sensitivity: Some(3),
+            human_detection: Some(true),
+            vehicle_detection: None,
+            night_vision_model: Some(2),
+            night_vision_off: true,
+            smart_fill_light: None,
+            image_flip_iot: None,
         },
         FakeDevice {
             serial: "FAKE0000002".into(),
@@ -241,6 +271,13 @@ pub fn default_devices() -> Vec<FakeDevice> {
             siren: false,
             alarm_light: false,
             image_flip: false,
+            detection_sensitivity: None,
+            human_detection: None,
+            vehicle_detection: None,
+            night_vision_model: None,
+            night_vision_off: false,
+            smart_fill_light: None,
+            image_flip_iot: None,
         },
     ]
 }
@@ -316,6 +353,46 @@ pub enum FakeCall {
         /// Camera serial.
         serial: String,
     },
+    /// `sensitivity`.
+    Sensitivity {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `set_sensitivity`.
+    SetSensitivity {
+        /// Camera serial.
+        serial: String,
+        /// Level 1..=6.
+        level: u8,
+    },
+    /// `optionals`.
+    Optionals {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `set_key_value`.
+    SetKeyValue {
+        /// Camera serial.
+        serial: String,
+        /// Key name.
+        key: String,
+        /// Value payload.
+        value: String,
+    },
+    /// `set_smart_fill_light`.
+    SetSmartFillLight {
+        /// Camera serial.
+        serial: String,
+        /// Enabled.
+        enabled: bool,
+    },
+    /// `set_image_flip_iot`.
+    SetImageFlipIot {
+        /// Camera serial.
+        serial: String,
+        /// Enabled.
+        enabled: bool,
+    },
 }
 
 struct State {
@@ -326,6 +403,18 @@ struct State {
     reject_refresh: bool,
     /// Current switch state per (serial, type).
     switches: HashMap<(String, u32), bool>,
+    /// Current motion sensitivity per serial.
+    sensitivity: HashMap<String, u8>,
+    /// Current `NightVision_Model` config per serial.
+    night_vision: HashMap<String, CloudNightVision>,
+    /// Current `Alarm_DetectHumanCar.type` per serial.
+    human_detect: HashMap<String, i64>,
+    /// Current `Alarm_AdvancedDetect.type` per serial.
+    vehicle_detect: HashMap<String, i64>,
+    /// Current IoT smart fill light per serial.
+    smart_fill_light: HashMap<String, bool>,
+    /// Current IoT image flip per serial.
+    image_flip_iot: HashMap<String, bool>,
     /// Vendor code every control call fails with, when set.
     fail_controls: Option<String>,
 }
@@ -349,6 +438,46 @@ impl FakeApi {
                     .map(|w| ((d.serial.clone(), w.kind), w.on))
             })
             .collect();
+        let sensitivity = devices
+            .iter()
+            .filter_map(|d| d.detection_sensitivity.map(|v| (d.serial.clone(), v)))
+            .collect();
+        let night_vision = devices
+            .iter()
+            .filter_map(|d| {
+                d.night_vision_model.map(|gt| {
+                    (
+                        d.serial.clone(),
+                        CloudNightVision {
+                            graphic_type: gt,
+                            ..CloudNightVision::default()
+                        },
+                    )
+                })
+            })
+            .collect();
+        let human_detect = devices
+            .iter()
+            .filter_map(|d| {
+                d.human_detection
+                    .map(|on| (d.serial.clone(), if on { 1 } else { 3 }))
+            })
+            .collect();
+        let vehicle_detect = devices
+            .iter()
+            .filter_map(|d| {
+                d.vehicle_detection
+                    .map(|on| (d.serial.clone(), if on { 2 } else { 0 }))
+            })
+            .collect();
+        let smart_fill_light = devices
+            .iter()
+            .filter_map(|d| d.smart_fill_light.map(|on| (d.serial.clone(), on)))
+            .collect();
+        let image_flip_iot = devices
+            .iter()
+            .filter_map(|d| d.image_flip_iot.map(|on| (d.serial.clone(), on)))
+            .collect();
         FakeApi {
             fixture,
             devices,
@@ -359,6 +488,12 @@ impl FakeApi {
                 valid_refresh: String::new(),
                 reject_refresh: false,
                 switches,
+                sensitivity,
+                night_vision,
+                human_detect,
+                vehicle_detect,
+                smart_fill_light,
+                image_flip_iot,
                 fail_controls: None,
             }),
         }
@@ -521,6 +656,13 @@ impl FakeApi {
                     siren: d.siren,
                     alarm_light: d.alarm_light,
                     image_flip: d.image_flip,
+                    detection_sensitivity: d.detection_sensitivity.is_some(),
+                    human_detection: d.human_detection.is_some(),
+                    vehicle_detection: d.vehicle_detection.is_some(),
+                    night_vision_model: d.night_vision_model.is_some(),
+                    night_vision_off: d.night_vision_off,
+                    smart_fill_light: d.smart_fill_light.is_some(),
+                    image_flip_iot: d.image_flip_iot.is_some(),
                 },
             })
             .collect())
@@ -774,6 +916,165 @@ impl CloudApi for FakeApi {
                 serial: serial.to_string(),
             });
             self.control(&st, s, serial, |d| d.image_flip)
+        })
+    }
+
+    fn sensitivity<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<u8, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Sensitivity {
+                serial: serial.to_string(),
+            });
+            self.control(&st, s, serial, |d| d.detection_sensitivity.is_some())?;
+            st.sensitivity
+                .get(serial)
+                .copied()
+                .ok_or(ApiError::NotSupported)
+        })
+    }
+
+    fn set_sensitivity<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        level: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetSensitivity {
+                serial: serial.to_string(),
+                level,
+            });
+            self.control(&st, s, serial, |d| d.detection_sensitivity.is_some())?;
+            if !(1..=6).contains(&level) {
+                return Err(ApiError::Protocol("sensitivity must be 1..=6".into()));
+            }
+            st.sensitivity.insert(serial.to_string(), level);
+            Ok(())
+        })
+    }
+
+    fn optionals<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<CloudOptionals, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::Optionals {
+                serial: serial.to_string(),
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            Ok(CloudOptionals {
+                night_vision: st.night_vision.get(serial).copied(),
+                human_detect_type: st.human_detect.get(serial).copied(),
+                vehicle_detect_type: st.vehicle_detect.get(serial).copied(),
+                smart_fill_light: st.smart_fill_light.get(serial).copied(),
+                image_flip_iot: st.image_flip_iot.get(serial).copied(),
+                switches: Self::switches_of(&st, d),
+            })
+        })
+    }
+
+    fn set_key_value<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        key: &'a str,
+        value: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetKeyValue {
+                serial: serial.to_string(),
+                key: key.to_string(),
+                value: value.to_string(),
+            });
+            self.control(&st, s, serial, |_| true)?;
+            let parsed: serde_json::Value = serde_json::from_str(value)
+                .map_err(|_| ApiError::Protocol("invalid keyValue JSON".into()))?;
+            match key {
+                "Alarm_DetectHumanCar" => {
+                    let t = parsed
+                        .get("type")
+                        .and_then(serde_json::Value::as_i64)
+                        .ok_or_else(|| ApiError::Protocol("missing type".into()))?;
+                    st.human_detect.insert(serial.to_string(), t);
+                }
+                "Alarm_AdvancedDetect" => {
+                    let t = parsed
+                        .get("type")
+                        .and_then(serde_json::Value::as_i64)
+                        .ok_or_else(|| ApiError::Protocol("missing type".into()))?;
+                    st.vehicle_detect.insert(serial.to_string(), t);
+                }
+                "NightVision_Model" => {
+                    let gt = parsed
+                        .get("graphicType")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| ApiError::Protocol("missing graphicType".into()))?;
+                    let entry = st.night_vision.entry(serial.to_string()).or_default();
+                    entry.graphic_type = gt;
+                    if let Some(lum) = parsed
+                        .get("luminance")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                    {
+                        entry.luminance = lum;
+                    }
+                    if let Some(dur) = parsed
+                        .get("duration")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                    {
+                        entry.duration = dur;
+                    }
+                }
+                _ => return Err(ApiError::NotSupported),
+            }
+            Ok(())
+        })
+    }
+
+    fn set_smart_fill_light<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetSmartFillLight {
+                serial: serial.to_string(),
+                enabled,
+            });
+            self.control(&st, s, serial, |d| d.smart_fill_light.is_some())?;
+            st.smart_fill_light.insert(serial.to_string(), enabled);
+            Ok(())
+        })
+    }
+
+    fn set_image_flip_iot<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetImageFlipIot {
+                serial: serial.to_string(),
+                enabled,
+            });
+            self.control(&st, s, serial, |d| d.image_flip_iot.is_some())?;
+            st.image_flip_iot.insert(serial.to_string(), enabled);
+            Ok(())
         })
     }
 }

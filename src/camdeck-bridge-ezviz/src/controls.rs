@@ -1,16 +1,33 @@
-//! Quick controls behind `settings.get` / `settings.set` (bridge protocol §8.1): privacy,
-//! auto tracking and the alarm light are cloud switches; the siren and the picture flip
-//! are one-shot commands whose state the cloud never reports, so this module remembers
-//! what it last sent. Vendor details: `docs/recon/ezviz-quick-controls.md`.
+//! Device controls behind `settings.get` / `settings.set` (bridge protocol §8.1):
+//!
+//! - Privacy, auto tracking and alarm light are cloud switches (`SWITCH` rows).
+//! - Motion detection sensitivity uses `/v3/devconfig/v1/sensitivity/`.
+//! - Human/vehicle detection and `NightVision_Model` use `/v3/devconfig/v1/keyValue/`.
+//! - Smart fill light uses `/v3/iot-feature/feature/` when reported in `FEATURE_INFO`.
+//! - Siren uses `sendAlarm` and automatically expires after [`SIREN_AUTO_STOP`] so the UI
+//!   matches the camera after its alarm stops.
+//! - Image flip reads back real state via IoT `VideoAdjustment.ImageFlip` when reported,
+//!   otherwise falls back to `CENTER/mirror` with last-sent state.
+//!
+//! Vendor details: `docs/recon/ezviz-quick-controls.md`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{ControlCaps, SettingKey, SettingResult, SettingValue};
 use camdeck_bridge_sdk::{RpcError, invalid_params, not_supported};
+use serde_json::json;
+use tokio::time::Instant;
 
-use crate::api::{ApiError, BoxFut, CloudApi, CloudControls, CloudSwitch, Session};
+use crate::api::{
+    ApiError, BoxFut, CloudApi, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch,
+    Session,
+};
 use crate::session::{Accounts, rpc_err};
+
+/// Default siren auto-stop window (EZVIZ H8c manual alarm duration is ~60 s).
+pub const SIREN_AUTO_STOP: Duration = Duration::from_secs(60);
 
 /// Privacy switch types: 7 (privacy) first, 21 (sleep) on firmwares without it.
 const PRIVACY: [u32; 2] = [7, 21];
@@ -18,9 +35,13 @@ const PRIVACY: [u32; 2] = [7, 21];
 const TRACKING: [u32; 2] = [650, 25];
 /// Alarm light switch type.
 const ALARM_LIGHT: [u32; 1] = [303];
+/// Infrared light switch type (`INFRARED_LIGHT = 10`).
+const IR_SWITCH: u32 = 10;
+/// Human intelligent detection fallback switch type (`HUMAN_INTELLIGENT_DETECTION = 200`).
+const HUMAN_DETECT_SWITCH: u32 = 200;
 
-/// The switch types that carry `key`, in order of preference; `None` for the keys this
-/// bridge drives with a command instead.
+/// The switch types that carry `key`, in order of preference; `None` for keys driven by
+/// other endpoints.
 fn switch_kinds(key: SettingKey) -> Option<&'static [u32]> {
     match key {
         SettingKey::Privacy => Some(&PRIVACY),
@@ -37,31 +58,55 @@ fn pick(rows: &[CloudSwitch], kinds: &[u32]) -> Option<CloudSwitch> {
         .find_map(|k| rows.iter().find(|w| w.kind == *k).copied())
 }
 
-/// The v2 control flags for a camera: a switch flag only when the camera lists the
-/// switch row; siren, flip and alarm light also when `supportExt` says so.
+/// The v2 control flags for a camera: every flag is gated on what the device reports.
 #[must_use]
 pub fn caps(c: &CloudControls) -> ControlCaps {
+    let mut night_vision_modes = Vec::new();
+    if c.night_vision_model {
+        night_vision_modes.push("smart".to_string());
+        night_vision_modes.push("color".to_string());
+        night_vision_modes.push("ir".to_string());
+        if c.night_vision_off {
+            night_vision_modes.push("off".to_string());
+        }
+    } else if c.smart_fill_light {
+        night_vision_modes.push("smart".to_string());
+        night_vision_modes.push("ir".to_string());
+    }
     ControlCaps {
         privacy: pick(&c.switches, &PRIVACY).is_some(),
         tracking: pick(&c.switches, &TRACKING).is_some(),
         alarm_light: c.alarm_light || pick(&c.switches, &ALARM_LIGHT).is_some(),
         siren: c.siren,
-        image_flip: c.image_flip,
+        image_flip: c.image_flip || c.image_flip_iot,
+        night_vision: !night_vision_modes.is_empty(),
+        night_vision_modes,
+        detection_sensitivity: c.detection_sensitivity,
+        human_detection: c.human_detection,
+        vehicle_detection: c.vehicle_detection,
         ..ControlCaps::default()
     }
 }
 
-/// What this bridge last sent for the command-driven keys of one camera.
+/// Runtime state per camera serial for command-driven keys.
 #[derive(Clone, Copy, Debug, Default)]
 struct Latched {
-    siren: bool,
+    /// When set and still in the future, the siren is considered sounding.
+    siren_until: Option<Instant>,
     flipped: bool,
 }
 
-/// Settings handlers plus the remembered siren and flip state per camera serial.
-#[derive(Debug, Default)]
+/// Settings handlers plus per-camera siren timer and flip fallback state.
+#[derive(Debug)]
 pub struct Controls {
     latched: Mutex<HashMap<String, Latched>>,
+    siren_duration: Duration,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self::with_siren_duration(SIREN_AUTO_STOP)
+    }
 }
 
 /// `-32010` unless `caps` flags `key`; `-32602` unless `value` (when given) has the key's
@@ -82,10 +127,65 @@ fn check(
     }
 }
 
-fn result(key: SettingKey, on: bool) -> SettingResult {
+fn switch_result(key: SettingKey, on: bool) -> SettingResult {
     SettingResult {
         key,
         value: SettingValue::Switch(on),
+    }
+}
+
+/// Canonical night vision mode from EZVIZ `NightVision_Model` + IR switch state.
+fn night_vision_from_optionals(opt: &CloudOptionals, caps: &ControlCaps) -> String {
+    if let Some(nv) = opt.night_vision {
+        if nv.graphic_type == 0
+            && caps.night_vision_modes.iter().any(|m| m == "off")
+            && opt.switches.iter().any(|w| w.kind == IR_SWITCH && !w.on)
+        {
+            return "off".to_string();
+        }
+        return match nv.graphic_type {
+            1 | 5 => "color".to_string(),
+            2 => "smart".to_string(),
+            _ => "ir".to_string(),
+        };
+    }
+    if let Some(smart) = opt.smart_fill_light {
+        return if smart { "smart" } else { "ir" }.to_string();
+    }
+    "ir".to_string()
+}
+
+/// Builds a sanitized `NightVision_Model` JSON payload following pyEzvizApi's rules.
+fn night_vision_payload(current: Option<CloudNightVision>, graphic_type: u8) -> String {
+    let cur = current.unwrap_or_default();
+    let luminance = match graphic_type {
+        1 => {
+            if cur.luminance == 0 {
+                0
+            } else {
+                cur.luminance.max(20)
+            }
+        }
+        2 => {
+            let base = if cur.luminance > 0 { cur.luminance } else { 40 };
+            base.max(20)
+        }
+        _ => cur.luminance,
+    };
+    if graphic_type == 2 {
+        let duration = cur.duration.clamp(15, 120);
+        json!({
+            "graphicType": graphic_type,
+            "luminance": luminance,
+            "duration": duration,
+        })
+        .to_string()
+    } else {
+        json!({
+            "graphicType": graphic_type,
+            "luminance": luminance,
+        })
+        .to_string()
     }
 }
 
@@ -98,7 +198,25 @@ async fn rows(accounts: &Accounts, serial: &str) -> Result<Vec<CloudSwitch>, Rpc
         .map_err(|e| rpc_err(&e))
 }
 
+async fn optionals(accounts: &Accounts, serial: &str) -> Result<CloudOptionals, RpcError> {
+    accounts
+        .on_camera(serial, |api, s, serial| {
+            Box::pin(async move { api.optionals(&s, &serial).await })
+        })
+        .await
+        .map_err(|e| rpc_err(&e))
+}
+
 impl Controls {
+    /// Creates a handler whose siren state auto-expires after `siren_duration`.
+    #[must_use]
+    pub fn with_siren_duration(siren_duration: Duration) -> Self {
+        Self {
+            latched: Mutex::new(HashMap::new()),
+            siren_duration,
+        }
+    }
+
     fn latched(&self, serial: &str) -> Latched {
         self.lock().get(serial).copied().unwrap_or_default()
     }
@@ -107,8 +225,23 @@ impl Controls {
         self.latched.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `settings.get`: switches are read from the cloud; siren and flip report what this
-    /// bridge last sent (off until then).
+    fn siren_active(&self, serial: &str, now: Instant) -> bool {
+        let mut map = self.lock();
+        let Some(slot) = map.get_mut(serial) else {
+            return false;
+        };
+        match slot.siren_until {
+            Some(until) if now < until => true,
+            Some(_) => {
+                slot.siren_until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// `settings.get`: reads real state from the cloud where available; siren expires
+    /// automatically after [`Self::siren_duration`].
     pub async fn get(
         &self,
         accounts: &Accounts,
@@ -117,18 +250,65 @@ impl Controls {
         key: SettingKey,
     ) -> Result<SettingResult, RpcError> {
         check(key, caps, None)?;
-        let on = match switch_kinds(key) {
-            Some(kinds) => pick(&rows(accounts, serial).await?, kinds).is_some_and(|w| w.on),
-            None => {
-                let l = self.latched(serial);
-                match key {
-                    SettingKey::Siren => l.siren,
-                    SettingKey::ImageFlip => l.flipped,
-                    _ => return Err(not_supported("setting")),
+        if let Some(kinds) = switch_kinds(key) {
+            let on = pick(&rows(accounts, serial).await?, kinds).is_some_and(|w| w.on);
+            return Ok(switch_result(key, on));
+        }
+        match key {
+            SettingKey::Siren => Ok(switch_result(
+                key,
+                self.siren_active(serial, Instant::now()),
+            )),
+            SettingKey::ImageFlip => {
+                if let Ok(opt) = optionals(accounts, serial).await
+                    && let Some(real) = opt.image_flip_iot
+                {
+                    self.lock().entry(serial.to_string()).or_default().flipped = real;
+                    return Ok(switch_result(key, real));
                 }
+                Ok(switch_result(key, self.latched(serial).flipped))
             }
-        };
-        Ok(result(key, on))
+            SettingKey::DetectionSensitivity => {
+                let level = accounts
+                    .on_camera(serial, |api, s, serial| {
+                        Box::pin(async move { api.sensitivity(&s, &serial).await })
+                    })
+                    .await
+                    .map_err(|e| rpc_err(&e))?;
+                Ok(SettingResult {
+                    key,
+                    value: SettingValue::Level(u32::from(level)),
+                })
+            }
+            SettingKey::HumanDetection => {
+                let opt = optionals(accounts, serial).await?;
+                let on = match opt.human_detect_type {
+                    Some(t) => t == 1,
+                    None => opt
+                        .switches
+                        .iter()
+                        .find(|w| w.kind == HUMAN_DETECT_SWITCH)
+                        .is_some_and(|w| w.on),
+                };
+                Ok(switch_result(key, on))
+            }
+            SettingKey::VehicleDetection => {
+                let opt = optionals(accounts, serial).await?;
+                let on = opt
+                    .vehicle_detect_type
+                    .is_some_and(|t| t == 2 || (t > 0 && (t & 2) != 0));
+                Ok(switch_result(key, on))
+            }
+            SettingKey::NightVision => {
+                let opt = optionals(accounts, serial).await?;
+                let mode = night_vision_from_optionals(&opt, caps);
+                Ok(SettingResult {
+                    key,
+                    value: SettingValue::Mode(mode),
+                })
+            }
+            _ => Err(not_supported("setting")),
+        }
     }
 
     /// `settings.set`; returns the value now in effect.
@@ -141,40 +321,143 @@ impl Controls {
         value: &SettingValue,
     ) -> Result<SettingResult, RpcError> {
         check(key, caps, Some(value))?;
-        let &SettingValue::Switch(on) = value else {
-            return Err(invalid_params("value has the wrong type for this key"));
-        };
         if let Some(kinds) = switch_kinds(key) {
+            let &SettingValue::Switch(on) = value else {
+                return Err(invalid_params("value has the wrong type for this key"));
+            };
             let current = rows(accounts, serial).await?;
             let kind = pick(&current, kinds).map_or(kinds[0], |w| w.kind);
             self.call(accounts, serial, move |api, s, serial| {
                 Box::pin(async move { api.set_switch(&s, &serial, kind, on).await })
             })
             .await?;
-            return Ok(result(key, on));
+            return Ok(switch_result(key, on));
         }
-        match key {
-            SettingKey::Siren => {
+        match (key, value) {
+            (SettingKey::Siren, &SettingValue::Switch(on)) => {
                 self.call(accounts, serial, move |api, s, serial| {
                     Box::pin(async move { api.siren(&s, &serial, on).await })
                 })
                 .await?;
-                self.lock().entry(serial.to_string()).or_default().siren = on;
+                let until = on.then(|| Instant::now() + self.siren_duration);
+                self.lock()
+                    .entry(serial.to_string())
+                    .or_default()
+                    .siren_until = until;
+                Ok(switch_result(key, on))
             }
-            SettingKey::ImageFlip => {
-                // The cloud only toggles, so a request for the state already in effect
-                // sends nothing.
-                if self.latched(serial).flipped != on {
+            (SettingKey::ImageFlip, &SettingValue::Switch(on)) => {
+                let iot = optionals(accounts, serial)
+                    .await
+                    .ok()
+                    .and_then(|o| o.image_flip_iot);
+                if iot.is_some() {
+                    self.call(accounts, serial, move |api, s, serial| {
+                        Box::pin(async move { api.set_image_flip_iot(&s, &serial, on).await })
+                    })
+                    .await?;
+                    self.lock().entry(serial.to_string()).or_default().flipped = on;
+                } else if self.latched(serial).flipped != on {
+                    // Legacy mirror endpoint only toggles, so skip if already matching.
                     self.call(accounts, serial, |api, s, serial| {
                         Box::pin(async move { api.flip(&s, &serial).await })
                     })
                     .await?;
                     self.lock().entry(serial.to_string()).or_default().flipped = on;
                 }
+                Ok(switch_result(key, on))
             }
-            _ => return Err(not_supported("setting")),
+            (SettingKey::DetectionSensitivity, &SettingValue::Level(level)) => {
+                if !(1..=6).contains(&level) {
+                    return Err(invalid_params("detectionSensitivity must be 1..=6"));
+                }
+                let lvl = level as u8;
+                self.call(accounts, serial, move |api, s, serial| {
+                    Box::pin(async move { api.set_sensitivity(&s, &serial, lvl).await })
+                })
+                .await?;
+                Ok(SettingResult {
+                    key,
+                    value: SettingValue::Level(level),
+                })
+            }
+            (SettingKey::HumanDetection, &SettingValue::Switch(on)) => {
+                let payload = if on { r#"{"type":1}"# } else { r#"{"type":3}"# };
+                self.call(accounts, serial, move |api, s, serial| {
+                    Box::pin(async move {
+                        api.set_key_value(&s, &serial, "Alarm_DetectHumanCar", payload)
+                            .await
+                    })
+                })
+                .await?;
+                Ok(switch_result(key, on))
+            }
+            (SettingKey::VehicleDetection, &SettingValue::Switch(on)) => {
+                let payload = if on { r#"{"type":2}"# } else { r#"{"type":0}"# };
+                self.call(accounts, serial, move |api, s, serial| {
+                    Box::pin(async move {
+                        api.set_key_value(&s, &serial, "Alarm_AdvancedDetect", payload)
+                            .await
+                    })
+                })
+                .await?;
+                Ok(switch_result(key, on))
+            }
+            (SettingKey::NightVision, SettingValue::Mode(raw)) => {
+                let mode = raw.trim().to_ascii_lowercase();
+                if !caps.night_vision_modes.is_empty()
+                    && !caps.night_vision_modes.iter().any(|m| m == &mode)
+                {
+                    return Err(invalid_params("night vision mode not supported by device"));
+                }
+                let opt = optionals(accounts, serial).await.unwrap_or_default();
+                let uses_model = opt.night_vision.is_some()
+                    || caps.night_vision_modes.iter().any(|m| m == "color");
+                if uses_model {
+                    let graphic_type = match mode.as_str() {
+                        "ir" | "off" => 0,
+                        "color" => 1,
+                        "smart" => 2,
+                        _ => return Err(invalid_params("unknown night vision mode")),
+                    };
+                    if caps.night_vision_modes.iter().any(|m| m == "off") {
+                        let ir_on = mode != "off";
+                        self.call(accounts, serial, move |api, s, serial| {
+                            Box::pin(
+                                async move { api.set_switch(&s, &serial, IR_SWITCH, ir_on).await },
+                            )
+                        })
+                        .await?;
+                    }
+                    let payload = night_vision_payload(opt.night_vision, graphic_type);
+                    self.call(accounts, serial, move |api, s, serial| {
+                        let payload = payload.clone();
+                        Box::pin(async move {
+                            api.set_key_value(&s, &serial, "NightVision_Model", &payload)
+                                .await
+                        })
+                    })
+                    .await?;
+                } else {
+                    let enabled = match mode.as_str() {
+                        "smart" => true,
+                        "ir" => false,
+                        _ => return Err(invalid_params("unknown smart fill light mode")),
+                    };
+                    self.call(accounts, serial, move |api, s, serial| {
+                        Box::pin(
+                            async move { api.set_smart_fill_light(&s, &serial, enabled).await },
+                        )
+                    })
+                    .await?;
+                }
+                Ok(SettingResult {
+                    key,
+                    value: SettingValue::Mode(mode),
+                })
+            }
+            _ => Err(not_supported("setting")),
         }
-        Ok(result(key, on))
     }
 
     async fn call<F>(&self, accounts: &Accounts, serial: &str, op: F) -> Result<(), RpcError>
@@ -204,14 +487,28 @@ mod tests {
             siren: true,
             alarm_light: false,
             image_flip: false,
+            detection_sensitivity: true,
+            human_detection: true,
+            vehicle_detection: false,
+            night_vision_model: true,
+            night_vision_off: false,
+            smart_fill_light: false,
+            image_flip_iot: false,
         });
         assert!(c.privacy && c.tracking && c.siren);
-        assert!(!c.alarm_light && !c.image_flip && !c.night_vision);
+        assert!(!c.alarm_light && !c.image_flip);
+        assert!(c.detection_sensitivity && c.human_detection && !c.vehicle_detection);
+        assert!(c.night_vision);
+        assert_eq!(c.night_vision_modes, ["smart", "color", "ir"]);
+
         let c = caps(&CloudControls {
             switches: vec![sw(303, false)],
+            smart_fill_light: true,
             ..CloudControls::default()
         });
         assert!(c.alarm_light && !c.privacy && !c.tracking);
+        assert!(c.night_vision);
+        assert_eq!(c.night_vision_modes, ["smart", "ir"]);
     }
 
     #[test]
@@ -240,5 +537,41 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn night_vision_payload_sanitizes_luminance_and_duration() {
+        let smart: serde_json::Value = serde_json::from_str(&night_vision_payload(
+            Some(CloudNightVision {
+                graphic_type: 0,
+                luminance: 0,
+                duration: 5,
+            }),
+            2,
+        ))
+        .unwrap();
+        assert_eq!(smart["graphicType"], 2);
+        assert_eq!(smart["luminance"], 40);
+        assert_eq!(smart["duration"], 15);
+
+        let bw: serde_json::Value = serde_json::from_str(&night_vision_payload(None, 0)).unwrap();
+        assert_eq!(bw["graphicType"], 0);
+        assert!(bw.get("duration").is_none());
+    }
+
+    #[test]
+    fn siren_state_expires_after_duration() {
+        let controls = Controls::with_siren_duration(Duration::from_secs(30));
+        let t0 = Instant::now();
+        controls.lock().insert(
+            "S1".into(),
+            Latched {
+                siren_until: Some(t0 + Duration::from_secs(30)),
+                flipped: false,
+            },
+        );
+        assert!(controls.siren_active("S1", t0 + Duration::from_secs(10)));
+        assert!(!controls.siren_active("S1", t0 + Duration::from_secs(30)));
+        assert!(!controls.siren_active("S1", t0 + Duration::from_secs(31)));
     }
 }

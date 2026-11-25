@@ -139,6 +139,11 @@ fn capabilities() -> Value {
         "siren": true,
         "alarmLight": true,
         "imageFlip": true,
+        "nightVision": true,
+        "nightVisionModes": ["smart", "color", "ir", "off"],
+        "detectionSensitivity": true,
+        "humanDetection": true,
+        "vehicleDetection": true,
         "tracking": true
     })
 }
@@ -466,10 +471,20 @@ mod tests {
             c["events"]["kinds"],
             json!(["motion", "person", "vehicle", "sound", "doorbell"])
         );
-        for flag in ["privacy", "siren", "alarmLight", "imageFlip", "tracking"] {
+        for flag in [
+            "privacy",
+            "siren",
+            "alarmLight",
+            "imageFlip",
+            "nightVision",
+            "detectionSensitivity",
+            "humanDetection",
+            "vehicleDetection",
+            "tracking",
+        ] {
             assert_eq!(c[flag], true, "{flag}");
         }
-        assert!(c.get("nightVision").is_none());
+        assert!(c.get("defenceMode").is_none());
     }
 
     #[test]

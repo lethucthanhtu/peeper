@@ -23,9 +23,9 @@ use super::wire::{
     usable_ip,
 };
 use super::{
-    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice, CloudPreset,
-    CloudSwitch, LoginOutcome, LoginRequest, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection,
-    Session,
+    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice,
+    CloudOptionals, CloudPreset, CloudSwitch, LoginOutcome, LoginRequest, PTZ_SPEED_MAX,
+    PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
 
 mod controls;
@@ -433,7 +433,12 @@ impl HttpApi {
         let mut devices = Vec::new();
         for page_no in 0..MAX_PAGES {
             let page = self
-                .pagelist_page(session, &host, page_no, "CONNECTION,STATUS,SWITCH,WIFI")
+                .pagelist_page(
+                    session,
+                    &host,
+                    page_no,
+                    "CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO",
+                )
                 .await?;
             let has_next = page.page.as_ref().is_some_and(|p| p.has_next);
             for info in page.device_infos {
@@ -462,6 +467,8 @@ impl HttpApi {
                     controls: controls::from_page(
                         info.support_ext.as_ref(),
                         page.switch.get(&serial),
+                        page.status.get(&serial),
+                        page.feature_info.get(&serial),
                     ),
                     serial,
                 });
@@ -732,6 +739,59 @@ impl CloudApi for HttpApi {
 
     fn flip<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(self.flip_impl(s, serial))
+    }
+
+    fn sensitivity<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<u8, ApiError>> {
+        Box::pin(self.sensitivity_impl(s, serial))
+    }
+
+    fn set_sensitivity<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        level: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_sensitivity_impl(s, serial, level))
+    }
+
+    fn optionals<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<CloudOptionals, ApiError>> {
+        Box::pin(self.optionals_impl(s, serial))
+    }
+
+    fn set_key_value<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        key: &'a str,
+        value: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_key_value_impl(s, serial, key, value))
+    }
+
+    fn set_smart_fill_light<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_smart_fill_light_impl(s, serial, enabled))
+    }
+
+    fn set_image_flip_iot<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_image_flip_iot_impl(s, serial, enabled))
     }
 }
 

@@ -1,13 +1,17 @@
-//! Quick-control calls: switches (privacy, sleep, tracking, alarm light), the
-//! siren and the picture flip. Request shapes follow pyezvizapi; see
-//! `docs/recon/ezviz-quick-controls.md`.
+//! Device control calls: switches (privacy, sleep, tracking, alarm light), the siren,
+//! image flip, motion detection sensitivity, keyValue (human/vehicle detection and
+//! `NightVision_Model`), and IoT feature endpoints (smart fill light and IoT image flip).
+//! Request shapes follow pyezvizapi; see `docs/recon/ezviz-quick-controls.md`.
 
 use reqwest::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::super::wire::{SwitchList, support_ext_has};
+use super::super::wire::{
+    SwitchList, decode_json_object, feature_video_section, parse_sensitivity, status_optionals,
+    support_ext_has, value_as_bool, value_as_i64,
+};
 use super::{HttpApi, MAX_PAGES, valid_serial};
-use crate::api::{ApiError, CloudControls, CloudSwitch, Session};
+use crate::api::{ApiError, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, Session};
 
 /// `supportExt` keys: siren (SupportAlarmVoice 7, SupportSiren 214).
 const SIREN_KEYS: [&str; 2] = ["7", "214"];
@@ -15,22 +19,118 @@ const SIREN_KEYS: [&str; 2] = ["7", "214"];
 const ALARM_LIGHT_KEYS: [&str; 1] = ["113"];
 /// `supportExt` key: centre mirror, i.e. flip 180° (SupportMirrorCenter 37).
 const FLIP_KEYS: [&str; 1] = ["37"];
+/// `supportExt` key: sensitivity adjustment (SupportSensibilityAdjust 61).
+const SENSITIVITY_KEYS: [&str; 1] = ["61"];
+/// `supportExt` keys: human detection (224, 244, 302).
+const HUMAN_DETECT_KEYS: [&str; 3] = ["224", "244", "302"];
+/// `supportExt` key: advanced detection / vehicle (SupportAdvancedDetectType 793).
+const VEHICLE_DETECT_KEYS: [&str; 1] = ["793"];
+/// `supportExt` keys: night vision mode (SupportNightVisionMode 206, SupportSmartNightVision 274).
+const NIGHT_VISION_KEYS: [&str; 2] = ["206", "274"];
+/// `supportExt` key: close infrared light (SupportCloseInfraredLight 48).
+const CLOSE_IR_KEYS: [&str; 1] = ["48"];
+/// Infrared light switch type (`INFRARED_LIGHT = 10`).
+const IR_SWITCH_KIND: u32 = 10;
 
 /// `sendAlarm` form value that starts the siren.
 const SIREN_ON: &str = "2";
 /// `sendAlarm` form value that stops the siren.
 const SIREN_OFF: &str = "1";
 
-/// What one pagelist entry says about a camera's quick controls.
+/// Parses `STATUS.optionals`, `FEATURE_INFO` and `SWITCH` rows for one camera.
+pub(super) fn parse_optionals(
+    status: Option<&Value>,
+    feature_info: Option<&Value>,
+    switches: Option<&SwitchList>,
+) -> CloudOptionals {
+    let opt = status_optionals(status);
+    let night_vision = opt
+        .as_ref()
+        .and_then(|m| m.get("NightVision_Model"))
+        .and_then(decode_json_object)
+        .and_then(|nv| {
+            let graphic_type = nv
+                .get("graphicType")
+                .and_then(value_as_i64)
+                .and_then(|n| u8::try_from(n).ok())?;
+            let luminance = nv
+                .get("luminance")
+                .and_then(value_as_i64)
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(40);
+            let duration = nv
+                .get("duration")
+                .and_then(value_as_i64)
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(60);
+            Some(CloudNightVision {
+                graphic_type,
+                luminance,
+                duration,
+            })
+        });
+    let human_detect_type = opt
+        .as_ref()
+        .and_then(|m| m.get("Alarm_DetectHumanCar"))
+        .and_then(decode_json_object)
+        .and_then(|m| m.get("type").and_then(value_as_i64));
+    let vehicle_detect_type = opt
+        .as_ref()
+        .and_then(|m| m.get("Alarm_AdvancedDetect"))
+        .and_then(decode_json_object)
+        .and_then(|m| m.get("type").and_then(value_as_i64));
+
+    let video = feature_video_section(feature_info);
+    let smart_fill_light = video
+        .as_ref()
+        .and_then(|v| v.get("SupplementLightMgr"))
+        .and_then(decode_json_object)
+        .and_then(|m| {
+            m.get("ImageSupplementLightModeSwitchParams")
+                .and_then(decode_json_object)
+        })
+        .map(|p| p.get("enabled").and_then(value_as_bool).unwrap_or(false));
+    let image_flip_iot = video
+        .as_ref()
+        .and_then(|v| v.get("VideoAdjustment"))
+        .and_then(decode_json_object)
+        .and_then(|m| m.get("ImageFlip").and_then(decode_json_object))
+        .and_then(|p| p.get("enabled").and_then(value_as_bool));
+
+    CloudOptionals {
+        night_vision,
+        human_detect_type,
+        vehicle_detect_type,
+        smart_fill_light,
+        image_flip_iot,
+        switches: switches.map(to_switches).unwrap_or_default(),
+    }
+}
+
+/// What one pagelist entry says about a camera's controls.
 pub(super) fn from_page(
     support_ext: Option<&Value>,
     switches: Option<&SwitchList>,
+    status: Option<&Value>,
+    feature_info: Option<&Value>,
 ) -> CloudControls {
+    let opt = parse_optionals(status, feature_info, switches);
+    let has_ir_switch = opt.switches.iter().any(|w| w.kind == IR_SWITCH_KIND);
     CloudControls {
-        switches: switches.map(to_switches).unwrap_or_default(),
+        switches: opt.switches,
         siren: support_ext_has(support_ext, &SIREN_KEYS),
         alarm_light: support_ext_has(support_ext, &ALARM_LIGHT_KEYS),
-        image_flip: support_ext_has(support_ext, &FLIP_KEYS),
+        image_flip: support_ext_has(support_ext, &FLIP_KEYS) || opt.image_flip_iot.is_some(),
+        detection_sensitivity: support_ext_has(support_ext, &SENSITIVITY_KEYS),
+        human_detection: support_ext_has(support_ext, &HUMAN_DETECT_KEYS)
+            || opt.human_detect_type.is_some(),
+        vehicle_detection: support_ext_has(support_ext, &VEHICLE_DETECT_KEYS)
+            || opt.vehicle_detect_type.is_some(),
+        night_vision_model: support_ext_has(support_ext, &NIGHT_VISION_KEYS)
+            || opt.night_vision.is_some(),
+        night_vision_off: support_ext_has(support_ext, &CLOSE_IR_KEYS) || has_ir_switch,
+        smart_fill_light: opt.smart_fill_light.is_some(),
+        image_flip_iot: opt.image_flip_iot.is_some(),
     }
 }
 
@@ -142,6 +242,166 @@ impl HttpApi {
         )?;
         device_call(self.authorised(rb).await)
     }
+
+    /// `GET /v3/devconfig/v1/sensitivity/{serial}/1` — reads motion detection sensitivity (1..=6).
+    pub(super) async fn sensitivity_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+    ) -> Result<u8, ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let path = format!("/v3/devconfig/v1/sensitivity/{serial}/1");
+        let rb = self.builder(
+            Method::GET,
+            &host,
+            &path,
+            &session.feature_code,
+            Some(&session.session_id),
+        )?;
+        let body = match self.authorised(rb).await {
+            Ok(v) => v,
+            Err(ApiError::Vendor { code }) if code == "2009" => {
+                return Err(ApiError::DeviceOffline);
+            }
+            Err(e) => return Err(e),
+        };
+        parse_sensitivity(&body)
+            .ok_or_else(|| ApiError::Protocol("unreadable sensitivity response".into()))
+    }
+
+    /// `PUT /v3/devconfig/v1/sensitivity/{serial}/1/0/{val}` — sets motion sensitivity (1..=6).
+    pub(super) async fn set_sensitivity_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        level: u8,
+    ) -> Result<(), ApiError> {
+        check_serial(serial)?;
+        if !(1..=6).contains(&level) {
+            return Err(ApiError::Protocol("sensitivity must be 1..=6".into()));
+        }
+        let host = Self::session_host(session)?;
+        let path = format!("/v3/devconfig/v1/sensitivity/{serial}/1/0/{level}");
+        let rb = self.builder(
+            Method::PUT,
+            &host,
+            &path,
+            &session.feature_code,
+            Some(&session.session_id),
+        )?;
+        device_call(self.authorised(rb).await)
+    }
+
+    /// Reads `STATUS`, `FEATURE_INFO` and `SWITCH` for one camera from pagelist.
+    pub(super) async fn optionals_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+    ) -> Result<CloudOptionals, ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        for page_no in 0..MAX_PAGES {
+            let page = self
+                .pagelist_page(session, &host, page_no, "STATUS,FEATURE_INFO,SWITCH")
+                .await?;
+            let found = page.status.contains_key(serial)
+                || page.feature_info.contains_key(serial)
+                || page.switch.contains_key(serial);
+            if found {
+                return Ok(parse_optionals(
+                    page.status.get(serial),
+                    page.feature_info.get(serial),
+                    page.switch.get(serial),
+                ));
+            }
+            if !page.page.as_ref().is_some_and(|p| p.has_next) {
+                break;
+            }
+        }
+        Ok(CloudOptionals::default())
+    }
+
+    /// `PUT /v3/devconfig/v1/keyValue/{serial}/1/op` with form `key` and `value`.
+    pub(super) async fn set_key_value_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<(), ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let path = format!("/v3/devconfig/v1/keyValue/{serial}/1/op");
+        let rb = self
+            .builder(
+                Method::PUT,
+                &host,
+                &path,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .form(&[("key", key), ("value", value)]);
+        device_call(self.authorised(rb).await)
+    }
+
+    /// `PUT /v3/iot-feature/feature/{SERIAL}/Video/1/SupplementLightMgr/ImageSupplementLightModeSwitchParams`.
+    pub(super) async fn set_smart_fill_light_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        enabled: bool,
+    ) -> Result<(), ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let upper = serial.to_ascii_uppercase();
+        let path = format!(
+            "/v3/iot-feature/feature/{upper}/Video/1/SupplementLightMgr/ImageSupplementLightModeSwitchParams"
+        );
+        let mode = if enabled {
+            "eventIntelligence"
+        } else {
+            "irLight"
+        };
+        let rb = self
+            .builder(
+                Method::PUT,
+                &host,
+                &path,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .json(&json!({
+                "value": {
+                    "enabled": enabled,
+                    "supplementLightSwitchMode": mode,
+                }
+            }));
+        device_call(self.authorised(rb).await)
+    }
+
+    /// `PUT /v3/iot-feature/feature/{SERIAL}/Video/1/VideoAdjustment/ImageFlip`.
+    pub(super) async fn set_image_flip_iot_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        enabled: bool,
+    ) -> Result<(), ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let upper = serial.to_ascii_uppercase();
+        let path = format!("/v3/iot-feature/feature/{upper}/Video/1/VideoAdjustment/ImageFlip");
+        let rb = self
+            .builder(
+                Method::PUT,
+                &host,
+                &path,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .json(&json!({ "value": { "enabled": enabled } }));
+        device_call(self.authorised(rb).await)
+    }
 }
 
 #[cfg(test)]
@@ -154,7 +414,27 @@ mod tests {
         let list: SwitchList =
             serde_json::from_value(json!([{"type": 7, "enable": 1}, {"type": 303, "enable": 0}]))
                 .unwrap();
-        let c = from_page(Some(&json!({"214": "1", "37": "1"})), Some(&list));
+        let status = json!({
+            "optionals": "{\"NightVision_Model\":{\"graphicType\":2,\"luminance\":50,\"duration\":45},\"Alarm_DetectHumanCar\":{\"type\":1}}"
+        });
+        let feat = json!({
+            "1": {
+                "Video": {
+                    "SupplementLightMgr": {
+                        "ImageSupplementLightModeSwitchParams": { "enabled": true }
+                    },
+                    "VideoAdjustment": {
+                        "ImageFlip": { "enabled": true }
+                    }
+                }
+            }
+        });
+        let c = from_page(
+            Some(&json!({"214": "1", "37": "1", "61": "1", "224": "1", "206": "1"})),
+            Some(&list),
+            Some(&status),
+            Some(&feat),
+        );
         assert_eq!(
             c.switches,
             vec![
@@ -166,6 +446,8 @@ mod tests {
             ]
         );
         assert!(c.siren && c.image_flip && !c.alarm_light);
-        assert_eq!(from_page(None, None), CloudControls::default());
+        assert!(c.detection_sensitivity && c.human_detection && !c.vehicle_detection);
+        assert!(c.night_vision_model && c.smart_fill_light && c.image_flip_iot);
+        assert_eq!(from_page(None, None, None, None), CloudControls::default());
     }
 }

@@ -181,6 +181,12 @@ pub(crate) struct PagelistPayload {
     /// Serial → switch rows, present when the `SWITCH` filter is asked for.
     #[serde(rename = "SWITCH", deserialize_with = "lenient_map")]
     pub switch: HashMap<String, SwitchList>,
+    /// Serial → status object (including `optionals`), present when `STATUS` is asked for.
+    #[serde(rename = "STATUS", deserialize_with = "lenient_map")]
+    pub status: HashMap<String, Value>,
+    /// Serial → IoT feature metadata, present when `FEATURE_INFO` is asked for.
+    #[serde(rename = "FEATURE_INFO", deserialize_with = "lenient_map")]
+    pub feature_info: HashMap<String, Value>,
 }
 
 /// One row of the pagelist `SWITCH` section: `{type, enable, channelNo?}`.
@@ -245,6 +251,88 @@ pub(crate) fn support_ext_has(support_ext: Option<&Value>, keys: &[&str]) -> boo
     };
     keys.iter()
         .any(|key| map.get(*key).and_then(as_i64).is_some_and(|n| n > 0))
+}
+
+/// Decodes a JSON object that may arrive either inline or as a JSON-encoded string.
+pub(crate) fn decode_json_object(v: &Value) -> Option<serde_json::Map<String, Value>> {
+    match v {
+        Value::Object(map) => Some(map.clone()),
+        Value::String(s) => match serde_json::from_str::<Value>(s).ok()? {
+            Value::Object(map) => Some(map),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Lenient boolean extraction from a JSON value (`bool`, `0`/`1`, `"true"`/`"false"`).
+pub(crate) fn value_as_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => n.as_i64().map(|i| i != 0),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Some(true),
+            "false" | "0" | "no" | "off" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Lenient integer extraction from a JSON value.
+pub(crate) fn value_as_i64(v: &Value) -> Option<i64> {
+    as_i64(v)
+}
+
+/// Extracts `STATUS[serial].optionals` as a JSON map (handles string-encoded JSON).
+pub(crate) fn status_optionals(status: Option<&Value>) -> Option<serde_json::Map<String, Value>> {
+    let obj = status.and_then(decode_json_object)?;
+    obj.get("optionals").and_then(decode_json_object)
+}
+
+/// Extracts the first `Video` object nested under `FEATURE_INFO[serial]` (keyed by local index).
+pub(crate) fn feature_video_section(
+    feature_info: Option<&Value>,
+) -> Option<serde_json::Map<String, Value>> {
+    let root = feature_info.and_then(decode_json_object)?;
+    if let Some(video) = root.get("Video").and_then(decode_json_object) {
+        return Some(video);
+    }
+    for val in root.values() {
+        if let Some(entry) = decode_json_object(val)
+            && let Some(video) = entry.get("Video").and_then(decode_json_object)
+        {
+            return Some(video);
+        }
+    }
+    None
+}
+
+/// Parses the sensitivity level (`1..=6`) from `GET /v3/devconfig/v1/sensitivity/{serial}/{chn}`.
+pub(crate) fn parse_sensitivity(body: &Value) -> Option<u8> {
+    let candidates = [
+        body.get("value"),
+        body.get("sensitivity"),
+        body.get("data").and_then(|d| d.get("value")),
+        body.get("data").and_then(|d| d.get("sensitivity")),
+        body.get("sensitivityList")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("value")),
+        body.get("data")
+            .and_then(|d| d.get("sensitivityList"))
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("value")),
+    ];
+    for c in candidates.into_iter().flatten() {
+        if let Some(n) = as_i64(c)
+            && (1..=6).contains(&n)
+        {
+            return u8::try_from(n).ok();
+        }
+    }
+    None
 }
 
 /// A usable camera address: parses as an IP and is not the unspecified `0.0.0.0`.

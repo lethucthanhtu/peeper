@@ -184,6 +184,44 @@ pub struct CloudSwitch {
     pub on: bool,
 }
 
+/// Parsed `STATUS.optionals.NightVision_Model` configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudNightVision {
+    /// Vendor graphicType: `0` B&W IR, `1` colour, `2` smart, `5` super.
+    pub graphic_type: u8,
+    /// Fill-light luminance (default 40).
+    pub luminance: u32,
+    /// Smart night-vision light duration in seconds (default 60).
+    pub duration: u32,
+}
+
+impl Default for CloudNightVision {
+    fn default() -> Self {
+        Self {
+            graphic_type: 0,
+            luminance: 40,
+            duration: 60,
+        }
+    }
+}
+
+/// Camera configuration fields read from pagelist `STATUS`, `SWITCH` and `FEATURE_INFO`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudOptionals {
+    /// `STATUS.optionals.NightVision_Model`.
+    pub night_vision: Option<CloudNightVision>,
+    /// `STATUS.optionals.Alarm_DetectHumanCar.type` (`1` human, `3` image change, `5` PIR).
+    pub human_detect_type: Option<i64>,
+    /// `STATUS.optionals.Alarm_AdvancedDetect.type` (`2` vehicle/car).
+    pub vehicle_detect_type: Option<i64>,
+    /// `FEATURE_INFO.*.Video.SupplementLightMgr.ImageSupplementLightModeSwitchParams.enabled`.
+    pub smart_fill_light: Option<bool>,
+    /// `FEATURE_INFO.*.Video.VideoAdjustment.ImageFlip.enabled`.
+    pub image_flip_iot: Option<bool>,
+    /// Switch rows from the same pagelist call.
+    pub switches: Vec<CloudSwitch>,
+}
+
 /// What the cloud says a camera can do beyond video and PTZ. The bridge turns this
 /// into capability flags in `controls.rs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -194,8 +232,22 @@ pub struct CloudControls {
     pub siren: bool,
     /// `supportExt` says it has an alarm light (key 113).
     pub alarm_light: bool,
-    /// `supportExt` says it can flip the picture (key 37).
+    /// `supportExt` says it can flip the picture (key 37) or IoT `ImageFlip` is reported.
     pub image_flip: bool,
+    /// `supportExt` says it supports sensitivity adjustment (key 61).
+    pub detection_sensitivity: bool,
+    /// `supportExt` (224/244/302) or `Alarm_DetectHumanCar` reports human detection.
+    pub human_detection: bool,
+    /// `supportExt` (793) or `Alarm_AdvancedDetect` reports vehicle detection.
+    pub vehicle_detection: bool,
+    /// `supportExt` (206/274) or `NightVision_Model` reports night vision mode.
+    pub night_vision_model: bool,
+    /// `supportExt` (48) or IR switch (10) allows turning night vision IR off.
+    pub night_vision_off: bool,
+    /// `FEATURE_INFO` reports `SupplementLightMgr.ImageSupplementLightModeSwitchParams`.
+    pub smart_fill_light: bool,
+    /// `FEATURE_INFO` reports `VideoAdjustment.ImageFlip`.
+    pub image_flip_iot: bool,
 }
 
 /// A PTZ direction the cloud understands.
@@ -409,6 +461,65 @@ pub trait CloudApi: Send + Sync + 'static {
     /// Flips the picture 180°. The cloud only toggles; it never reports the state.
     fn flip<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
         let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Reads motion detection sensitivity (`1..=6`) via `/v3/devconfig/v1/sensitivity/{serial}/1`.
+    fn sensitivity<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<u8, ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Sets motion detection sensitivity (`1..=6`) via `/v3/devconfig/v1/sensitivity/{serial}/1/0/{val}`.
+    fn set_sensitivity<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        level: u8,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, level);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Reads `STATUS.optionals`, `FEATURE_INFO`, and `SWITCH` for one camera.
+    fn optionals<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<CloudOptionals, ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Sets one devconfig key/value pair via `PUT /v3/devconfig/v1/keyValue/{serial}/1/op`.
+    fn set_key_value<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        key: &'a str,
+        value: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, key, value);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Sets smart fill light mode via `/v3/iot-feature/feature/{SERIAL}/Video/1/SupplementLightMgr/ImageSupplementLightModeSwitchParams`.
+    fn set_smart_fill_light<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, enabled);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Sets image flip explicitly via `/v3/iot-feature/feature/{SERIAL}/Video/1/VideoAdjustment/ImageFlip`.
+    fn set_image_flip_iot<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, enabled);
         Box::pin(async { Err(ApiError::NotSupported) })
     }
 }

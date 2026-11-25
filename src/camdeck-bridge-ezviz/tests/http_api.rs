@@ -495,7 +495,10 @@ async fn devices_parse_serial_ptz_and_local_ip() {
         .and(query_param("groupId", "-1"))
         .and(query_param("limit", "30"))
         .and(query_param("offset", "0"))
-        .and(query_param("filter", "CONNECTION,STATUS,SWITCH,WIFI"))
+        .and(query_param(
+            "filter",
+            "CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO",
+        ))
         .respond_with(json_reply(json!({
             "meta": {"code": 200},
             "page": {"hasNext": false},

@@ -672,3 +672,264 @@ async fn settings_are_gated_typed_and_report_vendor_failures() {
     assert!(e.0 != 0 && e.0 != NOT_SUPPORTED, "{e:?}");
     assert_eq!(api.switch_state("FAKE0000001", 7), Some(false));
 }
+
+#[tokio::test]
+async fn detection_and_night_vision_settings_round_trip_and_gating() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    // Capability flags on standard fixture: H8c (PTZ) has sensitivity, human, night vision;
+    // vehicle stays false (unconfirmed on H8c). Fixed cam has none.
+    let list = c.call(m::DEVICES_LIST, json!({})).await.unwrap();
+    let devices = list["devices"].as_array().unwrap();
+    let ptz = devices.iter().find(|d| d["id"] == PTZ_CAM).unwrap();
+    assert_eq!(ptz["capabilities"]["detectionSensitivity"], true);
+    assert_eq!(ptz["capabilities"]["humanDetection"], true);
+    assert!(
+        !ptz["capabilities"]["vehicleDetection"]
+            .as_bool()
+            .unwrap_or(false)
+    );
+    assert_eq!(ptz["capabilities"]["nightVision"], true);
+    assert_eq!(
+        ptz["capabilities"]["nightVisionModes"],
+        json!(["smart", "color", "ir", "off"])
+    );
+    let fixed = devices.iter().find(|d| d["id"] == FIXED_CAM).unwrap();
+    for absent in [
+        "detectionSensitivity",
+        "humanDetection",
+        "vehicleDetection",
+        "nightVision",
+    ] {
+        assert!(
+            !fixed["capabilities"][absent].as_bool().unwrap_or(false),
+            "{absent}"
+        );
+    }
+
+    let get = |key: &str, id: &str| json!({"deviceId": id, "key": key});
+    let set = |key: &str, id: &str, v: Value| json!({"deviceId": id, "key": key, "value": v});
+
+    // Motion detection sensitivity 1..=6.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("detectionSensitivity", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        3
+    );
+    assert_eq!(
+        c.call(
+            m::SETTINGS_SET,
+            set("detectionSensitivity", PTZ_CAM, json!(5))
+        )
+        .await
+        .unwrap()["value"],
+        5
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("detectionSensitivity", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        5
+    );
+    assert_eq!(
+        c.call(
+            m::SETTINGS_SET,
+            set("detectionSensitivity", PTZ_CAM, json!(7))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        INVALID_PARAMS
+    );
+
+    // Human detection via Alarm_DetectHumanCar.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("humanDetection", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        true
+    );
+    assert_eq!(
+        c.call(
+            m::SETTINGS_SET,
+            set("humanDetection", PTZ_CAM, json!(false))
+        )
+        .await
+        .unwrap()["value"],
+        false
+    );
+    assert!(api.calls().contains(&FakeCall::SetKeyValue {
+        serial: "FAKE0000001".into(),
+        key: "Alarm_DetectHumanCar".into(),
+        value: "{\"type\":3}".into(),
+    }));
+
+    // Vehicle detection is unflagged on H8c -> NOT_SUPPORTED.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("vehicleDetection", PTZ_CAM))
+            .await
+            .unwrap_err()
+            .0,
+        NOT_SUPPORTED
+    );
+
+    // Night vision mode: smart -> color -> off (IR switch 10 = false) -> smart.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("nightVision", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        "smart"
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("nightVision", PTZ_CAM, json!("color")))
+            .await
+            .unwrap()["value"],
+        "color"
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("nightVision", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        "color"
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("nightVision", PTZ_CAM, json!("off")))
+            .await
+            .unwrap()["value"],
+        "off"
+    );
+    assert_eq!(api.switch_state("FAKE0000001", 10), Some(false));
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("nightVision", PTZ_CAM))
+            .await
+            .unwrap()["value"],
+        "off"
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("nightVision", PTZ_CAM, json!("bogus")))
+            .await
+            .unwrap_err()
+            .0,
+        INVALID_PARAMS
+    );
+
+    // Fixed camera rejects all detection & night-vision settings.
+    for key in [
+        "detectionSensitivity",
+        "humanDetection",
+        "vehicleDetection",
+        "nightVision",
+    ] {
+        assert_eq!(
+            c.call(m::SETTINGS_GET, get(key, FIXED_CAM))
+                .await
+                .unwrap_err()
+                .0,
+            NOT_SUPPORTED,
+            "{key}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn vehicle_smart_fill_light_and_iot_image_flip_work_when_reported() {
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    let cam = &mut devices[0];
+    cam.switches.retain(|s| s.kind != 10);
+    cam.vehicle_detection = Some(false);
+    cam.night_vision_model = None;
+    cam.night_vision_off = false;
+    cam.smart_fill_light = Some(true);
+    cam.image_flip_iot = Some(true);
+    fixture.devices = Some(devices);
+
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let get = |key: &str| json!({"deviceId": PTZ_CAM, "key": key});
+    let set = |key: &str, v: Value| json!({"deviceId": PTZ_CAM, "key": key, "value": v});
+
+    // Vehicle detection round-trip.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("vehicleDetection"))
+            .await
+            .unwrap()["value"],
+        false
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("vehicleDetection", json!(true)))
+            .await
+            .unwrap()["value"],
+        true
+    );
+    assert!(api.calls().contains(&FakeCall::SetKeyValue {
+        serial: "FAKE0000001".into(),
+        key: "Alarm_AdvancedDetect".into(),
+        value: "{\"type\":2}".into(),
+    }));
+
+    // Smart fill light fallback for night vision.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("nightVision")).await.unwrap()["value"],
+        "smart"
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("nightVision", json!("ir")))
+            .await
+            .unwrap()["value"],
+        "ir"
+    );
+    assert!(api.calls().contains(&FakeCall::SetSmartFillLight {
+        serial: "FAKE0000001".into(),
+        enabled: false,
+    }));
+
+    // IoT ImageFlip reads back real device state (true) and writes via IoT endpoint.
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get("imageFlip")).await.unwrap()["value"],
+        true
+    );
+    assert_eq!(
+        c.call(m::SETTINGS_SET, set("imageFlip", json!(false)))
+            .await
+            .unwrap()["value"],
+        false
+    );
+    assert!(api.calls().contains(&FakeCall::SetImageFlipIot {
+        serial: "FAKE0000001".into(),
+        enabled: false,
+    }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn siren_auto_stops_after_alarm_duration() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let get = json!({"deviceId": PTZ_CAM, "key": "siren"});
+    let set = json!({"deviceId": PTZ_CAM, "key": "siren", "value": true});
+    c.call(m::SETTINGS_SET, set).await.unwrap();
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get.clone()).await.unwrap()["value"],
+        true
+    );
+
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert_eq!(
+        c.call(m::SETTINGS_GET, get.clone()).await.unwrap()["value"],
+        true
+    );
+
+    // Past the 60 s EZVIZ siren auto-stop window: state expires back to false.
+    tokio::time::advance(Duration::from_secs(35)).await;
+    assert_eq!(c.call(m::SETTINGS_GET, get).await.unwrap()["value"], false);
+}

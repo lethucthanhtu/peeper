@@ -3,10 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
-use camdeck_bridge_ezviz::api::{ApiError, CloudApi, CloudSwitch, Session};
+use camdeck_bridge_ezviz::api::{ApiError, CloudApi, CloudNightVision, CloudSwitch, Session};
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_string, header, method, path, query_param};
+use wiremock::matchers::{body_json, body_string, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FEATURE: &str = "fake-feature-code-0001";
@@ -201,6 +201,234 @@ async fn controls_reject_a_bad_serial_and_send_nothing() {
             api.switches(&s, bad).await,
             Err(ApiError::Protocol(_))
         ));
+        assert!(matches!(
+            api.sensitivity(&s, bad).await,
+            Err(ApiError::Protocol(_))
+        ));
+        assert!(matches!(
+            api.set_sensitivity(&s, bad, 3).await,
+            Err(ApiError::Protocol(_))
+        ));
+        assert!(matches!(
+            api.optionals(&s, bad).await,
+            Err(ApiError::Protocol(_))
+        ));
+        assert!(matches!(
+            api.set_key_value(&s, bad, "Alarm_DetectHumanCar", "{\"type\":1}")
+                .await,
+            Err(ApiError::Protocol(_))
+        ));
+        assert!(matches!(
+            api.set_smart_fill_light(&s, bad, true).await,
+            Err(ApiError::Protocol(_))
+        ));
+        assert!(matches!(
+            api.set_image_flip_iot(&s, bad, true).await,
+            Err(ApiError::Protocol(_))
+        ));
     }
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sensitivity_get_and_set_match_wire_shapes_and_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/devconfig/v1/sensitivity/FAKE0001/1"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(reply(json!({"meta": {"code": 200}, "sensitivity": 4})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    expect_put(
+        &server,
+        "/v3/devconfig/v1/sensitivity/FAKE0001/1/0/5",
+        "",
+        200,
+    )
+    .await;
+
+    let api = api(&server);
+    let s = session();
+    assert_eq!(api.sensitivity(&s, "FAKE0001").await.unwrap(), 4);
+    api.set_sensitivity(&s, "FAKE0001", 5).await.unwrap();
+    server.verify().await;
+
+    // Out-of-range values fail before touching the network.
+    server.reset().await;
+    assert!(matches!(
+        api.set_sensitivity(&s, "FAKE0001", 0).await,
+        Err(ApiError::Protocol(_))
+    ));
+    assert!(matches!(
+        api.set_sensitivity(&s, "FAKE0001", 7).await,
+        Err(ApiError::Protocol(_))
+    ));
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // Offline error maps cleanly on both GET and PUT.
+    Mock::given(method("GET"))
+        .and(path("/v3/devconfig/v1/sensitivity/FAKE0001/1"))
+        .respond_with(reply(meta(2009)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    expect_put(
+        &server,
+        "/v3/devconfig/v1/sensitivity/FAKE0001/1/0/2",
+        "",
+        2009,
+    )
+    .await;
+    assert!(matches!(
+        api.sensitivity(&s, "FAKE0001").await,
+        Err(ApiError::DeviceOffline)
+    ));
+    assert!(matches!(
+        api.set_sensitivity(&s, "FAKE0001", 2).await,
+        Err(ApiError::DeviceOffline)
+    ));
+}
+
+#[tokio::test]
+async fn key_value_puts_form_encoded_key_and_value_and_maps_errors() {
+    let server = MockServer::start().await;
+    let body = "key=Alarm_DetectHumanCar&value=%7B%22type%22%3A1%7D";
+    expect_put(
+        &server,
+        "/v3/devconfig/v1/keyValue/FAKE0001/1/op",
+        body,
+        200,
+    )
+    .await;
+
+    let api = api(&server);
+    let s = session();
+    api.set_key_value(&s, "FAKE0001", "Alarm_DetectHumanCar", "{\"type\":1}")
+        .await
+        .unwrap();
+    server.verify().await;
+
+    server.reset().await;
+    let nv_val = "{\"graphicType\":2,\"luminance\":40,\"duration\":60}";
+    let nv_body = "key=NightVision_Model&value=%7B%22graphicType%22%3A2%2C%22luminance%22%3A40%2C%22duration%22%3A60%7D";
+    expect_put(
+        &server,
+        "/v3/devconfig/v1/keyValue/FAKE0001/1/op",
+        nv_body,
+        2003,
+    )
+    .await;
+    assert!(matches!(
+        api.set_key_value(&s, "FAKE0001", "NightVision_Model", nv_val)
+            .await,
+        Err(ApiError::Vendor { code }) if code == "2003"
+    ));
+}
+
+#[tokio::test]
+async fn iot_feature_smart_fill_light_and_image_flip_send_json_and_map_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path(
+            "/v3/iot-feature/feature/FAKE0001/Video/1/SupplementLightMgr/ImageSupplementLightModeSwitchParams",
+        ))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({
+            "value": {
+                "enabled": true,
+                "supplementLightSwitchMode": "eventIntelligence"
+            }
+        })))
+        .respond_with(reply(meta(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(
+            "/v3/iot-feature/feature/FAKE0001/Video/1/VideoAdjustment/ImageFlip",
+        ))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({ "value": { "enabled": true } })))
+        .respond_with(reply(meta(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    api.set_smart_fill_light(&s, "fake0001", true)
+        .await
+        .unwrap();
+    api.set_image_flip_iot(&s, "fake0001", true).await.unwrap();
+    server.verify().await;
+
+    server.reset().await;
+    Mock::given(method("PUT"))
+        .and(path(
+            "/v3/iot-feature/feature/FAKE0001/Video/1/VideoAdjustment/ImageFlip",
+        ))
+        .respond_with(reply(meta(401)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(matches!(
+        api.set_image_flip_iot(&s, "FAKE0001", false).await,
+        Err(ApiError::SessionExpired)
+    ));
+}
+
+#[tokio::test]
+async fn optionals_parses_status_json_strings_and_feature_info() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PAGELIST))
+        .and(query_param("filter", "STATUS,FEATURE_INFO,SWITCH"))
+        .respond_with(reply(json!({
+            "meta": {"code": 200},
+            "page": {"hasNext": false},
+            "STATUS": {
+                "FAKE0001": {
+                    "optionals": "{\"NightVision_Model\":{\"graphicType\":1,\"luminance\":55,\"duration\":60},\"Alarm_DetectHumanCar\":{\"type\":1},\"Alarm_AdvancedDetect\":{\"type\":2}}"
+                }
+            },
+            "FEATURE_INFO": {
+                "FAKE0001": {
+                    "1": {
+                        "Video": {
+                            "SupplementLightMgr": {
+                                "ImageSupplementLightModeSwitchParams": { "enabled": false }
+                            },
+                            "VideoAdjustment": {
+                                "ImageFlip": { "enabled": true }
+                            }
+                        }
+                    }
+                }
+            },
+            "SWITCH": {
+                "FAKE0001": [{"type": 10, "enable": 1}]
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let opt = api(&server)
+        .optionals(&session(), "FAKE0001")
+        .await
+        .unwrap();
+    assert_eq!(
+        opt.night_vision,
+        Some(CloudNightVision {
+            graphic_type: 1,
+            luminance: 55,
+            duration: 60,
+        })
+    );
+    assert_eq!(opt.human_detect_type, Some(1));
+    assert_eq!(opt.vehicle_detect_type, Some(2));
+    assert_eq!(opt.smart_fill_light, Some(false));
+    assert_eq!(opt.image_flip_iot, Some(true));
+    assert_eq!(opt.switches, vec![CloudSwitch { kind: 10, on: true }]);
 }

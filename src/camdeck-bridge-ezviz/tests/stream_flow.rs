@@ -168,6 +168,7 @@ fn fixture() -> FakeFixture {
         siren: false,
         alarm_light: false,
         image_flip: false,
+        ..FakeDevice::default()
     };
     FakeFixture {
         devices: Some(vec![

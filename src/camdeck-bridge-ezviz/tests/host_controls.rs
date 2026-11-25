@@ -17,7 +17,7 @@ use camdeck_bridge::host::supervisor::{BridgeState, Supervisor, SupervisorTuning
 use camdeck_bridge_ezviz::api::CloudApi;
 use camdeck_bridge_ezviz::api::fake::{FakeApi, FakeCall, FakeFixture};
 use camdeck_bridge_ezviz::rpc::{ServeOpts, serve};
-use camdeck_core::caps::QuickControl;
+use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, NightVisionMode, QuickControl};
 use camdeck_core::error::Error;
 use camdeck_core::secret::{InMemorySecretStore, SecretString};
 use camdeck_core::traits::{Device, Provider};
@@ -193,4 +193,99 @@ async fn the_host_refuses_unflagged_controls_and_reports_vendor_errors() {
     let ptz = ptz.quick_controls().unwrap();
     assert!(ptz.set(QuickControl::Privacy, true).await.is_err());
     assert_eq!(api.switch_state("FAKE0000001", 7), Some(false));
+}
+
+#[tokio::test]
+async fn camera_settings_round_trip_and_gating_through_host_and_sdk() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, fixed) = signed_in(&api, root.path()).await;
+
+    let caps = ptz.capabilities().controls;
+    assert!(caps.detection_sensitivity);
+    assert!(caps.human_detection);
+    assert!(!caps.vehicle_detection);
+    assert!(caps.night_vision);
+    assert_eq!(
+        caps.night_vision_modes,
+        vec![
+            NightVisionMode::Smart,
+            NightVisionMode::Color,
+            NightVisionMode::Ir,
+            NightVisionMode::Off,
+        ]
+    );
+
+    let settings = ptz
+        .camera_settings()
+        .expect("PTZ camera exposes detection & night-vision settings");
+    assert_eq!(
+        settings
+            .get(CameraSettingKey::DetectionSensitivity)
+            .await
+            .unwrap(),
+        CameraSettingValue::Sensitivity(3)
+    );
+    assert_eq!(
+        settings
+            .set(
+                CameraSettingKey::DetectionSensitivity,
+                CameraSettingValue::Sensitivity(5)
+            )
+            .await
+            .unwrap(),
+        CameraSettingValue::Sensitivity(5)
+    );
+    assert!(matches!(
+        settings
+            .set(
+                CameraSettingKey::DetectionSensitivity,
+                CameraSettingValue::Sensitivity(7)
+            )
+            .await,
+        Err(Error::Protocol(_))
+    ));
+
+    assert_eq!(
+        settings
+            .get(CameraSettingKey::HumanDetection)
+            .await
+            .unwrap(),
+        CameraSettingValue::Switch(true)
+    );
+    assert_eq!(
+        settings
+            .set(
+                CameraSettingKey::HumanDetection,
+                CameraSettingValue::Switch(false)
+            )
+            .await
+            .unwrap(),
+        CameraSettingValue::Switch(false)
+    );
+
+    // Vehicle detection is unflagged on H8c -> host refuses with NotSupported.
+    assert!(matches!(
+        settings.get(CameraSettingKey::VehicleDetection).await,
+        Err(Error::NotSupported { .. })
+    ));
+
+    // Night vision mode round trip.
+    assert_eq!(
+        settings.get(CameraSettingKey::NightVision).await.unwrap(),
+        CameraSettingValue::NightVision(NightVisionMode::Smart)
+    );
+    assert_eq!(
+        settings
+            .set(
+                CameraSettingKey::NightVision,
+                CameraSettingValue::NightVision(NightVisionMode::Color)
+            )
+            .await
+            .unwrap(),
+        CameraSettingValue::NightVision(NightVisionMode::Color)
+    );
+
+    // Fixed camera offers no detection or night-vision settings.
+    assert!(fixed.camera_settings().is_none());
 }
