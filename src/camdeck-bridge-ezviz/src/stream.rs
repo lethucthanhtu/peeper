@@ -874,7 +874,7 @@ impl StreamManager {
             .ok_or_else(|| invalid_params(format!("unknown device {device_id}")))?;
         let videos = self
             .accounts
-            .on_camera(&serial, |api, s, serial| {
+            .on_camera(serial, |api, s, serial| {
                 Box::pin(async move { api.cloud_videos(&s, &serial).await })
             })
             .await

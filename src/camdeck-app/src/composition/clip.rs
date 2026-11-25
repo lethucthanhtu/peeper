@@ -280,8 +280,8 @@ mod tests {
             name: &str,
             limit: Duration,
         ) -> Result<Arc<dyn ClipRec>, RecordError> {
-            if let Some(e) = &self.fail {
-                return Err(e.clone());
+            if let Some(e) = self.fail {
+                return Err(e);
             }
             let fin = dir.join(name);
             let part = dir.join(format!("{name}.part"));
