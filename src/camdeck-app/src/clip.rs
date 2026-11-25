@@ -491,7 +491,10 @@ mod tests {
     fn export_needs_the_flag_on_a_bridge_but_only_sd_on_a_lan_camera() {
         use camdeck_core::caps::{Capabilities, PlaybackCaps};
         let mut caps = Capabilities {
-            playback: Some(PlaybackCaps { sd: true, cloud: false }),
+            playback: Some(PlaybackCaps {
+                sd: true,
+                cloud: false,
+            }),
             ..Capabilities::default()
         };
         assert!(!export_allowed(&caps, true));

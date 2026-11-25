@@ -989,14 +989,23 @@ mod tests {
     #[test]
     fn cloud_only_subtracts_the_sd_recordings() {
         assert_eq!(cloud_only(&[], &[(10, 20)]), vec![(10, 20)]);
-        assert_eq!(cloud_only(&[(0, 100)], &[(10, 20)]), Vec::<(i64, i64)>::new());
+        assert_eq!(
+            cloud_only(&[(0, 100)], &[(10, 20)]),
+            Vec::<(i64, i64)>::new()
+        );
         // SD in the middle splits the cloud range; unsorted and empty input is fine.
         assert_eq!(
-            cloud_only(&[(40, 50), (14, 16), (30, 30)], &[(60, 70), (10, 20), (5, 5)]),
+            cloud_only(
+                &[(40, 50), (14, 16), (30, 30)],
+                &[(60, 70), (10, 20), (5, 5)]
+            ),
             vec![(10, 14), (16, 20), (60, 70)]
         );
         // Overlap at either edge.
-        assert_eq!(cloud_only(&[(0, 12), (18, 30)], &[(10, 20)]), vec![(12, 18)]);
+        assert_eq!(
+            cloud_only(&[(0, 12), (18, 30)], &[(10, 20)]),
+            vec![(12, 18)]
+        );
         assert!(cloud_only(&[(1, 2)], &[]).is_empty());
     }
 
@@ -1015,10 +1024,7 @@ mod tests {
             Some(Msg::PlaybackPlay { .. })
         ));
         // Nothing recorded far away: no cloud banner.
-        assert!(!matches!(
-            track_click(&p, 0.9),
-            Some(Msg::Banner(_))
-        ));
+        assert!(!matches!(track_click(&p, 0.9), Some(Msg::Banner(_))));
     }
 
     #[test]

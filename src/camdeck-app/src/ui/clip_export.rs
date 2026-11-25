@@ -15,8 +15,13 @@ pub enum ClipView<'a> {
     None,
     Dialog(&'a ClipDialog),
     /// A running export with its progress text and fraction.
-    Saving { label: String, fraction: f32 },
-    Saved { label: String },
+    Saving {
+        label: String,
+        fraction: f32,
+    },
+    Saved {
+        label: String,
+    },
 }
 
 /// The dialog wins over the notices; a running export wins over the saved notice.
@@ -87,11 +92,7 @@ fn body(ui: &mut egui::Ui, d: &ClipDialog) -> (Vec<ClipMsg>, bool) {
     let mut enter = false;
     ui.spacing_mut().item_spacing.y = space::SM;
     let mut field = |ui: &mut egui::Ui, label: &str, value: &str, width: f32| {
-        ui.label(
-            RichText::new(label)
-                .size(text::CAPTION)
-                .color(p.text_muted),
-        );
+        ui.label(RichText::new(label).size(text::CAPTION).color(p.text_muted));
         let mut buf = value.to_owned();
         let resp = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(width));
         enter |= theme::text_edit_enter(ui, &resp);

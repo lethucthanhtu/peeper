@@ -569,9 +569,7 @@ impl Writer {
                     } else {
                         sps_dims(p.codec, &p.data).unwrap_or((0, 0))
                     };
-                    *out = Some(Mp4::create(
-                        &clip.part, p.codec, w, h, params, self.aac,
-                    )?);
+                    *out = Some(Mp4::create(&clip.part, p.codec, w, h, params, self.aac)?);
                     *last = Some(clip.part.clone());
                 }
             }
