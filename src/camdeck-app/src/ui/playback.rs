@@ -22,8 +22,14 @@ use crate::i18n;
 use crate::state::{AppState, Msg, PlaybackState, PlaybackStatus};
 
 const TOP_BAR_H: f32 = 40.0;
-const TIMELINE_H: f32 = 112.0;
 const TRACK_H: f32 = 28.0;
+const RULER_H: f32 = 16.0;
+const CHIP_H: f32 = 22.0;
+/// Below this width the playback bars swap their text buttons and legend for icons
+/// with tooltips.
+const COMPACT_W: f32 = 720.0;
+/// The least room an hour label on the ruler gets, so labels never touch.
+const RULER_LABEL_W: f32 = 44.0;
 const DAY_SECS: i64 = 86_400;
 /// Snap clicks within 5 minutes of a segment to that segment.
 const SNAP_SECS: i64 = 300;
@@ -203,6 +209,31 @@ fn playback_action_msg(action: TileAction, device: &DeviceId) -> Msg {
     }
 }
 
+/// The bars drop their text buttons for icons below this width.
+pub fn compact(width: f32) -> bool {
+    width < COMPACT_W
+}
+
+/// Hours between two ruler labels: the smallest step that gives each label
+/// [`RULER_LABEL_W`] points.
+pub fn ruler_step(width: f32) -> u32 {
+    [1, 2, 3, 4, 6, 8, 12]
+        .into_iter()
+        .find(|&step| width * step as f32 / 24.0 >= RULER_LABEL_W)
+        .unwrap_or(24)
+}
+
+/// Height of the timeline panel: its rows, gaps, the chips' scroll bar gutter and the
+/// frame margins, so nothing spills out of it.
+fn timeline_height(style: &egui::Style) -> f32 {
+    let header = style.spacing.interact_size.y;
+    let scroll = &style.spacing.scroll;
+    let gutter = scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin;
+    let gaps = 3.0 * space::XS;
+    let margins = 2.0 * space::SM + 2.0;
+    header + RULER_H + TRACK_H + CHIP_H + gutter + gaps + margins
+}
+
 /// Draws the recorded-video playback screen inside the central panel.
 pub fn show(
     ui: &mut egui::Ui,
@@ -224,10 +255,11 @@ pub fn show(
     }
 
     let full = ui.available_rect_before_wrap();
+    let timeline_h = timeline_height(ui.style());
     let show_timeline = pb.status != PlaybackStatus::Unsupported;
     let top_rect = Rect::from_min_size(full.min, egui::vec2(full.width(), TOP_BAR_H));
     let bottom_space = if show_timeline {
-        TIMELINE_H + space::XS
+        timeline_h + space::XS
     } else {
         0.0
     };
@@ -238,11 +270,11 @@ pub fn show(
         Pos2::new(full.right(), video_bottom),
     );
     let bottom_rect = Rect::from_min_max(
-        Pos2::new(full.left(), (full.bottom() - TIMELINE_H).max(video_bottom)),
+        Pos2::new(full.left(), (full.bottom() - timeline_h).max(video_bottom)),
         full.max,
     );
 
-    msgs.extend(top_bar(ui, top_rect, state, pb, tiles));
+    msgs.extend(top_bar(ui, top_rect, state, pb, tiles).0);
     msgs.extend(video_area(ui, frame, video_rect, pb, tiles, mem));
     if show_timeline {
         msgs.extend(timeline_panel(ui, bottom_rect, pb));
@@ -272,15 +304,26 @@ pub fn playback_tools(
     }
 }
 
+/// Where the top bar put the back button and camera name, and the tools.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+struct TopBarRects {
+    title: Rect,
+    tools: Rect,
+}
+
 fn top_bar(
     ui: &mut egui::Ui,
     rect: Rect,
     state: &AppState,
     pb: &PlaybackState,
     tiles: &dyn TileSource,
-) -> Vec<Msg> {
+) -> (Vec<Msg>, TopBarRects) {
     let mut msgs = Vec::new();
-    let (today_day, today_start) = today_local();
+    let mut laid_out = TopBarRects {
+        title: Rect::NOTHING,
+        tools: Rect::NOTHING,
+    };
     let cam_name = state.display_name(&pb.device);
     let via_cloud = tiles.playback_via_cloud(&pb.device);
     let badge = if via_cloud {
@@ -290,7 +333,9 @@ fn top_bar(
     };
 
     let p = theme::palette();
+    let compact = compact(rect.width());
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         egui::Frame::new()
             .fill(p.bg_panel)
             .stroke(Stroke::new(1.0, p.border))
@@ -298,121 +343,174 @@ fn top_bar(
             .inner_margin(egui::Margin::symmetric(space::SM as i8, 0))
             .show(ui, |ui| {
                 ui.set_height(rect.height() - 2.0);
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::SM;
-
-                    if back_button(ui, i18n::playback_back_to_live()).clicked() {
-                        msgs.push(Msg::ClosePlayback);
-                    }
-
-                    ui.label(
-                        RichText::new(cam_name)
-                            .font(theme::font(text::TITLE))
-                            .color(p.text)
-                            .strong(),
-                    );
-
-                    badge_pill(
-                        ui,
-                        badge,
-                        if via_cloud { p.info_bg } else { p.bg_active },
-                        if via_cloud { p.accent } else { p.text_muted },
-                    );
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = space::XS;
-
-                        let tools = playback_tools(&state.clip, pb, tiles.clip_export(&pb.device));
-                        if let Some(enabled) = tools.export
-                            && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false)
-                                .clicked()
-                        {
-                            msgs.push(Msg::OpenClipExport);
+                let inner = ui.available_rect_before_wrap();
+                // The tools take their room first; the camera name gets what is left.
+                let right = ui
+                    .scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(inner)
+                            .layout(Layout::right_to_left(Align::Center)),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = space::XS;
+                            let day_tip = compact.then_some(badge);
+                            msgs.extend(top_bar_tools(ui, state, pb, tiles, compact, day_tip));
+                            if !compact {
+                                ui.add_space(space::XS);
+                                badge_pill(
+                                    ui,
+                                    badge,
+                                    if via_cloud { p.info_bg } else { p.bg_active },
+                                    if via_cloud { p.accent } else { p.text_muted },
+                                );
+                            }
+                        },
+                    )
+                    .response
+                    .rect;
+                let left = Rect::from_min_max(
+                    inner.min,
+                    Pos2::new((right.left() - space::SM).max(inner.left()), inner.bottom()),
+                );
+                let title = ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(left)
+                        .layout(Layout::left_to_right(Align::Center)),
+                    |ui| {
+                        ui.set_clip_rect(left.intersect(ui.clip_rect()));
+                        ui.spacing_mut().item_spacing.x = space::SM;
+                        let label = i18n::playback_back_to_live();
+                        let back = if compact {
+                            icons::button(ui, Icon::ChevronLeft, label, true, false)
+                        } else {
+                            back_button(ui, label)
+                        };
+                        if back.clicked() {
+                            msgs.push(Msg::ClosePlayback);
                         }
-                        if icons::button(
-                            ui,
-                            Icon::Camera,
-                            i18n::playback_snapshot(),
-                            tools.snapshot,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            msgs.push(Msg::PlaybackSnapshot);
-                        }
-
-                        if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false)
-                            .clicked()
-                        {
-                            msgs.push(Msg::PlaybackSelectDay {
-                                day: pb.day,
-                                day_start_unix: pb.day_start_unix,
-                            });
-                        }
-
-                        let is_today = pb.day == today_day;
-                        let today_resp = ui.add_enabled(
-                            !is_today,
-                            egui::Button::new(
-                                RichText::new(i18n::playback_today())
-                                    .font(theme::font(text::CAPTION))
-                                    .color(if is_today { p.text_faint } else { p.text }),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(cam_name)
+                                    .font(theme::font(text::TITLE))
+                                    .color(p.text)
+                                    .strong(),
                             )
-                            .corner_radius(radius::MD)
-                            .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
+                            .truncate(),
                         );
-                        theme::paint_focus_ring(ui, &today_resp, radius::MD);
-                        if today_resp.clicked() {
-                            msgs.push(Msg::PlaybackSelectDay {
-                                day: today_day,
-                                day_start_unix: today_start,
-                            });
-                        }
-
-                        let can_next = pb.day < today_day;
-                        if icons::button(
-                            ui,
-                            Icon::ChevronRight,
-                            i18n::playback_next_day(),
-                            can_next,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            let (day, day_start_unix) = shift_day(pb.day, 1);
-                            msgs.push(Msg::PlaybackSelectDay {
-                                day,
-                                day_start_unix,
-                            });
-                        }
-
-                        ui.label(
-                            RichText::new(format_day(pb.day))
-                                .font(theme::font(text::BODY))
-                                .color(p.text)
-                                .strong(),
-                        );
-
-                        if icons::button(
-                            ui,
-                            Icon::ChevronLeft,
-                            i18n::playback_prev_day(),
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            let (day, day_start_unix) = shift_day(pb.day, -1);
-                            msgs.push(Msg::PlaybackSelectDay {
-                                day,
-                                day_start_unix,
-                            });
-                        }
-                    });
-                });
+                    },
+                );
+                laid_out = TopBarRects {
+                    title: title.response.rect,
+                    tools: right,
+                };
             });
     });
 
+    (msgs, laid_out)
+}
+
+/// The right side of the top bar, laid out right to left: clip, picture, refresh, today
+/// and the day picker. `compact` turns Today into an icon with a tooltip; `day_tip`, if
+/// set, is shown on the day label (the source badge when the bar is too narrow for it).
+fn top_bar_tools(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    pb: &PlaybackState,
+    tiles: &dyn TileSource,
+    compact: bool,
+    day_tip: Option<&str>,
+) -> Vec<Msg> {
+    let p = theme::palette();
+    let mut msgs = Vec::new();
+    let (today_day, today_start) = today_local();
+
+    let tools = playback_tools(&state.clip, pb, tiles.clip_export(&pb.device));
+    if let Some(enabled) = tools.export
+        && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false).clicked()
+    {
+        msgs.push(Msg::OpenClipExport);
+    }
+    if icons::button(
+        ui,
+        Icon::Camera,
+        i18n::playback_snapshot(),
+        tools.snapshot,
+        false,
+    )
+    .clicked()
+    {
+        msgs.push(Msg::PlaybackSnapshot);
+    }
+    if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false).clicked() {
+        msgs.push(Msg::PlaybackSelectDay {
+            day: pb.day,
+            day_start_unix: pb.day_start_unix,
+        });
+    }
+
+    let is_today = pb.day == today_day;
+    let today = if compact {
+        icons::button(ui, Icon::Calendar, i18n::playback_today(), !is_today, false)
+    } else {
+        let resp = ui.add_enabled(
+            !is_today,
+            egui::Button::new(
+                RichText::new(i18n::playback_today())
+                    .font(theme::font(text::CAPTION))
+                    .color(if is_today { p.text_faint } else { p.text }),
+            )
+            .corner_radius(radius::MD)
+            .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
+        );
+        theme::paint_focus_ring(ui, &resp, radius::MD);
+        resp
+    };
+    if today.clicked() {
+        msgs.push(Msg::PlaybackSelectDay {
+            day: today_day,
+            day_start_unix: today_start,
+        });
+    }
+
+    let can_next = pb.day < today_day;
+    if icons::button(
+        ui,
+        Icon::ChevronRight,
+        i18n::playback_next_day(),
+        can_next,
+        false,
+    )
+    .clicked()
+    {
+        let (day, day_start_unix) = shift_day(pb.day, 1);
+        msgs.push(Msg::PlaybackSelectDay {
+            day,
+            day_start_unix,
+        });
+    }
+    let day = ui.label(
+        RichText::new(format_day(pb.day))
+            .font(theme::font(text::BODY))
+            .color(p.text)
+            .strong(),
+    );
+    if let Some(tip) = day_tip {
+        day.on_hover_text(tip);
+    }
+    if icons::button(
+        ui,
+        Icon::ChevronLeft,
+        i18n::playback_prev_day(),
+        true,
+        false,
+    )
+    .clicked()
+    {
+        let (day, day_start_unix) = shift_day(pb.day, -1);
+        msgs.push(Msg::PlaybackSelectDay {
+            day,
+            day_start_unix,
+        });
+    }
     msgs
 }
 
@@ -751,7 +849,9 @@ fn state_card(
 fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
+    let compact = compact(rect.width());
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         egui::Frame::new()
             .fill(p.bg_panel)
             .stroke(Stroke::new(1.0, p.border))
@@ -768,19 +868,27 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                             .color(p.text_muted),
                     );
                     if !pb.cloud_segments.is_empty() {
-                        let (sw, _) =
+                        let (sw, swatch) =
                             ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
                         ui.painter().rect_filled(
                             sw,
                             egui::CornerRadius::same(radius::SM),
                             p.cloud_segment,
                         );
-                        ui.label(
-                            RichText::new(i18n::playback_cloud_legend())
-                                .font(theme::font(text::CAPTION))
-                                .color(p.text_muted),
-                        )
-                        .on_hover_text(i18n::playback_cloud_not_playable());
+                        if compact {
+                            swatch.on_hover_text(format!(
+                                "{}\n{}",
+                                i18n::playback_cloud_legend(),
+                                i18n::playback_cloud_not_playable()
+                            ));
+                        } else {
+                            ui.label(
+                                RichText::new(i18n::playback_cloud_legend())
+                                    .font(theme::font(text::CAPTION))
+                                    .color(p.text_muted),
+                            )
+                            .on_hover_text(i18n::playback_cloud_not_playable());
+                        }
                     }
                     if let Some((from, to)) = pb.playing {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -801,12 +909,12 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
 
                 let track_w = ui.available_width();
                 let (ruler_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(track_w, 16.0), Sense::hover());
-                paint_ruler(ui.painter(), ruler_rect);
+                    ui.allocate_exact_size(egui::vec2(track_w, RULER_H), Sense::hover());
+                paint_ruler(&ui.painter_at(ruler_rect), ruler_rect);
 
                 let (track_rect, mut resp) =
                     ui.allocate_exact_size(egui::vec2(track_w, TRACK_H), Sense::click());
-                paint_track(ui.painter(), track_rect, pb);
+                paint_track(&ui.painter_at(track_rect), track_rect, pb);
 
                 if let Some(pos) = resp.hover_pos() {
                     let frac =
@@ -864,7 +972,7 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                                     Stroke::NONE
                                 })
                                 .corner_radius(radius::SM)
-                                .min_size(egui::vec2(0.0, 22.0));
+                                .min_size(egui::vec2(0.0, CHIP_H));
                                 let chip_resp = ui.add(btn);
                                 theme::paint_focus_ring(ui, &chip_resp, radius::SM);
                                 if chip_resp.clicked() {
@@ -903,7 +1011,7 @@ pub fn track_click(pb: &PlaybackState, fraction: f32) -> Option<Msg> {
 
 fn paint_ruler(painter: &egui::Painter, rect: Rect) {
     let p = theme::palette();
-    let step = if rect.width() < 480.0 { 6 } else { 3 };
+    let step = ruler_step(rect.width());
     let mut h = 0;
     while h <= 24 {
         let frac = h as f32 / 24.0;
@@ -1045,6 +1153,135 @@ mod tests {
         clip.job = None;
         p.segments.clear();
         assert_eq!(playback_tools(&clip, &p, true).export, Some(false));
+    }
+
+    #[test]
+    fn ruler_labels_keep_their_room_at_every_width() {
+        assert_eq!(ruler_step(3840.0), 1);
+        assert_eq!(ruler_step(1280.0), 1);
+        assert_eq!(ruler_step(400.0), 3);
+        assert_eq!(ruler_step(200.0), 6);
+        assert_eq!(ruler_step(10.0), 24);
+        for w in [200.0, 400.0, 640.0, 1280.0, 3840.0] {
+            assert!(w * ruler_step(w) as f32 / 24.0 >= RULER_LABEL_W || ruler_step(w) == 24);
+        }
+        assert!(compact(400.0) && !compact(1280.0));
+    }
+
+    struct Fake;
+    impl TileSource for Fake {
+        fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
+            None
+        }
+        fn playback_via_cloud(&self, _id: &DeviceId) -> bool {
+            true
+        }
+        fn clip_export(&self, _id: &DeviceId) -> bool {
+            true
+        }
+    }
+
+    /// Lays the top bar and timeline out at `width` and returns the bar rects, the
+    /// top-bar and timeline rects, and the space each of them took.
+    fn lay_out(width: f32, mode: theme::ThemeMode) -> (TopBarRects, [(Rect, Rect); 2]) {
+        use camdeck_config::model::{CameraConfig, Config, Layout as GridLayout};
+        use camdeck_core::ids::{PresetKey, ProviderId};
+        let id = DeviceId::new("lan:0f8e2c4a");
+        let dir = camdeck_config::paths::DataDir::resolve(
+            Some("E:\\unused".into()),
+            std::path::Path::new("E:\\unused"),
+        );
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Cổng trước nhà, camera có tên rất dài để thử cắt chữ",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        let state = AppState::new(&dir, &cfg, GridLayout::default());
+        let mut pb = pb(vec![(3600, 7200), (36_000, 39_600)], vec![(50_000, 60_000)]);
+        pb.device = id;
+        pb.day = (2020, 1, 1);
+        pb.playing = Some((3600, 7200));
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::set_mode(mode);
+        ctx.set_theme(match mode {
+            theme::ThemeMode::Dark => egui::Theme::Dark,
+            theme::ThemeMode::Light => egui::Theme::Light,
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))),
+            ..Default::default()
+        };
+        let mut out = (
+            TopBarRects {
+                title: Rect::NOTHING,
+                tools: Rect::NOTHING,
+            },
+            [(Rect::NOTHING, Rect::NOTHING); 2],
+        );
+        for _ in 0..3 {
+            theme::run_headless(&ctx, input.clone(), |ui| {
+                let full = ui.available_rect_before_wrap();
+                let top = Rect::from_min_size(full.min, egui::vec2(full.width(), TOP_BAR_H));
+                let h = timeline_height(ui.style());
+                let bottom =
+                    Rect::from_min_max(Pos2::new(full.left(), full.bottom() - h), full.max);
+                let top_used = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
+                        out.0 = top_bar(ui, top, &state, &pb, &Fake).1;
+                    })
+                    .response
+                    .rect;
+                let bottom_used = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
+                        timeline_panel(ui, bottom, &pb);
+                    })
+                    .response
+                    .rect;
+                out.1 = [(top, top_used), (bottom, bottom_used)];
+            });
+        }
+        theme::set_mode(theme::ThemeMode::Dark);
+        out
+    }
+
+    #[test]
+    fn playback_bars_fit_their_rects_from_narrow_to_4k() {
+        for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
+            for width in [400.0, 3840.0] {
+                let (bar, areas) = lay_out(width, mode);
+                for (rect, used) in areas {
+                    assert!(
+                        rect.expand(0.5).contains_rect(used),
+                        "{width}: {used:?} spills out of {rect:?}"
+                    );
+                }
+                let top = areas[0].0;
+                assert!(
+                    top.contains_rect(bar.tools),
+                    "{width}: tools {:?}",
+                    bar.tools
+                );
+                assert!(
+                    bar.title.right() <= bar.tools.left(),
+                    "{width}: title {:?} overlaps tools {:?}",
+                    bar.title,
+                    bar.tools
+                );
+            }
+        }
     }
 
     #[test]

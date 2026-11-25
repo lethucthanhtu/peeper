@@ -22,3 +22,5 @@ ue = "ue"
 # Test serials and Latin-1 sample text.
 ba = "ba"
 caf = "caf"
+# Vietnamese UI copy ("thay đổi" = change).
+thay = "thay"
