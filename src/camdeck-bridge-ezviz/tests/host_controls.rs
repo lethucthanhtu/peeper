@@ -327,3 +327,50 @@ async fn maintenance_and_status_led_round_trip_through_host_and_sdk() {
     api.fail_controls("2009");
     assert!(maint.reboot().await.is_err());
 }
+
+#[tokio::test]
+async fn tap_to_point_round_trip_gating_and_errors_through_host_and_sdk() {
+    use camdeck_bridge_ezviz::api::fake::{FakeDevice, default_devices};
+
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, fixed) = signed_in(&api, root.path()).await;
+
+    assert!(ptz.capabilities().ptz.is_some_and(|p| p.tap_to_point));
+    assert!(fixed.capabilities().ptz.is_none());
+
+    let p = ptz.ptz().expect("PTZ camera exposes Ptz trait");
+    p.point(0.25, 0.75).await.unwrap();
+    assert_eq!(api.ptz_points().len(), 1);
+    let (serial, x, y) = &api.ptz_points()[0];
+    assert_eq!(serial, "FAKE0000001");
+    assert!((x - 0.25).abs() < 1e-6 && (y - 0.75).abs() < 1e-6);
+
+    // Out-of-range / NaN coordinates are rejected by the host without calling the bridge.
+    for (bx, by) in [(-0.1, 0.5), (1.1, 0.5), (0.5, f32::NAN)] {
+        assert!(matches!(p.point(bx, by).await, Err(Error::Protocol(_))));
+    }
+    assert_eq!(api.ptz_points().len(), 1);
+
+    // Vendor error propagates.
+    api.fail_controls("2003");
+    assert!(p.point(0.5, 0.5).await.is_err());
+
+    // A PTZ camera with tap_to_point = false is refused by the host with NotSupported.
+    let mut devs = default_devices();
+    devs[0].tap_to_point = Some(false);
+    let gated_fixture = FakeFixture {
+        devices: Some(devs),
+        ..FakeFixture::standard()
+    };
+    let gated_api = Arc::new(FakeApi::from_fixture(gated_fixture));
+    let root2 = tempfile::tempdir().unwrap();
+    let (_p2, gated_ptz, _fixed2) = signed_in(&gated_api, root2.path()).await;
+    assert!(!gated_ptz.capabilities().ptz.unwrap().tap_to_point);
+    assert!(matches!(
+        gated_ptz.ptz().unwrap().point(0.5, 0.5).await,
+        Err(Error::NotSupported { .. })
+    ));
+    assert!(gated_api.ptz_points().is_empty());
+    let _ = FakeDevice::default();
+}

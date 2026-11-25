@@ -168,6 +168,8 @@ pub struct CloudDevice {
     pub online: bool,
     /// Supports PTZ.
     pub ptz: bool,
+    /// Supports tap-to-point PTZ (`CtrlPTZ3DPosition`).
+    pub tap_to_point: bool,
     /// Supports presets.
     pub presets: bool,
     /// LAN address, if the cloud knows one.
@@ -444,6 +446,17 @@ pub trait CloudApi: Send + Sync + 'static {
         action: PtzAction,
         speed: u8,
     ) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Centres the camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
+    fn ptz_point<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        x: f64,
+        y: f64,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, x, y);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
     /// Lists a camera's presets.
     fn presets<'a>(
         &'a self,

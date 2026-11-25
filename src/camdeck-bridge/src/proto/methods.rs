@@ -51,6 +51,8 @@ pub const STREAM_ENDED: &str = "stream.ended";
 pub const PTZ_MOVE: &str = "ptz.move";
 /// `ptz.stop` request.
 pub const PTZ_STOP: &str = "ptz.stop";
+/// `ptz.point` request (bp §8, v1.2): centre the camera on normalized image coordinates.
+pub const PTZ_POINT: &str = "ptz.point";
 /// `ptz.presets.list` request.
 pub const PTZ_PRESETS_LIST: &str = "ptz.presets.list";
 /// `ptz.presets.goto` request.
@@ -907,6 +909,20 @@ pub struct PtzMoveParams {
 
 /// `ptz.stop` params.
 pub type PtzStopParams = DeviceIdParams;
+
+/// `ptz.point` params (bp §8, v1.2). Coordinates are normalized to `[0, 1]`, with
+/// `(0, 0)` at top-left and `(1, 1)` at bottom-right of the video image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PtzPointParams {
+    /// Device id.
+    pub device_id: String,
+    /// Horizontal image coordinate in `[0, 1]` (left to right).
+    pub x: f64,
+    /// Vertical image coordinate in `[0, 1]` (top to bottom).
+    pub y: f64,
+}
+
 /// `ptz.presets.list` params.
 pub type PresetsListParams = DeviceIdParams;
 
@@ -1576,5 +1592,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.features, ["settings"]);
+    }
+
+    #[test]
+    fn ptz_point_params_round_trip() {
+        let p = PtzPointParams {
+            device_id: "ezviz:FAKE0001".into(),
+            x: 0.25,
+            y: 0.75,
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"deviceId": "ezviz:FAKE0001", "x": 0.25, "y": 0.75})
+        );
+        let back: PtzPointParams = serde_json::from_value(v).unwrap();
+        assert_eq!(back, p);
     }
 }

@@ -62,6 +62,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             ptz: d.ptz.then(|| PtzCaps {
                 continuous: true,
                 presets: d.presets,
+                tap_to_point: d.tap_to_point,
                 ..PtzCaps::default()
             }),
             live: Some(DeviceLiveCaps {
@@ -257,6 +258,7 @@ mod tests {
             firmware: None,
             online: true,
             ptz: true,
+            tap_to_point: true,
             presets: true,
             local_ip: None,
             controls: CloudControls::default(),
@@ -267,6 +269,7 @@ mod tests {
     fn fixed(serial: &str) -> CloudDevice {
         CloudDevice {
             ptz: false,
+            tap_to_point: false,
             presets: false,
             ..cam(serial, "fixed")
         }
@@ -289,7 +292,7 @@ mod tests {
         assert_eq!(w.serial.as_deref(), Some("S1"));
         assert_eq!(w.wifi_signal, Some(64));
         let ptz = w.capabilities.ptz.expect("ptz caps");
-        assert!(ptz.continuous && ptz.presets);
+        assert!(ptz.continuous && ptz.presets && ptz.tap_to_point);
         assert!(!w.capabilities.snapshot);
         let live = w.capabilities.live.expect("live caps");
         let names: Vec<&str> = live.streams.iter().map(|s| s.name.as_str()).collect();

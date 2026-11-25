@@ -22,6 +22,7 @@ pub mod talk;
 pub mod theme;
 pub mod tile;
 pub mod titlebar;
+pub mod zoom;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -1568,6 +1569,9 @@ mod tests {
             hovered: true,
             selected: false,
             keyboard: false,
+            video_rect: None,
+            zoom: zoom::TileZoom::default(),
+            video_click: None,
         };
         // The X is the rightmost button of the bar.
         let x = egui::pos2(
@@ -1791,6 +1795,9 @@ mod tests {
             hovered: true,
             selected: false,
             keyboard: false,
+            video_rect: None,
+            zoom: zoom::TileZoom::default(),
+            video_click: None,
         };
         let unhovered_tile = grid::OverlayCtx {
             hovered: false,

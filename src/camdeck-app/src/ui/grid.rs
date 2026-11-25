@@ -15,7 +15,8 @@ use camdeck_core::ids::DeviceId;
 use camdeck_media::path::{DecodePath, TileView};
 use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream};
 
-use super::theme::{self, radius, size};
+use super::theme::{self, color, radius, size, space, text};
+use super::zoom::{TileZoom, ZoomState};
 use super::{GAP, TileSource, tile};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
@@ -137,6 +138,8 @@ pub struct GridMemory {
     pub selected: Option<DeviceId>,
     /// Session-password field buffers, cleared as soon as they are submitted.
     passwords: HashMap<DeviceId, String>,
+    /// Per-tile app-side digital zoom and pan.
+    pub zooms: ZoomState,
 }
 
 /// Where a per-tile overlay draws and how the user is pointing at that tile.
@@ -150,6 +153,12 @@ pub struct OverlayCtx {
     pub selected: bool,
     /// The arrow keys drive this tile (see [`super::ptz::keyboard_target`]).
     pub keyboard: bool,
+    /// Fitted (letterboxed/pillarboxed) video rect inside `rect`, when a frame is shown.
+    pub video_rect: Option<egui::Rect>,
+    /// Current digital zoom crop for this tile.
+    pub zoom: TileZoom,
+    /// Primary single-click position on the tile below the top bar (for tap-to-point PTZ).
+    pub video_click: Option<egui::Pos2>,
 }
 
 /// Per-tile overlay drawn on top of a tile (PTZ, snapshot), from `ui/mod.rs`.
@@ -220,6 +229,12 @@ pub fn show_with(
     mem.visible.retain(|id, _| known(id));
     mem.passwords.retain(|id, _| known(id));
     mem.choosers.retain(known);
+    mem.zooms.retain(known);
+    let modal_open = state.dialogs.open.is_some()
+        || state.notifications.open
+        || state.maint.open.is_some()
+        || popup_was_open
+        || egui::Popup::is_any_open(&ctx);
     if mem.selected.as_ref().is_some_and(|id| !known(id)) {
         mem.selected = None;
     }
@@ -312,14 +327,8 @@ pub fn show_with(
         let click = ui.interact(
             rect,
             ui.scope_id().with(("camdeck.tile", slot)),
-            egui::Sense::click(),
+            egui::Sense::click_and_drag(),
         );
-        if click.clicked() {
-            mem.selected = Some(id.clone());
-        }
-        if click.double_clicked() {
-            msgs.push(Msg::ToggleFullscreen(slot));
-        }
         egui::Popup::context_menu(&click).show(|ui| {
             msgs.extend(tile_menu(ui, state.page, slot));
         });
@@ -342,12 +351,67 @@ pub fn show_with(
         msgs.extend(mem.choosers.observe(&id, want, now));
 
         let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
+        let picture = matches!(texture, Some((_, (w, h))) if w > 1 && h > 1);
+        let video_rect = texture
+            .filter(|_| picture)
+            .map(|(_, (w, h))| tile::fit(rect, w, h));
+        let has_card = state.maint.restarting(&id)
+            || state.quick.privacy_on(&id)
+            || view.as_ref().and_then(tile::overlay_for).is_some();
+        let gestures_ok = video_rect.is_some() && !has_card && !modal_open;
+        let is_hovered = hovered_slot == Some(slot);
+        let mut video_click = None;
+        let zoom_val = {
+            let zoom = mem.zooms.get_mut(&id);
+            if gestures_ok && let Some(vrect) = video_rect {
+                if is_hovered {
+                    let (scroll_y, pinch, hover_pos) = ctx.input(|i| {
+                        (
+                            i.smooth_scroll_delta.y,
+                            i.zoom_delta(),
+                            i.pointer.hover_pos(),
+                        )
+                    });
+                    if (pinch - 1.0).abs() > 1e-4 {
+                        zoom.zoom_at(pinch, hover_pos, vrect);
+                    } else if scroll_y.abs() > 0.1 {
+                        zoom.zoom_at(super::zoom::scroll_factor(scroll_y), hover_pos, vrect);
+                    }
+                }
+                if zoom.is_zoomed() && click.dragged_by(egui::PointerButton::Primary) {
+                    zoom.pan_by(click.drag_delta(), vrect);
+                    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if zoom.is_zoomed() && is_hovered {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                }
+            }
+            if click.double_clicked() {
+                if zoom.is_zoomed() {
+                    zoom.reset();
+                } else {
+                    msgs.push(Msg::ToggleFullscreen(slot));
+                }
+            } else if click.clicked() {
+                mem.selected = Some(id.clone());
+                if gestures_ok
+                    && let Some(pos) = click.interact_pointer_pos()
+                    && pos.y >= rect.min.y + size::TILE_BAR_H
+                {
+                    video_click = Some(pos);
+                }
+            }
+            *zoom
+        };
+
         let ctx_tile = OverlayCtx {
             rect,
             slot,
-            hovered: hovered_slot == Some(slot),
+            hovered: is_hovered,
             selected: selected_slot == Some(slot),
             keyboard: keyboard_slot == Some(slot),
+            video_rect,
+            zoom: zoom_val,
+            video_click,
         };
         let input = tile::TileInput {
             id: &id,
@@ -365,9 +429,13 @@ pub fn show_with(
             privacy_on: state.quick.privacy_on(&id),
             restarting: state.maint.restarting(&id),
             siren_on: state.quick.siren_on(&id),
+            zoom: zoom_val,
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));
+        if zoom_val.is_zoomed() && picture && !has_card && zoom_indicator(ui, rect, &id, zoom_val) {
+            mem.zooms.reset(&id);
+        }
         msgs.extend(overlay(ui, &id, &ctx_tile, caps.as_ref()));
     }
     ui.allocate_rect(area, egui::Sense::hover());
@@ -376,6 +444,49 @@ pub fn show_with(
         ctx.request_repaint_after(STABLE_FOR);
     }
     msgs
+}
+
+/// Compact digital-zoom indicator pill at top-right below the tile name bar.
+/// Clicking resets zoom back to 1×.
+fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom: TileZoom) -> bool {
+    let painter = ui.painter_at(tile_rect);
+    let label = zoom.label();
+    let galley = painter.layout_no_wrap(label, theme::font(text::CAPTION), color::TEXT);
+    let pad = egui::vec2(12.0, 5.0);
+    let pill = egui::Rect::from_min_size(
+        egui::pos2(
+            tile_rect.max.x - space::SM - galley.size().x - pad.x,
+            tile_rect.min.y + size::TILE_BAR_H + space::SM,
+        ),
+        galley.size() + pad,
+    );
+    let tip = i18n::zoom_reset_tip();
+    let resp = ui
+        .interact(
+            pill,
+            ui.scope_id().with(("camdeck.tile.zoom", id)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    let bg = if resp.hovered() {
+        color::BG_ACTIVE
+    } else {
+        color::SCRIM
+    };
+    let rr = egui::CornerRadius::same(radius::SM);
+    painter.rect_filled(pill, rr, bg);
+    if resp.has_focus() {
+        painter.rect_stroke(
+            pill,
+            rr,
+            egui::Stroke::new(2.0, color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.galley(pill.min + pad * 0.5, galley, color::TEXT);
+    resp.clicked()
 }
 
 /// Right-click menu of a filled tile: "Gỡ khỏi lưới" empties the slot and keeps the camera.

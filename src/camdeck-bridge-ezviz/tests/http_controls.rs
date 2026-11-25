@@ -807,3 +807,76 @@ async fn alarm_picture_key_present_error_json_returns_mapped_error() {
     assert!(matches!(err, ApiError::Vendor { code } if code == "2009"));
     server.verify().await;
 }
+
+#[tokio::test]
+async fn ptz_point_puts_ctrl_ptz_3d_position_json_and_maps_errors() {
+    let server = MockServer::start().await;
+    let route = "/v3/iot-feature/action/FAKE0001/Video_1/1/PTZManualCtrl/CtrlPTZ3DPosition";
+    Mock::given(method("PUT"))
+        .and(path(route))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({
+            "positionCtrlType": "point",
+            "zoomType": "zoomIn",
+            "positionPoint": { "x": 0.25, "y": 0.75 },
+            "positionRect": { "height": 1.0, "width": 1.0, "x": 0.0, "y": 0.0 }
+        })))
+        .respond_with(reply(meta(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    // Serial is upper-cased in the IoT action path.
+    api.ptz_point(&s, "fake0001", 0.25, 0.75).await.unwrap();
+    server.verify().await;
+
+    // Invalid serial or out-of-range / non-finite coordinates fail before touching the network.
+    server.reset().await;
+    for bad_serial in ["../x", "FAKE 1", ""] {
+        assert!(matches!(
+            api.ptz_point(&s, bad_serial, 0.5, 0.5).await,
+            Err(ApiError::Protocol(_))
+        ));
+    }
+    for (x, y) in [
+        (-0.01, 0.5),
+        (1.01, 0.5),
+        (0.5, -0.1),
+        (0.5, 1.5),
+        (f64::NAN, 0.5),
+        (0.5, f64::INFINITY),
+    ] {
+        assert!(matches!(
+            api.ptz_point(&s, "FAKE0001", x, y).await,
+            Err(ApiError::Protocol(_))
+        ));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // Device offline (2009), session expired (401), and vendor error (2003) map cleanly.
+    for (code, check) in [
+        (2009_i64, "offline"),
+        (401_i64, "expired"),
+        (2003_i64, "vendor"),
+    ] {
+        server.reset().await;
+        Mock::given(method("PUT"))
+            .and(path(route))
+            .respond_with(reply(meta(code)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = api.ptz_point(&s, "FAKE0001", 0.5, 0.5).await.unwrap_err();
+        match check {
+            "offline" => assert!(matches!(err, ApiError::DeviceOffline), "{err:?}"),
+            "expired" => assert!(matches!(err, ApiError::SessionExpired), "{err:?}"),
+            _ => assert!(
+                matches!(err, ApiError::Vendor { ref code } if code == "2003"),
+                "{err:?}"
+            ),
+        }
+        server.verify().await;
+    }
+}

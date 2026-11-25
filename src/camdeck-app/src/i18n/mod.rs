@@ -284,6 +284,9 @@ define_keys! {
     PtzSpeedSlow,
     PtzSpeedMedium,
     PtzSpeedFast,
+    PtzPointMode,
+    PtzPointTip,
+    ZoomResetTip,
     PtzPreset,
     PtzPresetNumbered,
     PtzNoPresets,
@@ -1236,6 +1239,18 @@ pub fn ptz_pad() -> &'static str {
 
 pub fn ptz_speed(label: &str) -> String {
     fmt1(current(), Key::PtzSpeed, "{label}", label)
+}
+
+pub fn ptz_point_mode() -> &'static str {
+    t(Key::PtzPointMode)
+}
+
+pub fn ptz_point_tip() -> &'static str {
+    t(Key::PtzPointTip)
+}
+
+pub fn zoom_reset_tip() -> &'static str {
+    t(Key::ZoomResetTip)
 }
 
 pub fn ptz_preset() -> &'static str {

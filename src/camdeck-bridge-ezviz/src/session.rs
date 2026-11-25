@@ -892,6 +892,14 @@ impl Accounts {
         .await
     }
 
+    /// Centres a camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
+    pub async fn ptz_point(&self, serial: &str, x: f64, y: f64) -> Result<(), ApiError> {
+        self.on_camera(serial, move |api, s, serial| {
+            Box::pin(async move { api.ptz_point(&s, &serial, x, y).await })
+        })
+        .await
+    }
+
     /// Runs one cloud call for a camera with its owner's session (refreshed once if it
     /// expired). `op` gets the api, the session and the serial.
     pub async fn on_camera<T, F>(&self, serial: &str, op: F) -> Result<T, ApiError>

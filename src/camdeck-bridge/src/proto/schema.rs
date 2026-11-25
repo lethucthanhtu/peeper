@@ -88,6 +88,7 @@ pub fn schema_json() -> String {
         ),
         (PTZ_MOVE, request::<PtzMoveParams, ()>(&mut g)),
         (PTZ_STOP, request::<DeviceIdParams, ()>(&mut g)),
+        (PTZ_POINT, request::<PtzPointParams, ()>(&mut g)),
         (
             PTZ_PRESETS_LIST,
             request::<DeviceIdParams, PresetsList>(&mut g),
@@ -269,6 +270,7 @@ mod tests {
             STREAM_ENDED,
             PTZ_MOVE,
             PTZ_STOP,
+            PTZ_POINT,
             PTZ_PRESETS_LIST,
             PTZ_PRESETS_GOTO,
             PTZ_PRESETS_SET,

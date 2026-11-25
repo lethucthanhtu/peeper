@@ -19,11 +19,18 @@ use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
 use super::modal;
 use super::theme::{self, color, radius, space, text};
+use super::zoom::{TileZoom, screen_to_video, video_to_screen};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, PtzCmd};
 
 /// How often a held direction is sent again.
 pub const REPEAT: Duration = Duration::from_millis(500);
+
+/// Minimum interval between consecutive tap-to-point commands per tile.
+pub const POINT_RATE_LIMIT: Duration = Duration::from_millis(500);
+
+/// How long the tap-to-point visual click marker stays visible.
+pub const POINT_MARKER_TTL: Duration = Duration::from_millis(800);
 
 /// Speed on every axis before the user picks another.
 pub const SPEED: f32 = 0.5;
@@ -125,13 +132,38 @@ pub fn pad_direction(offset: Vec2, radius: f32) -> HeldKeys {
 pub struct PtzControls {
     pub arrows: bool,
     pub presets: bool,
+    pub tap_to_point: bool,
 }
 
 pub fn ptz_controls(caps: &Capabilities) -> PtzControls {
     caps.ptz.map_or_else(PtzControls::default, |p| PtzControls {
         arrows: p.continuous,
         presets: p.presets,
+        tap_to_point: p.tap_to_point,
     })
+}
+
+/// Validates and maps a click on a tile for tap-to-point PTZ.
+///
+/// Returns normalized `(x, y)` in `0.0..=1.0` only when tap-to-point mode is active, the
+/// camera supports it, the per-tile [`POINT_RATE_LIMIT`] has elapsed, and `click` falls
+/// inside the fitted `video_rect` (mapped through `zoom`).
+pub fn try_tap_to_point(
+    point_mode: bool,
+    tap_cap: bool,
+    click: egui::Pos2,
+    video_rect: Rect,
+    zoom: TileZoom,
+    last_sent: Option<Duration>,
+    now: Duration,
+) -> Option<(f32, f32)> {
+    if !point_mode || !tap_cap {
+        return None;
+    }
+    if last_sent.is_some_and(|t| now.saturating_sub(t) < POINT_RATE_LIMIT) {
+        return None;
+    }
+    screen_to_video(click, video_rect, zoom)
 }
 
 /// The velocity for the held keys at [`SPEED`], or `None` when nothing (or only opposite
@@ -178,6 +210,14 @@ pub fn ptz_tick_at(
     }
 }
 
+/// Brief visual target painted where the user clicked in tap-to-point mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PointMarker {
+    x: f32,
+    y: f32,
+    at: Duration,
+}
+
 /// Per-tile PTZ state kept between frames.
 #[derive(Clone, Debug, Default)]
 struct PtzMemory {
@@ -187,6 +227,12 @@ struct PtzMemory {
     presets_open: bool,
     /// The preset picked last, shown in the closed dropdown.
     last_preset: Option<PresetId>,
+    /// Tap-to-point mode toggle for this tile.
+    point_mode: bool,
+    /// Time of the last dispatched tap-to-point command (rate-limit gate).
+    last_point_at: Option<Duration>,
+    /// Active fading marker for the last tap-to-point click.
+    marker: Option<PointMarker>,
 }
 
 /// Typed PTZ UI state owned by the app.
@@ -216,9 +262,54 @@ pub fn show(
     let rect = tile.rect;
     let ctx = ui.ctx().clone();
     let speed_now = ptz_state.speed;
+    let now = Duration::from_secs_f64(ctx.input(|i| i.time).max(0.0));
     let mem = ptz_state.tiles.entry(id.clone()).or_default();
+    if !controls.tap_to_point {
+        mem.point_mode = false;
+    }
     // Stay visible while a move runs or the presets popup is open, even if the pointer slid off the tile.
     let show_chrome = tile.hovered || mem.last_sent.is_some() || mem.presets_open;
+
+    if mem.point_mode
+        && let Some(vrect) = tile.video_rect
+    {
+        if tile.hovered
+            && ctx
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| vrect.contains(p))
+        {
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        if let Some(click) = tile.video_click
+            && let Some((x, y)) = try_tap_to_point(
+                mem.point_mode,
+                controls.tap_to_point,
+                click,
+                vrect,
+                tile.zoom,
+                mem.last_point_at,
+                now,
+            )
+        {
+            mem.last_point_at = Some(now);
+            mem.marker = Some(PointMarker { x, y, at: now });
+            msgs.push(Msg::Ptz(id.clone(), PtzCmd::Point { x, y }));
+        }
+    }
+
+    if let Some(m) = mem.marker {
+        let elapsed = now.saturating_sub(m.at);
+        if elapsed >= POINT_MARKER_TTL {
+            mem.marker = None;
+        } else if let Some(vrect) = tile.video_rect
+            && let Some(pt) = video_to_screen(m.x, m.y, vrect, tile.zoom)
+        {
+            let frac =
+                1.0 - (elapsed.as_secs_f32() / POINT_MARKER_TTL.as_secs_f32()).clamp(0.0, 1.0);
+            paint_point_marker(&ui.painter_at(vrect), pt, frac);
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+    }
 
     if controls.presets && show_chrome {
         let at = Rect::from_min_size(
@@ -273,6 +364,18 @@ pub fn show(
         mem.presets_open = false;
     }
     if !controls.arrows {
+        if controls.tap_to_point && (show_chrome || mem.point_mode) {
+            let anchor_right = rect.max.x - space::MD;
+            let anchor_bottom = rect.max.y - space::MD;
+            point_mode_pill(
+                ui,
+                id,
+                rect,
+                anchor_right,
+                anchor_bottom,
+                &mut mem.point_mode,
+            );
+        }
         return msgs;
     }
 
@@ -283,8 +386,27 @@ pub fn show(
     };
     let mut next_speed = speed_now;
     let held = if show_chrome {
-        keys.union(pad(ui, id, rect, speed_now, &mut next_speed))
+        keys.union(pad(
+            ui,
+            id,
+            rect,
+            speed_now,
+            &mut next_speed,
+            controls.tap_to_point.then_some(&mut mem.point_mode),
+        ))
     } else {
+        if controls.tap_to_point && mem.point_mode {
+            let r = pad_radius(rect);
+            let pad_top = rect.max.y - space::MD - 2.0 * r;
+            point_mode_pill(
+                ui,
+                id,
+                rect,
+                rect.max.x - space::MD,
+                pad_top - space::XS,
+                &mut mem.point_mode,
+            );
+        }
         keys
     };
 
@@ -292,7 +414,6 @@ pub fn show(
         // A new direction or speed is sent at once, not at the next repeat.
         mem.last_sent = None;
     }
-    let now = Duration::from_secs_f64(ctx.input(|i| i.time).max(0.0));
     match ptz_tick_at(held, speed_now.value(), mem.last_sent, now) {
         Some(PtzCmd::Move(v)) => {
             mem.last_sent = Some(now);
@@ -329,14 +450,15 @@ pub fn pad_radius(tile: Rect) -> f32 {
     (tile.width().min(tile.height()) * 0.22).clamp(28.0, 48.0)
 }
 
-/// The round pad, the zoom buttons and the speed pill in the bottom-right corner of the
-/// tile; returns what is held this frame.
+/// The round pad, the zoom buttons, speed pill and optional tap-to-point toggle in the
+/// bottom-right corner of the tile; returns what is held this frame.
 fn pad(
     ui: &mut egui::Ui,
     id: &DeviceId,
     tile: Rect,
     speed_now: PtzSpeed,
     next_speed: &mut PtzSpeed,
+    point_mode: Option<&mut bool>,
 ) -> HeldKeys {
     let r = pad_radius(tile);
     let centre = tile.max - egui::vec2(space::MD + r, space::MD + r);
@@ -454,7 +576,90 @@ fn pad(
     if pr.clicked() {
         *next_speed = speed_now.next();
     }
+    if let Some(on) = point_mode {
+        point_mode_pill(ui, id, tile, pill.min.x - space::XS, pill.max.y, on);
+    }
     held
+}
+
+/// Compact toggle pill for tap-to-point PTZ mode, right-aligned to `(right_x, bottom_y)`.
+fn point_mode_pill(
+    ui: &mut egui::Ui,
+    id: &DeviceId,
+    tile: Rect,
+    right_x: f32,
+    bottom_y: f32,
+    on: &mut bool,
+) {
+    let painter = ui.painter_at(tile);
+    let label = i18n::ptz_point_mode();
+    let fg = if *on { color::ON_ACCENT } else { color::TEXT };
+    let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), fg);
+    let pad_xy = egui::vec2(14.0, 6.0);
+    let pill = Rect::from_min_size(
+        egui::pos2(
+            right_x - galley.size().x - pad_xy.x,
+            bottom_y - galley.size().y - pad_xy.y,
+        ),
+        galley.size() + pad_xy,
+    );
+    let tip = i18n::ptz_point_tip();
+    let resp = ui
+        .interact(
+            pill,
+            egui::Id::unique(("camdeck.ptz.point", id)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *on, label));
+    let bg = match (*on, resp.hovered()) {
+        (true, true) => color::ACCENT_FILL_HOVER,
+        (true, false) => color::ACCENT_FILL,
+        (false, true) => color::BG_ACTIVE,
+        (false, false) => color::SCRIM,
+    };
+    let rr = CornerRadius::same(radius::SM);
+    painter.rect_filled(pill, rr, bg);
+    if resp.has_focus() {
+        painter.rect_stroke(
+            pill,
+            rr,
+            Stroke::new(2.0, color::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.galley(pill.min + pad_xy * 0.5, galley, fg);
+    if resp.clicked() {
+        *on = !*on;
+    }
+}
+
+/// Fading ring and crosshair painted where the user clicked in tap-to-point mode.
+fn paint_point_marker(painter: &egui::Painter, at: egui::Pos2, alpha: f32) {
+    let c = color::ACCENT.gamma_multiply(alpha);
+    let r = 8.0 + (1.0 - alpha) * 14.0;
+    let stroke = Stroke::new(2.0, c);
+    painter.circle_stroke(at, r, stroke);
+    painter.circle_filled(at, 2.5, c);
+    let arm = 5.0;
+    let gap = 4.0;
+    painter.line_segment(
+        [at - egui::vec2(gap + arm, 0.0), at - egui::vec2(gap, 0.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [at + egui::vec2(gap, 0.0), at + egui::vec2(gap + arm, 0.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [at - egui::vec2(0.0, gap + arm), at - egui::vec2(0.0, gap)],
+        stroke,
+    );
+    painter.line_segment(
+        [at + egui::vec2(0.0, gap), at + egui::vec2(0.0, gap + arm)],
+        stroke,
+    );
 }
 
 pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
@@ -647,7 +852,8 @@ mod tests {
             ptz_controls(&Capabilities::default()),
             PtzControls {
                 arrows: false,
-                presets: false
+                presets: false,
+                tap_to_point: false,
             }
         );
         let presets_only = Capabilities {
@@ -661,13 +867,15 @@ mod tests {
             ptz_controls(&presets_only),
             PtzControls {
                 arrows: false,
-                presets: true
+                presets: true,
+                tap_to_point: false,
             }
         );
         let full = Capabilities {
             ptz: Some(PtzCaps {
                 continuous: true,
                 presets: true,
+                tap_to_point: true,
                 ..PtzCaps::default()
             }),
             ..Capabilities::default()
@@ -676,7 +884,8 @@ mod tests {
             ptz_controls(&full),
             PtzControls {
                 arrows: true,
-                presets: true
+                presets: true,
+                tap_to_point: true,
             }
         );
     }
@@ -890,6 +1099,9 @@ mod tests {
             hovered: true,
             selected: true,
             keyboard: true,
+            video_rect: Some(tile_rect),
+            zoom: TileZoom::default(),
+            video_click: None,
         };
         let unhovered_tile = OverlayCtx {
             hovered: false,
@@ -981,5 +1193,129 @@ mod tests {
             assert!(action.is_none());
             assert!(!open);
         });
+    }
+
+    #[test]
+    fn tap_to_point_gates_mode_capability_rate_limit_and_rect() {
+        let vrect = Rect::from_min_size(egui::pos2(0.0, 50.0), egui::vec2(400.0, 200.0));
+        let ms = Duration::from_millis;
+        let inside = egui::pos2(100.0, 150.0); // (0.25, 0.5)
+        let outside = egui::pos2(100.0, 10.0); // in top letterbox bar
+        let z = TileZoom::default();
+
+        // Off mode or missing capability refuses clicks.
+        assert_eq!(
+            try_tap_to_point(false, true, inside, vrect, z, None, ms(0)),
+            None
+        );
+        assert_eq!(
+            try_tap_to_point(true, false, inside, vrect, z, None, ms(0)),
+            None
+        );
+        // Click outside fitted video rect is ignored.
+        assert_eq!(
+            try_tap_to_point(true, true, outside, vrect, z, None, ms(0)),
+            None
+        );
+        // Valid click inside video rect maps to normalized coordinates.
+        let (x, y) = try_tap_to_point(true, true, inside, vrect, z, None, ms(100)).unwrap();
+        assert!((x - 0.25).abs() < 1e-4 && (y - 0.5).abs() < 1e-4);
+        // Rate limit suppresses rapid clicks within POINT_RATE_LIMIT.
+        assert_eq!(
+            try_tap_to_point(true, true, inside, vrect, z, Some(ms(100)), ms(400)),
+            None
+        );
+        assert!(try_tap_to_point(true, true, inside, vrect, z, Some(ms(100)), ms(600)).is_some());
+        // Zoomed tile maps through the active UV crop.
+        let zoomed = TileZoom {
+            scale: 2.0,
+            center: egui::vec2(0.5, 0.5),
+        };
+        let (zx, zy) = try_tap_to_point(true, true, inside, vrect, zoomed, None, ms(700)).unwrap();
+        // UV x is [0.25, 0.75]; fx=0.25 -> 0.25 + 0.25*0.5 = 0.375.
+        assert!((zx - 0.375).abs() < 1e-4 && (zy - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn tap_to_point_show_dispatches_and_clears_mode_without_cap() {
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let id = DeviceId::bridge("ezviz", "FAKE0000001");
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                tap_to_point: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let vrect = Rect::from_min_size(egui::pos2(0.0, 50.0), egui::vec2(400.0, 200.0));
+        let mut ptz_state = PtzState::default();
+        ptz_state.tiles.entry(id.clone()).or_default().point_mode = true;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        let tile = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: true,
+            keyboard: true,
+            video_rect: Some(vrect),
+            zoom: TileZoom::default(),
+            video_click: Some(egui::pos2(200.0, 150.0)),
+        };
+        let mut sent = Vec::new();
+        theme::run_headless(
+            &ctx,
+            egui::RawInput {
+                time: Some(1.0),
+                screen_rect: Some(tile_rect),
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+            },
+        );
+        assert!(matches!(
+            sent.as_slice(),
+            [Msg::Ptz(d, PtzCmd::Point { x, y })]
+                if *d == id && (*x - 0.5).abs() < 1e-4 && (*y - 0.5).abs() < 1e-4
+        ));
+        assert!(ptz_state.tiles[&id].marker.is_some());
+
+        // Second click 200ms later is rate-limited.
+        theme::run_headless(
+            &ctx,
+            egui::RawInput {
+                time: Some(1.2),
+                screen_rect: Some(tile_rect),
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+            },
+        );
+        assert!(sent.is_empty());
+
+        // Losing capability forces point_mode off.
+        theme::run_headless(
+            &ctx,
+            egui::RawInput {
+                time: Some(2.0),
+                screen_rect: Some(tile_rect),
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                sent = show(ui, &state, &id, None, &tile, &mut ptz_state);
+            },
+        );
+        assert!(!ptz_state.tiles[&id].point_mode);
+        assert!(ptz_state.tiles[&id].marker.is_none());
     }
 }

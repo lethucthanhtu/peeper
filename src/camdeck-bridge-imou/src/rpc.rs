@@ -351,7 +351,8 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
             let p: DeviceIdParams = parse(method, params)?;
             to_json(&crate::maintenance::storage(&ctx.accounts, &p.device_id).await?)
         }
-        m::PTZ_PRESETS_SET
+        m::PTZ_POINT
+        | m::PTZ_PRESETS_SET
         | m::PTZ_PRESETS_REMOVE
         | m::SNAPSHOT_GET
         | m::AUDIO_TALK_OPEN

@@ -23,6 +23,7 @@ pub struct CloudCandidate {
     pub id: DeviceId,
     pub serial: Option<String>,
     pub ptz: bool,
+    pub tap_to_point: bool,
 }
 
 /// Shortest serial that may match as the tail of a longer one.
@@ -51,6 +52,22 @@ pub fn match_cloud_by_serial(serial: &str, cloud: &[CloudCandidate]) -> Option<D
         .iter()
         .find(|c| {
             c.ptz
+                && c.serial
+                    .as_deref()
+                    .is_some_and(|s| serials_match(s, serial))
+        })
+        .map(|c| c.id.clone())
+}
+
+/// The first cloud device with tap-to-point PTZ whose serial matches `serial`.
+pub fn match_cloud_tap_to_point_by_serial(
+    serial: &str,
+    cloud: &[CloudCandidate],
+) -> Option<DeviceId> {
+    cloud
+        .iter()
+        .find(|c| {
+            c.tap_to_point
                 && c.serial
                     .as_deref()
                     .is_some_and(|s| serials_match(s, serial))
@@ -164,7 +181,10 @@ pub(super) fn pin_ptz<K: Clone + Eq + Hash, V: Clone>(
             Some(v)
         }
         PtzCmd::Stop => pinned.remove(id).map(|(v, _)| v).or(fresh),
-        PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => fresh,
+        PtzCmd::Point { .. }
+        | PtzCmd::Goto(_)
+        | PtzCmd::SavePreset(_)
+        | PtzCmd::DeletePreset(_) => fresh,
     }
 }
 
@@ -180,6 +200,7 @@ mod tests {
             id: DeviceId::bridge("ezviz", vendor),
             serial: serial.map(Into::into),
             ptz,
+            tap_to_point: ptz,
         }
     }
 
@@ -373,5 +394,32 @@ mod tests {
         assert_eq!(playback_route(false, Some("ZZ0000009"), &without_pb), None);
         assert_eq!(playback_route(false, Some("OTHER12345"), &with_pb), None);
         assert_eq!(playback_route(false, None, &with_pb), None);
+    }
+
+    #[test]
+    fn match_cloud_tap_to_point_requires_flag() {
+        let imou = CloudCandidate {
+            id: DeviceId::bridge("imou", "A"),
+            serial: Some("ZZ0000009".into()),
+            ptz: true,
+            tap_to_point: false,
+        };
+        let ezviz = CloudCandidate {
+            id: DeviceId::bridge("ezviz", "B"),
+            serial: Some("ZZ0000009".into()),
+            ptz: true,
+            tap_to_point: true,
+        };
+        assert_eq!(
+            match_cloud_tap_to_point_by_serial("ZZ0000009", std::slice::from_ref(&imou)),
+            None
+        );
+        assert_eq!(
+            match_cloud_tap_to_point_by_serial(
+                "CS-H8c-R100-1K3WKFL20000101AAAAZZ0000009",
+                &[imou, ezviz],
+            ),
+            Some(DeviceId::bridge("ezviz", "B"))
+        );
     }
 }

@@ -22,7 +22,7 @@ use camdeck_media::session::{Hint, StateKind};
 use tokio::sync::watch;
 
 use super::ptz_fallback::PtzFallback;
-use super::ptz_routing::{PtzPins, pin_ptz};
+use super::ptz_routing::{PtzPins, match_cloud_tap_to_point_by_serial, pin_ptz};
 use super::runtime::Notifier;
 use super::{CloudDevices, PtzRoute, match_cloud_playback_by_serial, ptz_route};
 use crate::state::{Msg, PtzCmd, RecordEvent};
@@ -71,6 +71,21 @@ pub(super) fn preset_device_of(
     } else {
         ptz
     }
+}
+
+/// Where tap-to-point PTZ of a LAN tile goes: the tile's own device if it advertises
+/// `tap_to_point`, else a serial-matched cloud twin that advertises `tap_to_point`.
+pub(super) fn point_device_of(
+    lan: &LanDevice,
+    dev: &Arc<TileDevice>,
+    cloud: &CloudDevices,
+) -> Option<Arc<TileDevice>> {
+    if lan.capabilities().ptz.is_some_and(|p| p.tap_to_point) {
+        return Some(dev.clone());
+    }
+    let serial = lan.info().serial?;
+    let id = match_cloud_tap_to_point_by_serial(&serial, &cloud.candidates())?;
+    cloud.find(&id).map(TileDevice::ready)
 }
 
 fn not_live() -> Error {
@@ -431,6 +446,9 @@ impl Tiles {
     /// camera rejected a PTZ command: the twin got the retried move, so later moves and
     /// the stop must go there too.
     pub(super) fn ptz_target(&mut self, id: &DeviceId, cmd: &PtzCmd) -> Option<Arc<TileDevice>> {
+        if matches!(cmd, PtzCmd::Point { .. }) {
+            return self.point_device(id);
+        }
         if matches!(
             cmd,
             PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_)
@@ -486,6 +504,19 @@ impl Tiles {
             Some(lan) => preset_device_of(lan, dev, &self.cloud),
             None => dev.clone(),
         })
+    }
+
+    /// The device tile `id`'s tap-to-point PTZ goes to, if supported directly or via a cloud twin.
+    pub(super) fn point_device(&self, id: &DeviceId) -> Option<Arc<TileDevice>> {
+        let dev = self.devices.get(id)?;
+        match self.lan.get(id) {
+            Some(lan) => point_device_of(lan, dev, &self.cloud),
+            None => dev
+                .cached()
+                .and_then(|d| d.capabilities().ptz)
+                .is_some_and(|p| p.tap_to_point)
+                .then(|| dev.clone()),
+        }
     }
 
     /// The opener for `stream` of tile `id`, with its ephemeral secret if one was entered.
@@ -556,6 +587,9 @@ impl TileSource for Tiles {
             if let Some(p) = caps.ptz.as_mut().filter(|_| own_presets && presets_own) {
                 p.presets = true;
             }
+        }
+        if self.point_device(id).is_some() {
+            caps.ptz.get_or_insert_default().tap_to_point = true;
         }
         if lock(&self.talk_probes).get(id).copied().unwrap_or(false) {
             caps.audio.get_or_insert_default().talk = true;

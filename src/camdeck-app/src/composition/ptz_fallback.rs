@@ -42,7 +42,10 @@ pub(super) async fn ptz(dev: Arc<TileDevice>, cmd: PtzCmd, fallback: Option<PtzF
     if !camera_rejected(&e)
         || matches!(
             cmd,
-            PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_)
+            PtzCmd::Point { .. }
+                | PtzCmd::Goto(_)
+                | PtzCmd::SavePreset(_)
+                | PtzCmd::DeletePreset(_)
         )
     {
         return;
@@ -72,6 +75,7 @@ async fn send(dev: &TileDevice, cmd: &PtzCmd) -> Option<Result<(), Error>> {
     Some(match cmd {
         PtzCmd::Move(v) => p.continuous_move(*v, PTZ_TIMEOUT).await,
         PtzCmd::Stop => p.stop().await,
+        PtzCmd::Point { x, y } => p.point(*x, *y).await,
         PtzCmd::Goto(preset) => p.goto_preset(preset).await,
         PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => return None,
     })
@@ -209,15 +213,23 @@ mod tests {
     struct CloudTwin {
         id: DeviceId,
         cmds: Mutex<Vec<&'static str>>,
+        points: Mutex<Vec<(f32, f32)>>,
         /// The real EZVIZ cloud API reports no presets.
         presets: bool,
+        tap_to_point: bool,
     }
 
     fn twin(presets: bool) -> Arc<CloudTwin> {
+        twin_with(presets, true)
+    }
+
+    fn twin_with(presets: bool, tap_to_point: bool) -> Arc<CloudTwin> {
         Arc::new(CloudTwin {
             id: DeviceId::new("bridge:ezviz:fake-twin"),
             cmds: Mutex::new(Vec::new()),
+            points: Mutex::new(Vec::new()),
             presets,
+            tap_to_point,
         })
     }
 
@@ -241,6 +253,7 @@ mod tests {
                 ptz: Some(PtzCaps {
                     continuous: true,
                     presets: self.presets,
+                    tap_to_point: self.tap_to_point,
                     ..PtzCaps::default()
                 }),
                 ..Capabilities::default()
@@ -276,6 +289,10 @@ mod tests {
             })
         }
         fn goto_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn point(&self, x: f32, y: f32) -> BoxFuture<'_, Result<(), Error>> {
+            lock(&self.points).push((x, y));
             Box::pin(async { Ok(()) })
         }
     }
@@ -504,6 +521,52 @@ mod tests {
             assert!(
                 Arc::ptr_eq(&fetch, &own),
                 "presets are read from the camera"
+            );
+        });
+    }
+
+    #[test]
+    fn lan_tile_borrows_tap_to_point_from_cloud_twin_without_displacing_onvif() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            mount_rejecting_h8c(&server).await;
+
+            // Twin with tap_to_point = true (EZVIZ): LAN tile keeps ONVIF for arrows,
+            // advertises tap_to_point, and routes PtzCmd::Point to the cloud twin.
+            let ezviz_twin = twin_with(false, true);
+            let (mut tiles, id, lan) = rejecting_h8c_tile(&server, &ezviz_twin).await;
+            assert!(!tiles.ptz_via_cloud(&id), "ONVIF arrows remain active");
+            assert!(
+                tiles
+                    .capabilities(&id)
+                    .and_then(|c| c.ptz)
+                    .is_some_and(|p| p.continuous && p.tap_to_point)
+            );
+            let cmd = PtzCmd::Point { x: 0.25, y: 0.75 };
+            let target = tiles.ptz_target(&id, &cmd).expect("cloud point target");
+            let (n, _msgs) = notifier();
+            assert!(tiles.ptz_fallback(&id, &target, n).is_none());
+            ptz(target, cmd, None).await;
+            assert_eq!(*lock(&ezviz_twin.points), vec![(0.25, 0.75)]);
+            assert!(!lan.ptz_runtime_failed());
+
+            // Twin with tap_to_point = false (Imou): tap_to_point stays false and no target.
+            let imou_twin = twin_with(true, false);
+            let (mut tiles2, id2, _) = rejecting_h8c_tile(&server, &imou_twin).await;
+            assert!(
+                !tiles2
+                    .capabilities(&id2)
+                    .and_then(|c| c.ptz)
+                    .is_some_and(|p| p.tap_to_point)
+            );
+            assert!(
+                tiles2
+                    .ptz_target(&id2, &PtzCmd::Point { x: 0.5, y: 0.5 })
+                    .is_none()
             );
         });
     }

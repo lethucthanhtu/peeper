@@ -78,6 +78,9 @@ pub struct FakeDevice {
     /// Supports PTZ.
     #[serde(default)]
     pub ptz: bool,
+    /// Supports tap-to-point PTZ (`None` defaults to `ptz`).
+    #[serde(default)]
+    pub tap_to_point: Option<bool>,
     /// Presets; a camera with any supports presets.
     #[serde(default)]
     pub presets: Vec<FakePresetDef>,
@@ -262,6 +265,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             firmware: Some("V5.3.0".into()),
             online: true,
             ptz: true,
+            tap_to_point: None,
             presets: vec![
                 FakePresetDef {
                     index: 1,
@@ -309,6 +313,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             firmware: None,
             online: true,
             ptz: false,
+            tap_to_point: None,
             presets: Vec::new(),
             switches: vec![FakeSwitchDef {
                 kind: 21,
@@ -475,6 +480,8 @@ struct State {
     image_flip_iot: HashMap<String, bool>,
     /// Vendor code every control call fails with, when set.
     fail_controls: Option<String>,
+    /// Tap-to-point PTZ calls recorded as `(serial, x, y)`.
+    ptz_points: Vec<(String, f64, f64)>,
 }
 
 /// The in-memory cloud.
@@ -553,6 +560,7 @@ impl FakeApi {
                 smart_fill_light,
                 image_flip_iot,
                 fail_controls: None,
+                ptz_points: Vec::new(),
             }),
         }
     }
@@ -578,6 +586,11 @@ impl FakeApi {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The tap-to-point PTZ calls made so far as `(serial, x, y)`.
+    pub fn ptz_points(&self) -> Vec<(String, f64, f64)> {
+        self.st().ptz_points.clone()
     }
 
     /// Makes the current session id invalid: the next authorised call gets
@@ -707,6 +720,7 @@ impl FakeApi {
                 firmware: d.firmware.clone(),
                 online: d.online,
                 ptz: d.ptz,
+                tap_to_point: d.tap_to_point.unwrap_or(d.ptz),
                 presets: !d.presets.is_empty(),
                 local_ip: None,
                 wifi_signal: d.wifi_signal,
@@ -804,6 +818,30 @@ impl CloudApi for FakeApi {
                 action,
                 speed,
             });
+            Ok(())
+        })
+    }
+
+    fn ptz_point<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        x: f64,
+        y: f64,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            if !x.is_finite()
+                || !y.is_finite()
+                || !(0.0..=1.0).contains(&x)
+                || !(0.0..=1.0).contains(&y)
+            {
+                return Err(ApiError::Protocol(
+                    "point coordinates must be in 0..=1".into(),
+                ));
+            }
+            let mut st = self.st();
+            self.control(&st, s, serial, |d| d.tap_to_point.unwrap_or(d.ptz))?;
+            st.ptz_points.push((serial.to_string(), x, y));
             Ok(())
         })
     }

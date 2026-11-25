@@ -48,6 +48,8 @@ pub struct TileInput<'a> {
     pub restarting: bool,
     /// The camera's siren sounds: a pill that stops it.
     pub siren_on: bool,
+    /// App-side digital zoom and pan crop.
+    pub zoom: super::zoom::TileZoom,
 }
 
 /// Where a camera's video comes from.
@@ -478,8 +480,12 @@ pub fn show(
     painter.rect_filled(rect, r, color::BG_TILE);
     let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
     if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
-        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        painter.image(tex, fit(rect, w, h), uv, color::IMAGE_TINT);
+        painter.image(
+            tex,
+            fit(rect, w, h),
+            input.zoom.uv_rect(),
+            color::IMAGE_TINT,
+        );
     }
 
     // Name bar: status dot, name, source badge. Always shown; it is how you tell tiles apart.
@@ -800,6 +806,7 @@ mod tests {
             privacy_on: false,
             restarting: false,
             siren_on: false,
+            zoom: crate::ui::zoom::TileZoom::default(),
         };
         assert_eq!(overlay_of(&input), None);
         input.privacy_on = true;

@@ -41,10 +41,10 @@ use crate::proto::methods::{
     DevicesList, DevicesListParams, EventAlarm, EventsListParams, EventsListResult,
     EventsPictureParams, EventsSubscribeParams, LoginCancelParams, LoginStartParams,
     LoginSubmitParams, LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams,
-    PresetGoto, PresetsList, PtzMoveParams, SecretValue, SessionParams, SettingKey, SettingResult,
-    SettingValue, SettingsGetParams, SettingsSetParams, SnapshotGetParams, SnapshotGetResult,
-    StorageResult, StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm,
-    WireCodec, WireDevice,
+    PresetGoto, PresetsList, PtzMoveParams, PtzPointParams, SecretValue, SessionParams, SettingKey,
+    SettingResult, SettingValue, SettingsGetParams, SettingsSetParams, SnapshotGetParams,
+    SnapshotGetResult, StorageResult, StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult,
+    WireAlarm, WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -1445,6 +1445,32 @@ impl Ptz for BridgeDevice {
                 preset_id: id.as_str().to_owned(),
             };
             self.call::<_, Value>(m::PTZ_PRESETS_GOTO, params).await?;
+            Ok(())
+        })
+    }
+
+    fn point(&self, x: f32, y: f32) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            if !self.caps.ptz.is_some_and(|p| p.tap_to_point) {
+                return Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                });
+            }
+            if !x.is_finite()
+                || !y.is_finite()
+                || !(0.0..=1.0).contains(&x)
+                || !(0.0..=1.0).contains(&y)
+            {
+                return Err(Error::Protocol(
+                    "ptz.point coordinates must be finite values in 0..=1".into(),
+                ));
+            }
+            let params = PtzPointParams {
+                device_id: self.wire_id.clone(),
+                x: f64::from(x),
+                y: f64::from(y),
+            };
+            self.call::<_, Value>(m::PTZ_POINT, params).await?;
             Ok(())
         })
     }

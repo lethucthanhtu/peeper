@@ -264,7 +264,8 @@ fn dispatch(shared: &Arc<Shared>, method: &str, p: &Value) -> Handled {
         m::STREAM_KEEPALIVE => only(str_param(p, "sessionId").map(|_| Value::Null)),
         m::PTZ_MOVE => ptz_move(shared, p),
         m::PTZ_STOP => ptz_stop(shared, p),
-        m::PTZ_PRESETS_LIST
+        m::PTZ_POINT
+        | m::PTZ_PRESETS_LIST
         | m::PTZ_PRESETS_GOTO
         | m::PTZ_PRESETS_SET
         | m::PTZ_PRESETS_REMOVE

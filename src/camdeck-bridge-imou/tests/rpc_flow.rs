@@ -455,3 +455,32 @@ async fn reboot_storage_and_status_led_round_trip() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn ptz_point_is_not_supported_and_unflagged() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+    let init = client.initialize().await;
+    assert_ne!(init["capabilities"]["ptz"]["tapToPoint"], true);
+    let (account_id, _creds) = client.login_and_connect().await;
+    let list = client
+        .call(m::DEVICES_LIST, json!({"accountId": account_id}))
+        .await
+        .expect("devices.list succeeds");
+    let cruiser = list["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == CRUISER_CAM)
+        .expect("Cruiser listed");
+    assert_ne!(cruiser["capabilities"]["ptz"]["tapToPoint"], true);
+
+    let (code, _) = client
+        .call(
+            m::PTZ_POINT,
+            json!({"deviceId": CRUISER_CAM, "x": 0.5, "y": 0.5}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code, camdeck_bridge::proto::codes::NOT_SUPPORTED);
+}

@@ -1509,6 +1509,31 @@
       ],
       "type": "object"
     },
+    "PtzPointParams": {
+      "description": "`ptz.point` params (bp §8, v1.2). Coordinates are normalized to `[0, 1]`, with\n`(0, 0)` at top-left and `(1, 1)` at bottom-right of the video image.",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "x": {
+          "description": "Horizontal image coordinate in `[0, 1]` (left to right).",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Vertical image coordinate in `[0, 1]` (top to bottom).",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "deviceId",
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
     "Request": {
       "properties": {
         "id": {
@@ -2535,6 +2560,16 @@
       "kind": "request",
       "params": {
         "$ref": "#/$defs/PtzMoveParams"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "ptz.point": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/PtzPointParams"
       },
       "result": {
         "type": "null"

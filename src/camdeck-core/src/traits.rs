@@ -240,6 +240,16 @@ pub trait Ptz: Send + Sync {
             })
         })
     }
+    /// Centres the camera on normalized video coordinates (`x`, `y` in `0.0..=1.0`,
+    /// `(0, 0)` top-left and `(1, 1)` bottom-right). `NotSupported` unless
+    /// `PtzCaps::tap_to_point`.
+    fn point(&self, _x: f32, _y: f32) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: crate::caps::CapabilityKind::Ptz,
+            })
+        })
+    }
 }
 
 /// An encoded image. `Debug` shows only the type and size.

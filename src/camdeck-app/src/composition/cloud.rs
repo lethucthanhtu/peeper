@@ -60,10 +60,14 @@ impl CloudDevices {
     pub(super) fn candidates(&self) -> Vec<CloudCandidate> {
         self.all()
             .into_iter()
-            .map(|(_, d)| CloudCandidate {
-                id: d.id().clone(),
-                serial: d.info().serial,
-                ptz: d.capabilities().ptz.is_some(),
+            .map(|(_, d)| {
+                let ptz = d.capabilities().ptz;
+                CloudCandidate {
+                    id: d.id().clone(),
+                    serial: d.info().serial,
+                    ptz: ptz.is_some(),
+                    tap_to_point: ptz.is_some_and(|p| p.tap_to_point),
+                }
             })
             .collect()
     }

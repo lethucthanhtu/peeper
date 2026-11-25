@@ -19,7 +19,7 @@ use camdeck_bridge::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, DeviceIdParams, DevicesList,
     DevicesListParams, EventsListParams, EventsListResult, EventsPictureParams,
     EventsSubscribeParams, EventsUnsubscribeParams, LoginCancelParams, LoginStartParams,
-    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, SettingsGetParams,
+    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, PtzPointParams, SettingsGetParams,
     SettingsSetParams, WirePreset,
 };
 use camdeck_bridge_sdk::{
@@ -130,7 +130,7 @@ fn capabilities() -> Value {
         "account": {"loginFlows": [LOGIN_FLOW], "multiAccount": true},
         "devices": {"list": true, "changeNotifications": true},
         "live": {"kinds": ["pipe"]},
-        "ptz": {"continuous": true, "presets": true},
+        "ptz": {"continuous": true, "presets": true, "tapToPoint": true},
         "snapshot": false,
         "audio": {"listen": true, "talk": false},
         "playback": {"sd": true, "cloud": false},
@@ -245,6 +245,7 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
             to_json(&DevicesList { devices })
         }
         m::PTZ_MOVE => ptz_move(ctx, parse(method, params)?).await,
+        m::PTZ_POINT => ptz_point(ctx, parse(method, params)?).await,
         m::PTZ_STOP => {
             let p: DeviceIdParams = parse(method, params)?;
             let (serial, _) = ptz_device(ctx, &p.device_id).await?;
@@ -392,6 +393,26 @@ async fn ptz_move(ctx: &Ezviz, p: PtzMoveParams) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
+/// `ptz.point`: centres a PTZ camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
+async fn ptz_point(ctx: &Ezviz, p: PtzPointParams) -> Result<Value, RpcError> {
+    let (serial, caps) = ptz_device(ctx, &p.device_id).await?;
+    if !caps.tap_to_point {
+        return Err(not_supported("ptz.point"));
+    }
+    if !p.x.is_finite()
+        || !p.y.is_finite()
+        || !(0.0..=1.0).contains(&p.x)
+        || !(0.0..=1.0).contains(&p.y)
+    {
+        return Err(invalid_params("x and y must be in 0..=1"));
+    }
+    ctx.accounts
+        .ptz_point(&serial, p.x, p.y)
+        .await
+        .map_err(|e| rpc_err(&e))?;
+    Ok(Value::Null)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -474,6 +495,7 @@ mod tests {
     fn capabilities_are_unchanged() {
         let c = capabilities();
         assert_eq!(c["snapshot"], false);
+        assert_eq!(c["ptz"]["tapToPoint"], true);
         assert_eq!(c["live"]["kinds"], json!(["pipe"]));
         assert_eq!(c["audio"]["listen"], true);
         assert_eq!(c["audio"]["talk"], false);

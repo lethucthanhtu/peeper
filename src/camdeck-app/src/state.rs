@@ -189,6 +189,11 @@ pub struct SettingsView {
 pub enum PtzCmd {
     Move(PtzVelocity),
     Stop,
+    /// Centre the camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
+    Point {
+        x: f32,
+        y: f32,
+    },
     Goto(PresetId),
     SavePreset(Option<String>),
     DeletePreset(PresetId),

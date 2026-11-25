@@ -407,6 +407,46 @@ impl HttpApi {
         device_call(self.authorised(rb).await)
     }
 
+    /// `PUT /v3/iot-feature/action/{SERIAL}/Video_1/1/PTZManualCtrl/CtrlPTZ3DPosition`
+    /// Centres the camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
+    pub(super) async fn ptz_point_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        x: f64,
+        y: f64,
+    ) -> Result<(), ApiError> {
+        check_serial(serial)?;
+        if !x.is_finite()
+            || !y.is_finite()
+            || !(0.0..=1.0).contains(&x)
+            || !(0.0..=1.0).contains(&y)
+        {
+            return Err(ApiError::Protocol(
+                "point coordinates must be in 0..=1".into(),
+            ));
+        }
+        let host = Self::session_host(session)?;
+        let upper = serial.to_ascii_uppercase();
+        let path =
+            format!("/v3/iot-feature/action/{upper}/Video_1/1/PTZManualCtrl/CtrlPTZ3DPosition");
+        let rb = self
+            .builder(
+                Method::PUT,
+                &host,
+                &path,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .json(&json!({
+                "positionCtrlType": "point",
+                "zoomType": "zoomIn",
+                "positionPoint": { "x": x, "y": y },
+                "positionRect": { "height": 1.0, "width": 1.0, "x": 0.0, "y": 0.0 }
+            }));
+        device_call(self.authorised(rb).await)
+    }
+
     /// `POST /v3/userdevices/v1/group/switchDefenceMode` — switch defence mode for a group.
     /// mode: 0=off, 1=away, 2=home/sleep
     pub(super) async fn switch_defence_mode_impl(

@@ -239,3 +239,22 @@ async fn maintenance_and_status_led_round_trip_through_host_and_sdk() {
     assert!(!qc.set(QuickControl::StatusLed, false).await.unwrap());
     assert!(!qc.get(QuickControl::StatusLed).await.unwrap());
 }
+
+#[tokio::test]
+async fn tap_to_point_is_unflagged_and_refused_through_host_and_sdk() {
+    let api = Arc::new(FakeApi::standard());
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, cruiser, _cue) = signed_in(&api, root.path()).await;
+
+    let ptz_caps = cruiser
+        .capabilities()
+        .ptz
+        .expect("Cruiser still offers continuous PTZ and presets");
+    assert!(ptz_caps.continuous && ptz_caps.presets && !ptz_caps.tap_to_point);
+
+    let ptz = cruiser.ptz().expect("Cruiser exposes Ptz trait");
+    assert!(matches!(
+        ptz.point(0.5, 0.5).await,
+        Err(Error::NotSupported { .. })
+    ));
+}

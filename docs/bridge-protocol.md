@@ -411,6 +411,7 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 |---|---|---|
 | `ptz.move` | `{ deviceId, pan, tilt, zoom, timeoutMs }` → `null`. Velocities in `[-1,1]`. The bridge MUST stop the motion after `timeoutMs` (default 1000) without a new `ptz.move` ([bridge §2.6]). | [v1] |
 | `ptz.stop` | `{ deviceId }` → `null` | [v1] |
+| `ptz.point` | `{ deviceId, x, y }` → `null`. Normalized image coordinates in `[0, 1]` (`(0, 0)` top-left, `(1, 1)` bottom-right). Gated on `ptz.tapToPoint`. | [v1] (1.2) |
 | `ptz.presets.list` | `{ deviceId }` → `{ presets: [{ id, name }] }` | [v1] |
 | `ptz.presets.goto` | `{ deviceId, presetId }` → `null` | [v1] |
 | `ptz.presets.set` / `ptz.presets.remove` | `{ deviceId, presetId?, name? }` → `{ presetId }` / `null` | [reserved] |
@@ -501,6 +502,7 @@ no card slot data. SD format is not part of 1.2.
 | `Provider::changes` | `devices.changed`, `account.state`, supervisor state |
 | `LiveStream::open/close` | `stream.open` / `stream.close` |
 | `Ptz::continuous_move/stop` | `ptz.move` (repeated) / `ptz.stop` |
+| `Ptz::point` | `ptz.point` (gated on `ptz.tapToPoint`) |
 | `Ptz::presets/goto_preset` | `ptz.presets.list` / `ptz.presets.goto` |
 | `Snapshot::snapshot` | `snapshot.get` |
 | `Events::list/picture` | `events.list` / `events.picture` |
@@ -664,7 +666,7 @@ When EZVIZ asks for a second factor, `login.submit` returns a second `user_input
 - Account id: `ezv-` followed by the first 12 hex characters of the MD5 of the trimmed, lower-cased account name. The id is stable across logins and does not reveal the account name.
 - Device id: `ezviz:<SERIAL>`. The core does not parse it. The camera serial is in `WireDevice.serial`, and the app matches cloud and LAN cameras on it.
 
-**PTZ.** `ptz.move` follows §8 and keeps the safety rule: `timeoutMs` defaults to 1000 and is clamped to 100..=10000. The bridge sends the stop command itself when the timer ends. `ptz.stop` stops at once. The vector's dominant axis picks the direction, and its magnitude maps to EZVIZ speed 1..=10 (pyezvizapi's range).
+**PTZ.** `ptz.move` follows §8 and keeps the safety rule: `timeoutMs` defaults to 1000 and is clamped to 100..=10000. The bridge sends the stop command itself when the timer ends. `ptz.stop` stops at once. The vector's dominant axis picks the direction, and its magnitude maps to EZVIZ speed 1..=10 (pyezvizapi's range). `ptz.point` sends `PUT /v3/iot-feature/action/{SERIAL}/Video_1/1/PTZManualCtrl/CtrlPTZ3DPosition` with `positionPoint: { x, y }` in `0.0..=1.0` for cameras that advertise `ptz.tapToPoint`.
 
 **Presets.** The bridge implements the preset methods, so `initialize` reports `presets: true`, but no public source documents a cloud preset endpoint. With the real cloud every device therefore reports `ptz.presets: false`, and the preset methods return `NOT_SUPPORTED`. Only `--fake` fixtures have presets.
 

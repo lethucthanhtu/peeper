@@ -1,0 +1,368 @@
+//! App-side digital zoom, pan, and video-coordinate mapping for live tiles.
+//!
+//! Pure render-side UV transform: no bridge calls, aspect-ratio preserving, works in both
+//! grid tiles and fullscreen. Tap-to-point maps screen clicks through the active zoom crop
+//! back to normalized full-frame coordinates in `0.0..=1.0`.
+
+use std::collections::HashMap;
+
+use camdeck_core::ids::DeviceId;
+use eframe::egui::{self, Pos2, Rect, Vec2};
+
+/// Minimum digital zoom factor (unzoomed full frame).
+pub const MIN_ZOOM: f32 = 1.0;
+/// Maximum digital zoom factor.
+pub const MAX_ZOOM: f32 = 8.0;
+
+/// Small epsilon above [`MIN_ZOOM`] treated as zoomed.
+const ZOOM_EPS: f32 = 1e-3;
+
+/// Per-tile digital zoom and pan state in normalized video coordinates (`0.0..=1.0`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileZoom {
+    /// Zoom multiplier in `MIN_ZOOM..=MAX_ZOOM`.
+    pub scale: f32,
+    /// Centre of the visible crop in normalized video coordinates (`0.5, 0.5` when centred).
+    pub center: Vec2,
+}
+
+impl Default for TileZoom {
+    fn default() -> Self {
+        Self {
+            scale: MIN_ZOOM,
+            center: Vec2::splat(0.5),
+        }
+    }
+}
+
+impl TileZoom {
+    /// Whether this tile is digitally zoomed in past 1×.
+    pub fn is_zoomed(self) -> bool {
+        self.scale > MIN_ZOOM + ZOOM_EPS
+    }
+
+    /// Resets back to full-frame 1× centred view.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Clamps `scale` and `center` so the crop never leaves `0.0..=1.0`.
+    pub fn clamp(&mut self) {
+        if !self.scale.is_finite() {
+            self.scale = MIN_ZOOM;
+        }
+        self.scale = self.scale.clamp(MIN_ZOOM, MAX_ZOOM);
+        if !self.is_zoomed() {
+            self.reset();
+            return;
+        }
+        let half = 0.5 / self.scale;
+        let cx = if self.center.x.is_finite() {
+            self.center.x
+        } else {
+            0.5
+        };
+        let cy = if self.center.y.is_finite() {
+            self.center.y
+        } else {
+            0.5
+        };
+        self.center = egui::vec2(cx.clamp(half, 1.0 - half), cy.clamp(half, 1.0 - half));
+    }
+
+    /// The texture UV rectangle to pass to `Painter::image`.
+    pub fn uv_rect(self) -> Rect {
+        let mut z = self;
+        z.clamp();
+        let half = 0.5 / z.scale;
+        Rect::from_min_max(
+            egui::pos2(
+                (z.center.x - half).clamp(0.0, 1.0),
+                (z.center.y - half).clamp(0.0, 1.0),
+            ),
+            egui::pos2(
+                (z.center.x + half).clamp(0.0, 1.0),
+                (z.center.y + half).clamp(0.0, 1.0),
+            ),
+        )
+    }
+
+    /// Applies a multiplicative zoom `factor`, keeping the video point under `cursor` fixed
+    /// (or the centre of the frame when `cursor` is `None` or outside `video_rect`).
+    pub fn zoom_at(&mut self, factor: f32, cursor: Option<Pos2>, video_rect: Rect) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let (fx, fy) = match cursor {
+            Some(pos)
+                if video_rect.width() > 0.0
+                    && video_rect.height() > 0.0
+                    && video_rect.contains(pos) =>
+            {
+                (
+                    ((pos.x - video_rect.min.x) / video_rect.width()).clamp(0.0, 1.0),
+                    ((pos.y - video_rect.min.y) / video_rect.height()).clamp(0.0, 1.0),
+                )
+            }
+            _ => (0.5, 0.5),
+        };
+        let uv = self.uv_rect();
+        let anchor_u = uv.min.x + fx * uv.width();
+        let anchor_v = uv.min.y + fy * uv.height();
+        let next_scale = (self.scale * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        if next_scale <= MIN_ZOOM + ZOOM_EPS {
+            self.reset();
+            return;
+        }
+        self.scale = next_scale;
+        self.center = egui::vec2(
+            anchor_u + (0.5 - fx) / next_scale,
+            anchor_v + (0.5 - fy) / next_scale,
+        );
+        self.clamp();
+    }
+
+    /// Pans the zoomed viewport by a pointer drag delta in screen points.
+    pub fn pan_by(&mut self, screen_delta: Vec2, video_rect: Rect) {
+        if !self.is_zoomed() || video_rect.width() <= 0.0 || video_rect.height() <= 0.0 {
+            return;
+        }
+        let uv = self.uv_rect();
+        self.center.x -= (screen_delta.x / video_rect.width()) * uv.width();
+        self.center.y -= (screen_delta.y / video_rect.height()) * uv.height();
+        self.clamp();
+    }
+
+    /// Compact indicator text (for example `"2.5×"`).
+    pub fn label(self) -> String {
+        format!("{:.1}\u{00D7}", self.scale.clamp(MIN_ZOOM, MAX_ZOOM))
+    }
+}
+
+/// Converts a vertical mouse-wheel delta (in points) into a smooth zoom factor.
+pub fn scroll_factor(scroll_y: f32) -> f32 {
+    if !scroll_y.is_finite() || scroll_y == 0.0 {
+        return 1.0;
+    }
+    (scroll_y * 0.003).exp().clamp(0.5, 2.0)
+}
+
+/// Maps a screen position inside the fitted (letterboxed/pillarboxed) `video_rect` through
+/// the active digital `zoom` crop to normalized full-frame coordinates `(x, y)` in `0.0..=1.0`.
+///
+/// Returns `None` when `pos` lies outside `video_rect` (such as on letterbox/pillarbox bars)
+/// or when `video_rect` has zero area.
+pub fn screen_to_video(pos: Pos2, video_rect: Rect, zoom: TileZoom) -> Option<(f32, f32)> {
+    if video_rect.width() <= 0.0
+        || video_rect.height() <= 0.0
+        || !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !video_rect.contains(pos)
+    {
+        return None;
+    }
+    let fx = ((pos.x - video_rect.min.x) / video_rect.width()).clamp(0.0, 1.0);
+    let fy = ((pos.y - video_rect.min.y) / video_rect.height()).clamp(0.0, 1.0);
+    let uv = zoom.uv_rect();
+    let vx = (uv.min.x + fx * uv.width()).clamp(0.0, 1.0);
+    let vy = (uv.min.y + fy * uv.height()).clamp(0.0, 1.0);
+    Some((vx, vy))
+}
+
+/// Inverse of [`screen_to_video`]: maps normalized full-frame coordinates `(x, y)` to a
+/// screen position inside `video_rect`, or `None` if that point is outside the zoomed view.
+pub fn video_to_screen(x: f32, y: f32, video_rect: Rect, zoom: TileZoom) -> Option<Pos2> {
+    if video_rect.width() <= 0.0 || video_rect.height() <= 0.0 || !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let uv = zoom.uv_rect();
+    let eps = 1e-4;
+    if x < uv.min.x - eps || x > uv.max.x + eps || y < uv.min.y - eps || y > uv.max.y + eps {
+        return None;
+    }
+    let fx = ((x - uv.min.x) / uv.width()).clamp(0.0, 1.0);
+    let fy = ((y - uv.min.y) / uv.height()).clamp(0.0, 1.0);
+    Some(egui::pos2(
+        video_rect.min.x + fx * video_rect.width(),
+        video_rect.min.y + fy * video_rect.height(),
+    ))
+}
+
+/// Per-device digital zoom table kept in [`super::grid::GridMemory`].
+#[derive(Clone, Debug, Default)]
+pub struct ZoomState {
+    tiles: HashMap<DeviceId, TileZoom>,
+}
+
+impl ZoomState {
+    pub fn get(&self, id: &DeviceId) -> TileZoom {
+        self.tiles.get(id).copied().unwrap_or_default()
+    }
+
+    pub fn get_mut(&mut self, id: &DeviceId) -> &mut TileZoom {
+        self.tiles.entry(id.clone()).or_default()
+    }
+
+    pub fn reset(&mut self, id: &DeviceId) {
+        self.tiles.remove(id);
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(&DeviceId) -> bool) {
+        self.tiles.retain(|id, _| keep(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tile;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn letterbox_click_maps_inside_and_ignores_bars() {
+        // 16:9 video inside a 400x400 square tile -> 400x225 centred at y in [87.5, 312.5].
+        let tile_rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+        let vrect = tile::fit(tile_rect, 1920, 1080);
+        assert!(approx(vrect.min.y, 87.5));
+        assert!(approx(vrect.max.y, 312.5));
+
+        // Top and bottom black bars are ignored.
+        assert_eq!(
+            screen_to_video(egui::pos2(200.0, 50.0), vrect, TileZoom::default()),
+            None
+        );
+        assert_eq!(
+            screen_to_video(egui::pos2(200.0, 350.0), vrect, TileZoom::default()),
+            None
+        );
+
+        // Centre and corners map to normalized [0, 1].
+        let (cx, cy) =
+            screen_to_video(egui::pos2(200.0, 200.0), vrect, TileZoom::default()).unwrap();
+        assert!(approx(cx, 0.5) && approx(cy, 0.5));
+        let (tlx, tly) = screen_to_video(vrect.min, vrect, TileZoom::default()).unwrap();
+        assert!(approx(tlx, 0.0) && approx(tly, 0.0));
+        let (brx, bry) = screen_to_video(vrect.max, vrect, TileZoom::default()).unwrap();
+        assert!(approx(brx, 1.0) && approx(bry, 1.0));
+    }
+
+    #[test]
+    fn pillarbox_click_maps_inside_and_ignores_side_bars() {
+        // 4:3 video inside a 600x300 wide tile -> 400x300 centred at x in [100, 500].
+        let tile_rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 300.0));
+        let vrect = tile::fit(tile_rect, 800, 600);
+        assert!(approx(vrect.min.x, 100.0));
+        assert!(approx(vrect.max.x, 500.0));
+
+        // Left and right black bars are ignored.
+        assert_eq!(
+            screen_to_video(egui::pos2(50.0, 150.0), vrect, TileZoom::default()),
+            None
+        );
+        assert_eq!(
+            screen_to_video(egui::pos2(550.0, 150.0), vrect, TileZoom::default()),
+            None
+        );
+
+        // Quarter across the fitted video rect (x = 200) -> 0.25.
+        let (x, y) = screen_to_video(egui::pos2(200.0, 225.0), vrect, TileZoom::default()).unwrap();
+        assert!(approx(x, 0.25) && approx(y, 0.75));
+    }
+
+    #[test]
+    fn zoomed_and_panned_click_maps_through_uv_crop() {
+        let vrect = Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(400.0, 200.0));
+        let mut z = TileZoom {
+            scale: 2.0,
+            center: egui::vec2(0.5, 0.5),
+        };
+        // At 2x centred, visible UV is [0.25, 0.75] x [0.25, 0.75].
+        let (x0, y0) = screen_to_video(vrect.min, vrect, z).unwrap();
+        assert!(approx(x0, 0.25) && approx(y0, 0.25));
+        let (x1, y1) = screen_to_video(vrect.max, vrect, z).unwrap();
+        assert!(approx(x1, 0.75) && approx(y1, 0.75));
+
+        // Pan right by 100pt (quarter of 400pt width -> shifts UV left by 0.25 * 0.5 = 0.125).
+        z.pan_by(egui::vec2(100.0, -50.0), vrect);
+        assert!(approx(z.center.x, 0.375));
+        assert!(approx(z.center.y, 0.625));
+        let (cx, cy) = screen_to_video(vrect.center(), vrect, z).unwrap();
+        assert!(approx(cx, 0.375) && approx(cy, 0.625));
+
+        // Round-trip inverse back to screen centre.
+        let back = video_to_screen(cx, cy, vrect, z).unwrap();
+        assert!(approx(back.x, vrect.center().x) && approx(back.y, vrect.center().y));
+        // A point outside the zoomed UV crop returns None from video_to_screen.
+        assert_eq!(video_to_screen(0.99, 0.01, vrect, z), None);
+    }
+
+    #[test]
+    fn zoom_at_keeps_cursor_anchor_fixed_and_clamps_edges() {
+        let vrect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0));
+        let cursor = egui::pos2(300.0, 50.0); // (0.75, 0.25) in unzoomed frame
+        let mut z = TileZoom::default();
+        z.zoom_at(2.0, Some(cursor), vrect);
+        assert!(approx(z.scale, 2.0));
+        // The video point under cursor must remain (0.75, 0.25).
+        let (vx, vy) = screen_to_video(cursor, vrect, z).unwrap();
+        assert!(approx(vx, 0.75) && approx(vy, 0.25));
+
+        // Extreme pan clamps to UV boundaries [0, 1].
+        z.pan_by(egui::vec2(10_000.0, 10_000.0), vrect);
+        let uv = z.uv_rect();
+        assert!(approx(uv.min.x, 0.0) && approx(uv.min.y, 0.0));
+        assert!(approx(uv.max.x, 0.5) && approx(uv.max.y, 0.5));
+
+        // Extreme zoom clamps to MAX_ZOOM.
+        z.zoom_at(100.0, Some(vrect.center()), vrect);
+        assert!(approx(z.scale, MAX_ZOOM));
+
+        // Zooming back below MIN_ZOOM resets cleanly to 1.0x centred.
+        z.zoom_at(0.01, Some(vrect.center()), vrect);
+        assert!(!z.is_zoomed());
+        assert_eq!(z, TileZoom::default());
+    }
+
+    #[test]
+    fn empty_or_non_finite_inputs_are_safe() {
+        let empty = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(0.0, 0.0));
+        assert_eq!(
+            screen_to_video(egui::pos2(0.0, 0.0), empty, TileZoom::default()),
+            None
+        );
+        let vrect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
+        assert_eq!(
+            screen_to_video(egui::pos2(f32::NAN, 50.0), vrect, TileZoom::default()),
+            None
+        );
+        let mut z = TileZoom {
+            scale: f32::NAN,
+            center: egui::vec2(f32::INFINITY, -5.0),
+        };
+        z.clamp();
+        assert_eq!(z, TileZoom::default());
+        assert_eq!(scroll_factor(0.0), 1.0);
+        assert_eq!(scroll_factor(f32::NAN), 1.0);
+        assert!(scroll_factor(40.0) > 1.0);
+        assert!(scroll_factor(-40.0) < 1.0);
+    }
+
+    #[test]
+    fn zoom_state_tracks_resets_and_retains() {
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let mut zs = ZoomState::default();
+        assert!(!zs.get(&a).is_zoomed());
+        zs.get_mut(&a).scale = 2.5;
+        zs.get_mut(&b).scale = 3.0;
+        assert_eq!(zs.get(&a).label(), "2.5\u{00D7}");
+        zs.reset(&a);
+        assert!(!zs.get(&a).is_zoomed());
+        assert!(zs.get(&b).is_zoomed());
+        zs.retain(|id| id == &a);
+        assert!(!zs.get(&b).is_zoomed());
+    }
+}

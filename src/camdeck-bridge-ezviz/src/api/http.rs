@@ -464,13 +464,15 @@ impl HttpApi {
                     .get(&serial)
                     .and_then(|w| w.signal)
                     .map(|v| u8::try_from(v.clamp(0, 100)).unwrap_or(0));
+                let ptz = supports_ptz(info.support_ext.as_ref());
                 devices.push(CloudDevice {
                     name: non_empty(info.name).unwrap_or_else(|| serial.clone()),
                     model: non_empty(info.device_type)
                         .or_else(|| non_empty(info.device_sub_category)),
                     firmware: non_empty(info.version),
                     online: info.status == Some(1),
-                    ptz: supports_ptz(info.support_ext.as_ref()),
+                    ptz,
+                    tap_to_point: ptz,
                     // Preset support is not read from the cloud in step 1.
                     presets: false,
                     local_ip,
@@ -751,6 +753,16 @@ impl CloudApi for HttpApi {
         speed: u8,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(self.ptz_impl(s, serial, dir, action, speed))
+    }
+
+    fn ptz_point<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        x: f64,
+        y: f64,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.ptz_point_impl(s, serial, x, y))
     }
 
     fn presets<'a>(
