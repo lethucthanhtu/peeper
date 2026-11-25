@@ -21,8 +21,10 @@
 //!   left behind. [`StreamManager::stop_all`] does that for every session (shutdown, EOF).
 //!
 //! `stream.ended` reasons: `offline` or `kicked` when the helper's stderr text says so (or the
-//! account is offline), else `error`. Helper stderr is read as one line, scrubbed of the
-//! session secrets and cut to 160 characters before it is logged or sent.
+//! account is offline), else `error`. Of the helper's stderr only the most useful line is kept
+//! (see [`pick_reason`]): the last `error:` line, else the last line that is not a known
+//! diagnostic such as `[ezviz-cas] integrity`. It is scrubbed of the session secrets and cut to
+//! 160 characters before it is logged or sent.
 //!
 //! Seek is a new `playback.open` with a new range; the core closes the old session.
 
@@ -78,7 +80,7 @@ const BACKOFF: [Duration; 3] = [
 const FAIL_WINDOW: Duration = Duration::from_secs(60);
 /// Longest helper stderr line kept, in characters.
 const MAX_REASON_CHARS: usize = 160;
-/// Bytes of helper stderr read for the first line.
+/// Longest helper stderr line read, in bytes; the rest of a longer line is dropped.
 const STDERR_READ: u64 = 512;
 /// Overlap in seconds subtracted when resuming a respawned playback helper.
 const PLAYBACK_RESPAWN_OVERLAP_SECS: i64 = 2;
@@ -304,7 +306,7 @@ impl Spawned {
         let stderr = child
             .stderr
             .take()
-            .map(|e| tokio::spawn(read_first_line(e, secrets)));
+            .map(|e| tokio::spawn(read_reason(e, secrets)));
         let last_ts = Arc::new(AtomicI64::new(-1));
         let stdout = if is_playback {
             child.stdout.take().map(|out| {
@@ -351,16 +353,82 @@ fn parse_progress(line: &str) -> Option<i64> {
     s.parse::<i64>().ok()
 }
 
-/// Reads the first line of stderr (bounded), drains the rest, and returns it scrubbed.
-async fn read_first_line(stderr: ChildStderr, secrets: Vec<SecretString>) -> String {
+/// Whether a helper stderr line is a known diagnostic, never the reason it failed.
+fn is_diagnostic(line: &str) -> bool {
+    let l = line.trim();
+    l.is_empty() || l.starts_with("[ezviz-cas]") || l.starts_with("progress ")
+}
+
+/// Keeps the more useful of two helper stderr lines as they arrive: an `error:` line beats any
+/// other line and a later line beats an earlier one of the same kind; a diagnostic never
+/// replaces a real line. Returns the line with any `error:` prefix removed.
+fn pick_reason(best: &mut Option<(bool, String)>, line: &str) {
+    let line = line.trim();
+    if is_diagnostic(line) {
+        if best.is_none() && !line.is_empty() {
+            // Only a diagnostic so far: better than nothing, but weaker than any real line.
+            *best = Some((false, String::new()));
+        }
+        return;
+    }
+    let (is_error, text) = match line.strip_prefix("error:") {
+        Some(rest) => (true, rest.trim().to_string()),
+        None => (false, line.to_string()),
+    };
+    if best
+        .as_ref()
+        .is_none_or(|(had_error, _)| is_error || !had_error)
+    {
+        *best = Some((is_error, text));
+    }
+}
+
+/// The most useful line of a whole helper stderr text, scrubbed (see [`pick_reason`]).
+fn reason_of(stderr: &[u8], secrets: &[SecretString]) -> String {
+    let mut best = None;
+    for line in stderr.split(|b| *b == b'\n') {
+        pick_reason(&mut best, &scrub_line(line, secrets));
+    }
+    best.map(|(_, t)| t).unwrap_or_default()
+}
+
+/// One line scrubbed of secrets before it is looked at; the length cap applies to the result.
+fn scrub_line(raw: &[u8], secrets: &[SecretString]) -> String {
+    let mut s = String::from_utf8_lossy(raw).into_owned();
+    for secret in secrets {
+        let secret = secret.expose_secret();
+        if !secret.is_empty() {
+            s = s.replace(secret, "***");
+        }
+    }
+    s
+}
+
+/// Reads helper stderr until it closes, each line bounded to [`STDERR_READ`] bytes, and returns
+/// the most useful line scrubbed (see [`pick_reason`]).
+async fn read_reason(stderr: ChildStderr, secrets: Vec<SecretString>) -> String {
     let mut r = BufReader::new(stderr);
+    let mut best = None;
     let mut line = Vec::new();
-    let _ = (&mut r)
-        .take(STDERR_READ)
-        .read_until(b'\n', &mut line)
-        .await;
-    let _ = tokio::io::copy(&mut r, &mut tokio::io::sink()).await;
-    scrub(&line, &secrets)
+    loop {
+        line.clear();
+        match (&mut r)
+            .take(STDERR_READ)
+            .read_until(b'\n', &mut line)
+            .await
+        {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if line.last() != Some(&b'\n') && line.len() as u64 == STDERR_READ {
+            // Over-long line: drop the rest of it.
+            let mut rest = Vec::new();
+            let _ = r.read_until(b'\n', &mut rest).await;
+        }
+        pick_reason(&mut best, &scrub_line(&line, &secrets));
+    }
+    let text = best.map(|(_, t)| t).unwrap_or_default();
+    scrub(text.as_bytes(), &secrets)
 }
 
 /// Checks a pipe name the core sent: `\\.\pipe\camdeck-` and then letters, digits, `_` or `-`
@@ -906,8 +974,8 @@ impl StreamManager {
             .await
             .map_err(|_| helper_error("media helper failed"))?;
         if !out.status.success() {
-            let first = out.stderr.split(|b| *b == b'\n').next().unwrap_or_default();
-            let text = scrub(first, &secrets_of(&session, None));
+            let secrets = secrets_of(&session, None);
+            let text = scrub(reason_of(&out.stderr, &secrets).as_bytes(), &secrets);
             log(
                 "warn",
                 "media helper search failed",
@@ -1047,6 +1115,67 @@ mod tests {
             scrub(&[0xff, b'o', b'k'], &[]).trim_start_matches('\u{fffd}'),
             "ok"
         );
+    }
+
+    #[test]
+    fn stderr_keeps_the_most_useful_line() {
+        let secret: Vec<SecretString> = vec![SecretString::from("S3CRET".to_string())];
+        // The real failure: diagnostic first, error last.
+        let text = b"[ezviz-cas] integrity 0x2000\nerror: vtm start: connect refused\n";
+        assert_eq!(reason_of(text, &secret), "vtm start: connect refused");
+        // The last error line wins, a later plain line does not replace it.
+        let text = b"error: first\nerror: pagelist: denied (1234)\nsome trailing note\n";
+        assert_eq!(reason_of(text, &secret), "pagelist: denied (1234)");
+        // No error line: the last plain line.
+        assert_eq!(
+            reason_of(b"one\ncamera offline\n", &secret),
+            "camera offline"
+        );
+        // Only diagnostics: nothing, so the exit code is reported instead.
+        assert_eq!(reason_of(b"[ezviz-cas] integrity 0x2000\n", &secret), "");
+        assert_eq!(reason_of(b"", &secret), "");
+        // Secrets never survive, also when they sit in the chosen line.
+        assert_eq!(
+            reason_of(
+                b"[ezviz-cas] integrity 0x2000\nerror: token S3CRET bad\n",
+                &secret
+            ),
+            "token *** bad"
+        );
+    }
+
+    #[tokio::test]
+    async fn helper_reason_skips_the_integrity_line() {
+        // A helper that prints the diagnostic line first and its error last, like the real one.
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = Command::new("cmd");
+            c.args([
+                "/C",
+                "echo [ezviz-cas] integrity 0x2000 1>&2 & echo error: vtm start: refused SID-9 1>&2 & exit /b 1",
+            ]);
+            c.creation_flags(CREATE_NO_WINDOW);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = Command::new("sh");
+            c.args([
+                "-c",
+                "echo '[ezviz-cas] integrity 0x2000' >&2; echo 'error: vtm start: refused SID-9' >&2; exit 1",
+            ]);
+            c
+        };
+        let child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let secrets = vec![SecretString::from("SID-9".to_string())];
+        let mut run = Spawned::new(child, secrets, false);
+        let _ = run.child.wait().await;
+        assert_eq!(run.finish_streams().await, "vtm start: refused ***");
     }
 
     #[test]

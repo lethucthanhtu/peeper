@@ -189,9 +189,15 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         .into_iter()
         .next()
         .ok_or("no VTDU token")?;
+    // A failed key lookup is not fatal (most cameras stream unencrypted), but its stage and
+    // code are kept so an encrypted stream can say why it has no key.
+    let mut key_err = None;
     let key = match req.key.clone() {
         Some(k) => Some(k),
-        None => cloud.encrypt_key(&res.serial).ok(),
+        None => cloud
+            .encrypt_key(&res.serial)
+            .map_err(|e| key_err = Some(cloud_err("encryptkey", e)))
+            .ok(),
     };
     let url = match &range {
         None => live_url(&server, &res, &token, req.stream, now_ms()),
@@ -212,6 +218,15 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         range.as_ref(),
         key.as_ref(),
     )
+    .map_err(|e| with_key_error(e, key_err.as_deref()))
+}
+
+/// Adds the failed key lookup to an encryption key error, so the bridge log shows its code.
+fn with_key_error(e: String, key_err: Option<&str>) -> String {
+    match key_err {
+        Some(k) if e.starts_with("encryption key") => format!("{e} ({k})"),
+        _ => e,
+    }
 }
 
 fn open_out(req: &Request) -> Result<Box<dyn Write>, String> {
@@ -315,6 +330,20 @@ mod tests {
         )
         .unwrap();
         assert!(!format!("{:?}", u.vtm_url).contains("TOKEN123"));
+    }
+
+    #[test]
+    fn key_lookup_failure_is_named_only_on_key_errors() {
+        let k = Some("encryptkey: denied (20002)");
+        assert_eq!(
+            with_key_error("encryption key wrong or missing".into(), k),
+            "encryption key wrong or missing (encryptkey: denied (20002))"
+        );
+        assert_eq!(with_key_error("vtm: connect failed".into(), k), "vtm: connect failed");
+        assert_eq!(
+            with_key_error("encryption key wrong or missing".into(), None),
+            "encryption key wrong or missing"
+        );
     }
 
     #[test]

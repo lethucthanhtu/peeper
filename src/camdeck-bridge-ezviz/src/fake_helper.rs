@@ -196,10 +196,12 @@ fn search_json(begin: i64, end: i64) -> String {
 /// Runs the fake helper with the helper's own argv (`live`, `playback --begin B --end E` or
 /// `search --begin B --end E`). Returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    // The real helper prints a diagnostic line first and its error last, like this.
+    eprintln!("[ezviz-cas] integrity 0x2000");
     match run_inner(args) {
         Ok(()) => 0,
         Err((code, msg)) => {
-            eprintln!("{msg}");
+            eprintln!("error: {msg}");
             code
         }
     }
