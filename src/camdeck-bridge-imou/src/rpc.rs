@@ -121,7 +121,7 @@ fn capabilities() -> Value {
         "ptz": { "continuous": true, "presets": true },
         "snapshot": false,
         "audio": { "listen": true, "talk": false },
-        "playback": { "sd": true, "cloud": false },
+        "playback": { "sd": true, "cloud": true },
         "events": { "kinds": ["motion", "person", "vehicle", "sound"] },
         "privacy": true,
         "siren": true,
@@ -351,12 +351,15 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
             let p: DeviceIdParams = parse(method, params)?;
             to_json(&crate::maintenance::storage(&ctx.accounts, &p.device_id).await?)
         }
+        m::PLAYBACK_LIST => {
+            let p: m::PlaybackListParams = parse(method, params)?;
+            to_json(&crate::playback::list(&ctx.accounts, p).await?)
+        }
         m::PTZ_POINT
         | m::PTZ_PRESETS_SET
         | m::PTZ_PRESETS_REMOVE
         | m::SNAPSHOT_GET
         | m::AUDIO_TALK_OPEN
-        | m::PLAYBACK_LIST
         | m::PLAYBACK_OPEN => Err(not_supported(method)),
         _ => Err(method_not_found(method)),
     }

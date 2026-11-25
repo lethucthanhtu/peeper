@@ -155,9 +155,11 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                 listen: true,
                 talk: false,
             }),
+            // `CloudStorage` says the camera can record to the cloud; whether the plan is
+            // active is only known when the list call answers.
             playback: Some(PlaybackCaps {
                 sd: true,
-                cloud: false,
+                cloud: has_token("cloudstorage"),
             }),
             events: Some(EventCaps {
                 kinds: vec![

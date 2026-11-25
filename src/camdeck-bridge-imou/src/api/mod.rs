@@ -168,6 +168,13 @@ pub struct CloudAlarm {
     pub pic_url: Option<String>,
 }
 
+/// One cloud recording, in Unix seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudRecord {
+    pub start_unix: i64,
+    pub stop_unix: i64,
+}
+
 /// An alarm picture still.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AlarmPicture {
@@ -312,6 +319,17 @@ pub trait CloudApi: Send + Sync + 'static {
         _s: &'a Session,
         _serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<StorageCard>, ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
+    /// Lists the cloud recordings between two Unix times (`queryCloudRecords`).
+    fn cloud_records<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+        _begin: i64,
+        _end: i64,
+    ) -> BoxFut<'a, Result<Vec<CloudRecord>, ApiError>> {
         Box::pin(async { Err(ApiError::NotSupported) })
     }
 }

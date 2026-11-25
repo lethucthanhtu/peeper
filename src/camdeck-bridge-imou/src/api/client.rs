@@ -21,9 +21,10 @@ use super::models::{
 use super::sign::sign_request;
 use super::{
     AlarmPicture, ApiError, BoxFut, CloudAlarm, CloudApi, CloudChannel, CloudDevice, CloudPreset,
-    DAILY_TOKEN_LIMIT, DEFAULT_API_HOST, Session, account_id_for,
+    CloudRecord, DAILY_TOKEN_LIMIT, DEFAULT_API_HOST, Session, account_id_for,
 };
 
+mod cloud;
 mod maintenance;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -680,5 +681,15 @@ impl CloudApi for HttpApi {
         serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<StorageCard>, ApiError>> {
         Box::pin(self.storage_impl(s, serial))
+    }
+
+    fn cloud_records<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        begin: i64,
+        end: i64,
+    ) -> BoxFut<'a, Result<Vec<CloudRecord>, ApiError>> {
+        Box::pin(self.cloud_records_impl(s, serial, begin, end))
     }
 }

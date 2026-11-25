@@ -484,3 +484,59 @@ async fn ptz_point_is_not_supported_and_unflagged() {
         .unwrap_err();
     assert_eq!(code, camdeck_bridge::proto::codes::NOT_SUPPORTED);
 }
+
+#[tokio::test]
+async fn cloud_recordings_are_listed_but_not_played() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+    let init = client.initialize().await;
+    assert_eq!(init["capabilities"]["playback"]["cloud"], true);
+    let (account_id, _creds) = client.login_and_connect().await;
+    let list = client
+        .call(m::DEVICES_LIST, json!({"accountId": account_id}))
+        .await
+        .expect("devices.list succeeds");
+    let caps = |id: &str| {
+        list["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == id)
+            .expect("listed")["capabilities"]
+            .clone()
+    };
+    assert_eq!(caps(CRUISER_CAM)["playback"]["cloud"], true);
+    assert_eq!(caps(CUE_CAM)["playback"]["cloud"], false);
+    // No SD playback to remux, so no clip export.
+    assert_ne!(caps(CRUISER_CAM)["clipExport"], true);
+
+    let range = |id: &str, source: &str| {
+        json!({"deviceId": id, "source": source,
+               "from": "2025-01-01T00:00:00Z", "to": "2025-01-01T01:00:00Z"})
+    };
+    let got = client
+        .call(m::PLAYBACK_LIST, range(CRUISER_CAM, "cloud"))
+        .await
+        .expect("cloud list");
+    assert_eq!(
+        got,
+        json!({"segments": [
+            {"from": "2025-01-01T00:10:00Z", "to": "2025-01-01T00:10:30Z"},
+            {"from": "2025-01-01T00:40:00Z", "to": "2025-01-01T00:41:00Z"},
+        ]})
+    );
+    for params in [range(CRUISER_CAM, "sd"), range(CUE_CAM, "cloud")] {
+        let (code, _) = client.call(m::PLAYBACK_LIST, params).await.unwrap_err();
+        assert_eq!(code, NOT_SUPPORTED);
+    }
+    let (code, _) = client
+        .call(m::PLAYBACK_LIST, range(CRUISER_CAM, "tape"))
+        .await
+        .unwrap_err();
+    assert_eq!(code, INVALID_PARAMS);
+    let (code, _) = client
+        .call(m::PLAYBACK_OPEN, range(CRUISER_CAM, "cloud"))
+        .await
+        .unwrap_err();
+    assert_eq!(code, NOT_SUPPORTED);
+}

@@ -18,6 +18,7 @@ pub mod alarms;
 pub mod api;
 pub mod devices;
 pub mod maintenance;
+pub mod playback;
 pub mod ptz;
 pub mod rpc;
 pub mod session;

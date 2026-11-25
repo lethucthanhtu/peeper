@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::alarms::{AlarmBook, AlarmRecord, POLL_INITIAL, next_interval};
-use crate::api::{ApiError, BoxFut, CloudApi, CloudPreset, Session, mask_app_id};
+use crate::api::{ApiError, BoxFut, CloudApi, CloudPreset, CloudRecord, Session, mask_app_id};
 use crate::devices::{Delta, DeviceBook, POLL_EVERY, serial_of};
 use crate::log::log;
 use crate::ptz::PtzSink;
@@ -643,6 +643,21 @@ impl Accounts {
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
             Box::pin(async move { api.storage(&s, &serial).await })
+        })
+        .await
+    }
+
+    pub async fn cloud_records(
+        &self,
+        serial: &str,
+        begin: i64,
+        end: i64,
+    ) -> Result<Vec<CloudRecord>, ApiError> {
+        let account = self.account_for_serial(serial)?;
+        let serial = serial.to_string();
+        self.with_session(&account, move |api, s| {
+            let serial = serial.clone();
+            Box::pin(async move { api.cloud_records(&s, &serial, begin, end).await })
         })
         .await
     }

@@ -13,7 +13,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::{
     AlarmPicture, ApiError, BoxFut, CloudAlarm, CloudApi, CloudChannel, CloudDevice, CloudPreset,
-    DEFAULT_API_HOST, Session, account_id_for,
+    CloudRecord, DEFAULT_API_HOST, Session, account_id_for,
 };
 
 /// The fake account fixture format.
@@ -197,7 +197,7 @@ impl CloudApi for FakeApi {
                 model: Some("IPC-A42P-L".into()),
                 firmware: Some("V2.680.0000000.1.R".into()),
                 online: true,
-                abilities: "PT,PTZ,CloseCamera,Siren,WhiteLight,BreathingLight,NVM,MotionDetect,HeaderDetect,AiCar,SmartTracking,Audio,LocalStorage,Alarm".into(),
+                abilities: "PT,PTZ,CloseCamera,Siren,WhiteLight,BreathingLight,NVM,MotionDetect,HeaderDetect,AiCar,SmartTracking,Audio,LocalStorage,CloudStorage,Alarm".into(),
                 channels: vec![CloudChannel {
                     channel_id: "0".into(),
                     name: "Cruiser".into(),
@@ -411,6 +411,33 @@ impl CloudApi for FakeApi {
                 }
             };
             Ok(vec![card])
+        })
+    }
+
+    /// The cruiser has a cloud plan with three recordings (2025-01-01 00:10, 00:40 and
+    /// 03:13 UTC); every other camera has none.
+    fn cloud_records<'a>(
+        &'a self,
+        _s: &'a Session,
+        serial: &'a str,
+        _begin: i64,
+        _end: i64,
+    ) -> BoxFut<'a, Result<Vec<CloudRecord>, ApiError>> {
+        Box::pin(async move {
+            if serial != "9H03FA9PAZ5E821" {
+                return Err(ApiError::NotSupported);
+            }
+            Ok([
+                (1_735_690_200, 1_735_690_230),
+                (1_735_692_000, 1_735_692_060),
+                (1_735_700_000, 1_735_700_100),
+            ]
+            .into_iter()
+            .map(|(start_unix, stop_unix)| CloudRecord {
+                start_unix,
+                stop_unix,
+            })
+            .collect())
         })
     }
 }
