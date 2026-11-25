@@ -174,6 +174,30 @@ async fn full_lifecycle_and_settings_flow() {
     assert_eq!(cruiser["capabilities"]["ptz"]["continuous"], true);
     assert_eq!(cruiser["capabilities"]["privacy"], true);
     assert_eq!(cruiser["capabilities"]["siren"], true);
+    assert!(
+        !cruiser["capabilities"]["detectionSensitivity"]
+            .as_bool()
+            .unwrap_or(false)
+    );
+    assert_eq!(cruiser["capabilities"]["humanDetection"], true);
+    assert_eq!(cruiser["capabilities"]["vehicleDetection"], true);
+    assert_eq!(cruiser["capabilities"]["nightVision"], true);
+    assert_eq!(
+        cruiser["capabilities"]["nightVisionModes"],
+        json!(["smart", "color", "ir", "off"])
+    );
+    let cue = devices.iter().find(|d| d["id"] == CUE_CAM).unwrap();
+    for absent in [
+        "detectionSensitivity",
+        "humanDetection",
+        "vehicleDetection",
+        "nightVision",
+    ] {
+        assert!(
+            !cue["capabilities"][absent].as_bool().unwrap_or(false),
+            "{absent}"
+        );
+    }
 
     // Settings get: Privacy
     let get_priv = client
@@ -206,7 +230,7 @@ async fn full_lifecycle_and_settings_flow() {
         .expect("settings.set siren succeeds");
     assert_eq!(set_siren["value"], true);
 
-    // Settings set: Night vision mode to fullColor
+    // Settings set: Night vision mode to fullColor (canonicalizes to "color")
     let set_night = client
         .call(
             m::SETTINGS_SET,
@@ -214,7 +238,59 @@ async fn full_lifecycle_and_settings_flow() {
         )
         .await
         .expect("settings.set nightVision succeeds");
-    assert_eq!(set_night["value"], "fullColor");
+    assert_eq!(set_night["value"], "color");
+
+    // Settings set: Invalid night vision mode fails with INVALID_PARAMS (-32602)
+    let bad_nv = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "nightVision", "value": "ultraviolet"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_nv.0, INVALID_PARAMS);
+
+    // Settings get/set: Human and vehicle detection round trip
+    assert_eq!(
+        client
+            .call(
+                m::SETTINGS_GET,
+                json!({"deviceId": CRUISER_CAM, "key": "humanDetection"})
+            )
+            .await
+            .unwrap()["value"],
+        true
+    );
+    assert_eq!(
+        client
+            .call(
+                m::SETTINGS_SET,
+                json!({"deviceId": CRUISER_CAM, "key": "humanDetection", "value": false})
+            )
+            .await
+            .unwrap()["value"],
+        false
+    );
+    assert_eq!(
+        client
+            .call(
+                m::SETTINGS_SET,
+                json!({"deviceId": CRUISER_CAM, "key": "vehicleDetection", "value": true})
+            )
+            .await
+            .unwrap()["value"],
+        true
+    );
+
+    // Detection sensitivity is not supported on Imou
+    let no_sens = client
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": CRUISER_CAM, "key": "detectionSensitivity"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(no_sens.0, NOT_SUPPORTED);
 
     // Settings set: Invalid value type fails with INVALID_PARAMS (-32602)
     let bad_type = client
@@ -278,4 +354,38 @@ async fn full_lifecycle_and_settings_flow() {
         .call(m::SHUTDOWN, Value::Null)
         .await
         .expect("shutdown succeeds");
+}
+
+#[tokio::test(start_paused = true)]
+async fn siren_auto_stops_after_alarm_duration() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+    client.initialize().await;
+    let (_account_id, _creds) = client.login_and_connect().await;
+
+    let get = json!({"deviceId": CRUISER_CAM, "key": "siren"});
+    client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "siren", "value": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        client.call(m::SETTINGS_GET, get.clone()).await.unwrap()["value"],
+        true
+    );
+
+    tokio::time::advance(Duration::from_secs(15)).await;
+    assert_eq!(
+        client.call(m::SETTINGS_GET, get.clone()).await.unwrap()["value"],
+        true
+    );
+
+    // Imou sirenStart uses duration=30 s; past 30 s the indicator expires to false.
+    tokio::time::advance(Duration::from_secs(20)).await;
+    assert_eq!(
+        client.call(m::SETTINGS_GET, get).await.unwrap()["value"],
+        false
+    );
 }

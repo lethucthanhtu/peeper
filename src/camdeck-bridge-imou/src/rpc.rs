@@ -28,7 +28,7 @@ use crate::api::{BoxFut, CloudApi};
 use crate::devices::{device_id, serial_of};
 use crate::ptz::{PtzController, clamp_timeout, plan_operation};
 use crate::session::{Accounts, Notify, rpc_err};
-use crate::settings::{ensure_supported, ensure_type};
+use crate::settings::{SirenTracker, canonical_night_vision, ensure_supported, ensure_type};
 use crate::stream::StreamManager;
 
 /// The newest protocol version this bridge speaks.
@@ -56,6 +56,7 @@ struct ImouBridge {
     accounts: Arc<Accounts>,
     ptz: PtzController,
     streams: StreamManager,
+    siren: SirenTracker,
     pollers: StdMutex<Vec<JoinHandle<()>>>,
     observer: StdMutex<Option<JoinHandle<()>>>,
 }
@@ -104,6 +105,7 @@ impl ImouBridge {
         Arc::new(Self {
             ptz: PtzController::new(accounts.clone(), observer),
             streams: StreamManager::new(),
+            siren: SirenTracker::default(),
             accounts,
             pollers: StdMutex::new(pollers),
             observer: StdMutex::new(observer_task),
@@ -125,7 +127,9 @@ fn capabilities() -> Value {
         "siren": true,
         "alarmLight": true,
         "nightVision": true,
-        "detectionSensitivity": true,
+        "nightVisionModes": ["smart", "color", "ir", "off"],
+        "humanDetection": true,
+        "vehicleDetection": true,
         "tracking": true,
         "deviceSettings": {
             "statusLed": true
@@ -270,11 +274,14 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
             let serial =
                 serial_of(&p.device_id).ok_or_else(|| invalid_params("unknown deviceId"))?;
             ensure_supported(&device.capabilities.controls, p.key)?;
-            let val = ctx
-                .accounts
-                .get_setting(serial, p.key)
-                .await
-                .map_err(|e| rpc_err(&e))?;
+            let val = if p.key == m::SettingKey::Siren {
+                m::SettingValue::Switch(ctx.siren.is_active(serial))
+            } else {
+                ctx.accounts
+                    .get_setting(serial, p.key)
+                    .await
+                    .map_err(|e| rpc_err(&e))?
+            };
             to_json(&SettingResult {
                 key: p.key,
                 value: val,
@@ -287,11 +294,22 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
                 serial_of(&p.device_id).ok_or_else(|| invalid_params("unknown deviceId"))?;
             ensure_supported(&device.capabilities.controls, p.key)?;
             ensure_type(p.key, &p.value)?;
+            if p.key == m::SettingKey::NightVision
+                && let m::SettingValue::Mode(ref mode) = p.value
+                && canonical_night_vision(mode).is_none()
+            {
+                return Err(invalid_params("unknown night vision mode"));
+            }
             let val = ctx
                 .accounts
                 .set_setting(serial, p.key, &p.value)
                 .await
                 .map_err(|e| rpc_err(&e))?;
+            if p.key == m::SettingKey::Siren
+                && let m::SettingValue::Switch(on) = val
+            {
+                ctx.siren.set(serial, on);
+            }
             to_json(&SettingResult {
                 key: p.key,
                 value: val,

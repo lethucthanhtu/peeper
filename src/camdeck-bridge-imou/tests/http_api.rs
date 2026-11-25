@@ -237,3 +237,171 @@ async fn settings_privacy_and_siren() {
         .unwrap();
     assert_eq!(siren_val, SettingValue::Switch(true));
 }
+
+#[tokio::test]
+async fn night_vision_get_and_set_match_openapi_shape_and_map_modes() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getNightVisionMode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "mode": "Intelligent", "modes": ["Intelligent", "FullColor", "Infrared", "Off"] }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/setNightVisionMode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    let cur = api
+        .get_setting(&s, "9H03FA9PAZ5E821", SettingKey::NightVision)
+        .await
+        .unwrap();
+    assert_eq!(cur, SettingValue::Mode("smart".into()));
+
+    let updated = api
+        .set_setting(
+            &s,
+            "9H03FA9PAZ5E821",
+            SettingKey::NightVision,
+            &SettingValue::Mode("color".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated, SettingValue::Mode("color".into()));
+
+    // Verify request payload sent Imou mode name "FullColor".
+    let reqs = server.received_requests().await.unwrap();
+    let set_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_eq!(set_body["params"]["mode"], "FullColor");
+    assert_eq!(set_body["params"]["channelId"], "0");
+    assert_eq!(set_body["params"]["deviceId"], "9H03FA9PAZ5E821");
+
+    // Error response maps to DeviceOffline.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/setNightVisionMode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "DV1007", "msg": "device offline" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let err = api
+        .set_setting(
+            &s,
+            "9H03FA9PAZ5E821",
+            SettingKey::NightVision,
+            &SettingValue::Mode("ir".into()),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::DeviceOffline));
+}
+
+#[tokio::test]
+async fn human_and_vehicle_detection_use_device_camera_status_and_sensitivity_is_unsupported() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getDeviceCameraStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success", "data": { "status": "on" } }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/setDeviceCameraStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    assert_eq!(
+        api.get_setting(&s, "9H03FA9PAZ5E821", SettingKey::HumanDetection)
+            .await
+            .unwrap(),
+        SettingValue::Switch(true)
+    );
+    assert_eq!(
+        api.get_setting(&s, "9H03FA9PAZ5E821", SettingKey::VehicleDetection)
+            .await
+            .unwrap(),
+        SettingValue::Switch(true)
+    );
+    assert_eq!(
+        api.set_setting(
+            &s,
+            "9H03FA9PAZ5E821",
+            SettingKey::HumanDetection,
+            &SettingValue::Switch(false)
+        )
+        .await
+        .unwrap(),
+        SettingValue::Switch(false)
+    );
+    assert_eq!(
+        api.set_setting(
+            &s,
+            "9H03FA9PAZ5E821",
+            SettingKey::VehicleDetection,
+            &SettingValue::Switch(true)
+        )
+        .await
+        .unwrap(),
+        SettingValue::Switch(true)
+    );
+
+    let reqs = server.received_requests().await.unwrap();
+    let human_get: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    let vehicle_get: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    let human_set: serde_json::Value = serde_json::from_slice(&reqs[2].body).unwrap();
+    let vehicle_set: serde_json::Value = serde_json::from_slice(&reqs[3].body).unwrap();
+    assert_eq!(human_get["params"]["enableType"], "headerDetect");
+    assert_eq!(vehicle_get["params"]["enableType"], "aiCar");
+    assert_eq!(human_set["params"]["enableType"], "headerDetect");
+    assert_eq!(human_set["params"]["enable"], false);
+    assert_eq!(vehicle_set["params"]["enableType"], "aiCar");
+    assert_eq!(vehicle_set["params"]["enable"], true);
+
+    // Detection sensitivity is not exposed by Imou Open Platform and sends no request.
+    assert!(matches!(
+        api.get_setting(&s, "9H03FA9PAZ5E821", SettingKey::DetectionSensitivity)
+            .await,
+        Err(ApiError::NotSupported)
+    ));
+    assert!(matches!(
+        api.set_setting(
+            &s,
+            "9H03FA9PAZ5E821",
+            SettingKey::DetectionSensitivity,
+            &SettingValue::Level(4)
+        )
+        .await,
+        Err(ApiError::NotSupported)
+    ));
+    assert_eq!(server.received_requests().await.unwrap().len(), 4);
+}

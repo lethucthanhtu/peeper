@@ -49,6 +49,8 @@ struct CameraSettingsState {
     siren: bool,
     alarm_light: bool,
     night_vision: String,
+    human_detection: bool,
+    vehicle_detection: bool,
     status_led: bool,
     tracking: bool,
 }
@@ -59,7 +61,9 @@ impl Default for CameraSettingsState {
             privacy: false,
             siren: false,
             alarm_light: false,
-            night_vision: "auto".into(),
+            night_vision: "smart".into(),
+            human_detection: true,
+            vehicle_detection: false,
             status_led: true,
             tracking: false,
         }
@@ -182,7 +186,7 @@ impl CloudApi for FakeApi {
                 model: Some("IPC-A42P-L".into()),
                 firmware: Some("V2.680.0000000.1.R".into()),
                 online: true,
-                abilities: "PT,PTZ,CloseCamera,Siren,WhiteLight,BreathingLight,NightVision,MotionDetect,SmartTracking,Audio,LocalStorage,Alarm".into(),
+                abilities: "PT,PTZ,CloseCamera,Siren,WhiteLight,BreathingLight,NVM,MotionDetect,HeaderDetect,AiCar,SmartTracking,Audio,LocalStorage,Alarm".into(),
                 channels: vec![CloudChannel {
                     channel_id: "0".into(),
                     name: "Cruiser".into(),
@@ -198,8 +202,7 @@ impl CloudApi for FakeApi {
                 model: Some("IPC-C22E".into()),
                 firmware: Some("V2.600.0000000.1.R".into()),
                 online: true,
-                abilities: "CloseCamera,Siren,BreathingLight,NightVision,Audio,LocalStorage,Alarm"
-                    .into(),
+                abilities: "CloseCamera,Siren,BreathingLight,Audio,LocalStorage,Alarm".into(),
                 channels: vec![CloudChannel {
                     channel_id: "0".into(),
                     name: "Cue".into(),
@@ -270,9 +273,10 @@ impl CloudApi for FakeApi {
                 SettingKey::Siren => Ok(SettingValue::Switch(state.siren)),
                 SettingKey::AlarmLight => Ok(SettingValue::Switch(state.alarm_light)),
                 SettingKey::NightVision => Ok(SettingValue::Mode(state.night_vision.clone())),
+                SettingKey::HumanDetection => Ok(SettingValue::Switch(state.human_detection)),
+                SettingKey::VehicleDetection => Ok(SettingValue::Switch(state.vehicle_detection)),
                 SettingKey::StatusLed => Ok(SettingValue::Switch(state.status_led)),
                 SettingKey::Tracking => Ok(SettingValue::Switch(state.tracking)),
-                SettingKey::DetectionSensitivity => Ok(SettingValue::Level(3)),
                 _ => Err(ApiError::NotSupported),
             }
         })
@@ -302,8 +306,18 @@ impl CloudApi for FakeApi {
                     Ok(SettingValue::Switch(*v))
                 }
                 (SettingKey::NightVision, SettingValue::Mode(m)) => {
-                    state.night_vision = m.clone();
-                    Ok(SettingValue::Mode(m.clone()))
+                    let canonical = crate::settings::canonical_night_vision(m)
+                        .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
+                    state.night_vision = canonical.to_string();
+                    Ok(SettingValue::Mode(canonical.to_string()))
+                }
+                (SettingKey::HumanDetection, SettingValue::Switch(v)) => {
+                    state.human_detection = *v;
+                    Ok(SettingValue::Switch(*v))
+                }
+                (SettingKey::VehicleDetection, SettingValue::Switch(v)) => {
+                    state.vehicle_detection = *v;
+                    Ok(SettingValue::Switch(*v))
                 }
                 (SettingKey::StatusLed, SettingValue::Switch(v)) => {
                     state.status_led = *v;

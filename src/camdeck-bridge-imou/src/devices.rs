@@ -39,17 +39,44 @@ pub fn serial_of(device_id: &str) -> Option<&str> {
 /// Converts a cloud device to the wire representation.
 #[must_use]
 pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
-    let lower_abilities = d.abilities.to_ascii_lowercase();
-    let has = |kw: &str| lower_abilities.contains(kw);
+    let mut tokens: Vec<String> = d
+        .abilities
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    for ch in &d.channels {
+        tokens.extend(
+            ch.abilities
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty()),
+        );
+    }
+    let has_token = |kw: &str| tokens.iter().any(|t| t == kw);
 
-    let has_ptz = has("pt") || has("ptz");
-    let has_privacy = has("closecamera") || has("privacy");
-    let has_siren = has("siren") || has("soundalarm");
-    let has_light = has("whitelight") || has("alarmlight");
-    let has_night = has("nightvision") || has("fullcolor") || has("smartnight");
-    let has_sensitivity = has("motiondetect") || has("pir");
-    let has_tracking = has("smarttracking") || has("track");
-    let has_led = has("breathinglight") || has("statusled");
+    let has_ptz = has_token("pt") || has_token("ptz");
+    let has_privacy = has_token("closecamera") || has_token("privacy");
+    let has_siren = has_token("siren") || has_token("soundalarm");
+    let has_light = has_token("whitelight") || has_token("alarmlight");
+    let has_night = has_token("nvm")
+        || has_token("nightvision")
+        || has_token("fullcolor")
+        || has_token("smartnight");
+    // Imou Open Platform (pyimouapi / imouapi) does not expose a verified motion-detection
+    // sensitivity write API, so detectionSensitivity stays false.
+    let has_sensitivity = false;
+    let has_human = has_token("headerdetect")
+        || has_token("aihuman")
+        || has_token("smdh")
+        || has_token("smdhuman")
+        || has_token("aihumancar");
+    let has_vehicle = has_token("aicar")
+        || has_token("smdv")
+        || has_token("smdvehicle")
+        || has_token("aihumancar");
+    let has_tracking = has_token("smarttrack") || has_token("smarttracking") || has_token("track");
+    let has_led = has_token("breathinglight") || has_token("statusled");
 
     let ptz = if has_ptz {
         Some(PtzCaps {
@@ -63,13 +90,27 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
         None
     };
 
+    let night_vision_modes = if has_night {
+        vec![
+            "smart".to_string(),
+            "color".to_string(),
+            "ir".to_string(),
+            "off".to_string(),
+        ]
+    } else {
+        Vec::new()
+    };
+
     let controls = ControlCaps {
         privacy: has_privacy,
         siren: has_siren,
         alarm_light: has_light,
         image_flip: false,
         night_vision: has_night,
+        night_vision_modes,
         detection_sensitivity: has_sensitivity,
+        human_detection: has_human,
+        vehicle_detection: has_vehicle,
         defence_mode: false,
         tracking: has_tracking,
         device_settings: if has_led {

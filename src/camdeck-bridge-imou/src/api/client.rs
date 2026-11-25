@@ -391,9 +391,40 @@ impl CloudApi for HttpApi {
         key: SettingKey,
     ) -> BoxFut<'a, Result<SettingValue, ApiError>> {
         Box::pin(async move {
+            let status_switch = |enable_type: &'static str| async move {
+                let url = self.resolve_url(&s.api_domain, "openapi/getDeviceCameraStatus");
+                let params = json!({
+                    "token": s.access_token.expose_secret(),
+                    "deviceId": serial,
+                    "channelId": "0",
+                    "enableType": enable_type,
+                });
+                let data: serde_json::Value = self
+                    .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                    .await?;
+                let enabled = data
+                    .pointer("/enable")
+                    .and_then(serde_json::Value::as_bool)
+                    .or_else(|| {
+                        data.pointer("/status")
+                            .and_then(serde_json::Value::as_str)
+                            .map(|st| {
+                                st.eq_ignore_ascii_case(enable_type) || st == "on" || st == "1"
+                            })
+                    })
+                    .unwrap_or(false);
+                Ok(SettingValue::Switch(enabled))
+            };
             match key {
-                SettingKey::Privacy => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/getDeviceCameraStatus");
+                SettingKey::Privacy => status_switch("closeCamera").await,
+                SettingKey::HumanDetection => status_switch("headerDetect").await,
+                SettingKey::VehicleDetection => status_switch("aiCar").await,
+                SettingKey::Tracking => status_switch("smartTrack").await,
+                SettingKey::AlarmLight => status_switch("whiteLight").await,
+                SettingKey::StatusLed => status_switch("breathingLight").await,
+                SettingKey::Siren => Ok(SettingValue::Switch(false)),
+                SettingKey::NightVision => {
+                    let url = self.resolve_url(&s.api_domain, "openapi/getNightVisionMode");
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -401,25 +432,18 @@ impl CloudApi for HttpApi {
                     });
                     let data: serde_json::Value = self
                         .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
-                        .await
-                        .unwrap_or_default();
-                    let enabled = data
-                        .pointer("/enable")
-                        .and_then(serde_json::Value::as_bool)
-                        .or_else(|| {
-                            data.pointer("/status")
-                                .and_then(serde_json::Value::as_str)
-                                .map(|s| s.eq_ignore_ascii_case("closeCamera") || s == "on")
-                        })
-                        .unwrap_or(false);
-                    Ok(SettingValue::Switch(enabled))
+                        .await?;
+                    let raw = data
+                        .pointer("/mode")
+                        .and_then(serde_json::Value::as_str)
+                        .ok_or_else(|| {
+                            ApiError::Protocol("missing mode in getNightVisionMode".into())
+                        })?;
+                    let mode = crate::settings::canonical_night_vision(raw).ok_or_else(|| {
+                        ApiError::Protocol(format!("unknown Imou night vision mode {raw:?}"))
+                    })?;
+                    Ok(SettingValue::Mode(mode.to_string()))
                 }
-                SettingKey::Siren => Ok(SettingValue::Switch(false)),
-                SettingKey::AlarmLight => Ok(SettingValue::Switch(false)),
-                SettingKey::StatusLed => Ok(SettingValue::Switch(true)),
-                SettingKey::NightVision => Ok(SettingValue::Mode("auto".into())),
-                SettingKey::DetectionSensitivity => Ok(SettingValue::Level(3)),
-                SettingKey::Tracking => Ok(SettingValue::Switch(false)),
                 _ => Err(ApiError::NotSupported),
             }
         })
@@ -440,8 +464,37 @@ impl CloudApi for HttpApi {
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
                         "channelId": "0",
+                        "enableType": "closeCamera",
                         "enable": enabled,
                         "status": if *enabled { "closeCamera" } else { "openCamera" }
+                    });
+                    let _: serde_json::Value = self
+                        .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                        .await?;
+                    Ok(SettingValue::Switch(*enabled))
+                }
+                (SettingKey::HumanDetection, SettingValue::Switch(enabled)) => {
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus");
+                    let params = json!({
+                        "token": s.access_token.expose_secret(),
+                        "deviceId": serial,
+                        "channelId": "0",
+                        "enableType": "headerDetect",
+                        "enable": enabled
+                    });
+                    let _: serde_json::Value = self
+                        .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                        .await?;
+                    Ok(SettingValue::Switch(*enabled))
+                }
+                (SettingKey::VehicleDetection, SettingValue::Switch(enabled)) => {
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus");
+                    let params = json!({
+                        "token": s.access_token.expose_secret(),
+                        "deviceId": serial,
+                        "channelId": "0",
+                        "enableType": "aiCar",
+                        "enable": enabled
                     });
                     let _: serde_json::Value = self
                         .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
@@ -481,17 +534,21 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*on))
                 }
                 (SettingKey::NightVision, SettingValue::Mode(mode)) => {
+                    let canonical = crate::settings::canonical_night_vision(mode)
+                        .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
+                    let vendor_mode = crate::settings::imou_night_vision(canonical)
+                        .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
                     let url = self.resolve_url(&s.api_domain, "openapi/setNightVisionMode");
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
                         "channelId": "0",
-                        "mode": mode
+                        "mode": vendor_mode
                     });
                     let _: serde_json::Value = self
                         .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
                         .await?;
-                    Ok(SettingValue::Mode(mode.clone()))
+                    Ok(SettingValue::Mode(canonical.to_string()))
                 }
                 (SettingKey::StatusLed, SettingValue::Switch(on)) => {
                     let url = self.resolve_url(&s.api_domain, "openapi/modifyBreathingLight");
