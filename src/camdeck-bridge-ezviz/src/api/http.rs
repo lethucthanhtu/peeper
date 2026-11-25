@@ -655,38 +655,58 @@ impl HttpApi {
             Some(&session.session_id),
         )?;
         let (status, bytes) = self.exec_capped(rb, MAX_ALARM_PICTURE_BYTES).await?;
-        if status == StatusCode::OK
-            && let Some(mime) = image_mime(&bytes)
-        {
+
+        // 1. Handle non-200 HTTP status FIRST — no decrypt attempt.
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::SessionExpired);
+        }
+        if status != StatusCode::OK {
+            // Try to parse EZVIZ error JSON body and map_code; if not JSON, treat as protocol error.
+            let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            return match (Reply { status, body }).code()? {
+                200 => Err(ApiError::Protocol(
+                    "alarm picture returned non-200 HTTP with code 200".into(),
+                )),
+                other => Err(map_code(other)),
+            };
+        }
+
+        // 2. status == 200: check if it's already a valid image.
+        if let Some(mime) = image_mime(&bytes) {
             return Ok(AlarmPicture { mime, bytes });
         }
 
-        // If we got something that isn't a valid image, and we have a key, try decrypting
+        // 3. status == 200 but not an image. Check if it's an EZVIZ error JSON with non-200 code.
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if let Ok(reply) = (Reply {
+            status,
+            body: body.clone(),
+        })
+        .code()
+            && reply != 200
+        {
+            // EZVIZ returned 200 HTTP but error code in JSON body — map it, don't decrypt.
+            return Err(map_code(reply));
+        }
+
+        // 4. status == 200, body is not an image and not an EZVIZ error JSON.
+        // If we have a key, try decrypting.
         if let Some(secret_value) = key {
             let verification_code = secret_value.secret;
             let aes_key = Self::derive_aes128_ecb_key(&verification_code);
             let decrypted = Self::try_decrypt_aes128_ecb(&bytes, &aes_key);
             if let Some(mime) = image_mime(&decrypted) {
-                return Ok(AlarmPicture { mime, bytes: decrypted });
+                return Ok(AlarmPicture {
+                    mime,
+                    bytes: decrypted,
+                });
             }
             // Decryption didn't produce a valid image - wrong key or not encrypted
             return Err(ApiError::EncryptionKeyWrong);
         }
 
-        // No key provided and not a valid image - encryption key missing
-        if status == StatusCode::OK {
-            return Err(ApiError::EncryptionKeyMissing);
-        }
-        if status == StatusCode::UNAUTHORIZED {
-            return Err(ApiError::SessionExpired);
-        }
-        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        match (Reply { status, body }).code()? {
-            200 => Err(ApiError::Protocol(
-                "alarm picture reply is not a PNG or JPEG".into(),
-            )),
-            other => Err(map_code(other)),
-        }
+        // 5. No key provided and not a valid image - encryption key missing
+        Err(ApiError::EncryptionKeyMissing)
     }
 }
 

@@ -540,7 +540,10 @@ async fn alarm_picture_fetches_jpeg_under_2mb_cap() {
 
     let api = api(&server);
     let s = session();
-    let pic = api.alarm_picture(&s, "/v3/alarm/picture", None).await.unwrap();
+    let pic = api
+        .alarm_picture(&s, "/v3/alarm/picture", None)
+        .await
+        .unwrap();
     assert_eq!(pic.mime, "image/jpeg");
     assert_eq!(pic.bytes, jpeg);
     server.verify().await;
@@ -737,8 +740,70 @@ async fn alarm_picture_plain_jpeg_works_without_key() {
 
     let api = api(&server);
     let s = session();
-    let pic = api.alarm_picture(&s, "/v3/alarm/picture", None).await.unwrap();
+    let pic = api
+        .alarm_picture(&s, "/v3/alarm/picture", None)
+        .await
+        .unwrap();
     assert_eq!(pic.mime, "image/jpeg");
     assert_eq!(pic.bytes, jpeg);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn alarm_picture_key_present_401_returns_session_expired() {
+    let server = MockServer::start().await;
+    let key = "ABCDEF";
+
+    Mock::given(method("GET"))
+        .and(path("/v3/alarm/picture"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({"meta": {"code": 401, "message": "unauthorized"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let secret_value = camdeck_bridge::proto::methods::SecretValue {
+        secret: key.to_string(),
+    };
+    let err = api
+        .alarm_picture(&s, "/v3/alarm/picture", Some(secret_value))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::SessionExpired));
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn alarm_picture_key_present_error_json_returns_mapped_error() {
+    let server = MockServer::start().await;
+    let key = "ABCDEF";
+
+    // HTTP 200 but EZVIZ error code in JSON body (2009 = device not reachable -> Vendor error)
+    Mock::given(method("GET"))
+        .and(path("/v3/alarm/picture"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"meta": {"code": 2009, "message": "device offline"}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let secret_value = camdeck_bridge::proto::methods::SecretValue {
+        secret: key.to_string(),
+    };
+    let err = api
+        .alarm_picture(&s, "/v3/alarm/picture", Some(secret_value))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Vendor { code } if code == "2009"));
     server.verify().await;
 }

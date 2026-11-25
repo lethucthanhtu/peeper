@@ -1305,7 +1305,8 @@ mod tests {
         assert_eq!(pic.mime, "image/png");
         assert_eq!(pic.bytes, FAKE_ALARM_PICTURE_PNG);
         assert!(matches!(
-            api.alarm_picture(&s, "https://example.com/x.png", None).await,
+            api.alarm_picture(&s, "https://example.com/x.png", None)
+                .await,
             Err(ApiError::NotSupported)
         ));
     }
