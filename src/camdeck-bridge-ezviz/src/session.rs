@@ -771,6 +771,7 @@ impl Accounts {
         &self,
         device_id_str: &str,
         alarm_id: &str,
+        key: Option<SecretValue>,
     ) -> Result<Value, ApiError> {
         let serial = serial_of(device_id_str).ok_or(ApiError::NotSupported)?;
         let url = lock(&self.alarms)
@@ -780,7 +781,8 @@ impl Accounts {
         let pic = self
             .with_session(&account, move |api, s| {
                 let url = url.clone();
-                Box::pin(async move { api.alarm_picture(&s, &url).await })
+                let key = key.clone();
+                Box::pin(async move { api.alarm_picture(&s, &url, key).await })
             })
             .await?;
         let result = SnapshotGetResult::Inline {
@@ -1379,6 +1381,7 @@ mod tests {
             &'a self,
             _s: &'a Session,
             _url: &'a str,
+            _key: Option<SecretValue>,
         ) -> BoxFut<'a, Result<crate::api::AlarmPicture, ApiError>> {
             Box::pin(async { Err(ApiError::NotSupported) })
         }

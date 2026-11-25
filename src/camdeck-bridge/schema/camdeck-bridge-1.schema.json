@@ -733,6 +733,17 @@
         "deviceId": {
           "description": "Device id.",
           "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional per-device encryption key / verification code (bp §8, §11)."
         }
       },
       "required": [

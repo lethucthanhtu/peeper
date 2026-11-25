@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
+use camdeck_bridge::proto::methods::SecretValue;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
@@ -840,6 +841,7 @@ impl CloudApi for FakeApi {
         &'a self,
         s: &'a Session,
         url: &'a str,
+        _key: Option<SecretValue>,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>> {
         Box::pin(async move {
             let mut st = self.st();
@@ -1299,11 +1301,11 @@ mod tests {
         let s = signed_in(&api).await;
         let alarms = api.alarms(&s, None).await.unwrap();
         let url = alarms[0].pic_url.as_deref().unwrap();
-        let pic = api.alarm_picture(&s, url).await.unwrap();
+        let pic = api.alarm_picture(&s, url, None).await.unwrap();
         assert_eq!(pic.mime, "image/png");
         assert_eq!(pic.bytes, FAKE_ALARM_PICTURE_PNG);
         assert!(matches!(
-            api.alarm_picture(&s, "https://example.com/x.png").await,
+            api.alarm_picture(&s, "https://example.com/x.png", None).await,
             Err(ApiError::NotSupported)
         ));
     }

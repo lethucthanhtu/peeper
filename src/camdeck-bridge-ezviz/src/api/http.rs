@@ -9,6 +9,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use aes::Aes128;
+use aes::cipher::generic_array::GenericArray;
+use aes::cipher::{BlockDecrypt, KeyInit};
+use camdeck_bridge::proto::methods::SecretValue;
 use md5::{Digest, Md5};
 use reqwest::header::HeaderValue;
 use reqwest::{Client, Method, RequestBuilder, StatusCode, redirect};
@@ -606,6 +610,33 @@ impl HttpApi {
             .collect())
     }
 
+    /// Derives an AES-128-ECB key from a device verification code.
+    /// The key is the ASCII bytes of the code, zero-padded or truncated to 16 bytes.
+    /// This matches pyEzvizApi and helpers/ezviz-cas/src/crypto.rs:StreamKey::from_code.
+    fn derive_aes128_ecb_key(code: &str) -> [u8; 16] {
+        let mut key = [0u8; 16];
+        let bytes = code.as_bytes();
+        let n = bytes.len().min(16);
+        key[..n].copy_from_slice(&bytes[..n]);
+        key
+    }
+
+    /// Attempts AES-128-ECB decryption of the given bytes with the provided key.
+    /// Returns the decrypted bytes if successful, or the original bytes if decryption
+    /// doesn't produce a valid image (PNG/JPEG).
+    fn try_decrypt_aes128_ecb(bytes: &[u8], key: &[u8; 16]) -> Vec<u8> {
+        let cipher = Aes128::new(GenericArray::from_slice(key));
+        let mut decrypted = bytes.to_vec();
+        // Decrypt whole 16-byte blocks only
+        let num_blocks = decrypted.len() / 16;
+        for i in 0..num_blocks {
+            let start = i * 16;
+            let end = start + 16;
+            cipher.decrypt_block(GenericArray::from_mut_slice(&mut decrypted[start..end]));
+        }
+        decrypted
+    }
+
     /// Fetches an alarm's still picture. Same authenticated-`GET`-with-session-header
     /// pattern as every other call; whether the real cloud instead wants a signed
     /// one-time URL is **Unknown** without a live account (recon §2).
@@ -613,6 +644,7 @@ impl HttpApi {
         &self,
         session: &Session,
         url: &str,
+        key: Option<SecretValue>,
     ) -> Result<AlarmPicture, ApiError> {
         let host = Self::session_host(session)?;
         let rb = self.builder(
@@ -627,6 +659,23 @@ impl HttpApi {
             && let Some(mime) = image_mime(&bytes)
         {
             return Ok(AlarmPicture { mime, bytes });
+        }
+
+        // If we got something that isn't a valid image, and we have a key, try decrypting
+        if let Some(secret_value) = key {
+            let verification_code = secret_value.secret;
+            let aes_key = Self::derive_aes128_ecb_key(&verification_code);
+            let decrypted = Self::try_decrypt_aes128_ecb(&bytes, &aes_key);
+            if let Some(mime) = image_mime(&decrypted) {
+                return Ok(AlarmPicture { mime, bytes: decrypted });
+            }
+            // Decryption didn't produce a valid image - wrong key or not encrypted
+            return Err(ApiError::EncryptionKeyWrong);
+        }
+
+        // No key provided and not a valid image - encryption key missing
+        if status == StatusCode::OK {
+            return Err(ApiError::EncryptionKeyMissing);
         }
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SessionExpired);
@@ -706,8 +755,9 @@ impl CloudApi for HttpApi {
         &'a self,
         s: &'a Session,
         url: &'a str,
+        key: Option<SecretValue>,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>> {
-        Box::pin(self.alarm_picture_impl(s, url))
+        Box::pin(self.alarm_picture_impl(s, url, key))
     }
 
     fn switches<'a>(

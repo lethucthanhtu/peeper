@@ -27,6 +27,7 @@ camdeck-bridge = { workspace = true, default-features = false }
 camdeck-bridge-sdk.workspace = true
 base64.workspace = true
 md-5.workspace = true
+aes.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider", "json", "form", "query"] }
 rustls.workspace = true
 secrecy.workspace = true

@@ -1094,6 +1094,9 @@ pub struct EventsPictureParams {
     pub device_id: String,
     /// Alarm id.
     pub alarm_id: String,
+    /// Optional per-device encryption key / verification code (bp §8, §11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SecretValue>,
 }
 
 // ---- Settings (bp §8, v1.2) ----------------------------------------------------------------

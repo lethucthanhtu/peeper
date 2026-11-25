@@ -1432,9 +1432,11 @@ impl Events for BridgeDevice {
 
     fn picture<'a>(&'a self, id: &'a AlarmId) -> BoxFuture<'a, Result<Image, Error>> {
         Box::pin(async move {
+            let key = self.device_key().await;
             let params = EventsPictureParams {
                 device_id: self.wire_id.clone(),
                 alarm_id: id.as_str().to_owned(),
+                key,
             };
             match self.call(m::EVENTS_PICTURE, params).await? {
                 SnapshotGetResult::Inline { mime, data } => {

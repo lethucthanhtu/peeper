@@ -361,6 +361,12 @@ pub enum ApiError {
     /// The cloud answered with something unexpected.
     #[error("unexpected cloud response: {0}")]
     Protocol(String),
+    /// The alarm picture is encrypted but no verification code is stored for this device.
+    #[error("verification code required to decrypt alarm picture")]
+    EncryptionKeyMissing,
+    /// The alarm picture decryption failed (wrong verification code or corrupted data).
+    #[error("failed to decrypt alarm picture")]
+    EncryptionKeyWrong,
 }
 
 impl ApiError {
@@ -377,6 +383,7 @@ impl ApiError {
             ApiError::RateLimited => codes::RATE_LIMITED,
             ApiError::NotSupported => codes::NOT_SUPPORTED,
             ApiError::Vendor { .. } | ApiError::Protocol(_) => codes::VENDOR,
+            ApiError::EncryptionKeyMissing | ApiError::EncryptionKeyWrong => codes::AUTH,
         }
     }
 }
@@ -430,6 +437,7 @@ pub trait CloudApi: Send + Sync + 'static {
         &'a self,
         s: &'a Session,
         url: &'a str,
+        key: Option<SecretValue>,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>>;
     /// Reads a camera's switch rows. The control calls default to `NotSupported`.
     fn switches<'a>(

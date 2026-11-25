@@ -77,6 +77,7 @@ hex = "0.4.3"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 md-5 = "0.10"
+aes = "0.8.4"
 uuid = { version = "1.29.3", features = ["v4"] }
 # OS CSPRNG; already in the lock through uuid. Used for unguessable pipe names.
 getrandom = "0.4.3"

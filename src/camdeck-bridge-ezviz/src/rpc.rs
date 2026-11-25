@@ -303,7 +303,7 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
         m::EVENTS_PICTURE => {
             let p: EventsPictureParams = parse(method, params)?;
             ctx.accounts
-                .alarm_picture(&p.device_id, &p.alarm_id)
+                .alarm_picture(&p.device_id, &p.alarm_id, p.key)
                 .await
                 .map_err(|e| rpc_err(&e))
         }
