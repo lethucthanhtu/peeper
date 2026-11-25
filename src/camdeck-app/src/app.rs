@@ -119,7 +119,8 @@ impl CamDeckApp {
         if let Some(shell) = &self.shell {
             msgs.extend(shell.events().try_iter().map(|e| match e {
                 ShellEvent::Activate => Msg::ShellActivate,
-                ShellEvent::Resumed => Msg::Resumed,
+                // A tile waiting to reconnect retries now; live tiles ignore it.
+                ShellEvent::Resumed | ShellEvent::NetworkChanged => Msg::Resumed,
             }));
         }
         for dev_str in crate::notify_toast::take_pending_activations() {

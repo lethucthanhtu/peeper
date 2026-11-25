@@ -18,6 +18,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileStateReconnecting => "Reconnecting",
         Key::TileStatePaused => "Paused",
         Key::TileStateClosed => "Offline",
+        Key::TileReasonOffline => "Camera offline",
+        Key::TileReasonCloud => "Cloud error",
+        Key::TileReasonStream => "Stream error",
+        Key::TileCantConnect => "Can't connect",
         Key::ImageEncryptionDetail => {
             "Check the camera verification code or LAN RTSP encryption settings, then retry."
         }

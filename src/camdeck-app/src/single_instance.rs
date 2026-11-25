@@ -13,6 +13,9 @@
 //!
 //! - [`WM_APP_ACTIVATE`] (posted by [`signal_existing`]) becomes [`ShellEvent::Activate`].
 //! - `WM_POWERBROADCAST` with `PBT_APMRESUMEAUTOMATIC` becomes [`ShellEvent::Resumed`].
+//! - [`WM_APP_NETWORK`] becomes [`ShellEvent::NetworkChanged`]. The thread registers
+//!   `NotifyUnicastIpAddressChange`; its callback (on a system thread) posts that message when
+//!   an IP address is added or becomes usable, so waiting tiles retry at once (ADR-0021).
 //!
 //! The secondary never calls `SetForegroundWindow` on another process.
 
@@ -27,6 +30,11 @@ use windows::Win32::Foundation::{
     LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::NetworkManagement::IpHelper::{
+    CancelMibChangeNotify2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, MibAddInstance,
+    MibParameterNotification, NotifyUnicastIpAddressChange,
+};
+use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -40,6 +48,8 @@ use windows::core::PCWSTR;
 
 /// Custom window message that asks the primary instance to show its window.
 pub const WM_APP_ACTIVATE: u32 = WM_APP + 1;
+/// Custom window message: an IP address appeared, the network may be back.
+pub const WM_APP_NETWORK: u32 = WM_APP + 2;
 
 /// Something the shell (hidden window) noticed that the app must react to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +58,8 @@ pub enum ShellEvent {
     Activate,
     /// The PC resumed from sleep or hibernation.
     Resumed,
+    /// An IP address was added or became usable: the network may be back.
+    NetworkChanged,
 }
 
 /// Result of [`acquire`].
@@ -369,6 +381,23 @@ fn window_thread(
         let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 
+    let mut network = HANDLE::default();
+    // SAFETY: the callback is a 'static fn; the context is the window handle as an integer,
+    // never dereferenced. The registration is cancelled below, before the window is gone.
+    let err = unsafe {
+        NotifyUnicastIpAddressChange(
+            AF_UNSPEC,
+            Some(on_address_change),
+            Some(hwnd.0 as *const core::ffi::c_void),
+            false,
+            &mut network,
+        )
+    };
+    if err != ERROR_SUCCESS {
+        warn!("network change notification not registered: {err:?}");
+        network = HANDLE::default();
+    }
+
     let mut msg = MSG::default();
     loop {
         // SAFETY: `msg` is a valid, writable MSG; a null window filter receives every message
@@ -383,6 +412,38 @@ fn window_thread(
             DispatchMessageW(&msg);
         }
     }
+    if !network.is_invalid() {
+        // SAFETY: `network` came from NotifyUnicastIpAddressChange above; this waits for a
+        // running callback to finish, so none posts to the window after it is destroyed.
+        let _ = unsafe { CancelMibChangeNotify2(network) };
+    }
+}
+
+/// Whether an address notification may mean the network came back: a new address, or one
+/// whose state changed (a DHCP address turning usable). A removed address never does.
+fn network_may_be_back(kind: MIB_NOTIFICATION_TYPE) -> bool {
+    kind == MibAddInstance || kind == MibParameterNotification
+}
+
+/// Runs on a system thread for each unicast address change.
+unsafe extern "system" fn on_address_change(
+    context: *const core::ffi::c_void,
+    _row: *const MIB_UNICASTIPADDRESS_ROW,
+    kind: MIB_NOTIFICATION_TYPE,
+) {
+    if !network_may_be_back(kind) {
+        return;
+    }
+    // SAFETY: `context` is our window handle; PostMessageW only queues a message and fails
+    // cleanly when the window is gone.
+    let _ = unsafe {
+        PostMessageW(
+            Some(HWND(context as *mut _)),
+            WM_APP_NETWORK,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    };
 }
 
 fn last_os_error() -> String {
@@ -415,6 +476,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_APP_ACTIVATE => {
             publish(ShellEvent::Activate);
+            LRESULT(0)
+        }
+        WM_APP_NETWORK => {
+            publish(ShellEvent::NetworkChanged);
             LRESULT(0)
         }
         WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => {
@@ -488,6 +553,34 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(1))
             .expect("wake callback ran");
         assert_eq!(guard.events().try_recv(), Ok(ShellEvent::Activate));
+    }
+
+    #[test]
+    fn only_new_or_changed_addresses_mean_the_network_may_be_back() {
+        use windows::Win32::NetworkManagement::IpHelper::{
+            MibDeleteInstance, MibInitialNotification,
+        };
+        assert!(network_may_be_back(MibAddInstance));
+        assert!(network_may_be_back(MibParameterNotification));
+        assert!(!network_may_be_back(MibDeleteInstance));
+        assert!(!network_may_be_back(MibInitialNotification));
+    }
+
+    #[test]
+    fn network_message_becomes_network_changed_event() {
+        let hash = random_hash();
+        let guard = primary(&hash);
+        let class_name = wide_null(&format!("CamDeck-{hash}"));
+        // SAFETY: valid null-terminated class name; the window was created by `primary`.
+        let hwnd = unsafe { FindWindowW(PCWSTR::from_raw(class_name.as_ptr()), PCWSTR::null()) }
+            .expect("window is visible to FindWindowW");
+        // SAFETY: `hwnd` was just found and belongs to this process.
+        unsafe { PostMessageW(Some(hwnd), WM_APP_NETWORK, WPARAM(0), LPARAM(0)) }
+            .expect("post network message");
+        assert_eq!(
+            guard.events().recv_timeout(Duration::from_secs(1)),
+            Ok(ShellEvent::NetworkChanged)
+        );
     }
 
     #[test]

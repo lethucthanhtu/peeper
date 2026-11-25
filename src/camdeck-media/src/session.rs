@@ -32,6 +32,11 @@ pub const BACKOFF_JITTER: f64 = 0.2;
 /// through from its JSON unchecked, so an absurd one (even `u64::MAX` ms) must not park the
 /// tile for ages. Five minutes is enough for real server rate limits.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
+/// Identical consecutive failures before the tile stops fast retries and says it cannot
+/// connect (ADR-0021).
+pub const GIVE_UP_AFTER: u32 = 3;
+/// Background retry interval once the tile has given up on fast retries.
+pub const SLOW_RETRY: Duration = Duration::from_secs(60);
 
 /// The reconnect backoff every tile uses.
 pub fn default_backoff() -> Backoff {
@@ -157,6 +162,35 @@ pub enum Hint {
     /// The provider cannot stream live video at all (e.g. a cloud bridge without remote live).
     LiveNotSupported,
     FfmpegMissing,
+    /// A retryable failure; the tile keeps retrying fast and shows why.
+    Retrying(Reason),
+    /// [`GIVE_UP_AFTER`] identical failures in a row: fast retries stopped, a slow background
+    /// retry runs every [`SLOW_RETRY`] and the user can retry now.
+    Unreachable(Reason),
+}
+
+/// Why a retryable open or stream failed, in words the user understands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reason {
+    /// The camera or the network did not answer.
+    Offline,
+    /// The vendor cloud refused or failed the request.
+    Cloud,
+    /// The stream opened but broke, ended or never delivered a frame.
+    Stream,
+}
+
+impl Reason {
+    /// The reason a retryable error is shown with; `None` for errors that carry their own hint.
+    fn of(e: &Error) -> Option<Self> {
+        match e {
+            Error::Offline { .. } | Error::Timeout => Some(Self::Offline),
+            Error::Vendor { .. } | Error::RateLimited { .. } => Some(Self::Cloud),
+            Error::Media(MediaError::InvalidData) => None,
+            Error::Media(_) | Error::Io(_) | Error::Internal(_) => Some(Self::Stream),
+            _ => None,
+        }
+    }
 }
 
 /// Work for the runner. `CloseSession` closes every session of the tile (also a pending
@@ -179,6 +213,8 @@ pub enum Action {
 pub struct Machine {
     backoff: Backoff,
     invalid_streak: u32,
+    /// The reason of the last retryable failure and how often it repeated in a row.
+    streak: Option<(Reason, u32)>,
     hidden_since: Option<Instant>,
     /// `DeviceLost` was entered from `Live`, so `GpuRestored` resumes instead of reopening.
     lost_from_live: bool,
@@ -198,6 +234,7 @@ impl Machine {
         Self {
             backoff,
             invalid_streak: 0,
+            streak: None,
             hidden_since: None,
             lost_from_live: false,
             keep_stream: false,
@@ -293,6 +330,7 @@ impl Machine {
                 Event::OpenErr(e) => self.fail(&e, false, now, rnd),
                 Event::FirstFrame => {
                     self.invalid_streak = 0;
+                    self.streak = None;
                     (
                         State::Live {
                             since: now,
@@ -302,7 +340,7 @@ impl Machine {
                     )
                 }
                 Event::MediaError(e) => self.fail(&Error::Media(e), true, now, rnd),
-                Event::Stall | Event::StreamEnded => self.fail(&Error::Timeout, true, now, rnd),
+                Event::Stall | Event::StreamEnded => self.stream_lost(now, rnd),
                 Event::ProviderDown => (
                     State::ProviderUnavailable,
                     vec![
@@ -316,6 +354,7 @@ impl Machine {
                 }
                 Event::Resume => {
                     self.backoff.reset();
+                    self.streak = None;
                     (state, vec![])
                 }
                 Event::Close => (State::Closed, vec![Action::CloseSession]),
@@ -328,7 +367,7 @@ impl Machine {
                 }
                 Event::Stall | Event::StreamEnded => {
                     self.leave_live(healthy_since, now);
-                    self.fail(&Error::Timeout, true, now, rnd)
+                    self.stream_lost(now, rnd)
                 }
                 Event::ExpiresSoon => {
                     let deadline = now + self.tuning.refresh_timeout;
@@ -361,6 +400,7 @@ impl Machine {
                 match ev {
                     Event::FirstFrame => {
                         self.invalid_streak = 0;
+                        self.streak = None;
                         (back_to_live, vec![Action::CommitRefresh])
                     }
                     Event::Tick if now >= deadline => (back_to_live, vec![Action::AbortRefresh]),
@@ -375,7 +415,7 @@ impl Machine {
                     }
                     Event::Stall | Event::StreamEnded => {
                         self.leave_live(healthy_since, now);
-                        let (s, mut a) = self.fail(&Error::Timeout, true, now, rnd);
+                        let (s, mut a) = self.stream_lost(now, rnd);
                         a.insert(0, Action::AbortRefresh);
                         (s, a)
                     }
@@ -484,13 +524,32 @@ impl Machine {
     fn retry(&mut self, now: Instant) -> (State, Vec<Action>) {
         self.backoff.reset();
         self.invalid_streak = 0;
+        self.streak = None;
         self.open(now)
+    }
+
+    /// A stall or an ended stream: retried like a timeout, shown as a stream failure.
+    fn stream_lost(&mut self, now: Instant, rnd: f64) -> (State, Vec<Action>) {
+        self.fail_as(&Error::Timeout, Some(Reason::Stream), true, now, rnd)
     }
 
     /// Classify a failure. `had_session` adds `CloseSession` before the other actions.
     fn fail(
         &mut self,
         e: &Error,
+        had_session: bool,
+        now: Instant,
+        rnd: f64,
+    ) -> (State, Vec<Action>) {
+        self.fail_as(e, Reason::of(e), had_session, now, rnd)
+    }
+
+    /// [`Self::fail`] with the reason a retry is shown with. The same reason
+    /// [`GIVE_UP_AFTER`] times in a row slows retries to [`SLOW_RETRY`].
+    fn fail_as(
+        &mut self,
+        e: &Error,
+        reason: Option<Reason>,
         had_session: bool,
         now: Instant,
         rnd: f64,
@@ -550,7 +609,20 @@ impl Machine {
             | Error::Io(_)
             | Error::Internal(_) => {}
         }
-        let delay = self.backoff.next_delay(rnd).max(min_delay);
+        let mut delay = self.backoff.next_delay(rnd).max(min_delay);
+        if let Some(reason) = reason {
+            let count = match self.streak {
+                Some((r, n)) if r == reason => n.saturating_add(1),
+                _ => 1,
+            };
+            self.streak = Some((reason, count));
+            if count >= GIVE_UP_AFTER {
+                delay = delay.max(SLOW_RETRY);
+                actions.push(Action::ShowHint(Hint::Unreachable(reason)));
+            } else {
+                actions.push(Action::ShowHint(Hint::Retrying(reason)));
+            }
+        }
         // `delay` is bounded (backoff max or `MAX_RETRY_AFTER`), so the add cannot overflow in
         // practice; the guard only keeps this pure function from ever panicking.
         let next_at = now.checked_add(delay).unwrap_or(now);
@@ -686,26 +758,33 @@ mod tests {
         let sched = ScheduleTick(t0 + S);
         let hide = ScheduleTick(t0 + HIDDEN_PAUSE);
         let pu = ShowHint(Hint::ProviderUnavailable);
+        let offline = ShowHint(Hint::Retrying(Reason::Offline));
+        let broke = ShowHint(Hint::Retrying(Reason::Stream));
         vec![
-            (K::Opening, "OpenErr", rc.clone(), vec![sched.clone()]),
+            (
+                K::Opening,
+                "OpenErr",
+                rc.clone(),
+                vec![offline.clone(), sched.clone()],
+            ),
             (K::Opening, "FirstFrame", live.clone(), vec![]),
             (
                 K::Opening,
                 "MediaError",
                 rc.clone(),
-                vec![CloseSession, sched.clone()],
+                vec![CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Opening,
                 "Stall",
                 rc.clone(),
-                vec![CloseSession, sched.clone()],
+                vec![CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Opening,
                 "StreamEnded",
                 rc.clone(),
-                vec![CloseSession, sched.clone()],
+                vec![CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Opening,
@@ -720,19 +799,19 @@ mod tests {
                 K::Live,
                 "MediaError",
                 rc.clone(),
-                vec![CloseSession, sched.clone()],
+                vec![CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Live,
                 "Stall",
                 rc.clone(),
-                vec![CloseSession, sched.clone()],
+                vec![CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Live,
                 "StreamEnded",
                 rc.clone(),
-                vec![CloseSession, sched.clone()],
+                vec![CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Live,
@@ -754,19 +833,19 @@ mod tests {
                 K::Refreshing,
                 "MediaError",
                 rc.clone(),
-                vec![AbortRefresh, CloseSession, sched.clone()],
+                vec![AbortRefresh, CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Refreshing,
                 "Stall",
                 rc.clone(),
-                vec![AbortRefresh, CloseSession, sched.clone()],
+                vec![AbortRefresh, CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Refreshing,
                 "StreamEnded",
                 rc.clone(),
-                vec![AbortRefresh, CloseSession, sched.clone()],
+                vec![AbortRefresh, CloseSession, broke.clone(), sched.clone()],
             ),
             (
                 K::Refreshing,
@@ -954,8 +1033,15 @@ mod tests {
         let t = Instant::now();
         let mut mc = m();
         let mut got = vec![];
-        for _ in 0..7 {
-            match fail_once(&mut mc, t, 0.5) {
+        for i in 0..7 {
+            // Alternate the reason so the give-up rule stays out of the way.
+            let s = if i % 2 == 0 {
+                fail_once(&mut mc, t, 0.5)
+            } else {
+                let opening = State::Opening { since: t };
+                mc.next(opening, Event::OpenErr(Error::Timeout), t, 0.5).0
+            };
+            match s {
                 State::Reconnecting { attempt, next_at } => got.push((attempt, next_at - t)),
                 s => panic!("{s:?}"),
             }
@@ -1031,7 +1117,7 @@ mod tests {
             s,
             State::Reconnecting {
                 attempt: 6,
-                next_at: t0 + secs(30)
+                next_at: t0 + SLOW_RETRY
             }
         );
         let t1 = t0 + secs(2);
@@ -1398,7 +1484,13 @@ mod tests {
                 next_at: t + secs(7)
             }
         );
-        assert_eq!(a, vec![ScheduleTick(t + secs(7))]);
+        assert_eq!(
+            a,
+            vec![
+                ShowHint(Hint::Retrying(Reason::Cloud)),
+                ScheduleTick(t + secs(7))
+            ]
+        );
     }
 
     #[test]
@@ -1569,7 +1661,13 @@ mod tests {
                 next_at: t + MAX_RETRY_AFTER
             }
         );
-        assert_eq!(a, vec![ScheduleTick(t + MAX_RETRY_AFTER)]);
+        assert_eq!(
+            a,
+            vec![
+                ShowHint(Hint::Retrying(Reason::Cloud)),
+                ScheduleTick(t + MAX_RETRY_AFTER)
+            ]
+        );
     }
 
     #[test]
@@ -1725,5 +1823,169 @@ mod tests {
         let (s, a) = mc.next(s, Event::Close, t0 + HIDDEN_PAUSE + secs(1), 0.5);
         assert_eq!(s, State::Closed);
         assert_eq!(a, vec![CloseSession]);
+    }
+
+    /// The hint a failure pushes, if any.
+    fn hint_of(a: &[Action]) -> Option<Hint> {
+        a.iter().find_map(|x| match x {
+            ShowHint(h) => Some(*h),
+            _ => None,
+        })
+    }
+
+    fn offline() -> Event {
+        Event::OpenErr(Error::Offline { device: None })
+    }
+
+    #[test]
+    fn first_failure_says_why() {
+        let t = Instant::now();
+        let opening = || State::Opening { since: t };
+        let vendor = Error::Vendor {
+            code: "x".into(),
+            message: "y".into(),
+        };
+        let cases = [
+            (opening(), offline(), Reason::Offline),
+            (opening(), Event::OpenErr(Error::Timeout), Reason::Offline),
+            (opening(), Event::OpenErr(vendor), Reason::Cloud),
+            (
+                opening(),
+                Event::OpenErr(Error::Io("x".into())),
+                Reason::Stream,
+            ),
+            (
+                opening(),
+                Event::OpenErr(Error::Internal("x".into())),
+                Reason::Stream,
+            ),
+            (opening(), Event::StreamEnded, Reason::Stream),
+            (opening(), Event::Stall, Reason::Stream),
+            (live(t), Event::StreamEnded, Reason::Stream),
+            (
+                live(t),
+                Event::MediaError(MediaError::RtspStatus(503)),
+                Reason::Stream,
+            ),
+        ];
+        for (start, ev, reason) in cases {
+            let dbg = format!("{ev:?}");
+            let (s, a) = m().next(start, ev, t, 0.5);
+            assert_eq!(s.kind(), StateKind::Reconnecting, "{dbg}");
+            assert_eq!(hint_of(&a), Some(Hint::Retrying(reason)), "{dbg}");
+        }
+        // Invalid data keeps its own hint rule and adds no reason.
+        let (_, a) = m().next(live(t), Event::MediaError(MediaError::InvalidData), t, 0.5);
+        assert_eq!(hint_of(&a), None);
+    }
+
+    /// Opens from `Reconnecting` when due and fails the new session with `ev`.
+    fn fail_again(mc: &mut Machine, s: State, ev: Event) -> (State, Vec<Action>, Instant) {
+        let State::Reconnecting { next_at, .. } = s else {
+            panic!("{s:?}")
+        };
+        let (s, a) = mc.next(s, Event::Tick, next_at, 0.5);
+        assert_eq!((s.kind(), a), (StateKind::Opening, vec![Open]));
+        let (s, a) = mc.next(s, ev, next_at, 0.5);
+        (s, a, next_at)
+    }
+
+    /// Three offline failures in a row: the tile has given up on fast retries.
+    fn given_up(mc: &mut Machine, t0: Instant) -> (State, Instant) {
+        let (s, a) = mc.next(State::Opening { since: t0 }, offline(), t0, 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
+        let (s, a, _) = fail_again(mc, s, offline());
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
+        let (s, a, t) = fail_again(mc, s, offline());
+        assert_eq!(hint_of(&a), Some(Hint::Unreachable(Reason::Offline)));
+        (s, t)
+    }
+
+    #[test]
+    fn same_failure_three_times_gives_up_and_retries_slowly() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, t) = given_up(&mut mc, t0);
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 3,
+                next_at: t + SLOW_RETRY
+            }
+        );
+        // No fast retry before the slow one is due.
+        let (s2, a2) = mc.next(s.clone(), Event::Tick, t + secs(59), 0.5);
+        assert_eq!((s2, a2), (s.clone(), vec![]));
+        // The slow background retry keeps going and keeps the give-up hint.
+        let (s, a, t) = fail_again(&mut mc, s, offline());
+        assert_eq!(hint_of(&a), Some(Hint::Unreachable(Reason::Offline)));
+        assert_eq!(
+            s,
+            State::Reconnecting {
+                attempt: 4,
+                next_at: t + SLOW_RETRY
+            }
+        );
+    }
+
+    #[test]
+    fn a_different_reason_restarts_the_count() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, _) = mc.next(State::Opening { since: t0 }, offline(), t0, 0.5);
+        let (s, _, _) = fail_again(&mut mc, s, offline());
+        let (s, a, _) = fail_again(&mut mc, s, Event::StreamEnded);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
+        let (_, a, t) = fail_again(&mut mc, s, Event::StreamEnded);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
+        assert!(!a.contains(&ScheduleTick(t + SLOW_RETRY)));
+    }
+
+    #[test]
+    fn first_frame_clears_the_count() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, _) = mc.next(live(t0), Event::StreamEnded, t0, 0.5);
+        let (s, _, _) = fail_again(&mut mc, s, Event::StreamEnded);
+        let State::Reconnecting { next_at, .. } = s else {
+            panic!("{s:?}")
+        };
+        let (s, _) = mc.next(s, Event::Tick, next_at, 0.5);
+        let (s, _) = mc.next(s, Event::FirstFrame, next_at, 0.5);
+        let (_, a) = mc.next(s, Event::StreamEnded, next_at + secs(5), 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
+    }
+
+    #[test]
+    fn retry_and_resume_leave_the_slow_retry_at_once() {
+        let t0 = Instant::now();
+        for ev in [Event::UserRetry, Event::Resume] {
+            let dbg = format!("{ev:?}");
+            let mut mc = m();
+            let (s, t) = given_up(&mut mc, t0);
+            // Network back or the user taps Retry: reopen now, not in a minute.
+            let t1 = t + secs(1);
+            let (s, a) = mc.next(s, ev, t1, 0.5);
+            let want = (State::Opening { since: t1 }, vec![Open]);
+            assert_eq!((s.clone(), a), want, "{dbg}");
+            // A new failure retries fast again.
+            let (s, a) = mc.next(s, offline(), t1, 0.5);
+            assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)), "{dbg}");
+            let want = State::Reconnecting {
+                attempt: 1,
+                next_at: t1 + S,
+            };
+            assert_eq!(s, want, "{dbg}");
+        }
+        // Resume while the slow retry is already opening also clears the count.
+        let mut mc = m();
+        let (s, _) = given_up(&mut mc, t0);
+        let State::Reconnecting { next_at, .. } = s else {
+            panic!("{s:?}")
+        };
+        let (s, _) = mc.next(s, Event::Tick, next_at, 0.5);
+        let (s, _) = mc.next(s, Event::Resume, next_at, 0.5);
+        let (_, a) = mc.next(s, offline(), next_at, 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
     }
 }

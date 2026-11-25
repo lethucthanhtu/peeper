@@ -18,6 +18,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileStateReconnecting => "Đang kết nối lại",
         Key::TileStatePaused => "Tạm dừng",
         Key::TileStateClosed => "Ngoại tuyến",
+        Key::TileReasonOffline => "Camera ngoại tuyến",
+        Key::TileReasonCloud => "Lỗi đám mây",
+        Key::TileReasonStream => "Lỗi luồng video",
+        Key::TileCantConnect => "Không kết nối được",
         Key::ImageEncryptionDetail => {
             "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh cho RTSP LAN rồi thử lại."
         }

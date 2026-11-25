@@ -10,7 +10,7 @@ use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{DeviceId, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_media::path::{DecodePath, TileView};
-use camdeck_media::session::{Hint, StateKind};
+use camdeck_media::session::{Hint, Reason, StateKind};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Palette, color, radius, size, space, text};
@@ -269,7 +269,22 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
             o.icon = Icon::Warning;
             o.detail = Some(i18n::ffmpeg_missing_detail());
         }
-        None => match view.state {
+        // Gave up fast retries: say so, offer Retry; a slow retry runs meanwhile.
+        Some(Hint::Unreachable(r)) if view.state == StateKind::Reconnecting => {
+            o.tone = Tone::Offline;
+            o.icon = reason_icon(r);
+            o.detail = Some(i18n::reason(r));
+            o.actions.push(TileAction::Retry);
+        }
+        // Still trying: the title is why the last attempt failed.
+        Some(Hint::Retrying(r) | Hint::Unreachable(r))
+            if matches!(view.state, StateKind::Opening | StateKind::Reconnecting) =>
+        {
+            o.icon = reason_icon(r);
+            o.detail = Some(i18n::t(i18n::Key::TileStateReconnecting));
+            o.busy = true;
+        }
+        Some(Hint::Retrying(_) | Hint::Unreachable(_)) | None => match view.state {
             StateKind::Opening | StateKind::Reconnecting | StateKind::DeviceLost => {
                 o.busy = true;
             }
@@ -301,6 +316,13 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
         o.actions.push(TileAction::Retry);
     }
     Some(o)
+}
+
+fn reason_icon(r: Reason) -> Icon {
+    match r {
+        Reason::Offline | Reason::Cloud => Icon::CloudOff,
+        Reason::Stream => Icon::Warning,
+    }
 }
 
 pub fn ptz_hint(input: &TileInput<'_>) -> Option<String> {
@@ -969,6 +991,41 @@ mod tests {
             assert!(o.busy, "{s:?}");
             assert!(o.actions.is_empty(), "{s:?}");
         }
+    }
+
+    #[test]
+    fn a_failing_tile_says_why_while_it_retries() {
+        let v = hinted(StateKind::Reconnecting, Hint::Retrying(Reason::Cloud));
+        let o = overlay_for(&v).expect("card");
+        assert_eq!(o.title, i18n::reason(Reason::Cloud));
+        assert!(o.busy);
+        assert!(o.actions.is_empty());
+    }
+
+    #[test]
+    fn a_tile_that_gave_up_offers_retry() {
+        let v = hinted(StateKind::Reconnecting, Hint::Unreachable(Reason::Offline));
+        let o = overlay_for(&v).expect("card");
+        assert_eq!(o.title, i18n::t(i18n::Key::TileCantConnect));
+        assert_eq!(o.detail, Some(i18n::reason(Reason::Offline)));
+        assert!(!o.busy);
+        assert_eq!(o.actions, vec![TileAction::Retry]);
+        // The slow retry opening again spins with the old reason.
+        let o = overlay_for(&hinted(
+            StateKind::Opening,
+            Hint::Unreachable(Reason::Offline),
+        ))
+        .expect("card");
+        assert!(o.busy);
+        assert!(o.actions.is_empty());
+    }
+
+    #[test]
+    fn a_stale_reason_does_not_change_other_states() {
+        let v = hinted(StateKind::Live, Hint::Retrying(Reason::Stream));
+        assert_eq!(overlay_for(&v), None);
+        let v = hinted(StateKind::Closed, Hint::Unreachable(Reason::Stream));
+        assert_eq!(overlay_for(&v), overlay_for(&view(StateKind::Closed)));
     }
 
     #[test]

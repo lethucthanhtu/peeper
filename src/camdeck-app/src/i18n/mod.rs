@@ -15,7 +15,7 @@ use eframe::egui;
 use camdeck_config::model::LanguagePref;
 use camdeck_core::error::Error;
 use camdeck_media::path::TileView;
-use camdeck_media::session::{Hint, StateKind};
+use camdeck_media::session::{Hint, Reason, StateKind};
 
 /// Active display language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -108,6 +108,10 @@ define_keys! {
     TileStateReconnecting,
     TileStatePaused,
     TileStateClosed,
+    TileReasonOffline,
+    TileReasonCloud,
+    TileReasonStream,
+    TileCantConnect,
     ImageEncryptionDetail,
     EncryptionKeyDetail,
     AuthFailedDetail,
@@ -564,7 +568,13 @@ pub fn tile_text_in(lang: Lang, view: &TileView) -> &'static str {
         Some(Hint::SecretStoreUnavailable) => return tr(lang, Key::TileHintSecretStoreUnavailable),
         Some(Hint::ProviderUnavailable) => return tr(lang, Key::TileHintProviderUnavailable),
         Some(Hint::LiveNotSupported) => return tr(lang, Key::TileHintLiveNotSupported),
-        None => {}
+        // A failure reason only speaks while the tile is still trying to connect.
+        Some(Hint::Retrying(r)) if trying(view.state) => return reason_in(lang, r),
+        Some(Hint::Unreachable(_)) if view.state == StateKind::Reconnecting => {
+            return tr(lang, Key::TileCantConnect);
+        }
+        Some(Hint::Unreachable(r)) if trying(view.state) => return reason_in(lang, r),
+        Some(Hint::Retrying(_) | Hint::Unreachable(_)) | None => {}
     }
     match view.state {
         StateKind::Opening => tr(lang, Key::TileStateOpening),
@@ -576,6 +586,23 @@ pub fn tile_text_in(lang: Lang, view: &TileView) -> &'static str {
         StateKind::Paused => tr(lang, Key::TileStatePaused),
         StateKind::Closed => tr(lang, Key::TileStateClosed),
     }
+}
+
+fn trying(state: StateKind) -> bool {
+    matches!(state, StateKind::Opening | StateKind::Reconnecting)
+}
+
+/// Why the last connection attempt failed, in a few words.
+pub fn reason_in(lang: Lang, r: Reason) -> &'static str {
+    match r {
+        Reason::Offline => tr(lang, Key::TileReasonOffline),
+        Reason::Cloud => tr(lang, Key::TileReasonCloud),
+        Reason::Stream => tr(lang, Key::TileReasonStream),
+    }
+}
+
+pub fn reason(r: Reason) -> &'static str {
+    reason_in(current(), r)
 }
 
 pub fn tile_text(view: &TileView) -> &'static str {
@@ -1804,5 +1831,43 @@ mod tests {
         );
         assert_eq!(live_vi, "Cầu nối này không hỗ trợ xem video trực tiếp");
         assert!(!live_vi.contains("đang phát triển"), "{live_vi}");
+    }
+
+    #[test]
+    fn failure_reasons_show_while_connecting_and_give_up_says_cant_connect() {
+        let make = |state, hint| TileView {
+            state,
+            path: None,
+            hint: Some(hint),
+            stream: camdeck_core::caps::StreamId::Main,
+        };
+        let retrying = Hint::Retrying(Reason::Offline);
+        assert_eq!(
+            tile_text_in(Lang::Vi, &make(StateKind::Reconnecting, retrying)),
+            "Camera ngoại tuyến"
+        );
+        assert_eq!(
+            tile_text_in(
+                Lang::En,
+                &make(StateKind::Opening, Hint::Retrying(Reason::Cloud))
+            ),
+            "Cloud error"
+        );
+        let gave_up = Hint::Unreachable(Reason::Stream);
+        assert_eq!(
+            tile_text_in(Lang::Vi, &make(StateKind::Reconnecting, gave_up)),
+            "Không kết nối được"
+        );
+        // The slow retry is opening: say why it failed last time.
+        assert_eq!(
+            tile_text_in(Lang::En, &make(StateKind::Opening, gave_up)),
+            "Stream error"
+        );
+        // Outside the connecting states the reason is stale and the state speaks.
+        assert_eq!(tile_text_in(Lang::En, &make(StateKind::Live, retrying)), "");
+        assert_eq!(
+            tile_text_in(Lang::En, &make(StateKind::Paused, gave_up)),
+            "Paused"
+        );
     }
 }
