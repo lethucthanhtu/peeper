@@ -133,7 +133,8 @@ fn capabilities() -> Value {
         "ptz": {"continuous": true, "presets": true, "tapToPoint": true},
         "snapshot": false,
         "audio": {"listen": true, "talk": false},
-        "playback": {"sd": true, "cloud": false},
+        // Cloud recordings are listed; a camera reports `cloud` only with a cloud plan.
+        "playback": {"sd": true, "cloud": true},
         "events": {"kinds": ["motion", "person", "vehicle", "sound", "doorbell"]},
         "privacy": true,
         "siren": true,
@@ -145,7 +146,8 @@ fn capabilities() -> Value {
         "humanDetection": true,
         "vehicleDetection": true,
         "tracking": true,
-        "deviceSettings": {"reboot": true, "storage": true, "statusLed": true}
+        "deviceSettings": {"reboot": true, "storage": true, "statusLed": true},
+        "clipExport": true
     })
 }
 
@@ -500,7 +502,8 @@ mod tests {
         assert_eq!(c["audio"]["listen"], true);
         assert_eq!(c["audio"]["talk"], false);
         assert_eq!(c["playback"]["sd"], true);
-        assert_eq!(c["playback"]["cloud"], false);
+        assert_eq!(c["playback"]["cloud"], true);
+        assert_eq!(c["clipExport"], true);
         assert_eq!(
             c["events"]["kinds"],
             json!(["motion", "person", "vehicle", "sound", "doorbell"])
