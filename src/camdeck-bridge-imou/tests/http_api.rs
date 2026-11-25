@@ -405,3 +405,55 @@ async fn human_and_vehicle_detection_use_device_camera_status_and_sensitivity_is
     ));
     assert_eq!(server.received_requests().await.unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn alarms_list_includes_pic_url_when_present() {
+    setup();
+    let server = MockServer::start().await;
+    let resp = json!({
+        "result": {
+            "code": "0",
+            "msg": "success",
+            "data": {
+                "alarms": [
+                    {
+                        "alarmId": "ALM-001",
+                        "deviceId": "9H03FA9PAZ5E821",
+                        "channelId": "0",
+                        "time": 1700000000,
+                        "alarmType": "motion",
+                        "picUrl": "https://imou.example.com/alarms/ALM-001.jpg"
+                    },
+                    {
+                        "alarmId": "ALM-002",
+                        "deviceId": "9H03FA9PAZ5E821",
+                        "channelId": "0",
+                        "time": 1700000100,
+                        "alarmType": "person",
+                        "picUrl": null
+                    }
+                ]
+            }
+        }
+    });
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getAlarmMessage"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(resp))
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+    let alarms = api.alarms(&s, Some("9H03FA9PAZ5E821"), None).await.unwrap();
+
+    assert_eq!(alarms.len(), 2);
+    assert_eq!(alarms[0].id, "ALM-001");
+    assert_eq!(
+        alarms[0].pic_url,
+        Some("https://imou.example.com/alarms/ALM-001.jpg".to_string())
+    );
+    assert_eq!(alarms[1].id, "ALM-002");
+    assert_eq!(alarms[1].pic_url, None);
+    server.verify().await;
+}

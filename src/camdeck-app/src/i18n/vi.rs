@@ -278,6 +278,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotificationsPrevPicture => "Ảnh trước",
         Key::NotificationsNextPicture => "Ảnh sau",
         Key::NotificationsPlaybackAt => "Xem lại lúc này",
+        Key::ErrorEventsNotSupported => "Thiết bị không hỗ trợ xem ảnh sự kiện.",
+        Key::ErrorDeviceNotFound => "Không tìm thấy thiết bị.",
         Key::EventKindMotion => "Chuyển động",
         Key::EventKindPerson => "Người",
         Key::EventKindVehicle => "Phương tiện",

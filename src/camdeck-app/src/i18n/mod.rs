@@ -354,6 +354,8 @@ define_keys! {
     NotificationsPrevPicture,
     NotificationsNextPicture,
     NotificationsPlaybackAt,
+    ErrorEventsNotSupported,
+    ErrorDeviceNotFound,
     EventKindMotion,
     EventKindPerson,
     EventKindVehicle,

@@ -15,7 +15,7 @@ use camdeck_config::import_done::write_import_done;
 use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
-use camdeck_core::ids::{DeviceId, ProviderKind};
+use camdeck_core::ids::{AlarmId, DeviceId, ProviderKind};
 use camdeck_core::secret::SecretError;
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
@@ -663,74 +663,110 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 tracing::warn!(error = %e, "showing OS toast failed");
             }
         }
-        Effect::FetchAlarmPicture(dev_id, alarm_id) => {
+        Effect::FetchToastPicture {
+            device_id,
+            alarm_id,
+            camera_name,
+            kind_label,
+            time_label,
+        } => {
+            // Fetch the picture (independent of the viewer's own cache), decode it to a
+            // toast-sized file under the app's cache dir, then show the toast. Picture
+            // bytes and paths are never logged.
+            let target_dev = rt.tiles.cloud.find(&device_id);
+            let toast_cache_dir = rt.data_dir().toast_cache();
+            rt.handle.spawn(async move {
+                let picture_path = match target_dev {
+                    Some(dev) => match dev.events() {
+                        Some(ev) => match ev.picture(&alarm_id).await {
+                            Ok(img) => crate::notify_toast::save_toast_image(
+                                &toast_cache_dir,
+                                alarm_id.as_str(),
+                                &img,
+                            ),
+                            Err(_) => None,
+                        },
+                        None => None,
+                    },
+                    None => None,
+                };
+                let xml = crate::notify_toast::toast_xml_with_launch(
+                    &camera_name,
+                    &kind_label,
+                    &time_label,
+                    picture_path.as_deref(),
+                    device_id.as_str(),
+                );
+                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                    tracing::warn!(error = %e, "showing OS toast failed");
+                }
+                // No Msg needed: the toast is shown as a side effect here.
+                let _ = &n;
+            });
+        }
+        Effect::FetchAlarmPicture(dev_id, alarm_id, index) => {
             // Find the device and call Events::picture
             let target_dev = rt.tiles.cloud.find(&dev_id);
             let n = n.clone();
             rt.handle.spawn(async move {
                 let res = match target_dev {
-                    Some(dev) => match dev.events() {
-                        Some(ev) => match ev.picture(&alarm_id).await {
-                            Ok(img) => Ok(img),
-                            Err(e) => Err(crate::i18n::error_kind(&e).to_owned()),
-                        },
-                        None => Err("Events capability not supported".to_owned()),
-                    },
-                    None => Err("Device not found".to_owned()),
+                    Some(dev) => {
+                        match dev.events() {
+                            Some(ev) => match ev.picture(&alarm_id).await {
+                                Ok(img) => Ok(img),
+                                Err(e) => Err(crate::i18n::error_kind(&e).to_owned()),
+                            },
+                            None => Err(crate::i18n::t(crate::i18n::Key::ErrorEventsNotSupported)
+                                .to_owned()),
+                        }
+                    }
+                    None => Err(crate::i18n::t(crate::i18n::Key::ErrorDeviceNotFound).to_owned()),
                 };
-                n.send(Msg::AlarmPictureLoaded(dev_id, alarm_id, res));
+                n.send(Msg::AlarmPictureLoaded(dev_id, alarm_id, res, index));
             });
         }
         Effect::FetchPrevPicture(dev_id, alarm_id) => {
-            // Find previous alarm with picture for this device
-            if let Some(idx) = state
+            // `alarms` is newest-first; the alarms with a picture for this device, in the
+            // same order, are what the viewer's prev/next buttons page through. "Prev" (older)
+            // means the next entry after the current one in that filtered list.
+            let with_pics: Vec<&AlarmId> = state
                 .notifications
                 .alarms
                 .iter()
-                .position(|a| a.id == alarm_id && a.device_id == dev_id)
+                .filter(|a| a.device_id == dev_id && a.has_picture)
+                .map(|a| &a.id)
+                .collect();
+            if let Some(idx) = with_pics.iter().position(|id| **id == alarm_id)
+                && idx + 1 < with_pics.len()
             {
-                for prev in state.notifications.alarms.iter().skip(idx + 1) {
-                    if prev.device_id == dev_id && prev.has_picture {
-                        n.send(Msg::FetchAlarmPicture(dev_id, prev.id.clone()));
-                        break;
-                    }
-                }
+                n.send(Msg::FetchAlarmPicture(
+                    dev_id,
+                    with_pics[idx + 1].clone(),
+                    Some(idx + 1),
+                ));
             }
         }
         Effect::FetchNextPicture(dev_id, alarm_id) => {
-            // Find next alarm with picture for this device
-            if let Some(idx) = state
+            // "Next" (newer) means the previous entry in the filtered list.
+            let with_pics: Vec<&AlarmId> = state
                 .notifications
                 .alarms
                 .iter()
-                .position(|a| a.id == alarm_id && a.device_id == dev_id)
+                .filter(|a| a.device_id == dev_id && a.has_picture)
+                .map(|a| &a.id)
+                .collect();
+            if let Some(idx) = with_pics.iter().position(|id| **id == alarm_id)
+                && idx > 0
             {
-                for next in state.notifications.alarms.iter().take(idx) {
-                    if next.device_id == dev_id && next.has_picture {
-                        n.send(Msg::FetchAlarmPicture(dev_id, next.id.clone()));
-                        break;
-                    }
-                }
+                n.send(Msg::FetchAlarmPicture(
+                    dev_id,
+                    with_pics[idx - 1].clone(),
+                    Some(idx - 1),
+                ));
             }
         }
-        Effect::OpenPlaybackAt(dev_id, alarm_id, alarm_unix) => {
-            // Fetch the picture first, then open playback
-            let target_dev = rt.tiles.cloud.find(&dev_id);
-            let n_spawn = n.clone();
-            let dev_id_spawn = dev_id.clone();
-            rt.handle.spawn(async move {
-                let res = match target_dev {
-                    Some(dev) => match dev.events() {
-                        Some(ev) => match ev.picture(&alarm_id).await {
-                            Ok(img) => Ok(img),
-                            Err(e) => Err(crate::i18n::error_kind(&e).to_owned()),
-                        },
-                        None => Err("Events capability not supported".to_owned()),
-                    },
-                    None => Err("Device not found".to_owned()),
-                };
-                n_spawn.send(Msg::AlarmPictureLoaded(dev_id_spawn, alarm_id, res));
-            });
+        Effect::OpenPlaybackAt(dev_id, _alarm_id, alarm_unix) => {
+            // Open playback directly at the alarm's day; no picture fetch is needed here.
             let (day, day_start_unix) = crate::ui::playback::day_of_time(
                 std::time::SystemTime::UNIX_EPOCH
                     + std::time::Duration::from_secs(alarm_unix as u64),

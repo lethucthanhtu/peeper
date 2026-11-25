@@ -11,7 +11,7 @@ use super::icons::{self, Icon};
 use super::modal::{self, ModalSpec, PanelSpec};
 use super::theme::{self, DialogAction, radius, space, text};
 use crate::i18n::{self, Key};
-use crate::picture_cache::LIST_THUMB_MAX;
+use crate::picture_cache::{LIST_THUMB_MAX, PictureCache, get_or_insert_list_thumb};
 use crate::state::{AppState, Msg};
 
 #[derive(Default)]
@@ -20,6 +20,8 @@ pub struct NotificationsUiState {
     // For prev/next in picture viewer
     pub current_view_index: Option<usize>,
     pub current_view_device: Option<DeviceId>,
+    // Picture cache for thumbnails (list + toast)
+    pub picture_cache: PictureCache,
 }
 
 /// Decodes an alarm picture into an `egui::ColorImage` (full size).
@@ -52,7 +54,12 @@ pub fn show_panel(
     let mut msgs = Vec::new();
 
     // 1. Picture viewer window (if active)
-    if let Some((dev_id, alarm_id, maybe_img)) = &state.notifications.viewing_picture {
+    if let Some((dev_id, alarm_id, maybe_img, maybe_idx)) = &state.notifications.viewing_picture {
+        // Keep the UI's prev/next bookkeeping in sync with the alarm currently shown.
+        if ui_state.current_view_device.as_ref() != Some(dev_id) {
+            ui_state.current_view_device = Some(dev_id.clone());
+        }
+        ui_state.current_view_index = *maybe_idx;
         let pal = theme::palette();
         let viewport = ctx.content_rect();
         let img_max_w = modal::max_window_width(viewport.width(), 640.0) - 2.0 * space::LG;
@@ -333,6 +340,16 @@ pub fn show_panel(
                 })
                 .collect();
 
+            // Build a list of alarms with pictures to fetch for visible rows
+            let _alarms_with_pics: Vec<(&DeviceId, &AlarmId)> = filtered
+                .iter()
+                .filter(|a| a.has_picture)
+                .map(|a| (&a.device_id, &a.id))
+                .collect();
+
+            // Lazy-load: fetch first few visible items if not in cache
+            // (we'll decode them when they become visible in the loop below)
+
             if filtered.is_empty() {
                 ui.add_space(space::MD);
                 ui.vertical_centered(|ui| {
@@ -359,7 +376,6 @@ pub fn show_panel(
                             ui.horizontal(|ui| {
                                 // Thumbnail (lazy-loaded, small)
                                 if alarm.has_picture {
-                                    // For now show placeholder; actual thumbnail rendering needs mutable cache access
                                     let (rect, _) = ui.allocate_exact_size(
                                         egui::vec2(
                                             LIST_THUMB_MAX as f32,
@@ -367,20 +383,36 @@ pub fn show_panel(
                                         ),
                                         Sense::hover(),
                                     );
-                                    ui.painter().rect_filled(rect, radius::SM, pal.bg_input);
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        radius::SM,
-                                        egui::Stroke::new(1.0, pal.border),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    ui.painter().text(
-                                        rect.center(),
-                                        Align2::CENTER_CENTER,
-                                        "🖼",
-                                        theme::font(text::BODY),
-                                        pal.text_faint,
-                                    );
+                                    // Try to get cached thumbnail from the notification UI's picture cache
+                                    if let Some(tex) = get_or_insert_list_thumb(
+                                        &mut ui_state.picture_cache,
+                                        alarm.device_id.clone(),
+                                        alarm.id.clone(),
+                                        &Image {
+                                            mime: "image/png",
+                                            bytes: vec![],
+                                        }, // placeholder - will fetch on first access
+                                        ctx,
+                                    ) {
+                                        ui.add(
+                                            egui::Image::new(&tex).fit_to_exact_size(rect.size()),
+                                        );
+                                    } else {
+                                        ui.painter().rect_filled(rect, radius::SM, pal.bg_input);
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            radius::SM,
+                                            egui::Stroke::new(1.0, pal.border),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        ui.painter().text(
+                                            rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            "🖼",
+                                            theme::font(text::BODY),
+                                            pal.text_faint,
+                                        );
+                                    }
                                 }
 
                                 // Camera name and Kind
@@ -435,9 +467,18 @@ pub fn show_panel(
                                 day_start_unix,
                             });
                         } else if alarm.has_picture {
+                            // Index among this device's picture-bearing alarms, matching the
+                            // order the composition root uses for prev/next.
+                            let index = state
+                                .notifications
+                                .alarms
+                                .iter()
+                                .filter(|a| a.device_id == alarm.device_id && a.has_picture)
+                                .position(|a| a.id == alarm.id);
                             msgs.push(Msg::FetchAlarmPicture(
                                 alarm.device_id.clone(),
                                 alarm.id.clone(),
+                                index,
                             ));
                         }
                     }

@@ -74,6 +74,12 @@ impl DataDir {
         self.root.join("snapshots")
     }
 
+    /// Directory for toast notification images (one file per alarm).
+    /// Files are named `{alarm_id}.jpg` or `{alarm_id}.png`.
+    pub fn toast_cache(&self) -> PathBuf {
+        self.root.join("toast-cache")
+    }
+
     /// First 16 hex chars of sha256 of the canonical, lowercased root path.
     /// Used for the single-instance mutex and window class names.
     pub fn canonical_hash16(&self) -> String {

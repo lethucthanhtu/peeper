@@ -503,3 +503,69 @@ async fn defence_mode_modes_map_correctly() {
     assert_eq!(2, 2); // home
     assert_eq!(2, 2); // sleep
 }
+
+#[tokio::test]
+async fn switch_defence_mode_device_offline_maps_to_device_offline() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v3/userdevices/v1/group/switchDefenceMode"))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({
+            "groupId": 12345,
+            "mode": 1
+        })))
+        .respond_with(reply(meta(2009))) // vendor code 2009 = device not reachable
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let err = api.switch_defence_mode(&s, 12345, 1).await.unwrap_err();
+    assert!(matches!(err, ApiError::DeviceOffline));
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn alarm_picture_fetches_jpeg_under_2mb_cap() {
+    let server = MockServer::start().await;
+    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]; // minimal JPEG header
+    Mock::given(method("GET"))
+        .and(path("/v3/alarm/picture"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jpeg.clone()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let pic = api.alarm_picture(&s, "/v3/alarm/picture").await.unwrap();
+    assert_eq!(pic.mime, "image/jpeg");
+    assert_eq!(pic.bytes, jpeg);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn alarm_picture_refuses_over_2mb() {
+    let server = MockServer::start().await;
+    // Body larger than MAX_ALARM_PICTURE_BYTES (3 MiB) will be refused by exec_capped
+    let huge = vec![0xFF, 0xD8, 0xFF]; // JPEG start
+    let huge = [huge, vec![0u8; 4 << 20]].concat(); // ~4 MiB
+    Mock::given(method("GET"))
+        .and(path("/v3/alarm/picture"))
+        .and(header("sessionId", SESSION_ID))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(huge))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let err = api
+        .alarm_picture(&s, "/v3/alarm/picture")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Offline(_) | ApiError::Protocol(_)));
+    server.verify().await;
+}

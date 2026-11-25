@@ -24,7 +24,7 @@ use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
-use crate::picture_cache::PictureCache;
+
 use crate::quick::{QuickMsg, QuickOut};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -231,8 +231,9 @@ pub struct NotificationCenter {
     pub filter_camera: Option<DeviceId>,
     /// UI-only filter by event kind
     pub filter_kind: Option<EventKind>,
-    /// Active picture viewer popup (picture image decoded from AlarmId)
-    pub viewing_picture: Option<(DeviceId, AlarmId, Option<Image>)>,
+    /// Active picture viewer popup: device, alarm, decoded image (`None` while loading or on
+    /// error) and the alarm's index among that device's picture-bearing alarms (for prev/next).
+    pub viewing_picture: Option<(DeviceId, AlarmId, Option<Image>, Option<usize>)>,
 }
 
 impl NotificationCenter {
@@ -390,12 +391,12 @@ pub enum Msg {
     MarkAlarmRead(AlarmId),
     FilterAlarmsCamera(Option<DeviceId>),
     FilterAlarmsKind(Option<EventKind>),
-    FetchAlarmPicture(DeviceId, AlarmId),
+    FetchAlarmPicture(DeviceId, AlarmId, Option<usize>),
     FetchPrevPicture(DeviceId, AlarmId),
     FetchNextPicture(DeviceId, AlarmId),
     /// Opens playback at the alarm's timestamp (also fetches its picture first).
     OpenPlaybackAt(DeviceId, AlarmId, i64),
-    AlarmPictureLoaded(DeviceId, AlarmId, Result<Image, String>),
+    AlarmPictureLoaded(DeviceId, AlarmId, Result<Image, String>, Option<usize>),
     CloseAlarmPicture,
     NotificationClick(DeviceId, AlarmId),
     ToastActivated(DeviceId),
@@ -465,7 +466,16 @@ pub enum Effect {
         picture_path: Option<PathBuf>,
         device_id: DeviceId,
     },
-    FetchAlarmPicture(DeviceId, AlarmId),
+    /// Fetches an alarm's picture, decodes and saves it under the toast image cache, then
+    /// shows the toast with that file as its image (or without one, if the fetch fails).
+    FetchToastPicture {
+        device_id: DeviceId,
+        alarm_id: AlarmId,
+        camera_name: String,
+        kind_label: String,
+        time_label: String,
+    },
+    FetchAlarmPicture(DeviceId, AlarmId, Option<usize>),
     FetchPrevPicture(DeviceId, AlarmId),
     FetchNextPicture(DeviceId, AlarmId),
     /// `i64` is the alarm's unix timestamp.
@@ -499,7 +509,6 @@ pub struct AppState {
     pub quick: crate::quick::QuickState,
     pub cam_settings: crate::cam_settings::CamSettingsState,
     pub notifications: NotificationCenter,
-    pub picture_cache: PictureCache,
     playback_seq: u64,
 }
 
@@ -540,7 +549,6 @@ impl AppState {
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),
             notifications: NotificationCenter::default(),
-            picture_cache: PictureCache::new(PictureCache::DEFAULT_MAX_BYTES),
             playback_seq: 0,
         };
         s.normalize_layout();
@@ -1397,9 +1405,25 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
             }
 
-            if should_toast {
-                let kind_label = crate::i18n::event_kind_label(&alarm.kind).to_owned();
-                let time_label = crate::i18n::format_relative_time(alarm.at);
+            if !should_toast {
+                return Vec::new();
+            }
+
+            let kind_label = crate::i18n::event_kind_label(&alarm.kind).to_owned();
+            let time_label = crate::i18n::format_relative_time(alarm.at);
+
+            if alarm.has_picture {
+                // Fetch the picture for the toast image (separate from the picture
+                // viewer's own fetch so showing a toast never opens the viewer).
+                vec![Effect::FetchToastPicture {
+                    device_id: alarm.device_id,
+                    alarm_id: alarm.id,
+                    camera_name: cam_name,
+                    kind_label,
+                    time_label,
+                }]
+            } else {
+                // No picture - show toast immediately
                 vec![Effect::ShowToast {
                     camera_name: cam_name,
                     kind_label,
@@ -1407,8 +1431,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     picture_path: None,
                     device_id: alarm.device_id,
                 }]
-            } else {
-                Vec::new()
             }
         }
         Msg::ToggleNotificationCenter => {
@@ -1435,8 +1457,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.notifications.filter_kind = kind;
             Vec::new()
         }
-        Msg::FetchAlarmPicture(dev_id, alarm_id) => {
-            vec![Effect::FetchAlarmPicture(dev_id, alarm_id)]
+        Msg::FetchAlarmPicture(dev_id, alarm_id, index) => {
+            vec![Effect::FetchAlarmPicture(dev_id, alarm_id, index)]
         }
         Msg::FetchPrevPicture(dev_id, alarm_id) => {
             vec![Effect::FetchPrevPicture(dev_id, alarm_id)]
@@ -1448,17 +1470,18 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.notifications.open = false;
             vec![Effect::OpenPlaybackAt(dev_id, alarm_id, alarm_unix)]
         }
-        Msg::AlarmPictureLoaded(dev_id, alarm_id, res) => {
+        Msg::AlarmPictureLoaded(dev_id, alarm_id, res, index) => {
             match res {
                 Ok(img) => {
                     // Cache thumbnail for list/toast
                     // The picture cache itself is populated by the UI layer, which has
                     // access to the live `egui::Context` needed to allocate a texture.
-                    state.notifications.viewing_picture = Some((dev_id, alarm_id, Some(img)));
+                    state.notifications.viewing_picture =
+                        Some((dev_id, alarm_id, Some(img), index));
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, "failed to load alarm picture");
-                    state.notifications.viewing_picture = Some((dev_id, alarm_id, None));
+                    state.notifications.viewing_picture = Some((dev_id, alarm_id, None, index));
                 }
             }
             Vec::new()
@@ -1471,7 +1494,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.notifications.mark_read(&alarm_id);
             // If the device has picture and playback is not triggered, fetch picture
             // Click action from UI will handle opening playback if capable, or dispatching this
-            vec![Effect::FetchAlarmPicture(dev_id, alarm_id)]
+            let index = state
+                .notifications
+                .alarms
+                .iter()
+                .filter(|a| a.device_id == dev_id && a.has_picture)
+                .position(|a| a.id == alarm_id);
+            vec![Effect::FetchAlarmPicture(dev_id, alarm_id, index)]
         }
         Msg::ToastActivated(dev_id) => {
             vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
@@ -2053,7 +2082,8 @@ mod tests {
         assert_eq!(st.notifications.unread, 1);
         assert_eq!(st.notifications.alarms[0].id.as_str(), "alm-1");
         assert!(!st.notifications.alarms[0].read);
-        assert!(matches!(fx.as_slice(), [Effect::ShowToast { .. }]));
+        // With has_picture=true, we fetch the picture first for the toast image
+        assert!(matches!(fx.as_slice(), [Effect::FetchToastPicture { .. }]));
 
         let alarm2 = AlarmEvent {
             id: AlarmId::new("alm-2"),
@@ -2062,9 +2092,11 @@ mod tests {
             at: std::time::SystemTime::now(),
             has_picture: false,
         };
-        update(&mut st, Msg::AlarmReceived(alarm2));
+        let fx = update(&mut st, Msg::AlarmReceived(alarm2));
         assert_eq!(st.notifications.alarms.len(), 2);
         assert_eq!(st.notifications.unread, 2);
+        // With has_picture=false, toast is shown immediately
+        assert!(matches!(fx.as_slice(), [Effect::ShowToast { .. }]));
 
         // Mark one read
         update(&mut st, Msg::MarkAlarmRead(AlarmId::new("alm-2")));

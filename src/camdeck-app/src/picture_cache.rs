@@ -189,6 +189,43 @@ pub fn decode_thumbnail(image: &Image, max_dim: u32) -> Option<egui::ColorImage>
     ))
 }
 
+/// Decodes an image into a thumbnail `ColorImage` and inserts it into the cache.
+/// Returns the texture handle if successful, or None if decoding fails.
+pub fn get_or_insert_list_thumb(
+    cache: &mut PictureCache,
+    device_id: DeviceId,
+    alarm_id: AlarmId,
+    image: &Image,
+    ctx: &egui::Context,
+) -> Option<egui::TextureHandle> {
+    let key = (device_id.clone(), alarm_id.clone());
+    // Try cache first
+    if let Some(tex) = cache.get(&device_id, &alarm_id, ctx) {
+        return Some(tex);
+    }
+    // Decode and insert
+    let color_img = decode_thumbnail(image, LIST_THUMB_MAX)?;
+    let size = color_img.size;
+    let tex = ctx.load_texture(
+        format!("alarm-thumb-{}-{}", device_id.as_str(), alarm_id.as_str()),
+        color_img,
+        egui::TextureOptions::LINEAR,
+    );
+    // Estimate bytes (width * height * 4)
+    let bytes = size[0] * size[1] * 4;
+    cache.evict_if_needed(bytes);
+    cache.inner.insert(
+        key.clone(),
+        CachedThumbnail {
+            texture: tex.clone(),
+            bytes,
+        },
+    );
+    cache.order.insert(0, key);
+    cache.current_bytes += bytes;
+    Some(tex)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

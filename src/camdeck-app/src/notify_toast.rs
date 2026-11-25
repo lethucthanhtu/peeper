@@ -1,10 +1,16 @@
 //! Windows OS toast notifications for alarm events.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 static PENDING_ACTIVATIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WAKE_FN: Mutex<Option<Box<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+/// Maximum number of toast image files to keep.
+const MAX_TOAST_IMAGES: usize = 50;
+/// Maximum age of toast image files (7 days).
+const MAX_TOAST_IMAGE_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 
 pub fn set_wake_fn(f: Box<dyn Fn() + Send + Sync>) {
     if let Ok(mut lock) = WAKE_FN.lock() {
@@ -28,6 +34,108 @@ pub fn take_pending_activations() -> Vec<String> {
         std::mem::take(&mut *lock)
     } else {
         Vec::new()
+    }
+}
+
+/// Saves a decoded alarm picture to the toast cache directory and returns the file path.
+/// Also cleans up old files beyond the count/age limits.
+///
+/// Returns `None` if the image bytes are empty or saving fails.
+pub fn save_toast_image(
+    toast_cache_dir: &Path,
+    alarm_id: &str,
+    image: &camdeck_core::traits::Image,
+) -> Option<PathBuf> {
+    use std::fs;
+
+    if image.bytes.is_empty() {
+        return None;
+    }
+
+    // Create directory if needed
+    if let Err(e) = fs::create_dir_all(toast_cache_dir) {
+        tracing::warn!(error = %e, "failed to create toast cache dir");
+        return None;
+    }
+
+    // Determine extension from MIME type
+    let ext = match image.mime {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        _ => "jpg", // default
+    };
+
+    let file_name = format!("{alarm_id}.{ext}");
+    let file_path = toast_cache_dir.join(&file_name);
+
+    // Write the image bytes
+    if let Err(e) = fs::write(&file_path, &image.bytes) {
+        tracing::warn!(error = %e, path = %file_path.display(), "failed to write toast image");
+        return None;
+    }
+
+    // Cleanup old files (cap count + age)
+    cleanup_toast_cache(toast_cache_dir);
+
+    Some(file_path)
+}
+
+/// Cleans up the toast cache: removes files beyond MAX_TOAST_IMAGES (oldest first)
+/// and files older than MAX_TOAST_IMAGE_AGE.
+fn cleanup_toast_cache(toast_cache_dir: &Path) {
+    use std::fs;
+
+    let Ok(entries) = fs::read_dir(toast_cache_dir) else {
+        return;
+    };
+
+    let mut files: Vec<_> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            let metadata = e.metadata().ok()?;
+            let modified = metadata.modified().ok()?;
+            Some((path, modified))
+        })
+        .collect();
+
+    if files.is_empty() {
+        return;
+    }
+
+    // Sort by modification time, oldest first
+    files.sort_by_key(|(_, m)| *m);
+
+    let now = SystemTime::now();
+
+    // Remove files older than max age
+    for (path, modified) in &files {
+        if now.duration_since(*modified).unwrap_or_default() > MAX_TOAST_IMAGE_AGE {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    // Re-read remaining files
+    let Ok(entries) = fs::read_dir(toast_cache_dir) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            let metadata = e.metadata().ok()?;
+            let modified = metadata.modified().ok()?;
+            Some((path, modified))
+        })
+        .collect();
+    files.sort_by_key(|(_, m)| *m);
+
+    // Remove excess files beyond count cap
+    if files.len() > MAX_TOAST_IMAGES {
+        let to_remove = files.len() - MAX_TOAST_IMAGES;
+        for (path, _) in files.into_iter().take(to_remove) {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
