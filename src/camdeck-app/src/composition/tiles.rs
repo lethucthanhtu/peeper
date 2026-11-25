@@ -318,6 +318,8 @@ pub struct Tiles {
     /// The running talk task, at most one.
     pub(super) talk: Option<(DeviceId, tokio::task::AbortHandle)>,
     pub(super) playback_ffmpeg_missing: bool,
+    /// The clip export running on the playback tile, at most one.
+    pub(super) clip: Option<super::clip::ClipRun>,
     /// Tiles whose recording outcome is not reported yet; kept past the tile's stop.
     recorders: Vec<(DeviceId, Arc<TileHandle>)>,
     /// Display names of the started bridges (manifest `display_name`), by bridge id.
@@ -364,6 +366,12 @@ impl Tiles {
             out.push(Msg::Recording(id.clone(), event));
             false
         });
+        if let Some(run) = &mut self.clip {
+            out.extend(run.poll(Instant::now()));
+            if run.finished() {
+                self.clip = None;
+            }
+        }
         out
     }
 
@@ -417,6 +425,10 @@ impl Tiles {
     }
 
     pub fn stop_playback(&mut self) {
+        // The export plays on the playback tile; it cannot outlive it.
+        if let Some(mut run) = self.clip.take() {
+            run.cancel();
+        }
         if let Some(pb) = self.playback.take() {
             pb.handle.close();
         }

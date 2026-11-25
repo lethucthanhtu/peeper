@@ -40,6 +40,18 @@ impl std::error::Error for StartupError {
     }
 }
 
+/// The user's Videos folder (`%USERPROFILE%\Videos`), if the profile is known. Clip export
+/// only uses it when the folder policy accepts it (it is refused on the system drive).
+pub fn videos_dir() -> Option<PathBuf> {
+    videos_dir_from(std::env::var_os("USERPROFILE"))
+}
+
+fn videos_dir_from(profile: Option<OsString>) -> Option<PathBuf> {
+    profile
+        .filter(|p| !p.is_empty())
+        .map(|p| PathBuf::from(p).join("Videos"))
+}
+
 /// Resolves the data directory from `CAMDECK_HOME` or `<exe dir>\data` and makes sure it is
 /// writable.
 ///
@@ -90,6 +102,16 @@ pub fn show_data_dir_error(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn videos_dir_is_under_the_profile() {
+        assert_eq!(
+            videos_dir_from(Some(r"D:\Users\a".into())),
+            Some(PathBuf::from(r"D:\Users\a\Videos"))
+        );
+        assert_eq!(videos_dir_from(Some("".into())), None);
+        assert_eq!(videos_dir_from(None), None);
+    }
 
     #[test]
     fn startup_refuses_unwritable_data_dir() {

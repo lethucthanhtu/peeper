@@ -30,6 +30,7 @@ use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListErr
 use crate::ui::TileSource;
 
 mod alarms;
+mod clip;
 mod cloud;
 mod maintenance;
 mod ptz_fallback;
@@ -534,6 +535,10 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     pb.list(from, to, PlaybackSource::Sd).await
                 }
                 .await;
+                let cloud = dev
+                    .cached()
+                    .and_then(|d| d.capabilities().playback)
+                    .is_some_and(|c| c.cloud);
                 let result = match res {
                     Ok(segs) => Ok(segs
                         .into_iter()
@@ -544,6 +549,9 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     Err(e) => Err(PlaybackListError::Message(i18n::playback_list_failed(&e))),
                 };
                 n.send(Msg::PlaybackSegmentsLoaded { request_id, result });
+                if cloud {
+                    list_cloud(&dev, from, to, request_id, &n).await;
+                }
             });
         }
         Effect::PlaybackOpen {
@@ -551,44 +559,61 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             from_unix,
             to_unix,
         } => {
-            rt.tiles.stop_playback();
-            if !rt.ffmpeg_ok {
-                rt.tiles.playback_ffmpeg_missing = true;
-                return;
-            }
-            let Some((dev, target_id)) = playback_device_of(&device, &rt.tiles, &rt.bridges) else {
-                return;
-            };
-            let (health, events) = provider_channels_for(rt, &target_id);
-            let decode = state.settings.decode;
-            let gpu = rt.ensure_gpu(decode);
-            let opener: Arc<dyn SourceOpener> = Arc::new(PlaybackOpener {
-                dev,
-                from: unix_to_system_time(from_unix),
-                to: unix_to_system_time(to_unix),
-                source: PlaybackSource::Sd,
-            });
-            let slot = Arc::new(FrameSlot::default());
-            let _enter = rt.handle.enter();
-            let handle = TileRunner::spawn(
-                opener,
-                rt.store.clone(),
-                health,
-                gpu,
-                decode,
-                rt.env_cpu,
-                events,
-                None,
-                slot.clone(),
-                rt.repaint.clone(),
-            );
-            rt.tiles.playback = Some(PlaybackTile {
-                device,
-                handle: Arc::new(handle),
-                slot,
-            });
+            open_playback(rt, state, device, from_unix, to_unix);
         }
         Effect::PlaybackStop => rt.tiles.stop_playback(),
+        Effect::PlaybackSnapshot(dir) => {
+            let Some(pb) = &rt.tiles.playback else {
+                return;
+            };
+            let h = pb.handle.clone();
+            let name = state
+                .camera(&pb.device)
+                .map_or_else(String::new, |c| c.name.clone());
+            rt.handle.spawn(async move {
+                match snapshot(&h, &name, &dir).await {
+                    Ok(path) => n.banner(BannerKind::Info, i18n::snapshot_saved(&path)),
+                    Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
+                }
+            });
+        }
+        Effect::ClipStart {
+            seq,
+            device,
+            camera,
+            from_unix,
+            to_unix,
+            dir,
+        } => {
+            let fail = |f| Msg::Clip(crate::clip::ClipMsg::Done(seq, Err(f)));
+            if std::fs::create_dir_all(&dir).is_err() {
+                n.send(fail(crate::clip::ClipFailure::Io));
+                return;
+            }
+            let Some(handle) = open_playback(rt, state, device, from_unix, to_unix) else {
+                n.send(fail(crate::clip::ClipFailure::NoVideo));
+                return;
+            };
+            let limit = Duration::from_secs(u64::try_from(to_unix - from_unix).unwrap_or(0));
+            rt.tiles.clip = Some(clip::ClipRun::new(
+                seq,
+                handle,
+                dir,
+                clip::clip_file_name(&camera, from_unix),
+                limit,
+                std::time::Instant::now(),
+            ));
+        }
+        Effect::ClipCancel(seq) => {
+            if let Some(mut run) = rt.tiles.clip.take_if(|r| r.seq == seq) {
+                run.cancel();
+            }
+        }
+        Effect::OpenFolder(dir) => {
+            if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
+                tracing::warn!(kind = ?e.kind(), "could not open the folder");
+            }
+        }
         Effect::PlaybackRetry => {
             if let Some(pb) = &rt.tiles.playback {
                 pb.handle.retry();
@@ -780,6 +805,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 day,
                 day_start_unix,
             });
+            n.send(Msg::PlaybackAlarm(alarm_unix));
         }
         Effect::FocusCamera(dev_id) => {
             if let Some(act) = &rt.activate {
@@ -838,6 +864,84 @@ fn provider_channels_for(
         return (b.health.clone(), b.provider.subscribe());
     }
     (rt.lan_health.subscribe(), rt.lan.subscribe())
+}
+
+/// Opens the playback tile on `device` for `[from_unix, to_unix]`, replacing any playback.
+/// `None` when FFmpeg is missing or the device has no playback.
+fn open_playback(
+    rt: &mut Runtime,
+    state: &AppState,
+    device: DeviceId,
+    from_unix: i64,
+    to_unix: i64,
+) -> Option<Arc<TileHandle>> {
+    rt.tiles.stop_playback();
+    if !rt.ffmpeg_ok {
+        rt.tiles.playback_ffmpeg_missing = true;
+        return None;
+    }
+    let (dev, target_id) = playback_device_of(&device, &rt.tiles, &rt.bridges)?;
+    let (health, events) = provider_channels_for(rt, &target_id);
+    let decode = state.settings.decode;
+    let gpu = rt.ensure_gpu(decode);
+    let opener: Arc<dyn SourceOpener> = Arc::new(PlaybackOpener {
+        dev,
+        from: unix_to_system_time(from_unix),
+        to: unix_to_system_time(to_unix),
+        source: PlaybackSource::Sd,
+    });
+    let slot = Arc::new(FrameSlot::default());
+    let _enter = rt.handle.enter();
+    let handle = Arc::new(TileRunner::spawn(
+        opener,
+        rt.store.clone(),
+        health,
+        gpu,
+        decode,
+        rt.env_cpu,
+        events,
+        None,
+        slot.clone(),
+        rt.repaint.clone(),
+    ));
+    rt.tiles.playback = Some(PlaybackTile {
+        device,
+        handle: handle.clone(),
+        slot,
+    });
+    Some(handle)
+}
+
+/// Lists the cloud recordings of the day and reports them as
+/// [`Msg::PlaybackCloudLoaded`]; a failure shows as no cloud recordings.
+async fn list_cloud(
+    dev: &TileDevice,
+    from: SystemTime,
+    to: SystemTime,
+    request_id: u64,
+    n: &Notifier,
+) {
+    let res = async {
+        let d = dev.get().await?;
+        let pb = d.playback().ok_or_else(not_playback)?;
+        pb.list(from, to, PlaybackSource::Cloud).await
+    }
+    .await;
+    let segments = match res {
+        Ok(segs) => segs
+            .into_iter()
+            .map(|s| (system_time_to_unix(s.from), system_time_to_unix(s.to)))
+            .collect(),
+        // The day still shows its SD recordings.
+        Err(_) => {
+            tracing::info!("cloud recordings unavailable");
+            Vec::new()
+        }
+    };
+    n.send(Msg::PlaybackCloudLoaded {
+        request_id,
+        segments,
+    });
 }
 
 async fn snapshot(h: &TileHandle, name: &str, dir: &Path) -> Result<PathBuf, Error> {

@@ -321,6 +321,24 @@ define_keys! {
     PlaybackPickSegment,
     PlaybackPlayLatest,
     PlaybackSegmentsCount,
+    PlaybackCloudLegend,
+    PlaybackCloudNotPlayable,
+    PlaybackSnapshot,
+    ClipExport,
+    ClipFrom,
+    ClipTo,
+    ClipFolder,
+    ClipHint,
+    ClipSave,
+    ClipBadTime,
+    ClipOrder,
+    ClipTooLong,
+    ClipSaving,
+    ClipSaved,
+    ClipOpenFolder,
+    ClipNoVideo,
+    ClipDiskFull,
+    ClipIoFailed,
 
     // Verify code dialog
     VerifyCodeTitle,
@@ -987,6 +1005,41 @@ pub fn playback_pick_segment() -> &'static str {
 
 pub fn playback_play_latest() -> &'static str {
     t(Key::PlaybackPlayLatest)
+}
+
+pub fn clip_failed(f: crate::clip::ClipFailure) -> &'static str {
+    use crate::clip::ClipFailure;
+    t(match f {
+        ClipFailure::NoVideo => Key::ClipNoVideo,
+        ClipFailure::DiskFull => Key::ClipDiskFull,
+        ClipFailure::Io => Key::ClipIoFailed,
+    })
+}
+
+pub fn clip_input_error(e: crate::clip::ClipInputError) -> &'static str {
+    use crate::clip::ClipInputError;
+    use crate::ui::settings::DirRejected;
+    t(match e {
+        ClipInputError::BadTime => Key::ClipBadTime,
+        ClipInputError::Order => Key::ClipOrder,
+        ClipInputError::TooLong => Key::ClipTooLong,
+        ClipInputError::Folder(DirRejected::SystemDrive) => Key::DirRejectedSystemDrive,
+        ClipInputError::Folder(DirRejected::NotAbsolute) => Key::DirRejectedNotAbsolute,
+    })
+}
+
+pub fn clip_saving(fraction: f32) -> String {
+    let pct = (fraction.clamp(0.0, 1.0) * 100.0).round() as u32;
+    fmt1(current(), Key::ClipSaving, "{percent}", &pct.to_string())
+}
+
+pub fn clip_saved(path: &Path) -> String {
+    fmt1(
+        current(),
+        Key::ClipSaved,
+        "{path}",
+        &path.display().to_string(),
+    )
 }
 
 pub fn playback_segments_count(n: usize) -> String {

@@ -24,6 +24,7 @@ use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
+use crate::clip::{ClipMsg, ClipOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
@@ -164,6 +165,11 @@ pub struct PlaybackState {
     pub playing: Option<(i64, i64)>,
     /// Monotonic id to ignore stale list replies.
     pub request_id: u64,
+    /// Cloud recordings of the day as `(from_unix, to_unix)`, sorted. Empty without a
+    /// cloud plan.
+    pub cloud_segments: Vec<(i64, i64)>,
+    /// The alarm playback was opened from, for the default clip range.
+    pub alarm_unix: Option<i64>,
 }
 
 /// Settings that are saved to `config.toml`, plus the default snapshot folder.
@@ -176,6 +182,10 @@ pub struct SettingsView {
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
     pub record_dir: Option<PathBuf>,
+    /// The last folder a clip was exported to.
+    pub clip_dir: Option<PathBuf>,
+    /// The user's Videos folder, the default for clips when allowed.
+    pub videos_dir: Option<PathBuf>,
     pub log_level: Option<String>,
     pub notifications: NotificationConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
@@ -388,6 +398,18 @@ pub enum Msg {
         to_unix: i64,
     },
     PlaybackRetry,
+    /// Cloud recordings of list `request_id`; empty when there are none or listing failed.
+    PlaybackCloudLoaded {
+        request_id: u64,
+        segments: Vec<(i64, i64)>,
+    },
+    /// Playback was opened from an alarm at this unix time.
+    PlaybackAlarm(i64),
+    /// Save the playing frame as a picture.
+    PlaybackSnapshot,
+    /// Open the clip export dialog with the default range.
+    OpenClipExport,
+    Clip(ClipMsg),
     OpenVerifyCode(DeviceId),
     SubmitVerificationCode(DeviceId, SecretString),
 
@@ -470,6 +492,21 @@ pub enum Effect {
     },
     PlaybackStop,
     PlaybackRetry,
+    /// Save the playing frame of the playback tile into the folder.
+    PlaybackSnapshot(PathBuf),
+    /// Reopen playback for the range and save it as `<camera>_<time>.mp4` in `dir`.
+    ClipStart {
+        seq: u64,
+        device: DeviceId,
+        camera: String,
+        from_unix: i64,
+        to_unix: i64,
+        dir: PathBuf,
+    },
+    /// Stop export `u64` and delete its partial file.
+    ClipCancel(u64),
+    /// Show a folder in the file manager.
+    OpenFolder(PathBuf),
     SetVerificationCode(DeviceId, SecretString),
 
     // Notifications (V3)
@@ -523,6 +560,7 @@ pub struct AppState {
     pub quick: crate::quick::QuickState,
     pub cam_settings: crate::cam_settings::CamSettingsState,
     pub maint: crate::maintenance::MaintState,
+    pub clip: crate::clip::ClipState,
     pub notifications: NotificationCenter,
     playback_seq: u64,
 }
@@ -549,6 +587,8 @@ impl AppState {
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
+                clip_dir: config.recordings.clip_dir.clone(),
+                videos_dir: crate::paths::videos_dir(),
                 log_level: config.log_level.clone(),
                 notifications: config.notifications.clone(),
                 bridges: config.bridges.clone(),
@@ -564,6 +604,7 @@ impl AppState {
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),
             maint: crate::maintenance::MaintState::default(),
+            clip: crate::clip::ClipState::default(),
             notifications: NotificationCenter::default(),
             playback_seq: 0,
         };
@@ -591,6 +632,7 @@ impl AppState {
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
+        c.recordings.clip_dir = self.settings.clip_dir.clone();
         c.notifications = self.settings.notifications.clone();
         c.preset_names = self.settings.preset_names.clone();
         c
@@ -622,6 +664,16 @@ impl AppState {
             .record_dir
             .clone()
             .unwrap_or_else(|| self.snapshot_dir())
+    }
+
+    /// The folder offered for a new clip: the last one, else Videos, else the recording
+    /// folder.
+    pub fn clip_dir(&self) -> PathBuf {
+        crate::clip::default_dir(
+            self.settings.clip_dir.as_deref(),
+            self.settings.videos_dir.as_deref(),
+            &self.record_dir(),
+        )
     }
 
     /// Every page has exactly `grid.tiles()` slots and there is at least one page.
@@ -741,6 +793,63 @@ fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
         }
     }
     fx
+}
+
+fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for o in out {
+        match o {
+            ClipOut::Start {
+                seq,
+                device,
+                from_unix,
+                to_unix,
+                dir,
+            } => {
+                let camera = state
+                    .camera(&device)
+                    .map_or_else(|| device.to_string(), |c| c.name.clone());
+                if let Some(pb) = state.playback.as_mut().filter(|p| p.device == device) {
+                    pb.playing = Some((from_unix, to_unix));
+                }
+                fx.push(Effect::ClipStart {
+                    seq,
+                    device,
+                    camera,
+                    from_unix,
+                    to_unix,
+                    dir,
+                });
+            }
+            ClipOut::Cancel(seq) => fx.push(Effect::ClipCancel(seq)),
+            ClipOut::RememberDir(dir) => {
+                if state.settings.clip_dir.as_ref() != Some(&dir) {
+                    state.settings.clip_dir = Some(dir);
+                    fx.push(Effect::SaveConfig);
+                }
+            }
+            ClipOut::Saved(_) => {}
+            ClipOut::Failed(f) => state.banners.push(Banner {
+                kind: BannerKind::Error,
+                text: crate::i18n::clip_failed(f).to_owned(),
+            }),
+        }
+    }
+    fx
+}
+
+/// Cancels a running clip export and closes its dialog; playback is about to change.
+fn cancel_clip(state: &mut AppState) -> Vec<Effect> {
+    state.clip.dialog = None;
+    state
+        .clip
+        .update(ClipMsg::Cancel)
+        .into_iter()
+        .filter_map(|o| match o {
+            ClipOut::Cancel(seq) => Some(Effect::ClipCancel(seq)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn push_quick_failed_banner(state: &mut AppState) {
@@ -1303,8 +1412,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 segments: Vec::new(),
                 playing: None,
                 request_id,
+                cloud_segments: Vec::new(),
+                alarm_unix: None,
             });
-            vec![
+            let mut fx = cancel_clip(state);
+            fx.extend([
                 Effect::PlaybackStop,
                 Effect::PlaybackList {
                     device,
@@ -1312,11 +1424,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     to_unix: day_start_unix + 86_400,
                     request_id,
                 },
-            ]
+            ]);
+            fx
         }
         Msg::ClosePlayback => {
             if state.playback.take().is_some() {
-                vec![Effect::PlaybackStop]
+                let mut fx = cancel_clip(state);
+                fx.push(Effect::PlaybackStop);
+                fx
             } else {
                 Vec::new()
             }
@@ -1334,10 +1449,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             pb.day_start_unix = day_start_unix;
             pb.status = PlaybackStatus::Loading;
             pb.segments.clear();
+            pb.cloud_segments.clear();
+            pb.alarm_unix = None;
             pb.playing = None;
             pb.request_id = request_id;
             let device = pb.device.clone();
-            vec![
+            let mut fx = cancel_clip(state);
+            fx.extend([
                 Effect::PlaybackStop,
                 Effect::PlaybackList {
                     device,
@@ -1345,7 +1463,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     to_unix: day_start_unix + 86_400,
                     request_id,
                 },
-            ]
+            ]);
+            fx
         }
         Msg::PlaybackSegmentsLoaded { request_id, result } => {
             let Some(pb) = &mut state.playback else {
@@ -1379,11 +1498,80 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             };
             pb.playing = Some((from_unix, to_unix));
-            vec![Effect::PlaybackOpen {
-                device: pb.device.clone(),
+            let device = pb.device.clone();
+            let mut fx = cancel_clip(state);
+            fx.push(Effect::PlaybackOpen {
+                device,
                 from_unix,
                 to_unix,
-            }]
+            });
+            fx
+        }
+        Msg::PlaybackCloudLoaded {
+            request_id,
+            mut segments,
+        } => {
+            if let Some(pb) = state
+                .playback
+                .as_mut()
+                .filter(|p| p.request_id == request_id)
+            {
+                segments.retain(|(a, b)| a < b);
+                segments.sort_unstable();
+                pb.cloud_segments = segments;
+            }
+            Vec::new()
+        }
+        Msg::PlaybackAlarm(t) => {
+            if let Some(pb) = state.playback.as_mut() {
+                pb.alarm_unix = Some(t);
+            }
+            Vec::new()
+        }
+        Msg::PlaybackSnapshot => {
+            if state.playback.as_ref().is_some_and(|p| p.playing.is_some()) {
+                vec![Effect::PlaybackSnapshot(state.snapshot_dir())]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::OpenClipExport => {
+            let Some(pb) = &state.playback else {
+                return Vec::new();
+            };
+            let (from_unix, to_unix) = crate::clip::default_range(
+                pb.alarm_unix,
+                pb.playing.map(|p| p.0),
+                pb.segments.last().copied(),
+                pb.day_start_unix,
+            );
+            let msg = ClipMsg::Open {
+                device: pb.device.clone(),
+                day_start_unix: pb.day_start_unix,
+                from_unix,
+                to_unix,
+                dir: state.clip_dir(),
+            };
+            let out = state.clip.update(msg);
+            clip_effects(state, out)
+        }
+        Msg::Clip(m) => {
+            if let ClipMsg::Open { device, .. } = &m
+                && state.camera(device).is_none()
+            {
+                return Vec::new();
+            }
+            // The export plays the range on the playback tile, so playback must be open on
+            // the dialog's device.
+            if matches!(m, ClipMsg::Confirm)
+                && state.playback.as_ref().map(|p| &p.device)
+                    != state.clip.dialog.as_ref().map(|d| &d.device)
+            {
+                state.clip.dialog = None;
+                return Vec::new();
+            }
+            let out = state.clip.update(m);
+            clip_effects(state, out)
         }
         Msg::PlaybackRetry => {
             let Some(pb) = &mut state.playback else {
@@ -2473,5 +2661,145 @@ mod tests {
             Msg::Quick(QuickMsg::SirenElapsed(id.clone(), watch_seq)),
         );
         assert!(!st.quick.siren_on(&id));
+    }
+
+    fn open_playback_on(st: &mut AppState, id: &DeviceId) {
+        update(
+            st,
+            Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            },
+        );
+        update(
+            st,
+            Msg::PlaybackSegmentsLoaded {
+                request_id: 1,
+                result: Ok(vec![(1_700_001_000, 1_700_002_000)]),
+            },
+        );
+    }
+
+    #[test]
+    fn cloud_recordings_merge_into_the_day_and_reset_with_it() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        // A stale reply is ignored.
+        update(
+            &mut st,
+            Msg::PlaybackCloudLoaded {
+                request_id: 9,
+                segments: vec![(1_700_005_000, 1_700_006_000)],
+            },
+        );
+        assert!(st.playback.as_ref().unwrap().cloud_segments.is_empty());
+        update(
+            &mut st,
+            Msg::PlaybackCloudLoaded {
+                request_id: 1,
+                segments: vec![
+                    (1_700_009_000, 1_700_009_500),
+                    (1_700_005_000, 1_700_005_000),
+                    (1_700_001_500, 1_700_003_000),
+                ],
+            },
+        );
+        let pb = st.playback.as_ref().unwrap();
+        // SD stays as listed; cloud is sorted and empty ranges dropped.
+        assert_eq!(pb.segments, vec![(1_700_001_000, 1_700_002_000)]);
+        assert_eq!(
+            pb.cloud_segments,
+            vec![
+                (1_700_001_500, 1_700_003_000),
+                (1_700_009_000, 1_700_009_500)
+            ]
+        );
+        update(
+            &mut st,
+            Msg::PlaybackSelectDay {
+                day: (2026, 11, 25),
+                day_start_unix: 1_700_086_400,
+            },
+        );
+        assert!(st.playback.as_ref().unwrap().cloud_segments.is_empty());
+    }
+
+    #[test]
+    fn playback_snapshot_needs_a_playing_range() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        assert!(update(&mut st, Msg::PlaybackSnapshot).is_empty());
+        update(
+            &mut st,
+            Msg::PlaybackPlay {
+                from_unix: 1_700_001_000,
+                to_unix: 1_700_002_000,
+            },
+        );
+        assert!(matches!(
+            update(&mut st, Msg::PlaybackSnapshot).as_slice(),
+            [Effect::PlaybackSnapshot(_)]
+        ));
+    }
+
+    #[test]
+    fn clip_export_defaults_to_the_alarm_and_remembers_the_folder() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        assert!(
+            update(&mut st, Msg::OpenClipExport).is_empty(),
+            "no playback"
+        );
+        open_playback_on(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_001_200));
+        update(&mut st, Msg::OpenClipExport);
+        let d = st.clip.dialog.clone().expect("dialog");
+        assert_eq!((d.from.as_str(), d.to.as_str()), ("00:19:45", "00:20:15"));
+
+        update(&mut st, Msg::Clip(ClipMsg::SetDir(r"E:\Clips".into())));
+        let fx = update(&mut st, Msg::Clip(ClipMsg::Confirm));
+        assert!(matches!(
+            fx.as_slice(),
+            [
+                Effect::SaveConfig,
+                Effect::ClipStart { device, camera, from_unix: 1_700_001_185, to_unix: 1_700_001_215, dir, .. }
+            ] if device == &id && camera == "Front" && dir == Path::new(r"E:\Clips")
+        ));
+        assert_eq!(
+            st.settings.clip_dir.as_deref(),
+            Some(Path::new(r"E:\Clips"))
+        );
+        assert_eq!(
+            st.to_config().recordings.clip_dir.as_deref(),
+            Some(Path::new(r"E:\Clips"))
+        );
+        assert!(st.clip.busy());
+        assert_eq!(
+            st.playback.as_ref().unwrap().playing,
+            Some((1_700_001_185, 1_700_001_215)),
+            "the timeline shows the exported range"
+        );
+
+        // Closing playback cancels the export.
+        let fx = update(&mut st, Msg::ClosePlayback);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::ClipCancel(_), Effect::PlaybackStop]
+        ));
+        assert!(!st.clip.busy());
+    }
+
+    #[test]
+    fn clip_confirm_without_playback_on_its_device_closes_the_dialog() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        update(&mut st, Msg::OpenClipExport);
+        st.playback = None;
+        assert!(update(&mut st, Msg::Clip(ClipMsg::Confirm)).is_empty());
+        assert!(st.clip.dialog.is_none() && !st.clip.busy());
     }
 }

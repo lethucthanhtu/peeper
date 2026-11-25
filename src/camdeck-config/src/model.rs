@@ -158,6 +158,9 @@ pub struct SnapshotConfig {
 pub struct RecordingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<PathBuf>,
+    /// The last folder a clip was exported to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip_dir: Option<PathBuf>,
 }
 
 /// Notification configuration for OS toasts and alarms.
@@ -400,5 +403,27 @@ mod tests {
         assert!(s.contains(r#"["lan:a", ""]"#), "{s}");
         assert_eq!(toml::from_str::<Layout>(&s).unwrap(), l);
         assert!(toml::from_str::<Layout>("grid = 5").is_err());
+    }
+
+    #[test]
+    fn clip_dir_round_trips_and_is_optional() {
+        let old: Config = toml::from_str(
+            "[recordings]
+dir = 'E:/Rec'
+",
+        )
+        .unwrap();
+        assert_eq!(old.recordings.clip_dir, None);
+        let mut c = Config::default();
+        c.recordings.clip_dir = Some(PathBuf::from("E:/Clips"));
+        let s = toml::to_string(&c).unwrap();
+        assert!(s.contains("clip_dir"), "{s}");
+        let back: Config = toml::from_str(&s).unwrap();
+        assert_eq!(back.recordings.clip_dir, Some(PathBuf::from("E:/Clips")));
+        assert!(
+            !toml::to_string(&Config::default())
+                .unwrap()
+                .contains("clip_dir")
+        );
     }
 }
