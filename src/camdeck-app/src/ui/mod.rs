@@ -220,6 +220,10 @@ pub trait TileSource {
     fn quick_controls(&self, _id: &DeviceId) -> Vec<camdeck_core::caps::QuickControl> {
         Vec::new()
     }
+    /// The detection & night-vision settings the tile's camera offers.
+    fn camera_settings(&self, _id: &DeviceId) -> audio::OfferedSettings {
+        audio::OfferedSettings::default()
+    }
 }
 
 pub(crate) const GAP: f32 = size::TILE_GAP;
@@ -415,6 +419,7 @@ fn more_menu(tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
     audio::MoreMenu {
         audio: tiles.audio(id),
         quick: tiles.quick_controls(id),
+        settings: tiles.camera_settings(id),
     }
 }
 

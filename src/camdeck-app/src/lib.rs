@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod cam_settings;
 pub mod composition;
 #[allow(unsafe_code)]
 pub mod gl_upload;

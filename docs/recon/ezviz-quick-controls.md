@@ -35,5 +35,6 @@ The host refuses a control that is not flagged with `NotSupported` before it rea
 
 ## Open points
 
-- The siren and flip states are not readable from the cloud, so the bridge latches the last value it set. A siren that stops by itself on the camera still shows as on until the user stops it or the app restarts.
+- Siren auto-stop (Batch B): the bridge now expires the latched siren state after the 60 s EZVIZ alarm duration (and the app UI clears the red siren pill on the same timer), while `imageFlip` reads back the real IoT `VideoAdjustment.ImageFlip` state when reported in `FEATURE_INFO` (falling back to the legacy toggle latch otherwise).
 - Switch type `25` versus `650` for tracking, and `7` versus `21` for privacy, needs confirming on the owner's H8c.
+- See [detection-and-night-vision.md](detection-and-night-vision.md) for Batch B (sensitivity, human/vehicle detection, night vision).

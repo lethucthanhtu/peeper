@@ -6,9 +6,14 @@
 //! confirm step. Pure: `composition/quick.rs` runs the commands and reports back.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use camdeck_core::caps::QuickControl;
 use camdeck_core::ids::DeviceId;
+
+/// How long after starting a siren the UI waits before clearing / re-checking its state
+/// so the indicator matches cameras whose siren auto-stops.
+pub const SIREN_AUTO_STOP: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuickMsg {
@@ -22,6 +27,8 @@ pub enum QuickMsg {
     CancelSiren,
     /// Result of change number `u64`: the value now in effect, or `None` if it failed.
     Done(DeviceId, QuickControl, u64, Option<bool>),
+    /// The auto-stop timer for siren activation `u64` elapsed.
+    SirenElapsed(DeviceId, u64),
 }
 
 /// What [`QuickState::update`] asks for.
@@ -31,6 +38,8 @@ pub enum QuickOut {
     Read(DeviceId, Option<QuickControl>),
     /// Set a control; the `u64` tags the result.
     Set(DeviceId, QuickControl, bool, u64),
+    /// Schedule a siren auto-stop check for change `u64` after `Duration`.
+    WatchSiren(DeviceId, u64, Duration),
     /// Privacy went off: restart the tile's stream.
     Retry(DeviceId),
     /// A change failed and was rolled back: tell the user.
@@ -49,6 +58,8 @@ pub struct QuickState {
     slots: HashMap<(DeviceId, QuickControl), Slot>,
     /// The device whose siren waits for the user's confirmation.
     pub confirm_siren: Option<DeviceId>,
+    /// Sequence number of the currently sounding siren per device, for auto-stop expiry.
+    siren_seq: HashMap<DeviceId, u64>,
     /// Devices whose privacy was read after their stream failed, until it plays again.
     probed: HashSet<DeviceId>,
     seq: u64,
@@ -78,6 +89,7 @@ impl QuickState {
     /// Drops everything known about a removed or edited camera.
     pub fn forget(&mut self, id: &DeviceId) {
         self.slots.retain(|(d, _), _| d != id);
+        self.siren_seq.remove(id);
         self.probed.remove(id);
         if self.confirm_siren.as_ref() == Some(id) {
             self.confirm_siren = None;
@@ -99,9 +111,12 @@ impl QuickState {
         match msg {
             QuickMsg::Open(id) => vec![QuickOut::Read(id, None)],
             QuickMsg::Read(id, c, value) => {
-                let slot = self.slots.entry((id, c)).or_default();
+                let slot = self.slots.entry((id.clone(), c)).or_default();
                 if slot.pending.is_none() && value.is_some() {
                     slot.on = value;
+                    if c == QuickControl::Siren && value == Some(false) {
+                        self.siren_seq.remove(&id);
+                    }
                 }
                 Vec::new()
             }
@@ -133,13 +148,37 @@ impl QuickState {
                         if c == QuickControl::Privacy && !on && prev == Some(true) {
                             return vec![QuickOut::Retry(id)];
                         }
+                        if c == QuickControl::Siren {
+                            if on {
+                                self.siren_seq.insert(id.clone(), seq);
+                                return vec![QuickOut::WatchSiren(id, seq, SIREN_AUTO_STOP)];
+                            }
+                            self.siren_seq.remove(&id);
+                        }
                         Vec::new()
                     }
                     None => {
                         slot.on = prev;
+                        if c == QuickControl::Siren && prev != Some(true) {
+                            self.siren_seq.remove(&id);
+                        }
                         vec![QuickOut::Failed]
                     }
                 }
+            }
+            QuickMsg::SirenElapsed(id, seq) => {
+                if self.siren_seq.get(&id) != Some(&seq) {
+                    return Vec::new();
+                }
+                self.siren_seq.remove(&id);
+                let slot = self
+                    .slots
+                    .entry((id.clone(), QuickControl::Siren))
+                    .or_default();
+                if slot.pending.is_none() {
+                    slot.on = Some(false);
+                }
+                vec![QuickOut::Read(id, Some(QuickControl::Siren))]
             }
         }
     }
@@ -274,5 +313,31 @@ mod tests {
         q.forget(&a());
         assert!(!q.privacy_on(&a()));
         assert_eq!(q.confirm_siren, None);
+    }
+
+    #[test]
+    fn siren_auto_stop_watches_and_clears_indicator() {
+        let mut q = QuickState::default();
+        q.update(QuickMsg::Set(a(), Siren, true));
+        assert_eq!(
+            q.update(QuickMsg::ConfirmSiren),
+            [QuickOut::Set(a(), Siren, true, 1)]
+        );
+        assert_eq!(
+            q.update(QuickMsg::Done(a(), Siren, 1, Some(true))),
+            [QuickOut::WatchSiren(a(), 1, SIREN_AUTO_STOP)]
+        );
+        assert!(q.siren_on(&a()));
+
+        // A stale timer id does nothing.
+        assert!(q.update(QuickMsg::SirenElapsed(a(), 99)).is_empty());
+        assert!(q.siren_on(&a()));
+
+        // When the matching timer fires, the indicator clears and verifies with the device.
+        assert_eq!(
+            q.update(QuickMsg::SirenElapsed(a(), 1)),
+            [QuickOut::Read(a(), Some(Siren))]
+        );
+        assert!(!q.siren_on(&a()));
     }
 }

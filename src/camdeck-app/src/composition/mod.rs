@@ -392,6 +392,9 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::StopTalk(id) => rt.tiles.stop_talk(&id),
         Effect::QuickRead(id, only) => quick::read(rt, id, only, n),
         Effect::QuickSet(id, c, on, seq) => quick::set(rt, id, c, on, seq, n),
+        Effect::QuickWatchSiren(id, seq, delay) => quick::watch_siren(rt, id, seq, delay, n),
+        Effect::CamSettingsRead(id) => quick::read_settings(rt, id, n),
+        Effect::CamSettingsSet(id, key, val, seq) => quick::set_setting(rt, id, key, val, seq, n),
         Effect::StopRecording(id) => {
             if let Some(h) = rt.tiles.handles.get(&id) {
                 h.stop_recording();

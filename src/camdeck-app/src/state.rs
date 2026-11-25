@@ -6,14 +6,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     BridgeConfig, CameraConfig, Config, Grid, LanguagePref, Layout, NotificationConfig, ThemePref,
 };
 use camdeck_config::paths::DataDir;
-use camdeck_core::caps::{DecodeMode, EventKind, QuickControl, StreamId};
+use camdeck_core::caps::{
+    CameraSettingKey, CameraSettingValue, DecodeMode, EventKind, QuickControl, StreamId,
+};
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
@@ -21,6 +23,7 @@ use camdeck_media::path::TileView;
 use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
+use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
 use crate::quick::{QuickMsg, QuickOut};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -297,6 +300,8 @@ pub enum Msg {
     TalkUpdate(DeviceId, u64, crate::talk::TalkUpdate),
     /// Quick controls of a tile (privacy, tracking, siren, ...).
     Quick(crate::quick::QuickMsg),
+    /// Detection and night vision settings of a tile.
+    CamSettings(crate::cam_settings::CamSettingsMsg),
     Recording(DeviceId, RecordEvent),
     OpenSettings,
     OpenAddCamera,
@@ -418,6 +423,12 @@ pub enum Effect {
     QuickRead(DeviceId, Option<QuickControl>),
     /// Set a quick control; the `u64` tags the result.
     QuickSet(DeviceId, QuickControl, bool, u64),
+    /// Schedule a siren auto-stop check for change `u64` after `Duration`.
+    QuickWatchSiren(DeviceId, u64, Duration),
+    /// Read every offered detection & night-vision setting of a device.
+    CamSettingsRead(DeviceId),
+    /// Set a detection or night-vision setting; `u64` tags the result.
+    CamSettingsSet(DeviceId, CameraSettingKey, CameraSettingValue, u64),
     ResumeAll,
     ActivateWindow,
     BridgeEnable(String, bool),
@@ -477,6 +488,7 @@ pub struct AppState {
     /// Push-to-talk (ADR-0017).
     pub talk: crate::talk::TalkState,
     pub quick: crate::quick::QuickState,
+    pub cam_settings: crate::cam_settings::CamSettingsState,
     pub notifications: NotificationCenter,
     playback_seq: u64,
 }
@@ -516,6 +528,7 @@ impl AppState {
             audio: AudioState::default(),
             talk: crate::talk::TalkState::default(),
             quick: crate::quick::QuickState::default(),
+            cam_settings: crate::cam_settings::CamSettingsState::default(),
             notifications: NotificationCenter::default(),
             playback_seq: 0,
         };
@@ -659,19 +672,36 @@ fn quick_effects(state: &mut AppState, out: Vec<QuickOut>) -> Vec<Effect> {
         match o {
             QuickOut::Read(id, c) => fx.push(Effect::QuickRead(id, c)),
             QuickOut::Set(id, c, on, seq) => fx.push(Effect::QuickSet(id, c, on, seq)),
+            QuickOut::WatchSiren(id, seq, d) => fx.push(Effect::QuickWatchSiren(id, seq, d)),
             QuickOut::Retry(id) => fx.push(Effect::RetryTile(id)),
-            QuickOut::Failed => {
-                let b = Banner {
-                    kind: BannerKind::Error,
-                    text: crate::i18n::quick_failed().to_owned(),
-                };
-                if !state.banners.contains(&b) {
-                    state.banners.push(b);
-                }
-            }
+            QuickOut::Failed => push_quick_failed_banner(state),
         }
     }
     fx
+}
+
+fn cam_settings_effects(state: &mut AppState, out: Vec<CamSettingsOut>) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for o in out {
+        match o {
+            CamSettingsOut::Read(id) => fx.push(Effect::CamSettingsRead(id)),
+            CamSettingsOut::Set(id, key, val, seq) => {
+                fx.push(Effect::CamSettingsSet(id, key, val, seq));
+            }
+            CamSettingsOut::Failed => push_quick_failed_banner(state),
+        }
+    }
+    fx
+}
+
+fn push_quick_failed_banner(state: &mut AppState) {
+    let b = Banner {
+        kind: BannerKind::Error,
+        text: crate::i18n::quick_failed().to_owned(),
+    };
+    if !state.banners.contains(&b) {
+        state.banners.push(b);
+    }
 }
 
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -686,6 +716,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if existed {
                 state.talk.forget(&id);
                 state.quick.forget(&id);
+                state.cam_settings.forget(&id);
                 fx.push(Effect::StopTile(id.clone()));
             }
             fx.push(Effect::StartTile(id));
@@ -701,6 +732,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.presets.remove(&id);
             state.talk.forget(&id);
             state.quick.forget(&id);
+            state.cam_settings.forget(&id);
             vec![
                 Effect::SaveConfig,
                 Effect::StopTile(id.clone()),
@@ -734,6 +766,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.talk.forget(&id);
             state.quick.forget(&id);
+            state.cam_settings.forget(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -1155,7 +1188,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 QuickMsg::Open(id)
                 | QuickMsg::Read(id, ..)
                 | QuickMsg::Set(id, ..)
-                | QuickMsg::Done(id, ..) => state.camera(id).is_some(),
+                | QuickMsg::Done(id, ..)
+                | QuickMsg::SirenElapsed(id, ..) => state.camera(id).is_some(),
                 QuickMsg::ConfirmSiren | QuickMsg::CancelSiren => true,
             };
             if !known {
@@ -1163,6 +1197,19 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             let out = state.quick.update(m);
             quick_effects(state, out)
+        }
+        Msg::CamSettings(m) => {
+            let known = match &m {
+                CamSettingsMsg::Open(id)
+                | CamSettingsMsg::Read(id, ..)
+                | CamSettingsMsg::Set(id, ..)
+                | CamSettingsMsg::Done(id, ..) => state.camera(id).is_some(),
+            };
+            if !known {
+                return Vec::new();
+            }
+            let out = state.cam_settings.update(m);
+            cam_settings_effects(state, out)
         }
         Msg::ShellActivate => vec![Effect::ActivateWindow],
         Msg::Resumed => vec![Effect::ResumeAll],
@@ -2208,5 +2255,116 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(st.settings.system_title_bar);
         assert!(st.to_config().ui.system_title_bar);
+    }
+
+    #[test]
+    fn cam_settings_optimistic_set_rollback_and_banner() {
+        use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, NightVisionMode};
+
+        let id = DeviceId::lan("cam-det");
+        let mut st = state_with(&id);
+
+        let fx = update(&mut st, Msg::CamSettings(CamSettingsMsg::Open(id.clone())));
+        assert!(matches!(fx.as_slice(), [Effect::CamSettingsRead(d)] if d == &id));
+
+        update(
+            &mut st,
+            Msg::CamSettings(CamSettingsMsg::Read(
+                id.clone(),
+                CameraSettingKey::NightVision,
+                Some(CameraSettingValue::NightVision(NightVisionMode::Smart)),
+            )),
+        );
+        let fx = update(
+            &mut st,
+            Msg::CamSettings(CamSettingsMsg::Set(
+                id.clone(),
+                CameraSettingKey::NightVision,
+                CameraSettingValue::NightVision(NightVisionMode::Color),
+            )),
+        );
+        let seq = match fx.as_slice() {
+            [
+                Effect::CamSettingsSet(
+                    d,
+                    CameraSettingKey::NightVision,
+                    CameraSettingValue::NightVision(NightVisionMode::Color),
+                    seq,
+                ),
+            ] if d == &id => *seq,
+            other => panic!("unexpected effects: {other:?}"),
+        };
+        assert_eq!(
+            st.cam_settings.night_vision(&id),
+            Some(NightVisionMode::Color)
+        );
+
+        // Failure rolls back to Smart and pushes one error banner.
+        update(
+            &mut st,
+            Msg::CamSettings(CamSettingsMsg::Done(
+                id.clone(),
+                CameraSettingKey::NightVision,
+                seq,
+                None,
+            )),
+        );
+        assert_eq!(
+            st.cam_settings.night_vision(&id),
+            Some(NightVisionMode::Smart)
+        );
+        assert!(
+            st.banners.iter().any(|b| b.kind == BannerKind::Error),
+            "rollback must surface an error banner"
+        );
+    }
+
+    #[test]
+    fn siren_confirm_watches_expiry_and_clears_indicator() {
+        use camdeck_core::caps::QuickControl;
+
+        let id = DeviceId::lan("cam-siren");
+        let mut st = state_with(&id);
+
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Set(id.clone(), QuickControl::Siren, true)),
+        );
+        let fx = update(&mut st, Msg::Quick(QuickMsg::ConfirmSiren));
+        let set_seq = fx
+            .iter()
+            .find_map(|e| match e {
+                Effect::QuickSet(d, QuickControl::Siren, true, seq) if d == &id => Some(*seq),
+                _ => None,
+            })
+            .expect("ConfirmSiren emits QuickSet");
+        assert!(st.quick.siren_on(&id));
+
+        let fx = update(
+            &mut st,
+            Msg::Quick(QuickMsg::Done(
+                id.clone(),
+                QuickControl::Siren,
+                set_seq,
+                Some(true),
+            )),
+        );
+        let watch_seq = fx
+            .iter()
+            .find_map(|e| match e {
+                Effect::QuickWatchSiren(d, seq, delay) if d == &id && !delay.is_zero() => {
+                    Some(*seq)
+                }
+                _ => None,
+            })
+            .expect("Done(Siren, true) emits QuickWatchSiren");
+        assert_eq!(set_seq, watch_seq);
+        assert!(st.quick.siren_on(&id));
+
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::SirenElapsed(id.clone(), watch_seq)),
+        );
+        assert!(!st.quick.siren_on(&id));
     }
 }

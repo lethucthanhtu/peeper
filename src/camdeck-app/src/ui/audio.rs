@@ -76,11 +76,32 @@ pub fn more_popup_id(id: &DeviceId) -> egui::Id {
     egui::Id::unique(("camdeck.tile.more", id))
 }
 
-/// What the tile's More menu holds: the volume (with audio) and the quick controls.
+/// Detection and night-vision settings offered by a tile's camera.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfferedSettings {
+    pub sensitivity: bool,
+    pub human: bool,
+    pub vehicle: bool,
+    pub night_vision: Vec<camdeck_core::caps::NightVisionMode>,
+}
+
+impl OfferedSettings {
+    pub fn has_detection(&self) -> bool {
+        self.sensitivity || self.human || self.vehicle
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.has_detection() && self.night_vision.is_empty()
+    }
+}
+
+/// What the tile's More menu holds: volume (with audio), quick controls, and detection /
+/// night-vision settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MoreMenu {
     pub audio: TileAudio,
     pub quick: Vec<camdeck_core::caps::QuickControl>,
+    pub settings: OfferedSettings,
 }
 
 impl MoreMenu {
@@ -88,17 +109,19 @@ impl MoreMenu {
         MoreMenu {
             audio,
             quick: Vec::new(),
+            settings: OfferedSettings::default(),
         }
     }
 
     /// Whether the More button shows at all.
     pub fn shown(&self) -> bool {
-        self.audio != TileAudio::None || !self.quick.is_empty()
+        self.audio != TileAudio::None || !self.quick.is_empty() || !self.settings.is_empty()
     }
 }
 
-/// The speaker button (with audio), then the overflow button holding the volume slider and
-/// the quick controls (right to left). Opening the menu reads the controls' state.
+/// The speaker button (with audio), then the overflow button holding the quick controls,
+/// detection / night-vision settings, and volume slider (right to left). Opening the menu
+/// reads the current control and setting values.
 ///
 /// Returns `(msgs, more_menu_open)`. The caller keeps the tile hover bar visible while
 /// `more_menu_open` is `true` so moving the pointer onto the popup never hides the bar or
@@ -128,30 +151,53 @@ pub fn show_sized(
     }
     let more = icons::button_on_dark(ui, Icon::More, i18n::tile_more(), true, was_open, side);
     let popup_id = more_popup_id(id);
+    let max_h = super::modal::max_popup_height(ui.ctx().content_rect().height());
     egui::Popup::menu(&more)
         .id(popup_id)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(size::MENU_MIN_W);
-            if !menu.quick.is_empty() {
-                out.extend(super::quick::show(ui, state, id, &menu.quick));
-            }
-            if menu.audio != TileAudio::None {
-                let mut pct = (state.audio.volume(id) * 100.0).round();
-                let slider = ui.add(
-                    egui::Slider::new(&mut pct, 0.0..=100.0)
-                        .suffix("%")
-                        .text(i18n::audio_volume()),
-                );
-                theme::paint_focus_ring(ui, &slider, radius::MD);
-                if slider.changed() {
-                    out.push(Msg::SetVolume(id.clone(), pct / 100.0));
-                }
-            }
+            egui::ScrollArea::vertical()
+                .id_salt(popup_id.with("scroll"))
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if !menu.quick.is_empty() {
+                        out.extend(super::quick::show(ui, state, id, &menu.quick));
+                    }
+                    if !menu.settings.is_empty() {
+                        if !menu.quick.is_empty() {
+                            ui.separator();
+                        }
+                        out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
+                    }
+                    if menu.audio != TileAudio::None {
+                        if !menu.quick.is_empty() || !menu.settings.is_empty() {
+                            ui.separator();
+                        }
+                        let mut pct = (state.audio.volume(id) * 100.0).round();
+                        let slider = ui.add(
+                            egui::Slider::new(&mut pct, 0.0..=100.0)
+                                .suffix("%")
+                                .text(i18n::audio_volume()),
+                        );
+                        theme::paint_focus_ring(ui, &slider, radius::MD);
+                        if slider.changed() {
+                            out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+                        }
+                    }
+                });
         });
     let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    if is_open && !was_open && !menu.quick.is_empty() {
-        out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
+    if is_open && !was_open {
+        if !menu.quick.is_empty() {
+            out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
+        }
+        if !menu.settings.is_empty() {
+            out.push(Msg::CamSettings(crate::cam_settings::CamSettingsMsg::Open(
+                id.clone(),
+            )));
+        }
     }
     (out, is_open)
 }
@@ -297,7 +343,50 @@ mod tests {
         let quick = MoreMenu {
             audio: TileAudio::None,
             quick: vec![camdeck_core::caps::QuickControl::Privacy],
+            settings: OfferedSettings::default(),
         };
         assert!(quick.shown());
+        let det = MoreMenu {
+            audio: TileAudio::None,
+            quick: Vec::new(),
+            settings: OfferedSettings {
+                sensitivity: true,
+                ..OfferedSettings::default()
+            },
+        };
+        assert!(det.shown());
+    }
+
+    #[test]
+    fn more_menu_popup_scrolls_within_modal_height_budget() {
+        let a = DeviceId::lan("a");
+        let st = state(&[&a]);
+        let menu = MoreMenu {
+            audio: TileAudio::Ready,
+            quick: camdeck_core::caps::QuickControl::ALL.to_vec(),
+            settings: OfferedSettings {
+                sensitivity: true,
+                human: true,
+                vehicle: true,
+                night_vision: camdeck_core::caps::NightVisionMode::ALL.to_vec(),
+            },
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        egui::Popup::open_id(&ctx, more_popup_id(&a));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(640.0, 360.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut opened = false;
+        theme::run_headless(&ctx, input, |ui| {
+            let (_msgs, is_open) = show_sized(ui, &st, &a, &menu, 24.0, false);
+            opened = is_open;
+        });
+        assert!(opened);
+        assert!(super::super::modal::max_popup_height(360.0) < 360.0);
     }
 }

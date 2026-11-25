@@ -511,6 +511,12 @@ impl TileSource for Tiles {
             .map(|d| super::quick::offered(d.as_ref()))
             .unwrap_or_default()
     }
+
+    fn camera_settings(&self, id: &DeviceId) -> crate::ui::audio::OfferedSettings {
+        self.controls_device(id)
+            .map(|d| super::quick::offered_settings(d.as_ref()))
+            .unwrap_or_default()
+    }
     fn view(&self, id: &DeviceId) -> Option<TileView> {
         if self.ffmpeg_missing.contains(id) {
             return Some(ffmpeg_missing_view());

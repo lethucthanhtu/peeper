@@ -218,6 +218,15 @@ define_keys! {
     SirenStop,
     PrivacyOn,
     QuickFailed,
+    DetectionGroup,
+    DetectionSensitivity,
+    DetectionHuman,
+    DetectionVehicle,
+    NightVisionGroup,
+    NightVisionSmart,
+    NightVisionColor,
+    NightVisionIr,
+    NightVisionOff,
     AudioVolume,
     Dismiss,
     CloseDialog,
@@ -1048,6 +1057,36 @@ pub fn quick_control(c: camdeck_core::caps::QuickControl) -> (&'static str, &'st
 
 pub fn quick_failed() -> &'static str {
     t(Key::QuickFailed)
+}
+
+pub fn detection_group() -> &'static str {
+    t(Key::DetectionGroup)
+}
+
+pub fn detection_sensitivity() -> &'static str {
+    t(Key::DetectionSensitivity)
+}
+
+pub fn detection_human() -> &'static str {
+    t(Key::DetectionHuman)
+}
+
+pub fn detection_vehicle() -> &'static str {
+    t(Key::DetectionVehicle)
+}
+
+pub fn night_vision_group() -> &'static str {
+    t(Key::NightVisionGroup)
+}
+
+pub fn night_vision_mode(mode: camdeck_core::caps::NightVisionMode) -> &'static str {
+    use camdeck_core::caps::NightVisionMode as M;
+    t(match mode {
+        M::Smart => Key::NightVisionSmart,
+        M::Color => Key::NightVisionColor,
+        M::Ir => Key::NightVisionIr,
+        M::Off => Key::NightVisionOff,
+    })
 }
 
 pub fn privacy_on() -> &'static str {
