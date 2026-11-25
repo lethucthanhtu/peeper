@@ -11,7 +11,8 @@ use serde::de::{DeserializeOwned, Deserializer};
 use serde_json::Value;
 
 /// Result code of a response: `meta.code`, or `resultCode` on the few calls that
-/// use it (where `0` means success and is reported as 200).
+/// use it (where `0` means success and is reported as 200), or a top-level numeric
+/// `status` as on gateway error bodies (pyEzvizApi `response_code` reads it too).
 pub(crate) fn meta_code(body: &Value) -> Option<i64> {
     if let Some(code) = body
         .get("meta")
@@ -20,10 +21,49 @@ pub(crate) fn meta_code(body: &Value) -> Option<i64> {
     {
         return Some(code);
     }
-    match body.get("resultCode").and_then(as_i64)? {
-        0 => Some(200),
-        other => Some(other),
+    if let Some(code) = body.get("resultCode").and_then(as_i64) {
+        return Some(if code == 0 { 200 } else { code });
     }
+    body.get("status").and_then(as_i64)
+}
+
+/// Most key names [`key_names`] lists.
+const MAX_KEY_NAMES: usize = 12;
+/// Longest key name [`key_names`] lists, in characters.
+const MAX_KEY_NAME_CHARS: usize = 24;
+
+/// The top-level key names of a response for a log line, never a value: at most
+/// [`MAX_KEY_NAMES`] names, each cut to [`MAX_KEY_NAME_CHARS`] characters of
+/// `[A-Za-z0-9_]`. A key with digits and no lower-case letter (a serial or an id used
+/// as a map key) shows as `#`. A body that is not an object shows its JSON type.
+pub(crate) fn key_names(body: &Value) -> String {
+    let map = match body {
+        Value::Object(map) => map,
+        Value::Array(_) => return "(array)".into(),
+        Value::String(_) => return "(string)".into(),
+        Value::Number(_) => return "(number)".into(),
+        Value::Bool(_) => return "(bool)".into(),
+        Value::Null => return "(null)".into(),
+    };
+    let mut names: Vec<String> = map
+        .keys()
+        .take(MAX_KEY_NAMES)
+        .map(|k| {
+            let id_like =
+                k.chars().any(|c| c.is_ascii_digit()) && !k.chars().any(|c| c.is_ascii_lowercase());
+            if id_like {
+                return "#".to_string();
+            }
+            k.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .take(MAX_KEY_NAME_CHARS)
+                .collect()
+        })
+        .collect();
+    if map.len() > MAX_KEY_NAMES {
+        names.push("...".into());
+    }
+    names.join(",")
 }
 
 fn as_i64(v: &Value) -> Option<i64> {
@@ -375,6 +415,11 @@ pub(crate) struct UnifiedMsgItem {
     pub alert_type: Option<String>,
     #[serde(rename = "picUrl", deserialize_with = "lenient_string")]
     pub pic_url: Option<String>,
+    /// The picture pyEzvizApi reads first; then `ext.pics` and `defaultPic`.
+    #[serde(deserialize_with = "lenient_string")]
+    pub pic: Option<String>,
+    #[serde(rename = "defaultPic", deserialize_with = "lenient_string")]
+    pub default_pic: Option<String>,
     /// The vendor's title ("Human detected"); pyEzvizApi falls back to `detail` and
     /// `sampleName`.
     #[serde(deserialize_with = "lenient_string")]
@@ -389,21 +434,62 @@ pub(crate) struct UnifiedMsgItem {
 }
 
 impl UnifiedMsgItem {
+    /// `ext` as a value, whether it came as an object or a JSON-encoded string.
+    fn ext(&self) -> Option<std::borrow::Cow<'_, Value>> {
+        match &self.ext {
+            Value::String(raw) => serde_json::from_str::<Value>(raw)
+                .ok()
+                .map(std::borrow::Cow::Owned),
+            other => Some(std::borrow::Cow::Borrowed(other)),
+        }
+    }
+
     /// `ext.alarmType` as a string, whether `ext` is an object or a JSON-encoded string.
     pub fn alarm_type(&self) -> Option<String> {
-        let parsed;
-        let ext = match &self.ext {
-            serde_json::Value::String(raw) => {
-                parsed = serde_json::from_str::<serde_json::Value>(raw).ok()?;
-                &parsed
-            }
-            other => other,
-        };
+        let ext = self.ext()?;
         match ext.get("alarmType")? {
             serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
             serde_json::Value::Number(n) if n.as_i64() != Some(0) => Some(n.to_string()),
             _ => None,
         }
+    }
+
+    /// The alarm picture as pyEzvizApi picks it: `pic`, the first of `ext.pics`
+    /// (`;`-separated), `defaultPic`, then the older `picUrl`.
+    pub fn picture(&self) -> Option<String> {
+        let from_ext = self.ext().and_then(|ext| {
+            ext.get("pics")?
+                .as_str()?
+                .split(';')
+                .map(str::trim)
+                .find(|p| !p.is_empty())
+                .map(str::to_string)
+        });
+        [
+            self.pic.clone(),
+            from_ext,
+            self.default_pic.clone(),
+            self.pic_url.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|p| !p.trim().is_empty())
+    }
+
+    /// The alarm time as RFC 3339 (UTC when converted from epoch). `time` is epoch milliseconds (a number or a
+    /// numeric string as pyEzvizApi reads it; seconds when small), else
+    /// `ext.alarmStartTime`; an RFC 3339 `time` is kept. Zone-less text is not guessed.
+    pub fn at(&self) -> Option<String> {
+        use time::format_description::well_known::Rfc3339;
+        let raw = self.time.as_deref().map(str::trim).unwrap_or("");
+        if time::OffsetDateTime::parse(raw, &Rfc3339).is_ok() {
+            return Some(raw.to_string());
+        }
+        let start = || {
+            self.ext()
+                .and_then(|e| e.get("alarmStartTime").and_then(as_i64))
+        };
+        epoch_to_rfc3339(raw.parse::<i64>().ok().or_else(start)?)
     }
 
     /// The first non-empty of `title`, `detail` and `sampleName`.
@@ -416,6 +502,22 @@ impl UnifiedMsgItem {
     }
 }
 
+/// Epoch seconds or milliseconds (above 1e11, as pyEzvizApi decides) as RFC 3339 UTC.
+fn epoch_to_rfc3339(epoch: i64) -> Option<String> {
+    let secs = if epoch > 100_000_000_000 {
+        epoch / 1000
+    } else {
+        epoch
+    };
+    if secs <= 0 {
+        return None;
+    }
+    time::OffsetDateTime::from_unix_timestamp(secs)
+        .ok()?
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct UnifiedMsgData {
@@ -423,11 +525,29 @@ pub(crate) struct UnifiedMsgData {
     pub list: Vec<UnifiedMsgItem>,
 }
 
-/// One page of `GET /v3/unifiedmsg/list`.
+/// One page of `GET /v3/unifiedmsg/list`. The list sits in a top-level `message` (the
+/// shape pyEzvizApi reads first), else `messages`, else the older `data.list`.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct UnifiedMsgPayload {
-    pub data: Option<UnifiedMsgData>,
+    message: Value,
+    messages: Value,
+    data: Option<UnifiedMsgData>,
+}
+
+impl UnifiedMsgPayload {
+    /// The items of the first list found; items of the wrong shape are skipped.
+    pub fn into_items(self) -> Vec<UnifiedMsgItem> {
+        for list in [self.message, self.messages] {
+            if let Value::Array(items) = list {
+                return items
+                    .into_iter()
+                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .collect();
+            }
+        }
+        self.data.map(|d| d.list).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -460,7 +580,84 @@ mod tests {
         assert_eq!(meta_code(&json!({"meta": {"code": "1100"}})), Some(1100));
         assert_eq!(meta_code(&json!({"resultCode": "0"})), Some(200));
         assert_eq!(meta_code(&json!({"resultCode": "-1"})), Some(-1));
+        assert_eq!(
+            meta_code(&json!({"status": 400, "error": "Bad"})),
+            Some(400)
+        );
+        assert_eq!(meta_code(&json!({"status": "ok"})), None);
         assert_eq!(meta_code(&json!({"x": 1})), None);
+    }
+
+    #[test]
+    fn key_names_show_names_never_values() {
+        let body =
+            json!({"meta": {"code": 1}, "page": {}, "FAKE00012345": 1, "a-b": "secret-value"});
+        let names = key_names(&body);
+        assert!(!names.contains("secret"), "{names}");
+        assert!(!names.contains("FAKE"), "{names}");
+        for k in ["meta", "page", "#", "ab"] {
+            assert!(names.split(',').any(|n| n == k), "{names}");
+        }
+        assert_eq!(key_names(&json!([1, 2])), "(array)");
+        assert_eq!(key_names(&Value::Null), "(null)");
+        let many: serde_json::Map<String, Value> =
+            (0..20).map(|i| (format!("k{i}x"), json!(i))).collect();
+        assert!(key_names(&Value::Object(many)).ends_with(",..."));
+        let long = json!({"x".repeat(50): 1});
+        assert_eq!(key_names(&long).len(), MAX_KEY_NAME_CHARS);
+    }
+
+    #[test]
+    fn unified_msg_time_and_picture_follow_pyezvizapi() {
+        let item: UnifiedMsgItem = serde_json::from_value(json!({
+            "time": 1_735_725_600_000_i64,
+            "ext": {"pics": ";https://example.invalid/a.jpg;https://example.invalid/b.jpg"},
+            "defaultPic": "https://example.invalid/d.jpg"
+        }))
+        .unwrap();
+        assert_eq!(item.at().as_deref(), Some("2025-01-01T10:00:00Z"));
+        assert_eq!(
+            item.picture().as_deref(),
+            Some("https://example.invalid/a.jpg")
+        );
+        let item: UnifiedMsgItem = serde_json::from_value(json!({
+            "time": "1735725600", "pic": "https://example.invalid/p.jpg", "picUrl": "x"
+        }))
+        .unwrap();
+        assert_eq!(item.at().as_deref(), Some("2025-01-01T10:00:00Z"));
+        assert_eq!(
+            item.picture().as_deref(),
+            Some("https://example.invalid/p.jpg")
+        );
+        let item: UnifiedMsgItem = serde_json::from_value(json!({
+            "time": "2025-01-01 10:00:00", "ext": "{\"alarmStartTime\":1735725600000}"
+        }))
+        .unwrap();
+        assert_eq!(item.at().as_deref(), Some("2025-01-01T10:00:00Z"));
+        let item: UnifiedMsgItem =
+            serde_json::from_value(json!({"time": "2025-01-01T17:00:00+07:00"})).unwrap();
+        assert_eq!(item.at().as_deref(), Some("2025-01-01T17:00:00+07:00"));
+        let item: UnifiedMsgItem =
+            serde_json::from_value(json!({"time": "2025-01-01 10:00:00"})).unwrap();
+        assert_eq!(item.at(), None);
+        assert_eq!(item.picture(), None);
+    }
+
+    #[test]
+    fn unified_msg_payload_reads_message_messages_or_data_list() {
+        for body in [
+            json!({"message": [{"msgId": "1"}]}),
+            json!({"messages": [{"msgId": "1"}]}),
+            json!({"data": {"list": [{"msgId": "1"}]}}),
+        ] {
+            let page: UnifiedMsgPayload = serde_json::from_value(body).unwrap();
+            let items = page.into_items();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].msg_id.as_deref(), Some("1"));
+        }
+        let page: UnifiedMsgPayload =
+            serde_json::from_value(json!({"message": "ok", "messages": []})).unwrap();
+        assert!(page.into_items().is_empty());
     }
 
     #[test]

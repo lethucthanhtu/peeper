@@ -218,3 +218,113 @@ async fn alarms_read_ext_alarm_type_sub_type_and_title() {
         .collect();
     assert_eq!(kinds, vec!["motion", "doorbell", "vehicle"]);
 }
+
+/// Mounts one alarm-list reply; the request must carry `stype=92` as pyEzvizApi sends.
+async fn alarm_server(body: Value) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .and(query_param("stype", "92"))
+        .respond_with(reply(body))
+        .expect(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn alarms_read_the_pyezvizapi_message_shape() {
+    let server = alarm_server(json!({
+        "meta": {"code": 200, "message": "ok"},
+        "page": {"hasNext": false},
+        "message": [
+            {"msgId": "m9", "deviceSerial": "FAKE0001", "time": 1_735_725_600_000_i64,
+             "subType": "2701", "ext": {"alarmType": "10002",
+             "pics": "https://example.invalid/a.jpg;https://example.invalid/b.jpg"},
+             "title": "Motion detected"},
+            {"msgId": "m8", "deviceSerial": "FAKE0002", "time": "1735725000000",
+             "subType": "9904", "pic": "https://example.invalid/p.jpg"},
+            {"msgId": "m7", "deviceSerial": "FAKE0002", "time": "not a time"}
+        ]
+    }))
+    .await;
+    let got = api(&server).alarms(&session(), None).await.unwrap();
+    let rows: Vec<_> = got
+        .iter()
+        .map(|a| {
+            (
+                a.id.as_str(),
+                a.raw_kind.as_str(),
+                a.at.as_str(),
+                a.pic_url.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "m9",
+                "10002",
+                "2025-01-01T10:00:00Z",
+                Some("https://example.invalid/a.jpg")
+            ),
+            (
+                "m8",
+                "9904",
+                "2025-01-01T09:50:00Z",
+                Some("https://example.invalid/p.jpg")
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn alarms_read_messages_and_result_code_shapes() {
+    let server = alarm_server(json!({
+        "resultCode": "0",
+        "messages": [
+            {"msgId": "m1", "deviceSerial": "FAKE0001", "time": 1_735_725_600,
+             "ext": "{\"alarmType\":10002,\"pics\":\"https://example.invalid/x.jpg\"}"}
+        ]
+    }))
+    .await;
+    let got = api(&server).alarms(&session(), None).await.unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].raw_kind, "10002");
+    assert_eq!(got[0].at, "2025-01-01T10:00:00Z");
+    assert_eq!(
+        got[0].pic_url.as_deref(),
+        Some("https://example.invalid/x.jpg")
+    );
+}
+
+#[tokio::test]
+async fn alarms_map_a_gateway_error_body_to_its_status() {
+    // The error shape the server sends for a request it rejects: no meta, no resultCode.
+    let server = alarm_server(json!({
+        "timestamp": "2025-01-01T10:00:00.000+0000", "status": 400,
+        "error": "Bad Request", "message": "Required parameter missing", "path": "/v3/unifiedmsg/list"
+    }))
+    .await;
+    let err = api(&server).alarms(&session(), None).await.err().unwrap();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code } if code == "400"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn alarms_name_only_the_keys_of_an_unknown_shape() {
+    let server = alarm_server(json!({
+        "items": [{"deviceSerial": "FAKE0001"}], "token": "SECRET-TOKEN-VALUE"
+    }))
+    .await;
+    let err = api(&server).alarms(&session(), None).await.err().unwrap();
+    let text = err.to_string();
+    assert!(text.contains("keys: items,token"), "{text}");
+    assert!(
+        !text.contains("SECRET") && !text.contains("FAKE0001"),
+        "{text}"
+    );
+}

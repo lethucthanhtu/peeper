@@ -43,6 +43,15 @@ sign-on nonce scheme are not reproduced here.
   library exposes them as an enum it does not publish the numbers for in the parts read).
 - **Chosen for the bridge's polling path** because it already paginates with a stable
   cursor (`msgId`), unlike `get_alarminfo`'s bare `limit`.
+- Request and response as pyEzvizApi `get_device_messages_list` sends and reads them
+  (2026-11-26, after the owner's poll failed with "response without a result code"):
+  the query carries `stype=92` (its default; the bridge sends it), `limit` and `endTime`.
+  The list is a top-level `message` array, else `messages`; the bridge also keeps the
+  older `data.list`. `time` is epoch milliseconds (seconds when below 1e11, numeric
+  strings allowed), else `ext.alarmStartTime`. The picture is `pic`, else the first
+  `;`-separated entry of `ext.pics`, else `defaultPic`. A body without `meta.code` or
+  `resultCode` falls back to a top-level numeric `status` (gateway error bodies); any
+  other shape fails with its top-level key names only, never values.
 
 ### 1.3 Push: MQTT (channel 99 / "push")
 

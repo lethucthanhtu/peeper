@@ -23,8 +23,8 @@ use uuid::Uuid;
 
 use super::region;
 use super::wire::{
-    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, meta_code, supports_ptz,
-    usable_ip,
+    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, key_names, meta_code,
+    supports_ptz, usable_ip,
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice,
@@ -66,6 +66,9 @@ const PAGELIST_PATH: &str = "/v3/userdevices/v1/resources/pagelist";
 const UNIFIEDMSG_LIST_PATH: &str = "/v3/unifiedmsg/list";
 /// Page size asked for per poll (recon §3: well inside the documented rate limit).
 const UNIFIEDMSG_PAGE_SIZE: &str = "30";
+/// Message type pyEzvizApi sends by default (`stype=92`, the alarm messages). Without it
+/// the server answers with an error body that has no result code.
+const UNIFIEDMSG_STYPE: &str = "92";
 /// A still picture larger than this is refused (bp §8: `events.picture` is capped at 2 MB
 /// decoded; base64 adds roughly a third, so the raw HTTP body cap is set higher).
 const MAX_ALARM_PICTURE_BYTES: usize = 3 << 20;
@@ -592,21 +595,23 @@ impl HttpApi {
                 Some(&session.session_id),
             )?
             .query(&[
+                ("stype", UNIFIEDMSG_STYPE),
                 ("limit", UNIFIEDMSG_PAGE_SIZE),
                 ("endTime", cursor.unwrap_or("")),
             ]);
         let body = self.authorised(rb).await?;
         let payload = UnifiedMsgPayload::deserialize(body)
             .map_err(|_| ApiError::Protocol("unreadable message list".into()))?;
-        let items = payload.data.map(|d| d.list).unwrap_or_default();
-        Ok(items
+        Ok(payload
+            .into_items()
             .into_iter()
             .filter_map(|item| {
                 let title = item.display_title();
                 let alarm_type = item.alarm_type();
+                let at = item.at()?;
+                let pic_url = item.picture();
                 let id = non_empty(item.msg_id)?;
                 let serial = non_empty(item.device_serial)?;
-                let at = non_empty(item.time)?;
                 let raw_kind = alarm_type
                     .or(item.sub_type.filter(|s| !s.is_empty()))
                     .or(item.alert_type)
@@ -617,7 +622,7 @@ impl HttpApi {
                     raw_kind,
                     title,
                     at,
-                    pic_url: non_empty(item.pic_url),
+                    pic_url,
                 })
             })
             .collect())
@@ -931,7 +936,11 @@ impl Reply {
             ApiError::Protocol(if self.body.is_null() {
                 format!("HTTP {} without a JSON body", self.status.as_u16())
             } else {
-                "response without a result code".into()
+                // Key names only, never values: enough to add the next shape.
+                format!(
+                    "response without a result code (keys: {})",
+                    key_names(&self.body)
+                )
             })
         })
     }
