@@ -16,11 +16,15 @@
 //! clock when absent or discontinuous. A keyframe with a new codec or new parameter sets
 //! (resolution change, reconnect to a different stream) starts a new file. File paths are
 //! never logged.
+//!
+//! A clip export ([`Recorder::start_clip`]) writes one file as `<name>.part`, stops on its
+//! own once `limit` of media time is written or the parameter sets change, and renames the
+//! file to its final name only on success; cancel and errors delete the `.part` file.
 
 use std::ffi::{CString, c_int};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -171,6 +175,10 @@ pub struct Recorder {
     state: Arc<Mutex<RecordState>>,
     epoch: Instant,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Clip export only: set by [`Recorder::cancel`]; the writer deletes the `.part` file.
+    cancelled: Arc<AtomicBool>,
+    /// Media time written so far, in microseconds.
+    written_us: Arc<AtomicI64>,
 }
 
 impl std::fmt::Debug for Recorder {
@@ -185,16 +193,47 @@ impl Recorder {
     /// Creates `dir` if needed and starts the writer thread. The first file is opened at
     /// the first keyframe.
     pub fn start(dir: &Path, camera: &str) -> Result<Arc<Recorder>, RecordError> {
+        Self::spawn(dir, camera, None)
+    }
+
+    /// Starts a clip export into `dir`: one file written as `<name>.part`, renamed to
+    /// `name` (or `name_2`, ... when taken) once `limit` of media time is written or the
+    /// recorder is stopped. [`Recorder::cancel`] and errors delete the `.part` file, so a
+    /// partial file never carries the final name.
+    pub fn start_clip(
+        dir: &Path,
+        name: &str,
+        limit: Duration,
+    ) -> Result<Arc<Recorder>, RecordError> {
+        let clip = ClipTarget {
+            name: name.to_owned(),
+            part: dir.join(format!("{name}.part")),
+            limit_us: i64::try_from(limit.as_micros()).unwrap_or(i64::MAX),
+        };
+        Self::spawn(dir, name, Some(clip))
+    }
+
+    fn spawn(
+        dir: &Path,
+        camera: &str,
+        clip: Option<ClipTarget>,
+    ) -> Result<Arc<Recorder>, RecordError> {
         std::fs::create_dir_all(dir).map_err(|e| io_error(&e))?;
         decode_cpu::init();
         let (tx, rx) = sync_channel(QUEUE_DEPTH);
         let state = Arc::new(Mutex::new(RecordState::Recording));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let written_us = Arc::new(AtomicI64::new(0));
         let writer = Writer {
             dir: dir.to_owned(),
             camera: camera.to_owned(),
             first_name_at: Some(now_parts()),
             state: Arc::clone(&state),
             aac: None,
+            clip,
+            full: false,
+            cancelled: Arc::clone(&cancelled),
+            written_us: Arc::clone(&written_us),
         };
         let thread = std::thread::Builder::new()
             .name("camdeck-record".into())
@@ -206,7 +245,20 @@ impl Recorder {
             state,
             epoch: Instant::now(),
             thread: Mutex::new(Some(thread)),
+            cancelled,
+            written_us,
         }))
+    }
+
+    /// Media time written so far.
+    pub fn written(&self) -> Duration {
+        Duration::from_micros(u64::try_from(self.written_us.load(Relaxed)).unwrap_or(0))
+    }
+
+    /// Stops and, for a clip export, deletes the unfinished file. Idempotent.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Relaxed);
+        self.stop();
     }
 
     /// When recording started.
@@ -370,6 +422,21 @@ struct Writer {
     state: Arc<Mutex<RecordState>>,
     /// The AAC parameters of the stream, once an AAC frame was seen.
     aac: Option<AacConfig>,
+    /// Set for a clip export.
+    clip: Option<ClipTarget>,
+    /// The clip is complete; the writer stops reading.
+    full: bool,
+    cancelled: Arc<AtomicBool>,
+    written_us: Arc<AtomicI64>,
+}
+
+/// Where a clip export goes and how long it may get.
+struct ClipTarget {
+    /// Final file name, used once the clip is complete.
+    name: String,
+    /// The file being written.
+    part: PathBuf,
+    limit_us: i64,
 }
 
 impl Writer {
@@ -377,7 +444,9 @@ impl Writer {
         let mut out: Option<Mp4> = None;
         let mut last: Option<PathBuf> = None;
         let mut result = Ok(());
-        while let Ok(item) = rx.recv() {
+        while !self.full
+            && let Ok(item) = rx.recv()
+        {
             let done = match &item {
                 Item::Video(p) => self.write(&mut out, &mut last, p),
                 Item::Aac { data, pts_us } => self.write_aac(out.as_mut(), data, *pts_us),
@@ -392,6 +461,11 @@ impl Writer {
             if result.is_ok() {
                 result = finished;
             }
+        }
+        if let Some(clip) = self.clip.take() {
+            let end = self.finish_clip(&clip, result, last.is_some());
+            *self.state.lock().unwrap_or_else(|p| p.into_inner()) = end;
+            return;
         }
         let end = match result {
             Ok(()) => RecordState::Done(last),
@@ -409,6 +483,9 @@ impl Writer {
         last: &mut Option<PathBuf>,
         p: &Packet,
     ) -> Result<(), RecordError> {
+        if self.clip.is_some() {
+            return self.write_clip(out, last, p);
+        }
         if p.is_key {
             let params = param_sets(p.codec, &p.data);
             let fresh = out
@@ -434,6 +511,81 @@ impl Writer {
             // Nothing is written before the first keyframe with parameter sets.
             None => Ok(()),
         }
+    }
+
+    /// Renames a complete clip to its final name; deletes it when cancelled, failed or empty.
+    fn finish_clip(
+        &self,
+        clip: &ClipTarget,
+        result: Result<(), RecordError>,
+        written: bool,
+    ) -> RecordState {
+        let cancelled = self.cancelled.load(Relaxed);
+        if !written || cancelled || result.is_err() {
+            // Best effort: nothing may have been written yet.
+            let _ = std::fs::remove_file(&clip.part);
+            return match result {
+                Err(e) if !cancelled => {
+                    tracing::warn!(target: "camdeck::record", error = ?e, "clip export failed");
+                    RecordState::Failed(e)
+                }
+                _ => RecordState::Done(None),
+            };
+        }
+        let path = unique_path(&self.dir, &clip.name);
+        match std::fs::rename(&clip.part, &path) {
+            Ok(()) => RecordState::Done(Some(path)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&clip.part);
+                tracing::warn!(target: "camdeck::record", "clip export rename failed");
+                RecordState::Failed(io_error(&e))
+            }
+        }
+    }
+
+    /// One file only: the first keyframe with parameter sets opens it; a change of codec or
+    /// parameter sets ends the clip, and so does reaching the limit.
+    fn write_clip(
+        &mut self,
+        out: &mut Option<Mp4>,
+        last: &mut Option<PathBuf>,
+        p: &Packet,
+    ) -> Result<(), RecordError> {
+        let Some(clip) = self.clip.as_ref() else {
+            return Ok(());
+        };
+        if p.is_key {
+            let params = param_sets(p.codec, &p.data);
+            match out.as_ref() {
+                Some(o) if o.codec != p.codec || (!params.is_empty() && o.params != params) => {
+                    self.full = true;
+                    return Ok(());
+                }
+                Some(_) => {}
+                None if params.is_empty() => {}
+                None => {
+                    let (w, h) = if p.w > 0 && p.h > 0 {
+                        (p.w, p.h)
+                    } else {
+                        sps_dims(p.codec, &p.data).unwrap_or((0, 0))
+                    };
+                    *out = Some(Mp4::create(
+                        &clip.part, p.codec, w, h, params, self.aac,
+                    )?);
+                    *last = Some(clip.part.clone());
+                }
+            }
+        }
+        let Some(o) = out.as_mut() else {
+            return Ok(());
+        };
+        o.write(p)?;
+        let written = o.clock.last_out_us.unwrap_or(0);
+        self.written_us.store(written, Relaxed);
+        if written >= clip.limit_us {
+            self.full = true;
+        }
+        Ok(())
     }
 
     /// Learns the AAC parameters (for the next file) and writes the frames into the open
@@ -916,6 +1068,104 @@ mod tests {
         rec.push(Codec::H264, &au);
         assert!(rec.stop_and_wait(Duration::from_secs(5)));
         assert_eq!(rec.state(), RecordState::Done(None));
+    }
+
+    fn dir_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn clip_stops_at_its_limit_and_gets_its_final_name() {
+        let (codec, aus) = fixture_units("h264-720p.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start_clip(dir.path(), "clip.mp4", Duration::from_secs(3)).unwrap();
+        for (i, au) in aus.iter().enumerate() {
+            rec.push_blocking_at(codec, au, Duration::from_millis(40 * i as u64));
+        }
+        let state = rec.stop_and_join();
+        let RecordState::Done(Some(path)) = state else {
+            panic!("unexpected state {state:?}");
+        };
+        assert_eq!(path, dir.path().join("clip.mp4"));
+        assert_eq!(dir_names(dir.path()), ["clip.mp4"], "no .part left");
+        let secs = probe(&path).duration_us as f64 / 1e6;
+        assert!((2.9..=3.2).contains(&secs), "duration {secs} s");
+        assert!(rec.written() >= Duration::from_secs(3));
+    }
+
+    #[test]
+    fn clip_is_written_as_part_until_done() {
+        let (codec, aus) = fixture_units("h264-720p.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start_clip(dir.path(), "clip.mp4", Duration::from_secs(60)).unwrap();
+        for (i, au) in aus.iter().take(50).enumerate() {
+            rec.push_blocking_at(codec, au, Duration::from_millis(40 * i as u64));
+        }
+        // Wait until the writer has caught up with the queue.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rec.written() < Duration::from_millis(1800) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(dir_names(dir.path()), ["clip.mp4.part"]);
+        let state = rec.stop_and_join();
+        assert!(matches!(state, RecordState::Done(Some(_))), "{state:?}");
+        assert_eq!(dir_names(dir.path()), ["clip.mp4"]);
+    }
+
+    #[test]
+    fn cancelled_clip_leaves_no_file() {
+        let (codec, aus) = fixture_units("h264-720p.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start_clip(dir.path(), "clip.mp4", Duration::from_secs(60)).unwrap();
+        for (i, au) in aus.iter().take(50).enumerate() {
+            rec.push_blocking_at(codec, au, Duration::from_millis(40 * i as u64));
+        }
+        rec.cancel();
+        let handle = rec.thread.lock().unwrap().take().unwrap();
+        handle.join().unwrap();
+        assert_eq!(rec.state(), RecordState::Done(None));
+        assert!(dir_names(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn clip_without_a_keyframe_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start_clip(dir.path(), "clip.mp4", Duration::from_secs(5)).unwrap();
+        let au = AccessUnit {
+            data: vec![0, 0, 1, 0x41, 0x9a],
+            is_key: false,
+            w: 64,
+            h: 64,
+            pts_us: None,
+        };
+        rec.push_blocking_at(Codec::H264, &au, Duration::ZERO);
+        assert_eq!(rec.stop_and_join(), RecordState::Done(None));
+        assert!(dir_names(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn clip_ends_when_the_parameter_sets_change() {
+        let (codec, aus) = fixture_units("h264-720p.mp4");
+        let (codec2, aus2) = fixture_units("hevc-1440p.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Recorder::start_clip(dir.path(), "clip.mp4", Duration::from_secs(60)).unwrap();
+        for (i, au) in aus.iter().take(50).enumerate() {
+            rec.push_blocking_at(codec, au, Duration::from_millis(40 * i as u64));
+        }
+        for (i, au) in aus2.iter().take(50).enumerate() {
+            rec.push_blocking_at(codec2, au, Duration::from_millis(2000 + 40 * i as u64));
+        }
+        let state = rec.stop_and_join();
+        let RecordState::Done(Some(path)) = state else {
+            panic!("unexpected state {state:?}");
+        };
+        assert_eq!(dir_names(dir.path()), ["clip.mp4"]);
+        assert_eq!(probe(&path).codec, ff::AVCodecID::AV_CODEC_ID_H264);
     }
 
     #[test]

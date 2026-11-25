@@ -296,6 +296,25 @@ impl TileHandle {
         Ok(())
     }
 
+    /// Starts a clip export of this tile's stream into `dir` as `name` (see
+    /// [`Recorder::start_clip`]); replaces any running recording. The runner keeps it only
+    /// while the stream is live, so call this once the tile is live. The caller polls the
+    /// returned recorder for progress and the result, and cancels through it.
+    pub fn start_clip(
+        &self,
+        dir: &Path,
+        name: &str,
+        limit: Duration,
+    ) -> Result<Arc<Recorder>, RecordError> {
+        let r = Recorder::start_clip(dir, name, limit)?;
+        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = rec.replace(Arc::clone(&r)) {
+            old.stop();
+        }
+        let _ = self.ctrl.send(Ctrl::Record(Some(Arc::clone(&r))));
+        Ok(r)
+    }
+
     /// Stops the recording, if any; the file is finished in the background and
     /// [`TileHandle::recording`] reports the result.
     pub fn stop_recording(&self) {
