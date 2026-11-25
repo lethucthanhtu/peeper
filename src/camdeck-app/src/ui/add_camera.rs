@@ -633,7 +633,7 @@ fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, ms
         .show(ui, |ui| {
             for cam in cams {
                 ui.horizontal(|ui| {
-                    ui.label(&cam.name);
+                    ui.label(state.display_name(&cam.id));
                     ui.weak(&cam.host);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);

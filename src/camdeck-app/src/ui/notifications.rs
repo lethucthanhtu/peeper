@@ -266,11 +266,9 @@ pub fn show_panel(
                 // Camera filter
                 let current_cam = state.notifications.filter_camera.as_ref();
                 let cam_label = match current_cam {
-                    Some(id) => state
-                        .camera(id)
-                        .map(|c| c.name.as_str())
-                        .unwrap_or(i18n::cameras()),
-                    None => i18n::t(Key::NotificationsFilterAllCameras),
+                    Some(id) if state.camera(id).is_some() => state.display_name(id),
+                    Some(_) => i18n::cameras().to_owned(),
+                    None => i18n::t(Key::NotificationsFilterAllCameras).to_owned(),
                 };
                 egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
                     .selected_text(cam_label)
@@ -289,7 +287,8 @@ pub fn show_panel(
                         }
                         for cam in &state.cameras {
                             let is_sel = current_cam == Some(&cam.id);
-                            if ui.selectable_label(is_sel, &cam.name).clicked() && !is_sel {
+                            let name = state.display_name(&cam.id);
+                            if ui.selectable_label(is_sel, name).clicked() && !is_sel {
                                 msgs.push(Msg::FilterAlarmsCamera(Some(cam.id.clone())));
                             }
                         }
@@ -431,7 +430,7 @@ pub fn show_panel(
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new(&alarm.camera_name)
+                                            RichText::new(state.display_name(&alarm.device_id))
                                                 .color(pal.text)
                                                 .strong(),
                                         );

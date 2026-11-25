@@ -425,6 +425,7 @@ define_keys! {
     EventKindDefence,
     EventKindOther,
     EventKindRawCode,
+    CameraGeneric,
     TimeJustNow,
     TimeMinutesAgo,
     TimeHoursAgo,

@@ -404,7 +404,8 @@ pub fn show_body(
                         let cam_id_str = cam.id.as_str();
                         let mut enabled =
                             notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
-                        if ui.checkbox(&mut enabled, &cam.name).changed() {
+                        let name = state.display_name(&cam.id);
+                        if ui.checkbox(&mut enabled, name).changed() {
                             notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
                             notif_changed = true;
                         }

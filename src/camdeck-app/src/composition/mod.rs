@@ -34,7 +34,7 @@ mod clip;
 mod cloud;
 mod maintenance;
 mod ptz_fallback;
-mod ptz_routing;
+pub(crate) mod ptz_routing;
 mod quick;
 mod runtime;
 mod talk;
@@ -409,9 +409,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let Some(h) = rt.tiles.handles.get(&id).cloned() else {
                 return;
             };
-            let name = state
-                .camera(&id)
-                .map_or_else(String::new, |c| c.name.clone());
+            let name = state.display_name(&id);
             rt.handle.spawn(async move {
                 match snapshot(&h, &name, &dir).await {
                     Ok(path) => n.banner(BannerKind::Info, i18n::snapshot_saved(&path)),
@@ -567,9 +565,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 return;
             };
             let h = pb.handle.clone();
-            let name = state
-                .camera(&pb.device)
-                .map_or_else(String::new, |c| c.name.clone());
+            let name = state.display_name(&pb.device);
             rt.handle.spawn(async move {
                 match snapshot(&h, &name, &dir).await {
                     Ok(path) => n.banner(BannerKind::Info, i18n::snapshot_saved(&path)),

@@ -642,8 +642,11 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
     }
 }
 
+/// A point on the 16-unit icon grid.
+type Pt = (f32, f32);
+
 /// Four corner brackets framing the 16-unit grid (face and region icons).
-fn corners(line: &dyn Fn(&[(f32, f32)])) {
+fn corners(line: &dyn Fn(&[Pt])) {
     line(&[(2.0, 5.0), (2.0, 2.0), (5.0, 2.0)]);
     line(&[(11.0, 2.0), (14.0, 2.0), (14.0, 5.0)]);
     line(&[(2.0, 11.0), (2.0, 14.0), (5.0, 14.0)]);

@@ -64,7 +64,7 @@ pub enum CloudRowState {
     Addable,
     InGrid,
     /// Matched to an existing LAN camera by serial, so its video stays on the LAN tile.
-    MatchesLan(String),
+    MatchesLan(DeviceId),
 }
 
 /// A device that is the same camera as a LAN camera (same serial) never gets its own tile;
@@ -75,7 +75,7 @@ pub fn cloud_row_state(serial: Option<&str>, in_grid: bool, lan: &[LanCamera]) -
             .find(|c| c.serial.as_deref().is_some_and(|l| serials_match(l, s)))
     });
     match twin {
-        Some(c) => CloudRowState::MatchesLan(c.name.clone()),
+        Some(c) => CloudRowState::MatchesLan(c.id.clone()),
         None if in_grid => CloudRowState::InGrid,
         None => CloudRowState::Addable,
     }
@@ -488,7 +488,7 @@ fn cloud_devices(
         .show(ui, |ui| {
             for d in devices {
                 ui.horizontal(|ui| {
-                    ui.label(&d.name);
+                    ui.label(state.display_name(&d.id));
                     if let Some(model) = &d.model {
                         ui.weak(model);
                     }
@@ -512,8 +512,8 @@ fn cloud_devices(
                     CloudRowState::InGrid => {
                         ui.weak(i18n::cloud_in_grid());
                     }
-                    CloudRowState::MatchesLan(name) => {
-                        ui.weak(i18n::cloud_matches_lan(&name))
+                    CloudRowState::MatchesLan(lan_id) => {
+                        ui.weak(i18n::cloud_matches_lan(&state.display_name(&lan_id)))
                             .on_hover_text(i18n::cloud_matches_lan_tooltip());
                     }
                 }
@@ -759,12 +759,12 @@ mod tests {
         let cams = [lan("Sân sau", Some("ABC123")), lan("Cổng", None)];
         assert_eq!(
             cloud_row_state(Some(" abc123 "), false, &cams),
-            CloudRowState::MatchesLan("Sân sau".into())
+            CloudRowState::MatchesLan(DeviceId::lan("Sân sau"))
         );
         // The LAN match wins even when the cloud device already has a tile.
         assert_eq!(
             cloud_row_state(Some("ABC123"), true, &cams),
-            CloudRowState::MatchesLan("Sân sau".into())
+            CloudRowState::MatchesLan(DeviceId::lan("Sân sau"))
         );
         assert_eq!(
             cloud_row_state(Some("OTHER"), false, &cams),

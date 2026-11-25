@@ -281,9 +281,7 @@ fn top_bar(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let (today_day, today_start) = today_local();
-    let cam_name = state
-        .camera(&pb.device)
-        .map_or(pb.device.as_str(), |c| c.name.as_str());
+    let cam_name = state.display_name(&pb.device);
     let via_cloud = tiles.playback_via_cloud(&pb.device);
     let badge = if via_cloud {
         i18n::playback_via_cloud_badge()

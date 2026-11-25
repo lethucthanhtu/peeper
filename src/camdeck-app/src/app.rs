@@ -127,6 +127,7 @@ impl CamDeckApp {
         }
         msgs.extend(self.rt.drain_msgs());
         msgs.extend(self.rt.tiles.drain_updates());
+        msgs.extend(self.rt.tiles.drain_names());
         msgs
     }
 

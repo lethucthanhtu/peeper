@@ -324,6 +324,8 @@ pub struct Tiles {
     recorders: Vec<(DeviceId, Arc<TileHandle>)>,
     /// Display names of the started bridges (manifest `display_name`), by bridge id.
     pub(super) bridge_names: HashMap<String, String>,
+    /// The last [`crate::names::NameBook`] sent and when it was built.
+    names: (crate::names::NameBook, Option<Instant>),
 }
 
 /// The view of a tile that cannot play because FFmpeg is missing.
@@ -337,6 +339,54 @@ pub fn ffmpeg_missing_view() -> TileView {
 }
 
 impl Tiles {
+    /// What every running device reports about itself, for the display names.
+    pub fn name_book(&self) -> crate::names::NameBook {
+        use crate::names::VendorInfo;
+        let mut book = crate::names::NameBook::default();
+        for (id, serial) in &self.lan_serials {
+            let info = VendorInfo {
+                serial: Some(serial.clone()),
+                ..VendorInfo::default()
+            };
+            book.insert(id.clone(), info);
+        }
+        let devices = self.lan.values().map(|d| (d.id().clone(), d.info()));
+        let cloud = self
+            .cloud
+            .all()
+            .into_iter()
+            .map(|(_, d)| (d.id().clone(), d.info()));
+        for (id, info) in devices.chain(cloud) {
+            let serial = info.serial.or_else(|| self.lan_serials.get(&id).cloned());
+            let info = VendorInfo {
+                name: Some(info.name),
+                model: info.model,
+                serial,
+            };
+            book.insert(id, info);
+        }
+        book
+    }
+
+    /// The name book, at most once a second and only when it changed.
+    pub fn drain_names(&mut self) -> Option<Msg> {
+        let now = Instant::now();
+        if self
+            .names
+            .1
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+        {
+            return None;
+        }
+        self.names.1 = Some(now);
+        let book = self.name_book();
+        if book == self.names.0 {
+            return None;
+        }
+        self.names.0 = book.clone();
+        Some(Msg::NamesUpdated(book))
+    }
+
     /// Every tile view that changed since the last call.
     pub fn drain_updates(&mut self) -> Vec<Msg> {
         let mut out = Vec::new();

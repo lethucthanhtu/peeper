@@ -172,11 +172,13 @@ pub fn show(ctx: &egui::Context, state: &AppState, tiles: &dyn TileSource) -> Ve
     let Some(info) = tiles.device_sheet(&id) else {
         return vec![Msg::Maint(MaintMsg::Close)];
     };
-    let spec = ModalSpec::new(
-        egui::Id::unique(("camdeck.dialog", "device_sheet")),
+    let title = format!(
+        "{} · {}",
         i18n::t(Key::DeviceSheet),
-    )
-    .widths(320.0, 420.0);
+        state.display_name(&id)
+    );
+    let spec = ModalSpec::new(egui::Id::unique(("camdeck.dialog", "device_sheet")), &title)
+        .widths(320.0, 420.0);
     let outcome = modal::show_window(
         ctx,
         spec,

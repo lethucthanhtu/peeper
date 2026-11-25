@@ -836,7 +836,7 @@ fn sidebar(
                 };
                 let row = camera_row(
                     ui,
-                    &cam.name,
+                    &state.display_name(&cam.id),
                     tile::Source::of(&cam.provider),
                     tile::status_tone(state.tiles.get(&cam.id)).color_for(p),
                     is_selected,
@@ -1137,7 +1137,7 @@ fn verify_code_body(
 ) -> (bool, bool) {
     let pal = theme::palette();
     let popup_was_open = egui::Popup::is_any_open(ui.ctx());
-    let cam_name = state.camera(id).map_or(id.as_str(), |c| c.name.as_str());
+    let cam_name = state.display_name(id);
 
     ui.set_max_width(340.0);
     ui.label(
@@ -1224,9 +1224,7 @@ fn preset_name_body(
 ) -> (bool, bool) {
     let pal = theme::palette();
     let popup_was_open = egui::Popup::is_any_open(ui.ctx());
-    let cam_name = state
-        .camera(device)
-        .map_or(device.as_str(), |c| c.name.as_str());
+    let cam_name = state.display_name(device);
     ui.label(
         RichText::new(cam_name)
             .font(theme::font(text::BODY))

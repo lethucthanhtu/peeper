@@ -353,6 +353,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::EventKindDefence => "Defence changed",
         Key::EventKindOther => "Alert",
         Key::EventKindRawCode => "Vendor code: {code}",
+        Key::CameraGeneric => "Camera",
         Key::TimeJustNow => "Just now",
         Key::TimeMinutesAgo => "{n}m ago",
         Key::TimeHoursAgo => "{n}h ago",

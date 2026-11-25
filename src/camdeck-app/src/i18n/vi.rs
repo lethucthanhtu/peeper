@@ -349,6 +349,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::EventKindDefence => "Đổi chế độ bảo vệ",
         Key::EventKindOther => "Cảnh báo",
         Key::EventKindRawCode => "Mã của hãng: {code}",
+        Key::CameraGeneric => "Camera",
         Key::TimeJustNow => "Vừa xong",
         Key::TimeMinutesAgo => "{n} phút trước",
         Key::TimeHoursAgo => "{n} giờ trước",

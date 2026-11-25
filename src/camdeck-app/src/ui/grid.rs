@@ -310,7 +310,7 @@ pub fn show_with(
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for cam in &assignable {
-                            let btn = ui.button(&cam.name);
+                            let btn = ui.button(state.display_name(&cam.id));
                             theme::paint_focus_ring(ui, &btn, radius::MD);
                             if btn.clicked() {
                                 msgs.push(Msg::AssignTile {
@@ -347,6 +347,7 @@ pub fn show_with(
         let view = tiles.view(&id).or_else(|| state.tiles.get(&id).cloned());
         let caps = tiles.capabilities(&id);
         let camera = state.camera(&id);
+        let display_name = state.display_name(&id);
         let want = want_stream(kind, size.h, view.as_ref(), caps.as_ref(), camera);
         msgs.extend(mem.choosers.observe(&id, want, now));
 
@@ -415,7 +416,7 @@ pub fn show_with(
         };
         let input = tile::TileInput {
             id: &id,
-            name: camera.map_or(id.as_str(), |c| c.name.as_str()),
+            name: &display_name,
             view: view.as_ref(),
             texture,
             caps: caps.as_ref(),

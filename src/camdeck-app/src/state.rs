@@ -283,6 +283,8 @@ impl NotificationCenter {
 /// Every v1 user or runtime input.
 #[derive(Debug)]
 pub enum Msg {
+    /// The vendor names, models and serials of the running devices changed.
+    NamesUpdated(crate::names::NameBook),
     AddCamera(CameraConfig),
     EditCamera(CameraConfig),
     RemoveCamera(DeviceId),
@@ -562,6 +564,8 @@ pub struct AppState {
     pub maint: crate::maintenance::MaintState,
     pub clip: crate::clip::ClipState,
     pub notifications: NotificationCenter,
+    /// What running devices report about themselves, for [`AppState::display_name`].
+    pub names: crate::names::NameBook,
     playback_seq: u64,
 }
 
@@ -606,6 +610,7 @@ impl AppState {
             maint: crate::maintenance::MaintState::default(),
             clip: crate::clip::ClipState::default(),
             notifications: NotificationCenter::default(),
+            names: Default::default(),
             playback_seq: 0,
         };
         s.normalize_layout();
@@ -644,6 +649,12 @@ impl AppState {
 
     pub fn camera(&self, id: &DeviceId) -> Option<&CameraView> {
         self.cameras.iter().find(|c| &c.id == id)
+    }
+
+    /// The name shown for `id` everywhere: see [`crate::names::display_name`].
+    pub fn display_name(&self, id: &DeviceId) -> String {
+        let alias = self.camera(id).map(|c| c.name.as_str());
+        crate::names::display_name(id, alias, &self.names)
     }
 
     /// Devices on the current page, by slot.
@@ -806,9 +817,7 @@ fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
                 to_unix,
                 dir,
             } => {
-                let camera = state
-                    .camera(&device)
-                    .map_or_else(|| device.to_string(), |c| c.name.clone());
+                let camera = state.display_name(&device);
                 if let Some(pb) = state.playback.as_mut().filter(|p| p.device == device) {
                     pb.playing = Some((from_unix, to_unix));
                 }
@@ -1056,12 +1065,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .tiles
                 .get(&id)
                 .is_some_and(|v| matches!(v.state, StateKind::Live | StateKind::Refreshing));
-            match state.camera(&id) {
-                Some(cam) if live => {
-                    let name = cam.name.clone();
-                    vec![Effect::StartRecording(id, name, state.record_dir())]
-                }
-                _ => Vec::new(),
+            if live && state.camera(&id).is_some() {
+                let name = state.display_name(&id);
+                vec![Effect::StartRecording(id, name, state.record_dir())]
+            } else {
+                Vec::new()
             }
         }
         Msg::Recording(id, event) => {
@@ -1600,11 +1608,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.dialogs.open = None;
             vec![Effect::SetVerificationCode(id, secret)]
         }
+        Msg::NamesUpdated(book) => {
+            state.names = book;
+            Vec::new()
+        }
         Msg::AlarmReceived(alarm) => {
-            let cam_name = state
-                .camera(&alarm.device_id)
-                .map(|c| c.name.clone())
-                .unwrap_or_else(|| alarm.device_id.to_string());
+            let cam_name = state.display_name(&alarm.device_id);
             let alarm_view = AlarmView {
                 id: alarm.id.clone(),
                 device_id: alarm.device_id.clone(),
@@ -2301,6 +2310,41 @@ mod tests {
         );
         update(&mut st, Msg::RemoveCamera(id.clone()));
         assert!(st.recordings.is_empty());
+    }
+
+    #[test]
+    fn lan_tile_named_by_its_id_takes_the_cloud_twins_name_from_the_book() {
+        use crate::names::{NameBook, VendorInfo};
+        let lan = DeviceId::lan("0f8e2c4a");
+        let mut st = state_with(&lan);
+        st.cameras[0].name = lan.as_str().to_owned();
+        assert!(!st.display_name(&lan).contains("0f8e2c4a"));
+        let mut book = NameBook::default();
+        let serial = Some("BD1234567".to_owned());
+        let lan_info = VendorInfo {
+            serial: serial.clone(),
+            ..VendorInfo::default()
+        };
+        book.insert(lan.clone(), lan_info);
+        let cloud_info = VendorInfo {
+            name: Some("Garage".into()),
+            model: None,
+            serial,
+        };
+        book.insert(DeviceId::bridge("ezviz", "BD1234567"), cloud_info);
+        update(&mut st, Msg::NamesUpdated(book));
+        assert_eq!(st.display_name(&lan), "Garage");
+        update(
+            &mut st,
+            Msg::AlarmReceived(AlarmEvent {
+                id: AlarmId::new("alm-1"),
+                device_id: lan.clone(),
+                kind: EventKind::Motion,
+                at: std::time::SystemTime::now(),
+                has_picture: false,
+            }),
+        );
+        assert_eq!(st.notifications.alarms[0].camera_name, "Garage");
     }
 
     #[test]
