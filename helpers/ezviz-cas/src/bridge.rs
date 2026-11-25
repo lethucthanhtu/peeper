@@ -339,7 +339,10 @@ mod tests {
             with_key_error("encryption key wrong or missing".into(), k),
             "encryption key wrong or missing (encryptkey: denied (20002))"
         );
-        assert_eq!(with_key_error("vtm: connect failed".into(), k), "vtm: connect failed");
+        assert_eq!(
+            with_key_error("vtm: connect failed".into(), k),
+            "vtm: connect failed"
+        );
         assert_eq!(
             with_key_error("encryption key wrong or missing".into(), None),
             "encryption key wrong or missing"
