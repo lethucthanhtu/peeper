@@ -1007,6 +1007,46 @@ pub fn playback_play_latest() -> &'static str {
     t(Key::PlaybackPlayLatest)
 }
 
+pub fn playback_snapshot() -> &'static str {
+    t(Key::PlaybackSnapshot)
+}
+
+pub fn playback_cloud_legend() -> &'static str {
+    t(Key::PlaybackCloudLegend)
+}
+
+pub fn playback_cloud_not_playable() -> &'static str {
+    t(Key::PlaybackCloudNotPlayable)
+}
+
+pub fn clip_export() -> &'static str {
+    t(Key::ClipExport)
+}
+
+pub fn clip_from() -> &'static str {
+    t(Key::ClipFrom)
+}
+
+pub fn clip_to() -> &'static str {
+    t(Key::ClipTo)
+}
+
+pub fn clip_folder() -> &'static str {
+    t(Key::ClipFolder)
+}
+
+pub fn clip_hint() -> &'static str {
+    t(Key::ClipHint)
+}
+
+pub fn clip_save() -> &'static str {
+    t(Key::ClipSave)
+}
+
+pub fn clip_open_folder() -> &'static str {
+    t(Key::ClipOpenFolder)
+}
+
 pub fn clip_failed(f: crate::clip::ClipFailure) -> &'static str {
     use crate::clip::ClipFailure;
     t(match f {

@@ -707,6 +707,28 @@ impl TileSource for Tiles {
                 .is_some()
     }
 
+    /// Asks the device that plays back: the camera itself, or its matching cloud device.
+    fn clip_export(&self, id: &DeviceId) -> bool {
+        let own = || {
+            self.devices
+                .get(id)
+                .and_then(|d| d.cached())
+                .map(|d| d.capabilities())
+        };
+        if id.is_bridge() {
+            let caps = self.cloud.find(id).map(|d| d.capabilities()).or_else(own);
+            return caps.is_some_and(|c| crate::clip::export_allowed(&c, true));
+        }
+        if let Some(cloud) = self
+            .serial(id)
+            .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
+            .and_then(|cid| self.cloud.find(&cid))
+        {
+            return crate::clip::export_allowed(&cloud.capabilities(), true);
+        }
+        own().is_some_and(|c| crate::clip::export_allowed(&c, false))
+    }
+
     fn audio(&self, id: &DeviceId) -> TileAudio {
         let Some(tap) = self.handles.get(id).map(|h| h.audio()) else {
             return TileAudio::None;

@@ -90,6 +90,8 @@ pub struct Palette {
     pub pad_dot: Color32,
     pub badge_lan_bg: Color32,
     pub badge_cloud_bg: Color32,
+    /// Cloud recordings on the playback timeline.
+    pub cloud_segment: Color32,
 
     pub window_shadow: Color32,
     pub popup_shadow: Color32,
@@ -142,6 +144,7 @@ pub const DARK: Palette = Palette {
     pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
     badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
     badge_cloud_bg: Color32::from_rgba_premultiplied(21, 36, 60, 60),
+    cloud_segment: Color32::from_rgb(45, 170, 160),
 
     window_shadow: Color32::from_black_alpha(150),
     popup_shadow: Color32::from_black_alpha(130),
@@ -195,6 +198,7 @@ pub const LIGHT: Palette = Palette {
     pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
     badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
     badge_cloud_bg: Color32::from_rgba_premultiplied(21, 36, 60, 60),
+    cloud_segment: Color32::from_rgb(14, 124, 116),
 
     window_shadow: Color32::from_black_alpha(44),
     popup_shadow: Color32::from_black_alpha(32),

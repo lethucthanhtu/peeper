@@ -80,6 +80,13 @@ impl ClipJob {
     }
 }
 
+/// Whether the playback of a device with `caps` can be saved as a clip. Bridge devices say
+/// so with `controls.clip_export`; a LAN camera's own SD playback always can, because the
+/// export only remuxes the stream the app already plays.
+pub fn export_allowed(caps: &camdeck_core::caps::Capabilities, bridge: bool) -> bool {
+    caps.controls.clip_export || (!bridge && caps.playback.is_some_and(|p| p.sd))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipMsg {
     /// Opens the dialog with a default range and folder.
@@ -102,6 +109,8 @@ pub enum ClipMsg {
     /// Export `u64` ended.
     Done(u64, Result<PathBuf, ClipFailure>),
     DismissSaved,
+    /// Opens the folder of the saved clip and dismisses the notice.
+    OpenSavedFolder,
 }
 
 /// What [`ClipState::update`] asks for.
@@ -119,6 +128,7 @@ pub enum ClipOut {
     RememberDir(PathBuf),
     Saved(PathBuf),
     Failed(ClipFailure),
+    OpenFolder(PathBuf),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -191,6 +201,13 @@ impl ClipState {
                 self.saved = None;
                 Vec::new()
             }
+            ClipMsg::OpenSavedFolder => self
+                .saved
+                .take()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+                .map(ClipOut::OpenFolder)
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -468,6 +485,36 @@ mod tests {
         assert!(!st.busy());
         st.update(ClipMsg::DismissSaved);
         assert!(st.saved.is_none());
+    }
+
+    #[test]
+    fn export_needs_the_flag_on_a_bridge_but_only_sd_on_a_lan_camera() {
+        use camdeck_core::caps::{Capabilities, PlaybackCaps};
+        let mut caps = Capabilities {
+            playback: Some(PlaybackCaps { sd: true, cloud: false }),
+            ..Capabilities::default()
+        };
+        assert!(!export_allowed(&caps, true));
+        assert!(export_allowed(&caps, false));
+        caps.controls.clip_export = true;
+        assert!(export_allowed(&caps, true));
+        let none = Capabilities::default();
+        assert!(!export_allowed(&none, false));
+        assert!(!export_allowed(&none, true));
+    }
+
+    #[test]
+    fn open_saved_folder_opens_the_parent_once() {
+        let mut st = ClipState {
+            saved: Some(PathBuf::from(r"E:\Clips\a.mp4")),
+            ..ClipState::default()
+        };
+        assert_eq!(
+            st.update(ClipMsg::OpenSavedFolder),
+            vec![ClipOut::OpenFolder(PathBuf::from(r"E:\Clips"))]
+        );
+        assert!(st.saved.is_none());
+        assert!(st.update(ClipMsg::OpenSavedFolder).is_empty());
     }
 
     #[test]

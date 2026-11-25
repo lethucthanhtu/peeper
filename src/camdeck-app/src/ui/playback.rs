@@ -142,6 +142,39 @@ pub fn seek_target_at(
     best.map(|(_, seg)| seg)
 }
 
+/// The parts of the cloud recordings that the SD card does not cover, sorted. The timeline
+/// draws SD on top, so these are the stretches only the cloud has.
+pub fn cloud_only(sd: &[(i64, i64)], cloud: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let mut sd: Vec<(i64, i64)> = sd.iter().copied().filter(|(s, e)| s < e).collect();
+    sd.sort_unstable();
+    let mut cloud: Vec<(i64, i64)> = cloud.iter().copied().filter(|(s, e)| s < e).collect();
+    cloud.sort_unstable();
+    let mut out = Vec::new();
+    for (mut s, e) in cloud {
+        for &(a, b) in &sd {
+            if b <= s || a >= e {
+                continue;
+            }
+            if a > s {
+                out.push((s, a));
+            }
+            s = s.max(b);
+            if s >= e {
+                break;
+            }
+        }
+        if s < e {
+            out.push((s, e));
+        }
+    }
+    out
+}
+
+/// Whether second `t` lies in one of `segments`.
+fn covers(segments: &[(i64, i64)], t: i64) -> bool {
+    segments.iter().any(|&(s, e)| s <= t && t < e)
+}
+
 /// Maps a `[from, to]` segment onto `[track.left(), track.right()]`, keeping at least
 /// [`MIN_BAR_W`] points of width.
 pub fn segment_bar_x(track: Rect, day_start_unix: i64, from: i64, to: i64) -> (f32, f32) {
@@ -219,6 +252,26 @@ pub fn show(
     msgs
 }
 
+/// Which top-bar tools the playback view offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaybackTools {
+    /// Save picture: enabled while a range plays.
+    pub snapshot: bool,
+    /// Save clip: `None` hides it (the device can't export), `Some(enabled)` otherwise.
+    pub export: Option<bool>,
+}
+
+pub fn playback_tools(
+    clip: &crate::clip::ClipState,
+    pb: &PlaybackState,
+    clip_export: bool,
+) -> PlaybackTools {
+    PlaybackTools {
+        snapshot: pb.playing.is_some(),
+        export: clip_export.then_some(!pb.segments.is_empty() && !clip.busy()),
+    }
+}
+
 fn top_bar(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -270,6 +323,25 @@ fn top_bar(
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = space::XS;
+
+                        let tools = playback_tools(&state.clip, pb, tiles.clip_export(&pb.device));
+                        if let Some(enabled) = tools.export
+                            && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false)
+                                .clicked()
+                        {
+                            msgs.push(Msg::OpenClipExport);
+                        }
+                        if icons::button(
+                            ui,
+                            Icon::Camera,
+                            i18n::playback_snapshot(),
+                            tools.snapshot,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            msgs.push(Msg::PlaybackSnapshot);
+                        }
 
                         if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false)
                             .clicked()
@@ -697,6 +769,21 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                             .font(theme::font(text::CAPTION))
                             .color(p.text_muted),
                     );
+                    if !pb.cloud_segments.is_empty() {
+                        let (sw, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            sw,
+                            egui::CornerRadius::same(radius::SM),
+                            p.cloud_segment,
+                        );
+                        ui.label(
+                            RichText::new(i18n::playback_cloud_legend())
+                                .font(theme::font(text::CAPTION))
+                                .color(p.text_muted),
+                        )
+                        .on_hover_text(i18n::playback_cloud_not_playable());
+                    }
                     if let Some((from, to)) = pb.playing {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let range = format!(
@@ -731,7 +818,15 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                     let x = pos.x.clamp(track_rect.left(), track_rect.right());
                     ui.painter()
                         .vline(x, track_rect.y_range(), Stroke::new(1.0, p.text_muted));
-                    resp = resp.on_hover_text(format_hms(hover_t, pb.day_start_unix));
+                    let tip = format_hms(hover_t, pb.day_start_unix);
+                    resp = if cloud_only_at(pb, hover_t) {
+                        resp.on_hover_text(format!(
+                            "{tip}\n{}",
+                            i18n::playback_cloud_not_playable()
+                        ))
+                    } else {
+                        resp.on_hover_text(tip)
+                    };
                 }
 
                 if resp.clicked()
@@ -739,11 +834,7 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                 {
                     let frac =
                         ((pos.x - track_rect.left()) / track_rect.width().max(1.0)).clamp(0.0, 1.0);
-                    if let Some((from_unix, to_unix)) =
-                        seek_target_at(&pb.segments, pb.day_start_unix, frac)
-                    {
-                        msgs.push(Msg::PlaybackPlay { from_unix, to_unix });
-                    }
+                    msgs.extend(track_click(pb, frac));
                 }
 
                 egui::ScrollArea::horizontal()
@@ -792,6 +883,26 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
     msgs
 }
 
+/// Second `t` has a cloud recording but no SD one.
+fn cloud_only_at(pb: &PlaybackState, t: i64) -> bool {
+    covers(&pb.cloud_segments, t) && !covers(&pb.segments, t)
+}
+
+/// What a click at `fraction` of the track does: play the SD recording there, or say that
+/// the cloud recording there can't play yet.
+pub fn track_click(pb: &PlaybackState, fraction: f32) -> Option<Msg> {
+    let f = f64::from(fraction.clamp(0.0, 1.0));
+    let t = pb.day_start_unix + (f * DAY_SECS as f64).round() as i64;
+    if cloud_only_at(pb, t) {
+        return Some(Msg::Banner(crate::state::Banner {
+            kind: crate::state::BannerKind::Info,
+            text: i18n::playback_cloud_not_playable().to_owned(),
+        }));
+    }
+    seek_target_at(&pb.segments, pb.day_start_unix, fraction)
+        .map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
+}
+
 fn paint_ruler(painter: &egui::Painter, rect: Rect) {
     let p = theme::palette();
     let step = if rect.width() < 480.0 { 6 } else { 3 };
@@ -835,6 +946,11 @@ fn paint_track(painter: &egui::Painter, track: Rect, pb: &PlaybackState) {
 
     let inner = track.shrink2(egui::vec2(1.0, 3.0));
     let bar_r = egui::CornerRadius::same(radius::SM);
+    for (s, e) in cloud_only(&pb.segments, &pb.cloud_segments) {
+        let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, s, e);
+        let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
+        painter.rect_filled(bar, bar_r, p.cloud_segment);
+    }
     for &(s, e) in &pb.segments {
         let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, s, e);
         let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
@@ -855,6 +971,77 @@ fn paint_track(painter: &egui::Painter, track: Rect, pb: &PlaybackState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pb(segments: Vec<(i64, i64)>, cloud: Vec<(i64, i64)>) -> PlaybackState {
+        PlaybackState {
+            device: DeviceId::new("cam"),
+            day: (2026, 11, 24),
+            day_start_unix: 0,
+            status: PlaybackStatus::Ready,
+            segments,
+            playing: None,
+            request_id: 1,
+            cloud_segments: cloud,
+            alarm_unix: None,
+        }
+    }
+
+    #[test]
+    fn cloud_only_subtracts_the_sd_recordings() {
+        assert_eq!(cloud_only(&[], &[(10, 20)]), vec![(10, 20)]);
+        assert_eq!(cloud_only(&[(0, 100)], &[(10, 20)]), Vec::<(i64, i64)>::new());
+        // SD in the middle splits the cloud range; unsorted and empty input is fine.
+        assert_eq!(
+            cloud_only(&[(40, 50), (14, 16), (30, 30)], &[(60, 70), (10, 20), (5, 5)]),
+            vec![(10, 14), (16, 20), (60, 70)]
+        );
+        // Overlap at either edge.
+        assert_eq!(cloud_only(&[(0, 12), (18, 30)], &[(10, 20)]), vec![(12, 18)]);
+        assert!(cloud_only(&[(1, 2)], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_click_on_cloud_only_time_explains_instead_of_playing() {
+        let day = DAY_SECS as f32;
+        let p = pb(vec![(0, 3600)], vec![(1800, 7200)]);
+        // 01:30 is cloud-only.
+        match track_click(&p, 5400.0 / day) {
+            Some(Msg::Banner(b)) => assert_eq!(b.text, i18n::playback_cloud_not_playable()),
+            other => panic!("banner expected, got {other:?}"),
+        }
+        // 00:40 has both: SD wins and plays.
+        assert!(matches!(
+            track_click(&p, 2400.0 / day),
+            Some(Msg::PlaybackPlay { .. })
+        ));
+        // Nothing recorded far away: no cloud banner.
+        assert!(!matches!(
+            track_click(&p, 0.9),
+            Some(Msg::Banner(_))
+        ));
+    }
+
+    #[test]
+    fn tools_follow_capability_recordings_and_a_running_export() {
+        let mut clip = crate::clip::ClipState::default();
+        let mut p = pb(vec![(0, 60)], Vec::new());
+        assert_eq!(playback_tools(&clip, &p, false).export, None);
+        assert_eq!(playback_tools(&clip, &p, true).export, Some(true));
+        assert!(!playback_tools(&clip, &p, true).snapshot);
+        p.playing = Some((0, 60));
+        assert!(playback_tools(&clip, &p, true).snapshot);
+        clip.job = Some(crate::clip::ClipJob {
+            seq: 1,
+            device: DeviceId::new("cam"),
+            from_unix: 0,
+            to_unix: 30,
+            written: std::time::Duration::ZERO,
+        });
+        assert_eq!(playback_tools(&clip, &p, true).export, Some(false));
+        clip.job = None;
+        p.segments.clear();
+        assert_eq!(playback_tools(&clip, &p, true).export, Some(false));
+    }
 
     #[test]
     fn format_day_uses_dd_mm_yyyy() {

@@ -6,6 +6,7 @@
 pub mod add_camera;
 pub mod audio;
 pub mod bridges;
+pub mod clip_export;
 pub mod device_sheet;
 pub mod grid;
 pub mod icons;
@@ -213,6 +214,10 @@ pub trait TileSource {
     fn playback_via_cloud(&self, _id: &DeviceId) -> bool {
         false
     }
+    /// The device's playback can be saved as a clip (see [`crate::clip::export_allowed`]).
+    fn clip_export(&self, _id: &DeviceId) -> bool {
+        false
+    }
     /// Whether the tile's stream carries audio and its output works.
     fn audio(&self, _id: &DeviceId) -> audio::TileAudio {
         audio::TileAudio::None
@@ -299,6 +304,7 @@ pub fn draw(
     }
 
     msgs.extend(dialog(&ctx, state, tiles, dialogs, &mut ui_state.dialogs));
+    msgs.extend(clip_export::show(&ctx, &state.clip));
     msgs.extend(device_sheet::show(&ctx, state, tiles));
     msgs.extend(notifications::show_panel(
         &ctx,
