@@ -29,6 +29,7 @@ pub struct Config {
     pub snapshots: SnapshotConfig,
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
+    pub gamepad: GamepadConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -46,8 +47,39 @@ impl Default for Config {
             snapshots: SnapshotConfig::default(),
             recordings: RecordingConfig::default(),
             notifications: NotificationConfig::default(),
+            gamepad: GamepadConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[gamepad]`: game controller input (ADR-0022).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GamepadConfig {
+    pub enabled: bool,
+    /// Stick travel ignored around the centre, `0.05..=0.5`.
+    pub deadzone: f32,
+    /// PTZ speed at full stick, `0.1..=1.0`.
+    pub ptz_speed: f32,
+    pub invert_y: bool,
+    /// Act while the window is not focused.
+    pub background: bool,
+    /// Remapped buttons only: action name -> button name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, String>,
+}
+
+impl Default for GamepadConfig {
+    fn default() -> Self {
+        GamepadConfig {
+            enabled: true,
+            deadzone: 0.2,
+            ptz_speed: 0.6,
+            invert_y: false,
+            background: false,
+            bindings: BTreeMap::new(),
         }
     }
 }
@@ -385,6 +417,20 @@ mod tests {
             toml::Value::Array(a) => a.iter().for_each(|v| keys(v, out)),
             _ => {}
         }
+    }
+
+    #[test]
+    fn gamepad_defaults_when_missing_and_round_trips() {
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert_eq!(c.gamepad, GamepadConfig::default());
+        assert!(c.gamepad.enabled && !c.gamepad.background && !c.gamepad.invert_y);
+
+        let mut c = Config::default();
+        c.gamepad.deadzone = 0.3;
+        c.gamepad.invert_y = true;
+        c.gamepad.bindings.insert("snapshot".into(), "north".into());
+        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.gamepad, c.gamepad);
     }
 
     #[test]

@@ -195,6 +195,12 @@ fn run(
                 exe_dir,
             );
             app.offer_import(&import::studio_roots());
+            let pad_wake = ctx.clone();
+            app.ui.pad.attach(Box::new(
+                camdeck_app::gamepad::gilrs_source::GilrsSource::spawn(move || {
+                    pad_wake.request_repaint()
+                }),
+            ));
             Ok(match perf_report {
                 Some(path) => Box::new(perf::start(path, app)),
                 None => Box::new(app),

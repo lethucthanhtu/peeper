@@ -74,6 +74,7 @@ pub struct SettingsState {
     error: Option<DirRejected>,
     focus_first: bool,
     record: RecordDirField,
+    pub pad: super::pad_settings::PadPanel,
 }
 
 /// The recording folder field: same rules as the snapshot folder.
@@ -417,6 +418,8 @@ pub fn show_body(
     if notif_changed {
         msgs.push(Msg::SetNotificationConfig(notif_cfg));
     }
+    ui.separator();
+    msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
     ui.separator();
 
     // The id is language independent so switching language keeps the section open or closed.

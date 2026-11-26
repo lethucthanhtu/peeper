@@ -357,6 +357,39 @@ define_keys! {
     SettingsSystemTitleBar,
     SettingsStorage,
     SettingsAdvanced,
+    SettingsGamepad,
+    PadEnable,
+    PadNone,
+    PadKindXbox,
+    PadKindPlayStation,
+    PadKindGeneric,
+    PadDeadzone,
+    PadSpeed,
+    PadInvertY,
+    PadBackground,
+    PadButtons,
+    PadPressButton,
+    PadBindTip,
+    PadTest,
+    PadReset,
+    PadSticks,
+    PadPresetHint,
+    PadConnected,
+    PadDisconnected,
+    PadNoPtz,
+    PadNoPreset,
+    PadActFullscreen,
+    PadActBack,
+    PadActSnapshot,
+    PadActAudio,
+    PadActMore,
+    PadActLayout,
+    PadActPrev,
+    PadActNext,
+    PadActUp,
+    PadActDown,
+    PadActLeft,
+    PadActRight,
     LangSystem,
     LangVi,
     LangEn,
@@ -1621,6 +1654,23 @@ pub fn install_fonts(ctx: &egui::Context) {
         .or_default()
         .push("segoeui".to_owned());
     ctx.set_fonts(defs);
+}
+
+/// "Hold {button} + D-pad: preset 1–4", with the mute button's glyph.
+pub fn pad_preset_hint(button: &str) -> String {
+    fmt1(current(), Key::PadPresetHint, "{button}", button)
+}
+
+pub fn pad_connected(name: &str) -> String {
+    fmt1(current(), Key::PadConnected, "{name}", name)
+}
+
+pub fn pad_disconnected(name: &str) -> String {
+    fmt1(current(), Key::PadDisconnected, "{name}", name)
+}
+
+pub fn pad_no_preset(n: u8) -> String {
+    fmt1(current(), Key::PadNoPreset, "{n}", &n.to_string())
 }
 
 #[cfg(test)]

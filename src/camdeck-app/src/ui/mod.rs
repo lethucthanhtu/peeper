@@ -13,6 +13,8 @@ pub mod icons;
 pub mod import;
 pub mod modal;
 pub mod notifications;
+pub mod pad;
+pub mod pad_settings;
 pub mod playback;
 pub mod ptz;
 pub mod quick;
@@ -154,6 +156,7 @@ pub struct UiState {
     pub ptz: ptz::PtzState,
     pub dialogs: DialogsState,
     pub notifications: notifications::NotificationsUiState,
+    pub pad: pad::PadUi,
 }
 
 impl Default for UiState {
@@ -169,6 +172,7 @@ impl Default for UiState {
             ptz: ptz::PtzState::default(),
             dialogs: DialogsState::default(),
             notifications: notifications::NotificationsUiState::default(),
+            pad: pad::PadUi::default(),
         }
     }
 }
@@ -303,7 +307,15 @@ pub fn draw(
             });
     }
 
+    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+    msgs.extend(pad::frame(&ctx, state, tiles, ui_state, focused));
+    let pad_panel = &mut ui_state.dialogs.settings.pad;
+    pad_panel.live = ui_state.pad.live();
+    pad_panel.capturing = ui_state.pad.capturing();
     msgs.extend(dialog(&ctx, state, tiles, dialogs, &mut ui_state.dialogs));
+    if let Some(req) = ui_state.dialogs.settings.pad.request.take() {
+        ui_state.pad.capture(req);
+    }
     msgs.extend(clip_export::show(&ctx, &state.clip));
     msgs.extend(device_sheet::show(&ctx, state, tiles));
     msgs.extend(notifications::show_panel(
@@ -417,7 +429,6 @@ pub fn draw(
                 &mut overlay,
             ));
         });
-    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
     let held = talk::effective(talk_held, focused, state.playback.is_some());
     msgs.extend(talk::hold_msg(state, held));
     let grid = &ui_state.grid;

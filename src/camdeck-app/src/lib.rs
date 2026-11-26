@@ -5,6 +5,7 @@ pub mod app;
 pub mod cam_settings;
 pub mod clip;
 pub mod composition;
+pub mod gamepad;
 #[allow(unsafe_code)]
 pub mod gl_upload;
 pub mod i18n;

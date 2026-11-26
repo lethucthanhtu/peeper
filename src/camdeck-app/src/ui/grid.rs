@@ -140,6 +140,8 @@ pub struct GridMemory {
     passwords: HashMap<DeviceId, String>,
     /// Per-tile app-side digital zoom and pan.
     pub zooms: ZoomState,
+    /// One frame of gamepad zoom for a tile: zoom factor and screen-space pan.
+    pub pad_nudge: Option<(DeviceId, f32, egui::Vec2)>,
 }
 
 /// Where a per-tile overlay draws and how the user is pointing at that tile.
@@ -378,6 +380,10 @@ pub fn show_with(
                     } else if scroll_y.abs() > 0.1 {
                         zoom.zoom_at(super::zoom::scroll_factor(scroll_y), hover_pos, vrect);
                     }
+                }
+                if let Some((_, factor, pan)) = mem.pad_nudge.take_if(|(n, ..)| *n == id) {
+                    zoom.zoom_at(factor, None, vrect);
+                    zoom.pan_by(pan, vrect);
                 }
                 if zoom.is_zoomed() && click.dragged_by(egui::PointerButton::Primary) {
                     zoom.pan_by(click.drag_delta(), vrect);

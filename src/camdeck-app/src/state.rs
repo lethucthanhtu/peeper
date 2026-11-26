@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    BridgeConfig, CameraConfig, Config, Grid, LanguagePref, Layout, NotificationConfig, ThemePref,
+    BridgeConfig, CameraConfig, Config, GamepadConfig, Grid, LanguagePref, Layout,
+    NotificationConfig, ThemePref,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{
@@ -188,6 +189,7 @@ pub struct SettingsView {
     pub videos_dir: Option<PathBuf>,
     pub log_level: Option<String>,
     pub notifications: NotificationConfig,
+    pub gamepad: GamepadConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
@@ -433,6 +435,7 @@ pub enum Msg {
     NotificationClick(DeviceId, AlarmId),
     ToastActivated(DeviceId),
     SetNotificationConfig(NotificationConfig),
+    SetGamepadConfig(GamepadConfig),
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -595,6 +598,7 @@ impl AppState {
                 videos_dir: crate::paths::videos_dir(),
                 log_level: config.log_level.clone(),
                 notifications: config.notifications.clone(),
+                gamepad: config.gamepad.clone(),
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
                 snapshots_default: dir.snapshots_default(),
@@ -639,6 +643,7 @@ impl AppState {
         c.recordings.dir = self.settings.record_dir.clone();
         c.recordings.clip_dir = self.settings.clip_dir.clone();
         c.notifications = self.settings.notifications.clone();
+        c.gamepad = self.settings.gamepad.clone();
         c.preset_names = self.settings.preset_names.clone();
         c
     }
@@ -1755,6 +1760,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.notifications = cfg;
             vec![Effect::SaveConfig]
         }
+        Msg::SetGamepadConfig(cfg) => {
+            if state.settings.gamepad == cfg {
+                return vec![];
+            }
+            state.settings.gamepad = cfg;
+            vec![Effect::SaveConfig]
+        }
     }
 }
 
@@ -1796,6 +1808,21 @@ mod tests {
             "192.0.2.10",
         ));
         AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    #[test]
+    fn gamepad_settings_save_and_survive_a_reload() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let mut cfg = st.settings.gamepad.clone();
+        cfg.deadzone = 0.3;
+        cfg.bindings.insert("snapshot".into(), "south".into());
+        let fx = update(&mut st, Msg::SetGamepadConfig(cfg.clone()));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetGamepadConfig(cfg.clone())).is_empty());
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert_eq!(reloaded.settings.gamepad, cfg);
     }
 
     #[test]
