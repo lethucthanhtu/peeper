@@ -64,7 +64,8 @@ pub fn decrypt_picture(body: &[u8], code: &str) -> Result<Vec<u8>, CryptoError> 
 
     let mut out = Vec::with_capacity(cipher_text.len());
     let mut prev = IV;
-    for chunk in cipher_text.chunks_exact(BLOCK) {
+    // The length is a multiple of BLOCK (checked above), so there is no remainder.
+    for chunk in cipher_text.as_chunks::<BLOCK>().0 {
         let mut block = GenericArray::clone_from_slice(chunk);
         cipher.decrypt_block(&mut block);
         out.extend(block.iter().zip(prev.iter()).map(|(p, c)| p ^ c));
@@ -98,7 +99,7 @@ pub(crate) fn encrypt_picture(plain: &[u8], code: &str) -> Vec<u8> {
     let mut out = MARKER.to_vec();
     out.extend(md5_hex_bytes(md5_hex_bytes(code.as_bytes()).as_bytes()).as_bytes());
     let mut prev = IV;
-    for chunk in data.chunks_exact(BLOCK) {
+    for chunk in data.as_chunks::<BLOCK>().0 {
         let mut block = GenericArray::clone_from_slice(chunk);
         for (b, p) in block.iter_mut().zip(prev.iter()) {
             *b ^= p;

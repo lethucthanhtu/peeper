@@ -11,8 +11,8 @@ use super::icons::{self, Icon};
 use super::modal::{self, ModalSpec, PanelSpec};
 use super::theme::{self, DialogAction, radius, space, text};
 use crate::i18n::{self, Key};
-use crate::picture_cache::{LIST_THUMB_MAX, PictureCache, get_or_insert_list_thumb};
-use crate::state::{AppState, Msg};
+use crate::picture_cache::{LIST_THUMB_MAX, PictureCache};
+use crate::state::{AlarmView, AppState, Msg, ThumbState};
 
 /// Width kept free at the right of an alarm row for its action icon.
 const ROW_ACTION_W: f32 = 36.0;
@@ -80,6 +80,81 @@ fn filtered_alarms<'a>(
         })
         .filter(|a| n.filter_kind.as_ref().is_none_or(|k| &a.kind == k))
         .collect()
+}
+
+/// What a list row's preview box shows.
+enum RowThumb {
+    Texture(egui::TextureHandle),
+    /// Requested or waiting for a free fetch slot.
+    Pending,
+    /// Encrypted picture and the verification code is missing or wrong.
+    Locked,
+    /// No preview could be produced.
+    Missing,
+}
+
+/// Resolves the preview of one alarm row without blocking: a cached texture, pixels that just
+/// arrived (uploaded here, then handed back with `AlarmThumbTaken`), or a request for a row that
+/// is on screen. Rows scrolled out of view never request anything.
+fn row_thumb(
+    ctx: &egui::Context,
+    state: &AppState,
+    cache: &mut PictureCache,
+    alarm: &AlarmView,
+    visible: bool,
+    msgs: &mut Vec<Msg>,
+) -> RowThumb {
+    if let Some(tex) = cache.get(&alarm.device_id, &alarm.id, ctx) {
+        return RowThumb::Texture(tex);
+    }
+    let key = (alarm.device_id.clone(), alarm.id.clone());
+    match state.notifications.thumbs.get(&key) {
+        Some(ThumbState::Ready(px)) => {
+            let tex = cache.insert_pixels(alarm.device_id.clone(), alarm.id.clone(), px, ctx);
+            msgs.push(Msg::AlarmThumbTaken(
+                alarm.device_id.clone(),
+                alarm.id.clone(),
+            ));
+            RowThumb::Texture(tex)
+        }
+        Some(ThumbState::Loading) => RowThumb::Pending,
+        Some(ThumbState::Locked) => RowThumb::Locked,
+        Some(ThumbState::Failed) => RowThumb::Missing,
+        None => {
+            if visible {
+                msgs.push(Msg::RequestAlarmThumb(
+                    alarm.device_id.clone(),
+                    alarm.id.clone(),
+                ));
+            }
+            RowThumb::Pending
+        }
+    }
+}
+
+/// Paints a preview into its fixed box: the picture fitted with its aspect ratio kept, a lock
+/// for an encrypted picture, or just the empty box while loading or when unavailable.
+fn paint_row_thumb(ui: &egui::Ui, rect: egui::Rect, thumb: &RowThumb) {
+    let pal = theme::palette();
+    ui.painter().rect_filled(rect, radius::SM, pal.bg_input);
+    match thumb {
+        RowThumb::Texture(tex) => {
+            let tex_size = tex.size_vec2();
+            if tex_size.x > 0.0 && tex_size.y > 0.0 {
+                let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
+                let fitted = egui::Rect::from_center_size(rect.center(), tex_size * scale);
+                egui::Image::new(tex)
+                    .corner_radius(radius::SM)
+                    .paint_at(ui, fitted);
+            }
+        }
+        RowThumb::Locked => {
+            let side = 20.0;
+            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
+            icons::paint(ui.painter(), icon_rect, Icon::Lock, pal.text_faint);
+        }
+        RowThumb::Pending | RowThumb::Missing => {}
+    }
 }
 
 #[derive(Default)]
@@ -434,16 +509,6 @@ pub fn show_panel(
             // Alarms list (inside the shared vertical ScrollArea)
             let filtered = filtered_alarms(state, tiles);
 
-            // Build a list of alarms with pictures to fetch for visible rows
-            let _alarms_with_pics: Vec<(&DeviceId, &AlarmId)> = filtered
-                .iter()
-                .filter(|a| a.has_picture)
-                .map(|a| (&a.device_id, &a.id))
-                .collect();
-
-            // Lazy-load: fetch first few visible items if not in cache
-            // (we'll decode them when they become visible in the loop below)
-
             if filtered.is_empty() {
                 ui.add_space(space::MD);
                 ui.vertical_centered(|ui| {
@@ -468,7 +533,7 @@ pub fn show_panel(
                         .inner_margin(egui::Margin::symmetric(space::SM as i8, space::XS as i8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                // Thumbnail (lazy-loaded, small)
+                                // Preview, fetched lazily once the row is on screen.
                                 if alarm.has_picture {
                                     let (rect, _) = ui.allocate_exact_size(
                                         egui::vec2(
@@ -477,36 +542,15 @@ pub fn show_panel(
                                         ),
                                         Sense::hover(),
                                     );
-                                    // Try to get cached thumbnail from the notification UI's picture cache
-                                    if let Some(tex) = get_or_insert_list_thumb(
-                                        &mut ui_state.picture_cache,
-                                        alarm.device_id.clone(),
-                                        alarm.id.clone(),
-                                        &Image {
-                                            mime: "image/png",
-                                            bytes: vec![],
-                                        }, // placeholder - will fetch on first access
+                                    let thumb = row_thumb(
                                         ctx,
-                                    ) {
-                                        ui.add(
-                                            egui::Image::new(&tex).fit_to_exact_size(rect.size()),
-                                        );
-                                    } else {
-                                        ui.painter().rect_filled(rect, radius::SM, pal.bg_input);
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            radius::SM,
-                                            egui::Stroke::new(1.0, pal.border),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        ui.painter().text(
-                                            rect.center(),
-                                            Align2::CENTER_CENTER,
-                                            "🖼",
-                                            theme::font(text::BODY),
-                                            pal.text_faint,
-                                        );
-                                    }
+                                        state,
+                                        &mut ui_state.picture_cache,
+                                        alarm,
+                                        ui.is_rect_visible(rect),
+                                        msgs,
+                                    );
+                                    paint_row_thumb(ui, rect, &thumb);
                                 }
 
                                 // Camera name, then kind and time. The column keeps room for the
@@ -779,6 +823,147 @@ mod tests {
             msgs.as_slice(),
             [Msg::MarkAlarmRead(_), Msg::FetchAlarmPicture(_, _, Some(0))]
         ));
+    }
+
+    fn picture_alarm(id: &str) -> AlarmView {
+        let mut a = view(EventKind::Motion);
+        a.id = AlarmId::new(id);
+        a.has_picture = true;
+        a
+    }
+
+    fn one_pixel() -> crate::state::ThumbPixels {
+        crate::state::ThumbPixels {
+            size: [1, 1],
+            rgba: std::sync::Arc::from(vec![9u8, 8, 7, 255]),
+        }
+    }
+
+    fn empty_state() -> (AppState, tempfile::TempDir) {
+        use camdeck_config::model::{Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        (
+            AppState::new(&data_dir, &Config::default(), GridLayout::default()),
+            home,
+        )
+    }
+
+    #[test]
+    fn a_visible_row_without_a_preview_requests_it_once_per_frame_and_off_screen_rows_do_not() {
+        let (state, _home) = empty_state();
+        let ctx = egui::Context::default();
+        let mut cache = PictureCache::default();
+        let alarm = picture_alarm("p1");
+        let mut msgs = Vec::new();
+        let t = row_thumb(&ctx, &state, &mut cache, &alarm, false, &mut msgs);
+        assert!(matches!(t, RowThumb::Pending));
+        assert!(msgs.is_empty());
+        row_thumb(&ctx, &state, &mut cache, &alarm, true, &mut msgs);
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::RequestAlarmThumb(d, a)] if *d == alarm.device_id && *a == alarm.id
+        ));
+    }
+
+    #[test]
+    fn ready_pixels_become_a_cached_texture_and_are_handed_back() {
+        let (mut state, _home) = empty_state();
+        let ctx = egui::Context::default();
+        let mut cache = PictureCache::default();
+        let alarm = picture_alarm("p1");
+        state.notifications.thumbs.insert(
+            (alarm.device_id.clone(), alarm.id.clone()),
+            ThumbState::Ready(one_pixel()),
+        );
+        let mut msgs = Vec::new();
+        let t = row_thumb(&ctx, &state, &mut cache, &alarm, true, &mut msgs);
+        assert!(matches!(t, RowThumb::Texture(_)));
+        assert!(matches!(msgs.as_slice(), [Msg::AlarmThumbTaken(_, _)]));
+        assert_eq!(cache.len(), 1);
+        // Once cached, later frames neither upload again nor send anything.
+        state.notifications.thumbs.clear();
+        let mut later = Vec::new();
+        let t = row_thumb(&ctx, &state, &mut cache, &alarm, true, &mut later);
+        assert!(matches!(t, RowThumb::Texture(_)));
+        assert!(later.is_empty());
+    }
+
+    #[test]
+    fn locked_and_failed_previews_never_request_again() {
+        let (mut state, _home) = empty_state();
+        let ctx = egui::Context::default();
+        let mut cache = PictureCache::default();
+        let alarm = picture_alarm("p1");
+        let key = (alarm.device_id.clone(), alarm.id.clone());
+        let mut msgs = Vec::new();
+        state
+            .notifications
+            .thumbs
+            .insert(key.clone(), ThumbState::Locked);
+        assert!(matches!(
+            row_thumb(&ctx, &state, &mut cache, &alarm, true, &mut msgs),
+            RowThumb::Locked
+        ));
+        state.notifications.thumbs.insert(key, ThumbState::Failed);
+        assert!(matches!(
+            row_thumb(&ctx, &state, &mut cache, &alarm, true, &mut msgs),
+            RowThumb::Missing
+        ));
+        assert!(msgs.is_empty());
+    }
+
+    #[test]
+    fn the_panel_asks_for_previews_of_rows_with_pictures_and_draws_locked_ones() {
+        let (mut state, _home) = empty_state();
+        state.notifications.open = true;
+        for i in 0..3 {
+            state
+                .notifications
+                .alarms
+                .push(picture_alarm(&format!("p{i}")));
+        }
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut ui_state = NotificationsUiState::default();
+        let mut frame = |state: &AppState| {
+            let mut out = Vec::new();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..egui::RawInput::default()
+                };
+                theme::run_headless(&ctx, input, |ui| {
+                    out = show_panel(ui.ctx(), state, &NoTiles, &mut ui_state);
+                });
+            }
+            out
+        };
+        let msgs = frame(&state);
+        let requested = msgs
+            .iter()
+            .filter(|m| matches!(m, Msg::RequestAlarmThumb(_, _)))
+            .count();
+        assert_eq!(
+            requested, 3,
+            "every visible picture row asks for its preview"
+        );
+
+        for a in state.notifications.alarms.clone() {
+            state
+                .notifications
+                .thumbs
+                .insert((a.device_id, a.id), ThumbState::Locked);
+        }
+        let msgs = frame(&state);
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| matches!(m, Msg::RequestAlarmThumb(_, _))),
+            "locked previews are not requested again: {msgs:?}"
+        );
     }
 
     #[test]
