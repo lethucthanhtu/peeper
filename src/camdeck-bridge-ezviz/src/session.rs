@@ -30,10 +30,13 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::alarms::{AlarmBook, AlarmRecord, POLL_INITIAL, next_interval};
+use crate::alarms::{
+    AlarmBook, AlarmRecord, HISTORY_DAYS, MAX_HISTORY_PAGES, MAX_POLL_PAGES, PAGE_SIZE,
+    POLL_INITIAL, next_interval,
+};
 use crate::api::{
-    ApiError, BoxFut, CaptchaImage, CloudApi, CloudPreset, LoginOutcome, LoginRequest, PtzAction,
-    PtzDirection, Session, account_id_for, mask_account,
+    ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudPreset, LoginOutcome, LoginRequest,
+    PtzAction, PtzDirection, Session, account_id_for, mask_account,
 };
 use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id, serial_of};
 use crate::log::log;
@@ -106,6 +109,9 @@ pub struct Accounts {
     /// The alarm poller's current interval: doubled on a failed poll, reset to
     /// [`POLL_INITIAL`] on success (recon §3).
     alarm_poll_interval: Mutex<std::time::Duration>,
+    /// Wakes the alarm poller early: after `events.subscribe` (so the history arrives
+    /// right away) and after an account connects.
+    alarm_wake: tokio::sync::Notify,
 }
 
 /// A wire struct as JSON. These structs hold only strings, numbers and string-keyed
@@ -113,6 +119,20 @@ pub struct Accounts {
 #[allow(clippy::expect_used, reason = "serializing a wire struct cannot fail")]
 fn wire<T: serde::Serialize>(v: T) -> Value {
     serde_json::to_value(v).expect("a wire struct always serializes")
+}
+
+/// The local calendar day `back` days before today as `YYYYMMDD`, the `date` the
+/// message list takes (pyEzvizApi sends the local date). Falls back to UTC when the
+/// local offset is unknown.
+fn local_day(back: i64) -> String {
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    let day = now.date() - time::Duration::days(back);
+    format!(
+        "{:04}{:02}{:02}",
+        day.year(),
+        u8::from(day.month()),
+        day.day()
+    )
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -227,6 +247,7 @@ impl Accounts {
             alarms: Mutex::new(AlarmBook::new()),
             subscription_id: Mutex::new(None),
             alarm_poll_interval: Mutex::new(POLL_INITIAL),
+            alarm_wake: tokio::sync::Notify::new(),
         })
     }
 
@@ -457,6 +478,7 @@ impl Accounts {
                 Ok(_) => {
                     this.set_state(&account, AccountStateKind::Connected, None, false)
                         .await;
+                    this.alarm_wake.notify_one();
                 }
                 Err(ApiError::Auth | ApiError::SessionExpired) => {
                     // with_session already reported BAD_CREDENTIALS.
@@ -740,6 +762,8 @@ impl Accounts {
     pub fn subscribe_events(&self) -> Value {
         let mut id = lock(&self.subscription_id);
         let sid = id.get_or_insert_with(|| Uuid::new_v4().to_string()).clone();
+        drop(id);
+        self.alarm_wake.notify_one();
         wire(SubscriptionParams {
             subscription_id: sid,
         })
@@ -792,26 +816,41 @@ impl Accounts {
         Ok(wire(result))
     }
 
-    /// One alarm poll of every connected account: fetches the newest page since each
-    /// account's cursor, merges it into the book and sends `event.alarm` for anything new.
+    /// One alarm poll of every connected account (recon `ezviz-alarms.md` §1.2).
+    ///
+    /// The first poll after `events.subscribe` reads the last [`HISTORY_DAYS`] days,
+    /// paged, and sends all of it, so the notification centre shows past alarms; the app
+    /// dedupes by id and toasts only alarms newer than its start. Later polls read the
+    /// newest page of today (and of the previous poll's day after midnight) and page back
+    /// while a full page holds no alarm seen before. Only unseen alarms are sent.
     /// A failure is logged and otherwise ignored (recon §3: the next poll tries again).
     pub async fn poll_alarms_once(&self) {
         let mut all_ok = true;
+        let subscribed = lock(&self.subscription_id).is_some();
         for account in self.snapshot() {
             if account.state() == Some(AccountStateKind::BadCredentials) {
                 continue;
             }
-            let cursor = lock(&self.alarms).cursor(&account.id).map(str::to_string);
-            let result = self
-                .with_session(&account, move |api, s| {
-                    let cursor = cursor.clone();
-                    Box::pin(async move { api.alarms(&s, cursor.as_deref()).await })
-                })
-                .await;
+            let today = local_day(0);
+            let history = subscribed && !lock(&self.alarms).history_sent(&account.id);
+            let result = if history {
+                self.poll_history(&account).await
+            } else {
+                let mut days = vec![today.clone()];
+                if let Some(last) = lock(&self.alarms).last_day(&account.id) {
+                    if last != today {
+                        days.push(last.to_string());
+                    }
+                }
+                self.poll_days(&account, days).await
+            };
             match result {
-                Ok(page) => {
-                    let fresh = lock(&self.alarms).ingest(&account.id, page);
-                    self.emit_alarms(fresh).await;
+                Ok(()) => {
+                    let mut book = lock(&self.alarms);
+                    book.set_last_day(&account.id, &today);
+                    if history {
+                        book.set_history_sent(&account.id);
+                    }
                 }
                 Err(ApiError::Auth | ApiError::SessionExpired) => {}
                 Err(e) => {
@@ -822,6 +861,65 @@ impl Accounts {
         }
         let mut interval = lock(&self.alarm_poll_interval);
         *interval = next_interval(*interval, all_ok);
+    }
+
+    /// One `unifiedmsg/list` page of an account: `date` is the local day `YYYYMMDD`,
+    /// `end_time` the id to page back from (`None` = newest).
+    async fn alarm_page(
+        &self,
+        account: &Arc<Account>,
+        date: &str,
+        end_time: Option<String>,
+    ) -> Result<Vec<CloudAlarm>, ApiError> {
+        let date = date.to_string();
+        self.with_session(account, move |api, s| {
+            let date = date.clone();
+            let end_time = end_time.clone();
+            Box::pin(async move { api.alarms(&s, &date, end_time.as_deref()).await })
+        })
+        .await
+    }
+
+    /// The regular poll: the newest pages of each day, sending only unseen alarms.
+    async fn poll_days(&self, account: &Arc<Account>, days: Vec<String>) -> Result<(), ApiError> {
+        for day in days {
+            let mut end_time = None;
+            for _ in 0..MAX_POLL_PAGES {
+                let page = self.alarm_page(account, &day, end_time).await?;
+                let more = page.len() >= PAGE_SIZE && !lock(&self.alarms).knows_any(&page);
+                end_time = page.last().map(|a| a.id.clone());
+                let fresh = lock(&self.alarms).ingest(&account.id, page);
+                self.emit_alarms(fresh).await;
+                if !more {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The history fetch: up to [`HISTORY_DAYS`] days, newest first, at most
+    /// [`MAX_HISTORY_PAGES`] pages in all. Every alarm is sent once, known or not.
+    async fn poll_history(&self, account: &Arc<Account>) -> Result<(), ApiError> {
+        let mut pages = 0;
+        let mut sent = std::collections::HashSet::new();
+        for back in 0..HISTORY_DAYS {
+            let day = local_day(back);
+            let mut end_time = None;
+            while pages < MAX_HISTORY_PAGES {
+                pages += 1;
+                let page = self.alarm_page(account, &day, end_time).await?;
+                let more = page.len() >= PAGE_SIZE;
+                end_time = page.last().map(|a| a.id.clone());
+                let mut all = lock(&self.alarms).ingest_history(&account.id, page);
+                all.retain(|r| sent.insert(r.wire.id.clone()));
+                self.emit_alarms(all).await;
+                if !more {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Sends `event.alarm` for every fresh alarm, oldest first, when there is an active
@@ -841,11 +939,15 @@ impl Accounts {
     }
 
     /// Calls [`Accounts::poll_alarms_once`] forever, waiting its own backoff interval
-    /// between polls (recon §3: 30 s to 5 min, doubling on failure). The caller aborts it.
+    /// between polls (recon §3: 30 s to 5 min, doubling on failure) or until
+    /// `events.subscribe` or a connect wakes it. The caller aborts it.
     pub async fn poll_alarms_forever(self: Arc<Self>) {
         loop {
             let wait = *lock(&self.alarm_poll_interval);
-            tokio::time::sleep(wait).await;
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = self.alarm_wake.notified() => {}
+            }
             self.poll_alarms_once().await;
         }
     }
@@ -1136,6 +1238,95 @@ mod tests {
         assert!(devices.iter().all(|d| d.account_id == "ezv-12b2ace6cd5e"));
     }
 
+    fn many_alarms(n: usize) -> FakeFixture {
+        let mut fixture = FakeFixture::standard();
+        fixture.alarm_page_size = Some(PAGE_SIZE);
+        // Oldest first, as fixtures list them.
+        fixture.alarms = (0..n)
+            .map(|i| crate::api::fake::FakeAlarm {
+                id: format!("m{i:02}"),
+                serial: "FAKE0001".into(),
+                raw_kind: "motion".into(),
+                at: format!("2026-11-24T08:{i:02}:00Z"),
+                has_picture: false,
+            })
+            .collect();
+        fixture
+    }
+
+    fn alarm_calls(api: &FakeApi) -> Vec<(String, Option<String>)> {
+        api.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                FakeCall::Alarms { date, end_time } => Some((date, end_time)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn alarm_ids(rec: &Recorder) -> Vec<String> {
+        rec.sent
+            .lock()
+            .await
+            .iter()
+            .filter(|(m, _)| *m == m::EVENT_ALARM)
+            .map(|(_, p)| p["alarm"]["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn first_poll_after_subscribe_sends_paged_history_once() {
+        let (accounts, api, rec) = setup(many_alarms(35));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+
+        // Before anyone subscribes, a poll stores alarms but sends nothing.
+        accounts.poll_alarms_once().await;
+        assert!(alarm_ids(&rec).await.is_empty());
+
+        accounts.subscribe_events();
+        let before = alarm_calls(&api).len();
+        accounts.poll_alarms_once().await;
+        let calls = alarm_calls(&api)[before..].to_vec();
+        let today = local_day(0);
+        // Today's newest page, then back from its last id.
+        assert_eq!(calls[0], (today.clone(), None));
+        assert_eq!(calls[1], (today, Some("m05".to_string())));
+        assert!(calls.len() <= MAX_HISTORY_PAGES);
+        let days: std::collections::HashSet<_> = calls.iter().map(|(d, _)| d).collect();
+        assert!(days.len() > 1, "history reads earlier days too");
+        assert!(days.iter().all(|d| d.len() == 8));
+
+        // Every alarm once, including those stored before the subscription.
+        let mut ids = alarm_ids(&rec).await;
+        assert_eq!(ids.len(), 35);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 35);
+
+        // The next poll reads only today's newest page: all known, nothing sent.
+        let before = alarm_calls(&api).len();
+        accounts.poll_alarms_once().await;
+        assert_eq!(alarm_calls(&api)[before..], [(local_day(0), None)]);
+        assert_eq!(alarm_ids(&rec).await.len(), 35);
+    }
+
+    #[tokio::test]
+    async fn regular_poll_pages_back_while_every_alarm_is_new() {
+        let (accounts, api, rec) = setup(many_alarms(65));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        // A poll before subscribing: today's pages back to the oldest alarm.
+        accounts.poll_alarms_once().await;
+        let ends: Vec<Option<String>> = alarm_calls(&api).into_iter().map(|(_, e)| e).collect();
+        assert_eq!(
+            ends,
+            [None, Some("m35".to_string()), Some("m05".to_string())]
+        );
+        assert!(alarm_ids(&rec).await.is_empty());
+        assert_eq!(accounts.list_alarms("ezviz:FAKE0001", 100, None).len(), 65);
+    }
+
     #[tokio::test]
     async fn unusable_credentials_are_bad_credentials() {
         let (accounts, _, rec) = setup(FakeFixture::standard());
@@ -1380,7 +1571,8 @@ mod tests {
         fn alarms<'a>(
             &'a self,
             _s: &'a Session,
-            _cursor: Option<&'a str>,
+            _date: &'a str,
+            _end_time: Option<&'a str>,
         ) -> BoxFut<'a, Result<Vec<crate::api::CloudAlarm>, ApiError>> {
             Box::pin(async { Err(ApiError::NotSupported) })
         }

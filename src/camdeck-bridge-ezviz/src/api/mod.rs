@@ -485,13 +485,14 @@ pub trait CloudApi: Send + Sync + 'static {
         serial: &'a str,
         index: u32,
     ) -> BoxFut<'a, Result<(), ApiError>>;
-    /// Lists alarms for the whole account newest-first, starting after `cursor` (the
-    /// previous call's last alarm id), or from the newest alarm when `cursor` is `None`
-    /// (recon `ezviz-alarms.md` §1.2, §3).
+    /// Lists one page of the account's alarms of local day `date` (`YYYYMMDD`),
+    /// newest first: from the newest when `end_time` is `None`, else older than the
+    /// alarm id `end_time` (the previous page's last id). Recon `ezviz-alarms.md` §1.2.
     fn alarms<'a>(
         &'a self,
         s: &'a Session,
-        cursor: Option<&'a str>,
+        date: &'a str,
+        end_time: Option<&'a str>,
     ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>>;
     /// Fetches an alarm's still picture, capped at 2 MB (bp §8).
     fn alarm_picture<'a>(

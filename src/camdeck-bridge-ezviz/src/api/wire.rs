@@ -27,6 +27,46 @@ pub(crate) fn meta_code(body: &Value) -> Option<i64> {
     body.get("status").and_then(as_i64)
 }
 
+/// Longest cloud message [`cloud_message`] keeps, in characters.
+const MAX_CLOUD_MESSAGE_CHARS: usize = 120;
+
+/// The human-readable reason in an error body (`meta.message`, `resultDes`, or the
+/// Spring-style `message`/`msg`/`error`), cleaned for a log line: printable ASCII only,
+/// every word that could be an id (five or more characters with a digit, or any `@`)
+/// shown as `#`, cut to [`MAX_CLOUD_MESSAGE_CHARS`].
+pub(crate) fn cloud_message(body: &Value) -> Option<String> {
+    let raw = body
+        .get("meta")
+        .and_then(|m| m.get("message"))
+        .or_else(|| body.get("resultDes"))
+        .or_else(|| body.get("message"))
+        .or_else(|| body.get("msg"))
+        .or_else(|| body.get("error"))
+        .and_then(Value::as_str)?;
+    let printable: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_graphic() { c } else { ' ' })
+        .collect();
+    let cleaned: Vec<String> = printable
+        .split_whitespace()
+        .map(|w| {
+            let id_like = w.contains('@')
+                || (w.chars().count() >= 5 && w.chars().any(|c| c.is_ascii_digit()));
+            if id_like {
+                "#".to_string()
+            } else {
+                w.to_string()
+            }
+        })
+        .collect();
+    let text: String = cleaned
+        .join(" ")
+        .chars()
+        .take(MAX_CLOUD_MESSAGE_CHARS)
+        .collect();
+    (!text.is_empty()).then_some(text)
+}
+
 /// Most key names [`key_names`] lists.
 const MAX_KEY_NAMES: usize = 12;
 /// Longest key name [`key_names`] lists, in characters.
@@ -586,6 +626,29 @@ mod tests {
         );
         assert_eq!(meta_code(&json!({"status": "ok"})), None);
         assert_eq!(meta_code(&json!({"x": 1})), None);
+    }
+
+    #[test]
+    fn cloud_message_keeps_the_reason_and_hides_ids() {
+        let spring = json!({"status": 400, "error": "Bad Request",
+            "message": "Required String parameter 'date' is not present"});
+        assert_eq!(
+            cloud_message(&spring).as_deref(),
+            Some("Required String parameter 'date' is not present")
+        );
+        let meta =
+            json!({"meta": {"code": 2003, "message": "device FAKE00012345 of a@b.c offline"}});
+        assert_eq!(
+            cloud_message(&meta).as_deref(),
+            Some("device # of # offline")
+        );
+        assert!(cloud_message(&json!({"meta": {"code": 1}})).is_none());
+        let long = json!({"msg": "word ".repeat(100)});
+        assert!(cloud_message(&long).unwrap().len() <= MAX_CLOUD_MESSAGE_CHARS);
+        assert_eq!(
+            cloud_message(&json!({"msg": "a\nb\u{7}c"})).as_deref(),
+            Some("a b c")
+        );
     }
 
     #[test]

@@ -22,6 +22,16 @@ pub const MAX_PER_DEVICE: usize = 200;
 pub const POLL_INITIAL: Duration = Duration::from_secs(30);
 /// The poller's interval never grows past this (recon §3).
 pub const POLL_MAX: Duration = Duration::from_secs(300);
+/// Alarms one `unifiedmsg/list` page asks for. A page this full with no known alarm
+/// means older unseen alarms may follow, so the poll pages back.
+pub const PAGE_SIZE: usize = 30;
+/// Most pages one regular poll fetches (pyEzvizApi `MAX_UNIFIEDMSG_PAGES`).
+pub const MAX_POLL_PAGES: usize = 6;
+/// Days of history fetched once per account after `events.subscribe`
+/// (pyEzvizApi `UNIFIEDMSG_LOOKBACK_DAYS`), today included.
+pub const HISTORY_DAYS: i64 = 7;
+/// Most pages the history fetch makes: one per day plus a few for busy days.
+pub const MAX_HISTORY_PAGES: usize = 10;
 
 /// The interval to wait before the next poll: doubled after a failed poll (capped at
 /// [`POLL_MAX`]), reset to [`POLL_INITIAL`] after a successful one. Mirrors the backoff
@@ -102,8 +112,11 @@ pub struct AlarmRecord {
 pub struct AlarmBook {
     by_serial: HashMap<String, VecDeque<AlarmRecord>>,
     account_serials: HashMap<String, HashSet<String>>,
-    /// The cursor for the next `alarms()` call per account: the newest alarm id seen.
-    cursor: HashMap<String, String>,
+    /// The local day (`YYYYMMDD`) of each account's last successful poll, so the first
+    /// poll after midnight also reads the rest of the previous day.
+    last_day: HashMap<String, String>,
+    /// Accounts whose history was fetched and sent.
+    history_sent: HashSet<String>,
 }
 
 impl AlarmBook {
@@ -112,16 +125,42 @@ impl AlarmBook {
         Self::default()
     }
 
-    /// The cursor to pass to the next `alarms()` call for this account, or `None` for the
-    /// first poll.
-    pub fn cursor(&self, account_id: &str) -> Option<&str> {
-        self.cursor.get(account_id).map(String::as_str)
+    /// The local day of the account's last successful poll, if any.
+    pub fn last_day(&self, account_id: &str) -> Option<&str> {
+        self.last_day.get(account_id).map(String::as_str)
+    }
+
+    /// Records the local day of a successful poll.
+    pub fn set_last_day(&mut self, account_id: &str, day: &str) {
+        self.last_day
+            .insert(account_id.to_string(), day.to_string());
+    }
+
+    /// Whether the account's history was already fetched and sent.
+    pub fn history_sent(&self, account_id: &str) -> bool {
+        self.history_sent.contains(account_id)
+    }
+
+    /// Marks the account's history as fetched and sent.
+    pub fn set_history_sent(&mut self, account_id: &str) {
+        self.history_sent.insert(account_id.to_string());
+    }
+
+    /// Whether any alarm of a page is already in the book: the page reaches back to
+    /// alarms an earlier poll saw, so there is nothing older to fetch.
+    pub fn knows_any(&self, page: &[CloudAlarm]) -> bool {
+        page.iter().any(|a| {
+            self.by_serial
+                .get(&a.serial)
+                .is_some_and(|bucket| bucket.iter().any(|r| r.wire.id == a.id))
+        })
     }
 
     /// Forgets everything for an account that disconnected. A serial shared with another
     /// connected account keeps its history.
     pub fn remove_account(&mut self, account_id: &str) {
-        self.cursor.remove(account_id);
+        self.last_day.remove(account_id);
+        self.history_sent.remove(account_id);
         let Some(serials) = self.account_serials.remove(account_id) else {
             return;
         };
@@ -136,23 +175,36 @@ impl AlarmBook {
         }
     }
 
-    /// Merges one page of cloud alarms (newest first, as `CloudApi::alarms` returns) into
-    /// the book, advances the account's cursor to the newest id seen, and returns the
-    /// alarms that were not already known, oldest first (the order `event.alarm`
-    /// notifications should be sent in).
+    /// Merges cloud alarms (newest first, as `CloudApi::alarms` returns) into the book
+    /// and returns the alarms that were not already known, oldest first (the order
+    /// `event.alarm` notifications should be sent in).
     pub fn ingest(&mut self, account_id: &str, alarms: Vec<CloudAlarm>) -> Vec<AlarmRecord> {
-        let Some(newest_id) = alarms.first().map(|a| a.id.clone()) else {
-            return Vec::new();
-        };
-        self.cursor.insert(account_id.to_string(), newest_id);
-        let mut fresh = Vec::new();
+        self.merge(account_id, alarms, false)
+    }
+
+    /// Like [`AlarmBook::ingest`], but returns every alarm of the list once, known or
+    /// not, oldest first: the history sent after `events.subscribe` must include alarms
+    /// an earlier poll stored while nobody was subscribed. The app dedupes by id.
+    pub fn ingest_history(
+        &mut self,
+        account_id: &str,
+        alarms: Vec<CloudAlarm>,
+    ) -> Vec<AlarmRecord> {
+        self.merge(account_id, alarms, true)
+    }
+
+    fn merge(&mut self, account_id: &str, alarms: Vec<CloudAlarm>, all: bool) -> Vec<AlarmRecord> {
+        let mut out: Vec<AlarmRecord> = Vec::new();
         for a in alarms.into_iter().rev() {
             self.account_serials
                 .entry(account_id.to_string())
                 .or_default()
                 .insert(a.serial.clone());
             let bucket = self.by_serial.entry(a.serial.clone()).or_default();
-            if bucket.iter().any(|r| r.wire.id == a.id) {
+            if let Some(known) = bucket.iter().find(|r| r.wire.id == a.id) {
+                if all && !out.iter().any(|r| r.wire.id == a.id) {
+                    out.push(known.clone());
+                }
                 continue;
             }
             let record = AlarmRecord {
@@ -169,9 +221,9 @@ impl AlarmBook {
             if bucket.len() > MAX_PER_DEVICE {
                 bucket.pop_back();
             }
-            fresh.push(record);
+            out.push(record);
         }
-        fresh
+        out
     }
 
     /// A camera's alarms, newest first, at most `limit`, strictly older than `before` when
@@ -288,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn ingest_dedupes_by_id_and_advances_the_cursor() {
+    fn ingest_dedupes_by_id() {
         let mut book = AlarmBook::new();
         let fresh = book.ingest(
             "acc-1",
@@ -302,7 +354,8 @@ mod tests {
             ["a1", "a2"],
             "fresh alarms come out oldest first"
         );
-        assert_eq!(book.cursor("acc-1"), Some("a2"));
+        assert!(book.knows_any(&[cloud("a2", "S1", "human", "", false)]));
+        assert!(!book.knows_any(&[cloud("a9", "S1", "human", "", false)]));
 
         // The same page again (as a poll after no new alarms would see): nothing fresh.
         let again = book.ingest(
@@ -399,6 +452,30 @@ mod tests {
         book.remove_account("second");
         assert!(book.list("S1", 10, None).is_empty());
         assert!(book.list("S2", 10, None).is_empty());
-        assert!(book.cursor("second").is_none());
+        assert!(book.last_day("second").is_none());
+        assert!(!book.history_sent("second"));
+    }
+
+    #[test]
+    fn history_returns_known_alarms_too_once_each() {
+        let mut book = AlarmBook::new();
+        // A poll stored a1 while nobody was subscribed.
+        book.ingest(
+            "acc-1",
+            vec![cloud("a1", "S1", "motion", "2026-11-24T08:00:00Z", false)],
+        );
+        let sent = book.ingest_history(
+            "acc-1",
+            vec![
+                cloud("a2", "S1", "motion", "2026-11-24T08:05:00Z", false),
+                cloud("a1", "S1", "motion", "2026-11-24T08:00:00Z", false),
+                cloud("a1", "S1", "motion", "2026-11-24T08:00:00Z", false),
+            ],
+        );
+        assert_eq!(
+            sent.iter().map(|r| r.wire.id.as_str()).collect::<Vec<_>>(),
+            ["a1", "a2"]
+        );
+        assert_eq!(book.list("S1", 10, None).len(), 2);
     }
 }

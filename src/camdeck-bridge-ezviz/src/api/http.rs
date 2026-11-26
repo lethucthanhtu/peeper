@@ -23,8 +23,8 @@ use uuid::Uuid;
 
 use super::region;
 use super::wire::{
-    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, key_names, meta_code,
-    supports_ptz, usable_ip,
+    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, cloud_message, key_names,
+    meta_code, supports_ptz, usable_ip,
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice,
@@ -64,7 +64,8 @@ const PAGELIST_PATH: &str = "/v3/userdevices/v1/resources/pagelist";
 /// `ezviz-alarms.md` §1.2. Field names beyond the envelope are not confirmed against a
 /// live account; [`UnifiedMsgPayload`] degrades unreadable items to "skip", never a panic.
 const UNIFIEDMSG_LIST_PATH: &str = "/v3/unifiedmsg/list";
-/// Page size asked for per poll (recon §3: well inside the documented rate limit).
+/// Page size asked for per poll (recon §3: well inside the documented rate limit). Must
+/// match [`crate::alarms::PAGE_SIZE`], which decides when a full page pages back.
 const UNIFIEDMSG_PAGE_SIZE: &str = "30";
 /// Message type pyEzvizApi sends by default (`stype=92`, the alarm messages). Without it
 /// the server answers with an error body that has no result code.
@@ -75,7 +76,7 @@ const MAX_ALARM_PICTURE_BYTES: usize = 3 << 20;
 
 /// Headers the official client sends on every call (`sessionId` and
 /// `featureCode` are added separately).
-const COMMON_HEADERS: [(&str, &str); 9] = [
+const COMMON_HEADERS: [(&str, &str); 10] = [
     ("clientType", "3"),
     ("osVersion", ""),
     ("clientVersion", ""),
@@ -85,6 +86,7 @@ const COMMON_HEADERS: [(&str, &str); 9] = [
     ("clientNo", "web_site"),
     ("appId", "ys7"),
     ("language", "en_GB"),
+    ("lang", "en"),
 ];
 
 /// Installs the `ring` crypto provider for rustls. Idempotent: a provider that is
@@ -578,12 +580,14 @@ impl HttpApi {
         }
     }
 
-    /// `GET /v3/unifiedmsg/list` (recon `ezviz-alarms.md` §1.2): one account-wide page,
-    /// newest first, continued from `cursor` (the previous call's last `msgId`).
+    /// `GET /v3/unifiedmsg/list` (recon `ezviz-alarms.md` §1.2): one account-wide page
+    /// of day `date`, newest first, older than `end_time` (the previous page's last
+    /// `msgId`) when given. The query is pyEzvizApi `get_device_messages_list`'s.
     async fn alarms_impl(
         &self,
         session: &Session,
-        cursor: Option<&str>,
+        date: &str,
+        end_time: Option<&str>,
     ) -> Result<Vec<CloudAlarm>, ApiError> {
         let host = Self::session_host(session)?;
         let rb = self
@@ -597,9 +601,31 @@ impl HttpApi {
             .query(&[
                 ("stype", UNIFIEDMSG_STYPE),
                 ("limit", UNIFIEDMSG_PAGE_SIZE),
-                ("endTime", cursor.unwrap_or("")),
+                ("date", date),
+                ("endTime", end_time.unwrap_or("")),
             ]);
-        let body = self.authorised(rb).await?;
+        let reply = self.exec(rb).await?;
+        let code = meta_code(&reply.body);
+        let body = match (reply.status, code) {
+            (StatusCode::UNAUTHORIZED, _) | (_, Some(401 | 403)) => {
+                return Err(ApiError::SessionExpired);
+            }
+            (_, Some(200)) => reply.body,
+            (_, Some(code)) if matches!(map_code(code), ApiError::RateLimited) => {
+                return Err(ApiError::RateLimited);
+            }
+            // Everything the log needs to see why the cloud refused: HTTP status, the
+            // cloud's code and its cleaned reason (never an id).
+            (status, code) => {
+                return Err(ApiError::Protocol(format!(
+                    "message list refused: HTTP {}, code {}, {}",
+                    status.as_u16(),
+                    code.map_or_else(|| "none".to_string(), |c| c.to_string()),
+                    cloud_message(&reply.body)
+                        .unwrap_or_else(|| format!("keys: {}", key_names(&reply.body))),
+                )));
+            }
+        };
         let payload = UnifiedMsgPayload::deserialize(body)
             .map_err(|_| ApiError::Protocol("unreadable message list".into()))?;
         Ok(payload
@@ -794,9 +820,10 @@ impl CloudApi for HttpApi {
     fn alarms<'a>(
         &'a self,
         s: &'a Session,
-        cursor: Option<&'a str>,
+        date: &'a str,
+        end_time: Option<&'a str>,
     ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>> {
-        Box::pin(self.alarms_impl(s, cursor))
+        Box::pin(self.alarms_impl(s, date, end_time))
     }
 
     fn alarm_picture<'a>(
@@ -1069,5 +1096,9 @@ mod tests {
         assert!(matches!(map_code(1400), ApiError::RateLimited));
         assert!(matches!(map_code(1043), ApiError::RateLimited));
         assert!(matches!(map_code(1015), ApiError::Vendor { code } if code == "1015"));
+    }
+    #[test]
+    fn page_size_matches_the_poller() {
+        assert_eq!(UNIFIEDMSG_PAGE_SIZE, crate::alarms::PAGE_SIZE.to_string());
     }
 }

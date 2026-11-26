@@ -273,12 +273,23 @@ impl NotificationCenter {
         }
     }
 
-    pub fn push(&mut self, alarm: AlarmView) {
-        self.alarms.insert(0, alarm);
+    /// Adds an alarm newest first, by time. Returns `false` and changes nothing when the
+    /// centre already holds this id (the bridge resends history after a restart).
+    pub fn push(&mut self, alarm: AlarmView) -> bool {
+        if self.alarms.iter().any(|a| a.id == alarm.id) {
+            return false;
+        }
+        let at = self
+            .alarms
+            .iter()
+            .position(|a| a.at <= alarm.at)
+            .unwrap_or(self.alarms.len());
+        self.alarms.insert(at, alarm);
         if self.alarms.len() > Self::MAX_ALARMS {
             self.alarms.truncate(Self::MAX_ALARMS);
         }
         self.unread = self.alarms.iter().filter(|a| !a.read).count();
+        true
     }
 }
 
@@ -570,6 +581,8 @@ pub struct AppState {
     /// What running devices report about themselves, for [`AppState::display_name`].
     pub names: crate::names::NameBook,
     playback_seq: u64,
+    /// When the app started. Alarms older than this go to the centre without a toast.
+    pub started_at: std::time::SystemTime,
 }
 
 impl AppState {
@@ -616,6 +629,7 @@ impl AppState {
             notifications: NotificationCenter::default(),
             names: Default::default(),
             playback_seq: 0,
+            started_at: std::time::SystemTime::now(),
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen
@@ -1628,11 +1642,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 has_picture: alarm.has_picture,
                 read: false,
             };
-            state.notifications.push(alarm_view);
+            if !state.notifications.push(alarm_view) {
+                return Vec::new();
+            }
 
-            // Check if toast is enabled for this camera, event kind, and DND schedule
+            // Past alarms (history fetched at login) fill the centre but never toast.
+            // Then check the toggles for this camera, event kind, and DND schedule.
             let notif_cfg = &state.settings.notifications;
-            let mut should_toast = notif_cfg.enabled;
+            let mut should_toast = notif_cfg.enabled && alarm.at >= state.started_at;
 
             // Camera toggle
             if should_toast
@@ -2416,6 +2433,44 @@ mod tests {
         update(&mut st, Msg::MarkAllAlarmsRead);
         assert_eq!(st.notifications.unread, 0);
         assert!(st.notifications.alarms.iter().all(|a| a.read));
+    }
+
+    #[test]
+    fn past_alarms_fill_the_centre_without_toast_and_dedupe_by_id() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let hour = std::time::Duration::from_secs(3600);
+        let alarm = |id: &str, at: std::time::SystemTime| AlarmEvent {
+            id: AlarmId::new(id),
+            device_id: dev.clone(),
+            kind: EventKind::Motion,
+            at,
+            has_picture: false,
+        };
+        let started = st.started_at;
+        // History from before the app started: kept, no toast.
+        let fx = update(&mut st, Msg::AlarmReceived(alarm("old-2", started - hour)));
+        assert!(fx.is_empty());
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(alarm("old-1", started - hour * 3)),
+        );
+        assert!(fx.is_empty());
+        // A new alarm toasts.
+        let now = std::time::SystemTime::now();
+        let fx = update(&mut st, Msg::AlarmReceived(alarm("new", now)));
+        assert!(matches!(fx.as_slice(), [Effect::ShowToast { .. }]));
+        // The same id again (the bridge resent it) changes nothing and never toasts.
+        let fx = update(&mut st, Msg::AlarmReceived(alarm("new", now)));
+        assert!(fx.is_empty());
+        let ids: Vec<_> = st
+            .notifications
+            .alarms
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(ids, ["new", "old-2", "old-1"], "newest first by time");
+        assert_eq!(st.notifications.unread, 3);
     }
 
     #[test]

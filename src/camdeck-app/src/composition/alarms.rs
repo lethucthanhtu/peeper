@@ -20,11 +20,10 @@ pub(super) async fn watch_alarms(
     loop {
         match events.recv().await {
             Ok(ProviderEvent::Alarm(alarm)) => {
-                tracing::info!(
+                // No device or alarm id: device ids carry camera serials.
+                tracing::debug!(
                     bridge = %bridge_id,
-                    device = %alarm.device_id,
                     kind = %alarm.kind.as_str(),
-                    alarm_id = %alarm.id,
                     "alarm received from bridge"
                 );
                 notifier.send(Msg::AlarmReceived(alarm));

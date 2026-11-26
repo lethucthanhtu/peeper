@@ -73,8 +73,10 @@ fn login_values(
         .collect()
 }
 
-/// Capacity of the provider event channel.
-const EVENT_CAPACITY: usize = 64;
+/// Capacity of the provider event channel. Large enough for the alarm history a bridge
+/// sends right after `events.subscribe` (EZVIZ: at most 10 pages of 30) to arrive in
+/// one burst without the listener lagging and dropping alarms.
+const EVENT_CAPACITY: usize = 512;
 
 // ---- Account metadata -------------------------------------------------------------------
 

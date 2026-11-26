@@ -222,6 +222,9 @@ pub struct FakeFixture {
     /// `alarms()` newest first, as the real `unifiedmsg/list` does).
     #[serde(default)]
     pub alarms: Vec<FakeAlarm>,
+    /// Most alarms one `alarms()` page holds; every one after the cursor when absent.
+    #[serde(default)]
+    pub alarm_page_size: Option<usize>,
 }
 
 impl FakeFixture {
@@ -240,6 +243,7 @@ impl FakeFixture {
             devices: None,
             session_id_prefix: None,
             alarms: Vec::new(),
+            alarm_page_size: None,
         }
     }
 
@@ -399,8 +403,10 @@ pub enum FakeCall {
     },
     /// `alarms`.
     Alarms {
-        /// Cursor passed, if any.
-        cursor: Option<String>,
+        /// Day asked for (`YYYYMMDD`).
+        date: String,
+        /// `endTime` cursor passed, if any.
+        end_time: Option<String>,
     },
     /// `alarm_picture`.
     AlarmPicture,
@@ -910,18 +916,22 @@ impl CloudApi for FakeApi {
         })
     }
 
-    /// Scripted alarms, newest first, continued from `cursor` (the id of the last alarm
-    /// the caller already has). An unrecognised cursor is treated as "from the start" so a
-    /// test never gets stuck.
+    /// Scripted alarms, newest first, continued after `end_time` (the id of the last alarm
+    /// of the previous page). An unknown id is treated as "from the newest" so a test
+    /// never gets stuck. Pages hold `alarm_page_size` alarms (all when unset).
     fn alarms<'a>(
         &'a self,
         s: &'a Session,
-        cursor: Option<&'a str>,
+        date: &'a str,
+        end_time: Option<&'a str>,
     ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>> {
+        // The day is recorded, not filtered on: fixture alarms carry fixed dates.
+        let cursor = end_time;
         Box::pin(async move {
             let mut st = self.st();
             st.calls.push(FakeCall::Alarms {
-                cursor: cursor.map(str::to_string),
+                date: date.to_string(),
+                end_time: end_time.map(str::to_string),
             });
             self.check(&st, s)?;
             let newest_first: Vec<&FakeAlarm> = self.fixture.alarms.iter().rev().collect();
@@ -933,8 +943,10 @@ impl CloudApi for FakeApi {
                     .map(|i| i + 1)
                     .unwrap_or(0),
             };
+            let page = self.fixture.alarm_page_size.unwrap_or(usize::MAX);
             Ok(newest_first[start.min(newest_first.len())..]
                 .iter()
+                .take(page)
                 .map(|a| CloudAlarm {
                     id: a.id.clone(),
                     serial: a.serial.clone(),
@@ -1433,7 +1445,7 @@ mod tests {
             ..FakeFixture::standard()
         });
         let s = signed_in(&api).await;
-        let all = api.alarms(&s, None).await.unwrap();
+        let all = api.alarms(&s, "20261124", None).await.unwrap();
         assert_eq!(
             all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
             ["a3", "a2", "a1"]
@@ -1441,13 +1453,13 @@ mod tests {
         assert!(all[1].pic_url.is_some());
         assert!(all[0].pic_url.is_none());
 
-        let rest = api.alarms(&s, Some("a3")).await.unwrap();
+        let rest = api.alarms(&s, "20261124", Some("a3")).await.unwrap();
         assert_eq!(
             rest.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
             ["a2", "a1"]
         );
 
-        let unknown_cursor = api.alarms(&s, Some("nope")).await.unwrap();
+        let unknown_cursor = api.alarms(&s, "20261124", Some("nope")).await.unwrap();
         assert_eq!(unknown_cursor.len(), 3, "an unrecognised cursor restarts");
     }
 
@@ -1464,7 +1476,7 @@ mod tests {
             ..FakeFixture::standard()
         });
         let s = signed_in(&api).await;
-        let alarms = api.alarms(&s, None).await.unwrap();
+        let alarms = api.alarms(&s, "20261124", None).await.unwrap();
         let url = alarms[0].pic_url.as_deref().unwrap();
         let pic = api.alarm_picture(&s, url, None).await.unwrap();
         assert_eq!(pic.mime, "image/png");

@@ -14,6 +14,8 @@ const FEATURE: &str = "fake-feature-code-0001";
 const SESSION_ID: &str = "FAKE-SESSION-ID-aaa";
 const VIDEOS: &str = "/v3/clouds/videos/list";
 const PAGELIST: &str = "/v3/userdevices/v1/resources/pagelist";
+/// The local day an alarm page asks for (`YYYYMMDD`).
+const DAY: &str = "20250101";
 
 fn session() -> Session {
     Session {
@@ -194,7 +196,7 @@ async fn alarms_read_ext_alarm_type_sub_type_and_title() {
         .expect(1)
         .mount(&server)
         .await;
-    let got = api(&server).alarms(&session(), None).await.unwrap();
+    let got = api(&server).alarms(&session(), DAY, None).await.unwrap();
     let rows: Vec<_> = got
         .iter()
         .map(|a| (a.raw_kind.as_str(), a.title.as_deref()))
@@ -248,7 +250,7 @@ async fn alarms_read_the_pyezvizapi_message_shape() {
         ]
     }))
     .await;
-    let got = api(&server).alarms(&session(), None).await.unwrap();
+    let got = api(&server).alarms(&session(), DAY, None).await.unwrap();
     let rows: Vec<_> = got
         .iter()
         .map(|a| {
@@ -289,7 +291,7 @@ async fn alarms_read_messages_and_result_code_shapes() {
         ]
     }))
     .await;
-    let got = api(&server).alarms(&session(), None).await.unwrap();
+    let got = api(&server).alarms(&session(), DAY, None).await.unwrap();
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].raw_kind, "10002");
     assert_eq!(got[0].at, "2025-01-01T10:00:00Z");
@@ -307,11 +309,107 @@ async fn alarms_map_a_gateway_error_body_to_its_status() {
         "error": "Bad Request", "message": "Required parameter missing", "path": "/v3/unifiedmsg/list"
     }))
     .await;
-    let err = api(&server).alarms(&session(), None).await.err().unwrap();
-    assert!(
-        matches!(err, ApiError::Vendor { ref code } if code == "400"),
-        "{err}"
+    let err = api(&server)
+        .alarms(&session(), DAY, None)
+        .await
+        .err()
+        .unwrap();
+    // The poll log must say why: HTTP status, the cloud's code and its message.
+    let text = err.to_string();
+    assert!(matches!(err, ApiError::Protocol(_)), "{text}");
+    for part in ["HTTP 200", "code 400", "Required parameter missing"] {
+        assert!(text.contains(part), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn alarms_report_an_http_400_with_the_cloud_code_and_message() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "meta": {"code": 1013, "message": "param error for FAKE00012345"}
+        })))
+        .mount(&server)
+        .await;
+    let text = api(&server)
+        .alarms(&session(), DAY, None)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    for part in ["HTTP 400", "code 1013", "param error for #"] {
+        assert!(text.contains(part), "{text}");
+    }
+    assert!(!text.contains("FAKE0001"), "{text}");
+}
+
+/// The exact request pyEzvizApi `get_device_messages_list` sends (recon
+/// `ezviz-alarms.md` §1.2): every query parameter and every header.
+#[tokio::test]
+async fn alarms_send_the_pyezvizapi_request_shape() {
+    let server = MockServer::start().await;
+    let mut mock = Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .and(query_param("stype", "92"))
+        .and(query_param("limit", "30"))
+        .and(query_param("date", DAY))
+        .and(query_param("endTime", ""))
+        .and(header("sessionId", SESSION_ID))
+        .and(header("featureCode", FEATURE));
+    for (name, value) in [
+        ("clientType", "3"),
+        ("osVersion", ""),
+        ("clientVersion", ""),
+        ("netType", "WIFI"),
+        ("customno", "1000001"),
+        ("ssid", ""),
+        ("clientNo", "web_site"),
+        ("appId", "ys7"),
+        ("language", "en_GB"),
+        ("lang", "en"),
+        ("User-Agent", "okhttp/3.12.1"),
+    ] {
+        mock = mock.and(header(name, value));
+    }
+    mock.respond_with(reply(json!({"meta": {"code": 200}, "message": []})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let got = api(&server).alarms(&session(), DAY, None).await.unwrap();
+    assert!(got.is_empty());
+    let requests = server.received_requests().await.unwrap();
+    let keys: Vec<String> = requests[0]
+        .url
+        .query_pairs()
+        .map(|(k, _)| k.into_owned())
+        .collect();
+    assert_eq!(
+        keys,
+        ["stype", "limit", "date", "endTime"],
+        "no extra parameter"
     );
+}
+
+/// An older page continues from the previous page's last `msgId` in `endTime`.
+#[tokio::test]
+async fn alarms_page_back_with_end_time() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .and(query_param("date", "20241231"))
+        .and(query_param("endTime", "m5"))
+        .respond_with(reply(json!({"meta": {"code": 200}, "message": [
+            {"msgId": "m4", "deviceSerial": "FAKE0001", "time": 1_735_725_600_000_i64}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let got = api(&server)
+        .alarms(&session(), "20241231", Some("m5"))
+        .await
+        .unwrap();
+    assert_eq!(got[0].id, "m4");
 }
 
 #[tokio::test]
@@ -320,7 +418,11 @@ async fn alarms_name_only_the_keys_of_an_unknown_shape() {
         "items": [{"deviceSerial": "FAKE0001"}], "token": "SECRET-TOKEN-VALUE"
     }))
     .await;
-    let err = api(&server).alarms(&session(), None).await.err().unwrap();
+    let err = api(&server)
+        .alarms(&session(), DAY, None)
+        .await
+        .err()
+        .unwrap();
     let text = err.to_string();
     assert!(text.contains("keys: items,token"), "{text}");
     assert!(

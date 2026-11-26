@@ -52,6 +52,37 @@ sign-on nonce scheme are not reproduced here.
   `;`-separated entry of `ext.pics`, else `defaultPic`. A body without `meta.code` or
   `resultCode` falls back to a top-level numeric `status` (gateway error bodies); any
   other shape fails with its top-level key names only, never values.
+- Second fix (2026-11-26, owner bug report 4: "HTTP 400, no notifications at all").
+  pyEzvizApi `get_device_messages_list` always sends `date` (today's local `YYYYMMDD`
+  when the caller passes none; only an explicit `""` drops it) and always sends
+  `endTime` (`""` = newest). Its common headers include `lang: en`, which the bridge
+  lacked. The bridge now sends exactly `stype=92`, `limit=30`, `date`, `endTime` plus
+  `lang`; `tests/http_cloud.rs` asserts every parameter and header. A refused call now
+  logs `HTTP <status>, code <meta.code>, <cloud message>`, the message cut to 120
+  printable characters with every id-like word (digits, five or more characters, or an
+  `@`) replaced by `#`.
+- `endTime` pages **back** to older messages. The old poller stored the newest id it had
+  seen and passed it as `endTime`, so every poll after the first read alarms older than
+  the newest known one and never saw a new alarm. Polls now ask for the newest page of
+  today (and of the previous poll's day after midnight) and page back, at most 6 pages,
+  only while a full page holds no alarm the bridge already knows.
+- History: the first poll after `events.subscribe` reads the last 7 local days
+  (pyEzvizApi `UNIFIEDMSG_LOOKBACK_DAYS`), one `date` per day, paging with `endTime`,
+  at most 10 pages in all, and sends each alarm once, including alarms an earlier poll
+  stored before anyone subscribed. `events.subscribe` and a successful connect wake the
+  poller so the history arrives in seconds, not after the 30 s interval.
+
+#### Where the path broke (bridge → host → centre → toast)
+
+| Stage | Problem | Fix |
+|---|---|---|
+| Bridge → cloud | `unifiedmsg/list` without `date` and `lang`: HTTP 400, no alarm ever fetched | pyEzvizApi request shape |
+| Bridge poller | Cursor passed as `endTime` paged to older alarms; new alarms never fetched | newest page plus bounded page-back |
+| Bridge → host | No history: the centre started empty after every restart | 7-day history after subscribe |
+| Host provider | Event channel of 64 would drop a history burst (listener lag) | capacity 512 |
+| App centre | No dedupe by id; insertion order, not time order | `push` dedupes and sorts by time |
+| App toast | Any received alarm toasted, so history would flood toasts | toast only alarms newer than app start |
+| App log | Alarm log carried device id (serial) and alarm id at info | debug, kind only |
 
 ### 1.3 Push: MQTT (channel 99 / "push")
 
@@ -220,7 +251,7 @@ the real response will confirm or correct this on the owner's first live run).
   maps vendor payload to `EventKind` per §2, and feeds new alarms through the same
   `tokio::sync::mpsc` the account manager already uses for `devices.changed`-style
   notifications.
-- `CloudApi` gets one new method, `alarms(serial, cursor) -> Vec<CloudAlarm>`, with an
+- `CloudApi` gets one new method, `alarms(session, date, end_time) -> Vec<CloudAlarm>`, with an
   `HttpApi` implementation calling `/v3/unifiedmsg/list` and a `FakeApi` implementation
   returning scripted fixture alarms (so the poller, the dedup and the backoff are testable
   without a network, the same pattern `api::fake` already uses for login/devices/PTZ).
