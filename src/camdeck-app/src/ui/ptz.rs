@@ -17,6 +17,7 @@ use camdeck_core::traits::{Preset, PtzVelocity};
 
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
+use super::menu;
 use super::modal;
 use super::theme::{self, color, radius, space, text};
 use super::zoom::{TileZoom, screen_to_video, video_to_screen};
@@ -700,6 +701,10 @@ fn presets_title(
         )
 }
 
+/// Content width of the presets list and the side of its row buttons.
+const PRESET_LIST_W: f32 = menu::LIST_WIDTH + 24.0;
+const PRESET_ICON: f32 = 24.0;
+
 enum PresetAction<'a> {
     Goto(&'a Preset),
     Rename { preset: PresetId, initial: String },
@@ -724,7 +729,10 @@ fn presets<'a>(
         .selected_text(presets_title(list, user_names, chosen))
         .height(popup_h)
         .show_ui(ui, |ui| {
-            ui.set_min_width(theme::size::MENU_MIN_W);
+            // One fixed width (the same as the other tile lists) so a long preset name is cut
+            // with an ellipsis instead of widening the popup past the window edge.
+            let width = menu::fit_width(PRESET_LIST_W, ui.ctx().content_rect().width());
+            ui.set_width(width);
             if list.is_empty() {
                 ui.label(
                     egui::RichText::new(i18n::ptz_no_presets()).color(theme::palette().text_muted),
@@ -734,7 +742,19 @@ fn presets<'a>(
                 let label = resolve_preset_name(i, p, user_names);
                 ui.push_id(p.id.as_str(), |ui| {
                     ui.horizontal(|ui| {
-                        let item = ui.selectable_label(chosen == Some(&p.id), &label);
+                        let gap = 2.0;
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let name_w = (ui.available_width() - 2.0 * (PRESET_ICON + gap)).max(48.0);
+                        let item = ui
+                            .add_sized(
+                                egui::vec2(name_w, PRESET_ICON),
+                                egui::Button::selectable(
+                                    chosen == Some(&p.id),
+                                    egui::RichText::new(&label).size(theme::text::BODY),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&label);
                         if i == 0 {
                             theme::focus_if(ui, &item, !was_open);
                         }
@@ -742,38 +762,35 @@ fn presets<'a>(
                         if item.clicked() {
                             action = Some(PresetAction::Goto(p));
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            if icons::button_sized(
-                                ui,
-                                Icon::Trash,
-                                i18n::t(Key::PtzPresetDelete),
-                                true,
-                                false,
-                                22.0,
-                            )
-                            .clicked()
-                            {
-                                action = Some(PresetAction::Delete(p.id.clone()));
-                                ui.close();
-                            }
-                            if icons::button_sized(
-                                ui,
-                                Icon::Edit,
-                                i18n::t(Key::PtzPresetRename),
-                                true,
-                                false,
-                                22.0,
-                            )
-                            .clicked()
-                            {
-                                action = Some(PresetAction::Rename {
-                                    preset: p.id.clone(),
-                                    initial: label.clone(),
-                                });
-                                ui.close();
-                            }
-                        });
+                        if icons::button_sized(
+                            ui,
+                            Icon::Edit,
+                            i18n::t(Key::PtzPresetRename),
+                            true,
+                            false,
+                            PRESET_ICON,
+                        )
+                        .clicked()
+                        {
+                            action = Some(PresetAction::Rename {
+                                preset: p.id.clone(),
+                                initial: label.clone(),
+                            });
+                            ui.close();
+                        }
+                        if icons::button_sized(
+                            ui,
+                            Icon::Trash,
+                            i18n::t(Key::PtzPresetDelete),
+                            true,
+                            false,
+                            PRESET_ICON,
+                        )
+                        .clicked()
+                        {
+                            action = Some(PresetAction::Delete(p.id.clone()));
+                            ui.close();
+                        }
                     });
                 });
             }

@@ -304,26 +304,23 @@ pub fn show_with(
             if resp.double_clicked() {
                 msgs.push(Msg::ToggleFullscreen(slot));
             }
-            egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(size::MENU_MIN_W);
-                egui::ScrollArea::vertical()
-                    .id_salt(("camdeck.tile.assign", slot))
-                    .max_height(super::modal::max_popup_height(ctx.content_rect().height()))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for cam in &assignable {
-                            let btn = ui.button(state.display_name(&cam.id));
-                            theme::paint_focus_ring(ui, &btn, radius::MD);
-                            if btn.clicked() {
-                                msgs.push(Msg::AssignTile {
-                                    page: state.page,
-                                    slot,
-                                    device: Some(cam.id.clone()),
-                                });
-                            }
+            super::menu::list(
+                egui::Popup::menu(&resp),
+                &ctx,
+                ("camdeck.tile.assign", slot),
+                |ui| {
+                    for cam in &assignable {
+                        let btn = super::menu::item(ui, &state.display_name(&cam.id));
+                        if btn.clicked() {
+                            msgs.push(Msg::AssignTile {
+                                page: state.page,
+                                slot,
+                                device: Some(cam.id.clone()),
+                            });
                         }
-                    });
-            });
+                    }
+                },
+            );
             continue;
         };
         let click = ui.interact(
@@ -331,9 +328,12 @@ pub fn show_with(
             ui.scope_id().with(("camdeck.tile", slot)),
             egui::Sense::click_and_drag(),
         );
-        egui::Popup::context_menu(&click).show(|ui| {
-            msgs.extend(tile_menu(ui, state.page, slot));
-        });
+        super::menu::list(
+            egui::Popup::context_menu(&click),
+            &ctx,
+            ("camdeck.tile.menu", slot),
+            |ui| msgs.extend(tile_menu(ui, state.page, slot)),
+        );
         any = true;
         if !minimized
             && let (Some(gl), Some(f)) = (&gl, tiles.take_frame(&id))
@@ -436,11 +436,7 @@ pub fn show_with(
             privacy_on: state.quick.privacy_on(&id),
             restarting: state.maint.restarting(&id),
             siren_on: state.quick.siren_on(&id),
-            speaker: tile::Speaker::of(super::audio::speaker_button(
-                state,
-                &id,
-                tiles.audio(&id),
-            )),
+            speaker: tile::Speaker::of(super::audio::speaker_button(state, &id, tiles.audio(&id))),
             zoom: zoom_val,
         };
         let password = mem.passwords.entry(id.clone()).or_default();
@@ -503,8 +499,7 @@ fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom:
 
 /// Right-click menu of a filled tile: "Gỡ khỏi lưới" empties the slot and keeps the camera.
 fn tile_menu(ui: &mut egui::Ui, page: usize, slot: usize) -> Option<Msg> {
-    let btn = ui.button(i18n::remove_from_grid());
-    theme::paint_focus_ring(ui, &btn, radius::MD);
+    let btn = super::menu::item(ui, i18n::remove_from_grid());
     btn.clicked().then_some(Msg::AssignTile {
         page,
         slot,

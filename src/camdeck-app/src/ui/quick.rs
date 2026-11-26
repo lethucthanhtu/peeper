@@ -7,8 +7,7 @@
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 
 use camdeck_core::caps::{
-    CameraSettingKey, CameraSettingValue, QuickControl, SENSITIVITY_MAX,
-    SENSITIVITY_MIN,
+    CameraSettingKey, CameraSettingValue, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN,
 };
 use camdeck_core::ids::DeviceId;
 
@@ -139,9 +138,7 @@ pub fn show_settings(
                                 .strong(),
                         ),
                     );
-                    if icons::button_sized(ui, Icon::Minus, "−", can_dec, false, 24.0)
-                        .clicked()
-                    {
+                    if icons::button_sized(ui, Icon::Minus, "−", can_dec, false, 24.0).clicked() {
                         out.push(Msg::CamSettings(CamSettingsMsg::Set(
                             id.clone(),
                             CameraSettingKey::DetectionSensitivity,

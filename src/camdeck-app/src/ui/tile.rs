@@ -548,7 +548,11 @@ pub fn badges(input: &TileInput<'_>) -> Vec<Badge> {
     if input.siren_on {
         out.push(Badge {
             kind: BadgeKind::Siren,
-            label: Some(format!("{} \u{00B7} {}", i18n::siren_on(), i18n::siren_stop())),
+            label: Some(format!(
+                "{} \u{00B7} {}",
+                i18n::siren_on(),
+                i18n::siren_stop()
+            )),
             tip: i18n::siren_stop().to_owned(),
         });
     }
@@ -571,7 +575,10 @@ fn layout_badges(widths: &[f32], origin: egui::Pos2, max_x: f32) -> (Vec<Rect>, 
             x = origin.x;
             y += BADGE_H + gap;
         }
-        rects.push(Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, BADGE_H)));
+        rects.push(Rect::from_min_size(
+            egui::pos2(x, y),
+            egui::vec2(w, BADGE_H),
+        ));
         x += w + gap;
     }
     (rects, y + if widths.is_empty() { 0.0 } else { BADGE_H })
@@ -626,11 +633,19 @@ fn show_badges(
         .iter()
         .zip(&galleys)
         .map(|(b, g)| {
-            let icon = if b.kind == BadgeKind::Record { 8.0 } else { ICON };
+            let icon = if b.kind == BadgeKind::Record {
+                8.0
+            } else {
+                ICON
+            };
             2.0 * PAD + icon + g.as_ref().map_or(0.0, |g| 4.0 + g.size().x)
         })
         .collect();
-    let reserve = if input.zoom.is_zoomed() { ZOOM_RESERVE } else { 0.0 };
+    let reserve = if input.zoom.is_zoomed() {
+        ZOOM_RESERVE
+    } else {
+        0.0
+    };
     let max_x = rect.max.x - space::SM - reserve;
     let (rects, bottom) = layout_badges(&widths, egui::pos2(rect.min.x + space::SM, top), max_x);
     for ((b, g), r) in list.iter().zip(galleys).zip(rects) {
@@ -792,10 +807,7 @@ pub fn show(
     if let Some(text) = ptz_hint(input).filter(|_| hovered || input.selected) {
         pill(
             &painter,
-            egui::pos2(
-                rect.min.x + space::SM,
-                badges_bottom + space::XS,
-            ),
+            egui::pos2(rect.min.x + space::SM, badges_bottom + space::XS),
             &text,
             color::WARNING,
             color::SCRIM,
@@ -1068,7 +1080,10 @@ mod tests {
             ]
         );
         let rec = &badges(&input)[0];
-        assert_eq!(rec.label.as_deref(), Some(i18n::record_elapsed(std::time::Duration::from_secs(75)).as_str()));
+        assert_eq!(
+            rec.label.as_deref(),
+            Some(i18n::record_elapsed(std::time::Duration::from_secs(75)).as_str())
+        );
     }
 
     #[test]
@@ -1086,7 +1101,10 @@ mod tests {
         let (rects, bottom) = layout_badges(&[60.0, 90.0, 60.0], origin, 200.0);
         assert_eq!(rects.len(), 3);
         assert_eq!(rects[0].min, origin);
-        assert!(rects[1].min.x > rects[0].max.x, "the second one sits beside the first");
+        assert!(
+            rects[1].min.x > rects[0].max.x,
+            "the second one sits beside the first"
+        );
         assert_eq!(rects[2].min.x, origin.x, "the third wraps onto a new line");
         assert!(rects[2].min.y > rects[0].max.y);
         assert!(rects.iter().all(|r| r.max.x <= 200.0));

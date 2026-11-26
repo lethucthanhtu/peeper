@@ -408,10 +408,7 @@ mod tests {
         let mut rects = Vec::new();
         for frame in 0..6 {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    screen / ppp,
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen / ppp)),
                 ..egui::RawInput::default()
             };
             theme::run_headless(&ctx, input, |ui| {
@@ -445,10 +442,8 @@ mod tests {
                     egui::pos2(w / ppp - 8.0, h / ppp - 40.0),
                 ] {
                     let rects = popup_rects(&menu, egui::vec2(w, h), ppp, at);
-                    let screen = egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(w, h) / ppp,
-                    );
+                    let screen =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h) / ppp);
                     let last = *rects.last().unwrap();
                     let ctxt = format!("screen {w}x{h} ppp {ppp} button {at:?} popup {last:?}");
                     for r in &rects {
