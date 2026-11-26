@@ -11,7 +11,7 @@ use camdeck_core::ids::DeviceId;
 
 use super::TileSource;
 use super::icons::{self, Icon};
-use super::theme::{self, radius, size};
+use super::theme::{self, radius};
 use crate::i18n;
 use crate::state::{AppState, Msg};
 
@@ -158,57 +158,48 @@ pub fn show_sized(
     }
     let more = icons::button_on_dark(ui, Icon::More, i18n::tile_more(), true, was_open, side);
     let popup_id = more_popup_id(id);
-    let max_h = super::modal::max_popup_height(ui.ctx().content_rect().height());
-    egui::Popup::menu(&more)
-        .id(popup_id)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_min_width(size::MENU_MIN_W);
-            egui::ScrollArea::vertical()
-                .id_salt(popup_id.with("scroll"))
-                .max_height(max_h)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    if !menu.quick.is_empty() {
-                        out.extend(super::quick::show(ui, state, id, &menu.quick));
-                    }
-                    if !menu.settings.is_empty() {
-                        if !menu.quick.is_empty() {
-                            ui.separator();
-                        }
-                        out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
-                    }
-                    if menu.audio != TileAudio::None {
-                        if !menu.quick.is_empty() || !menu.settings.is_empty() {
-                            ui.separator();
-                        }
-                        let mut pct = (state.audio.volume(id) * 100.0).round();
-                        let slider = ui.add(
-                            egui::Slider::new(&mut pct, 0.0..=100.0)
-                                .suffix("%")
-                                .text(i18n::audio_volume()),
-                        );
-                        theme::paint_focus_ring(ui, &slider, radius::MD);
-                        if slider.changed() {
-                            out.push(Msg::SetVolume(id.clone(), pct / 100.0));
-                        }
-                    }
-                    if menu.device {
-                        let above = menu.audio != TileAudio::None
-                            || !menu.quick.is_empty()
-                            || !menu.settings.is_empty();
-                        if above {
-                            ui.separator();
-                        }
-                        let kind = theme::ButtonKind::Secondary;
-                        let label = i18n::t(i18n::Key::DeviceSheet);
-                        if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
-                            out.push(Msg::Maint(crate::maintenance::MaintMsg::Open(id.clone())));
-                            ui.close();
-                        }
-                    }
-                });
-        });
+    super::menu::anchored(&more, popup_id, |ui| {
+        // Sections in a fixed order, one separator between neighbours. A new entry (for
+        // example a stream choice) is one more section here.
+        let mut first = true;
+        let mut next = |ui: &mut egui::Ui| {
+            if !first {
+                ui.separator();
+            }
+            first = false;
+        };
+        if !menu.quick.is_empty() {
+            next(ui);
+            out.extend(super::quick::show(ui, state, id, &menu.quick));
+        }
+        if !menu.settings.is_empty() {
+            next(ui);
+            out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
+        }
+        if menu.audio != TileAudio::None {
+            next(ui);
+            super::menu::heading(ui, i18n::audio_volume());
+            let mut pct = (state.audio.volume(id) * 100.0).round();
+            // The slider fills the row; the "%" value sits in its own box on the right.
+            ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(48.0);
+            let slider = ui
+                .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%"))
+                .on_hover_text(i18n::audio_volume());
+            theme::paint_focus_ring(ui, &slider, radius::MD);
+            if slider.changed() {
+                out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+            }
+        }
+        if menu.device {
+            next(ui);
+            let kind = theme::ButtonKind::Secondary;
+            let label = i18n::t(i18n::Key::DeviceSheet);
+            if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
+                out.push(Msg::Maint(crate::maintenance::MaintMsg::Open(id.clone())));
+                ui.close();
+            }
+        }
+    });
     let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     if is_open && !was_open {
         if !menu.quick.is_empty() {
@@ -385,11 +376,8 @@ mod tests {
         assert!(device.shown());
     }
 
-    #[test]
-    fn more_menu_popup_scrolls_within_modal_height_budget() {
-        let a = DeviceId::lan("a");
-        let st = state(&[&a]);
-        let menu = MoreMenu {
+    fn full_menu() -> MoreMenu {
+        MoreMenu {
             audio: TileAudio::Ready,
             quick: camdeck_core::caps::QuickControl::ALL.to_vec(),
             settings: OfferedSettings {
@@ -397,26 +385,90 @@ mod tests {
                 human: true,
                 vehicle: true,
                 night_vision: camdeck_core::caps::NightVisionMode::ALL.to_vec(),
-                defence_mode: false,
+                defence_mode: true,
             },
             device: true,
-        };
+        }
+    }
+
+    /// Opens the More popup with its button at `button_right_top` (right edge, top edge) in a
+    /// `screen` sized window (in physical pixels, scaled by `ppp` like the app's zoom) and returns the popup rect of every frame after the first.
+    fn popup_rects(
+        menu: &MoreMenu,
+        screen: egui::Vec2,
+        ppp: f32,
+        button_right_top: egui::Pos2,
+    ) -> Vec<egui::Rect> {
+        let a = DeviceId::lan("a");
+        let st = state(&[&a]);
         let ctx = egui::Context::default();
         theme::install(&ctx);
+        ctx.set_pixels_per_point(ppp);
         egui::Popup::open_id(&ctx, more_popup_id(&a));
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(640.0, 360.0),
-            )),
-            ..egui::RawInput::default()
-        };
-        let mut opened = false;
-        theme::run_headless(&ctx, input, |ui| {
-            let (_msgs, is_open) = show_sized(ui, &st, &a, &menu, 24.0, false);
-            opened = is_open;
-        });
-        assert!(opened);
-        assert!(super::super::modal::max_popup_height(360.0) < 360.0);
+        let mut rects = Vec::new();
+        for frame in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    screen / ppp,
+                )),
+                ..egui::RawInput::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                let strip = egui::Rect::from_min_size(
+                    egui::pos2(button_right_top.x - 250.0, button_right_top.y),
+                    egui::vec2(250.0, 30.0),
+                );
+                let mut bar = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(strip)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                let _ = show_sized(&mut bar, &st, &a, menu, 26.0, frame > 0);
+            });
+            if frame > 0 {
+                let r = ctx.memory(|m| m.area_rect(more_popup_id(&a)));
+                rects.push(r.expect("the popup is open and measured"));
+            }
+        }
+        rects
+    }
+
+    #[test]
+    fn more_menu_popup_fits_the_window_and_is_stable() {
+        let menu = full_menu();
+        for (w, h) in [(640.0, 360.0), (960.0, 540.0), (1920.0, 1080.0)] {
+            for ppp in [1.0, 1.5, 2.0] {
+                for at in [
+                    egui::pos2(w / ppp - 8.0, 8.0),
+                    egui::pos2(300.0, 8.0),
+                    egui::pos2(w / ppp - 8.0, h / ppp - 40.0),
+                ] {
+                    let rects = popup_rects(&menu, egui::vec2(w, h), ppp, at);
+                    let screen = egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, h) / ppp,
+                    );
+                    let last = *rects.last().unwrap();
+                    let ctxt = format!("screen {w}x{h} ppp {ppp} button {at:?} popup {last:?}");
+                    for r in &rects {
+                        assert!(
+                            screen.expand(0.5).contains_rect(*r),
+                            "popup leaves the window ({r:?}): {ctxt}"
+                        );
+                    }
+                    assert!(
+                        last.width() <= 290.0,
+                        "popup is wider than its content needs: {ctxt}"
+                    );
+                    let prev = rects[rects.len() - 2];
+                    assert!(
+                        (prev.width() - last.width()).abs() < 1.5
+                            && (prev.min - last.min).length() < 1.5,
+                        "popup has not settled {prev:?} -> {last:?}: {ctxt}"
+                    );
+                }
+            }
+        }
     }
 }

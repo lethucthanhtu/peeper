@@ -11,6 +11,7 @@ pub mod device_sheet;
 pub mod grid;
 pub mod icons;
 pub mod import;
+pub mod menu;
 pub mod modal;
 pub mod notifications;
 pub mod pad;
