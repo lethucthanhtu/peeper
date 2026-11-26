@@ -48,6 +48,8 @@ pub struct TileInput<'a> {
     pub restarting: bool,
     /// The camera's siren sounds: a pill that stops it.
     pub siren_on: bool,
+    /// What this tile's speaker is doing, for the always-visible status badge.
+    pub speaker: Speaker,
     /// App-side digital zoom and pan crop.
     pub zoom: super::zoom::TileZoom,
 }
@@ -471,6 +473,209 @@ fn scrim(painter: &egui::Painter, rect: Rect, dark: Color32, down: bool) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// What a tile's speaker is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speaker {
+    /// Muted, or the stream carries no sound: nothing to show.
+    #[default]
+    Off,
+    /// The tile plays its sound.
+    On,
+    /// The tile should play but the sound output failed.
+    Failed,
+}
+
+impl Speaker {
+    pub fn of(button: super::audio::SpeakerButton) -> Self {
+        use super::audio::SpeakerButton as B;
+        match button {
+            B::Mute => Speaker::On,
+            B::Failed => Speaker::Failed,
+            B::Hidden | B::Unmute => Speaker::Off,
+        }
+    }
+}
+
+/// The modes a tile is in that stay visible without hovering it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadgeKind {
+    Record,
+    Talk,
+    Speaker,
+    SpeakerFailed,
+    Siren,
+}
+
+/// One status badge: the mode, the text beside its icon (none for an icon-only badge) and
+/// the hover tip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub kind: BadgeKind,
+    pub label: Option<String>,
+    pub tip: String,
+}
+
+/// The badges of a tile, in a fixed order: recording, talking, speaker, siren.
+pub fn badges(input: &TileInput<'_>) -> Vec<Badge> {
+    let mut out = Vec::new();
+    if let Some(elapsed) = input.recording {
+        out.push(Badge {
+            kind: BadgeKind::Record,
+            label: Some(i18n::record_elapsed(elapsed)),
+            tip: i18n::record_elapsed(elapsed),
+        });
+    }
+    if let Some(phase) = input.talking {
+        out.push(Badge {
+            kind: BadgeKind::Talk,
+            label: Some(talking_label(phase)),
+            tip: i18n::talking().to_owned(),
+        });
+    }
+    match input.speaker {
+        Speaker::Off => {}
+        Speaker::On => out.push(Badge {
+            kind: BadgeKind::Speaker,
+            label: None,
+            tip: i18n::audio_mute().to_owned(),
+        }),
+        Speaker::Failed => out.push(Badge {
+            kind: BadgeKind::SpeakerFailed,
+            label: None,
+            tip: i18n::audio_failed().to_owned(),
+        }),
+    }
+    if input.siren_on {
+        out.push(Badge {
+            kind: BadgeKind::Siren,
+            label: Some(format!("{} \u{00B7} {}", i18n::siren_on(), i18n::siren_stop())),
+            tip: i18n::siren_stop().to_owned(),
+        });
+    }
+    out
+}
+
+/// Height of one status badge.
+const BADGE_H: f32 = 22.0;
+/// Space the zoom indicator takes at the top right, kept free of badges.
+const ZOOM_RESERVE: f32 = 64.0;
+
+/// Places badges of the given widths left to right from `origin`, wrapping onto a new line
+/// when one would pass `max_x`. Returns the rects and the bottom edge of the last line.
+fn layout_badges(widths: &[f32], origin: egui::Pos2, max_x: f32) -> (Vec<Rect>, f32) {
+    let gap = space::XS;
+    let mut rects = Vec::with_capacity(widths.len());
+    let (mut x, mut y) = (origin.x, origin.y);
+    for &w in widths {
+        if x > origin.x && x + w > max_x {
+            x = origin.x;
+            y += BADGE_H + gap;
+        }
+        rects.push(Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, BADGE_H)));
+        x += w + gap;
+    }
+    (rects, y + if widths.is_empty() { 0.0 } else { BADGE_H })
+}
+
+fn badge_colors(kind: BadgeKind) -> (Color32, Color32) {
+    match kind {
+        BadgeKind::Record | BadgeKind::Siren => (color::DANGER, color::DANGER_BG),
+        BadgeKind::Talk => (color::ACCENT, color::SCRIM),
+        BadgeKind::Speaker => (color::TEXT, color::SCRIM),
+        BadgeKind::SpeakerFailed => (color::WARNING, color::SCRIM),
+    }
+}
+
+fn badge_icon(kind: BadgeKind) -> Option<Icon> {
+    match kind {
+        BadgeKind::Record => None,
+        BadgeKind::Talk => Some(Icon::Mic),
+        BadgeKind::Speaker => Some(Icon::Speaker),
+        BadgeKind::SpeakerFailed => Some(Icon::Warning),
+        BadgeKind::Siren => Some(Icon::Siren),
+    }
+}
+
+/// Draws the status badges under the name bar and returns the bottom edge of the row (the
+/// tile's top when there are none). The siren badge stops the siren when clicked.
+fn show_badges(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    input: &TileInput<'_>,
+    msgs: &mut Vec<Msg>,
+) -> f32 {
+    let list = badges(input);
+    let top = rect.min.y + size::TILE_BAR_H + space::SM;
+    if list.is_empty() {
+        return top - space::SM;
+    }
+    const ICON: f32 = 14.0;
+    const PAD: f32 = 6.0;
+    let font = theme_font(text::CAPTION);
+    let galleys: Vec<_> = list
+        .iter()
+        .map(|b| {
+            let (fg, _) = badge_colors(b.kind);
+            b.label
+                .as_ref()
+                .map(|l| painter.layout_no_wrap(l.clone(), font.clone(), fg))
+        })
+        .collect();
+    let widths: Vec<f32> = list
+        .iter()
+        .zip(&galleys)
+        .map(|(b, g)| {
+            let icon = if b.kind == BadgeKind::Record { 8.0 } else { ICON };
+            2.0 * PAD + icon + g.as_ref().map_or(0.0, |g| 4.0 + g.size().x)
+        })
+        .collect();
+    let reserve = if input.zoom.is_zoomed() { ZOOM_RESERVE } else { 0.0 };
+    let max_x = rect.max.x - space::SM - reserve;
+    let (rects, bottom) = layout_badges(&widths, egui::pos2(rect.min.x + space::SM, top), max_x);
+    for ((b, g), r) in list.iter().zip(galleys).zip(rects) {
+        let (fg, bg) = badge_colors(b.kind);
+        painter.rect_filled(r, egui::CornerRadius::same(radius::SM), bg);
+        let mut x = r.min.x + PAD;
+        match badge_icon(b.kind) {
+            Some(icon) => {
+                let ir = Rect::from_min_size(
+                    egui::pos2(x, r.center().y - ICON / 2.0),
+                    egui::vec2(ICON, ICON),
+                );
+                icons::paint(painter, ir, icon, fg);
+                x += ICON;
+            }
+            None => {
+                painter.circle_filled(egui::pos2(x + 4.0, r.center().y), 4.0, fg);
+                x += 8.0;
+            }
+        }
+        if let Some(g) = g {
+            painter.galley(egui::pos2(x + 4.0, r.center().y - g.size().y / 2.0), g, fg);
+        }
+        let sense = if b.kind == BadgeKind::Siren {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let id = ui
+            .scope_id()
+            .with(("camdeck.tile.badge", input.id, b.kind as u8));
+        let resp = ui.interact(r, id, sense).on_hover_text(&b.tip);
+        if b.kind == BadgeKind::Siren {
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::siren_stop())
+            });
+            if resp.clicked() {
+                msgs.push(siren_stop(input.id));
+            }
+        }
+    }
+    bottom
+}
+
 /// The talking pill text; an ellipsis while the backchannel connects.
 fn talking_label(phase: crate::talk::TalkPhase) -> String {
     match phase {
@@ -563,58 +768,10 @@ pub fn show(
         );
     }
 
-    if let Some(elapsed) = input.recording {
-        let at = egui::pos2(
-            rect.min.x + space::SM,
-            rect.min.y + size::TILE_BAR_H + space::SM,
-        );
-        let label = format!("\u{25CF} {}", i18n::record_elapsed(elapsed));
-        pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
+    let badges_bottom = show_badges(ui, &painter, rect, input, &mut msgs);
+    if input.recording.is_some() {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(500));
-    }
-
-    if let Some(phase) = input.talking {
-        let below_record = if input.recording.is_some() {
-            size::TILE_BAR_H
-        } else {
-            0.0
-        };
-        let at = egui::pos2(
-            rect.min.x + space::SM,
-            rect.min.y + size::TILE_BAR_H + space::SM + below_record,
-        );
-        pill(
-            &painter,
-            at,
-            &talking_label(phase),
-            color::ACCENT,
-            color::SCRIM,
-        );
-    }
-
-    if input.siren_on {
-        let rows = usize::from(input.recording.is_some()) + usize::from(input.talking.is_some());
-        let at = egui::pos2(
-            rect.min.x + space::SM,
-            rect.min.y + size::TILE_BAR_H + space::SM + size::TILE_BAR_H * rows as f32,
-        );
-        let label = format!("{} \u{00B7} {}", i18n::siren_on(), i18n::siren_stop());
-        let r = pill(&painter, at, &label, color::DANGER, color::DANGER_BG);
-        let stop = ui
-            .interact(
-                r,
-                ui.scope_id().with(("camdeck.tile.siren", input.id)),
-                egui::Sense::click(),
-            )
-            .on_hover_text(i18n::siren_stop())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        stop.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::siren_stop())
-        });
-        if stop.clicked() {
-            msgs.push(siren_stop(input.id));
-        }
     }
 
     if input.debug {
@@ -637,7 +794,7 @@ pub fn show(
             &painter,
             egui::pos2(
                 rect.min.x + space::SM,
-                rect.min.y + size::TILE_BAR_H + space::XS,
+                badges_bottom + space::XS,
             ),
             &text,
             color::WARNING,
@@ -828,6 +985,7 @@ mod tests {
             privacy_on: false,
             restarting: false,
             siren_on: false,
+            speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
         };
         assert_eq!(overlay_of(&input), None);
@@ -855,6 +1013,116 @@ mod tests {
         assert_eq!(ptz_hint(&input).as_deref(), Some("Không dò được PTZ"));
         input.ptz_cloud = Some("Fake".into());
         assert_eq!(ptz_hint(&input).as_deref(), Some("PTZ qua đám mây Fake"));
+    }
+
+    fn idle_input(id: &DeviceId) -> TileInput<'_> {
+        TileInput {
+            id,
+            name: "Cam",
+            view: None,
+            texture: None,
+            caps: None,
+            debug: false,
+            ptz_probe_failed: false,
+            ptz_cloud: None,
+            source: Source::Lan,
+            selected: false,
+            recording: None,
+            talking: None,
+            privacy_on: false,
+            restarting: false,
+            siren_on: false,
+            speaker: Speaker::Off,
+            zoom: crate::ui::zoom::TileZoom::default(),
+        }
+    }
+
+    #[test]
+    fn badges_show_every_active_mode_in_a_fixed_order() {
+        let id = DeviceId::lan("cam-1");
+        let mut input = idle_input(&id);
+        assert!(badges(&input).is_empty(), "an idle tile shows no badge");
+
+        input.speaker = Speaker::On;
+        let list = badges(&input);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, BadgeKind::Speaker);
+        assert_eq!(list[0].label, None, "the speaker badge is icon only");
+        assert!(!list[0].tip.is_empty());
+
+        input.speaker = Speaker::Failed;
+        assert_eq!(badges(&input)[0].kind, BadgeKind::SpeakerFailed);
+
+        input.speaker = Speaker::On;
+        input.recording = Some(std::time::Duration::from_secs(75));
+        input.talking = Some(crate::talk::TalkPhase::Talking);
+        input.siren_on = true;
+        let kinds: Vec<_> = badges(&input).iter().map(|b| b.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                BadgeKind::Record,
+                BadgeKind::Talk,
+                BadgeKind::Speaker,
+                BadgeKind::Siren
+            ]
+        );
+        let rec = &badges(&input)[0];
+        assert_eq!(rec.label.as_deref(), Some(i18n::record_elapsed(std::time::Duration::from_secs(75)).as_str()));
+    }
+
+    #[test]
+    fn a_muted_or_silent_speaker_has_no_badge() {
+        use crate::ui::audio::SpeakerButton as B;
+        assert_eq!(Speaker::of(B::Hidden), Speaker::Off);
+        assert_eq!(Speaker::of(B::Unmute), Speaker::Off);
+        assert_eq!(Speaker::of(B::Mute), Speaker::On);
+        assert_eq!(Speaker::of(B::Failed), Speaker::Failed);
+    }
+
+    #[test]
+    fn badge_layout_wraps_inside_a_narrow_tile() {
+        let origin = egui::pos2(8.0, 40.0);
+        let (rects, bottom) = layout_badges(&[60.0, 90.0, 60.0], origin, 200.0);
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0].min, origin);
+        assert!(rects[1].min.x > rects[0].max.x, "the second one sits beside the first");
+        assert_eq!(rects[2].min.x, origin.x, "the third wraps onto a new line");
+        assert!(rects[2].min.y > rects[0].max.y);
+        assert!(rects.iter().all(|r| r.max.x <= 200.0));
+        assert_eq!(bottom, rects[2].max.y);
+        let (none, edge) = layout_badges(&[], origin, 200.0);
+        assert!(none.is_empty());
+        assert_eq!(edge, origin.y);
+    }
+
+    #[test]
+    fn a_wide_badge_alone_is_never_dropped_or_moved() {
+        let origin = egui::pos2(8.0, 40.0);
+        let (rects, _) = layout_badges(&[400.0], origin, 100.0);
+        assert_eq!(rects[0].min, origin);
+    }
+
+    #[test]
+    fn the_tile_draws_its_badges_without_the_pointer_on_it() {
+        let id = DeviceId::lan("cam-1");
+        let mut input = idle_input(&id);
+        input.speaker = Speaker::Failed;
+        input.recording = Some(std::time::Duration::from_secs(3));
+        input.talking = Some(crate::talk::TalkPhase::Connecting);
+        input.siren_on = true;
+        input.ptz_probe_failed = true;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut pw = String::new();
+        for hovered in [false, true] {
+            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                let size = egui::vec2(220.0, 130.0);
+                let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), size);
+                let msgs = show(ui, rect, &input, &mut pw, hovered);
+                assert!(msgs.is_empty(), "drawing badges asks for nothing");
+            });
+        }
     }
 
     #[test]

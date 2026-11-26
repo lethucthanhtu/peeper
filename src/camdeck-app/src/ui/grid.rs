@@ -436,6 +436,11 @@ pub fn show_with(
             privacy_on: state.quick.privacy_on(&id),
             restarting: state.maint.restarting(&id),
             siren_on: state.quick.siren_on(&id),
+            speaker: tile::Speaker::of(super::audio::speaker_button(
+                state,
+                &id,
+                tiles.audio(&id),
+            )),
             zoom: zoom_val,
         };
         let password = mem.passwords.entry(id.clone()).or_default();
