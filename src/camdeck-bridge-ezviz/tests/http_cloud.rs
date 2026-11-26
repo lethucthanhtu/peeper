@@ -354,7 +354,6 @@ async fn alarms_send_the_pyezvizapi_request_shape() {
         .and(query_param("stype", "92"))
         .and(query_param("limit", "30"))
         .and(query_param("date", DAY))
-        .and(query_param("endTime", ""))
         .and(header("sessionId", SESSION_ID))
         .and(header("featureCode", FEATURE));
     for (name, value) in [
@@ -386,30 +385,86 @@ async fn alarms_send_the_pyezvizapi_request_shape() {
         .collect();
     assert_eq!(
         keys,
-        ["stype", "limit", "date", "endTime"],
-        "no extra parameter"
+        ["stype", "limit", "date"],
+        "no extra parameter; the newest page sends no endTime"
     );
 }
 
-/// An older page continues from the previous page's last `msgId` in `endTime`.
+/// An older page continues from a numeric cursor in `endTime`.
 #[tokio::test]
 async fn alarms_page_back_with_end_time() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v3/unifiedmsg/list"))
         .and(query_param("date", "20241231"))
-        .and(query_param("endTime", "m5"))
+        .and(query_param("endTime", "1735725600000"))
         .respond_with(reply(json!({"meta": {"code": 200}, "message": [
-            {"msgId": "m4", "deviceSerial": "FAKE0001", "time": 1_735_725_600_000_i64}
+            {"msgId": "m4", "deviceSerial": "FAKE0001", "time": 1_735_725_500_000_i64}
         ]})))
         .expect(1)
         .mount(&server)
         .await;
     let got = api(&server)
-        .alarms(&session(), "20241231", Some("m5"))
+        .alarms(&session(), "20241231", Some("1735725600000"))
         .await
         .unwrap();
     assert_eq!(got[0].id, "m4");
+}
+
+/// A text cursor is never sent: the cloud parses `endTime` as a number.
+#[tokio::test]
+async fn alarms_never_send_a_text_end_time() {
+    let server = alarm_server(json!({"meta": {"code": 200}, "message": []})).await;
+    api(&server)
+        .alarms(&session(), DAY, Some("m5"))
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        !requests[0].url.query_pairs().any(|(k, _)| k == "endTime"),
+        "{}",
+        requests[0].url
+    );
+}
+
+/// When the cloud refuses the newest page without `endTime`, it is asked once more
+/// with "now" in epoch milliseconds.
+#[tokio::test]
+async fn alarms_retry_the_newest_page_with_a_numeric_end_time() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .and(query_param("date", DAY))
+        .and(EndTimeIsNumber)
+        .respond_with(reply(json!({"meta": {"code": 200}, "message": [
+            {"msgId": "m9", "deviceSerial": "FAKE0001", "time": 1_735_725_600_000_i64}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v3/unifiedmsg/list"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "meta": {"code": 400, "message": "Failed to convert value of type 'java.lang.String' to required type 'long'"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let got = api(&server).alarms(&session(), DAY, None).await.unwrap();
+    assert_eq!(got[0].id, "m9");
+}
+
+/// Matches a request whose `endTime` is present and all digits.
+struct EndTimeIsNumber;
+
+impl wiremock::Match for EndTimeIsNumber {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        request
+            .url
+            .query_pairs()
+            .any(|(k, v)| k == "endTime" && !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    }
 }
 
 #[tokio::test]

@@ -61,6 +61,15 @@ sign-on nonce scheme are not reproduced here.
   logs `HTTP <status>, code <meta.code>, <cloud message>`, the message cut to 120
   printable characters with every id-like word (digits, five or more characters, or an
   `@`) replaced by `#`.
+- Third fix (2026-11-26, the owner's installed app after the second fix). The cloud
+  still answered `HTTP 400, code 400, Failed to convert value of type
+  'java.lang.String' to required type 'long'; nested exception is
+  java.lang.NumberFormatException` on the very first poll: this region's server parses
+  `endTime` as a number, so the empty string pyEzvizApi sends (and a text `msgId`
+  cursor) cannot be read. The newest page now leaves `endTime` out; on an HTTP 400 it is
+  asked once more with "now" in epoch milliseconds. Later pages send
+  `CloudAlarm::page_cursor`: the `msgId` when it is all digits, else the alarm time in
+  epoch milliseconds; a text cursor is never sent and paging stops when there is none.
 - `endTime` pages **back** to older messages. The old poller stored the newest id it had
   seen and passed it as `endTime`, so every poll after the first read alarms older than
   the newest known one and never saw a new alarm. Polls now ask for the newest page of

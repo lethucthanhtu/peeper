@@ -887,10 +887,10 @@ impl Accounts {
             for _ in 0..MAX_POLL_PAGES {
                 let page = self.alarm_page(account, &day, end_time).await?;
                 let more = page.len() >= PAGE_SIZE && !lock(&self.alarms).knows_any(&page);
-                end_time = page.last().map(|a| a.id.clone());
+                end_time = page.last().and_then(CloudAlarm::page_cursor);
                 let fresh = lock(&self.alarms).ingest(&account.id, page);
                 self.emit_alarms(fresh).await;
-                if !more {
+                if !more || end_time.is_none() {
                     break;
                 }
             }
@@ -910,11 +910,11 @@ impl Accounts {
                 pages += 1;
                 let page = self.alarm_page(account, &day, end_time).await?;
                 let more = page.len() >= PAGE_SIZE;
-                end_time = page.last().map(|a| a.id.clone());
+                end_time = page.last().and_then(CloudAlarm::page_cursor);
                 let mut all = lock(&self.alarms).ingest_history(&account.id, page);
                 all.retain(|r| sent.insert(r.wire.id.clone()));
                 self.emit_alarms(all).await;
-                if !more {
+                if !more || end_time.is_none() {
                     break;
                 }
             }
@@ -1244,7 +1244,8 @@ mod tests {
         // Oldest first, as fixtures list them.
         fixture.alarms = (0..n)
             .map(|i| crate::api::fake::FakeAlarm {
-                id: format!("m{i:02}"),
+                // Numeric, as the cloud parses the `endTime` cursor as a number.
+                id: format!("{}", 1000 + i),
                 serial: "FAKE0001".into(),
                 raw_kind: "motion".into(),
                 at: format!("2026-11-24T08:{i:02}:00Z"),
@@ -1291,7 +1292,7 @@ mod tests {
         let today = local_day(0);
         // Today's newest page, then back from its last id.
         assert_eq!(calls[0], (today.clone(), None));
-        assert_eq!(calls[1], (today, Some("m05".to_string())));
+        assert_eq!(calls[1], (today, Some("1005".to_string())));
         assert!(calls.len() <= MAX_HISTORY_PAGES);
         let days: std::collections::HashSet<_> = calls.iter().map(|(d, _)| d).collect();
         assert!(days.len() > 1, "history reads earlier days too");
@@ -1321,7 +1322,7 @@ mod tests {
         let ends: Vec<Option<String>> = alarm_calls(&api).into_iter().map(|(_, e)| e).collect();
         assert_eq!(
             ends,
-            [None, Some("m35".to_string()), Some("m05".to_string())]
+            [None, Some("1035".to_string()), Some("1005".to_string())]
         );
         assert!(alarm_ids(&rec).await.is_empty());
         assert_eq!(accounts.list_alarms("ezviz:FAKE0001", 100, None).len(), 65);

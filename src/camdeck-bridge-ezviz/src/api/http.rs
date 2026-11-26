@@ -580,16 +580,22 @@ impl HttpApi {
         }
     }
 
-    /// `GET /v3/unifiedmsg/list` (recon `ezviz-alarms.md` §1.2): one account-wide page
-    /// of day `date`, newest first, older than `end_time` (the previous page's last
-    /// `msgId`) when given. The query is pyEzvizApi `get_device_messages_list`'s.
-    async fn alarms_impl(
+    /// One `GET /v3/unifiedmsg/list` request; `endTime` only when given (numeric).
+    async fn alarm_request(
         &self,
         session: &Session,
         date: &str,
         end_time: Option<&str>,
-    ) -> Result<Vec<CloudAlarm>, ApiError> {
+    ) -> Result<Reply, ApiError> {
         let host = Self::session_host(session)?;
+        let mut query = vec![
+            ("stype", UNIFIEDMSG_STYPE),
+            ("limit", UNIFIEDMSG_PAGE_SIZE),
+            ("date", date),
+        ];
+        if let Some(end) = end_time {
+            query.push(("endTime", end));
+        }
         let rb = self
             .builder(
                 Method::GET,
@@ -598,13 +604,32 @@ impl HttpApi {
                 &session.feature_code,
                 Some(&session.session_id),
             )?
-            .query(&[
-                ("stype", UNIFIEDMSG_STYPE),
-                ("limit", UNIFIEDMSG_PAGE_SIZE),
-                ("date", date),
-                ("endTime", end_time.unwrap_or("")),
-            ]);
-        let reply = self.exec(rb).await?;
+            .query(&query);
+        self.exec(rb).await
+    }
+
+    /// `GET /v3/unifiedmsg/list` (recon `ezviz-alarms.md` §1.2): one account-wide page
+    /// of day `date`, newest first, older than `end_time` (a numeric cursor,
+    /// [`CloudAlarm::page_cursor`]) when given. The query is pyEzvizApi `get_device_messages_list`'s.
+    async fn alarms_impl(
+        &self,
+        session: &Session,
+        date: &str,
+        end_time: Option<&str>,
+    ) -> Result<Vec<CloudAlarm>, ApiError> {
+        // The cloud parses `endTime` as a number: an empty or text value fails with
+        // HTTP 400 `NumberFormatException` (seen live). The newest page leaves it out;
+        // if the cloud then insists on one, it is asked again once with "now" in epoch
+        // milliseconds. A non-numeric cursor is never sent.
+        let end_time = end_time
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
+        let mut reply = self.alarm_request(session, date, end_time).await?;
+        if end_time.is_none() && reply.status == StatusCode::BAD_REQUEST {
+            let now_ms =
+                (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).to_string();
+            reply = self.alarm_request(session, date, Some(&now_ms)).await?;
+        }
         let code = meta_code(&reply.body);
         let body = match (reply.status, code) {
             (StatusCode::UNAUTHORIZED, _) | (_, Some(401 | 403)) => {

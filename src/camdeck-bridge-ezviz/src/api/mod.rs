@@ -351,6 +351,21 @@ pub struct CloudAlarm {
     pub pic_url: Option<String>,
 }
 
+impl CloudAlarm {
+    /// The `endTime` to page back from this alarm. The cloud parses `endTime` as a
+    /// number (a text value fails with HTTP 400 `NumberFormatException`), so this is
+    /// the `msgId` when it is all digits, else the alarm time in epoch milliseconds.
+    pub fn page_cursor(&self) -> Option<String> {
+        if !self.id.is_empty() && self.id.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(self.id.clone());
+        }
+        let at =
+            time::OffsetDateTime::parse(&self.at, &time::format_description::well_known::Rfc3339)
+                .ok()?;
+        Some((at.unix_timestamp_nanos() / 1_000_000).to_string())
+    }
+}
+
 /// A still picture for one alarm (`events.picture`, bp §8).
 #[derive(Clone, PartialEq, Eq)]
 pub struct AlarmPicture {
@@ -752,5 +767,30 @@ mod tests {
             codes::VENDOR
         );
         assert_eq!(ApiError::Protocol("x".into()).rpc_code(), codes::VENDOR);
+    }
+    fn alarm(id: &str, at: &str) -> CloudAlarm {
+        CloudAlarm {
+            id: id.into(),
+            serial: "FAKE0001".into(),
+            raw_kind: String::new(),
+            title: None,
+            at: at.into(),
+            pic_url: None,
+        }
+    }
+
+    #[test]
+    fn page_cursor_is_always_a_number() {
+        assert_eq!(
+            alarm("123456", "2025-01-01T10:00:00Z")
+                .page_cursor()
+                .as_deref(),
+            Some("123456")
+        );
+        assert_eq!(
+            alarm("m5", "2025-01-01T10:00:00Z").page_cursor().as_deref(),
+            Some("1735725600000")
+        );
+        assert_eq!(alarm("m5", "not a time").page_cursor(), None);
     }
 }
