@@ -224,7 +224,13 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
                 server = v;
             }
             let url = match &range {
-                None => live_url(&server, &res, &token, req.stream, now_ms()),
+                None => live_url(
+                    &server,
+                    &res,
+                    &token,
+                    live_stream_for(req.stream, attempt),
+                    now_ms(),
+                ),
                 Some(r) => playback_url(
                     &server,
                     &res,
@@ -249,6 +255,17 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
 const START_RETRIES: u32 = 2;
 const RETRY_PAUSE: Duration = Duration::from_secs(2);
 const RETRY_CODES: [i64; 2] = [5404, 5405];
+
+/// The live stream to ask for on try `n` of [`start_retrying`]. Some cameras answer 5404 to
+/// the sub stream through the relay while the main stream plays (playback, which always asks
+/// for stream 1, works on them), so a retried sub-stream start falls back to the main stream.
+fn live_stream_for(requested: u8, n: u32) -> u8 {
+    if requested == 2 && n > 0 {
+        1
+    } else {
+        requested
+    }
+}
 
 /// The stage names a `[ezviz-cas] stage` line can carry; nothing else (no serial, host or
 /// token) is ever printed on it. The bridge accepts only these names.
@@ -704,6 +721,16 @@ mod tests {
         );
         assert!(r.is_ok());
         assert_eq!(tries, 3);
+    }
+
+    #[test]
+    fn a_retried_sub_stream_start_falls_back_to_the_main_stream() {
+        assert_eq!(live_stream_for(2, 0), 2);
+        assert_eq!(live_stream_for(2, 1), 1);
+        assert_eq!(live_stream_for(2, 2), 1);
+        for n in 0..3 {
+            assert_eq!(live_stream_for(1, n), 1, "main stays main");
+        }
     }
 
     #[test]
