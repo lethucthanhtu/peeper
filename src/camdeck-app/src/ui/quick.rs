@@ -47,22 +47,39 @@ pub fn show(
     id: &DeviceId,
     offered: &[QuickControl],
 ) -> Vec<Msg> {
+    show_grid(ui, state, id, offered, &mut Vec::new())
+}
+
+/// [`show`], also collecting the rect of every control button (in order) into `buttons`.
+fn show_grid(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: &DeviceId,
+    offered: &[QuickControl],
+    buttons: &mut Vec<egui::Rect>,
+) -> Vec<Msg> {
     let mut out = Vec::new();
     let p = theme::palette();
     // A grid of equal cells: any number of controls wraps inside the fixed menu width.
     let gap = space::XS;
     let cell = ((ui.available_width() - gap * (QUICK_COLUMNS as f32 - 1.0)) / QUICK_COLUMNS as f32)
         .floor();
+    // Every cell is the same fixed size and every row is laid out from the top, so the icons
+    // sit on one line (a centred row placed taller cells at different heights).
+    let cell_h = theme::size::ICON_BUTTON + ui.spacing().item_spacing.y + text::CAPTION + 6.0;
     for row in offered.chunks(QUICK_COLUMNS) {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &c in row {
                 let (label, tip) = i18n::quick_control(c);
                 let on = state.quick.get(id, c) == Some(true);
                 let layout = egui::Layout::top_down(egui::Align::Center);
-                ui.allocate_ui_with_layout(egui::vec2(cell, 0.0), layout, |ui| {
-                    ui.set_width(cell);
-                    if icons::button(ui, icon(c), tip, true, on).clicked() {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(cell, cell_h), egui::Sense::hover());
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+                    let resp = icons::button(ui, icon(c), tip, true, on);
+                    buttons.push(resp.rect);
+                    if resp.clicked() {
                         out.push(toggle(&state.quick, id, c));
                     }
                     ui.add(
@@ -262,6 +279,42 @@ mod tests {
     use super::*;
     use crate::i18n::Lang;
     use crate::ui::theme::ThemeMode;
+
+    #[test]
+    fn quick_control_icons_in_a_row_share_one_top_edge() {
+        let id = DeviceId::lan("cam-1");
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Front",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut rects = Vec::new();
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            ui.set_width(menu::WIDTH);
+            show_grid(ui, &st, &id, &QuickControl::ALL, &mut rects);
+        });
+        assert_eq!(rects.len(), QuickControl::ALL.len());
+        for row in rects.chunks(QUICK_COLUMNS) {
+            for r in row {
+                assert!((r.top() - row[0].top()).abs() < 0.5, "{row:?}");
+                assert!((r.height() - row[0].height()).abs() < 0.5, "{row:?}");
+            }
+            if row.len() > 2 {
+                let step = row[1].center().x - row[0].center().x;
+                for pair in row.windows(2) {
+                    let d = pair[1].center().x - pair[0].center().x;
+                    assert!((d - step).abs() < 1.0, "{row:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_click_asks_for_the_opposite_of_what_shows() {
