@@ -267,6 +267,11 @@ the real response will confirm or correct this on the owner's first live run).
 - `events.picture` is served by a capped-size fetch (≤ 2 MB decoded, same ceiling as
   `snapshot.get` in `docs/bridge-protocol.md` §8) through the same `CloudApi` seam; the
   `FakeApi` path returns a small fixture PNG so tests never touch a network.
+- Encrypted pictures (image encryption ON) arrive as `hikencodepicture` + 32 hex characters
+  (`md5hex(md5hex(code))`) + AES-128-CBC ciphertext (PKCS7, IV `"01234567"` + 8 zero bytes,
+  key = verification code zero-padded or truncated to 16 bytes), per pyEzvizApi. The bridge
+  checks the hash first, so a wrong code is reported as `EncryptionKeyWrong` without guessing.
+  Verified with fake codes only; the real cloud has not been exercised.
 
 ## 5. Explicitly out of scope here
 

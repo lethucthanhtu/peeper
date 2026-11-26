@@ -129,7 +129,16 @@ pub fn seek_target_at(
     fraction: f32,
 ) -> Option<(i64, i64)> {
     let f = f64::from(fraction.clamp(0.0, 1.0));
-    let t = day_start_unix + (f * DAY_SECS as f64).round() as i64;
+    target_at_time(
+        segments,
+        day_start_unix + (f * DAY_SECS as f64).round() as i64,
+    )
+}
+
+/// Picks the playback range `(from_unix, to_unix)` for the instant `t` (unix seconds): the
+/// exact second through the end of the segment that contains it, or the nearest segment
+/// within [`SNAP_SECS`]. See [`seek_target_at`].
+pub fn target_at_time(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
     for &(s, e) in segments {
         if s <= t && t < e {
             return Some((t, e));

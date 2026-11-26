@@ -269,9 +269,16 @@ pub fn show_anchored_panel<S, H>(
                     let header_out = header(ui, state);
                     let header_h = (ui.cursor().top() - content_top).max(0.0);
                     let body_cap = body_max_height((max_h - 2.0 * margin).max(0.0), header_h, 0.0);
+                    // An `Area` hands its content the size it had in the previous pass as the
+                    // maximum rectangle. A scroll area that only asks for "whatever is available"
+                    // therefore keeps the height of the last, possibly empty, list and never grows
+                    // back (the notification list after the camera filter returned to "All").
+                    // Asking for the cap as the minimum scrolled height makes the viewport start at
+                    // the cap and then shrink to the real content of this pass.
                     egui::ScrollArea::vertical()
                         .id_salt(spec.id.with("body"))
                         .max_height(body_cap)
+                        .min_scrolled_height(body_cap)
                         .auto_shrink([false, true])
                         .show(ui, |ui| body(ui, state, header_out));
                 });
@@ -337,6 +344,61 @@ mod tests {
             "window clip height ({}) should respect viewport cap ({})",
             window_rect.height(),
             max_window_height(small_viewport.height())
+        );
+    }
+
+    #[test]
+    fn anchored_panel_height_follows_body_in_the_same_frame() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let id = egui::Id::unique("test.anchored_resize");
+        let frame = |rows: usize| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..egui::RawInput::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                show_anchored_panel(
+                    ui.ctx(),
+                    PanelSpec {
+                        id,
+                        anchor: Align2::RIGHT_TOP,
+                        offset: egui::vec2(-space::LG, 44.0),
+                        preferred_width: 380.0,
+                    },
+                    &mut (),
+                    |ui, ()| {
+                        ui.label("Header");
+                    },
+                    |ui, (), ()| {
+                        for i in 0..rows {
+                            ui.label(format!("Alarm {i}"));
+                        }
+                    },
+                );
+            });
+            ctx.memory(|m| m.area_rect(id)).expect("panel shown")
+        };
+
+        for _ in 0..3 {
+            frame(60);
+        }
+        let steady = frame(60);
+        for _ in 0..3 {
+            frame(0);
+        }
+        let empty = frame(0);
+        assert!(
+            empty.height() < steady.height() / 2.0,
+            "an empty body must still shrink the panel: {steady:?} -> {empty:?}"
+        );
+        // One single frame after the list grows again (the camera filter went back to "All"):
+        // the panel must already have its final height, not the stale one of the empty list.
+        let first = frame(60);
+        assert!(
+            (first.height() - steady.height()).abs() < 0.5,
+            "stale panel height after the body grew: {steady:?} -> {first:?}"
         );
     }
 

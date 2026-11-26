@@ -239,6 +239,40 @@ pub struct AlarmView {
     pub read: bool,
 }
 
+/// A downscaled alarm preview: straight-alpha RGBA8, shared so a message can be cloned cheaply.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ThumbPixels {
+    pub size: [usize; 2],
+    pub rgba: std::sync::Arc<[u8]>,
+}
+
+impl std::fmt::Debug for ThumbPixels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThumbPixels")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a preview could not be produced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThumbFailure {
+    /// The picture is encrypted and the camera's verification code is missing or wrong.
+    Locked,
+    /// Anything else: offline, no such picture, undecodable.
+    Failed,
+}
+
+/// Where a list preview stands. An entry is dropped once the UI has uploaded its pixels
+/// (`Ready` is transient), so the state never holds more than a few decoded previews.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThumbState {
+    Loading,
+    Ready(ThumbPixels),
+    Locked,
+    Failed,
+}
+
 /// In-app notification centre state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotificationCenter {
@@ -252,10 +286,23 @@ pub struct NotificationCenter {
     /// Active picture viewer popup: device, alarm, decoded image (`None` while loading or on
     /// error) and the alarm's index among that device's picture-bearing alarms (for prev/next).
     pub viewing_picture: Option<(DeviceId, AlarmId, Option<Image>, Option<usize>)>,
+    /// List previews that are loading, waiting for upload, or known to be unavailable.
+    pub thumbs: HashMap<(DeviceId, AlarmId), ThumbState>,
 }
 
 impl NotificationCenter {
     pub const MAX_ALARMS: usize = 500;
+    /// Preview fetches that may run at once; each one holds a full-size picture while decoding.
+    pub const MAX_THUMBS_IN_FLIGHT: usize = 3;
+
+    /// Whether another preview fetch may start.
+    pub fn can_request_thumb(&self) -> bool {
+        self.thumbs
+            .values()
+            .filter(|t| matches!(t, ThumbState::Loading))
+            .count()
+            < Self::MAX_THUMBS_IN_FLIGHT
+    }
 
     pub fn mark_all_read(&mut self) {
         for a in &mut self.alarms {
@@ -443,6 +490,11 @@ pub enum Msg {
     OpenPlaybackAt(DeviceId, AlarmId, i64),
     AlarmPictureLoaded(DeviceId, AlarmId, Result<Image, String>, Option<usize>),
     CloseAlarmPicture,
+    /// A list row wants the preview of this alarm (ignored when known or too many are loading).
+    RequestAlarmThumb(DeviceId, AlarmId),
+    AlarmThumbLoaded(DeviceId, AlarmId, Result<ThumbPixels, ThumbFailure>),
+    /// The UI uploaded the preview's pixels to a texture; the state can drop them.
+    AlarmThumbTaken(DeviceId, AlarmId),
     NotificationClick(DeviceId, AlarmId),
     ToastActivated(DeviceId),
     SetNotificationConfig(NotificationConfig),
@@ -543,6 +595,8 @@ pub enum Effect {
         time_label: String,
     },
     FetchAlarmPicture(DeviceId, AlarmId, Option<usize>),
+    /// Fetches and downscales an alarm's list preview.
+    FetchAlarmThumb(DeviceId, AlarmId),
     FetchPrevPicture(DeviceId, AlarmId),
     FetchNextPicture(DeviceId, AlarmId),
     /// `i64` is the alarm's unix timestamp.
@@ -889,6 +943,25 @@ fn push_quick_failed_banner(state: &mut AppState) {
     if !state.banners.contains(&b) {
         state.banners.push(b);
     }
+}
+
+/// Starts the recording around the alarm once both the day's segments and the alarm time are
+/// known, so opening a notification plays right away. Does nothing when something already plays,
+/// the list is not ready, or no recording is at (or within five minutes of) the alarm.
+fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
+    let Some(pb) = &state.playback else {
+        return Vec::new();
+    };
+    if pb.status != PlaybackStatus::Ready || pb.playing.is_some() {
+        return Vec::new();
+    }
+    let Some((from_unix, to_unix)) = pb
+        .alarm_unix
+        .and_then(|t| crate::ui::playback::target_at_time(&pb.segments, t))
+    else {
+        return Vec::new();
+    };
+    update(state, Msg::PlaybackPlay { from_unix, to_unix })
 }
 
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -1506,6 +1579,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     segs.sort_unstable();
                     pb.segments = segs;
                     pb.status = PlaybackStatus::Ready;
+                    return autoplay_alarm(state);
                 }
                 Err(PlaybackListError::Unsupported) => {
                     pb.segments.clear();
@@ -1554,7 +1628,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if let Some(pb) = state.playback.as_mut() {
                 pb.alarm_unix = Some(t);
             }
-            Vec::new()
+            // The segments may have arrived first.
+            autoplay_alarm(state)
         }
         Msg::PlaybackSnapshot => {
             if state.playback.as_ref().is_some_and(|p| p.playing.is_some()) {
@@ -1702,7 +1777,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
         }
         Msg::ToggleNotificationCenter => {
-            state.notifications.open = !state.notifications.open;
+            let n = &mut state.notifications;
+            n.open = !n.open;
+            if n.open {
+                // Opening is a fresh chance for previews that failed or were locked (the
+                // verification code may have been entered since).
+                n.thumbs
+                    .retain(|_, t| !matches!(t, ThumbState::Locked | ThumbState::Failed));
+            }
             Vec::new()
         }
         Msg::CloseNotificationCenter => {
@@ -1756,6 +1838,37 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::CloseAlarmPicture => {
             state.notifications.viewing_picture = None;
+            Vec::new()
+        }
+        Msg::RequestAlarmThumb(dev_id, alarm_id) => {
+            let n = &mut state.notifications;
+            let key = (dev_id, alarm_id);
+            if n.thumbs.contains_key(&key) || !n.can_request_thumb() {
+                return Vec::new();
+            }
+            n.thumbs.insert(key.clone(), ThumbState::Loading);
+            vec![Effect::FetchAlarmThumb(key.0, key.1)]
+        }
+        Msg::AlarmThumbLoaded(dev_id, alarm_id, res) => {
+            if let Some(slot) = state.notifications.thumbs.get_mut(&(dev_id, alarm_id))
+                && matches!(slot, ThumbState::Loading)
+            {
+                *slot = match res {
+                    Ok(px) => ThumbState::Ready(px),
+                    Err(ThumbFailure::Locked) => ThumbState::Locked,
+                    Err(ThumbFailure::Failed) => ThumbState::Failed,
+                };
+            }
+            Vec::new()
+        }
+        Msg::AlarmThumbTaken(dev_id, alarm_id) => {
+            let key = (dev_id, alarm_id);
+            if matches!(
+                state.notifications.thumbs.get(&key),
+                Some(ThumbState::Ready(_))
+            ) {
+                state.notifications.thumbs.remove(&key);
+            }
             Vec::new()
         }
         Msg::NotificationClick(dev_id, alarm_id) => {
@@ -2805,6 +2918,87 @@ mod tests {
         );
     }
 
+    fn open_unlisted(st: &mut AppState, id: &DeviceId) {
+        update(
+            st,
+            Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            },
+        );
+    }
+
+    fn loaded(request_id: u64, segs: Vec<(i64, i64)>) -> Msg {
+        Msg::PlaybackSegmentsLoaded {
+            request_id,
+            result: Ok(segs),
+        }
+    }
+
+    #[test]
+    fn an_alarm_opened_before_the_list_plays_when_the_list_arrives() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_unlisted(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_001_200));
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+        let fx = update(&mut st, loaded(1, vec![(1_700_001_000, 1_700_002_000)]));
+        assert!(matches!(
+            fx.last(),
+            Some(Effect::PlaybackOpen {
+                from_unix: 1_700_001_200,
+                to_unix: 1_700_002_000,
+                ..
+            })
+        ));
+        assert_eq!(
+            st.playback.as_ref().unwrap().playing,
+            Some((1_700_001_200, 1_700_002_000))
+        );
+    }
+
+    #[test]
+    fn an_alarm_arriving_after_the_list_plays_at_once() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+        let fx = update(&mut st, Msg::PlaybackAlarm(1_700_001_200));
+        assert!(matches!(fx.last(), Some(Effect::PlaybackOpen { .. })));
+        // A second alarm message does not restart what already plays.
+        assert!(update(&mut st, Msg::PlaybackAlarm(1_700_001_300)).is_empty());
+    }
+
+    #[test]
+    fn an_alarm_between_recordings_snaps_forward_and_far_ones_do_not_play() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_unlisted(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_000_900));
+        update(&mut st, loaded(1, vec![(1_700_001_000, 1_700_002_000)]));
+        assert_eq!(
+            st.playback.as_ref().unwrap().playing,
+            Some((1_700_001_000, 1_700_002_000))
+        );
+
+        open_unlisted(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_050_000));
+        let fx = update(&mut st, loaded(2, vec![(1_700_001_000, 1_700_002_000)]));
+        assert!(fx.is_empty());
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+    }
+
+    #[test]
+    fn no_alarm_means_no_autoplay() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_unlisted(&mut st, &id);
+        let fx = update(&mut st, loaded(1, vec![(1_700_001_000, 1_700_002_000)]));
+        assert!(fx.is_empty());
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+    }
+
     #[test]
     fn cloud_recordings_merge_into_the_day_and_reset_with_it() {
         let id = DeviceId::lan("a");
@@ -2925,5 +3119,124 @@ mod tests {
         st.playback = None;
         assert!(update(&mut st, Msg::Clip(ClipMsg::Confirm)).is_empty());
         assert!(st.clip.dialog.is_none() && !st.clip.busy());
+    }
+
+    fn thumb_px() -> ThumbPixels {
+        ThumbPixels {
+            size: [1, 1],
+            rgba: std::sync::Arc::from(vec![1u8, 2, 3, 255]),
+        }
+    }
+
+    #[test]
+    fn requesting_a_thumbnail_marks_it_loading_and_fetches_once() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let req = || Msg::RequestAlarmThumb(dev.clone(), AlarmId::new("a1"));
+        let fx = update(&mut st, req());
+        assert!(
+            matches!(&fx[..], [Effect::FetchAlarmThumb(d, a)] if *d == dev && a.as_str() == "a1")
+        );
+        assert_eq!(
+            st.notifications
+                .thumbs
+                .get(&(dev.clone(), AlarmId::new("a1"))),
+            Some(&ThumbState::Loading)
+        );
+        assert!(
+            update(&mut st, req()).is_empty(),
+            "a second request must not refetch"
+        );
+    }
+
+    #[test]
+    fn thumbnail_fetches_in_flight_are_bounded() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        for i in 0..NotificationCenter::MAX_THUMBS_IN_FLIGHT {
+            let fx = update(
+                &mut st,
+                Msg::RequestAlarmThumb(dev.clone(), AlarmId::new(format!("a{i}"))),
+            );
+            assert_eq!(fx.len(), 1);
+        }
+        assert!(!st.notifications.can_request_thumb());
+        let extra = AlarmId::new("extra");
+        assert!(update(&mut st, Msg::RequestAlarmThumb(dev.clone(), extra.clone())).is_empty());
+        assert!(
+            !st.notifications
+                .thumbs
+                .contains_key(&(dev.clone(), extra.clone()))
+        );
+        // A finished fetch frees a slot.
+        update(
+            &mut st,
+            Msg::AlarmThumbLoaded(dev.clone(), AlarmId::new("a0"), Ok(thumb_px())),
+        );
+        assert!(st.notifications.can_request_thumb());
+        assert_eq!(update(&mut st, Msg::RequestAlarmThumb(dev, extra)).len(), 1);
+    }
+
+    #[test]
+    fn a_loaded_thumbnail_is_ready_until_the_ui_takes_it() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let id = AlarmId::new("a1");
+        let key = (dev.clone(), id.clone());
+        let mut st = state_with(&dev);
+        update(&mut st, Msg::RequestAlarmThumb(dev.clone(), id.clone()));
+        update(
+            &mut st,
+            Msg::AlarmThumbLoaded(dev.clone(), id.clone(), Ok(thumb_px())),
+        );
+        assert!(matches!(
+            st.notifications.thumbs.get(&key),
+            Some(ThumbState::Ready(_))
+        ));
+        update(&mut st, Msg::AlarmThumbTaken(dev, id));
+        assert!(
+            !st.notifications.thumbs.contains_key(&key),
+            "pixels are dropped once uploaded"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_wrong_code_locks_the_thumbnail_and_other_errors_fail_it() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        for (id, why) in [("a1", ThumbFailure::Locked), ("a2", ThumbFailure::Failed)] {
+            let id = AlarmId::new(id);
+            update(&mut st, Msg::RequestAlarmThumb(dev.clone(), id.clone()));
+            update(&mut st, Msg::AlarmThumbLoaded(dev.clone(), id, Err(why)));
+        }
+        let get = |st: &AppState, id: &str| {
+            st.notifications
+                .thumbs
+                .get(&(dev.clone(), AlarmId::new(id)))
+                .cloned()
+        };
+        assert_eq!(get(&st, "a1"), Some(ThumbState::Locked));
+        assert_eq!(get(&st, "a2"), Some(ThumbState::Failed));
+        // Neither is retried on its own ...
+        assert!(
+            update(
+                &mut st,
+                Msg::RequestAlarmThumb(dev.clone(), AlarmId::new("a1"))
+            )
+            .is_empty()
+        );
+        // ... but reopening the panel gives them another try (the code may have been entered).
+        update(&mut st, Msg::ToggleNotificationCenter);
+        assert!(get(&st, "a1").is_none() && get(&st, "a2").is_none());
+    }
+
+    #[test]
+    fn a_late_thumbnail_for_a_forgotten_request_is_ignored() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        update(
+            &mut st,
+            Msg::AlarmThumbLoaded(dev.clone(), AlarmId::new("zz"), Ok(thumb_px())),
+        );
+        assert!(st.notifications.thumbs.is_empty());
     }
 }

@@ -7,6 +7,8 @@ use camdeck_core::ids::{AlarmId, DeviceId};
 use camdeck_core::traits::Image;
 use eframe::egui;
 
+use crate::state::ThumbPixels;
+
 /// A cached thumbnail texture.
 #[derive(Clone)]
 struct CachedThumbnail {
@@ -24,7 +26,7 @@ impl std::fmt::Debug for CachedThumbnail {
 
 /// LRU cache for alarm pictures with a byte cap.
 /// Used by the notification centre to show thumbnails inline and in toasts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PictureCache {
     // Key: (DeviceId, AlarmId)
     inner: HashMap<(DeviceId, AlarmId), CachedThumbnail>,
@@ -34,8 +36,14 @@ pub struct PictureCache {
     current_bytes: usize,
 }
 
+impl Default for PictureCache {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_MAX_BYTES)
+    }
+}
+
 impl PictureCache {
-    /// Creates a new cache with the given byte cap (default: 16 MB).
+    /// Creates a new cache with the given byte cap.
     pub fn new(max_bytes: usize) -> Self {
         Self {
             inner: HashMap::new(),
@@ -45,8 +53,8 @@ impl PictureCache {
         }
     }
 
-    /// Default cache size: 16 MB.
-    pub const DEFAULT_MAX_BYTES: usize = 16 * 1024 * 1024;
+    /// Default cache size: 8 MB, about 140 list previews of 120x90 pixels.
+    pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
     /// Gets a cached texture for the alarm, or None if not cached.
     pub fn get(
@@ -66,7 +74,8 @@ impl PictureCache {
         }
     }
 
-    /// Inserts a decoded image into the cache, evicting LRU entries if over the byte cap.
+    /// Decodes an image into a list thumbnail and caches it, evicting LRU entries if over the
+    /// byte cap.
     pub fn insert(
         &mut self,
         device_id: DeviceId,
@@ -74,27 +83,28 @@ impl PictureCache {
         image: &Image,
         ctx: &egui::Context,
     ) -> Option<egui::TextureHandle> {
-        let format = match image.mime {
-            "image/png" => image::ImageFormat::Png,
-            "image/jpeg" => image::ImageFormat::Jpeg,
-            _ => return None,
-        };
-        let mut reader =
-            image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(512); // thumbnail max
-        limits.max_image_height = Some(512);
-        reader.limits(limits);
-        let rgba = reader.decode().ok()?.to_rgba8();
-        let size = [rgba.width() as usize, rgba.height() as usize];
-        let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-        let bytes = size[0] * size[1] * 4;
+        let px = decode_thumbnail(image, LIST_THUMB_MAX)?;
+        Some(self.insert_pixels(device_id, alarm_id, &px, ctx))
+    }
+
+    /// Uploads already decoded pixels as a texture and caches it under the alarm's key.
+    pub fn insert_pixels(
+        &mut self,
+        device_id: DeviceId,
+        alarm_id: AlarmId,
+        px: &ThumbPixels,
+        ctx: &egui::Context,
+    ) -> egui::TextureHandle {
+        let color_img = egui::ColorImage::from_rgba_unmultiplied(px.size, &px.rgba);
+        let bytes = px.size[0] * px.size[1] * 4;
         let tex = ctx.load_texture(
             format!("alarm-thumb-{}-{}", device_id.as_str(), alarm_id.as_str()),
             color_img,
             egui::TextureOptions::LINEAR,
         );
         let key = (device_id, alarm_id);
+        // A second insert under the same key replaces the first instead of double-counting it.
+        self.remove(&key.0, &key.1);
         self.evict_if_needed(bytes);
         self.inner.insert(
             key.clone(),
@@ -105,21 +115,7 @@ impl PictureCache {
         );
         self.order.insert(0, key);
         self.current_bytes += bytes;
-        Some(tex)
-    }
-
-    /// Returns the cached texture if present, otherwise decodes, caches, and returns it.
-    pub fn get_or_insert(
-        &mut self,
-        device_id: DeviceId,
-        alarm_id: AlarmId,
-        image: &Image,
-        ctx: &egui::Context,
-    ) -> Option<egui::TextureHandle> {
-        if let Some(tex) = self.get(&device_id, &alarm_id, ctx) {
-            return Some(tex);
-        }
-        self.insert(device_id, alarm_id, image, ctx)
+        tex
     }
 
     /// Removes a specific alarm from the cache.
@@ -169,8 +165,14 @@ pub const LIST_THUMB_MAX: u32 = 120;
 /// Thumbnail size for toast (small).
 pub const TOAST_THUMB_MAX: u32 = 180;
 
-/// Decodes an image into a small thumbnail `ColorImage` for list/toast display.
-pub fn decode_thumbnail(image: &Image, max_dim: u32) -> Option<egui::ColorImage> {
+/// Largest picture the decoder will open. Alarm pictures are a few megapixels at most; the guard
+/// only keeps a hostile or corrupt header from allocating without bound.
+const DECODE_MAX_SIDE: u32 = 8192;
+const DECODE_MAX_ALLOC: u64 = 128 * 1024 * 1024;
+
+/// Decodes a PNG or JPEG and downscales it to fit `max_dim` on its longest side. Pure: no UI
+/// context, so it can run on a blocking worker thread.
+pub fn decode_thumbnail(image: &Image, max_dim: u32) -> Option<ThumbPixels> {
     let format = match image.mime {
         "image/png" => image::ImageFormat::Png,
         "image/jpeg" => image::ImageFormat::Jpeg,
@@ -178,52 +180,22 @@ pub fn decode_thumbnail(image: &Image, max_dim: u32) -> Option<egui::ColorImage>
     };
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(max_dim);
-    limits.max_image_height = Some(max_dim);
+    limits.max_image_width = Some(DECODE_MAX_SIDE);
+    limits.max_image_height = Some(DECODE_MAX_SIDE);
+    limits.max_alloc = Some(DECODE_MAX_ALLOC);
     reader.limits(limits);
-    let rgba = reader.decode().ok()?.to_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Some(egui::ColorImage::from_rgba_unmultiplied(
+    let full = reader.decode().ok()?;
+    // `thumbnail` also scales up, so only shrink pictures that are larger than the box.
+    let small = if full.width() > max_dim || full.height() > max_dim {
+        full.thumbnail(max_dim, max_dim).to_rgba8()
+    } else {
+        full.to_rgba8()
+    };
+    let size = [small.width() as usize, small.height() as usize];
+    Some(ThumbPixels {
         size,
-        rgba.as_raw(),
-    ))
-}
-
-/// Decodes an image into a thumbnail `ColorImage` and inserts it into the cache.
-/// Returns the texture handle if successful, or None if decoding fails.
-pub fn get_or_insert_list_thumb(
-    cache: &mut PictureCache,
-    device_id: DeviceId,
-    alarm_id: AlarmId,
-    image: &Image,
-    ctx: &egui::Context,
-) -> Option<egui::TextureHandle> {
-    let key = (device_id.clone(), alarm_id.clone());
-    // Try cache first
-    if let Some(tex) = cache.get(&device_id, &alarm_id, ctx) {
-        return Some(tex);
-    }
-    // Decode and insert
-    let color_img = decode_thumbnail(image, LIST_THUMB_MAX)?;
-    let size = color_img.size;
-    let tex = ctx.load_texture(
-        format!("alarm-thumb-{}-{}", device_id.as_str(), alarm_id.as_str()),
-        color_img,
-        egui::TextureOptions::LINEAR,
-    );
-    // Estimate bytes (width * height * 4)
-    let bytes = size[0] * size[1] * 4;
-    cache.evict_if_needed(bytes);
-    cache.inner.insert(
-        key.clone(),
-        CachedThumbnail {
-            texture: tex.clone(),
-            bytes,
-        },
-    );
-    cache.order.insert(0, key);
-    cache.current_bytes += bytes;
-    Some(tex)
+        rgba: std::sync::Arc::from(small.into_raw()),
+    })
 }
 
 #[cfg(test)]
@@ -382,6 +354,76 @@ mod tests {
         cache.clear();
         assert_eq!(cache.len(), 0);
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn decode_downscales_a_large_picture_to_the_thumb_size() {
+        let png = create_test_png(640, 480);
+        let img = Image {
+            mime: "image/png",
+            bytes: png,
+        };
+        let px = decode_thumbnail(&img, LIST_THUMB_MAX).expect("decodes");
+        assert_eq!(px.size, [120, 90]);
+        assert_eq!(px.rgba.len(), 120 * 90 * 4);
+    }
+
+    #[test]
+    fn decode_never_scales_a_small_picture_up() {
+        let img = Image {
+            mime: "image/png",
+            bytes: create_test_png(10, 6),
+        };
+        let px = decode_thumbnail(&img, LIST_THUMB_MAX).expect("decodes");
+        assert_eq!(px.size, [10, 6]);
+    }
+
+    #[test]
+    fn decode_rejects_unknown_mime_and_garbage() {
+        let bad_mime = Image {
+            mime: "image/gif",
+            bytes: create_test_png(4, 4),
+        };
+        assert!(decode_thumbnail(&bad_mime, LIST_THUMB_MAX).is_none());
+        let garbage = Image {
+            mime: "image/jpeg",
+            bytes: vec![1, 2, 3, 4],
+        };
+        assert!(decode_thumbnail(&garbage, LIST_THUMB_MAX).is_none());
+    }
+
+    #[test]
+    fn default_cache_has_a_real_byte_cap() {
+        let ctx = egui::Context::default();
+        let mut cache = PictureCache::default();
+        let img = Image {
+            mime: "image/png",
+            bytes: create_test_png(10, 10),
+        };
+        assert!(
+            cache
+                .insert(DeviceId::lan("cam1"), AlarmId::new("a"), &img, &ctx)
+                .is_some()
+        );
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 10 * 10 * 4);
+    }
+
+    #[test]
+    fn inserting_the_same_key_twice_does_not_double_count() {
+        let ctx = egui::Context::default();
+        let mut cache = PictureCache::new(10_000);
+        let px = ThumbPixels {
+            size: [2, 2],
+            rgba: std::sync::Arc::from(vec![0u8; 16]),
+        };
+        let (d, a) = (DeviceId::lan("cam1"), AlarmId::new("a"));
+        let _first = cache.insert_pixels(d.clone(), a.clone(), &px, &ctx);
+        let _second = cache.insert_pixels(d.clone(), a.clone(), &px, &ctx);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 16);
+        cache.remove(&d, &a);
+        assert_eq!(cache.bytes(), 0);
     }
 
     // Helper to create a small valid PNG

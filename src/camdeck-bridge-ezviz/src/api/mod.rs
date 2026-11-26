@@ -19,6 +19,7 @@ use serde_json::Value;
 
 pub mod fake;
 pub mod http;
+mod picture_crypto;
 mod region;
 mod wire;
 

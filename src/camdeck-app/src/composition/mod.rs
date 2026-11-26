@@ -764,6 +764,39 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 n.send(Msg::AlarmPictureLoaded(dev_id, alarm_id, res, index));
             });
         }
+        Effect::FetchAlarmThumb(dev_id, alarm_id) => {
+            // List preview: fetch (and decrypt, in the bridge), then downscale off the UI and
+            // async threads so only the small RGBA copy reaches the state.
+            let target_dev = rt.tiles.cloud.find(&dev_id);
+            let n = n.clone();
+            rt.handle.spawn(async move {
+                let fetched = match target_dev.as_ref().and_then(|d| d.events()) {
+                    Some(ev) => ev.picture(&alarm_id).await,
+                    None => Err(Error::Internal("no event source".into())),
+                };
+                let res = match fetched {
+                    Ok(img) => {
+                        let decoded = tokio::task::spawn_blocking(move || {
+                            crate::picture_cache::decode_thumbnail(
+                                &img,
+                                crate::picture_cache::LIST_THUMB_MAX,
+                            )
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        decoded.ok_or(crate::state::ThumbFailure::Failed)
+                    }
+                    Err(Error::Auth { .. }) => Err(crate::state::ThumbFailure::Locked),
+                    Err(e) => {
+                        // Kind only: the error text could carry request details.
+                        tracing::debug!(kind = crate::i18n::error_kind(&e), "alarm preview failed");
+                        Err(crate::state::ThumbFailure::Failed)
+                    }
+                };
+                n.send(Msg::AlarmThumbLoaded(dev_id, alarm_id, res));
+            });
+        }
         Effect::FetchPrevPicture(dev_id, alarm_id) => {
             // `alarms` is newest-first; the alarms with a picture for this device, in the
             // same order, are what the viewer's prev/next buttons page through. "Prev" (older)
