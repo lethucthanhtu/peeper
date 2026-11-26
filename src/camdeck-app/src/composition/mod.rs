@@ -110,7 +110,8 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         };
     let decode = state.settings.decode;
     let gpu = rt.ensure_gpu(decode);
-    let stream = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
+    // Every tile opens on the main stream; a chosen sub stream is tried in the background.
+    let chosen = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
     rt.tiles.devices.insert(id.clone(), dev.clone());
     if let Some(lan) = lan_dev {
         if needs_probe(&lan.capabilities(), lan.ptz_probe_failed()) {
@@ -133,9 +134,12 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
             ));
         }
     }
-    let Some(opener) = rt.tiles.opener(&id, stream) else {
+    let Some(opener) = rt.tiles.opener(&id, StreamId::Main) else {
         return;
     };
+    let upgrade = (chosen != StreamId::Main)
+        .then(|| rt.tiles.opener(&id, chosen.clone()))
+        .flatten();
     let slot = Arc::new(FrameSlot::default());
     let snap: Arc<dyn Snapshot> = Arc::new(DeviceSnapshot(dev));
     let _enter = rt.handle.enter();
@@ -151,6 +155,9 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         slot.clone(),
         rt.repaint.clone(),
     );
+    if let Some(o) = upgrade {
+        handle.switch_stream_to(o, chosen);
+    }
     rt.tiles.watches.insert(id.clone(), handle.state());
     rt.tiles.slots.insert(id.clone(), slot);
     rt.tiles.handles.insert(id, Arc::new(handle));
@@ -270,11 +277,18 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 return;
             };
             rt.tiles.ephemeral.insert(id.clone(), secret);
-            let stream = h.state().borrow().stream.clone();
-            if let Some(o) = rt.tiles.opener(&id, stream.clone()) {
-                h.switch_stream_to(o, stream);
-                h.retry();
+            // New openers for the main stream the tile opens on and the stream it wants.
+            let Some(main) = rt.tiles.opener(&id, StreamId::Main) else {
+                return;
+            };
+            h.switch_stream_to(main, StreamId::Main);
+            let chosen = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
+            if chosen != StreamId::Main
+                && let Some(o) = rt.tiles.opener(&id, chosen.clone())
+            {
+                h.switch_stream_to(o, chosen);
             }
+            h.retry();
         }
         Effect::Ptz(id, cmd) => match cmd {
             crate::state::PtzCmd::SavePreset(name) => {

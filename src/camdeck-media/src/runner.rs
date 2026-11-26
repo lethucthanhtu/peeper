@@ -6,6 +6,11 @@
 //! status and its own stall timer into machine [`Event`]s and executes the [`Action`]s.
 //! Make-before-break: the second pipeline decodes without a slot; on its first frame it
 //! takes the tile's slot and the old one lets go, so the UI's slot never changes.
+//!
+//! Main first: every (re)open plays the stream the tile was spawned with (its home stream,
+//! main). A switch to another stream is an upgrade tried in the background while the home
+//! stream plays, [`UPGRADE_TRIES`] times [`UPGRADE_PAUSE`] apart; it swaps in on its first
+//! frame and the tile stays on the home stream when every try fails.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -39,6 +44,10 @@ pub const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the runner checks for stalls (and GPU housekeeping, every
 /// [`HOUSEKEEPING_INTERVAL`]).
 const POLL: Duration = Duration::from_secs(1);
+/// Background tries per live session for a stream other than the home stream.
+pub const UPGRADE_TRIES: u32 = 3;
+/// Pause between two background tries.
+pub const UPGRADE_PAUSE: Duration = Duration::from_secs(3);
 /// Default tile size until the UI sets one.
 const DEFAULT_TARGET: TileSize = TileSize { w: 640, h: 360 };
 
@@ -191,6 +200,8 @@ impl TileRunner {
             expires_tick: None,
             hint: None,
             stream: StreamId::Main,
+            home_stream: StreamId::Main,
+            want: None,
             view_tx,
             ctrl: ctrl_rx,
             ui: ui_rx,
@@ -385,6 +396,16 @@ struct Pending {
     kind: PendingKind,
 }
 
+/// A stream other than the home stream that the UI asked for.
+struct Want {
+    opener: Arc<dyn SourceOpener>,
+    stream: StreamId,
+    /// Tries in the current live session.
+    tries: u32,
+    /// When the next try may start, after a failed one.
+    next_at: Option<Instant>,
+}
+
 enum Wake {
     Ctrl(Option<Ctrl>),
     /// The UI's visibility or tile size changed (`false`: the handle is gone).
@@ -424,7 +445,11 @@ struct Runner {
     ticks: Vec<Instant>,
     expires_tick: Option<Instant>,
     hint: Option<Hint>,
+    /// The stream playing now (shown in the view).
     stream: StreamId,
+    /// The stream `opener` plays; every (re)open starts on it.
+    home_stream: StreamId,
+    want: Option<Want>,
     view_tx: watch::Sender<TileView>,
     ctrl: mpsc::UnboundedReceiver<Ctrl>,
     ui: watch::Receiver<Ui>,
@@ -474,7 +499,13 @@ impl Runner {
         poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
         // A Close that arrived during the first open has already closed the tile.
         while self.state != State::Closed {
-            let next = self.ticks.iter().copied().chain(self.expires_tick).min();
+            let next = self
+                .ticks
+                .iter()
+                .copied()
+                .chain(self.expires_tick)
+                .chain(self.upgrade_at())
+                .min();
             let cur_rx = self
                 .cur
                 .as_mut()
@@ -675,30 +706,100 @@ impl Runner {
         }
     }
 
+    /// A switch to the home stream (or a new opener for it) applies now: make-before-break
+    /// when another stream is playing, a restart while opening. Any other stream becomes the
+    /// [`Want`] that [`Self::try_upgrade`] tries in the background.
     async fn switch(&mut self, opener: Arc<dyn SourceOpener>, stream: Option<StreamId>) {
+        let stream = stream.unwrap_or_else(|| self.stream.clone());
+        if matches!(
+            self.pending.as_ref().map(|p| &p.kind),
+            Some(PendingKind::Switch(_))
+        ) && let Some(p) = self.pending.take()
+        {
+            close_session(p.s);
+        }
+        if stream != self.home_stream {
+            self.want = Some(Want {
+                opener,
+                stream,
+                tries: 0,
+                next_at: None,
+            });
+            return;
+        }
+        self.want = None;
+        self.opener = opener;
         let live = matches!(self.state, State::Live { .. }) && self.cur.is_some();
         if live {
-            if let Some(p) = self.pending.take() {
-                close_session(p.s);
+            if self.stream == self.home_stream {
+                return;
             }
+            let opener = self.opener.clone();
             match self.open_session(&opener, true).await {
                 Ok(s) => {
                     self.pending = Some(Pending {
                         s,
-                        kind: PendingKind::Switch(stream),
+                        kind: PendingKind::Switch(Some(stream)),
                     });
                 }
                 Err(_) => tracing::debug!("stream switch failed to open; keeping the old stream"),
             }
             return;
         }
-        // Not live: the next open uses the new stream; an opening session restarts on it.
-        self.opener = opener;
-        if let Some(s) = stream {
-            self.stream = s;
-        }
         if matches!(self.state, State::Opening { .. }) {
             self.execute(Action::Open).await;
+        }
+    }
+
+    /// When the next background try is due, if one can run.
+    fn upgrade_at(&self) -> Option<Instant> {
+        let live = matches!(self.state, State::Live { .. }) && self.pending.is_none();
+        self.want.as_ref().and_then(|w| w.next_at).filter(|_| live)
+    }
+
+    /// Starts one background try of the wanted stream while the tile is live on another.
+    /// Returns whether it did anything.
+    async fn try_upgrade(&mut self) -> bool {
+        let ready = matches!(self.state, State::Live { .. })
+            && self.cur.is_some()
+            && self.pending.is_none();
+        let now = Instant::now();
+        let Some(w) = self.want.as_mut() else {
+            return false;
+        };
+        if !ready
+            || w.stream == self.stream
+            || w.tries >= UPGRADE_TRIES
+            || w.next_at.is_some_and(|t| t > now)
+        {
+            return false;
+        }
+        w.tries += 1;
+        w.next_at = None;
+        let (opener, stream, n) = (w.opener.clone(), w.stream.clone(), w.tries);
+        tracing::debug!(attempt = n, stream = ?stream, "trying the wanted stream in the background");
+        match self.open_session(&opener, true).await {
+            Ok(s) => {
+                self.pending = Some(Pending {
+                    s,
+                    kind: PendingKind::Switch(Some(stream)),
+                });
+            }
+            Err(None) => {}
+            Err(Some(_)) => self.upgrade_failed(),
+        }
+        true
+    }
+
+    /// A background try failed: wait before the next one, or give up for this live session.
+    fn upgrade_failed(&mut self) {
+        if let Some(w) = self.want.as_mut() {
+            if w.tries >= UPGRADE_TRIES {
+                tracing::info!(stream = ?w.stream, tries = w.tries, "wanted stream failed; staying on the home stream");
+                w.next_at = None;
+            } else {
+                w.next_at = Some(Instant::now() + UPGRADE_PAUSE);
+            }
         }
     }
 
@@ -777,6 +878,7 @@ impl Runner {
                 if let Some(p) = self.pending.take() {
                     close_session(p.s);
                 }
+                self.upgrade_failed();
             }
             None => {}
         }
@@ -795,10 +897,11 @@ impl Runner {
         }
         // The new stream may carry another codec, or none.
         self.audio.reset_stream();
-        if let PendingKind::Switch(stream) = p.kind {
-            self.opener = p.s.opener.clone();
-            if let Some(stream) = stream {
-                self.stream = stream;
+        // The home opener stays: a later reopen starts on the home stream again.
+        if let PendingKind::Switch(Some(stream)) = p.kind {
+            self.stream = stream;
+            if let Some(w) = self.want.as_mut() {
+                w.next_at = None;
             }
         }
         self.arm_expiry(p.s.expires_at);
@@ -879,10 +982,13 @@ impl Runner {
                 self.deferred.clear();
                 break;
             }
-            let Some((opener, stream)) = self.deferred.pop_front() else {
+            if let Some((opener, stream)) = self.deferred.pop_front() {
+                self.switch(opener, stream).await;
+                continue;
+            }
+            if !self.try_upgrade().await {
                 break;
-            };
-            self.switch(opener, stream).await;
+            }
         }
         self.publish();
     }
@@ -908,6 +1014,12 @@ impl Runner {
                     close_session(s);
                 }
                 self.expires_tick = None;
+                // A (re)open plays the home stream; the wanted one is tried again once live.
+                self.stream = self.home_stream.clone();
+                if let Some(w) = self.want.as_mut() {
+                    w.tries = 0;
+                    w.next_at = None;
+                }
                 let opener = self.opener.clone();
                 match self.open_session(&opener, false).await {
                     Ok(s) => {
@@ -923,7 +1035,11 @@ impl Runner {
                 if let Some(p) = self.pending.take() {
                     close_session(p.s);
                 }
-                let opener = self.opener.clone();
+                // Refresh the stream that plays, not the home one.
+                let opener = self
+                    .cur
+                    .as_ref()
+                    .map_or_else(|| self.opener.clone(), |s| s.opener.clone());
                 match self.open_session(&opener, true).await {
                     Ok(s) => {
                         self.pending = Some(Pending {
@@ -992,11 +1108,12 @@ impl Runner {
                                 self.queue.push_front(Event::Close);
                                 return Err(None);
                             }
-                            Some(Ctrl::Switch(o, stream)) if !pending => {
+                            Some(Ctrl::Switch(o, stream))
+                                if !pending
+                                    && stream.as_ref().is_none_or(|s| *s == self.home_stream) =>
+                            {
                                 self.opener = o.clone();
-                                if let Some(s) = stream {
-                                    self.stream = s;
-                                }
+                                self.want = None;
                                 break Step::Restart(o);
                             }
                             Some(c) => self.apply_ctrl(c),
@@ -1297,13 +1414,21 @@ mod tests {
         .expect("snapshot is answered while the open hangs");
         assert!(snap.is_err());
 
-        // A stream switch sent mid-open restarts the open on the new opener at once.
+        // A switch to another stream mid-open waits: the tile opens its home stream first.
+        let sub = FakeOpener::hanging();
+        rig.handle.switch_stream_to(sub.clone(), StreamId::Sub);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(opener.cancelled.load(Ordering::SeqCst), 0);
+        assert_eq!(sub.started.load(Ordering::SeqCst), 0);
+        assert_eq!(view.borrow().stream, StreamId::Main);
+
+        // A new opener for the home stream restarts the open on it at once.
         let second = FakeOpener::hanging();
-        rig.handle.switch_stream_to(second.clone(), StreamId::Sub);
+        rig.handle.switch_stream_to(second.clone(), StreamId::Main);
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert_eq!(opener.cancelled.load(Ordering::SeqCst), 1);
         assert_eq!(second.started.load(Ordering::SeqCst), 1);
-        assert_eq!(view.borrow().stream, StreamId::Sub);
+        assert_eq!(view.borrow().stream, StreamId::Main);
 
         rig.handle.close();
         wait_closed(&mut view, Duration::from_secs(1)).await;
@@ -1494,6 +1619,128 @@ mod tests {
             healthy_since: now,
         };
         (runner, handle, rig, id)
+    }
+
+    /// Opens at once, or fails at once.
+    struct QuickOpener {
+        fail: bool,
+        started: AtomicUsize,
+    }
+
+    impl QuickOpener {
+        fn new(fail: bool) -> Arc<Self> {
+            Arc::new(Self {
+                fail,
+                started: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl SourceOpener for QuickOpener {
+        fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+            Box::pin(async move {
+                self.started.fetch_add(1, Ordering::SeqCst);
+                if self.fail {
+                    return Err(Error::Offline { device: None });
+                }
+                Ok(StreamSession {
+                    id: SessionId::new("quick-session"),
+                    source: SourceDescriptor::Http {
+                        kind: camdeck_core::caps::HttpKind::Mjpeg,
+                        url: url::Url::parse("http://127.0.0.1/quick").unwrap(),
+                        expires_at: None,
+                    },
+                })
+            })
+        }
+
+        fn close<'a>(&'a self, _session: &'a SessionId) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_sub_stream_is_tried_three_times_then_the_tile_stays_on_main() {
+        let (mut runner, _handle, _rig, _id) = live_runner().await;
+        let sub = QuickOpener::new(true);
+        runner.switch(sub.clone(), Some(StreamId::Sub)).await;
+        runner.settle().await;
+        assert_eq!(sub.started.load(Ordering::SeqCst), 1);
+        assert!(runner.upgrade_at().is_some(), "the next try waits");
+
+        // The next try is not due before the pause ends.
+        tokio::time::advance(UPGRADE_PAUSE / 2).await;
+        runner.settle().await;
+        assert_eq!(sub.started.load(Ordering::SeqCst), 1);
+
+        for n in 2..=UPGRADE_TRIES {
+            tokio::time::advance(UPGRADE_PAUSE).await;
+            runner.settle().await;
+            assert_eq!(sub.started.load(Ordering::SeqCst), n as usize);
+        }
+        tokio::time::advance(UPGRADE_PAUSE * 10).await;
+        runner.settle().await;
+        assert_eq!(
+            sub.started.load(Ordering::SeqCst),
+            UPGRADE_TRIES as usize,
+            "no more tries in this live session"
+        );
+        assert_eq!(runner.upgrade_at(), None);
+        assert_eq!(runner.stream, StreamId::Main);
+        assert!(matches!(runner.state, State::Live { .. }));
+        assert!(runner.cur.is_some(), "the main stream kept playing");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sub_stream_that_opens_swaps_in_and_a_reopen_starts_on_main_again() {
+        let (mut runner, _handle, _rig, _id) = live_runner().await;
+        let sub = QuickOpener::new(false);
+        runner.switch(sub.clone(), Some(StreamId::Sub)).await;
+        runner.settle().await;
+        assert_eq!(sub.started.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            runner.pending.as_ref().map(|p| &p.kind),
+            Some(PendingKind::Switch(Some(StreamId::Sub)))
+        ));
+        assert_eq!(
+            runner.stream,
+            StreamId::Main,
+            "main plays until the first frame"
+        );
+
+        runner.commit_pending();
+        assert_eq!(runner.stream, StreamId::Sub);
+        assert_eq!(runner.home_stream, StreamId::Main);
+        runner.settle().await;
+        assert_eq!(sub.started.load(Ordering::SeqCst), 1, "no try while on sub");
+
+        // A reopen plays main and tries sub again with a fresh budget.
+        let w = runner.want.as_mut().unwrap();
+        w.tries = UPGRADE_TRIES;
+        runner.state = State::Opening {
+            since: std::time::Instant::now(),
+        };
+        runner.execute(Action::Open).await;
+        assert_eq!(runner.stream, StreamId::Main);
+        assert_eq!(runner.want.as_ref().unwrap().tries, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switching_back_to_main_drops_the_wanted_stream() {
+        let (mut runner, _handle, _rig, _id) = live_runner().await;
+        let sub = QuickOpener::new(true);
+        runner.switch(sub.clone(), Some(StreamId::Sub)).await;
+        runner.settle().await;
+        assert!(runner.want.is_some());
+
+        runner
+            .switch(QuickOpener::new(false), Some(StreamId::Main))
+            .await;
+        assert!(runner.want.is_none());
+        assert!(runner.pending.is_none(), "already on main: nothing to open");
+        tokio::time::advance(UPGRADE_PAUSE * 2).await;
+        runner.settle().await;
+        assert_eq!(sub.started.load(Ordering::SeqCst), 1);
     }
 
     fn drain_ctrl(runner: &mut Runner) {
