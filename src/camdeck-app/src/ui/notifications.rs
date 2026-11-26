@@ -112,6 +112,43 @@ pub fn decode_alarm_image(image: &Image) -> Option<egui::ColorImage> {
     ))
 }
 
+/// What a click on an alarm row does: mark it read, then open its recording at the alarm time
+/// (which starts playing on its own), or the picture when the camera has no playback.
+fn open_alarm_msgs(
+    state: &AppState,
+    alarm: &crate::state::AlarmView,
+    has_playback: bool,
+) -> Vec<Msg> {
+    let mut msgs = vec![Msg::MarkAlarmRead(alarm.id.clone())];
+    if has_playback {
+        let at = alarm
+            .at
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        msgs.push(Msg::OpenPlaybackAt(
+            alarm.device_id.clone(),
+            alarm.id.clone(),
+            at,
+        ));
+    } else if alarm.has_picture {
+        // Index among this device's picture-bearing alarms, matching the order the composition
+        // root uses for prev/next.
+        let index = state
+            .notifications
+            .alarms
+            .iter()
+            .filter(|a| a.device_id == alarm.device_id && a.has_picture)
+            .position(|a| a.id == alarm.id);
+        msgs.push(Msg::FetchAlarmPicture(
+            alarm.device_id.clone(),
+            alarm.id.clone(),
+            index,
+        ));
+    }
+    msgs
+}
+
 /// Renders the notification centre dropdown panel anchored under the toolbar bell.
 pub fn show_panel(
     ctx: &egui::Context,
@@ -524,30 +561,7 @@ pub fn show_panel(
                         Sense::click(),
                     );
                     if row_sense.clicked() {
-                        msgs.push(Msg::MarkAlarmRead(alarm.id.clone()));
-                        if has_pb {
-                            let (day, day_start_unix) = super::playback::day_of_time(alarm.at);
-                            msgs.push(Msg::CloseNotificationCenter);
-                            msgs.push(Msg::OpenPlayback {
-                                device: alarm.device_id.clone(),
-                                day,
-                                day_start_unix,
-                            });
-                        } else if alarm.has_picture {
-                            // Index among this device's picture-bearing alarms, matching the
-                            // order the composition root uses for prev/next.
-                            let index = state
-                                .notifications
-                                .alarms
-                                .iter()
-                                .filter(|a| a.device_id == alarm.device_id && a.has_picture)
-                                .position(|a| a.id == alarm.id);
-                            msgs.push(Msg::FetchAlarmPicture(
-                                alarm.device_id.clone(),
-                                alarm.id.clone(),
-                                index,
-                            ));
-                        }
+                        msgs.extend(open_alarm_msgs(state, alarm, has_pb));
                     }
                 }
             }
@@ -744,6 +758,27 @@ mod tests {
             state.notifications.alarms.push(a);
         }
         (state, tiles, home)
+    }
+
+    #[test]
+    fn clicking_an_alarm_opens_its_playback_at_the_alarm_time() {
+        let (mut state, _tiles, _home) = linked_state();
+        let mut a = state.notifications.alarms[0].clone();
+        a.at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_001_200);
+        a.has_picture = true;
+        state.notifications.alarms[0] = a.clone();
+        let msgs = open_alarm_msgs(&state, &a, true);
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::MarkAlarmRead(_), Msg::OpenPlaybackAt(d, id, 1_700_001_200)]
+                if d == &a.device_id && id == &a.id
+        ));
+        // No playback: falls back to the picture viewer.
+        let msgs = open_alarm_msgs(&state, &a, false);
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::MarkAlarmRead(_), Msg::FetchAlarmPicture(_, _, Some(0))]
+        ));
     }
 
     #[test]

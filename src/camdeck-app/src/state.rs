@@ -891,6 +891,25 @@ fn push_quick_failed_banner(state: &mut AppState) {
     }
 }
 
+/// Starts the recording around the alarm once both the day's segments and the alarm time are
+/// known, so opening a notification plays right away. Does nothing when something already plays,
+/// the list is not ready, or no recording is at (or within five minutes of) the alarm.
+fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
+    let Some(pb) = &state.playback else {
+        return Vec::new();
+    };
+    if pb.status != PlaybackStatus::Ready || pb.playing.is_some() {
+        return Vec::new();
+    }
+    let Some((from_unix, to_unix)) = pb
+        .alarm_unix
+        .and_then(|t| crate::ui::playback::target_at_time(&pb.segments, t))
+    else {
+        return Vec::new();
+    };
+    update(state, Msg::PlaybackPlay { from_unix, to_unix })
+}
+
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::AddCamera(cam) => {
@@ -1506,6 +1525,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     segs.sort_unstable();
                     pb.segments = segs;
                     pb.status = PlaybackStatus::Ready;
+                    return autoplay_alarm(state);
                 }
                 Err(PlaybackListError::Unsupported) => {
                     pb.segments.clear();
@@ -1554,7 +1574,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if let Some(pb) = state.playback.as_mut() {
                 pb.alarm_unix = Some(t);
             }
-            Vec::new()
+            // The segments may have arrived first.
+            autoplay_alarm(state)
         }
         Msg::PlaybackSnapshot => {
             if state.playback.as_ref().is_some_and(|p| p.playing.is_some()) {
@@ -2803,6 +2824,83 @@ mod tests {
                 result: Ok(vec![(1_700_001_000, 1_700_002_000)]),
             },
         );
+    }
+
+    fn open_unlisted(st: &mut AppState, id: &DeviceId) {
+        update(
+            st,
+            Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            },
+        );
+    }
+
+    fn loaded(request_id: u64, segs: Vec<(i64, i64)>) -> Msg {
+        Msg::PlaybackSegmentsLoaded {
+            request_id,
+            result: Ok(segs),
+        }
+    }
+
+    #[test]
+    fn an_alarm_opened_before_the_list_plays_when_the_list_arrives() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_unlisted(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_001_200));
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+        let fx = update(&mut st, loaded(1, vec![(1_700_001_000, 1_700_002_000)]));
+        assert!(matches!(
+            fx.last(),
+            Some(Effect::PlaybackOpen { from_unix: 1_700_001_200, to_unix: 1_700_002_000, .. })
+        ));
+        assert_eq!(
+            st.playback.as_ref().unwrap().playing,
+            Some((1_700_001_200, 1_700_002_000))
+        );
+    }
+
+    #[test]
+    fn an_alarm_arriving_after_the_list_plays_at_once() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+        let fx = update(&mut st, Msg::PlaybackAlarm(1_700_001_200));
+        assert!(matches!(fx.last(), Some(Effect::PlaybackOpen { .. })));
+        // A second alarm message does not restart what already plays.
+        assert!(update(&mut st, Msg::PlaybackAlarm(1_700_001_300)).is_empty());
+    }
+
+    #[test]
+    fn an_alarm_between_recordings_snaps_forward_and_far_ones_do_not_play() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_unlisted(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_000_900));
+        update(&mut st, loaded(1, vec![(1_700_001_000, 1_700_002_000)]));
+        assert_eq!(
+            st.playback.as_ref().unwrap().playing,
+            Some((1_700_001_000, 1_700_002_000))
+        );
+
+        open_unlisted(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_050_000));
+        let fx = update(&mut st, loaded(2, vec![(1_700_001_000, 1_700_002_000)]));
+        assert!(fx.is_empty());
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
+    }
+
+    #[test]
+    fn no_alarm_means_no_autoplay() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_unlisted(&mut st, &id);
+        let fx = update(&mut st, loaded(1, vec![(1_700_001_000, 1_700_002_000)]));
+        assert!(fx.is_empty());
+        assert!(st.playback.as_ref().unwrap().playing.is_none());
     }
 
     #[test]
