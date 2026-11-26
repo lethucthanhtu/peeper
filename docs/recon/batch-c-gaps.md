@@ -6,7 +6,7 @@ Owner approved batches A → B → C → F → D → E. A and B are merged. This
 - `events.picture` RPC exists in bridge protocol (bp §8).
 - `EventCaps::kinds` advertises alarm kinds.
 - `WireAlarm::has_picture` flag on each alarm.
-- EZVIZ HTTP `alarm_picture_impl` fetches ≤ 2 MB JPEG/PNG via authenticated GET; AES-128-ECB decrypt with device verification code to be implemented in this batch.
+- EZVIZ HTTP `alarm_picture_impl` fetches ≤ 2 MB JPEG/PNG via authenticated GET; decrypt of the `hikencodepicture` envelope (md5 hash check + AES-128-CBC) with the device verification code.
 - Imou `AlarmRecord::pic_url` stores the cloud thumbnail URL from the alarm list.
 - Windows toast XML already supports `<image src="file:///...">` (`notify_toast.rs`).
 - Notification centre panel exists (`ui/notifications.rs`), shows alarms with a camera icon when `has_picture`, click opens a picture viewer modal (prev/next not implemented).
@@ -20,7 +20,7 @@ Owner approved batches A → B → C → F → D → E. A and B are merged. This
 | In-memory LRU cache with byte cap for decoded thumbnails (no disk cache unless encrypted at rest) | New `PictureCache` in `camdeck-app` |
 | Toast thumbnail: write decoded bytes to temp file, reference via `file://` in toast XML (existing toast supports it) | `notify_toast.rs` + composition |
 | Picture viewer: prev/next arrows, "Xem lại" (Playback at that time) when device has `playback` capability | `ui/notifications.rs` picture viewer section |
-| EZVIZ encrypted pictures: decrypt in bridge with verification code (AES-128-ECB), never log bytes/URLs | Implemented in `alarm_picture_impl`: non-image replies are decrypted with the device verification code carried on `events.picture`'s `key` param |
+| EZVIZ encrypted pictures: decrypt in bridge with verification code (`hikencodepicture` envelope, AES-128-CBC), never log bytes/URLs | Implemented in `alarm_picture_impl`: non-image replies are decrypted with the device verification code carried on `events.picture`'s `key` param |
 | Imou: use `pic_url` from alarm list directly (no extra decrypt) | Already stored in `AlarmRecord` |
 
 ## 3. Defence mode (arm/disarm)
@@ -44,7 +44,7 @@ UI: Small global control in header (one tap Away/Home) + per-camera state in Mor
 ## 5. Tests required (wiremock)
 
 - EZVIZ `alarms` paging + cursor, success + error
-- EZVIZ `alarm_picture` fetch + 2 MB cap + AES-128-ECB decrypt vectors (fake key)
+- EZVIZ `alarm_picture` fetch + 2 MB cap + envelope decrypt vectors (fake key)
 - EZVIZ `switchDefenceMode` POST `{groupId, mode}` success + 2009 (device offline)
 - EZVIZ `defence/plan2` GET success + error
 - Imou `alarms` list + `pic_url` presence

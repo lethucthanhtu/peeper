@@ -573,7 +573,7 @@ async fn alarm_picture_refuses_over_2mb() {
     server.verify().await;
 }
 
-/// Creates a minimal JPEG (4x2 grey) and encrypts it with AES-128-ECB using the given key.
+/// Creates a minimal JPEG (4x2 grey) and encrypts it into the EZVIZ envelope.
 fn encrypt_jpeg_with_key(key: &str) -> Vec<u8> {
     // Minimal JPEG: 4x2 grey image
     let jpeg = vec![
@@ -601,30 +601,42 @@ fn encrypt_jpeg_with_key(key: &str) -> Vec<u8> {
         0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFF, 0xD9,
     ];
 
-    // Derive key (same as derive_aes128_ecb_key)
-    let mut aes_key = [0u8; 16];
-    let key_bytes = key.as_bytes();
-    let n = key_bytes.len().min(16);
-    aes_key[..n].copy_from_slice(&key_bytes[..n]);
-
-    // Encrypt with AES-128-ECB
+    // EZVIZ envelope: marker, md5hex(md5hex(code)), AES-128-CBC (PKCS7, IV "01234567" + 8 zeros).
     use aes::Aes128;
     use aes::cipher::generic_array::GenericArray;
     use aes::cipher::{BlockEncrypt, KeyInit};
+    use md5::{Digest, Md5};
 
-    let cipher = Aes128::new(GenericArray::from_slice(&aes_key));
-    let mut encrypted = jpeg.clone();
-    let num_blocks = encrypted.len() / 16;
-    for i in 0..num_blocks {
-        let start = i * 16;
-        let end = start + 16;
-        cipher.encrypt_block(GenericArray::from_mut_slice(&mut encrypted[start..end]));
+    fn md5_hex(input: &[u8]) -> String {
+        Md5::digest(input)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
-    encrypted
+    let mut aes_key = [0u8; 16];
+    let n = key.len().min(16);
+    aes_key[..n].copy_from_slice(&key.as_bytes()[..n]);
+    let cipher = Aes128::new(GenericArray::from_slice(&aes_key));
+    let pad = 16 - jpeg.len() % 16;
+    let mut data = jpeg;
+    data.extend(std::iter::repeat_n(pad as u8, pad));
+    let mut out = b"hikencodepicture".to_vec();
+    out.extend(md5_hex(md5_hex(key.as_bytes()).as_bytes()).as_bytes());
+    let mut prev: [u8; 16] = *b"01234567        ";
+    for chunk in data.chunks_exact(16) {
+        let mut block = GenericArray::clone_from_slice(chunk);
+        for (b, p) in block.iter_mut().zip(prev.iter()) {
+            *b ^= p;
+        }
+        cipher.encrypt_block(&mut block);
+        out.extend_from_slice(&block);
+        prev.copy_from_slice(&block);
+    }
+    out
 }
 
 #[tokio::test]
-async fn alarm_picture_decrypts_aes128_ecb_with_verification_code() {
+async fn alarm_picture_decrypts_envelope_with_verification_code() {
     let server = MockServer::start().await;
     let key = "ABCDEF";
     let encrypted_jpeg = encrypt_jpeg_with_key(key);
@@ -647,6 +659,8 @@ async fn alarm_picture_decrypts_aes128_ecb_with_verification_code() {
         .await
         .unwrap();
     assert_eq!(pic.mime, "image/jpeg");
+    assert_eq!(&pic.bytes[..3], &[0xFF, 0xD8, 0xFF]);
+    assert_eq!(pic.bytes.last(), Some(&0xD9));
     server.verify().await;
 }
 

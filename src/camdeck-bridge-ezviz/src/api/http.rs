@@ -9,9 +9,6 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use aes::Aes128;
-use aes::cipher::generic_array::GenericArray;
-use aes::cipher::{BlockDecrypt, KeyInit};
 use camdeck_bridge::proto::methods::SecretValue;
 use md5::{Digest, Md5};
 use reqwest::header::HeaderValue;
@@ -21,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::picture_crypto;
 use super::region;
 use super::wire::{
     LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, cloud_message, key_names,
@@ -679,33 +677,6 @@ impl HttpApi {
             .collect())
     }
 
-    /// Derives an AES-128-ECB key from a device verification code.
-    /// The key is the ASCII bytes of the code, zero-padded or truncated to 16 bytes.
-    /// This matches pyEzvizApi and helpers/ezviz-cas/src/crypto.rs:StreamKey::from_code.
-    fn derive_aes128_ecb_key(code: &str) -> [u8; 16] {
-        let mut key = [0u8; 16];
-        let bytes = code.as_bytes();
-        let n = bytes.len().min(16);
-        key[..n].copy_from_slice(&bytes[..n]);
-        key
-    }
-
-    /// Attempts AES-128-ECB decryption of the given bytes with the provided key.
-    /// Returns the decrypted bytes if successful, or the original bytes if decryption
-    /// doesn't produce a valid image (PNG/JPEG).
-    fn try_decrypt_aes128_ecb(bytes: &[u8], key: &[u8; 16]) -> Vec<u8> {
-        let cipher = Aes128::new(GenericArray::from_slice(key));
-        let mut decrypted = bytes.to_vec();
-        // Decrypt whole 16-byte blocks only
-        let num_blocks = decrypted.len() / 16;
-        for i in 0..num_blocks {
-            let start = i * 16;
-            let end = start + 16;
-            cipher.decrypt_block(GenericArray::from_mut_slice(&mut decrypted[start..end]));
-        }
-        decrypted
-    }
-
     /// Fetches an alarm's still picture. Same authenticated-`GET`-with-session-header
     /// pattern as every other call; whether the real cloud instead wants a signed
     /// one-time URL is **Unknown** without a live account (recon §2).
@@ -761,17 +732,17 @@ impl HttpApi {
         // 4. status == 200, body is not an image and not an EZVIZ error JSON.
         // If we have a key, try decrypting.
         if let Some(secret_value) = key {
-            let verification_code = secret_value.secret;
-            let aes_key = Self::derive_aes128_ecb_key(&verification_code);
-            let decrypted = Self::try_decrypt_aes128_ecb(&bytes, &aes_key);
-            if let Some(mime) = image_mime(&decrypted) {
-                return Ok(AlarmPicture {
-                    mime,
-                    bytes: decrypted,
-                });
-            }
-            // Decryption didn't produce a valid image - wrong key or not encrypted
-            return Err(ApiError::EncryptionKeyWrong);
+            return match picture_crypto::decrypt_picture(&bytes, &secret_value.secret) {
+                Ok(plain) => match image_mime(&plain) {
+                    Some(mime) => Ok(AlarmPicture { mime, bytes: plain }),
+                    None => Err(ApiError::EncryptionKeyWrong),
+                },
+                // Not the envelope format: nothing a code could open.
+                Err(picture_crypto::CryptoError::NotEncrypted) => Err(ApiError::Protocol(
+                    "alarm picture is neither an image nor an encrypted picture".into(),
+                )),
+                Err(picture_crypto::CryptoError::WrongCode) => Err(ApiError::EncryptionKeyWrong),
+            };
         }
 
         // 5. No key provided and not a valid image - encryption key missing
