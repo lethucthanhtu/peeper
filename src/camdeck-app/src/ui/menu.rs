@@ -1,0 +1,270 @@
+//! Anchored tile menus: one fixed width, one scroll cap, one set of section parts.
+//!
+//! The "More" menu of a tile (and any entry added to it later) goes through [`anchored`], so
+//! it has the same width on every tile, never outgrows the window, scrolls when the window is
+//! short, and closes on Escape or an outside click. [`heading`] and [`segmented`] are the
+//! shared building blocks of its sections.
+
+use eframe::egui::{self, CornerRadius, RichText, Stroke};
+
+use super::modal;
+use super::theme::{self, radius, space, text};
+
+/// Preferred content width of a tile menu, in points.
+pub const WIDTH: f32 = 264.0;
+/// The narrowest a tile menu is squeezed to in a very small window.
+const MIN_WIDTH: f32 = 168.0;
+/// Frame margin and stroke egui adds around the menu content, per side pair.
+const FRAME_PAD: f32 = 18.0;
+
+/// Content width of a tile menu in a viewport `viewport_w` points wide: [`WIDTH`], or less
+/// when the window is too narrow to hold it with a small margin on both sides.
+pub fn width_for(viewport_w: f32) -> f32 {
+    if viewport_w <= 0.0 {
+        return WIDTH;
+    }
+    (viewport_w - 2.0 * space::SM - FRAME_PAD).clamp(MIN_WIDTH.min(WIDTH), WIDTH)
+}
+
+/// Shows a menu popup under `anchor` and returns what `add` returned while it is open.
+///
+/// The content is exactly [`width_for`] wide (egui sizes a menu from its widest child, which
+/// let a scroll area stretch it to the default 600 point area width), so the popup is
+/// measured right on the first frame and egui can pick the side that fits the window.
+pub fn anchored<R>(
+    anchor: &egui::Response,
+    id: egui::Id,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let popup = egui::Popup::menu(anchor)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    sized(popup, &anchor.ctx, id.with("scroll"), WIDTH, add)
+}
+
+/// Width of a plain pick list (empty-slot camera choice, right-click menu): narrower than
+/// the settings menu, still fixed so it never balloons with a long camera name.
+pub const LIST_WIDTH: f32 = 220.0;
+
+/// Shows a pick-list popup: one fixed [`LIST_WIDTH`], one scroll cap, closes after a click,
+/// on Escape and on an outside click. `popup` is `Popup::menu(..)` or `Popup::context_menu(..)`.
+pub fn list<R>(
+    popup: egui::Popup<'_>,
+    ctx: &egui::Context,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    sized(
+        popup,
+        ctx,
+        egui::Id::unique(("camdeck.menu.list", salt)),
+        LIST_WIDTH,
+        add,
+    )
+}
+
+/// Width of a menu content area when the window is `viewport_w` points wide and the menu
+/// wants `want`: `want`, or less in a window too narrow to hold it.
+pub fn fit_width(want: f32, viewport_w: f32) -> f32 {
+    want.min(width_for(viewport_w)).max(MIN_WIDTH.min(want))
+}
+
+fn sized<R>(
+    popup: egui::Popup<'_>,
+    ctx: &egui::Context,
+    scroll_id: egui::Id,
+    want: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let viewport = ctx.content_rect();
+    let width = fit_width(want, viewport.width());
+    let max_h = modal::max_popup_height(viewport.height());
+    popup
+        .show(|ui| {
+            ui.set_width(width);
+            egui::ScrollArea::vertical()
+                .id_salt(scroll_id)
+                .max_width(width)
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, add)
+                .inner
+        })
+        .map(|r| r.inner)
+}
+
+/// One row of a pick list: full width, left aligned, a long label is cut with an ellipsis
+/// (and shown whole on hover) instead of widening the popup.
+pub fn item(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let p = theme::palette();
+    let btn = egui::Button::new(RichText::new(label).size(text::BODY).color(p.text))
+        .fill(p.transparent)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(radius::MD))
+        .truncate()
+        .min_size(egui::vec2(ui.available_width(), 28.0));
+    let resp = ui.add(btn).on_hover_text(label);
+    theme::paint_focus_ring(ui, &resp, radius::MD);
+    resp
+}
+
+/// A small muted section title.
+pub fn heading(ui: &mut egui::Ui, label: &str) {
+    ui.label(
+        RichText::new(label)
+            .size(text::CAPTION)
+            .color(theme::palette().text_muted)
+            .strong(),
+    );
+}
+
+/// A segmented control: one button per item, all the same width and filling the row. Returns
+/// the item picked this frame (never the one that is already active).
+pub fn segmented<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    items: &[(T, &str)],
+    active: Option<T>,
+    enabled: bool,
+) -> Option<T> {
+    let p = theme::palette();
+    let mut picked = None;
+    egui::Frame::new()
+        .fill(p.bg_input)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(radius::MD))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            let gap = 2.0;
+            ui.spacing_mut().item_spacing.x = gap;
+            let n = items.len().max(1) as f32;
+            let cell = ((ui.available_width() - gap * (n - 1.0)) / n)
+                .floor()
+                .max(24.0);
+            ui.horizontal(|ui| {
+                for &(item, label) in items {
+                    let selected = active == Some(item);
+                    let (fill, fg) = if selected {
+                        (p.accent_fill, p.on_accent)
+                    } else {
+                        (p.transparent, p.text_muted)
+                    };
+                    let btn = egui::Button::new(RichText::new(label).size(text::CAPTION).color(fg))
+                        .fill(fill)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(radius::SM))
+                        .truncate();
+                    let resp = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+                        ui.add_sized(egui::vec2(cell, 24.0), btn)
+                    });
+                    theme::paint_focus_ring(ui, &resp, radius::SM);
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::RadioButton,
+                            enabled,
+                            selected,
+                            label,
+                        )
+                    });
+                    if resp.clicked() && !selected {
+                        picked = Some(item);
+                    }
+                }
+            });
+        });
+    picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_width_shrinks_only_in_a_narrow_window() {
+        assert_eq!(width_for(1920.0), WIDTH);
+        assert_eq!(width_for(0.0), WIDTH);
+        assert!(width_for(240.0) < WIDTH);
+        assert!(width_for(240.0) + FRAME_PAD + 2.0 * space::SM <= 240.0 + 0.01);
+        assert!(width_for(100.0) >= MIN_WIDTH);
+        assert_eq!(fit_width(LIST_WIDTH, 1920.0), LIST_WIDTH);
+        assert!(fit_width(LIST_WIDTH, 200.0) < LIST_WIDTH);
+    }
+
+    /// Runs a pick list opened under a button at `at` in a `screen` window and returns the
+    /// popup rect after each frame (None once closed).
+    fn list_frames(
+        screen: egui::Vec2,
+        at: egui::Pos2,
+        escape_on: Option<usize>,
+    ) -> Vec<Option<egui::Rect>> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let id = egui::Id::unique("test.list");
+        egui::Popup::open_id(&ctx, id);
+        let long = "A very long camera name that would widen the popup far beyond the tile";
+        let mut out = Vec::new();
+        for frame in 0..6 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                ..egui::RawInput::default()
+            };
+            if escape_on == Some(frame) {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            theme::run_headless(&ctx, input, |ui| {
+                let strip = egui::Rect::from_min_size(at, egui::vec2(60.0, 24.0));
+                let resp = ui.put(strip, egui::Button::new("slot"));
+                let popup = egui::Popup::menu(&resp).id(id);
+                let ctx2 = ui.ctx().clone();
+                list(popup, &ctx2, "t", |ui| {
+                    for label in ["Front", long, "Back"] {
+                        let _ = item(ui, label);
+                    }
+                });
+            });
+            let open = egui::Popup::is_id_open(&ctx, id);
+            out.push(ctx.memory(|m| m.area_rect(id)).filter(|_| open));
+        }
+        out
+    }
+
+    #[test]
+    fn pick_list_has_a_fixed_width_and_stays_in_the_window() {
+        for screen in [egui::vec2(640.0, 360.0), egui::vec2(260.0, 200.0)] {
+            for at in [
+                egui::pos2(4.0, 4.0),
+                egui::pos2(screen.x - 70.0, 4.0),
+                egui::pos2(screen.x - 70.0, screen.y - 30.0),
+            ] {
+                let frames = list_frames(screen, at, None);
+                let win = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+                let last = frames.last().unwrap().expect("popup is open");
+                for r in frames.iter().skip(1).flatten() {
+                    assert!(
+                        win.expand(0.5).contains_rect(*r),
+                        "pick list leaves the window {r:?} (screen {screen:?}, at {at:?})"
+                    );
+                }
+                assert!(
+                    last.width() <= LIST_WIDTH + FRAME_PAD + 2.0,
+                    "a long label widened the pick list: {last:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn escape_closes_a_pick_list() {
+        let frames = list_frames(egui::vec2(640.0, 360.0), egui::pos2(100.0, 100.0), Some(3));
+        assert!(frames[2].is_some(), "open before Escape");
+        assert!(
+            frames.last().unwrap().is_none(),
+            "Escape closes the pick list"
+        );
+    }
+}

@@ -7,18 +7,21 @@
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 
 use camdeck_core::caps::{
-    CameraSettingKey, CameraSettingValue, NightVisionMode, QuickControl, SENSITIVITY_MAX,
-    SENSITIVITY_MIN,
+    CameraSettingKey, CameraSettingValue, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN,
 };
 use camdeck_core::ids::DeviceId;
 
 use super::audio::OfferedSettings;
 use super::icons::{self, Icon};
+use super::menu;
 use super::theme::{self, radius, space, text};
 use crate::cam_settings::CamSettingsMsg;
 use crate::i18n;
 use crate::quick::{QuickMsg, QuickState};
 use crate::state::{AppState, Msg};
+
+/// Quick controls per row of the More menu.
+const QUICK_COLUMNS: usize = 4;
 
 fn icon(c: QuickControl) -> Icon {
     match c {
@@ -46,20 +49,32 @@ pub fn show(
 ) -> Vec<Msg> {
     let mut out = Vec::new();
     let p = theme::palette();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = space::XS;
-        for &c in offered {
-            let (label, tip) = i18n::quick_control(c);
-            let on = state.quick.get(id, c) == Some(true);
-            ui.vertical_centered(|ui| {
-                ui.set_width(52.0);
-                if icons::button(ui, icon(c), tip, true, on).clicked() {
-                    out.push(toggle(&state.quick, id, c));
-                }
-                ui.label(RichText::new(label).size(text::CAPTION).color(p.text_muted));
-            });
-        }
-    });
+    // A grid of equal cells: any number of controls wraps inside the fixed menu width.
+    let gap = space::XS;
+    let cell = ((ui.available_width() - gap * (QUICK_COLUMNS as f32 - 1.0)) / QUICK_COLUMNS as f32)
+        .floor();
+    for row in offered.chunks(QUICK_COLUMNS) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &c in row {
+                let (label, tip) = i18n::quick_control(c);
+                let on = state.quick.get(id, c) == Some(true);
+                let layout = egui::Layout::top_down(egui::Align::Center);
+                ui.allocate_ui_with_layout(egui::vec2(cell, 0.0), layout, |ui| {
+                    ui.set_width(cell);
+                    if icons::button(ui, icon(c), tip, true, on).clicked() {
+                        out.push(toggle(&state.quick, id, c));
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(label).size(text::CAPTION).color(p.text_muted),
+                        )
+                        .truncate(),
+                    );
+                });
+            }
+        });
+    }
     if state.quick.confirm_siren.as_ref() == Some(id) {
         ui.separator();
         ui.label(RichText::new(i18n::siren_confirm()).color(p.text));
@@ -89,12 +104,7 @@ pub fn show_settings(
     let p = theme::palette();
 
     if offered.sensitivity || offered.human || offered.vehicle {
-        ui.label(
-            RichText::new(i18n::detection_group())
-                .size(text::CAPTION)
-                .color(p.text_muted)
-                .strong(),
-        );
+        menu::heading(ui, i18n::detection_group());
         if offered.sensitivity {
             let cur = state.cam_settings.sensitivity(id);
             let busy = state
@@ -107,33 +117,35 @@ pub fn show_settings(
                         .size(text::BODY)
                         .color(p.text),
                 );
-                let val = cur.unwrap_or(3);
-                let can_dec = !busy && cur.is_some_and(|v| v > SENSITIVITY_MIN);
-                let can_inc = !busy && cur.is_some_and(|v| v < SENSITIVITY_MAX);
-                if icons::button_sized(ui, Icon::Minus, "−", can_dec, false, 24.0).clicked() {
-                    out.push(Msg::CamSettings(CamSettingsMsg::Set(
-                        id.clone(),
-                        CameraSettingKey::DetectionSensitivity,
-                        CameraSettingValue::Sensitivity(val.saturating_sub(1)),
-                    )));
-                }
-                let text_val = cur.map_or_else(|| "–".to_string(), |v| format!("{v}/6"));
-                ui.add_sized(
-                    egui::vec2(30.0, 22.0),
-                    egui::Label::new(
-                        RichText::new(text_val)
-                            .size(text::BODY)
-                            .color(p.text)
-                            .strong(),
-                    ),
-                );
-                if icons::button_sized(ui, Icon::Plus, "+", can_inc, false, 24.0).clicked() {
-                    out.push(Msg::CamSettings(CamSettingsMsg::Set(
-                        id.clone(),
-                        CameraSettingKey::DetectionSensitivity,
-                        CameraSettingValue::Sensitivity((val + 1).min(SENSITIVITY_MAX)),
-                    )));
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let val = cur.unwrap_or(3);
+                    let can_dec = !busy && cur.is_some_and(|v| v > SENSITIVITY_MIN);
+                    let can_inc = !busy && cur.is_some_and(|v| v < SENSITIVITY_MAX);
+                    if icons::button_sized(ui, Icon::Plus, "+", can_inc, false, 24.0).clicked() {
+                        out.push(Msg::CamSettings(CamSettingsMsg::Set(
+                            id.clone(),
+                            CameraSettingKey::DetectionSensitivity,
+                            CameraSettingValue::Sensitivity((val + 1).min(SENSITIVITY_MAX)),
+                        )));
+                    }
+                    let text_val = cur.map_or_else(|| "–".to_string(), |v| format!("{v}/6"));
+                    ui.add_sized(
+                        egui::vec2(30.0, 22.0),
+                        egui::Label::new(
+                            RichText::new(text_val)
+                                .size(text::BODY)
+                                .color(p.text)
+                                .strong(),
+                        ),
+                    );
+                    if icons::button_sized(ui, Icon::Minus, "−", can_dec, false, 24.0).clicked() {
+                        out.push(Msg::CamSettings(CamSettingsMsg::Set(
+                            id.clone(),
+                            CameraSettingKey::DetectionSensitivity,
+                            CameraSettingValue::Sensitivity(val.saturating_sub(1)),
+                        )));
+                    }
+                });
             });
         }
         if offered.human || offered.vehicle {
@@ -173,15 +185,15 @@ pub fn show_settings(
         if offered.has_detection() {
             ui.separator();
         }
-        ui.label(
-            RichText::new(i18n::night_vision_group())
-                .size(text::CAPTION)
-                .color(p.text_muted)
-                .strong(),
-        );
+        menu::heading(ui, i18n::night_vision_group());
         let active = state.cam_settings.night_vision(id);
         let busy = state.cam_settings.busy(id, CameraSettingKey::NightVision);
-        if let Some(chosen) = segmented_modes(ui, &offered.night_vision, active, !busy) {
+        let items: Vec<_> = offered
+            .night_vision
+            .iter()
+            .map(|&m| (m, i18n::night_vision_mode(m)))
+            .collect();
+        if let Some(chosen) = menu::segmented(ui, &items, active, !busy) {
             out.push(Msg::CamSettings(CamSettingsMsg::Set(
                 id.clone(),
                 CameraSettingKey::NightVision,
@@ -194,16 +206,15 @@ pub fn show_settings(
         if offered.has_detection() || !offered.night_vision.is_empty() {
             ui.separator();
         }
-        ui.label(
-            RichText::new(i18n::defence_schedule_title())
-                .size(text::CAPTION)
-                .color(p.text_muted)
-                .strong(),
-        );
+        menu::heading(ui, i18n::defence_schedule_title());
         let active = state.cam_settings.defence_mode(id);
         let busy = state.cam_settings.busy(id, CameraSettingKey::DefenceMode);
         let modes = camdeck_core::caps::DefenceMode::ALL;
-        if let Some(chosen) = segmented_modes_defence(ui, &modes, active, !busy) {
+        let items: Vec<_> = modes
+            .iter()
+            .map(|&m| (m, i18n::defence_mode_label(m)))
+            .collect();
+        if let Some(chosen) = menu::segmented(ui, &items, active, !busy) {
             out.push(Msg::CamSettings(CamSettingsMsg::Set(
                 id.clone(),
                 CameraSettingKey::DefenceMode,
@@ -239,95 +250,13 @@ fn toggle_chip(ui: &mut egui::Ui, label: &str, active: bool, enabled: bool) -> e
     resp
 }
 
-fn segmented_modes(
-    ui: &mut egui::Ui,
-    modes: &[NightVisionMode],
-    active: Option<NightVisionMode>,
-    enabled: bool,
-) -> Option<NightVisionMode> {
-    let p = theme::palette();
-    let mut picked = None;
-    egui::Frame::new()
-        .fill(p.bg_input)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(radius::MD))
-        .inner_margin(egui::Margin::same(2))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for &mode in modes {
-                    let selected = active == Some(mode);
-                    let (fill, fg) = if selected {
-                        (p.accent_fill, p.on_accent)
-                    } else {
-                        (p.transparent, p.text_muted)
-                    };
-                    let btn = egui::Button::new(
-                        RichText::new(i18n::night_vision_mode(mode))
-                            .size(text::CAPTION)
-                            .color(fg),
-                    )
-                    .fill(fill)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::same(radius::SM))
-                    .min_size(egui::vec2(0.0, 24.0));
-                    let resp = ui.add_enabled(enabled, btn);
-                    theme::paint_focus_ring(ui, &resp, radius::SM);
-                    if resp.clicked() && !selected {
-                        picked = Some(mode);
-                    }
-                }
-            });
-        });
-    picked
-}
-
-fn segmented_modes_defence(
-    ui: &mut egui::Ui,
-    modes: &[camdeck_core::caps::DefenceMode],
-    active: Option<camdeck_core::caps::DefenceMode>,
-    enabled: bool,
-) -> Option<camdeck_core::caps::DefenceMode> {
-    let p = theme::palette();
-    let mut picked = None;
-    egui::Frame::new()
-        .fill(p.bg_input)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(radius::MD))
-        .inner_margin(egui::Margin::same(2))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for &mode in modes {
-                    let selected = active == Some(mode);
-                    let label = i18n::defence_mode_label(mode);
-                    let (fill, fg) = if selected {
-                        (p.accent_fill, p.on_accent)
-                    } else {
-                        (p.transparent, p.text_muted)
-                    };
-                    let btn = egui::Button::new(RichText::new(label).size(text::CAPTION).color(fg))
-                        .fill(fill)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(radius::SM))
-                        .min_size(egui::vec2(0.0, 24.0));
-                    let resp = ui.add_enabled(enabled, btn);
-                    theme::paint_focus_ring(ui, &resp, radius::SM);
-                    if resp.clicked() && !selected {
-                        picked = Some(mode);
-                    }
-                }
-            });
-        });
-    picked
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
     use camdeck_config::paths::DataDir;
+    use camdeck_core::caps::NightVisionMode;
     use camdeck_core::ids::{PresetKey, ProviderId};
 
     use super::*;
