@@ -105,6 +105,8 @@ pub struct MoreMenu {
     pub settings: OfferedSettings,
     /// The tile has a Device sheet (info, storage, restart).
     pub device: bool,
+    /// The camera has a sub stream, so the live quality row applies.
+    pub live_quality: bool,
 }
 
 impl MoreMenu {
@@ -114,6 +116,7 @@ impl MoreMenu {
             quick: Vec::new(),
             settings: OfferedSettings::default(),
             device: false,
+            live_quality: false,
         }
     }
 
@@ -123,6 +126,7 @@ impl MoreMenu {
             || !self.quick.is_empty()
             || !self.settings.is_empty()
             || self.device
+            || self.live_quality
     }
 }
 
@@ -175,6 +179,10 @@ pub fn show_sized(
         if !menu.settings.is_empty() {
             next(ui);
             out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
+        }
+        if menu.live_quality {
+            next(ui);
+            out.extend(super::live_quality::show(ui, state, id));
         }
         if menu.audio != TileAudio::None {
             next(ui);
@@ -357,6 +365,7 @@ mod tests {
             quick: vec![camdeck_core::caps::QuickControl::Privacy],
             settings: OfferedSettings::default(),
             device: false,
+            live_quality: false,
         };
         assert!(quick.shown());
         let det = MoreMenu {
@@ -367,6 +376,7 @@ mod tests {
                 ..OfferedSettings::default()
             },
             device: false,
+            live_quality: false,
         };
         assert!(det.shown());
         let device = MoreMenu {
@@ -374,6 +384,11 @@ mod tests {
             ..MoreMenu::audio(TileAudio::None)
         };
         assert!(device.shown());
+        let quality = MoreMenu {
+            live_quality: true,
+            ..MoreMenu::audio(TileAudio::None)
+        };
+        assert!(quality.shown());
     }
 
     fn full_menu() -> MoreMenu {
@@ -388,6 +403,7 @@ mod tests {
                 defence_mode: true,
             },
             device: true,
+            live_quality: true,
         }
     }
 

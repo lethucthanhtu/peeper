@@ -15,7 +15,8 @@ use camdeck_config::model::{
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{
-    CameraSettingKey, CameraSettingValue, DecodeMode, EventKind, QuickControl, StreamId,
+    CameraSettingKey, CameraSettingValue, DecodeMode, EventKind, LiveQuality, QuickControl,
+    StreamId,
 };
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
@@ -193,6 +194,8 @@ pub struct SettingsView {
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
+    /// Per-camera live quality; a camera without an entry plays on `Auto`.
+    pub live_quality: BTreeMap<String, LiveQuality>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
 }
@@ -362,6 +365,8 @@ pub enum Msg {
     /// PTZ presets fetched for a device after its tile went live.
     PresetsLoaded(DeviceId, Vec<Preset>),
     StreamChosen(DeviceId, StreamId),
+    /// The user picked a live quality for one camera.
+    SetLiveQuality(DeviceId, LiveQuality),
     Retry(DeviceId),
     EphemeralSecret(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
@@ -668,6 +673,7 @@ impl AppState {
                 gamepad: config.gamepad.clone(),
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
+                live_quality: config.live_quality.clone(),
                 snapshots_default: dir.snapshots_default(),
             },
             chosen: HashMap::new(),
@@ -713,7 +719,17 @@ impl AppState {
         c.notifications = self.settings.notifications.clone();
         c.gamepad = self.settings.gamepad.clone();
         c.preset_names = self.settings.preset_names.clone();
+        c.live_quality = self.settings.live_quality.clone();
         c
+    }
+
+    /// The live quality chosen for `id`.
+    pub fn live_quality(&self, id: &DeviceId) -> LiveQuality {
+        self.settings
+            .live_quality
+            .get(id.as_str())
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
@@ -1021,6 +1037,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.chosen.remove(&id);
             state.presets.remove(&id);
             state.settings.preset_names.remove(id.as_str());
+            state.settings.live_quality.remove(id.as_str());
             state.recordings.remove(&id);
             state.audio.volumes.remove(&id);
             if state.audio.plays(&id) {
@@ -1144,6 +1161,20 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.chosen.insert(id.clone(), stream.clone());
             vec![Effect::SwitchStream(id, stream)]
+        }
+        Msg::SetLiveQuality(id, quality) => {
+            if state.camera(&id).is_none() || state.live_quality(&id) == quality {
+                return Vec::new();
+            }
+            if quality == LiveQuality::Auto {
+                state.settings.live_quality.remove(id.as_str());
+            } else {
+                state
+                    .settings
+                    .live_quality
+                    .insert(id.as_str().to_owned(), quality);
+            }
+            vec![Effect::SaveConfig]
         }
         Msg::Retry(id) => vec![Effect::RetryTile(id)],
         Msg::EphemeralSecret(id, secret) => vec![Effect::SetEphemeral(id, secret)],
@@ -2673,6 +2704,28 @@ mod tests {
         assert!(dnd_overnight.is_active_at(6, 59));
         assert!(!dnd_overnight.is_active_at(7, 0));
         assert!(!dnd_overnight.is_active_at(12, 0));
+    }
+
+    #[test]
+    fn live_quality_is_stored_per_camera_and_saved() {
+        let a = DeviceId::lan("cam-1");
+        let b = DeviceId::lan("cam-2");
+        let mut st = state_with(&a);
+        assert_eq!(st.live_quality(&a), LiveQuality::Auto);
+        // An unknown camera is ignored.
+        assert!(update(&mut st, Msg::SetLiveQuality(b.clone(), LiveQuality::High)).is_empty());
+        let fx = update(&mut st, Msg::SetLiveQuality(a.clone(), LiveQuality::Smooth));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.live_quality(&a), LiveQuality::Smooth);
+        assert_eq!(
+            st.to_config().live_quality.get(a.as_str()),
+            Some(&LiveQuality::Smooth)
+        );
+        // The same value again changes nothing.
+        assert!(update(&mut st, Msg::SetLiveQuality(a.clone(), LiveQuality::Smooth)).is_empty());
+        // Auto removes the entry so the config stays small.
+        update(&mut st, Msg::SetLiveQuality(a.clone(), LiveQuality::Auto));
+        assert!(st.settings.live_quality.is_empty());
     }
 
     #[test]

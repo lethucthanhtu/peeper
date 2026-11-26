@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use camdeck_core::caps::DecodeMode;
+use camdeck_core::caps::{DecodeMode, LiveQuality};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -34,6 +34,9 @@ pub struct Config {
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
+    /// Per-camera live quality: `device_id -> quality`. Absent means `Auto`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub live_quality: BTreeMap<String, LiveQuality>,
 }
 
 impl Default for Config {
@@ -50,6 +53,7 @@ impl Default for Config {
             gamepad: GamepadConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
+            live_quality: BTreeMap::new(),
         }
     }
 }

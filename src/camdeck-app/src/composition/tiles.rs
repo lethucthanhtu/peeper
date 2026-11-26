@@ -598,6 +598,14 @@ impl Tiles {
     }
 }
 
+/// A live quality can be picked only when the camera lists a sub stream next to the main one.
+fn offers_live_quality(caps: Option<&Capabilities>) -> bool {
+    caps.and_then(|c| c.live.as_ref()).is_some_and(|l| {
+        l.streams.iter().any(|s| s.id == StreamId::Sub)
+            && l.streams.iter().any(|s| s.id == StreamId::Main)
+    })
+}
+
 impl TileSource for Tiles {
     fn quick_controls(&self, id: &DeviceId) -> Vec<camdeck_core::caps::QuickControl> {
         self.controls_device(id)
@@ -613,6 +621,10 @@ impl TileSource for Tiles {
 
     fn device_sheet(&self, id: &DeviceId) -> Option<crate::ui::device_sheet::DeviceSheetInfo> {
         self.sheet_info(id)
+    }
+
+    fn live_quality_offered(&self, id: &DeviceId) -> bool {
+        offers_live_quality(self.capabilities(id).as_ref())
     }
     fn view(&self, id: &DeviceId) -> Option<TileView> {
         if self.ffmpeg_missing.contains(id) {
@@ -807,6 +819,34 @@ impl TileSource for Tiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn caps_with(streams: &[StreamId]) -> Capabilities {
+        Capabilities {
+            live: Some(camdeck_core::caps::LiveCaps {
+                streams: streams
+                    .iter()
+                    .map(|id| camdeck_core::caps::StreamInfo {
+                        id: id.clone(),
+                        codec: None,
+                        width: None,
+                        height: None,
+                    })
+                    .collect(),
+            }),
+            ..Capabilities::default()
+        }
+    }
+
+    #[test]
+    fn live_quality_is_offered_only_with_a_main_and_a_sub_stream() {
+        assert!(offers_live_quality(Some(&caps_with(&[
+            StreamId::Main,
+            StreamId::Sub
+        ]))));
+        assert!(!offers_live_quality(Some(&caps_with(&[StreamId::Main]))));
+        assert!(!offers_live_quality(Some(&Capabilities::default())));
+        assert!(!offers_live_quality(None));
+    }
 
     /// Regression: the runner dropping its sender must not swallow the final view.
     #[test]

@@ -9,7 +9,7 @@ use std::time::Instant;
 use eframe::egui;
 
 use camdeck_config::model::{Grid, Layout};
-use camdeck_core::caps::{Capabilities, StreamId};
+use camdeck_core::caps::{Capabilities, LiveQuality, StreamId};
 use camdeck_core::frame::TileSize;
 use camdeck_core::ids::DeviceId;
 use camdeck_media::path::{DecodePath, TileView};
@@ -88,12 +88,15 @@ pub fn physical_size(rect: egui::Rect, pixels_per_point: f32) -> TileSize {
 }
 
 /// The stream a tile should play now. Capabilities win over the camera config when known.
+/// A live quality the user picked for the camera overrides the tile-size rule; the runner
+/// still opens on the main stream and upgrades to the chosen one in the background.
 pub fn want_stream(
     kind: LayoutKind,
     tile_h_px: u32,
     view: Option<&TileView>,
     caps: Option<&Capabilities>,
     camera: Option<&CameraView>,
+    quality: LiveQuality,
 ) -> StreamId {
     let streams = caps.and_then(|c| c.live.as_ref()).map(|l| &l.streams);
     let sub = streams.and_then(|s| s.iter().find(|i| i.id == StreamId::Sub));
@@ -102,7 +105,8 @@ pub fn want_stream(
         None => camera.is_some_and(|c| c.sub_path.is_some()),
     };
     let path = view.and_then(|v| v.path).unwrap_or(DecodePath::Hw);
-    choose_stream(kind, tile_h_px, sub.and_then(|s| s.height), path, has_sub)
+    let auto = choose_stream(kind, tile_h_px, sub.and_then(|s| s.height), path, has_sub);
+    quality.stream(auto, has_sub)
 }
 
 /// One [`StreamChooser`] per device; turns a stable change of choice into a message.
@@ -350,7 +354,8 @@ pub fn show_with(
         let caps = tiles.capabilities(&id);
         let camera = state.camera(&id);
         let display_name = state.display_name(&id);
-        let want = want_stream(kind, size.h, view.as_ref(), caps.as_ref(), camera);
+        let quality = state.live_quality(&id);
+        let want = want_stream(kind, size.h, view.as_ref(), caps.as_ref(), camera, quality);
         msgs.extend(mem.choosers.observe(&id, want, now));
 
         let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
@@ -629,7 +634,7 @@ pub(crate) mod tests {
         let mut c = Choosers::default();
         let id = dev(0);
         let t0 = Instant::now();
-        let want = || want_stream(LayoutKind::Four, 300, None, None, None);
+        let want = || want_stream(LayoutKind::Four, 300, None, None, None, LiveQuality::Auto);
         let mut sent = Vec::new();
         for ms in [0, 600, 1200, 1800] {
             sent.extend(c.observe(&id, want(), t0 + Duration::from_millis(ms)));
@@ -643,12 +648,46 @@ pub(crate) mod tests {
                 sub_path: Some("/sub".into()),
                 ..camera(&id)
             };
-            want_stream(kind, 300, None, None, Some(&cam))
+            want_stream(kind, 300, None, None, Some(&cam), LiveQuality::Auto)
         };
         let t1 = t0 + Duration::from_secs(3);
         assert!(c.observe(&id, has_sub(LayoutKind::Nine), t1).is_none());
         let m = c.observe(&id, has_sub(LayoutKind::Nine), t1 + STABLE_FOR);
         assert!(matches!(m, Some(Msg::StreamChosen(_, StreamId::Sub))));
+    }
+
+    #[test]
+    fn a_chosen_live_quality_overrides_the_tile_size_rule() {
+        let id = dev(0);
+        let with_sub = CameraView {
+            sub_path: Some("/sub".into()),
+            ..camera(&id)
+        };
+        let no_sub = camera(&id);
+        let want = |kind, cam: &CameraView, q| want_stream(kind, 300, None, None, Some(cam), q);
+        // Nine tiles would pick the sub stream; High forces the main stream.
+        assert_eq!(
+            want(LayoutKind::Nine, &with_sub, LiveQuality::Auto),
+            StreamId::Sub
+        );
+        assert_eq!(
+            want(LayoutKind::Nine, &with_sub, LiveQuality::High),
+            StreamId::Main
+        );
+        // A single tile would pick main; Smooth forces the sub stream.
+        assert_eq!(
+            want(LayoutKind::One, &with_sub, LiveQuality::Auto),
+            StreamId::Main
+        );
+        assert_eq!(
+            want(LayoutKind::One, &with_sub, LiveQuality::Smooth),
+            StreamId::Sub
+        );
+        // A camera without a sub stream stays on main whatever was chosen.
+        assert_eq!(
+            want(LayoutKind::Nine, &no_sub, LiveQuality::Smooth),
+            StreamId::Main
+        );
     }
 
     #[test]

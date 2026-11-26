@@ -76,6 +76,32 @@ pub enum DecodeMode {
     Cpu,
 }
 
+/// The live-view quality a user picks for one camera. EZVIZ and Imou cameras expose two
+/// physical streams, so the choices map onto them: `Smooth` plays the sub stream, `High`
+/// the main stream, and `Auto` leaves the choice to the tile size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveQuality {
+    #[default]
+    Auto,
+    Smooth,
+    High,
+}
+
+impl LiveQuality {
+    pub const ALL: [LiveQuality; 3] = [LiveQuality::Auto, LiveQuality::Smooth, LiveQuality::High];
+
+    /// The stream to play. `auto` is what the tile-size rule picked; `has_sub` says whether
+    /// the camera offers a sub stream at all.
+    pub fn stream(self, auto: StreamId, has_sub: bool) -> StreamId {
+        match self {
+            LiveQuality::Auto => auto,
+            LiveQuality::Smooth if has_sub => StreamId::Sub,
+            LiveQuality::Smooth | LiveQuality::High => StreamId::Main,
+        }
+    }
+}
+
 /// An alarm kind (ADR-0016). Brand-agnostic: bridges map their vendor codes onto these
 /// names. `Other` carries the vendor's raw string or code, lowercased, for a kind this enum
 /// does not name yet; it is shown as a generic alert, never dropped.
@@ -510,6 +536,29 @@ pub struct StorageCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_quality_picks_the_stream_and_never_asks_for_a_missing_sub() {
+        use LiveQuality::*;
+        assert_eq!(Auto.stream(StreamId::Sub, true), StreamId::Sub);
+        assert_eq!(Auto.stream(StreamId::Main, true), StreamId::Main);
+        assert_eq!(Smooth.stream(StreamId::Main, true), StreamId::Sub);
+        assert_eq!(Smooth.stream(StreamId::Main, false), StreamId::Main);
+        assert_eq!(High.stream(StreamId::Sub, true), StreamId::Main);
+        assert_eq!(LiveQuality::default(), Auto);
+    }
+
+    #[test]
+    fn live_quality_serializes_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&LiveQuality::Smooth).unwrap(),
+            "\"smooth\""
+        );
+        assert_eq!(
+            serde_json::from_str::<LiveQuality>("\"high\"").unwrap(),
+            LiveQuality::High
+        );
+    }
 
     #[test]
     fn every_named_event_kind_round_trips_through_its_string() {
