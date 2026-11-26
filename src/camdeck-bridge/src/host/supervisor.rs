@@ -29,7 +29,7 @@ use crate::host::spawner::{Child, ChildHandle, Spawner};
 use crate::host::stderr::{Redactor, StderrSink};
 use crate::proto::methods::{
     self as m, AccountConnectParams, AccountState, AccountStateKind, CoreInfo, Empty,
-    InitializeParams, SecretValue,
+    EventsSubscribeParams, InitializeParams, SecretValue,
 };
 
 /// Lifecycle of one bridge process (arch §5.3).
@@ -595,13 +595,15 @@ async fn liveness(rpc: &RpcClient, tuning: &SupervisorTuning) {
     }
 }
 
-/// Reconnects stored accounts, skipping blocked ones. Streams are never replayed.
+/// Reconnects stored accounts, skipping blocked ones, then subscribes to alarms (ADR-0016)
+/// so a plain app start gets live alarms and the recent history. Streams are never replayed.
 async fn replay(
     rpc: Arc<RpcClient>,
     accounts: Arc<dyn AccountReplay>,
     blocked: Blocked,
     redactor: Redactor,
 ) {
+    let mut connected = false;
     for (account_id, creds) in accounts.accounts() {
         for secret in creds.values() {
             redactor.add_secret(secret);
@@ -631,7 +633,7 @@ async fn replay(
             )
             .await
         {
-            Ok(_) => {}
+            Ok(_) => connected = true,
             Err(Error::Auth { .. }) => {
                 blocked
                     .lock()
@@ -642,6 +644,24 @@ async fn replay(
                 tracing::warn!(account = %account_id, error = %e, "account replay failed");
             }
         }
+    }
+    if !connected {
+        return;
+    }
+    // Best effort: a bridge without the `events` capability answers −32010.
+    let params = EventsSubscribeParams {
+        device_ids: Vec::new(),
+        kinds: Vec::new(),
+    };
+    if let Err(e) = rpc
+        .call::<_, Value>(
+            m::EVENTS_SUBSCRIBE,
+            params,
+            default_timeout(m::EVENTS_SUBSCRIBE),
+        )
+        .await
+    {
+        tracing::debug!(error = %e, "events.subscribe after replay failed");
     }
 }
 
@@ -1171,12 +1191,14 @@ mod tests {
         );
         r.running().await;
         r.notes(m::ACCOUNT_STATE, 2).await;
+        tokio::time::sleep(secs(1)).await;
         let p = r.spawner.proc(0);
         let order = [
             m::INITIALIZE,
             m::INITIALIZED,
             m::ACCOUNT_CONNECT,
             m::ACCOUNT_CONNECT,
+            m::EVENTS_SUBSCRIBE,
         ];
         assert_eq!(p.methods(), order);
         let seen = p.seen.lock().unwrap().clone();
@@ -1193,6 +1215,11 @@ mod tests {
             json!({"accountId": "acc-1", "credentials": {"token": {"secret": "FAKE-TOKEN"}}})
         );
         assert_eq!(seen[3].1["accountId"], "acc-2");
+        assert_eq!(
+            seen[4].1,
+            json!({"deviceIds": [], "kinds": []}),
+            "every device and kind"
+        );
         let line = r.sup.redactor().redact("a FAKE-TOKEN b FAKE-CODE-123");
         assert!(
             !line.contains("FAKE-TOKEN") && !line.contains("FAKE-CODE-123"),
@@ -1204,6 +1231,7 @@ mod tests {
         p.crash();
         r.running().await;
         r.notes(m::ACCOUNT_STATE, 2).await;
+        tokio::time::sleep(secs(1)).await;
         assert_eq!(r.spawner.proc(1).methods(), order);
         assert_eq!(r.sup.generation(), generation + 1);
     }
@@ -1229,7 +1257,12 @@ mod tests {
         let p = r.spawner.proc(1);
         assert_eq!(
             p.methods(),
-            [m::INITIALIZE, m::INITIALIZED, m::ACCOUNT_CONNECT]
+            [
+                m::INITIALIZE,
+                m::INITIALIZED,
+                m::ACCOUNT_CONNECT,
+                m::EVENTS_SUBSCRIBE
+            ]
         );
         assert_eq!(p.seen.lock().unwrap()[2].1["accountId"], "acc-2");
     }
