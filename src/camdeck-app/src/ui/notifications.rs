@@ -33,6 +33,55 @@ fn filter_kinds(alarms: &[crate::state::AlarmView]) -> Vec<EventKind> {
     out
 }
 
+/// Two ids name the same physical camera: the same id, or a LAN camera and a cloud device that
+/// report matching serials (the "linked" pair of the grid, see `hidden_bridge_cameras`).
+fn same_camera(tiles: &dyn TileSource, a: &DeviceId, b: &DeviceId) -> bool {
+    if a == b {
+        return true;
+    }
+    match (tiles.serial(a), tiles.serial(b)) {
+        (Some(x), Some(y)) => crate::wiring::serials_match(&x, &y),
+        _ => false,
+    }
+}
+
+/// The cameras the filter lists: those of the grid, then the devices that only appear in the
+/// alarms (a cloud device without a tile). A cloud device that is linked to a LAN camera is not
+/// listed again, the LAN entry stands for both.
+fn camera_choices(state: &AppState, tiles: &dyn TileSource) -> Vec<DeviceId> {
+    let linked = super::grid::hidden_bridge_cameras(state, tiles);
+    let mut out: Vec<DeviceId> = state
+        .cameras
+        .iter()
+        .map(|c| &c.id)
+        .filter(|id| !linked.contains(*id))
+        .cloned()
+        .collect();
+    for a in &state.notifications.alarms {
+        if !out.iter().any(|id| same_camera(tiles, id, &a.device_id)) {
+            out.push(a.device_id.clone());
+        }
+    }
+    out
+}
+
+/// The alarms that pass the camera and kind filters; the camera filter covers linked devices.
+fn filtered_alarms<'a>(
+    state: &'a AppState,
+    tiles: &dyn TileSource,
+) -> Vec<&'a crate::state::AlarmView> {
+    let n = &state.notifications;
+    n.alarms
+        .iter()
+        .filter(|a| {
+            n.filter_camera
+                .as_ref()
+                .is_none_or(|f| same_camera(tiles, &a.device_id, f))
+        })
+        .filter(|a| n.filter_kind.as_ref().is_none_or(|k| &a.kind == k))
+        .collect()
+}
+
 #[derive(Default)]
 pub struct NotificationsUiState {
     pub picture_texture: Option<(AlarmId, egui::TextureHandle)>,
@@ -269,8 +318,7 @@ pub fn show_panel(
                 // Camera filter
                 let current_cam = state.notifications.filter_camera.as_ref();
                 let cam_label = match current_cam {
-                    Some(id) if state.camera(id).is_some() => state.display_name(id),
-                    Some(_) => i18n::cameras().to_owned(),
+                    Some(id) => state.display_name(id),
                     None => i18n::t(Key::NotificationsFilterAllCameras).to_owned(),
                 };
                 // `width` is only a minimum; cap it so a long name truncates instead of
@@ -293,11 +341,11 @@ pub fn show_panel(
                             {
                                 msgs.push(Msg::FilterAlarmsCamera(None));
                             }
-                            for cam in &state.cameras {
-                                let is_sel = current_cam == Some(&cam.id);
-                                let name = state.display_name(&cam.id);
+                            for id in camera_choices(state, tiles) {
+                                let is_sel = current_cam == Some(&id);
+                                let name = state.display_name(&id);
                                 if ui.selectable_label(is_sel, name).clicked() && !is_sel {
-                                    msgs.push(Msg::FilterAlarmsCamera(Some(cam.id.clone())));
+                                    msgs.push(Msg::FilterAlarmsCamera(Some(id)));
                                 }
                             }
                         });
@@ -347,24 +395,7 @@ pub fn show_panel(
         },
         |ui, msgs, ()| {
             // Alarms list (inside the shared vertical ScrollArea)
-            let filtered: Vec<_> = state
-                .notifications
-                .alarms
-                .iter()
-                .filter(|a| {
-                    if let Some(filter_dev) = &state.notifications.filter_camera
-                        && &a.device_id != filter_dev
-                    {
-                        return false;
-                    }
-                    if let Some(filter_kind) = &state.notifications.filter_kind
-                        && &a.kind != filter_kind
-                    {
-                        return false;
-                    }
-                    true
-                })
-                .collect();
+            let filtered = filtered_alarms(state, tiles);
 
             // Build a list of alarms with pictures to fetch for visible rows
             let _alarms_with_pics: Vec<(&DeviceId, &AlarmId)> = filtered
@@ -637,6 +668,121 @@ mod tests {
             back.right() <= screen.right(),
             "panel stays on screen: {back:?}"
         );
+    }
+
+    /// Tile source that only knows serials.
+    struct SerialTiles(Vec<(DeviceId, &'static str)>);
+    impl TileSource for SerialTiles {
+        fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: camdeck_core::frame::TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
+            None
+        }
+        fn serial(&self, id: &DeviceId) -> Option<String> {
+            self.0
+                .iter()
+                .find(|(d, _)| d == id)
+                .map(|(_, s)| (*s).to_owned())
+        }
+    }
+
+    fn camera(id: &str, name: &str, lan: bool) -> crate::state::CameraView {
+        crate::state::CameraView {
+            id: DeviceId::new(id),
+            name: name.into(),
+            provider: if lan {
+                camdeck_core::ids::ProviderId::lan()
+            } else {
+                camdeck_core::ids::ProviderId::bridge("ezviz")
+            },
+            preset: camdeck_core::ids::PresetKey::from("ezviz-h8c"),
+            host: String::new(),
+            rtsp_port: 554,
+            onvif_port: 80,
+            username: None,
+            main_path: None,
+            sub_path: None,
+            needs_secret: false,
+        }
+    }
+
+    fn linked_state() -> (AppState, SerialTiles, tempfile::TempDir) {
+        use camdeck_config::model::{Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        state.cameras.push(camera("lan:aaaa", "Gate", true));
+        state
+            .cameras
+            .push(camera("bridge:ezviz:F1234567", "Gate (cloud)", false));
+        state
+            .cameras
+            .push(camera("bridge:ezviz:G7654321", "Garage", false));
+        let tiles = SerialTiles(vec![
+            (DeviceId::new("lan:aaaa"), "F1234567"),
+            (DeviceId::new("bridge:ezviz:F1234567"), "F1234567"),
+            (DeviceId::new("bridge:ezviz:G7654321"), "G7654321"),
+        ]);
+        for (i, dev) in [
+            "bridge:ezviz:F1234567",
+            "bridge:ezviz:G7654321",
+            "bridge:ezviz:F1234567",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut a = view(EventKind::Motion);
+            a.id = AlarmId::new(format!("a{i}"));
+            a.device_id = DeviceId::new(*dev);
+            state.notifications.alarms.push(a);
+        }
+        (state, tiles, home)
+    }
+
+    #[test]
+    fn linked_lan_and_cloud_camera_are_one_filter_entry() {
+        let (state, tiles, _home) = linked_state();
+        let ids: Vec<String> = camera_choices(&state, &tiles)
+            .iter()
+            .map(|d| d.as_str().to_owned())
+            .collect();
+        assert_eq!(ids, vec!["lan:aaaa", "bridge:ezviz:G7654321"]);
+    }
+
+    #[test]
+    fn a_device_that_only_appears_in_alarms_is_a_filter_entry_once() {
+        let (mut state, tiles, _home) = linked_state();
+        for i in 0..2 {
+            let mut a = view(EventKind::Motion);
+            a.id = AlarmId::new(format!("z{i}"));
+            a.device_id = DeviceId::new("bridge:ezviz:Z0000001");
+            state.notifications.alarms.push(a);
+        }
+        let ids = camera_choices(&state, &tiles);
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids[2].as_str(), "bridge:ezviz:Z0000001");
+    }
+
+    #[test]
+    fn filtering_by_the_lan_camera_lists_the_alarms_of_its_cloud_twin() {
+        let (mut state, tiles, _home) = linked_state();
+        state.notifications.filter_camera = Some(DeviceId::new("lan:aaaa"));
+        let ids: Vec<&str> = filtered_alarms(&state, &tiles)
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["a0", "a2"]);
+        state.notifications.filter_camera = Some(DeviceId::new("bridge:ezviz:G7654321"));
+        assert_eq!(filtered_alarms(&state, &tiles).len(), 1);
+        state.notifications.filter_camera = None;
+        assert_eq!(filtered_alarms(&state, &tiles).len(), 3);
     }
 
     #[test]
