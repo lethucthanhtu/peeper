@@ -172,6 +172,12 @@ pub fn show_sized(
             }
             first = false;
         };
+        // Live quality leads: it is the control people reach for most, and the settings
+        // below can run past the scroll cap.
+        if menu.live_quality {
+            next(ui);
+            out.extend(super::live_quality::show(ui, state, id));
+        }
         if !menu.quick.is_empty() {
             next(ui);
             out.extend(super::quick::show(ui, state, id, &menu.quick));
@@ -179,10 +185,6 @@ pub fn show_sized(
         if !menu.settings.is_empty() {
             next(ui);
             out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
-        }
-        if menu.live_quality {
-            next(ui);
-            out.extend(super::live_quality::show(ui, state, id));
         }
         if menu.audio != TileAudio::None {
             next(ui);
