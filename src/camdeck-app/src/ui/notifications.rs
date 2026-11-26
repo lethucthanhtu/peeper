@@ -14,6 +14,9 @@ use crate::i18n::{self, Key};
 use crate::picture_cache::{LIST_THUMB_MAX, PictureCache, get_or_insert_list_thumb};
 use crate::state::{AppState, Msg};
 
+/// Width kept free at the right of an alarm row for its action icon.
+const ROW_ACTION_W: f32 = 36.0;
+
 /// The kinds the filter offers: those present in the list, named kinds in
 /// their fixed order first, then each unknown vendor code once.
 fn filter_kinds(alarms: &[crate::state::AlarmView]) -> Vec<EventKind> {
@@ -270,29 +273,35 @@ pub fn show_panel(
                     Some(_) => i18n::cameras().to_owned(),
                     None => i18n::t(Key::NotificationsFilterAllCameras).to_owned(),
                 };
-                egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
-                    .selected_text(cam_label)
-                    .width(combo_w)
-                    .height(popup_h)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(
-                                current_cam.is_none(),
-                                i18n::t(Key::NotificationsFilterAllCameras),
-                            )
-                            .clicked()
-                            && current_cam.is_some()
-                        {
-                            msgs.push(Msg::FilterAlarmsCamera(None));
-                        }
-                        for cam in &state.cameras {
-                            let is_sel = current_cam == Some(&cam.id);
-                            let name = state.display_name(&cam.id);
-                            if ui.selectable_label(is_sel, name).clicked() && !is_sel {
-                                msgs.push(Msg::FilterAlarmsCamera(Some(cam.id.clone())));
+                // `width` is only a minimum; cap it so a long name truncates instead of
+                // widening the panel.
+                ui.allocate_ui(egui::vec2(combo_w, ui.spacing().interact_size.y), |ui| {
+                    ui.set_max_width(combo_w);
+                    egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
+                        .selected_text(cam_label)
+                        .width(combo_w)
+                        .truncate()
+                        .height(popup_h)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(
+                                    current_cam.is_none(),
+                                    i18n::t(Key::NotificationsFilterAllCameras),
+                                )
+                                .clicked()
+                                && current_cam.is_some()
+                            {
+                                msgs.push(Msg::FilterAlarmsCamera(None));
                             }
-                        }
-                    });
+                            for cam in &state.cameras {
+                                let is_sel = current_cam == Some(&cam.id);
+                                let name = state.display_name(&cam.id);
+                                if ui.selectable_label(is_sel, name).clicked() && !is_sel {
+                                    msgs.push(Msg::FilterAlarmsCamera(Some(cam.id.clone())));
+                                }
+                            }
+                        });
+                });
 
                 // Kind filter
                 let current_kind = state.notifications.filter_kind.as_ref();
@@ -300,32 +309,38 @@ pub fn show_panel(
                     Some(k) => i18n::event_kind_label(k),
                     None => i18n::t(Key::NotificationsFilterAllKinds),
                 };
-                egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
-                    .selected_text(kind_label)
-                    .width(combo_w)
-                    .height(popup_h)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(
-                                current_kind.is_none(),
-                                i18n::t(Key::NotificationsFilterAllKinds),
-                            )
-                            .clicked()
-                            && current_kind.is_some()
-                        {
-                            msgs.push(Msg::FilterAlarmsKind(None));
-                        }
-                        for k in filter_kinds(&state.notifications.alarms) {
-                            let is_sel = current_kind == Some(&k);
-                            let lbl = match k.raw() {
-                                Some(code) => format!("{} {code}", i18n::event_kind_label(&k)),
-                                None => i18n::event_kind_label(&k).to_owned(),
-                            };
-                            if ui.selectable_label(is_sel, lbl).clicked() && !is_sel {
-                                msgs.push(Msg::FilterAlarmsKind(Some(k)));
+                // `width` is only a minimum; cap it so a long name truncates instead of
+                // widening the panel.
+                ui.allocate_ui(egui::vec2(combo_w, ui.spacing().interact_size.y), |ui| {
+                    ui.set_max_width(combo_w);
+                    egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
+                        .selected_text(kind_label)
+                        .width(combo_w)
+                        .truncate()
+                        .height(popup_h)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(
+                                    current_kind.is_none(),
+                                    i18n::t(Key::NotificationsFilterAllKinds),
+                                )
+                                .clicked()
+                                && current_kind.is_some()
+                            {
+                                msgs.push(Msg::FilterAlarmsKind(None));
                             }
-                        }
-                    });
+                            for k in filter_kinds(&state.notifications.alarms) {
+                                let is_sel = current_kind == Some(&k);
+                                let lbl = match k.raw() {
+                                    Some(code) => format!("{} {code}", i18n::event_kind_label(&k)),
+                                    None => i18n::event_kind_label(&k).to_owned(),
+                                };
+                                if ui.selectable_label(is_sel, lbl).clicked() && !is_sel {
+                                    msgs.push(Msg::FilterAlarmsKind(Some(k)));
+                                }
+                            }
+                        });
+                });
             });
 
             ui.separator();
@@ -426,27 +441,36 @@ pub fn show_panel(
                                     }
                                 }
 
-                                // Camera name and Kind
+                                // Camera name, then kind and time. The column keeps room for the
+                                // action icon and truncates, so a long name never widens the panel.
+                                let text_w = (ui.available_width() - ROW_ACTION_W).max(60.0);
                                 ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
+                                    ui.set_max_width(text_w);
+                                    ui.add(
+                                        egui::Label::new(
                                             RichText::new(state.display_name(&alarm.device_id))
                                                 .color(pal.text)
                                                 .strong(),
-                                        );
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.horizontal(|ui| {
                                         icons::event_kind_chip(
                                             ui,
                                             &alarm.kind,
                                             theme::font(text::CAPTION),
                                             pal.text_muted,
                                         );
+                                        let rel_time = i18n::format_relative_time(alarm.at);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(rel_time)
+                                                    .font(theme::font(text::CAPTION))
+                                                    .color(pal.text_faint),
+                                            )
+                                            .truncate(),
+                                        );
                                     });
-                                    let rel_time = i18n::format_relative_time(alarm.at);
-                                    ui.label(
-                                        RichText::new(rel_time)
-                                            .font(theme::font(text::CAPTION))
-                                            .color(pal.text_faint),
-                                    );
                                 });
 
                                 // Right side action indicator / icon
@@ -524,6 +548,95 @@ mod tests {
             has_picture: false,
             read: false,
         }
+    }
+
+    struct NoTiles;
+    impl TileSource for NoTiles {
+        fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: camdeck_core::frame::TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
+            None
+        }
+    }
+
+    #[test]
+    fn switching_camera_filter_keeps_panel_geometry() {
+        use camdeck_config::model::{Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        let long = DeviceId::new("ezviz:long");
+        state.cameras.push(crate::state::CameraView {
+            id: long.clone(),
+            name: "Camera phòng khách tầng hai phía cửa sổ ban công".into(),
+            provider: camdeck_core::ids::ProviderId::lan(),
+            preset: camdeck_core::ids::PresetKey::from("ezviz-h8c"),
+            host: "192.0.2.10".into(),
+            rtsp_port: 554,
+            onvif_port: 80,
+            username: None,
+            main_path: None,
+            sub_path: None,
+            needs_secret: false,
+        });
+        state.notifications.open = true;
+        for (i, dev) in [long.clone(), DeviceId::new("ezviz:cam")]
+            .iter()
+            .cycle()
+            .take(12)
+            .enumerate()
+        {
+            let mut a = view(EventKind::Motion);
+            a.id = AlarmId::new(format!("a{i}"));
+            a.device_id = dev.clone();
+            state.notifications.alarms.push(a);
+        }
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut ui_state = NotificationsUiState::default();
+        let panel_id = egui::Id::unique("camdeck.notifications_panel");
+        let mut rect_for = |state: &AppState| {
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..egui::RawInput::default()
+                };
+                theme::run_headless(&ctx, input, |ui| {
+                    let _ = show_panel(ui.ctx(), state, &NoTiles, &mut ui_state);
+                });
+            }
+            ctx.memory(|m| m.area_rect(panel_id)).expect("panel shown")
+        };
+
+        let all = rect_for(&state);
+        state.notifications.filter_camera = Some(long.clone());
+        let one = rect_for(&state);
+        state.notifications.filter_camera = None;
+        let back = rect_for(&state);
+
+        assert!(all.width() > 0.0);
+        assert!(
+            (one.width() - all.width()).abs() < 0.5 && (one.left() - all.left()).abs() < 0.5,
+            "panel must keep its width and position when a camera is picked: {all:?} -> {one:?}"
+        );
+        assert!(
+            (back.width() - all.width()).abs() < 0.5 && (back.top() - all.top()).abs() < 0.5,
+            "panel must come back to the same geometry: {all:?} -> {back:?}"
+        );
+        assert!(
+            back.right() <= screen.right(),
+            "panel stays on screen: {back:?}"
+        );
     }
 
     #[test]
