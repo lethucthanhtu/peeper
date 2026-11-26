@@ -894,3 +894,39 @@ async fn ptz_point_puts_ctrl_ptz_3d_position_json_and_maps_errors() {
         server.verify().await;
     }
 }
+
+#[tokio::test]
+async fn alarm_picture_fetches_a_full_url_without_the_session_headers() {
+    let server = MockServer::start().await;
+    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+    Mock::given(method("GET"))
+        .and(path("/storage/alarm/pic.jpg"))
+        .and(query_param("sig", "fake"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(jpeg.clone()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let url = format!("{}/storage/alarm/pic.jpg?sig=fake", server.uri());
+    let pic = api.alarm_picture(&s, &url, None).await.unwrap();
+    assert_eq!(pic.bytes, jpeg);
+
+    let received = server.received_requests().await.unwrap_or_default();
+    assert_eq!(received.len(), 1);
+    assert!(received[0].headers.get("sessionId").is_none());
+    assert!(received[0].headers.get("featureCode").is_none());
+}
+
+#[tokio::test]
+async fn alarm_picture_refuses_a_non_web_url() {
+    let server = MockServer::start().await;
+    let api = api(&server);
+    let s = session();
+    let err = api
+        .alarm_picture(&s, "file:///C:/Windows/win.ini", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)));
+}

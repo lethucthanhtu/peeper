@@ -680,20 +680,47 @@ impl HttpApi {
     /// Fetches an alarm's still picture. Same authenticated-`GET`-with-session-header
     /// pattern as every other call; whether the real cloud instead wants a signed
     /// one-time URL is **Unknown** without a live account (recon §2).
+    /// `Some(url)` when `url` is a full picture URL to fetch as is, `None` for a path on the
+    /// session's API host. Only `https` is accepted from the cloud; tests (a fixed base) may
+    /// also use plain `http`.
+    fn picture_absolute_url(&self, url: &str) -> Result<Option<reqwest::Url>, ApiError> {
+        if !url.contains("://") {
+            return Ok(None);
+        }
+        let bad = || ApiError::Protocol("alarm picture URL is not usable".into());
+        let parsed = reqwest::Url::parse(url).map_err(|_| bad())?;
+        let scheme_ok = match parsed.scheme() {
+            "https" => true,
+            "http" => matches!(self.base, Base::Fixed(_)),
+            _ => false,
+        };
+        if !scheme_ok || parsed.host_str().is_none() {
+            return Err(bad());
+        }
+        Ok(Some(parsed))
+    }
+
     async fn alarm_picture_impl(
         &self,
         session: &Session,
         url: &str,
         key: Option<SecretValue>,
     ) -> Result<AlarmPicture, ApiError> {
-        let host = Self::session_host(session)?;
-        let rb = self.builder(
-            Method::GET,
-            &host,
-            url,
-            &session.feature_code,
-            Some(&session.session_id),
-        )?;
+        let rb = match self.picture_absolute_url(url)? {
+            // The alarm list hands out a full (pre-signed) storage URL on another host: fetch
+            // it plainly, never with the session id or feature code.
+            Some(abs) => self.client.get(abs),
+            None => {
+                let host = Self::session_host(session)?;
+                self.builder(
+                    Method::GET,
+                    &host,
+                    url,
+                    &session.feature_code,
+                    Some(&session.session_id),
+                )?
+            }
+        };
         let (status, bytes) = self.exec_capped(rb, MAX_ALARM_PICTURE_BYTES).await?;
 
         // 1. Handle non-200 HTTP status FIRST — no decrypt attempt.
