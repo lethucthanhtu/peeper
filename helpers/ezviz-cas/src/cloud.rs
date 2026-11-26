@@ -327,6 +327,19 @@ impl<'t, T: Transport> Cloud<'t, T> {
         parse_page_list(&v)
     }
 
+    /// The camera's current VTM server (`GET /v3/streaming/vtm/{serial}/{channel}`), as the
+    /// EZVIZ app and pyEzvizApi fetch it before every stream; the pagelist copy can be stale,
+    /// and a stale VTM answers 5404. Channel 0 is asked for as 1, as the app does.
+    pub fn vtm_info(&self, serial: &str, channel: u32) -> Result<VtmServer, CloudError> {
+        let path = format!(
+            "/v3/streaming/vtm/{}/{}",
+            crate::urlenc::enc(serial),
+            channel.max(1)
+        );
+        let v = self.json("vtminfo", "GET", &self.api_host, &path, None)?;
+        parse_vtm_info(&v)
+    }
+
     /// Relay tokens from `{region}auth.ezvizlife.com/vtdutoken2`.
     pub fn vtdu_tokens(&self) -> Result<Vec<Secret>, CloudError> {
         let ssid = self
@@ -544,27 +557,42 @@ pub fn parse_page_list(v: &Value) -> Result<PageList, CloudError> {
     }
     if let Some(m) = v.get("VTM").and_then(Value::as_object) {
         for (id, s) in m {
-            let host = ["externalIp", "domain", "internalIp"]
-                .iter()
-                .filter_map(|k| s.get(*k).and_then(Value::as_str))
-                .map(str::trim)
-                .find(|h| !h.is_empty());
-            let port = s
-                .get("port")
-                .and_then(as_u32)
-                .filter(|p| (1..=65535).contains(p));
-            if let (Some(h), Some(p)) = (host, port) {
-                out.vtm.push((
-                    id.clone(),
-                    VtmServer {
-                        host: h.into(),
-                        port: p as u16,
-                    },
-                ));
+            if let Some(server) = parse_vtm_server(s) {
+                out.vtm.push((id.clone(), server));
             }
         }
     }
     Ok(out)
+}
+
+/// One VTM server entry: host from `externalIp`, `domain` or `internalIp` (first non-empty),
+/// and a valid `port`.
+fn parse_vtm_server(s: &Value) -> Option<VtmServer> {
+    let host = ["externalIp", "domain", "internalIp"]
+        .iter()
+        .filter_map(|k| s.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|h| !h.is_empty())?;
+    let port = s
+        .get("port")
+        .and_then(as_u32)
+        .filter(|p| (1..=65535).contains(p))?;
+    Some(VtmServer {
+        host: host.into(),
+        port: port as u16,
+    })
+}
+
+/// The `streamServerConfig` of a `/v3/streaming/vtm` reply.
+pub fn parse_vtm_info(v: &Value) -> Result<VtmServer, CloudError> {
+    if let Some(c) = meta_code(v)
+        && c != 200
+    {
+        return Err(err("vtminfo", Some(c), "unexpected result"));
+    }
+    v.get("streamServerConfig")
+        .and_then(parse_vtm_server)
+        .ok_or(err("vtminfo", None, "no stream server"))
 }
 
 pub fn parse_vtdu_tokens(v: &Value) -> Result<Vec<Secret>, CloudError> {
@@ -1120,6 +1148,40 @@ mod tests {
         assert!(seen[0].0.ends_with("&sign=abc%2Fdef"));
         assert!(parse_vtdu_tokens(&json!({"retcode": 5})).is_err());
         assert!(parse_vtdu_tokens(&json!({"retcode": 0, "tokens": []})).is_err());
+    }
+
+    #[test]
+    fn vtm_info_reads_stream_server_config() {
+        let fake = Fake::new(&[
+            (
+                200,
+                json!({"meta": {"code": 200}, "streamServerConfig": {
+                    "externalIp": " ", "domain": "vtm.example.test", "port": 8554}}),
+            ),
+            (200, json!({"meta": {"code": 2003}})),
+            (
+                200,
+                json!({"meta": {"code": 200}, "streamServerConfig": {"domain": "x"}}),
+            ),
+            (400, json!({})),
+        ]);
+        let s = Session {
+            api_host: "apiieu.ezvizlife.com".into(),
+            session_id: Secret::new("SID"),
+            rf_session_id: Secret::default(),
+        };
+        let c = Cloud::with_session(&fake, "fc".into(), &s);
+        let v = c.vtm_info("BC1", 0).unwrap();
+        assert_eq!((v.host.as_str(), v.port), ("vtm.example.test", 8554));
+        assert_eq!(
+            fake.seen.borrow()[0].0,
+            "GET apiieu.ezvizlife.com/v3/streaming/vtm/BC1/1"
+        );
+        let e = c.vtm_info("BC1", 2).unwrap_err();
+        assert_eq!((e.stage, e.code), ("vtminfo", Some(2003)));
+        assert_eq!(c.vtm_info("BC1", 1).unwrap_err().reason, "no stream server");
+        assert_eq!(c.vtm_info("BC1", 1).unwrap_err().code, Some(400));
+        assert!(fake.seen.borrow()[1].0.ends_with("/v3/streaming/vtm/BC1/2"));
     }
 
     #[test]

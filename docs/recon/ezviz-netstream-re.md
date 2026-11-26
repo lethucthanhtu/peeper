@@ -302,6 +302,74 @@ The largest uncertainty is the owner run: until it reports the encryption verdic
 first-AU timing from a real camera, the stream pipeline is proved only against synthetic
 streams.
 
+## Connect speed and VTM 5404 (v3.1)
+
+The owner saw live tiles start slowly and some fail with VTM result 5404.
+
+**What 5404 means.** pyEzvizApi and the app's own messages agree: the VTM could not reach the
+device. The camera is offline, or it is a battery camera that is still waking up. 5405 is a
+signalling timeout on the same path. pyEzvizApi retries both after 2 s. The other
+`STREAMINFO_RSP` codes are final: 5406 and 5411 mean the stream token was rejected, 5409
+means privacy mode is on, 5416, 5503, 5504 and 5546 mean too many viewers, and 5400, 5403
+and 5407 mean a bad request.
+
+**Why the helper got it.** The helper took the VTM address only from the pagelist, a copy
+that can be stale. pyEzvizApi (`refresh_vtm=True`) asks
+`GET /v3/streaming/vtm/{serial}/{channel}` for the current one. It reads
+`streamServerConfig` (host is `externalIp`, then `domain`, then `internalIp`, plus `port`)
+and turns channel 0 into 1.
+
+**Fix (helper).**
+
+- It asks `vtm/{serial}/{channel}` first and uses the pagelist copy only when that call
+  fails.
+- After 5404 or 5405 it tries twice more, 2 s apart, and refreshes the VTM before each try.
+- Every `STREAMINFO_RSP` failure becomes a fixed line, `vtm: <what> (<code>)`.
+- The bridge does not respawn on these codes, because the helper has already retried. The
+  tile shows "camera offline" for 5404 and the error text for the others.
+
+**Parallel cloud calls.** Pagelist, VTM info, VTDU token and encrypt key do not depend on
+each other. They now run side by side, so the first frame waits for the slowest call rather
+than the sum of all four.
+
+**Stage timings (debug level, no ids).** The helper prints
+`[ezviz-cas] stage <name> <ms>ms` on stderr. The bridge accepts only these fixed names and
+a number, and logs them as `stream open stage {stage, ms}`. It adds its own `session` and
+`spawn` timings.
+
+| Stage | Where | Note |
+|---|---|---|
+| `session` | bridge | cloud session for the account; cached, so usually 0 ms |
+| `spawn` | bridge | starting the helper process |
+| `pagelist`, `vtm_info`, `token`, `encrypt_key` | helper | each cloud call |
+| `cloud` | helper | the four calls together (parallel) |
+| `vtm_start` | helper | VTM connect plus `STREAMINFO`, once per try |
+| `first_packet` | helper | from helper start to the first media packet |
+
+DLL init and the low-IL relaunch do not apply to live view or playback. The helper streams
+in pure Rust, and the low-IL relaunch is used only by `selftest`.
+
+**Before and after (owner to fill in on hardware).** The time is the number of seconds from
+pressing play to the first frame, on the same camera and network.
+
+| Case | EZVIZ app | Before (v3.0) | After (v3.1) |
+|---|---|---|---|
+| Mains camera, 1 tile | | | |
+| Battery camera, asleep | | | |
+| 9-tile grid, all tiles | | | |
+
+**Follow-ups, not done here.**
+
+- In 9- and 16-tile grids, a tile opens the main stream first. The grid then switches it to
+  the sub stream about 0.5 s later, and the runner restarts the open, so one helper and one
+  cloud session per tile are wasted and count against the viewer limit. Fix: open on the
+  stream the layout will choose. `start_tile` needs the layout and must seed
+  `AppState::chosen`.
+- Reuse VTDU tokens across helper runs. The bridge would fetch and cache them and pass them
+  in, which saves one round trip per open.
+- Prefer LAN RTSP when the camera is on the same network and RTSP is enabled. Today this
+  needs a separate LAN import.
+
 ## Open items
 
 - Encrypted VTM transport (channels 0x0a/0x0b, ECDH) is refused. It is needed only if the

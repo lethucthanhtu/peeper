@@ -21,7 +21,7 @@
 //! Errors go to stderr as fixed text; the exit code is 0 on a clean end.
 
 use std::io::{self, BufRead, Read, Write};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -174,51 +174,166 @@ pub fn run(cmd: &str, rest: &[String]) -> Result<(), String> {
         );
     }
 
-    let pl = cloud.page_list().map_err(|e| cloud_err("pagelist", e))?;
+    // The four cloud calls do not depend on each other: run them side by side, so the slowest
+    // round trip, not their sum, is what the first frame waits for.
+    let started = Instant::now();
+    let (pl, vtm_info, tokens, key) = std::thread::scope(|sc| {
+        let pl = sc.spawn(|| timed("pagelist", || cloud.page_list()));
+        let vi = sc.spawn(|| timed("vtm_info", || cloud.vtm_info(&req.serial, req.channel)));
+        let tk = sc.spawn(|| timed("token", || cloud.vtdu_tokens()));
+        let key = match req.key.clone() {
+            Some(k) => Ok(k),
+            None => timed("encrypt_key", || cloud.encrypt_key(&req.serial)),
+        };
+        let pl = pl.join().map_err(|_| "cloud call failed")?;
+        let vi = vi.join().map_err(|_| "cloud call failed")?;
+        let tk = tk.join().map_err(|_| "cloud call failed")?;
+        Ok::<_, &str>((pl, vi, tk, key))
+    })?;
+    stage("cloud", started);
+    let pl = pl.map_err(|e| cloud_err("pagelist", e))?;
     let res: Resource = pl
         .find(&req.serial, Some(req.channel))
         .cloned()
         .ok_or("camera not on this account")?;
-    let server: VtmServer = pl
-        .vtm_for(&res.resource_id)
-        .cloned()
-        .ok_or("no VTM server")?;
-    let token = cloud
-        .vtdu_tokens()
+    // The app's current VTM first; the pagelist copy only when that call fails.
+    let mut server: VtmServer = match vtm_info {
+        Ok(v) => v,
+        Err(_) => pl
+            .vtm_for(&res.resource_id)
+            .cloned()
+            .ok_or("no VTM server")?,
+    };
+    let token = tokens
         .map_err(|e| cloud_err("vtdutoken2", e))?
         .into_iter()
         .next()
         .ok_or("no VTDU token")?;
     // A failed key lookup is not fatal (most cameras stream unencrypted), but its stage and
     // code are kept so an encrypted stream can say why it has no key.
-    let mut key_err = None;
-    let key = match req.key.clone() {
-        Some(k) => Some(k),
-        None => cloud
-            .encrypt_key(&res.serial)
-            .map_err(|e| key_err = Some(cloud_err("encryptkey", e)))
-            .ok(),
+    let (key, key_err) = match key {
+        Ok(k) => (Some(k), None),
+        Err(e) => (None, Some(cloud_err("encryptkey", e))),
     };
-    let url = match &range {
-        None => live_url(&server, &res, &token, req.stream, now_ms()),
-        Some(r) => playback_url(
-            &server,
-            &res,
-            &token,
-            &vtm_time(r.begin),
-            &vtm_time(r.end),
-            None,
-            now_ms(),
-        ),
+    let out = open_out(&req)?;
+    let client = start_retrying(
+        |attempt| {
+            if attempt > 0
+                && let Ok(v) = timed("vtm_info", || cloud.vtm_info(&req.serial, req.channel))
+            {
+                server = v;
+            }
+            let url = match &range {
+                None => live_url(&server, &res, &token, req.stream, now_ms()),
+                Some(r) => playback_url(
+                    &server,
+                    &res,
+                    &token,
+                    &vtm_time(r.begin),
+                    &vtm_time(r.end),
+                    None,
+                    now_ms(),
+                ),
+            };
+            (vtm::Tcp::default(), url)
+        },
+        range.is_some(),
+        RETRY_PAUSE,
+    )?;
+    stream(client, out, range.as_ref(), key.as_ref(), Some(started))
+        .map_err(|e| with_key_error(e, key_err.as_deref()))
+}
+
+/// How often a start the VTM answered 5404 (camera asleep or not yet registered) or 5405
+/// (signalling timeout) is tried again, and the pause before each try (pyEzvizApi waits 2 s).
+const START_RETRIES: u32 = 2;
+const RETRY_PAUSE: Duration = Duration::from_secs(2);
+const RETRY_CODES: [i64; 2] = [5404, 5405];
+
+/// The stage names a `[ezviz-cas] stage` line can carry; nothing else (no serial, host or
+/// token) is ever printed on it. The bridge accepts only these names.
+pub const STAGES: [&str; 7] = [
+    "cloud",
+    "pagelist",
+    "vtm_info",
+    "token",
+    "encrypt_key",
+    "vtm_start",
+    "first_packet",
+];
+
+/// The stage timing line for stderr: a fixed name from [`STAGES`] and milliseconds.
+fn stage_line(name: &'static str, ms: u128) -> String {
+    debug_assert!(STAGES.contains(&name));
+    format!("[ezviz-cas] stage {name} {ms}ms")
+}
+
+fn stage(name: &'static str, since: Instant) {
+    eprintln!("{}", stage_line(name, since.elapsed().as_millis()));
+}
+
+fn timed<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
+    let t = Instant::now();
+    let r = f();
+    stage(name, t);
+    r
+}
+
+/// The fixed text for a VTM `STREAMINFO_RSP` failure; the code stays in brackets so the bridge
+/// can tell a final answer (it does not respawn on those) from a broken connection.
+pub fn stream_info_reason(code: i64) -> String {
+    let what = match code {
+        5404 => "camera offline or asleep",
+        5405 => "camera did not answer in time",
+        5406 | 5411 => "stream token rejected",
+        5409 => "camera privacy mode is on",
+        5416 | 5503 | 5504 | 5546 => "too many viewers on this camera",
+        5400 | 5403 | 5407 => "stream request rejected",
+        _ => return format!("vtm: stream info result {code}"),
     };
-    pump(
-        vtm::Tcp::default(),
-        open_out(&req)?,
-        &url,
-        range.as_ref(),
-        key.as_ref(),
-    )
-    .map_err(|e| with_key_error(e, key_err.as_deref()))
+    format!("vtm: {what} ({code})")
+}
+
+fn vtm_error(e: vtm::VtmError) -> String {
+    match e {
+        vtm::VtmError::StreamInfo(c) => stream_info_reason(c),
+        e => e.to_string(),
+    }
+}
+
+/// Connects to the VTM and asks for the stream; on success the client is ready to read.
+fn start<K: vtm::Connector>(
+    connector: K,
+    url: &Secret,
+    playback: bool,
+) -> Result<vtm::Client<K>, vtm::VtmError> {
+    let mut client = vtm::Client::new(connector, playback);
+    let result = client.start(url, None, Duration::from_secs(10))?.result;
+    if result != 0 {
+        return Err(vtm::VtmError::StreamInfo(result));
+    }
+    Ok(client)
+}
+
+/// [`start`] with up to [`START_RETRIES`] more tries after a 5404 or 5405, `pause` apart.
+/// `attempt(n)` gives the connector and URL for try `n` (from 0), so it can refresh the VTM.
+fn start_retrying<K: vtm::Connector>(
+    mut attempt: impl FnMut(u32) -> (K, Secret),
+    playback: bool,
+    pause: Duration,
+) -> Result<vtm::Client<K>, String> {
+    let mut n = 0;
+    loop {
+        let (connector, url) = attempt(n);
+        match timed("vtm_start", || start(connector, &url, playback)) {
+            Ok(c) => return Ok(c),
+            Err(vtm::VtmError::StreamInfo(c)) if RETRY_CODES.contains(&c) && n < START_RETRIES => {
+                n += 1;
+                std::thread::sleep(pause);
+            }
+            Err(e) => return Err(vtm_error(e)),
+        }
+    }
 }
 
 /// Adds the failed key lookup to an encryption key error, so the bridge log shows its code.
@@ -241,6 +356,7 @@ fn open_out(req: &Request) -> Result<Box<dyn Write>, String> {
 
 /// Runs one VTM stream into `out` as §7.3 records. A write error means the reader (the
 /// bridge) closed the pipe, which is the normal way to stop: it ends cleanly.
+#[cfg(any(test, debug_assertions))]
 fn pump<K: vtm::Connector>(
     connector: K,
     out: Box<dyn Write>,
@@ -248,20 +364,29 @@ fn pump<K: vtm::Connector>(
     range: Option<&Range>,
     key: Option<&Secret>,
 ) -> Result<(), String> {
-    let mut client = vtm::Client::new(connector, range.is_some());
-    let info = client
-        .start(url, None, Duration::from_secs(10))
-        .map_err(|e| e.to_string())?
-        .clone();
-    if info.result != 0 {
-        return Err(format!("vtm: result {}", info.result));
-    }
+    let client = start(connector, url, range.is_some()).map_err(vtm_error)?;
+    stream(client, out, range, key, None)
+}
+
+/// Reads a started VTM stream into `out` until it ends or the reader goes away. With
+/// `started`, the first media packet is timed from it.
+fn stream<K: vtm::Connector>(
+    mut client: vtm::Client<K>,
+    out: Box<dyn Write>,
+    range: Option<&Range>,
+    key: Option<&Secret>,
+    mut started: Option<Instant>,
+) -> Result<(), String> {
+    let info = client.info.clone().unwrap_or_default();
     let head = info.streamhead.as_deref().and_then(b64url_decode);
     let mut p = Pipeline::new(out, head.as_deref(), key.map(StreamKey::from_code));
     let mut last_reported_ts: Option<i64> = None;
     let r = loop {
         match client.next_event() {
             Ok(Event::Media(b)) => {
+                if let Some(t) = started.take() {
+                    stage("first_packet", t);
+                }
                 if p.push(&b).is_err() {
                     // The reader went away: that is how the bridge stops a stream.
                     client.close();
@@ -531,6 +656,103 @@ mod tests {
         )
         .unwrap_err();
         assert!(!e.contains("TOKEN123"), "{e}");
+    }
+
+    fn answering(result: u64) -> FakeNet {
+        let mut net = FakeNet::default();
+        net.scripts.push_back(vec![Ok(rsp(&[], result))]);
+        net
+    }
+
+    #[test]
+    fn vtm_result_codes_become_fixed_reasons() {
+        let r = stream_info_reason(5404);
+        assert_eq!(r, "vtm: camera offline or asleep (5404)");
+        assert!(
+            r.contains("offline"),
+            "the bridge maps this to reason offline"
+        );
+        assert!(stream_info_reason(5409).contains("privacy"));
+        assert!(stream_info_reason(5546).contains("(5546)"));
+        assert_eq!(stream_info_reason(1234), "vtm: stream info result 1234");
+        let e = pump(
+            answering(5404),
+            Box::new(Out::default()),
+            &url(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(e, "vtm: camera offline or asleep (5404)");
+    }
+
+    #[test]
+    fn start_retries_an_asleep_camera_then_streams() {
+        let mut tries = 0;
+        let r = start_retrying(
+            |n| {
+                tries += 1;
+                assert_eq!(n + 1, tries);
+                if n < 2 {
+                    (answering(5404), url())
+                } else {
+                    (server(chan::STREAM, &[idr()], &[]), url())
+                }
+            },
+            false,
+            Duration::ZERO,
+        );
+        assert!(r.is_ok());
+        assert_eq!(tries, 3);
+    }
+
+    #[test]
+    fn start_fails_fast_after_bounded_retries_or_on_a_final_code() {
+        let mut tries = 0;
+        let e = start_retrying(
+            |_| {
+                tries += 1;
+                (answering(5404), url())
+            },
+            false,
+            Duration::ZERO,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(tries, 1 + START_RETRIES);
+        assert_eq!(e, "vtm: camera offline or asleep (5404)");
+
+        // Privacy mode, a bad token or a refused connection are not retried here.
+        for (net, want) in [
+            (answering(5409), "vtm: camera privacy mode is on (5409)"),
+            (answering(5406), "vtm: stream token rejected (5406)"),
+            (FakeNet::default(), "vtm: connect failed"),
+        ] {
+            let mut net = Some(net);
+            let mut tries = 0;
+            let e = start_retrying(
+                |_| {
+                    tries += 1;
+                    (net.take().unwrap_or_default(), url())
+                },
+                false,
+                Duration::ZERO,
+            )
+            .err()
+            .unwrap();
+            assert_eq!((tries, e.as_str()), (1, want));
+        }
+    }
+
+    #[test]
+    fn stage_lines_carry_a_fixed_name_and_milliseconds_only() {
+        for name in STAGES {
+            let line = stage_line(name, 1234);
+            let rest = line.strip_prefix("[ezviz-cas] stage ").unwrap();
+            let (n, ms) = rest.split_once(' ').unwrap();
+            assert_eq!((n, ms), (name, "1234ms"));
+            assert!(n.chars().all(|c| c.is_ascii_lowercase() || c == '_'), "{n}");
+        }
     }
 
     #[test]

@@ -837,10 +837,10 @@ impl Accounts {
                 self.poll_history(&account).await
             } else {
                 let mut days = vec![today.clone()];
-                if let Some(last) = lock(&self.alarms).last_day(&account.id) {
-                    if last != today {
-                        days.push(last.to_string());
-                    }
+                if let Some(last) = lock(&self.alarms).last_day(&account.id)
+                    && last != today
+                {
+                    days.push(last.to_string());
                 }
                 self.poll_days(&account, days).await
             };

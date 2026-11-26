@@ -365,6 +365,58 @@ fn is_diagnostic(line: &str) -> bool {
     l.is_empty() || l.starts_with("[ezviz-cas]") || l.starts_with("progress ")
 }
 
+/// The stage names the helper times (`[ezviz-cas] stage <name> <ms>ms`); the same list as
+/// `STAGES` in `helpers/ezviz-cas/src/bridge.rs`. A line with any other name is ignored.
+const HELPER_STAGES: [&str; 7] = [
+    "cloud",
+    "pagelist",
+    "vtm_info",
+    "token",
+    "encrypt_key",
+    "vtm_start",
+    "first_packet",
+];
+
+/// The stage name and milliseconds of a helper stage timing line; `None` for any other line,
+/// an unknown name or extra text, so nothing but a fixed name and a number is ever logged.
+fn stage_of(line: &str) -> Option<(&'static str, u64)> {
+    let rest = line.trim().strip_prefix("[ezviz-cas] stage ")?;
+    let (name, ms) = rest.split_once(' ')?;
+    let ms = ms.strip_suffix("ms")?;
+    if ms.is_empty() || !ms.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let name = HELPER_STAGES.iter().find(|s| **s == name)?;
+    Some((name, ms.parse().ok()?))
+}
+
+/// Logs how long one step of opening a stream took, at debug level and with no ids.
+fn log_stage(stage: &str, ms: u64) {
+    log(
+        "debug",
+        "stream open stage",
+        json!({"stage": stage, "ms": ms}),
+    );
+}
+
+fn log_since(stage: &str, since: Instant) {
+    log_stage(stage, since.elapsed().as_millis() as u64);
+}
+
+/// VTM answers the helper has already retried (it ends with `(<code>)`, see
+/// `stream_info_reason` in the helper): a respawn would only get the same answer.
+const FINAL_VTM_CODES: [&str; 12] = [
+    "5400", "5403", "5404", "5405", "5406", "5407", "5409", "5411", "5416", "5503", "5504", "5546",
+];
+
+/// Whether the helper's message is a final VTM answer (see [`FINAL_VTM_CODES`]).
+fn is_final_vtm_answer(message: &str) -> bool {
+    message.starts_with("vtm: ")
+        && FINAL_VTM_CODES
+            .iter()
+            .any(|c| message.trim_end().ends_with(&format!("({c})")))
+}
+
 /// Keeps the more useful of two helper stderr lines as they arrive: an `error:` line beats any
 /// other line and a later line beats an earlier one of the same kind; a diagnostic never
 /// replaces a real line. Returns the line with any `error:` prefix removed.
@@ -431,7 +483,11 @@ async fn read_reason(stderr: ChildStderr, secrets: Vec<SecretString>) -> String 
             let mut rest = Vec::new();
             let _ = r.read_until(b'\n', &mut rest).await;
         }
-        pick_reason(&mut best, &scrub_line(&line, &secrets));
+        let line = scrub_line(&line, &secrets);
+        if let Some((stage, ms)) = stage_of(&line) {
+            log_stage(stage, ms);
+        }
+        pick_reason(&mut best, &line);
     }
     let text = best.map(|(_, t)| t).unwrap_or_default();
     scrub(text.as_bytes(), &secrets)
@@ -635,6 +691,7 @@ impl Sup {
 
     /// A fresh cloud session and a new helper process.
     async fn respawn(&self, spec: &Spec) -> Result<Spawned, (&'static str, String)> {
+        let t = Instant::now();
         let session = self.accounts.session_for(&spec.serial).await.map_err(|e| {
             let reason = match e {
                 ApiError::Offline(_) | ApiError::DeviceOffline => "offline",
@@ -642,12 +699,15 @@ impl Sup {
             };
             (reason, rpc_err(&e).message)
         })?;
+        log_since("session", t);
         let secrets = secrets_of(&session, spec.key.as_ref());
         let is_playback = matches!(spec.job, Job::Playback { .. });
-        spawn_child(&self.helper, &session, spec)
+        let t = Instant::now();
+        let child = spawn_child(&self.helper, &session, spec)
             .await
-            .map(|c| Spawned::new(c, secrets, is_playback))
-            .map_err(|e| ("error", e.message))
+            .map_err(|e| ("error", e.message))?;
+        log_since("spawn", t);
+        Ok(Spawned::new(child, secrets, is_playback))
     }
 
     /// Drops the session and tells the core, unless `stream.close` already did.
@@ -700,7 +760,11 @@ impl Sup {
                         message,
                         ran,
                     } => {
-                        if repeats_quick_failure(&mut quick, ran, &message) {
+                        // The helper already retried a final VTM answer; a respawn would
+                        // only wait for the same one.
+                        if is_final_vtm_answer(&message)
+                            || repeats_quick_failure(&mut quick, ran, &message)
+                        {
                             self.end(&id, reason, message).await;
                             return;
                         }
@@ -852,11 +916,13 @@ impl StreamManager {
         let serial = serial_of(&device.id)
             .map(str::to_owned)
             .ok_or_else(|| invalid_params("unknown device"))?;
+        let t = Instant::now();
         let session = self
             .accounts
             .session_for(&serial)
             .await
             .map_err(|e| rpc_err(&e))?;
+        log_since("session", t);
         Ok((helper, serial, session))
     }
 
@@ -879,7 +945,9 @@ impl StreamManager {
             };
             let secrets = secrets_of(&session, spec.key.as_ref());
             let is_playback = matches!(spec.job, Job::Playback { .. });
+            let t = Instant::now();
             let child = spawn_child(&helper, &session, &spec).await?;
+            log_since("spawn", t);
             Ok::<_, RpcError>((helper, spec, Spawned::new(child, secrets, is_playback)))
         })
         .await
@@ -1305,6 +1373,78 @@ mod tests {
         assert!(v.get("key").is_none());
         // The debug text of the session never shows a secret.
         assert!(!format!("{session:?}").contains("SID-1"));
+    }
+
+    #[test]
+    fn stage_lines_give_a_known_name_and_milliseconds_only() {
+        assert_eq!(
+            stage_of("[ezviz-cas] stage vtm_start 412ms"),
+            Some(("vtm_start", 412))
+        );
+        assert_eq!(
+            stage_of("[ezviz-cas] stage first_packet 0ms\r\n"),
+            Some(("first_packet", 0))
+        );
+        for bad in [
+            "[ezviz-cas] stage C12345678 10ms",
+            "[ezviz-cas] stage cloud 10ms extra",
+            "[ezviz-cas] stage cloud -1ms",
+            "[ezviz-cas] stage cloud ms",
+            "[ezviz-cas] stage cloud 10",
+            "[ezviz-cas] stage cloud 1e3ms",
+            "stage cloud 10ms",
+            "error: vtm: camera offline or asleep (5404)",
+        ] {
+            assert_eq!(stage_of(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn stage_logs_carry_no_ids() {
+        crate::log::start_capture();
+        log_stage("vtm_start", 412);
+        log_since("session", Instant::now());
+        // The sink is process-wide: other tests may log too, so look at these lines only.
+        let logs: Vec<String> = crate::log::take_captured()
+            .into_iter()
+            .filter(|l| l.contains("stream open stage"))
+            .collect();
+        assert!(logs.iter().any(|l| l.contains(r#""ms":412"#)), "{logs:?}");
+        assert!(
+            logs.iter().any(|l| l.contains(r#""stage":"session""#)),
+            "{logs:?}"
+        );
+        for text in &logs {
+            for id in ["session_id", "serial", "device", "\"s-"] {
+                assert!(!text.contains(id), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn final_vtm_answers_are_not_respawned() {
+        for m in [
+            "vtm: camera offline or asleep (5404)",
+            "vtm: camera did not answer in time (5405)",
+            "vtm: camera privacy mode is on (5409)",
+            "vtm: too many viewers on this camera (5546)",
+            "vtm: stream token rejected (5406)",
+        ] {
+            assert!(is_final_vtm_answer(m), "{m}");
+            // 5404 still reads as offline on the tile.
+        }
+        assert_eq!(
+            reason_for("vtm: camera offline or asleep (5404)"),
+            "offline"
+        );
+        for m in [
+            "vtm: connect failed",
+            "vtm: stream info result 1",
+            "media helper exited with code 1",
+            "pagelist: (5404) http",
+        ] {
+            assert!(!is_final_vtm_answer(m), "{m}");
+        }
     }
 
     #[test]
