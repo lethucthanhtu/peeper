@@ -295,9 +295,10 @@ async fn handle_notification(shared: &Shared, method: &str, p: Value) {
                     return;
                 };
                 shared.state().sessions.remove(&session_id);
+                let reason = str_param(&p, "reason").unwrap_or_else(|_| "test".into());
                 Some(note(
                     m::STREAM_ENDED,
-                    json!({"sessionId": session_id, "reason": "test"}),
+                    json!({"sessionId": session_id, "reason": reason}),
                 ))
             }
             FAKE_REFRESH_CREDENTIALS => {

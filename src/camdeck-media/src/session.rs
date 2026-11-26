@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use camdeck_core::backoff::Backoff;
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::{Error, MediaError};
+use camdeck_core::traits::StreamEndReason;
 
 /// Live/Opening stall threshold.
 pub const STALL: Duration = Duration::from_secs(10);
@@ -136,7 +137,9 @@ pub enum Event {
     FirstFrame,
     MediaError(MediaError),
     Stall,
-    StreamEnded,
+    /// The provider or the pipeline ended the stream; the reason, when the provider gave one,
+    /// is what the tile shows while it retries (else [`Reason::Stream`]).
+    StreamEnded(Option<Reason>),
     ExpiresSoon,
     ProviderDown,
     ProviderUp,
@@ -178,9 +181,21 @@ pub enum Reason {
     Cloud,
     /// The stream opened but broke, ended or never delivered a frame.
     Stream,
+    /// Another client or login took the stream over.
+    Kicked,
 }
 
 impl Reason {
+    /// The reason a provider's `stream.ended` is shown with; `None` when it gave none that
+    /// says more than "the stream ended".
+    pub fn of_end(why: StreamEndReason) -> Option<Self> {
+        match why {
+            StreamEndReason::Offline => Some(Self::Offline),
+            StreamEndReason::Kicked => Some(Self::Kicked),
+            StreamEndReason::Other => None,
+        }
+    }
+
     /// The reason a retryable error is shown with; `None` for errors that carry their own hint.
     fn of(e: &Error) -> Option<Self> {
         match e {
@@ -340,7 +355,8 @@ impl Machine {
                     )
                 }
                 Event::MediaError(e) => self.fail(&Error::Media(e), true, now, rnd),
-                Event::Stall | Event::StreamEnded => self.stream_lost(now, rnd),
+                Event::Stall => self.stream_lost(None, now, rnd),
+                Event::StreamEnded(why) => self.stream_lost(why, now, rnd),
                 Event::ProviderDown => (
                     State::ProviderUnavailable,
                     vec![
@@ -365,9 +381,13 @@ impl Machine {
                     self.leave_live(healthy_since, now);
                     self.fail(&Error::Media(e), true, now, rnd)
                 }
-                Event::Stall | Event::StreamEnded => {
+                Event::Stall => {
                     self.leave_live(healthy_since, now);
-                    self.stream_lost(now, rnd)
+                    self.stream_lost(None, now, rnd)
+                }
+                Event::StreamEnded(why) => {
+                    self.leave_live(healthy_since, now);
+                    self.stream_lost(why, now, rnd)
                 }
                 Event::ExpiresSoon => {
                     let deadline = now + self.tuning.refresh_timeout;
@@ -413,9 +433,13 @@ impl Machine {
                         a.insert(0, Action::AbortRefresh);
                         (s, a)
                     }
-                    Event::Stall | Event::StreamEnded => {
+                    ev @ (Event::Stall | Event::StreamEnded(_)) => {
+                        let why = match ev {
+                            Event::StreamEnded(why) => why,
+                            _ => None,
+                        };
                         self.leave_live(healthy_since, now);
-                        let (s, mut a) = self.stream_lost(now, rnd);
+                        let (s, mut a) = self.stream_lost(why, now, rnd);
                         a.insert(0, Action::AbortRefresh);
                         (s, a)
                     }
@@ -490,7 +514,7 @@ impl Machine {
                     };
                     (State::Closed, actions)
                 }
-                Event::StreamEnded | Event::MediaError(_) | Event::ProviderDown
+                Event::StreamEnded(_) | Event::MediaError(_) | Event::ProviderDown
                     if self.paused_with_stream =>
                 {
                     self.paused_with_stream = false;
@@ -528,9 +552,11 @@ impl Machine {
         self.open(now)
     }
 
-    /// A stall or an ended stream: retried like a timeout, shown as a stream failure.
-    fn stream_lost(&mut self, now: Instant, rnd: f64) -> (State, Vec<Action>) {
-        self.fail_as(&Error::Timeout, Some(Reason::Stream), true, now, rnd)
+    /// A stall or an ended stream: retried like a timeout, shown with the provider's reason
+    /// or as a stream failure.
+    fn stream_lost(&mut self, why: Option<Reason>, now: Instant, rnd: f64) -> (State, Vec<Action>) {
+        let reason = why.unwrap_or(Reason::Stream);
+        self.fail_as(&Error::Timeout, Some(reason), true, now, rnd)
     }
 
     /// Classify a failure. `had_session` adds `CloseSession` before the other actions.
@@ -701,7 +727,7 @@ mod tests {
             Event::FirstFrame,
             Event::MediaError(MediaError::Decoder("eof".into())),
             Event::Stall,
-            Event::StreamEnded,
+            Event::StreamEnded(None),
             Event::ExpiresSoon,
             Event::ProviderDown,
             Event::ProviderUp,
@@ -723,7 +749,7 @@ mod tests {
             Event::FirstFrame => "FirstFrame",
             Event::MediaError(_) => "MediaError",
             Event::Stall => "Stall",
-            Event::StreamEnded => "StreamEnded",
+            Event::StreamEnded(_) => "StreamEnded",
             Event::ExpiresSoon => "ExpiresSoon",
             Event::ProviderDown => "ProviderDown",
             Event::ProviderUp => "ProviderUp",
@@ -1253,7 +1279,7 @@ mod tests {
         assert_eq!((s2, a), (kept(t2), vec![AbortRefresh]));
 
         // The old session ends during the refresh.
-        let (s3, a) = mc.next(s, Event::StreamEnded, t1, 0.5);
+        let (s3, a) = mc.next(s, Event::StreamEnded(None), t1, 0.5);
         assert_eq!(s3.kind(), StateKind::Reconnecting);
         assert_eq!(&a[..2], &[AbortRefresh, CloseSession]);
     }
@@ -1525,7 +1551,7 @@ mod tests {
         assert_eq!(s.kind(), StateKind::Refreshing);
         let t1 = t0 + secs(101);
         for ev in [
-            Event::StreamEnded,
+            Event::StreamEnded(None),
             Event::Stall,
             Event::MediaError(MediaError::Decoder("x".into())),
         ] {
@@ -1591,7 +1617,7 @@ mod tests {
             )
         );
         let t2 = t0 + secs(61);
-        let (s, _) = mc.next(s, Event::StreamEnded, t2, 0.5);
+        let (s, _) = mc.next(s, Event::StreamEnded(None), t2, 0.5);
         assert_eq!(
             s,
             State::Reconnecting {
@@ -1607,7 +1633,7 @@ mod tests {
         let mut mc = m();
         let s = live_after_four_failures(&mut mc, t0);
         let (s, _) = mc.next(s, Event::ExpiresSoon, t0 + secs(20), 0.5);
-        let (s, _) = mc.next(s, Event::StreamEnded, t0 + secs(21), 0.5);
+        let (s, _) = mc.next(s, Event::StreamEnded(None), t0 + secs(21), 0.5);
         let State::Reconnecting { attempt, .. } = s else {
             panic!("{s:?}")
         };
@@ -1794,7 +1820,7 @@ mod tests {
     #[test]
     fn stream_end_and_close_while_paused_with_stream_close_session() {
         for ev in [
-            Event::StreamEnded,
+            Event::StreamEnded(None),
             Event::MediaError(MediaError::Decoder("eof".into())),
             Event::ProviderDown,
         ] {
@@ -1859,9 +1885,20 @@ mod tests {
                 Event::OpenErr(Error::Internal("x".into())),
                 Reason::Stream,
             ),
-            (opening(), Event::StreamEnded, Reason::Stream),
+            (opening(), Event::StreamEnded(None), Reason::Stream),
             (opening(), Event::Stall, Reason::Stream),
-            (live(t), Event::StreamEnded, Reason::Stream),
+            (live(t), Event::StreamEnded(None), Reason::Stream),
+            // The bridge's stream.ended reason is what the tile shows.
+            (
+                live(t),
+                Event::StreamEnded(Some(Reason::Offline)),
+                Reason::Offline,
+            ),
+            (
+                opening(),
+                Event::StreamEnded(Some(Reason::Kicked)),
+                Reason::Kicked,
+            ),
             (
                 live(t),
                 Event::MediaError(MediaError::RtspStatus(503)),
@@ -1934,9 +1971,9 @@ mod tests {
         let mut mc = m();
         let (s, _) = mc.next(State::Opening { since: t0 }, offline(), t0, 0.5);
         let (s, _, _) = fail_again(&mut mc, s, offline());
-        let (s, a, _) = fail_again(&mut mc, s, Event::StreamEnded);
+        let (s, a, _) = fail_again(&mut mc, s, Event::StreamEnded(None));
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
-        let (_, a, t) = fail_again(&mut mc, s, Event::StreamEnded);
+        let (_, a, t) = fail_again(&mut mc, s, Event::StreamEnded(None));
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
         assert!(!a.contains(&ScheduleTick(t + SLOW_RETRY)));
     }
@@ -1945,14 +1982,14 @@ mod tests {
     fn first_frame_clears_the_count() {
         let t0 = Instant::now();
         let mut mc = m();
-        let (s, _) = mc.next(live(t0), Event::StreamEnded, t0, 0.5);
-        let (s, _, _) = fail_again(&mut mc, s, Event::StreamEnded);
+        let (s, _) = mc.next(live(t0), Event::StreamEnded(None), t0, 0.5);
+        let (s, _, _) = fail_again(&mut mc, s, Event::StreamEnded(None));
         let State::Reconnecting { next_at, .. } = s else {
             panic!("{s:?}")
         };
         let (s, _) = mc.next(s, Event::Tick, next_at, 0.5);
         let (s, _) = mc.next(s, Event::FirstFrame, next_at, 0.5);
-        let (_, a) = mc.next(s, Event::StreamEnded, next_at + secs(5), 0.5);
+        let (_, a) = mc.next(s, Event::StreamEnded(None), next_at + secs(5), 0.5);
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
     }
 

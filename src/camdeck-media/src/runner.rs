@@ -28,7 +28,7 @@ use crate::path::{DecodePath, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
 use crate::recorder::{RecordError, RecordState, Recorder};
 use crate::session::{
-    Action, Event, Hint, Machine, SessionTuning, State, StateKind, default_backoff,
+    Action, Event, Hint, Machine, Reason, SessionTuning, State, StateKind, default_backoff,
 };
 use crate::snapshot;
 
@@ -534,10 +534,11 @@ impl Runner {
                     self.queue.push_back(ev);
                 }
             }
-            Wake::Provider(Ok(ProviderEvent::StreamEnded(id))) => {
+            Wake::Provider(Ok(ProviderEvent::StreamEnded(id, why))) => {
                 if self.cur.as_ref().is_some_and(|s| s.id == id) {
-                    tracing::debug!("provider ended the tile's session");
-                    self.queue.push_back(Event::StreamEnded);
+                    tracing::debug!(?why, "provider ended the tile's session");
+                    self.queue
+                        .push_back(Event::StreamEnded(Reason::of_end(why)));
                 } else if self.pending.as_ref().is_some_and(|p| p.s.id == id) {
                     self.pending_failed(Error::Offline { device: None });
                 }
@@ -709,7 +710,7 @@ impl Runner {
                     if let Some(s) = &mut self.cur {
                         s.events_open = false;
                     }
-                    self.queue.push_back(Event::StreamEnded);
+                    self.queue.push_back(Event::StreamEnded(None));
                 }
                 Role::Pending => self.pending_failed(Error::Offline { device: None }),
             }
@@ -738,7 +739,7 @@ impl Runner {
             PipelineEvent::RtspStatus(code) => self
                 .queue
                 .push_back(Event::MediaError(MediaError::RtspStatus(code))),
-            PipelineEvent::Ended => self.queue.push_back(Event::StreamEnded),
+            PipelineEvent::Ended => self.queue.push_back(Event::StreamEnded(None)),
         }
     }
 
@@ -1131,7 +1132,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use camdeck_core::secret::InMemorySecretStore;
-    use camdeck_core::traits::{BoxFuture, StreamSession};
+    use camdeck_core::traits::{BoxFuture, StreamEndReason, StreamSession};
 
     use super::*;
 
@@ -1451,6 +1452,24 @@ mod tests {
         assert_eq!(runner.state, State::AuthFailed);
         assert_eq!(runner.hint, Some(Hint::EncryptionKey));
     }
+
+    #[tokio::test]
+    async fn stream_ended_reason_reaches_the_tile_hint() {
+        let (mut runner, _handle, _rig, id) = live_runner().await;
+        runner
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(
+                id,
+                StreamEndReason::Offline,
+            ))))
+            .await;
+        assert_eq!(
+            runner.queue.front(),
+            Some(&Event::StreamEnded(Some(Reason::Offline)))
+        );
+        runner.settle().await;
+        assert_eq!(runner.hint, Some(Hint::Retrying(Reason::Offline)));
+    }
+
     /// A runner with an open fake session in `Live`, built but not spawned.
     async fn live_runner() -> (
         Runner,
@@ -1495,7 +1514,10 @@ mod tests {
 
         // The provider ends the session: the recording ends with it.
         runner
-            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(id))))
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(
+                id,
+                StreamEndReason::Other,
+            ))))
             .await;
         runner.settle().await;
         assert_ne!(runner.state.kind(), StateKind::Live);
@@ -1608,7 +1630,10 @@ mod tests {
         pause_recording_runner(&mut runner, &handle).await;
 
         runner
-            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(id))))
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(
+                id,
+                StreamEndReason::Other,
+            ))))
             .await;
         runner.settle().await;
         assert_eq!(runner.state, State::Paused);

@@ -321,7 +321,7 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
 fn reason_icon(r: Reason) -> Icon {
     match r {
         Reason::Offline | Reason::Cloud => Icon::CloudOff,
-        Reason::Stream => Icon::Warning,
+        Reason::Stream | Reason::Kicked => Icon::Warning,
     }
 }
 

@@ -111,6 +111,7 @@ define_keys! {
     TileReasonOffline,
     TileReasonCloud,
     TileReasonStream,
+    TileReasonKicked,
     TileCantConnect,
     ImageEncryptionDetail,
     EncryptionKeyDetail,
@@ -631,6 +632,7 @@ pub fn reason_in(lang: Lang, r: Reason) -> &'static str {
         Reason::Offline => tr(lang, Key::TileReasonOffline),
         Reason::Cloud => tr(lang, Key::TileReasonCloud),
         Reason::Stream => tr(lang, Key::TileReasonStream),
+        Reason::Kicked => tr(lang, Key::TileReasonKicked),
     }
 }
 
@@ -1912,6 +1914,21 @@ mod tests {
         assert_eq!(
             tile_text_in(Lang::En, &make(StateKind::Opening, gave_up)),
             "Stream error"
+        );
+        // A bridge's stream.ended reason shows as it is.
+        assert_eq!(
+            tile_text_in(
+                Lang::Vi,
+                &make(StateKind::Reconnecting, Hint::Retrying(Reason::Kicked))
+            ),
+            "Đang mở ở nơi khác"
+        );
+        assert_eq!(
+            tile_text_in(
+                Lang::En,
+                &make(StateKind::Opening, Hint::Retrying(Reason::Kicked))
+            ),
+            "Opened elsewhere"
         );
         // Outside the connecting states the reason is stale and the state speaks.
         assert_eq!(tile_text_in(Lang::En, &make(StateKind::Live, retrying)), "");

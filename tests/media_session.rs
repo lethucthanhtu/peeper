@@ -19,7 +19,8 @@ use camdeck_core::ids::{CredentialRef, SessionId};
 use camdeck_core::secret::{AuthSecret, InMemorySecretStore, RtspAuth, SecretStore};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
-    BoxFuture, Image, ProviderEvent, ProviderHealth, Snapshot, SourceOpener, StreamSession,
+    BoxFuture, Image, ProviderEvent, ProviderHealth, Snapshot, SourceOpener, StreamEndReason,
+    StreamSession,
 };
 use camdeck_media::d3d::D3d11Factory;
 use camdeck_media::device_manager::DeviceManager;
@@ -609,7 +610,10 @@ async fn stream_ended_event_reconnects() {
 
     // Another session's end is not this tile's business.
     tile.events
-        .send(ProviderEvent::StreamEnded(SessionId::new("other")))
+        .send(ProviderEvent::StreamEnded(
+            SessionId::new("other"),
+            StreamEndReason::Other,
+        ))
         .expect("runner subscribed");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
@@ -619,7 +623,7 @@ async fn stream_ended_event_reconnects() {
 
     let id = opener.last().expect("a session is open");
     tile.events
-        .send(ProviderEvent::StreamEnded(id))
+        .send(ProviderEvent::StreamEnded(id, StreamEndReason::Offline))
         .expect("runner subscribed");
     let rc = tile
         .log

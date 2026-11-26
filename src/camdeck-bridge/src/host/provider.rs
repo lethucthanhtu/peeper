@@ -24,7 +24,8 @@ use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
     AlarmEvent, BoxFuture, CameraSettings, Device, DeviceSpec, Events, Image, LiveStream,
     Maintenance, Playback, PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities,
-    ProviderEvent, ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamSession,
+    ProviderEvent, ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamEndReason,
+    StreamSession,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -597,17 +598,23 @@ fn health_of(state: BridgeState) -> Option<ProviderHealth> {
     }
 }
 
+/// The event a `stream.ended` becomes: `auth` asks for the key again, every other reason
+/// travels with the end so the tile can say why it is retrying.
+fn ended_event(id: SessionId, reason: Option<&str>) -> ProviderEvent {
+    if reason == Some("auth") {
+        ProviderEvent::StreamAuthFailed(id)
+    } else {
+        ProviderEvent::StreamEnded(id, StreamEndReason::from_wire(reason))
+    }
+}
+
 async fn on_notification(inner: &Inner, method: &str, params: Value) {
     match method {
         m::DEVICES_CHANGED | m::ACCOUNT_STATE => inner.emit(ProviderEvent::DevicesChanged),
         m::STREAM_ENDED => match serde_json::from_value::<StreamEnded>(params) {
             Ok(ended) => {
                 let id = session_id(&ended.session_id, inner.sup.generation());
-                if ended.reason.as_deref() == Some("auth") {
-                    inner.emit(ProviderEvent::StreamAuthFailed(id));
-                } else {
-                    inner.emit(ProviderEvent::StreamEnded(id));
-                }
+                inner.emit(ended_event(id, ended.reason.as_deref()));
             }
             Err(e) => tracing::warn!(error = %e, "malformed stream.ended"),
         },
@@ -1689,6 +1696,32 @@ mod tests {
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    #[test]
+    fn stream_ended_carries_the_bridge_reason_to_the_core() {
+        let id = SessionId::new("b:s1");
+        let ended = |r| ended_event(id.clone(), r);
+        assert!(matches!(
+            ended(Some("auth")),
+            ProviderEvent::StreamAuthFailed(_)
+        ));
+        for (wire, why) in [
+            (Some("offline"), StreamEndReason::Offline),
+            (Some("kicked"), StreamEndReason::Kicked),
+            (Some("expired"), StreamEndReason::Other),
+            (Some("error"), StreamEndReason::Other),
+            (Some("brand-new"), StreamEndReason::Other),
+            (None, StreamEndReason::Other),
+        ] {
+            match ended(wire) {
+                ProviderEvent::StreamEnded(got, w) => {
+                    assert_eq!(got, id);
+                    assert_eq!(w, why, "{wire:?}");
+                }
+                other => panic!("{wire:?} -> {other:?}"),
+            }
+        }
     }
 
     #[test]

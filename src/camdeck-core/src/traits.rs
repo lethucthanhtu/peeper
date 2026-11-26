@@ -43,13 +43,37 @@ pub enum ProviderEvent {
     DevicesChanged,
     DeviceUpdated(DeviceId),
     Health(ProviderHealth),
-    /// A bridge's `stream.ended`; the tile runner reopens the session.
-    StreamEnded(SessionId),
+    /// A bridge's `stream.ended` and why; the tile runner reopens the session and the tile
+    /// shows the reason while it retries.
+    StreamEnded(SessionId, StreamEndReason),
     /// A bridge's `stream.ended` with `reason == "auth"`; the tile runner asks for a verification code.
     StreamAuthFailed(SessionId),
     /// A new alarm (ADR-0016). The notification centre appends it and decides whether to
     /// toast, based on the user's per-camera/per-kind settings.
     Alarm(AlarmEvent),
+}
+
+/// Why a bridge ended a stream (`stream.ended` `reason`, bridge protocol §7), as far as the
+/// tile can tell the user. `auth` has its own event ([`ProviderEvent::StreamAuthFailed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamEndReason {
+    /// `offline`: the camera did not answer (asleep, unplugged, no network).
+    Offline,
+    /// `kicked`: another client took the stream or the account logged in elsewhere.
+    Kicked,
+    /// `expired`, `error`, a missing or unknown reason.
+    Other,
+}
+
+impl StreamEndReason {
+    /// Reads the wire `reason`; anything unknown is [`StreamEndReason::Other`].
+    pub fn from_wire(reason: Option<&str>) -> Self {
+        match reason {
+            Some("offline") => Self::Offline,
+            Some("kicked") => Self::Kicked,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// One alarm as the app sees it, independent of brand (ADR-0016).

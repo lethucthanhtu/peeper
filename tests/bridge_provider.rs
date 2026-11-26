@@ -28,7 +28,7 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::CredentialRef;
 use camdeck_core::secret::{InMemorySecretStore, SecretStore};
 use camdeck_core::source::SourceDescriptor;
-use camdeck_core::traits::{Device, Provider, ProviderEvent, PtzVelocity};
+use camdeck_core::traits::{Device, Provider, ProviderEvent, PtzVelocity, StreamEndReason};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
@@ -514,17 +514,20 @@ async fn stream_ended_maps_to_provider_event() {
     let session = cam.live().unwrap().open(StreamId::Main).await.unwrap();
 
     // The fake numbers sessions s-1, s-2, … per process.
-    rig.notify("$/fake.endStream", json!({"sessionId": "s-1"}));
+    rig.notify(
+        "$/fake.endStream",
+        json!({"sessionId": "s-1", "reason": "offline"}),
+    );
     let got = tokio::time::timeout(WAIT, async {
         loop {
-            if let ProviderEvent::StreamEnded(id) = events.recv().await.unwrap() {
-                break id;
+            if let ProviderEvent::StreamEnded(id, why) = events.recv().await.unwrap() {
+                break (id, why);
             }
         }
     })
     .await
     .expect("StreamEnded arrives");
-    assert_eq!(got, session.id);
+    assert_eq!(got, (session.id, StreamEndReason::Offline));
     rig.shutdown().await;
 }
 

@@ -21,6 +21,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonOffline => "Camera ngoại tuyến",
         Key::TileReasonCloud => "Lỗi đám mây",
         Key::TileReasonStream => "Lỗi luồng video",
+        Key::TileReasonKicked => "Đang mở ở nơi khác",
         Key::TileCantConnect => "Không kết nối được",
         Key::ImageEncryptionDetail => {
             "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh cho RTSP LAN rồi thử lại."

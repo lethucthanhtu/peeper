@@ -387,7 +387,8 @@ On `stream.ended` the core treats the tile as disconnected and reconnects throug
 (MINOR-compatible), emitted when a stream fails because the device verification code or
 encryption key is wrong or missing. On `"auth"` the core does not retry automatically; instead
 it prompts the user for the camera's verification code (a login-like per-camera prompt in the
-UI) and reopens with `key`. Session ids are scoped to one bridge
+UI) and reopens with `key`. While it retries, the tile shows `"offline"` as "camera offline"
+and `"kicked"` as "opened elsewhere"; any other reason shows as a stream error. Session ids are scoped to one bridge
 process: after a bridge restart the core never sends `stream.close` for a session id issued
 by the previous process. A bridge MUST answer `stream.close` for an unknown session id with
 `null` (idempotent).
