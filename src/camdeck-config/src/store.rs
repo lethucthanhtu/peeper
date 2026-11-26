@@ -633,4 +633,22 @@ mod tests {
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         assert_eq!(loaded.value.preset_names, c.preset_names);
     }
+
+    #[test]
+    fn live_quality_roundtrips_and_old_config_loads_cleanly() {
+        use camdeck_core::caps::LiveQuality;
+        let (_t, s) = store();
+        let mut c = Config::default();
+        c.live_quality
+            .insert("lan:6f1c".into(), LiveQuality::Smooth);
+        c.live_quality
+            .insert("bridge:ezviz:CAM1".into(), LiveQuality::High);
+        s.save_config(&c).unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.value.live_quality, c.live_quality);
+        // A config without the table keeps every camera on Auto.
+        s.save_config(&Config::default()).unwrap();
+        assert!(s.load_config().value.live_quality.is_empty());
+    }
 }

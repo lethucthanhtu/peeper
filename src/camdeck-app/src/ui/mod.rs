@@ -11,6 +11,7 @@ pub mod device_sheet;
 pub mod grid;
 pub mod icons;
 pub mod import;
+pub mod live_quality;
 pub mod modal;
 pub mod notifications;
 pub mod pad;
@@ -240,6 +241,10 @@ pub trait TileSource {
     fn device_sheet(&self, _id: &DeviceId) -> Option<device_sheet::DeviceSheetInfo> {
         None
     }
+    /// Whether the tile's camera has a sub stream, so a live quality can be picked.
+    fn live_quality_offered(&self, _id: &DeviceId) -> bool {
+        false
+    }
 }
 
 pub(crate) const GAP: f32 = size::TILE_GAP;
@@ -446,6 +451,7 @@ fn more_menu(tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
         quick: tiles.quick_controls(id),
         settings: tiles.camera_settings(id),
         device: tiles.device_sheet(id).is_some(),
+        live_quality: tiles.live_quality_offered(id),
     }
 }
 

@@ -260,6 +260,10 @@ define_keys! {
     DefenceModeOff,
     DefenceModeCurrent,
     DefenceScheduleTitle,
+    LiveQualityTitle,
+    LiveQualityAuto,
+    LiveQualitySmooth,
+    LiveQualityHigh,
     DefenceScheduleReadOnly,
     AudioVolume,
     Dismiss,
@@ -1347,6 +1351,19 @@ pub fn defence_mode_current(mode: camdeck_core::caps::DefenceMode) -> String {
         "{mode}",
         defence_mode_label(mode),
     )
+}
+
+pub fn live_quality_title() -> &'static str {
+    t(Key::LiveQualityTitle)
+}
+
+pub fn live_quality_label(q: camdeck_core::caps::LiveQuality) -> &'static str {
+    use camdeck_core::caps::LiveQuality as Q;
+    t(match q {
+        Q::Auto => Key::LiveQualityAuto,
+        Q::Smooth => Key::LiveQualitySmooth,
+        Q::High => Key::LiveQualityHigh,
+    })
 }
 
 pub fn defence_schedule_title() -> &'static str {
