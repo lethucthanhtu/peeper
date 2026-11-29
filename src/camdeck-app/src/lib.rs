@@ -1,7 +1,8 @@
-//! CamDeck desktop app: composition root and egui UI.
+//! Peeper (internal name CamDeck) desktop app: composition root and egui UI.
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod brand;
 pub mod cam_settings;
 pub mod clip;
 pub mod composition;

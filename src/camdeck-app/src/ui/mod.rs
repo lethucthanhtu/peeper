@@ -557,7 +557,7 @@ fn toolbar(
         }
         ui.add_space(space::XS);
         let title_resp = ui.label(
-            RichText::new("CamDeck")
+            RichText::new(crate::brand::APP_NAME)
                 .font(theme::font(text::TITLE))
                 .color(p.text)
                 .strong(),

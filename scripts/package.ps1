@@ -1,12 +1,12 @@
-# Builds CamDeck and lays out every bridge next to camdeck.exe, where the app discovers it:
-#   <target>\<profile>\camdeck.exe
+# Builds Peeper (internal name CamDeck) and lays out every bridge next to peeper.exe, where the app discovers it:
+#   <target>\<profile>\peeper.exe
 #   <target>\<profile>\bridges\<id>\bridge.toml
 #   <target>\<profile>\bridges\<id>\<exec from bridge.toml>
 #   <target>\<profile>\bridges\<id>\<helper exes>   (see below)
 # Bridges are the workspace crates with a bridge.toml (scripts\bridges.ps1, ADR-0018). A bridge
 # may list helpers in [package.metadata.camdeck]; each is its own workspace and lockfile, built
 # for its own target (output under <target>\<triple>\<profile>). Helpers are not members of the
-# main workspace and must never end up in camdeck.exe's dependency tree (scripts\check-deps.ps1).
+# main workspace and must never end up in peeper.exe's dependency tree (scripts\check-deps.ps1).
 # Usage: scripts\package.ps1 [-Profile release|debug] [-NoBuild]
 # Runs under Windows PowerShell 5.1 and pwsh 7. Exits non-zero when a file is missing.
 param(
@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 
 $repo = $camdeckRepo
 Set-Location $repo
-$appExeName = 'camdeck.exe'            # [[bin]] name = "camdeck" in src\camdeck-app\Cargo.toml
+$appExeName = 'peeper.exe'             # [[bin]] name = "peeper" in src\camdeck-app\Cargo.toml
 $bridges = @(Get-CamDeckBridges)
 
 function Invoke-Cargo([string[]]$CargoArgs) {
@@ -38,8 +38,8 @@ function Invoke-Cargo([string[]]$CargoArgs) {
 if (-not $NoBuild) {
     $profileFlag = if ($Profile -eq 'release') { @('--release') } else { @() }
     # Separate builds on purpose. In one `cargo build -p a -p b`, Cargo unifies features, so the
-    # reqwest features a bridge turns on (rustls) would also be compiled into camdeck.exe. Built
-    # alone, camdeck.exe stays TLS-free (ADR-0012).
+    # reqwest features a bridge turns on (rustls) would also be compiled into peeper.exe. Built
+    # alone, peeper.exe stays TLS-free (ADR-0012).
     Invoke-Cargo (@('build') + $profileFlag + @('-p', 'camdeck-app'))
     foreach ($b in $bridges) {
         Invoke-Cargo (@('build') + $profileFlag + @('-p', $b.Crate))

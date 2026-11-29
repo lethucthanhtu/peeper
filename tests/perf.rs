@@ -179,8 +179,8 @@ fn run_perf(n: usize, grid: Grid) -> Option<Report> {
 /// Copies `camdeck.exe` and the FFmpeg DLLs from `%FFMPEG_DIR%\bin` into `dir`, the layout
 /// packaging ships: the app only decodes when the DLLs sit next to it.
 fn stage_app(dir: &Path) -> PathBuf {
-    let exe = dir.join("camdeck.exe");
-    std::fs::copy(bin_path("camdeck"), &exe).expect("copy camdeck.exe");
+    let exe = dir.join("peeper.exe");
+    std::fs::copy(bin_path("peeper"), &exe).expect("copy peeper.exe");
     let ffmpeg = PathBuf::from(std::env::var_os("FFMPEG_DIR").expect("FFMPEG_DIR")).join("bin");
     for dll in FFMPEG_DLLS {
         std::fs::copy(ffmpeg.join(dll), dir.join(dll))

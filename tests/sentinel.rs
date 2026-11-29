@@ -149,7 +149,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 fn sentinel_never_reaches_disk() {
     let home = support::temp_home();
     let outside = support::temp_home();
-    let exe_dir = support::bin_path("camdeck").parent().unwrap().to_path_buf();
+    let exe_dir = support::bin_path("peeper").parent().unwrap().to_path_buf();
     let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), &exe_dir);
     let guard = camdeck_app::logging::init(&dir, Some("trace"));
 
