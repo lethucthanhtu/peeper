@@ -100,7 +100,7 @@ impl CamDeckApp {
             Phase::Skeleton => {
                 self.rt.ffmpeg_ok = camdeck_media::ffmpeg_check::ffmpeg_available(&self.exe_dir);
                 if !self.rt.ffmpeg_ok {
-                    tracing::error!("FFmpeg DLLs are missing next to camdeck.exe");
+                    tracing::error!("FFmpeg DLLs are missing next to peeper.exe");
                 }
                 self.rt.sync_lan(&self.state);
                 self.rt.start_all(&self.state);

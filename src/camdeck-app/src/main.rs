@@ -23,7 +23,7 @@ use clap::Parser;
 use eframe::egui;
 
 #[derive(Parser, Debug)]
-#[command(name = "camdeck", version, about = "CamDeck camera viewer")]
+#[command(name = "peeper", version, about = "Peeper camera viewer")]
 struct Args {
     /// Run for 60 s, write a JSON perf report to this file, then exit.
     #[arg(long, value_name = "FILE")]
@@ -67,12 +67,15 @@ fn main() -> ExitCode {
     let loaded = store.load_config();
     i18n::sync_lang(loaded.value.ui.language);
     let _log = logging::init(&dir, loaded.value.log_level.as_deref());
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "CamDeck starting");
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Peeper starting");
     match run(dir, store, loaded, shell, args.perf_report) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!(error = %e, "CamDeck stopped with an error");
-            single_instance::message_box_error("CamDeck", &i18n::startup_failed(&e));
+            tracing::error!(error = %e, "Peeper stopped with an error");
+            single_instance::message_box_error(
+                camdeck_app::brand::APP_NAME,
+                &i18n::startup_failed(&e),
+            );
             ExitCode::FAILURE
         }
     }
@@ -155,17 +158,20 @@ fn run(
     );
 
     // 5. Window.
+    let mut viewport = egui::ViewportBuilder::default().with_title(camdeck_app::brand::APP_NAME);
+    if let Some(icon) = camdeck_app::brand::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
-        viewport: egui::ViewportBuilder::default()
-            .with_title("CamDeck")
+        viewport: viewport
             .with_decorations(state.settings.system_title_bar)
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "CamDeck",
+        camdeck_app::brand::APP_NAME,
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();

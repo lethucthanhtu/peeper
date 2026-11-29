@@ -96,7 +96,7 @@ pub fn data_dir_error_text(path: &Path) -> String {
 
 /// Shows the data-directory error in a modal message box.
 pub fn show_data_dir_error(path: &Path) {
-    crate::single_instance::message_box_error("CamDeck", &data_dir_error_text(path));
+    crate::single_instance::message_box_error(crate::brand::APP_NAME, &data_dir_error_text(path));
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::LiveNotSupportedDetail => {
             "Cầu nối này không cấp luồng trực tiếp. Nếu cùng mạng nội bộ, hãy thêm qua LAN."
         }
-        Key::FfmpegMissingDetail => "Cài lại CamDeck để khôi phục FFmpeg.",
+        Key::FfmpegMissingDetail => "Cài lại Peeper để khôi phục FFmpeg.",
         Key::OfflineDetail => "Camera không phản hồi. Kiểm tra nguồn và mạng.",
         Key::WaitingForPicture => "Đang chờ hình…",
         Key::EnterVerificationCode => "Nhập mã xác minh",
@@ -90,7 +90,7 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Startup errors
         Key::DataDirError => "Không ghi được vào thư mục dữ liệu:",
-        Key::StartupFailed => "Không thể khởi động CamDeck: {error}",
+        Key::StartupFailed => "Không thể khởi động Peeper: {error}",
 
         // Common actions & shell chrome
         Key::AddCamera => "Thêm camera",
@@ -255,7 +255,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackPlayLatest => "Phát bản ghi mới nhất",
         Key::PlaybackSegmentsCount => "{count} đoạn ghi hình",
         Key::PlaybackCloudLegend => "Cloud",
-        Key::PlaybackCloudNotPlayable => "Bản ghi cloud chưa phát được trong CamDeck",
+        Key::PlaybackCloudNotPlayable => "Bản ghi cloud chưa phát được trong Peeper",
         Key::PlaybackSnapshot => "Lưu ảnh",
         Key::ClipExport => "Lưu đoạn video",
         Key::ClipFrom => "Bắt đầu",
@@ -336,7 +336,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogRestartTip => "Áp dụng sau khi khởi động lại.",
         Key::SettingsDataDir => "Thư mục dữ liệu",
         Key::DirRejectedSystemDrive => "Chọn thư mục ngoài ổ C:.",
-        Key::DirRejectedNotAbsolute => "Nhập đường dẫn đầy đủ (vd. E:\\CamDeck).",
+        Key::DirRejectedNotAbsolute => "Nhập đường dẫn đầy đủ (vd. E:\\Peeper).",
 
         // Notification settings
         Key::SettingsNotifications => "Thông báo",

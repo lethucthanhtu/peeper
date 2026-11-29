@@ -35,7 +35,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::LiveNotSupportedDetail => {
             "This bridge has no live stream. Add the camera over LAN if it is on your network."
         }
-        Key::FfmpegMissingDetail => "Reinstall CamDeck to restore FFmpeg.",
+        Key::FfmpegMissingDetail => "Reinstall Peeper to restore FFmpeg.",
         Key::OfflineDetail => "Camera not responding. Check power and network.",
         Key::WaitingForPicture => "Waiting for video…",
         Key::EnterVerificationCode => "Enter code",
@@ -90,7 +90,7 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Startup errors
         Key::DataDirError => "Cannot write to data folder:",
-        Key::StartupFailed => "CamDeck could not start: {error}",
+        Key::StartupFailed => "Peeper could not start: {error}",
 
         // Common actions & shell chrome
         Key::AddCamera => "Add camera",
@@ -259,7 +259,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackPlayLatest => "Play latest",
         Key::PlaybackSegmentsCount => "{count} segments",
         Key::PlaybackCloudLegend => "Cloud",
-        Key::PlaybackCloudNotPlayable => "Cloud recordings can't play in CamDeck yet",
+        Key::PlaybackCloudNotPlayable => "Cloud recordings can't play in Peeper yet",
         Key::PlaybackSnapshot => "Save picture",
         Key::ClipExport => "Save clip",
         Key::ClipFrom => "Start",
@@ -342,7 +342,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogRestartTip => "Applies after restart.",
         Key::SettingsDataDir => "Data folder",
         Key::DirRejectedSystemDrive => "Pick a folder outside drive C:.",
-        Key::DirRejectedNotAbsolute => "Enter a full path (e.g. E:\\CamDeck).",
+        Key::DirRejectedNotAbsolute => "Enter a full path (e.g. E:\\Peeper).",
 
         // Notification settings
         Key::SettingsNotifications => "Notifications",

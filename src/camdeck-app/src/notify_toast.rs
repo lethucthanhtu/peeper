@@ -234,8 +234,10 @@ pub fn show_toast(xml: &str, launch_device_id: Option<&str>) -> Result<(), Strin
     // when using normal-priority toasts (the default). If Focus Assist is active,
     // the toast is silently routed to the Action Center without showing a popup.
 
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("CamDeck"))
-        .map_err(|e| format!("CreateToastNotifierWithId failed: {e}"))?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+        crate::brand::APP_USER_MODEL_ID,
+    ))
+    .map_err(|e| format!("CreateToastNotifierWithId failed: {e}"))?;
     notifier
         .Show(&notification)
         .map_err(|e| format!("ToastNotifier::Show failed: {e}"))?;

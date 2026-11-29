@@ -33,7 +33,7 @@ Invoke-Step 'typos' { typos }
 Invoke-Step 'machete' { cargo machete src tests helpers }
 Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-default-features }
 # Each bridge is built in its own cargo run: one run with camdeck-app would unify the reqwest
-# features and put rustls into camdeck.exe (ADR-0012). The runs build the crates' bins
+# features and put rustls into peeper.exe (ADR-0012). The runs build the crates' bins
 # (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck and every bridge exe).
 Invoke-Step 'build test binaries' {
     cargo build -p camdeck-bridge-testkit -p camdeck-app
