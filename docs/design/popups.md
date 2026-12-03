@@ -209,7 +209,7 @@ components).
 | `border_strong` | `#404853` | `#BAC4D2` | Frameless window outline, secondary button border |
 | `text` | `#E6E8EB` | `#14181F` | Primary text |
 | `text_muted` | `#A3AAB3` | `#424A57` | Secondary text, row descriptions |
-| `text_faint` | `#848C96` | `#596270` | Group headings, hints, placeholders |
+| `text_faint` | `#8A929C` | `#596270` | Group headings, hints, placeholders |
 | `accent` / `accent_fill` | `#5B9BFF` / `#2868D6` | `#1A5FCC` / `#2060CE` | Focus ring, active icon / Primary fill, active toggle |
 | `danger` / `danger_fill` | `#F06A6A` / `#B82A2E` | `#BA2428` / `#B8262A` | Error text / Destructive button fill |
 | `toggle_off` | `#3A424E` | `#C5CDD8` | Unchecked toggle switch track |

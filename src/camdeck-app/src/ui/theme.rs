@@ -36,6 +36,8 @@ pub struct Palette {
     pub bg_panel: Color32,
     /// Dialogs, popups, cards.
     pub bg_raised: Color32,
+    /// Grouped settings cards and inset sections inside popups.
+    pub bg_card: Color32,
     /// Inputs and wells inside raised surfaces.
     pub bg_input: Color32,
     /// A video tile with no picture (dark in both modes).
@@ -86,6 +88,11 @@ pub struct Palette {
     /// Scrims and overlays drawn on dark video tiles.
     pub scrim: Color32,
     pub scrim_soft: Color32,
+    /// Translucent main-window backdrop while a modal popup is open.
+    pub scrim_modal: Color32,
+    /// Toggle switch off-state track and circular thumb.
+    pub toggle_off: Color32,
+    pub toggle_knob: Color32,
     pub pad_stroke: Color32,
     pub pad_dot: Color32,
     pub badge_lan_bg: Color32,
@@ -102,6 +109,7 @@ pub const DARK: Palette = Palette {
     bg_app: Color32::from_rgb(14, 16, 19),
     bg_panel: Color32::from_rgb(21, 24, 28),
     bg_raised: Color32::from_rgb(28, 32, 38),
+    bg_card: Color32::from_rgb(34, 39, 47),
     bg_input: Color32::from_rgb(12, 14, 17),
     bg_tile: Color32::from_rgb(9, 10, 12),
     bg_hover: Color32::from_rgb(38, 43, 51),
@@ -112,7 +120,7 @@ pub const DARK: Palette = Palette {
 
     text: Color32::from_rgb(230, 232, 235),
     text_muted: Color32::from_rgb(163, 170, 179),
-    text_faint: Color32::from_rgb(132, 140, 150),
+    text_faint: Color32::from_rgb(138, 146, 156),
 
     accent: Color32::from_rgb(91, 155, 255),
     accent_fill: Color32::from_rgb(40, 104, 214),
@@ -140,6 +148,9 @@ pub const DARK: Palette = Palette {
 
     scrim: Color32::from_black_alpha(176),
     scrim_soft: Color32::from_black_alpha(140),
+    scrim_modal: Color32::from_black_alpha(112),
+    toggle_off: Color32::from_rgb(58, 66, 78),
+    toggle_knob: Color32::WHITE,
     pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
     pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
     badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
@@ -153,8 +164,9 @@ pub const DARK: Palette = Palette {
 /// Light palette: cool paper neutrals with matching blue accent; video tiles stay dark.
 pub const LIGHT: Palette = Palette {
     bg_app: Color32::from_rgb(238, 241, 245),
-    bg_panel: Color32::from_rgb(247, 248, 250),
+    bg_panel: Color32::from_rgb(244, 246, 249),
     bg_raised: Color32::from_rgb(255, 255, 255),
+    bg_card: Color32::from_rgb(247, 248, 250),
     bg_input: Color32::from_rgb(243, 245, 248),
     // Video tiles keep a dark surround in both modes.
     bg_tile: Color32::from_rgb(9, 10, 12),
@@ -194,6 +206,9 @@ pub const LIGHT: Palette = Palette {
 
     scrim: Color32::from_black_alpha(176),
     scrim_soft: Color32::from_black_alpha(140),
+    scrim_modal: Color32::from_rgba_premultiplied(4, 6, 10, 62),
+    toggle_off: Color32::from_rgb(197, 205, 216),
+    toggle_knob: Color32::WHITE,
     pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
     pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
     badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
@@ -310,12 +325,21 @@ pub mod space {
 pub mod radius {
     pub const SM: u8 = 4;
     pub const MD: u8 = 6;
+    /// Buttons, inputs, combos, sidebar nav pills.
+    pub const CONTROL: u8 = 8;
+    /// Grouped settings cards and toast banners.
+    pub const CARD: u8 = 10;
     pub const LG: u8 = 10;
+    /// Elevated modal windows and floating panels.
+    pub const MODAL: u8 = 12;
+    /// Full pill (toggle tracks, circular icon buttons).
+    pub const PILL: u8 = 255;
 }
 
 /// Type scale, in points (Segoe UI).
 pub mod text {
     pub const CAPTION: f32 = 11.5;
+    pub const BODY_SM: f32 = 12.5;
     pub const BODY: f32 = 13.5;
     pub const TITLE: f32 = 15.0;
     pub const HEADING: f32 = 18.0;
@@ -327,8 +351,12 @@ pub mod size {
     pub const SIDEBAR_W: f32 = 232.0;
     /// Square icon button; meets the 24 px minimum target with room to spare.
     pub const ICON_BUTTON: f32 = 30.0;
-    pub const DIALOG_BUTTON_H: f32 = 30.0;
-    pub const DIALOG_BUTTON_MIN_W: f32 = 72.0;
+    pub const DIALOG_BUTTON_H: f32 = 32.0;
+    pub const DIALOG_BUTTON_MIN_W: f32 = 76.0;
+    pub const POPUP_HEADER_H: f32 = 44.0;
+    pub const SETTINGS_NAV_W: f32 = 184.0;
+    pub const TOGGLE_W: f32 = 36.0;
+    pub const TOGGLE_H: f32 = 20.0;
     pub const TILE_BAR_H: f32 = 30.0;
     pub const TILE_GAP: f32 = 4.0;
     /// Minimum width of a popup menu (tile assignment, tile overflow).
@@ -340,6 +368,7 @@ pub mod size {
 pub enum ButtonKind {
     Primary,
     Secondary,
+    Ghost,
     Danger,
 }
 
@@ -347,7 +376,7 @@ pub enum ButtonKind {
 fn button_stroke_width(kind: ButtonKind) -> f32 {
     match kind {
         ButtonKind::Secondary => 1.0,
-        ButtonKind::Primary | ButtonKind::Danger => 0.0,
+        ButtonKind::Primary | ButtonKind::Ghost | ButtonKind::Danger => 0.0,
     }
 }
 
@@ -361,6 +390,7 @@ pub fn add_kind(
     btn: egui::Button<'_>,
     enabled: bool,
 ) -> egui::Response {
+    let p = palette();
     ui.scope(|ui| {
         let width = button_stroke_width(kind);
         let w = &mut ui.visuals_mut().widgets;
@@ -373,6 +403,11 @@ pub fn add_kind(
         ] {
             v.bg_stroke.width = width;
             v.expansion = 0.0;
+        }
+        if kind == ButtonKind::Ghost {
+            w.inactive.weak_bg_fill = p.transparent;
+            w.hovered.weak_bg_fill = p.bg_hover;
+            w.active.weak_bg_fill = p.bg_active;
         }
         ui.add_enabled(enabled, btn)
     })
@@ -391,17 +426,21 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
         ButtonKind::Primary => egui::Button::new(RichText::new(label).color(p.on_accent).strong())
             .fill(p.accent_fill)
             .stroke(Stroke::NONE)
-            .corner_radius(radius::MD)
+            .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
         ButtonKind::Secondary => egui::Button::new(RichText::new(label).color(p.text))
             .fill(p.bg_hover)
             .stroke(Stroke::new(1.0, p.border_strong))
-            .corner_radius(radius::MD)
+            .corner_radius(radius::CONTROL)
+            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::Ghost => egui::Button::new(RichText::new(label).color(p.text_muted))
+            .stroke(Stroke::NONE)
+            .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
         ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.on_accent).strong())
             .fill(p.danger_fill)
             .stroke(Stroke::NONE)
-            .corner_radius(radius::MD)
+            .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
     }
 }
@@ -418,7 +457,7 @@ pub fn paint_focus_ring(ui: &egui::Ui, resp: &egui::Response, r: u8) {
     }
 }
 
-/// Adds a themed button (`Primary`, `Secondary` or `Danger`) with a visible focus ring.
+/// Adds a themed button (`Primary`, `Secondary`, `Ghost` or `Danger`) with a visible focus ring.
 pub fn add_button(
     ui: &mut egui::Ui,
     kind: ButtonKind,
@@ -426,7 +465,203 @@ pub fn add_button(
     enabled: bool,
 ) -> egui::Response {
     let resp = add_kind(ui, kind, button(kind, label), enabled);
-    paint_focus_ring(ui, &resp, radius::MD);
+    paint_focus_ring(ui, &resp, radius::CONTROL);
+    resp
+}
+
+/// Smooth pill toggle switch styled after Beeper Desktop.
+///
+/// Animates for 120 ms on state change and requests no repaints while idle.
+pub fn toggle_switch(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui::Response {
+    let desired = egui::vec2(size::TOGGLE_W, size::TOGGLE_H);
+    let (rect, mut resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if resp.clicked() {
+        *checked = !*checked;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *checked, label));
+    if ui.is_rect_visible(rect) {
+        let p = palette();
+        let how_on = ui.ctx().animate_bool_with_time(resp.id, *checked, 0.12);
+        let track_color = if !ui.is_enabled() {
+            p.bg_hover
+        } else if how_on >= 0.5 {
+            p.accent_fill
+        } else if resp.hovered() {
+            p.border_strong
+        } else {
+            p.toggle_off
+        };
+        let track_r = rect.height() * 0.5;
+        ui.painter().rect_filled(rect, track_r, track_color);
+        let knob_r = (rect.height() - 6.0) * 0.5;
+        let min_x = rect.left() + 3.0 + knob_r;
+        let max_x = rect.right() - 3.0 - knob_r;
+        let knob_x = egui::lerp(min_x..=max_x, how_on);
+        let knob_color = if ui.is_enabled() {
+            p.toggle_knob
+        } else {
+            p.text_faint
+        };
+        ui.painter()
+            .circle_filled(egui::pos2(knob_x, rect.center().y), knob_r, knob_color);
+        paint_focus_ring(ui, &resp, radius::PILL);
+    }
+    resp
+}
+
+/// Muted group caption rendered above a [`settings_group`] card.
+pub fn section_heading(ui: &mut egui::Ui, title: &str) {
+    let p = palette();
+    ui.label(
+        RichText::new(title)
+            .font(font(text::CAPTION))
+            .color(p.text_faint)
+            .strong(),
+    );
+    ui.add_space(space::XS);
+}
+
+/// Rounded card surface grouping related rows inside settings and dialogs.
+pub fn settings_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let p = palette();
+    egui::Frame::new()
+        .fill(p.bg_card)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::symmetric(14, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// 1 px hairline divider between sibling rows inside a [`settings_group`].
+pub fn settings_divider(ui: &mut egui::Ui) {
+    let p = palette();
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
+    ui.painter()
+        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
+}
+
+/// One row inside a [`settings_group`]: label (+ optional subtitle) on the left, control on the right.
+pub fn settings_row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    subtitle: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let p = palette();
+    ui.add_space(space::XS);
+    let out = ui
+        .horizontal(|ui| {
+            ui.set_min_height(30.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(label).font(font(text::BODY)).color(p.text));
+                if let Some(sub) = subtitle {
+                    ui.label(
+                        RichText::new(sub)
+                            .font(font(text::CAPTION))
+                            .color(p.text_muted),
+                    );
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
+                .inner
+        })
+        .inner;
+    ui.add_space(space::XS);
+    out
+}
+
+/// One grouped settings row with a pill [`toggle_switch`] on the right.
+pub fn toggle_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    subtitle: Option<&str>,
+    checked: &mut bool,
+) -> egui::Response {
+    settings_row(ui, label, subtitle, |ui| toggle_switch(ui, checked, label))
+}
+
+/// One pill navigation item in the left rail of the Settings dialog.
+pub fn nav_item(
+    ui: &mut egui::Ui,
+    icon: Option<super::icons::Icon>,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
+    if ui.is_rect_visible(rect) {
+        let p = palette();
+        let r = CornerRadius::same(radius::CONTROL);
+        if selected {
+            ui.painter().rect_filled(rect, r, p.bg_active);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, r, p.bg_hover);
+        }
+        paint_focus_ring(ui, &resp, radius::CONTROL);
+
+        let text_x = if let Some(ic) = icon {
+            let icon_fg = if selected {
+                p.accent
+            } else if resp.hovered() {
+                p.text
+            } else {
+                p.text_muted
+            };
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 18.0, rect.center().y),
+                egui::vec2(15.0, 15.0),
+            );
+            super::icons::paint(ui.painter(), icon_rect, ic, icon_fg);
+            rect.left() + 34.0
+        } else {
+            rect.left() + 12.0
+        };
+        let label_fg = if selected || resp.hovered() {
+            p.text
+        } else {
+            p.text_muted
+        };
+        ui.painter().text(
+            egui::pos2(text_x, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            font(text::BODY),
+            label_fg,
+        );
+    }
+    resp
+}
+
+/// Circular/rounded ghost close icon button used in popup headers.
+pub fn close_icon_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    let resp = resp.on_hover_text(tip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    if ui.is_rect_visible(rect) {
+        let p = palette();
+        let r = CornerRadius::same(radius::PILL);
+        if resp.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, r, p.bg_active);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, r, p.bg_hover);
+        }
+        paint_focus_ring(ui, &resp, radius::PILL);
+        let fg = if resp.hovered() || resp.has_focus() {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 12.0));
+        super::icons::paint(ui.painter(), icon_rect, super::icons::Icon::Close, fg);
+    }
     resp
 }
 
@@ -452,6 +687,15 @@ impl<'a> DialogAction<'a> {
     pub fn secondary(label: &'a str) -> Self {
         DialogAction {
             kind: ButtonKind::Secondary,
+            label,
+            enabled: true,
+            disabled_tip: None,
+        }
+    }
+
+    pub fn ghost(label: &'a str) -> Self {
+        DialogAction {
+            kind: ButtonKind::Ghost,
             label,
             enabled: true,
             disabled_tip: None,
@@ -683,18 +927,18 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
     v.panel_fill = p.bg_app;
     v.window_fill = p.bg_raised;
     v.window_stroke = Stroke::new(1.0, p.border);
-    v.window_corner_radius = CornerRadius::same(radius::LG);
-    v.menu_corner_radius = CornerRadius::same(radius::MD);
+    v.window_corner_radius = CornerRadius::same(radius::MODAL);
+    v.menu_corner_radius = CornerRadius::same(radius::CONTROL);
     v.window_shadow = Shadow {
-        offset: [0, 10],
+        offset: [0, 12],
         blur: 28,
         spread: 0,
         color: p.window_shadow,
     };
     v.popup_shadow = Shadow {
         offset: [0, 6],
-        blur: 16,
-        spread: 0,
+        blur: 20,
+        spread: 2,
         color: p.popup_shadow,
     };
     v.extreme_bg_color = p.bg_input;
@@ -709,7 +953,7 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
     v.text_cursor.stroke = Stroke::new(2.0, p.accent);
     v.striped = false;
 
-    let r = CornerRadius::same(radius::MD);
+    let r = CornerRadius::same(radius::CONTROL);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.bg_raised;
     w.noninteractive.weak_bg_fill = p.bg_raised;
@@ -833,7 +1077,14 @@ mod tests {
     #[test]
     fn text_tokens_meet_wcag_aa_on_their_surfaces_in_both_palettes() {
         for (name, _, p) in ALL_PALETTES {
-            for bg in [p.bg_app, p.bg_panel, p.bg_raised, p.bg_input, p.bg_hover] {
+            for bg in [
+                p.bg_app,
+                p.bg_panel,
+                p.bg_raised,
+                p.bg_card,
+                p.bg_input,
+                p.bg_hover,
+            ] {
                 assert!(
                     contrast(p.text, bg) >= 7.0,
                     "{name}: text on {bg:?} = {:.2}",
@@ -845,7 +1096,7 @@ mod tests {
                     contrast(p.text_muted, bg)
                 );
             }
-            for bg in [p.bg_app, p.bg_panel, p.bg_raised, p.bg_input] {
+            for bg in [p.bg_app, p.bg_panel, p.bg_raised, p.bg_card, p.bg_input] {
                 assert!(
                     contrast(p.text_faint, bg) >= 4.5,
                     "{name}: text_faint on {bg:?} = {:.2}",
@@ -1208,6 +1459,7 @@ mod tests {
         for kind in [
             ButtonKind::Primary,
             ButtonKind::Secondary,
+            ButtonKind::Ghost,
             ButtonKind::Danger,
         ] {
             let ctx = egui::Context::default();
@@ -1228,5 +1480,53 @@ mod tests {
     #[test]
     fn contrast_of_black_and_white_is_21() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn toggle_switch_flips_on_click_and_keeps_fixed_size() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut checked = false;
+        let mut rect = egui::Rect::NOTHING;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 80.0));
+
+        // Frame 1: measure rect.
+        run_headless(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                rect = toggle_switch(ui, &mut checked, "Demo toggle").rect;
+            },
+        );
+        assert_eq!(rect.size(), egui::vec2(size::TOGGLE_W, size::TOGGLE_H));
+        assert!(!checked);
+
+        // Frame 2 + 3: pointer down then up inside toggle rect flips checked.
+        let center = rect.center();
+        for pressed in [true, false] {
+            run_headless(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(center),
+                        egui::Event::PointerButton {
+                            pos: center,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = toggle_switch(ui, &mut checked, "Demo toggle");
+                },
+            );
+        }
+        assert!(checked, "clicking toggle_switch must flip checked");
     }
 }
