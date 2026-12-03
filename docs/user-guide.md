@@ -169,7 +169,7 @@ stops the bridge but keeps the credentials.
 |-------|---------|
 | **Stopped** | The bridge is not running. Click **Connect**. |
 | **Starting** | The bridge is starting. |
-| **Running** | The bridge is ready. |
+| **Running** | The bridge is running. Its cloud tiles open once the saved accounts have signed in (up to 20 s). |
 | **Incompatible** | The bridge speaks a protocol version Peeper does not support. Reinstall a matching build. |
 | **Crashed** | The bridge exited unexpectedly. |
 | **Retry in {s} s** | Peeper restarts the bridge after a delay. |
@@ -220,7 +220,7 @@ A tile shows its state in the middle of the picture:
 
 | Tile says | Meaning and what to do |
 |-----------|------------------------|
-| **Connecting** | Opening the stream. |
+| **Connecting** | Opening the stream. At startup a cloud tile stays here until its bridge has signed in and listed its cameras, then opens once. |
 | **Reconnecting** | The stream dropped. Peeper retries with backoff. |
 | **Paused** | The tile is paused. |
 | **Offline** | The camera is off or unreachable. |
