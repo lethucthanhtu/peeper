@@ -305,6 +305,15 @@ pub struct AccountMeta {
     pub credential_refs: Vec<String>,
 }
 
+/// Saved outer position and inner size (in logical points) of one floating popup window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PopupRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// `<DataDir>\layout.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -318,6 +327,9 @@ pub struct Layout {
     /// `(page, tile)` of the fullscreen tile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fullscreen: Option<(usize, usize)>,
+    /// Remembered position and size per floating popup kind (e.g. `"settings"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub popups: BTreeMap<String, PopupRect>,
 }
 
 impl Default for Layout {
@@ -328,6 +340,7 @@ impl Default for Layout {
             grid,
             pages: vec![vec![None; grid.tiles()]],
             fullscreen: None,
+            popups: BTreeMap::new(),
         }
     }
 }
@@ -480,12 +493,32 @@ mod tests {
             grid: Grid::G4,
             pages: vec![vec![Some(DeviceId::lan("a")), None]],
             fullscreen: Some((0, 1)),
+            popups: BTreeMap::new(),
         };
         let s = toml::to_string(&l).unwrap();
         assert!(s.contains("grid = 4"), "{s}");
         assert!(s.contains(r#"["lan:a", ""]"#), "{s}");
+        assert!(!s.contains("popups"), "{s}");
         assert_eq!(toml::from_str::<Layout>(&s).unwrap(), l);
         assert!(toml::from_str::<Layout>("grid = 5").is_err());
+    }
+
+    #[test]
+    fn popup_rects_round_trip_and_support_negative_monitor_coordinates() {
+        let mut l = Layout::default();
+        l.popups.insert(
+            "settings".into(),
+            PopupRect {
+                x: -640,
+                y: 120,
+                width: 720,
+                height: 540,
+            },
+        );
+        let s = toml::to_string(&l).unwrap();
+        assert!(s.contains("[popups.settings]"), "{s}");
+        let back: Layout = toml::from_str(&s).unwrap();
+        assert_eq!(back, l);
     }
 
     #[test]

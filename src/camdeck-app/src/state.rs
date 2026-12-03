@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     BridgeConfig, CameraConfig, Config, GamepadConfig, Grid, LanguagePref, Layout,
-    NotificationConfig, ThemePref,
+    NotificationConfig, PopupRect, ThemePref,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{
@@ -504,6 +504,8 @@ pub enum Msg {
     ToastActivated(DeviceId),
     SetNotificationConfig(NotificationConfig),
     SetGamepadConfig(GamepadConfig),
+    /// Persists the remembered position and size of a floating popup window in `layout.toml`.
+    RememberPopupRect(String, PopupRect),
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -1928,6 +1930,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.gamepad = cfg;
             vec![Effect::SaveConfig]
         }
+        Msg::RememberPopupRect(kind, rect) => {
+            if kind.is_empty() || rect.width == 0 || rect.height == 0 {
+                return vec![];
+            }
+            if state.layout.popups.get(&kind) == Some(&rect) {
+                return vec![];
+            }
+            state.layout.popups.insert(kind, rect);
+            vec![Effect::SaveLayout]
+        }
     }
 }
 
@@ -3291,5 +3303,33 @@ mod tests {
             Msg::AlarmThumbLoaded(dev.clone(), AlarmId::new("zz"), Ok(thumb_px())),
         );
         assert!(st.notifications.thumbs.is_empty());
+    }
+
+    #[test]
+    fn remember_popup_rect_persists_layout_and_ignores_duplicates_or_zero_size() {
+        let mut st = state_with(&DeviceId::lan("c1"));
+        let rect = PopupRect {
+            x: 200,
+            y: 120,
+            width: 720,
+            height: 540,
+        };
+        let fx = update(&mut st, Msg::RememberPopupRect("settings".into(), rect));
+        assert!(matches!(fx.as_slice(), [Effect::SaveLayout]));
+        assert_eq!(st.layout.popups.get("settings"), Some(&rect));
+
+        // Identical rect emits no redundant save.
+        let fx2 = update(&mut st, Msg::RememberPopupRect("settings".into(), rect));
+        assert!(fx2.is_empty());
+
+        // Zero-size or empty kind is ignored.
+        let bad = PopupRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 400,
+        };
+        assert!(update(&mut st, Msg::RememberPopupRect("settings".into(), bad)).is_empty());
+        assert!(update(&mut st, Msg::RememberPopupRect(String::new(), rect)).is_empty());
     }
 }
