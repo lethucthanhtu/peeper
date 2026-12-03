@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod autostart;
 pub mod brand;
 pub mod cam_settings;
 pub mod clip;
@@ -23,6 +24,7 @@ pub mod single_instance;
 pub mod state;
 pub mod talk;
 pub mod ui;
+pub mod update;
 /// The old name of [`composition`], kept so existing callers compile.
 pub mod wiring {
     pub use crate::composition::*;
