@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 - Floating OS-window popups (`eframe` multi-viewport) for all dialogs and the Notification
   Center, allowing popups to be dragged outside the main window and onto other monitors while
