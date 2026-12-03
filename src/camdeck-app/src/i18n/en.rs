@@ -507,5 +507,47 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportSkipReasonRelative => "not a full path",
         Key::ImportActionCount => "Import ({count})",
         Key::ImportNeedIpTip => "Enter at least one IP address.",
+
+        // Start-up and updates (settings), About
+        Key::SettingsStartup => "Start-up and updates",
+        Key::SettingsRunOnStartup => "Start Peeper when I sign in to Windows",
+        Key::SettingsRunOnStartupFailed => "Could not change the Windows start-up setting.",
+        Key::SettingsAutoUpdates => "Check for updates once a day",
+        Key::SettingsAbout => "About Peeper...",
+        Key::AboutTitle => "About Peeper",
+        Key::AboutVersion => "Version {version}",
+        Key::AboutMadeBy => "Made by Le Thuc Thanh Tu",
+        Key::AboutEmail => "Email",
+        Key::AboutWebsite => "Website",
+        Key::AboutGithub => "GitHub",
+        Key::AboutLicense => "License: MIT OR Apache-2.0",
+        Key::AboutNotices => "Third-party notices",
+        Key::AboutNoticesFailed => "Could not open THIRD_PARTY_NOTICES.md.",
+        Key::UpdateCheck => "Check for updates",
+        Key::UpdateChecking => "Checking for updates...",
+        Key::UpdateUpToDate => "Peeper is up to date.",
+        Key::UpdateNoReleases => "No release has been published yet.",
+        Key::UpdateAvailable => "Peeper {version} is available.",
+        Key::UpdateNotes => "What's new",
+        Key::UpdateDownload => "Download and install",
+        Key::UpdateDownloading => "Downloading Peeper {version}...",
+        Key::UpdateInstalling => "Starting the installer. Peeper closes now.",
+        Key::UpdateReleasePage => "Release page",
+        Key::UpdateBanner => {
+            "Peeper {version} is available. Open Settings > About Peeper to install it."
+        }
+        Key::UpdateFailed => "Update failed: {reason}",
+        Key::UpdateErrOffline => "Cannot reach GitHub. Check the network connection.",
+        Key::UpdateErrTls => "The secure connection to GitHub failed.",
+        Key::UpdateErrRateLimited => "GitHub is limiting requests. Try again later.",
+        Key::UpdateErrHttp => "GitHub answered with HTTP {code}.",
+        Key::UpdateErrMalformed => "GitHub sent data Peeper does not understand.",
+        Key::UpdateErrMissingAssets => "The release has no installer yet.",
+        Key::UpdateErrUntrusted => "The release points outside the Peeper repository.",
+        Key::UpdateErrSize => "The downloaded installer has the wrong size.",
+        Key::UpdateErrHash => {
+            "The downloaded installer does not match its checksum and was deleted."
+        }
+        Key::UpdateErrIo => "Could not save or start the installer: {detail}",
     }
 }

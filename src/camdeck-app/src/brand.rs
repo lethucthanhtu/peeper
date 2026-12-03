@@ -28,8 +28,26 @@ pub fn window_icon() -> Option<egui::IconData> {
     })
 }
 
+/// The logo for the About dialog, decoded from the embedded PNG. `None` only if the PNG is bad.
+pub fn logo_image() -> Option<egui::ColorImage> {
+    let img = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    let (w, h) = img.dimensions();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [w as usize, h as usize],
+        img.as_raw(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_logo_decodes_to_the_icon_size() {
+        let logo = super::logo_image().expect("embedded logo decodes");
+        assert_eq!(logo.size, [256, 256]);
+    }
+
     use super::*;
 
     #[test]

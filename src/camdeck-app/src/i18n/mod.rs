@@ -573,6 +573,44 @@ define_keys! {
     ImportSkipReasonRelative,
     ImportActionCount,
     ImportNeedIpTip,
+
+    // Start-up and updates (settings), About
+    SettingsStartup,
+    SettingsRunOnStartup,
+    SettingsRunOnStartupFailed,
+    SettingsAutoUpdates,
+    SettingsAbout,
+    AboutTitle,
+    AboutVersion,
+    AboutMadeBy,
+    AboutEmail,
+    AboutWebsite,
+    AboutGithub,
+    AboutLicense,
+    AboutNotices,
+    AboutNoticesFailed,
+    UpdateCheck,
+    UpdateChecking,
+    UpdateUpToDate,
+    UpdateNoReleases,
+    UpdateAvailable,
+    UpdateNotes,
+    UpdateDownload,
+    UpdateDownloading,
+    UpdateInstalling,
+    UpdateReleasePage,
+    UpdateBanner,
+    UpdateFailed,
+    UpdateErrOffline,
+    UpdateErrTls,
+    UpdateErrRateLimited,
+    UpdateErrHttp,
+    UpdateErrMalformed,
+    UpdateErrMissingAssets,
+    UpdateErrUntrusted,
+    UpdateErrSize,
+    UpdateErrHash,
+    UpdateErrIo,
 }
 
 /// Looks up `key` in a specific language.
@@ -989,6 +1027,40 @@ pub fn accounts_and_bridges() -> &'static str {
 
 pub fn settings() -> &'static str {
     t(Key::Settings)
+}
+
+pub fn about_version(version: &str) -> String {
+    fmt1(current(), Key::AboutVersion, "{version}", version)
+}
+
+pub fn update_available(version: &str) -> String {
+    fmt1(current(), Key::UpdateAvailable, "{version}", version)
+}
+
+pub fn update_downloading(version: &str) -> String {
+    fmt1(current(), Key::UpdateDownloading, "{version}", version)
+}
+
+pub fn update_banner(version: &str) -> String {
+    fmt1(current(), Key::UpdateBanner, "{version}", version)
+}
+
+/// Why an update check or download failed, in the active language.
+pub fn update_failed(e: &crate::update::UpdateError) -> String {
+    use crate::update::UpdateError as E;
+    let reason = match e {
+        E::Offline => t(Key::UpdateErrOffline).to_owned(),
+        E::Tls => t(Key::UpdateErrTls).to_owned(),
+        E::RateLimited => t(Key::UpdateErrRateLimited).to_owned(),
+        E::Http(code) => fmt1(current(), Key::UpdateErrHttp, "{code}", &code.to_string()),
+        E::Malformed => t(Key::UpdateErrMalformed).to_owned(),
+        E::MissingAssets => t(Key::UpdateErrMissingAssets).to_owned(),
+        E::Untrusted => t(Key::UpdateErrUntrusted).to_owned(),
+        E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
+        E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
+        E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
+    };
+    fmt1(current(), Key::UpdateFailed, "{reason}", &reason)
 }
 
 pub fn snapshot() -> &'static str {

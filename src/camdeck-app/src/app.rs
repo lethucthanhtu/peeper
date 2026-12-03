@@ -108,10 +108,29 @@ impl CamDeckApp {
             }
             Phase::TilesStarted => {
                 self.rt.start_bridges(&self.state);
+                self.after_start();
                 self.phase = Phase::Running;
             }
             Phase::Running => {}
         }
+    }
+
+    /// Once the window is up: fixes a Run value that points at an old exe path, and starts the
+    /// daily update check when it is due.
+    fn after_start(&mut self) {
+        match crate::autostart::repair(&*self.rt.run_key, &self.rt.exe_path) {
+            crate::autostart::Repair::Fixed => {
+                tracing::info!("start-up entry now points at this exe")
+            }
+            crate::autostart::Repair::Failed => tracing::warn!("could not fix the start-up entry"),
+            _ => {}
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or(0);
+        self.dispatch(vec![Msg::AutoUpdateTick(now)]);
     }
 
     fn incoming(&mut self) -> Vec<Msg> {

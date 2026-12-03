@@ -183,6 +183,29 @@ impl SettingsState {
     }
 }
 
+/// The start-at-sign-in and update checkboxes and the About button.
+fn startup_rows(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let mut run_on_startup = state.settings.run_on_startup;
+    if ui
+        .checkbox(&mut run_on_startup, i18n::t(Key::SettingsRunOnStartup))
+        .changed()
+    {
+        msgs.push(Msg::SetRunOnStartup(run_on_startup));
+    }
+    let mut auto = state.settings.updates.auto_check;
+    if ui
+        .checkbox(&mut auto, i18n::t(Key::SettingsAutoUpdates))
+        .changed()
+    {
+        msgs.push(Msg::SetAutoUpdates(auto));
+    }
+    if ui.button(i18n::t(Key::SettingsAbout)).clicked() {
+        msgs.push(Msg::OpenAbout);
+    }
+    msgs
+}
+
 const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
 pub fn show(
@@ -255,6 +278,10 @@ pub fn show_body(
     {
         msgs.push(Msg::SetSystemTitleBar(system_title_bar));
     }
+    ui.separator();
+
+    ui.strong(i18n::t(Key::SettingsStartup));
+    msgs.extend(startup_rows(ui, state));
     ui.separator();
 
     ui.strong(i18n::t(Key::SettingsStorage));

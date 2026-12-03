@@ -1,7 +1,7 @@
 //! The running providers, bridges and tiles that effects act on.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -34,8 +34,10 @@ use super::alarms::watch_alarms;
 use super::cloud::watch_cloud;
 use super::tiles::Tiles;
 use super::{fetch_presets, start_tile};
+use crate::autostart::{MemoryRunKey, RunKey};
 use crate::i18n;
 use crate::state::{AppState, Banner, BannerKind, Msg};
+use crate::update::{Http, OfflineHttp};
 
 /// Longest wait for all bridges together when the app closes: their grace period plus
 /// time to flush logs.
@@ -84,6 +86,9 @@ pub(super) struct PendingLogin {
     pub(super) step: LoginStep,
 }
 
+/// Starts the installer of a downloaded update.
+pub type InstallerLauncher = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
+
 /// Everything effects act on, apart from [`AppState`].
 pub struct Runtime {
     pub handle: tokio::runtime::Handle,
@@ -104,6 +109,17 @@ pub struct Runtime {
     pub activate: Option<Box<dyn Fn()>>,
     /// Extra arguments for every bridge process (tests use `--fake`).
     pub bridge_args: Vec<String>,
+    /// The Windows Run key. `main` installs the registry; the default is in memory.
+    pub run_key: Arc<dyn RunKey>,
+    /// The running `peeper.exe`, written to the Run key.
+    pub exe_path: PathBuf,
+    /// HTTPS for the update check. `main` installs WinHTTP; the default is always offline.
+    pub http: Arc<dyn Http>,
+    /// Starts the installer of a downloaded update. The default refuses; `main` installs
+    /// `msiexec /i`.
+    pub launch_installer: InstallerLauncher,
+    /// Closes the window (the update installer replaces `peeper.exe`).
+    pub quit: Option<Box<dyn Fn()>>,
     msgs_tx: Sender<Msg>,
     msgs_rx: Receiver<Msg>,
     pub(super) logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
@@ -140,6 +156,13 @@ impl Runtime {
             repaint: Arc::new(|| {}),
             activate: None,
             bridge_args: Vec::new(),
+            run_key: Arc::new(MemoryRunKey::default()),
+            exe_path: PathBuf::from(crate::brand::EXE_NAME),
+            http: Arc::new(OfflineHttp),
+            launch_installer: Arc::new(|_| {
+                Err(std::io::Error::other("no installer launcher configured"))
+            }),
+            quit: None,
             msgs_tx,
             msgs_rx,
             logins: Arc::new(Mutex::new(HashMap::new())),
