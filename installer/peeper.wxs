@@ -1,0 +1,97 @@
+<!--
+  Peeper MSI (WiX Toolset 6). Build it with scripts\installer.ps1, which stages the files and
+  passes the bind paths and defines below. Do not build this file by hand without them.
+
+  Per-user install on purpose: the app keeps its data in <install dir>\data (CAMDECK_HOME aside),
+  so the install dir must be writable without admin rights. The data folder is never part of the
+  package, so upgrades and uninstall leave it alone (Windows Installer only removes the files it
+  installed). docs/release.md explains how to remove it by hand.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <!-- Never change UpgradeCode: Windows uses it to find the installed copy for upgrades. -->
+  <Package Name="Peeper"
+           Manufacturer="Peeper"
+           Version="$(AppVersion)"
+           UpgradeCode="3B8E6C1A-52D4-4F0B-9A7E-6D2C1F48B930"
+           Scope="perUser"
+           Language="1033"
+           Compressed="yes">
+    <SummaryInformation Description="Peeper $(AppVersion) installer" Manufacturer="Peeper" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Peeper is already installed."
+                  AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Launch Condition="Installed OR VersionNT64" Message="Peeper needs 64-bit Windows 10 or later." />
+
+    <!-- Apps & features entry. -->
+    <Icon Id="PeeperIcon" SourceFile="!(bindpath.Brand)\peeper.ico" />
+    <Property Id="ARPPRODUCTICON" Value="PeeperIcon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <!-- In a per-user package this resolves to %LOCALAPPDATA%\Programs. -->
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Peeper" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main" Title="Peeper" AllowAbsent="no">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- Desktop shortcut is off by default; msiexec ... INSTALLDESKTOPSHORTCUT=1 turns it on. -->
+    <Property Id="INSTALLDESKTOPSHORTCUT" Value="0" Secure="yes" />
+
+    <!-- UI: Welcome, install folder, ready, progress, finish with a "Launch Peeper" box.
+         The licence page is skipped: the app is private and has no end-user licence. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchPeeper"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+    <WixVariable Id="WixUIBannerBmp" Value="!(bindpath.Installer)\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="!(bindpath.Installer)\dialog.bmp" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Peeper" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+    <Property Id="WixShellExecTarget" Value="[#PeeperExe]" />
+    <CustomAction Id="LaunchPeeper" DllEntry="WixShellExec" Impersonate="yes"
+                  BinaryRef="Wix4UtilCA_X64" />
+  </Package>
+
+  <Fragment>
+    <!-- Everything in the stage dir ships: peeper.exe, the FFmpeg DLLs, bridges\ and the notices.
+         peeper.exe gets a fixed id so the shortcuts and the launch action can point at it. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="PeeperExeComponent">
+        <File Id="PeeperExe" Source="!(bindpath.Stage)\peeper.exe" KeyPath="yes" />
+      </Component>
+      <Files Include="!(bindpath.Stage)\**">
+        <Exclude Files="!(bindpath.Stage)\peeper.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <!-- Shortcuts in a per-user package need an HKCU key path (ICE38/ICE43). -->
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <!-- System.AppUserModel.ID must match brand::APP_USER_MODEL_ID so toasts show Peeper. -->
+      <Shortcut Id="StartMenuPeeper" Name="Peeper" Target="[#PeeperExe]" WorkingDirectory="INSTALLFOLDER">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="Peeper" />
+      </Shortcut>
+      <RegistryValue Root="HKCU" Key="Software\Peeper" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="INSTALLDESKTOPSHORTCUT = 1">
+      <Shortcut Id="DesktopPeeper" Name="Peeper" Target="[#PeeperExe]" WorkingDirectory="INSTALLFOLDER">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="Peeper" />
+      </Shortcut>
+      <RegistryValue Root="HKCU" Key="Software\Peeper" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Fragment>
+</Wix>

@@ -1,0 +1,113 @@
+# Smoke test for the Peeper MSI. It installs silently into a scratch folder, checks the result,
+# uninstalls, and checks that nothing is left behind except a data folder the test planted.
+#   - files: peeper.exe, the FFmpeg DLLs, bridges\ezviz, bridges\imou, THIRD_PARTY_NOTICES.md
+#   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
+#   - an "Apps & features" entry named Peeper with the right version
+#   - uninstall removes the files, shortcut, entry and HKCU\Software\Peeper but keeps data\
+# It never starts peeper.exe and never touches a Peeper or CamDeck the owner already runs.
+# Usage: scripts\installer-smoke.ps1 [-Msi <path>] [-InstallDir <scratch dir>]
+param(
+    [string]$Msi,
+    [string]$InstallDir = 'E:\tmp\peeper-msi-smoke'
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'env.ps1')
+
+$version = (Select-String -LiteralPath (Join-Path $camdeckRepo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' |
+    Select-Object -First 1).Matches[0].Groups[1].Value
+if (-not $Msi) { $Msi = Join-Path $env:CARGO_TARGET_DIR "dist\Peeper-$version-x64.msi" }
+if (-not (Test-Path -LiteralPath $Msi -PathType Leaf)) { throw "missing $Msi; run scripts\installer.ps1 first" }
+$Msi = (Resolve-Path -LiteralPath $Msi).Path
+
+# Per-user MSI products are not listed under HKCU\...\Uninstall, so ask Windows Installer for the
+# products that share the package's UpgradeCode (installer\peeper.wxs).
+$upgradeCode = '{3B8E6C1A-52D4-4F0B-9A7E-6D2C1F48B930}'
+$msiApi = New-Object -ComObject WindowsInstaller.Installer
+function Get-ArpEntry {
+    foreach ($code in @($msiApi.RelatedProducts($upgradeCode))) {
+        [pscustomobject]@{
+            ProductCode = $code
+            DisplayName = $msiApi.ProductInfo($code, 'ProductName')
+            DisplayVersion = $msiApi.ProductInfo($code, 'VersionString')
+            Publisher = $msiApi.ProductInfo($code, 'Publisher')
+        }
+    }
+}
+if (Get-ArpEntry) { throw 'a Peeper MSI is already installed for this user; uninstall it before the smoke test' }
+if (Test-Path -LiteralPath $InstallDir) { throw "$InstallDir already exists; pick an empty scratch dir" }
+
+$startMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Peeper.lnk'
+$desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Peeper.lnk'
+$log = Join-Path $env:CARGO_TARGET_DIR 'dist\installer-smoke.log'
+$failures = [System.Collections.Generic.List[string]]::new()
+function Check([bool]$Ok, [string]$What) {
+    if ($Ok) { Write-Host "  ok    $What" } else { Write-Host "  FAIL  $What"; $failures.Add($What) }
+}
+
+function Invoke-Msiexec([string[]]$MsiArgs) {
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $MsiArgs -Wait -PassThru
+    return $p.ExitCode
+}
+
+Write-Host "install $Msi -> $InstallDir"
+$code = Invoke-Msiexec @('/i', "`"$Msi`"", '/qn', '/norestart', "INSTALLFOLDER=`"$InstallDir\`"", '/l*v', "`"$log`"")
+Check ($code -eq 0) "msiexec /i exit code 0 (got $code, log $log)"
+
+try {
+    foreach ($f in 'peeper.exe', 'THIRD_PARTY_NOTICES.md', 'bridges\ezviz\bridge.toml',
+        'bridges\ezviz\camdeck-bridge-ezviz.exe', 'bridges\ezviz\ezviz-cas.exe',
+        'bridges\imou\bridge.toml', 'bridges\imou\camdeck-bridge-imou.exe') {
+        Check (Test-Path -LiteralPath (Join-Path $InstallDir $f) -PathType Leaf) "installed $f"
+    }
+    foreach ($prefix in 'avcodec-', 'avdevice-', 'avfilter-', 'avformat-', 'avutil-', 'swresample-', 'swscale-') {
+        Check ([bool](Get-ChildItem -LiteralPath $InstallDir -Filter "$prefix*.dll" -File -ErrorAction SilentlyContinue)) "installed $prefix*.dll"
+    }
+    Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'data'))) 'no data folder shipped'
+
+    Check (Test-Path -LiteralPath $startMenuLnk -PathType Leaf) "Start Menu shortcut $startMenuLnk"
+    if (Test-Path -LiteralPath $startMenuLnk) {
+        $target = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenuLnk).TargetPath
+        Check ($target -ieq (Join-Path $InstallDir 'peeper.exe')) "shortcut target is peeper.exe (got $target)"
+        $shell = New-Object -ComObject Shell.Application
+        $item = $shell.Namespace((Split-Path $startMenuLnk)).ParseName((Split-Path $startMenuLnk -Leaf))
+        $aumid = $item.ExtendedProperty('System.AppUserModel.ID')
+        Check ($aumid -eq 'Peeper') "shortcut AppUserModelID is Peeper (got '$aumid')"
+    }
+    Check (-not (Test-Path -LiteralPath $desktopLnk)) 'no desktop shortcut by default'
+
+    $arp = Get-ArpEntry
+    Check ([bool]$arp) 'Apps & features entry Peeper'
+    if ($arp) {
+        Check ($arp.DisplayName -eq 'Peeper') "entry name Peeper (got $($arp.DisplayName))"
+        Check ($arp.DisplayVersion -eq $version) "entry version $version (got $($arp.DisplayVersion))"
+        Check ($arp.Publisher -eq 'Peeper') "entry publisher Peeper (got $($arp.Publisher))"
+    }
+
+    # The app creates data\ next to peeper.exe at runtime; uninstall must leave it alone.
+    $data = Join-Path $InstallDir 'data'
+    New-Item -ItemType Directory -Force -Path $data | Out-Null
+    Set-Content -LiteralPath (Join-Path $data 'keep.txt') -Value 'smoke' -Encoding ascii
+} finally {
+    $arp = Get-ArpEntry
+    if ($arp) {
+        Write-Host 'uninstall'
+        $code = Invoke-Msiexec @('/x', $arp.ProductCode, '/qn', '/norestart', '/l*v', "`"$log`"")
+        Check ($code -eq 0) "msiexec /x exit code 0 (got $code, log $log)"
+    }
+}
+
+Check (-not (Get-ArpEntry)) 'Apps & features entry removed'
+Check (-not (Test-Path -LiteralPath $startMenuLnk)) 'Start Menu shortcut removed'
+Check (-not (Test-Path -LiteralPath 'HKCU:\Software\Peeper')) 'HKCU\Software\Peeper removed'
+Check (Test-Path -LiteralPath (Join-Path $InstallDir 'data\keep.txt')) 'data folder kept'
+$left = @(Get-ChildItem -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notlike (Join-Path $InstallDir 'data*') })
+Check ($left.Count -eq 0) "no installed files left ($($left.Count) found: $($left.FullName -join ', '))"
+
+Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+if ($failures.Count -gt 0) {
+    Write-Host "installer smoke: $($failures.Count) check(s) failed; log kept at $log"
+    exit 1
+}
+Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+Write-Host 'installer smoke: all checks passed'

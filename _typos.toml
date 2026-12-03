@@ -8,8 +8,6 @@ extend-exclude = [
     "docs/spikes/",
     "docs/superpowers/",
     "spikes/",
-    # Third-party Inno Setup translation, Vietnamese text.
-    "installer/Vietnamese.isl",
 ]
 
 [default.extend-words]

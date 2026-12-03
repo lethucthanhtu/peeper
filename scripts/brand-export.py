@@ -3,7 +3,7 @@
 
 Usage (from the repo root):
 
-    brand-export.py export            # PNGs + peeper.ico from the SVGs (default)
+    brand-export.py export            # PNGs, peeper.ico, installer BMPs (default)
     brand-export.py outline FONT.ttf  # regenerate wordmark + lockup SVGs from a font
 
 Setup (never on C:):
@@ -55,7 +55,33 @@ def export():
         (PNG_DIR / f"peeper-mark-mono-black-{px}.png").write_bytes(render(mono, px))
         (PNG_DIR / f"peeper-mark-mono-white-{px}.png").write_bytes(render(mono, px, "#FFFFFF"))
     write_ico(BRAND / "peeper.ico", [(px, render(mark, px)) for px in ICO_SIZES])
-    print(f"wrote {len(PNG_SIZES)} PNGs, {len(MONO_SIZES) * 2} mono PNGs, peeper.ico")
+    installer_art(mark)
+    print(f"wrote {len(PNG_SIZES)} PNGs, {len(MONO_SIZES) * 2} mono PNGs, peeper.ico, installer BMPs")
+
+
+INSTALLER = ROOT / "installer"
+NAVY = (0x1E, 0x2A, 0x4A)
+
+
+def installer_art(mark):
+    """WixUI artwork: banner.bmp (493x58, top of inner pages) and dialog.bmp (493x312,
+    Welcome/Finish). WixUI draws its text on the right of dialog.bmp and on the left of
+    banner.bmp, so the art stays in the free areas (left 164 px, right 58 px)."""
+    from PIL import Image
+
+    def mark_img(px):
+        return Image.open(io.BytesIO(render(mark, px))).convert("RGBA")
+
+    banner = Image.new("RGB", (493, 58), (255, 255, 255))
+    m = mark_img(44)
+    banner.paste(m, (493 - 44 - 8, 7), m)
+    banner.save(INSTALLER / "banner.bmp")
+
+    dialog = Image.new("RGB", (493, 312), (255, 255, 255))
+    dialog.paste(Image.new("RGB", (164, 312), NAVY), (0, 0))
+    m = mark_img(112)
+    dialog.paste(m, ((164 - 112) // 2, (312 - 112) // 2), m)
+    dialog.save(INSTALLER / "dialog.bmp")
 
 
 def write_ico(path, entries):
