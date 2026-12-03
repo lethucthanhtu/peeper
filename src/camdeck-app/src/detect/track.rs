@@ -59,11 +59,17 @@ impl Tracks {
             match best {
                 Some((i, _)) => {
                     taken[i] = true;
-                    self.tracks[i] = Track { det: *d, last_seen: now };
+                    self.tracks[i] = Track {
+                        det: *d,
+                        last_seen: now,
+                    };
                 }
                 None => {
                     started.push(d.class);
-                    self.tracks.push(Track { det: *d, last_seen: now });
+                    self.tracks.push(Track {
+                        det: *d,
+                        last_seen: now,
+                    });
                     taken.push(true);
                 }
             }
@@ -123,15 +129,24 @@ mod tests {
     #[test]
     fn overlapping_detections_of_one_class_update_the_same_track() {
         let mut t = Tracks::default();
-        assert_eq!(t.update(&[det(0.1, Class::Person)], 0.0), vec![Class::Person]);
+        assert_eq!(
+            t.update(&[det(0.1, Class::Person)], 0.0),
+            vec![Class::Person]
+        );
         // Moved a little: same object, nothing new.
         assert!(t.update(&[det(0.12, Class::Person)], 0.5).is_empty());
         assert_eq!(t.visible(0.5).count(), 1);
         assert_eq!(t.visible(0.5).next().map(|(d, _)| d.rect.x0), Some(0.12));
         // Same place, other class: a new track.
-        assert_eq!(t.update(&[det(0.12, Class::Animal)], 0.6), vec![Class::Animal]);
+        assert_eq!(
+            t.update(&[det(0.12, Class::Animal)], 0.6),
+            vec![Class::Animal]
+        );
         // Far away: a new track.
-        assert_eq!(t.update(&[det(0.7, Class::Person)], 0.7), vec![Class::Person]);
+        assert_eq!(
+            t.update(&[det(0.7, Class::Person)], 0.7),
+            vec![Class::Person]
+        );
         assert_eq!(t.visible(0.7).count(), 3);
     }
 
@@ -152,7 +167,10 @@ mod tests {
         t.update(&[det(0.6, Class::Vehicle)], 2.0);
         // At 2.0 the person is fading (age 2.0), the vehicle is fresh.
         assert_eq!(t.strength(2.0), 1.0);
-        let person = t.visible(2.0).find(|(d, _)| d.class == Class::Person).map(|(_, a)| a);
+        let person = t
+            .visible(2.0)
+            .find(|(d, _)| d.class == Class::Person)
+            .map(|(_, a)| a);
         assert!((person.unwrap_or(0.0) - 0.5).abs() < 1e-6);
         t.prune(2.6);
         assert_eq!(t.visible(2.6).count(), 1);

@@ -64,7 +64,12 @@ pub fn downscale(frame: &Bgra<'_>, long: usize) -> Option<Grey> {
 
 /// Bounding boxes `(x0, y0, x1, y1, cells)` (cell units, end-exclusive) of the 8-connected
 /// regions of `mask` with at least `min` cells.
-pub fn regions(mask: &[bool], w: usize, h: usize, min: usize) -> Vec<(usize, usize, usize, usize, usize)> {
+pub fn regions(
+    mask: &[bool],
+    w: usize,
+    h: usize,
+    min: usize,
+) -> Vec<(usize, usize, usize, usize, usize)> {
     let mut seen = vec![false; mask.len()];
     let mut out = Vec::new();
     let mut stack = Vec::new();
@@ -130,7 +135,12 @@ impl MotionDetector {
             return Vec::new();
         }
         let t = threshold(sensitivity);
-        let mask: Vec<bool> = prev.px.iter().zip(&cur.px).map(|(&a, &b)| a.abs_diff(b) > t).collect();
+        let mask: Vec<bool> = prev
+            .px
+            .iter()
+            .zip(&cur.px)
+            .map(|(&a, &b)| a.abs_diff(b) > t)
+            .collect();
         let changed = mask.iter().filter(|&&m| m).count();
         if changed as f32 > GLOBAL_CHANGE * mask.len() as f32 {
             return Vec::new();
@@ -223,7 +233,10 @@ mod tests {
         let d = m.detect(&frame(&b, 64, 32, stride), 0.5);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].class, Class::Motion);
-        assert_eq!(d[0].rect, NormRect::new(40.0 / 64.0, 8.0 / 32.0, 48.0 / 64.0, 16.0 / 32.0));
+        assert_eq!(
+            d[0].rect,
+            NormRect::new(40.0 / 64.0, 8.0 / 32.0, 48.0 / 64.0, 16.0 / 32.0)
+        );
         assert!((d[0].score - 1.0).abs() < 1e-6);
     }
 

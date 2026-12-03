@@ -119,7 +119,12 @@ pub(crate) mod testutil {
     }
 
     /// Paints a filled rectangle `[x0, x1) × [y0, y1)` in `bgr`.
-    pub fn fill(v: &mut [u8], stride: usize, (x0, y0, x1, y1): (usize, usize, usize, usize), bgr: [u8; 3]) {
+    pub fn fill(
+        v: &mut [u8],
+        stride: usize,
+        (x0, y0, x1, y1): (usize, usize, usize, usize),
+        bgr: [u8; 3],
+    ) {
         for y in y0..y1 {
             for x in x0..x1 {
                 let i = y * stride + x * 4;
@@ -164,11 +169,22 @@ mod tests {
     #[test]
     fn bgra_validity_checks_stride_and_length() {
         let (v, stride) = testutil::solid(4, 3, [1, 2, 3]);
-        let f = Bgra { width: 4, height: 3, stride, data: &v };
+        let f = Bgra {
+            width: 4,
+            height: 3,
+            stride,
+            data: &v,
+        };
         assert!(f.is_valid());
         assert_eq!(f.bgr(3, 2), [1, 2, 3]);
         assert!(!Bgra { stride: 8, ..f }.is_valid());
-        assert!(!Bgra { data: &v[..10], ..f }.is_valid());
+        assert!(
+            !Bgra {
+                data: &v[..10],
+                ..f
+            }
+            .is_valid()
+        );
         assert!(!Bgra { width: 0, ..f }.is_valid());
     }
 }

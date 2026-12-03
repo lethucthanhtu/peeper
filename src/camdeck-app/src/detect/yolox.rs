@@ -69,7 +69,7 @@ pub fn decode(out: &[f32], size: usize, threshold: f32) -> Vec<RawBox> {
     if out.len() != cells(size) * CELL {
         return boxes;
     }
-    let mut cells = out.chunks_exact(CELL);
+    let mut cells = out.as_chunks::<CELL>().0.iter();
     for stride in STRIDES {
         let n = size / stride;
         let s = stride as f32;
@@ -186,8 +186,14 @@ mod tests {
         assert_eq!(b.class, Class::Person);
         assert!((b.score - 0.72).abs() < 1e-6);
         // Centre (1.5 * 8, 1.5 * 8) = (12, 12); size (8, 16).
-        assert!((b.x0 - 8.0).abs() < 1e-4 && (b.x1 - 16.0).abs() < 1e-4, "{b:?}");
-        assert!((b.y0 - 4.0).abs() < 1e-4 && (b.y1 - 20.0).abs() < 1e-4, "{b:?}");
+        assert!(
+            (b.x0 - 8.0).abs() < 1e-4 && (b.x1 - 16.0).abs() < 1e-4,
+            "{b:?}"
+        );
+        assert!(
+            (b.y0 - 4.0).abs() < 1e-4 && (b.y1 - 20.0).abs() < 1e-4,
+            "{b:?}"
+        );
     }
 
     #[test]
@@ -198,7 +204,11 @@ mod tests {
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].class, Class::Vehicle);
         // Centre 16, size 32 at stride 32.
-        assert!(b[0].x0.abs() < 1e-4 && (b[0].x1 - 32.0).abs() < 1e-4, "{:?}", b[0]);
+        assert!(
+            b[0].x0.abs() < 1e-4 && (b[0].x1 - 32.0).abs() < 1e-4,
+            "{:?}",
+            b[0]
+        );
     }
 
     #[test]

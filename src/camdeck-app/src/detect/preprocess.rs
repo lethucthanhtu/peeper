@@ -68,7 +68,12 @@ mod tests {
         // 8×4 frame into a 4×4 input: scale 0.5, picture in rows 0..2, padding in rows 2..4.
         let (mut v, stride) = testutil::solid(8, 4, [10, 20, 30]);
         testutil::fill(&mut v, stride, (4, 0, 8, 4), [200, 100, 50]);
-        let f = Bgra { width: 8, height: 4, stride, data: &v };
+        let f = Bgra {
+            width: 8,
+            height: 4,
+            stride,
+            data: &v,
+        };
         let mut out = Vec::new();
         let lb = letterbox(&f, 4, &mut out).unwrap();
         assert_eq!(lb.scale, 0.5);
@@ -88,7 +93,12 @@ mod tests {
     #[test]
     fn tall_frame_pads_the_right_side() {
         let (v, stride) = testutil::solid(2, 4, [1, 1, 1]);
-        let f = Bgra { width: 2, height: 4, stride, data: &v };
+        let f = Bgra {
+            width: 2,
+            height: 4,
+            stride,
+            data: &v,
+        };
         let mut out = Vec::new();
         letterbox(&f, 4, &mut out).unwrap();
         for y in 0..4 {
@@ -98,7 +108,11 @@ mod tests {
 
     #[test]
     fn boxes_map_back_to_normalized_frame_coordinates() {
-        let lb = Letterbox { scale: 0.5, frame_w: 832, frame_h: 416 };
+        let lb = Letterbox {
+            scale: 0.5,
+            frame_w: 832,
+            frame_h: 416,
+        };
         // The picture spans 416×208 input pixels.
         let r = lb.to_frame(104.0, 52.0, 416.0, 300.0);
         assert_eq!(r, NormRect::new(0.25, 0.25, 1.0, 1.0));
@@ -106,7 +120,12 @@ mod tests {
 
     #[test]
     fn malformed_frames_are_rejected() {
-        let f = Bgra { width: 4, height: 4, stride: 16, data: &[0; 10] };
+        let f = Bgra {
+            width: 4,
+            height: 4,
+            stride: 16,
+            data: &[0; 10],
+        };
         assert!(letterbox(&f, 4, &mut Vec::new()).is_none());
     }
 }

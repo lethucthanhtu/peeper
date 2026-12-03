@@ -91,6 +91,23 @@ impl Gate {
         true
     }
 
+    /// Gives back an admitted frame the worker could not take, so the camera tries again with
+    /// its next frame instead of waiting a whole interval. Without this, cameras offered in a
+    /// fixed order would keep losing the queue to the ones offered first. `prev` is
+    /// [`Gate::last_sample`] from before the [`Gate::admit`] call.
+    pub fn refund(&mut self, id: &DeviceId, prev: Option<f64>) {
+        match prev {
+            Some(t) => self.last.insert(id.clone(), t),
+            None => self.last.remove(id),
+        };
+        self.tokens += 1.0;
+    }
+
+    /// Time of the last frame of `id` admitted for analysis.
+    pub fn last_sample(&self, id: &DeviceId) -> Option<f64> {
+        self.last.get(id).copied()
+    }
+
     /// Cameras currently holding a slot.
     pub fn admitted(&self) -> impl Iterator<Item = &DeviceId> {
         self.admitted.iter().map(|(id, _)| id)
@@ -125,7 +142,10 @@ pub fn file_loader() -> Loader {
         let path = model::find().ok_or(LoadError::Missing)?;
         let t = Instant::now();
         let m = TractModel::load(&path).map_err(|e| LoadError::Failed(format!("{e:#}")))?;
-        tracing::info!(ms = t.elapsed().as_millis() as u64, "detection model loaded");
+        tracing::info!(
+            ms = t.elapsed().as_millis() as u64,
+            "detection model loaded"
+        );
         Ok(Box::new(m) as Box<dyn Infer>)
     })
 }
@@ -202,6 +222,7 @@ impl Detector {
         lim: &Limits,
         now: f64,
     ) -> bool {
+        let prev = self.gate.last_sample(id);
         if mode == DetectMode::Off || !self.gate.admit(id, now, lim) {
             return false;
         }
@@ -216,6 +237,7 @@ impl Detector {
         match tx.try_send(job) {
             Ok(()) => true,
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                self.gate.refund(id, prev);
                 self.dropped += 1;
                 false
             }
@@ -237,7 +259,11 @@ impl Detector {
         Stats {
             analysed,
             dropped: self.dropped,
-            mean_ms: if analysed == 0 { 0.0 } else { busy / analysed as f64 },
+            mean_ms: if analysed == 0 {
+                0.0
+            } else {
+                busy / analysed as f64
+            },
         }
     }
 }
@@ -314,7 +340,11 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
         if out.len() >= MAX_PENDING {
             out.remove(0);
         }
-        out.push(Outcome { id, mode, detections });
+        out.push(Outcome {
+            id,
+            mode,
+            detections,
+        });
         drop(out);
         shared.analysed.fetch_add(1, Ordering::Relaxed);
         shared
@@ -324,7 +354,11 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
 }
 
 /// Letterbox, run, decode. A panic inside the model is turned into an error.
-fn objects(m: &mut dyn Infer, frame: &Bgra<'_>, input: &mut Vec<f32>) -> Result<Vec<Detection>, String> {
+fn objects(
+    m: &mut dyn Infer,
+    frame: &Bgra<'_>,
+    input: &mut Vec<f32>,
+) -> Result<Vec<Detection>, String> {
     let Some(lb) = preprocess::letterbox(frame, INPUT, input) else {
         return Ok(Vec::new());
     };
@@ -336,7 +370,9 @@ fn objects(m: &mut dyn Infer, frame: &Bgra<'_>, input: &mut Vec<f32>) -> Result<
 
 /// Runs the worker below normal priority so decoding and painting win any CPU contention.
 fn lower_priority() {
-    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
     // SAFETY: GetCurrentThread returns a pseudo-handle that is always valid for the calling
     // thread; SetThreadPriority only changes that thread's scheduling priority.
     if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } {
@@ -377,7 +413,9 @@ mod tests {
         let a = DeviceId::new("a");
         let l = lim(4, 2.0, 100.0);
         // Frames every 0.1 s at 2 fps: one in five passes.
-        let passed = (0..20).filter(|i| g.admit(&a, f64::from(*i) * 0.1, &l)).count();
+        let passed = (0..20)
+            .filter(|i| g.admit(&a, f64::from(*i) * 0.1, &l))
+            .count();
         assert_eq!(passed, 4);
     }
 
@@ -413,6 +451,25 @@ mod tests {
         }
         // Five seconds at 4 fps plus the initial burst of 4.
         assert!((20..=25).contains(&passed), "{passed}");
+    }
+
+    #[test]
+    fn a_refunded_frame_lets_the_camera_try_again_at_once() {
+        let mut g = Gate::default();
+        let a = DeviceId::new("a");
+        let l = lim(4, 2.0, 2.0);
+        assert!(g.admit(&a, 0.0, &l));
+        assert!(g.admit(&a, 0.5, &l));
+        // The worker was busy: undo the second admission.
+        g.refund(&a, Some(0.0));
+        assert_eq!(g.last_sample(&a), Some(0.0));
+        // The next frame 40 ms later passes; budget and interval were both given back.
+        assert!(g.admit(&a, 0.54, &l));
+        // A refund of a camera's first frame forgets it entirely.
+        let b = DeviceId::new("b");
+        assert!(g.admit(&b, 10.0, &l));
+        g.refund(&b, None);
+        assert_eq!(g.last_sample(&b), None);
     }
 
     struct Fake {
@@ -475,7 +532,14 @@ mod tests {
         let mut d = Detector::spawn(fake(0)).unwrap();
         assert_eq!(d.model_state(), ModelState::Idle);
         let id = DeviceId::new("cam");
-        assert!(d.offer(&id, frame(&pool, [9, 9, 9]), DetectMode::Objects, 0.5, &lim(4, 5.0, 10.0), 0.0));
+        assert!(d.offer(
+            &id,
+            frame(&pool, [9, 9, 9]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 10.0),
+            0.0
+        ));
         let got = wait_for(&d, 1);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].id, id);
@@ -494,10 +558,23 @@ mod tests {
         let t = Instant::now();
         let queued = ids
             .iter()
-            .filter(|id| d.offer(id, frame(&pool, [1, 1, 1]), DetectMode::Objects, 0.5, &unlimited, 0.0))
+            .filter(|id| {
+                d.offer(
+                    id,
+                    frame(&pool, [1, 1, 1]),
+                    DetectMode::Objects,
+                    0.5,
+                    &unlimited,
+                    0.0,
+                )
+            })
             .count();
         // Offering never waits for the 200 ms model.
-        assert!(t.elapsed() < Duration::from_millis(150), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() < Duration::from_millis(150),
+            "{:?}",
+            t.elapsed()
+        );
         assert!(queued <= 2, "{queued}");
         assert_eq!(d.stats().dropped as usize, ids.len() - queued);
     }
@@ -509,7 +586,14 @@ mod tests {
         let id = DeviceId::new("cam");
         let l = lim(4, 5.0, 20.0);
         assert!(!d.offer(&id, frame(&pool, [0, 0, 0]), DetectMode::Off, 0.5, &l, 0.0));
-        assert!(d.offer(&id, frame(&pool, [20, 20, 20]), DetectMode::Motion, 0.5, &l, 0.0));
+        assert!(d.offer(
+            &id,
+            frame(&pool, [20, 20, 20]),
+            DetectMode::Motion,
+            0.5,
+            &l,
+            0.0
+        ));
         wait_for(&d, 1);
         let mut moved = {
             let (mut v, stride) = testutil::solid(64, 32, [20, 20, 20]);
@@ -538,7 +622,14 @@ mod tests {
         let pool = BufPool::new(4);
         let mut d = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
         let id = DeviceId::new("cam");
-        assert!(d.offer(&id, frame(&pool, [5, 5, 5]), DetectMode::Objects, 0.5, &lim(4, 5.0, 20.0), 0.0));
+        assert!(d.offer(
+            &id,
+            frame(&pool, [5, 5, 5]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 20.0),
+            0.0
+        ));
         let got = wait_for(&d, 1);
         assert!(got[0].detections.is_empty());
         assert_eq!(d.model_state(), ModelState::Unavailable(LoadError::Missing));
@@ -555,9 +646,130 @@ mod tests {
         let pool = BufPool::new(4);
         let mut d = Detector::spawn(Box::new(|| Ok(Box::new(Broken) as Box<dyn Infer>))).unwrap();
         let id = DeviceId::new("cam");
-        assert!(d.offer(&id, frame(&pool, [5, 5, 5]), DetectMode::Objects, 0.5, &lim(4, 5.0, 20.0), 0.0));
+        assert!(d.offer(
+            &id,
+            frame(&pool, [5, 5, 5]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 20.0),
+            0.0
+        ));
         wait_for(&d, 1);
-        assert!(matches!(d.model_state(), ModelState::Unavailable(LoadError::Failed(_))));
+        assert!(matches!(
+            d.model_state(),
+            ModelState::Unavailable(LoadError::Failed(_))
+        ));
+    }
+
+    /// User + kernel CPU time of this process in milliseconds.
+    fn process_cpu_ms() -> f64 {
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let (mut created, mut exited, mut kernel, mut user) = Default::default();
+        // SAFETY: the pseudo-handle is always valid for this process; all four pointers
+        // reference live, writable FILETIME locals.
+        unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        }
+        .unwrap();
+        let t = |f: windows::Win32::Foundation::FILETIME| {
+            (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)
+        };
+        (t(kernel) + t(user)) as f64 / 10_000.0
+    }
+
+    /// The 4-tile measurement from ADR-0023: four synthetic 1280×720 cameras offered at 25 fps
+    /// for 20 s with the default limits (2 fps each, 8 fps budget) and the real model. Run with
+    /// `cargo test -p camdeck-app --release -- --ignored four_tile --nocapture`.
+    #[test]
+    #[ignore = "needs the model file and takes 20 s"]
+    fn four_tile_cpu_and_memory() {
+        if model::find().is_none() {
+            eprintln!("skipped: {} not found", model::MODEL_FILE);
+            return;
+        }
+        let ws_before = crate::perf::win::private_working_set().unwrap_or(0);
+        let pool = BufPool::new(16);
+        let mut d = Detector::spawn(file_loader()).unwrap();
+        let limits = Limits::from(&DetectionConfig::default());
+        let ids: Vec<DeviceId> = (0..4).map(|i| DeviceId::new(format!("tile{i}"))).collect();
+        let (w, h) = (1280, 720);
+        // Warm up: load the model before measuring.
+        let mk = |shade: u8| {
+            let (mut v, stride) = testutil::solid(w, h, [shade, shade, shade]);
+            let x = usize::from(shade) * 3 % (w - 200);
+            testutil::fill(&mut v, stride, (x, 200, x + 160, 520), [200, 180, 160]);
+            let mut data = pool.get(v.len());
+            data.copy_from_slice(&v);
+            DecodedFrame {
+                seq: 0,
+                width: w as u32,
+                height: h as u32,
+                stride: stride as u32,
+                data,
+            }
+        };
+        d.offer(&ids[0], mk(1), DetectMode::Objects, 0.5, &limits, 0.0);
+        while d.model_state() == ModelState::Idle || d.stats().analysed == 0 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let warm = d.stats();
+        let cpu0 = process_cpu_ms();
+        let t0 = Instant::now();
+        let mut offered = 0u32;
+        let mut tick = 0u32;
+        let mut per_tile: HashMap<DeviceId, u32> = HashMap::new();
+        while t0.elapsed() < Duration::from_secs(20) {
+            let now = 10.0 + t0.elapsed().as_secs_f64();
+            for id in &ids {
+                // Building the frame stands in for the decoder; it is cheap next to the model.
+                if d.offer(
+                    id,
+                    mk((tick % 250) as u8),
+                    DetectMode::Objects,
+                    0.5,
+                    &limits,
+                    now,
+                ) {
+                    offered += 1;
+                }
+            }
+            tick += 1;
+            for o in d.take() {
+                *per_tile.entry(o.id).or_default() += 1;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let wall = t0.elapsed().as_secs_f64() * 1000.0;
+        let cpu = process_cpu_ms() - cpu0;
+        let s = d.stats();
+        let ws = crate::perf::win::private_working_set().unwrap_or(0);
+        eprintln!(
+            "4 tiles, 20 s: queued {offered}, analysed {}, dropped {}, mean {:.1} ms/frame, \
+             process CPU {:.2} cores (incl. synthetic frames), private WS {:.1} MiB (+{:.1} MiB)",
+            s.analysed - warm.analysed,
+            s.dropped,
+            s.mean_ms,
+            cpu / wall,
+            ws as f64 / 1_048_576.0,
+            (ws.saturating_sub(ws_before)) as f64 / 1_048_576.0,
+        );
+        let mut counts: Vec<u32> = ids
+            .iter()
+            .map(|id| per_tile.get(id).copied().unwrap_or(0))
+            .collect();
+        eprintln!("per tile: {counts:?}");
+        assert_eq!(d.model_state(), ModelState::Ready);
+        // Every tile gets its turn, not only the ones offered first.
+        counts.sort_unstable();
+        assert!(counts[0] > 0, "{counts:?}");
+        // Default limits: at most 8 frames a second overall.
+        assert!(f64::from(offered) <= 8.0 * 20.0 + 8.0, "{offered}");
     }
 
     #[test]

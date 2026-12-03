@@ -32,8 +32,12 @@ pub fn candidates(exe_dir: Option<&Path>, tools_dir: Option<&Path>) -> Vec<PathB
 pub fn find() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     let exe_dir = exe.as_deref().and_then(Path::parent);
-    let tools = std::env::var_os("CAMDECK_TOOLS").filter(|t| !t.is_empty()).map(PathBuf::from);
-    candidates(exe_dir, tools.as_deref()).into_iter().find(|p| p.is_file())
+    let tools = std::env::var_os("CAMDECK_TOOLS")
+        .filter(|t| !t.is_empty())
+        .map(PathBuf::from);
+    candidates(exe_dir, tools.as_deref())
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 /// YOLOX run by tract on the CPU, single-threaded.
@@ -59,7 +63,11 @@ impl Infer for TractModel {
         let tensor = Tensor::from_shape(&[1, 3, INPUT, INPUT], input)?;
         let out = self.plan.run(tvec!(tensor.into()))?;
         let first = out.first().context("model returned no output")?;
-        Ok(first.to_plain_array_view::<f32>()?.iter().copied().collect())
+        Ok(first
+            .to_plain_array_view::<f32>()?
+            .iter()
+            .copied()
+            .collect())
     }
 }
 
@@ -88,5 +96,33 @@ mod tests {
         let bad = dir.path().join("bad.onnx");
         std::fs::write(&bad, b"not a model").unwrap();
         assert!(TractModel::load(&bad).is_err());
+    }
+
+    /// Runs the shipped model when it is present (`fetch-tools.ps1` puts it in
+    /// `%CAMDECK_TOOLS%\models`); skips otherwise so a bare checkout still passes.
+    #[test]
+    fn the_real_model_runs_on_a_synthetic_frame_when_present() {
+        let Some(path) = find() else {
+            eprintln!("skipped: {MODEL_FILE} not found");
+            return;
+        };
+        let mut m = TractModel::load(&path).unwrap();
+        let (v, stride) = crate::detect::testutil::solid(640, 360, [90, 120, 140]);
+        let frame = crate::detect::Bgra {
+            width: 640,
+            height: 360,
+            stride,
+            data: &v,
+        };
+        let mut input = Vec::new();
+        let lb = crate::detect::preprocess::letterbox(&frame, INPUT, &mut input).unwrap();
+        let out = m.run(&input).unwrap();
+        assert_eq!(
+            out.len(),
+            crate::detect::yolox::cells(INPUT) * crate::detect::yolox::CELL
+        );
+        assert!(out.iter().all(|v| v.is_finite()));
+        // A flat grey picture holds no person, vehicle or animal.
+        assert!(crate::detect::yolox::postprocess(&out, INPUT, &lb).is_empty());
     }
 }

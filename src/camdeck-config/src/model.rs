@@ -529,8 +529,11 @@ mod tests {
 
     #[test]
     fn detection_is_off_by_default_and_round_trips() {
-        let c: Config = toml::from_str("version = 1
-").unwrap();
+        let c: Config = toml::from_str(
+            "version = 1
+",
+        )
+        .unwrap();
         assert_eq!(c.detection, DetectionConfig::default());
         assert!(!c.detection.enabled && !c.detection.notify && !c.detection.gpu);
         let id = DeviceId::lan("u1");

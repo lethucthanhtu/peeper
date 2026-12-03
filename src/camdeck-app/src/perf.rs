@@ -161,7 +161,7 @@ impl eframe::App for PerfApp {
     }
 }
 
-mod win {
+pub(crate) mod win {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
