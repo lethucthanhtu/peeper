@@ -238,6 +238,15 @@ async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
     }
 }
 
+/// Unix time now, in seconds.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
 /// Executes one effect of [`crate::state::update`].
 pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
     let n = rt.notifier();
@@ -445,6 +454,69 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::ActivateWindow => {
             if let Some(f) = &rt.activate {
                 f();
+            }
+        }
+        Effect::ReadRunOnStartup => {
+            n.send(Msg::RunOnStartupIs(crate::autostart::is_enabled(
+                &*rt.run_key,
+            )));
+        }
+        Effect::SetRunOnStartup(on) => {
+            if let Err(e) = crate::autostart::set_enabled(&*rt.run_key, &rt.exe_path, on) {
+                tracing::warn!(error = %e, "changing the Windows start-up setting failed");
+                n.banner(
+                    BannerKind::Warning,
+                    i18n::t(i18n::Key::SettingsRunOnStartupFailed),
+                );
+            }
+            // Show what Windows will really do, also after a failure.
+            n.send(Msg::RunOnStartupIs(crate::autostart::is_enabled(
+                &*rt.run_key,
+            )));
+        }
+        Effect::CheckUpdate(manual) => {
+            let http = rt.http.clone();
+            rt.handle.spawn_blocking(move || {
+                let result = crate::update::check(&*http, crate::update::Version::current());
+                n.send(Msg::UpdateChecked {
+                    manual,
+                    now: unix_now(),
+                    result,
+                });
+            });
+        }
+        Effect::DownloadUpdate(release) => {
+            let http = rt.http.clone();
+            let dir = crate::update::updates_dir(rt.data_dir().root());
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::UpdateDownloaded(crate::update::download(
+                    &*http, &release, &dir,
+                )));
+            });
+        }
+        Effect::InstallUpdate(msi) => match (rt.launch_installer)(&msi) {
+            Ok(()) => {
+                tracing::info!("update installer started, closing");
+                if let Some(quit) = &rt.quit {
+                    quit();
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "starting the update installer failed");
+                n.send(Msg::UpdateInstallFailed(crate::update::UpdateError::Io(
+                    e.to_string(),
+                )));
+            }
+        },
+        Effect::OpenNotices => {
+            let path = rt.exe_path.with_file_name("THIRD_PARTY_NOTICES.md");
+            let started = path.is_file()
+                && std::process::Command::new("explorer")
+                    .arg(&path)
+                    .spawn()
+                    .is_ok();
+            if !started {
+                n.banner(BannerKind::Warning, i18n::t(i18n::Key::AboutNoticesFailed));
             }
         }
         Effect::BridgeEnable(id, on) => {
@@ -1214,5 +1286,169 @@ mod ptz_login_tests {
         );
         assert!(lock(&maps.steps).is_empty());
         assert!(lock(&maps.pending).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod startup_update_tests {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use camdeck_config::model::{Config, Layout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_lan::provider::LanProvider;
+
+    use super::*;
+    use crate::autostart::{self, MemoryRunKey, RunKey};
+    use crate::update::{Http, HttpError};
+
+    struct Fixture {
+        _home: tempfile::TempDir,
+        tokio: tokio::runtime::Runtime,
+        rt: Runtime,
+        state: AppState,
+    }
+
+    fn fixture() -> Fixture {
+        let home = tempfile::tempdir().unwrap();
+        let dir = DataDir::resolve(
+            Some(home.path().join("data").into()),
+            Path::new("E:\\unused"),
+        );
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let state = AppState::new(&dir, &Config::default(), Layout::default());
+        let rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.path().join("bridges"),
+        );
+        Fixture {
+            _home: home,
+            tokio,
+            rt,
+            state,
+        }
+    }
+
+    /// Waits for the next message from background work.
+    fn next_msg(f: &Fixture) -> Msg {
+        let _ = &f.tokio;
+        let start = Instant::now();
+        loop {
+            if let Some(m) = f.rt.drain_msgs().into_iter().next() {
+                return m;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "no message");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_startup_setting_writes_and_removes_the_run_value() {
+        let mut f = fixture();
+        let key = Arc::new(MemoryRunKey::default());
+        f.rt.run_key = key.clone();
+        f.rt.exe_path = PathBuf::from(r"E:\Apps\Peeper\peeper.exe");
+
+        apply(Effect::SetRunOnStartup(true), &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::RunOnStartupIs(true)));
+        assert_eq!(
+            key.get(autostart::VALUE_NAME).unwrap().as_deref(),
+            Some(r#""E:\Apps\Peeper\peeper.exe""#)
+        );
+        apply(Effect::ReadRunOnStartup, &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::RunOnStartupIs(true)));
+
+        apply(Effect::SetRunOnStartup(false), &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::RunOnStartupIs(false)));
+        assert_eq!(key.get(autostart::VALUE_NAME).unwrap(), None);
+    }
+
+    #[test]
+    fn a_failing_registry_shows_a_banner_and_the_real_state() {
+        let mut f = fixture();
+        let key = Arc::new(MemoryRunKey::default());
+        key.set_failing(true);
+        f.rt.run_key = key;
+        apply(Effect::SetRunOnStartup(true), &f.state, &mut f.rt);
+        let msgs = f.rt.drain_msgs();
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Banner(_))));
+        assert!(msgs.iter().any(|m| matches!(m, Msg::RunOnStartupIs(false))));
+    }
+
+    struct Offline;
+    impl Http for Offline {
+        fn get(
+            &self,
+            _: &str,
+            _: u64,
+            _: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+        ) -> Result<u16, HttpError> {
+            Err(HttpError::Offline)
+        }
+    }
+
+    #[test]
+    fn an_offline_check_comes_back_as_an_error_message() {
+        let mut f = fixture();
+        f.rt.http = Arc::new(Offline);
+        apply(Effect::CheckUpdate(true), &f.state, &mut f.rt);
+        match next_msg(&f) {
+            Msg::UpdateChecked {
+                manual: true,
+                result: Err(crate::update::UpdateError::Offline),
+                ..
+            } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_installer_starts_and_then_the_window_closes() {
+        let mut f = fixture();
+        let launched = Arc::new(AtomicUsize::new(0));
+        let quit = Arc::new(AtomicBool::new(false));
+        let l = launched.clone();
+        f.rt.launch_installer = Arc::new(move |p| {
+            assert!(p.ends_with("Peeper-9.9.9-x64.msi"));
+            l.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let q = quit.clone();
+        f.rt.quit = Some(Box::new(move || q.store(true, Ordering::SeqCst)));
+        apply(
+            Effect::InstallUpdate(PathBuf::from(r"E:\d\updates\Peeper-9.9.9-x64.msi")),
+            &f.state,
+            &mut f.rt,
+        );
+        assert_eq!(launched.load(Ordering::SeqCst), 1);
+        assert!(quit.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_failed_installer_keeps_the_window_open_and_reports() {
+        let mut f = fixture();
+        let quit = Arc::new(AtomicBool::new(false));
+        let q = quit.clone();
+        f.rt.quit = Some(Box::new(move || q.store(true, Ordering::SeqCst)));
+        // The default launcher refuses.
+        apply(
+            Effect::InstallUpdate(PathBuf::from(r"E:\x.msi")),
+            &f.state,
+            &mut f.rt,
+        );
+        assert!(!quit.load(Ordering::SeqCst));
+        assert!(matches!(next_msg(&f), Msg::UpdateInstallFailed(_)));
     }
 }

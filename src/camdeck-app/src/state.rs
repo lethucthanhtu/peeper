@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     BridgeConfig, CameraConfig, Config, GamepadConfig, Grid, LanguagePref, Layout,
-    NotificationConfig, ThemePref,
+    NotificationConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{
@@ -30,6 +30,7 @@ use crate::clip::{ClipMsg, ClipOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
+use crate::update::{CheckOutcome, Release, UpdateError};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +101,7 @@ pub struct Banner {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
     Settings,
+    About,
     AddCamera,
     Import,
     Bridges,
@@ -191,6 +193,9 @@ pub struct SettingsView {
     pub log_level: Option<String>,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    pub updates: UpdatesConfig,
+    /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved\n    /// to config.toml.
+    pub run_on_startup: bool,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
@@ -391,6 +396,28 @@ pub enum Msg {
     Maint(crate::maintenance::MaintMsg),
     Recording(DeviceId, RecordEvent),
     OpenSettings,
+    OpenAbout,
+    /// Turn start-at-sign-in on or off.
+    SetRunOnStartup(bool),
+    /// What the registry says now (the answer to [`Effect::ReadRunOnStartup`] and `SetRunOnStartup`).
+    RunOnStartupIs(bool),
+    SetAutoUpdates(bool),
+    /// The user pressed "Check for updates".
+    CheckForUpdates,
+    /// Start-up hook with the current unix time: runs the daily check when it is due.
+    AutoUpdateTick(i64),
+    /// A check finished. `now` is the unix time it finished at.
+    UpdateChecked {
+        manual: bool,
+        now: i64,
+        result: Result<CheckOutcome, UpdateError>,
+    },
+    /// The user pressed "Download and install".
+    DownloadUpdate,
+    UpdateDownloaded(Result<PathBuf, UpdateError>),
+    /// Starting the installer failed.
+    UpdateInstallFailed(UpdateError),
+    OpenNotices,
     OpenAddCamera,
     OpenImport,
     OpenBridges,
@@ -546,6 +573,16 @@ pub enum Effect {
     MaintSchedule(DeviceId, u64, Duration),
     ResumeAll,
     ActivateWindow,
+    /// Reads the Run key and answers with [`Msg::RunOnStartupIs`].
+    ReadRunOnStartup,
+    SetRunOnStartup(bool),
+    /// Asks GitHub for the latest release; `bool` is whether the user asked.
+    CheckUpdate(bool),
+    /// Downloads and verifies the release, then starts its installer and quits.
+    DownloadUpdate(Release),
+    InstallUpdate(PathBuf),
+    /// Opens THIRD_PARTY_NOTICES.md from the install folder.
+    OpenNotices,
     BridgeEnable(String, bool),
     BridgeLoginStart(String),
     BridgeLoginSubmit(String, BTreeMap<String, SecretString>),
@@ -609,6 +646,20 @@ pub enum Effect {
     FocusCamera(DeviceId),
 }
 
+/// Where the update check stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate,
+    NoReleases,
+    Available(Release),
+    Downloading(Release),
+    /// The installer is starting and Peeper is about to quit.
+    Installing,
+    Failed(UpdateError),
+}
+
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub cameras: Vec<CameraView>,
@@ -639,6 +690,8 @@ pub struct AppState {
     pub notifications: NotificationCenter,
     /// What running devices report about themselves, for [`AppState::display_name`].
     pub names: crate::names::NameBook,
+    /// The update check shown in the About dialog.
+    pub update: UpdateStatus,
     playback_seq: u64,
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
@@ -671,6 +724,8 @@ impl AppState {
                 log_level: config.log_level.clone(),
                 notifications: config.notifications.clone(),
                 gamepad: config.gamepad.clone(),
+                updates: config.updates,
+                run_on_startup: false,
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
                 live_quality: config.live_quality.clone(),
@@ -688,6 +743,7 @@ impl AppState {
             clip: crate::clip::ClipState::default(),
             notifications: NotificationCenter::default(),
             names: Default::default(),
+            update: UpdateStatus::Idle,
             playback_seq: 0,
             started_at: std::time::SystemTime::now(),
         };
@@ -718,6 +774,7 @@ impl AppState {
         c.recordings.clip_dir = self.settings.clip_dir.clone();
         c.notifications = self.settings.notifications.clone();
         c.gamepad = self.settings.gamepad.clone();
+        c.updates = self.settings.updates;
         c.preset_names = self.settings.preset_names.clone();
         c.live_quality = self.settings.live_quality.clone();
         c
@@ -1222,8 +1279,77 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::OpenSettings => {
             state.notifications.open = false;
-            open(state, Dialog::Settings)
+            let mut fx = open(state, Dialog::Settings);
+            fx.push(Effect::ReadRunOnStartup);
+            fx
         }
+        Msg::OpenAbout => {
+            state.notifications.open = false;
+            open(state, Dialog::About)
+        }
+        Msg::SetRunOnStartup(on) => {
+            if state.settings.run_on_startup == on {
+                return Vec::new();
+            }
+            state.settings.run_on_startup = on;
+            vec![Effect::SetRunOnStartup(on)]
+        }
+        Msg::RunOnStartupIs(on) => {
+            state.settings.run_on_startup = on;
+            Vec::new()
+        }
+        Msg::SetAutoUpdates(on) => {
+            if state.settings.updates.auto_check == on {
+                return Vec::new();
+            }
+            state.settings.updates.auto_check = on;
+            vec![Effect::SaveConfig]
+        }
+        Msg::CheckForUpdates => {
+            if busy(&state.update) {
+                return Vec::new();
+            }
+            state.update = UpdateStatus::Checking;
+            vec![Effect::CheckUpdate(true)]
+        }
+        Msg::AutoUpdateTick(now) => {
+            let u = state.settings.updates;
+            if !u.auto_check || !crate::update::check_due(u.last_check, now) || busy(&state.update)
+            {
+                return Vec::new();
+            }
+            state.update = UpdateStatus::Checking;
+            vec![Effect::CheckUpdate(false)]
+        }
+        Msg::UpdateChecked {
+            manual,
+            now,
+            result,
+        } => update_checked(state, manual, now, result),
+        Msg::DownloadUpdate => match &state.update {
+            UpdateStatus::Available(r) => {
+                let r = r.clone();
+                state.update = UpdateStatus::Downloading(r.clone());
+                vec![Effect::DownloadUpdate(r)]
+            }
+            _ => Vec::new(),
+        },
+        Msg::UpdateDownloaded(result) => match (&state.update, result) {
+            (UpdateStatus::Downloading(_), Ok(path)) => {
+                state.update = UpdateStatus::Installing;
+                vec![Effect::InstallUpdate(path)]
+            }
+            (UpdateStatus::Downloading(_), Err(e)) => {
+                state.update = UpdateStatus::Failed(e);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        },
+        Msg::UpdateInstallFailed(e) => {
+            state.update = UpdateStatus::Failed(e);
+            Vec::new()
+        }
+        Msg::OpenNotices => vec![Effect::OpenNotices],
         Msg::OpenAddCamera => {
             state.notifications.open = false;
             open(state, Dialog::AddCamera)
@@ -1929,6 +2055,52 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::SaveConfig]
         }
     }
+}
+
+fn busy(s: &UpdateStatus) -> bool {
+    matches!(
+        s,
+        UpdateStatus::Checking | UpdateStatus::Downloading(_) | UpdateStatus::Installing
+    )
+}
+
+/// Records a finished check. A manual check shows every outcome; an automatic one only an
+/// available release (as a banner) and stays silent on errors.
+fn update_checked(
+    state: &mut AppState,
+    manual: bool,
+    now: i64,
+    result: Result<CheckOutcome, UpdateError>,
+) -> Vec<Effect> {
+    if state.update != UpdateStatus::Checking {
+        return Vec::new();
+    }
+    let mut fx = Vec::new();
+    match result {
+        Ok(outcome) => {
+            state.settings.updates.last_check = Some(now);
+            fx.push(Effect::SaveConfig);
+            state.update = match outcome {
+                CheckOutcome::UpToDate => UpdateStatus::UpToDate,
+                CheckOutcome::NoReleases => UpdateStatus::NoReleases,
+                CheckOutcome::Available(r) => {
+                    if !manual {
+                        let b = Banner {
+                            kind: BannerKind::Info,
+                            text: crate::i18n::update_banner(&r.version.to_string()),
+                        };
+                        if !state.banners.contains(&b) {
+                            state.banners.push(b);
+                        }
+                    }
+                    UpdateStatus::Available(r)
+                }
+            };
+        }
+        Err(e) if manual => state.update = UpdateStatus::Failed(e),
+        Err(_) => state.update = UpdateStatus::Idle,
+    }
+    fx
 }
 
 fn open(state: &mut AppState, d: Dialog) -> Vec<Effect> {
@@ -2831,6 +3003,192 @@ mod tests {
         assert!(st.preset_names_for(&id).is_none());
     }
 
+    fn release(version: &str) -> Release {
+        let asset = |name: String| crate::update::Asset {
+            url: format!(
+                "https://github.com/lethucthanhtu/peeper/releases/download/v{version}/{name}"
+            ),
+            name,
+            size: 10,
+        };
+        Release {
+            version: crate::update::Version::parse(version).unwrap().0,
+            notes: "notes".into(),
+            page_url: format!("https://github.com/lethucthanhtu/peeper/releases/tag/v{version}"),
+            msi: asset(format!("Peeper-{version}-x64.msi")),
+            sha256: asset(format!("Peeper-{version}-x64.msi.sha256")),
+        }
+    }
+
+    #[test]
+    fn run_on_startup_is_read_when_settings_open_and_follows_the_registry() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(!st.settings.run_on_startup);
+        let fx = update(&mut st, Msg::OpenSettings);
+        assert!(fx.iter().any(|e| matches!(e, Effect::ReadRunOnStartup)));
+        assert!(update(&mut st, Msg::RunOnStartupIs(true)).is_empty());
+        assert!(st.settings.run_on_startup);
+
+        let fx = update(&mut st, Msg::SetRunOnStartup(false));
+        assert!(matches!(fx.as_slice(), [Effect::SetRunOnStartup(false)]));
+        assert!(!st.settings.run_on_startup);
+        // No change, no registry write.
+        assert!(update(&mut st, Msg::SetRunOnStartup(false)).is_empty());
+        // The setting is never written to config.toml.
+        let toml = serde_json::to_string(&st.to_config()).unwrap();
+        assert!(!toml.contains("startup"), "{toml}");
+    }
+
+    #[test]
+    fn auto_update_setting_saves_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(st.settings.updates.auto_check);
+        let fx = update(&mut st, Msg::SetAutoUpdates(false));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(!st.to_config().updates.auto_check);
+        assert!(update(&mut st, Msg::SetAutoUpdates(false)).is_empty());
+    }
+
+    #[test]
+    fn the_daily_check_runs_only_when_enabled_and_due() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        let now = 2_000_000_000;
+        let fx = update(&mut st, Msg::AutoUpdateTick(now));
+        assert!(matches!(fx.as_slice(), [Effect::CheckUpdate(false)]));
+        assert_eq!(st.update, UpdateStatus::Checking);
+        // Already checking.
+        assert!(update(&mut st, Msg::AutoUpdateTick(now)).is_empty());
+
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.settings.updates.last_check = Some(now - 60);
+        assert!(update(&mut st, Msg::AutoUpdateTick(now)).is_empty());
+        st.settings.updates.last_check = Some(now - 90_000);
+        assert!(!update(&mut st, Msg::AutoUpdateTick(now)).is_empty());
+
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.settings.updates.auto_check = false;
+        assert!(update(&mut st, Msg::AutoUpdateTick(now)).is_empty());
+        assert_eq!(st.update, UpdateStatus::Idle);
+    }
+
+    #[test]
+    fn a_manual_check_shows_every_outcome_and_remembers_the_time() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        let fx = update(&mut st, Msg::CheckForUpdates);
+        assert!(matches!(fx.as_slice(), [Effect::CheckUpdate(true)]));
+        assert!(update(&mut st, Msg::CheckForUpdates).is_empty());
+        let done = |st: &mut AppState, result| {
+            update(
+                st,
+                Msg::UpdateChecked {
+                    manual: true,
+                    now: 42,
+                    result,
+                },
+            )
+        };
+        let fx = done(&mut st, Ok(CheckOutcome::UpToDate));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.update, UpdateStatus::UpToDate);
+        assert_eq!(st.settings.updates.last_check, Some(42));
+
+        update(&mut st, Msg::CheckForUpdates);
+        done(&mut st, Ok(CheckOutcome::NoReleases));
+        assert_eq!(st.update, UpdateStatus::NoReleases);
+
+        // A failure shows, and does not count as a check.
+        st.settings.updates.last_check = None;
+        update(&mut st, Msg::CheckForUpdates);
+        let fx = done(&mut st, Err(UpdateError::RateLimited));
+        assert!(fx.is_empty());
+        assert_eq!(st.update, UpdateStatus::Failed(UpdateError::RateLimited));
+        assert_eq!(st.settings.updates.last_check, None);
+        // A manual check may start again after a failure.
+        assert!(!update(&mut st, Msg::CheckForUpdates).is_empty());
+    }
+
+    #[test]
+    fn an_automatic_check_is_quiet_unless_a_release_is_available() {
+        let auto = |st: &mut AppState, result| {
+            update(
+                st,
+                Msg::UpdateChecked {
+                    manual: false,
+                    now: 7,
+                    result,
+                },
+            )
+        };
+        let mut st = state_with(&DeviceId::lan("a"));
+        update(&mut st, Msg::AutoUpdateTick(7));
+        auto(&mut st, Err(UpdateError::Offline));
+        assert_eq!(st.update, UpdateStatus::Idle);
+        assert!(st.banners.is_empty());
+
+        update(&mut st, Msg::AutoUpdateTick(7));
+        auto(&mut st, Ok(CheckOutcome::Available(release("9.9.9"))));
+        assert!(matches!(st.update, UpdateStatus::Available(_)));
+        assert_eq!(st.banners.len(), 1);
+        assert!(st.banners[0].text.contains("9.9.9"));
+    }
+
+    #[test]
+    fn a_stray_check_result_is_ignored() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        let fx = update(
+            &mut st,
+            Msg::UpdateChecked {
+                manual: true,
+                now: 1,
+                result: Ok(CheckOutcome::UpToDate),
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(st.update, UpdateStatus::Idle);
+    }
+
+    #[test]
+    fn download_then_install_walks_the_states_and_stops_on_failure() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        // Nothing to download yet.
+        assert!(update(&mut st, Msg::DownloadUpdate).is_empty());
+        st.update = UpdateStatus::Available(release("9.9.9"));
+        let fx = update(&mut st, Msg::DownloadUpdate);
+        assert!(
+            matches!(fx.as_slice(), [Effect::DownloadUpdate(r)] if r.msi.name.contains("9.9.9"))
+        );
+        assert!(matches!(st.update, UpdateStatus::Downloading(_)));
+        // A second press while downloading does nothing.
+        assert!(update(&mut st, Msg::DownloadUpdate).is_empty());
+
+        let path = PathBuf::from(r"E:\data\updates\Peeper-9.9.9-x64.msi");
+        let fx = update(&mut st, Msg::UpdateDownloaded(Ok(path.clone())));
+        assert!(matches!(fx.as_slice(), [Effect::InstallUpdate(p)] if *p == path));
+        assert_eq!(st.update, UpdateStatus::Installing);
+
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.update = UpdateStatus::Downloading(release("9.9.9"));
+        let fx = update(
+            &mut st,
+            Msg::UpdateDownloaded(Err(UpdateError::HashMismatch)),
+        );
+        assert!(fx.is_empty());
+        assert_eq!(st.update, UpdateStatus::Failed(UpdateError::HashMismatch));
+        // A download that nobody asked for never installs.
+        assert!(update(&mut st, Msg::UpdateDownloaded(Ok(path))).is_empty());
+        assert_eq!(st.update, UpdateStatus::Failed(UpdateError::HashMismatch));
+    }
+
+    #[test]
+    fn about_opens_as_a_dialog() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        update(&mut st, Msg::OpenAbout);
+        assert_eq!(st.dialogs.open, Some(Dialog::About));
+        assert!(matches!(
+            update(&mut st, Msg::OpenNotices).as_slice(),
+            [Effect::OpenNotices]
+        ));
+    }
     #[test]
     fn system_title_bar_setting_saves_and_roundtrips() {
         let id = DeviceId::lan("a");

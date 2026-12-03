@@ -30,6 +30,7 @@ pub struct Config {
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    pub updates: UpdatesConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -51,9 +52,30 @@ impl Default for Config {
             recordings: RecordingConfig::default(),
             notifications: NotificationConfig::default(),
             gamepad: GamepadConfig::default(),
+            updates: UpdatesConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
             live_quality: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[updates]`: the check for a newer Peeper (ADR-0024).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Check once a day after start-up.
+    pub auto_check: bool,
+    /// Unix time of the last check that reached GitHub. Absent until one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<i64>,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        UpdatesConfig {
+            auto_check: true,
+            last_check: None,
         }
     }
 }
@@ -435,6 +457,25 @@ mod tests {
         c.gamepad.bindings.insert("snapshot".into(), "north".into());
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.gamepad, c.gamepad);
+    }
+
+    #[test]
+    fn updates_default_to_auto_check_and_round_trip() {
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert_eq!(c.updates, UpdatesConfig::default());
+        assert!(c.updates.auto_check);
+        assert_eq!(c.updates.last_check, None);
+
+        let mut c = Config::default();
+        c.updates.auto_check = false;
+        c.updates.last_check = Some(1_796_000_000);
+        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.updates, c.updates);
+
+        // A file with only `[updates]` keys keeps the other default.
+        let c: Config = toml::from_str("[updates]\nlast_check = 5\n").unwrap();
+        assert!(c.updates.auto_check);
+        assert_eq!(c.updates.last_check, Some(5));
     }
 
     #[test]

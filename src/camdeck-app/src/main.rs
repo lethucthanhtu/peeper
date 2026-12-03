@@ -157,6 +157,17 @@ fn run(
         exe_dir.join("bridges"),
     );
 
+    rt.run_key = Arc::new(camdeck_app::autostart::RegistryRunKey::run());
+    rt.http = Arc::new(camdeck_app::update::WinHttpClient::new());
+    if let Ok(exe) = std::env::current_exe() {
+        rt.exe_path = exe;
+    }
+    rt.launch_installer = Arc::new(|msi| {
+        camdeck_app::update::install_command(msi)
+            .spawn()
+            .map(|_| ())
+    });
+
     // 5. Window.
     let mut viewport = egui::ViewportBuilder::default().with_title(camdeck_app::brand::APP_NAME);
     if let Some(icon) = camdeck_app::brand::window_icon() {
@@ -190,6 +201,10 @@ fn run(
             rt.activate = Some(Box::new(move || {
                 front.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 front.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }));
+            let closer = ctx.clone();
+            rt.quit = Some(Box::new(move || {
+                closer.send_viewport_cmd(egui::ViewportCommand::Close);
             }));
             // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
             let mut app = CamDeckApp::new(

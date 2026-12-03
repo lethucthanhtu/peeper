@@ -3,6 +3,7 @@
 //! Layout A: a slim toolbar on top, a collapsible camera list on the left, the grid in the
 //! centre, toasts bottom-right and dialogs centred. See `docs/design/ui-redesign.md`.
 
+pub mod about;
 pub mod add_camera;
 pub mod audio;
 pub mod bridges;
@@ -110,6 +111,7 @@ impl PresetNameState {
 pub struct DialogsState {
     last_open: Option<Dialog>,
     pub settings: settings::SettingsState,
+    pub about: about::AboutState,
     pub add_camera: add_camera::AddCameraState,
     pub bridges: bridges::BridgesState,
     pub import: import::ImportState,
@@ -133,6 +135,7 @@ impl DialogsState {
         if let Some(d) = current {
             match d {
                 Dialog::Settings => self.settings.request_focus(),
+                Dialog::About => self.about.request_focus(),
                 Dialog::AddCamera => self.add_camera.request_focus(),
                 Dialog::Bridges => self.bridges.request_focus(),
                 Dialog::Import => self.import.request_focus(),
@@ -1299,6 +1302,7 @@ fn dialog(
     };
     let (stable_id, title, min_w, max_w) = match &which {
         Dialog::Settings => ("settings", i18n::settings(), 360.0, 520.0),
+        Dialog::About => ("about", i18n::t(Key::AboutTitle), 360.0, 480.0),
         Dialog::AddCamera => ("add_camera", i18n::add_camera(), 440.0, 560.0),
         Dialog::Import => ("import", i18n::import_dialog_title(), 420.0, 620.0),
         Dialog::Bridges => ("bridges", i18n::accounts_and_bridges(), 400.0, 580.0),
@@ -1335,6 +1339,11 @@ fn dialog(
                 msgs.extend(m);
             }
             out.closed
+        }
+        Dialog::About => {
+            let (m, closed) = about::show(ctx, spec, state, &mut dialogs_state.about);
+            msgs.extend(m);
+            closed
         }
         Dialog::AddCamera => {
             let out = modal::show_window(

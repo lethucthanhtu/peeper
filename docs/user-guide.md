@@ -26,6 +26,7 @@ switch to English under [Settings](#settings).
 - [Notifications](#notifications)
 - [Gamepad](#gamepad)
 - [Settings](#settings)
+- [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
 
@@ -417,14 +418,38 @@ Open **Settings** from the toolbar.
 | **Advanced** | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Data folder** | Shows where Peeper keeps its data. |
+| **Start-up and updates** | **Start Peeper when I sign in to Windows** | Off by default. Starts Peeper when you sign in. It shows what Windows really has, so it changes back if something else removed the entry. |
+| | **Check for updates once a day** | On by default. See [About and updates](#about-and-updates). |
+| | **About Peeper...** | Opens the About dialog. |
 | **Gamepad** | See [Gamepad](#gamepad). | |
 | **Notifications** | See [Notifications](#notifications). | |
 
 A folder you enter must be a full path such as `E:\Peeper`. Peeper rejects relative paths
 ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
 
-## Where Peeper keeps your data
+## About and updates
 
+**Settings > About Peeper...** shows the logo, the version, who made Peeper (Le Thuc Thanh Tu,
+with email, website and GitHub links that open in your browser), the licence
+(MIT OR Apache-2.0) and the third-party notices (`THIRD_PARTY_NOTICES.md`, next to
+`peeper.exe`).
+
+**Check for updates** asks GitHub for the newest release of Peeper. Peeper also does this
+once a day after it starts when **Check for updates once a day** is on; that automatic check
+says nothing unless a newer version exists, and then shows a notice.
+
+- **Peeper is up to date.** You have the newest version.
+- **Peeper X.Y.Z is available.** Read **What's new**, then press **Download and install**.
+  Peeper downloads the installer into `<data folder>\updates`, checks its size and SHA-256,
+  starts it and closes so the installer can replace the program. Your data stays.
+  If the checksum does not match, Peeper deletes the file and tells you.
+- **Cannot reach GitHub / GitHub is limiting requests / No release has been published yet.**
+  Nothing changed. Try again later.
+
+Peeper only talks to the GitHub releases of its own project, over HTTPS. Prereleases and drafts
+are ignored. Nothing installs unless you press the button.
+
+## Where Peeper keeps your data
 All state lives in one data folder:
 
 - By default it is `data` inside the folder where `peeper.exe` is installed.
