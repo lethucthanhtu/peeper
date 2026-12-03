@@ -168,7 +168,7 @@ impl TileRunner {
         });
         let gpu_rx = gpu.as_ref().map(|g| g.subscribe());
         let gpu_gen = gpu.as_ref().and_then(|g| g.device()).map_or(0, |(_, g)| g);
-        let health_up = is_up(&health.borrow());
+        let health_level = Level::of(&health.borrow());
         // Muted and empty: no decoder, thread or WASAPI client until the UI unmutes.
         let audio = AudioTap::wasapi();
         let runner = Runner {
@@ -182,7 +182,8 @@ impl TileRunner {
             store,
             health,
             health_open: true,
-            health_up,
+            health_level,
+            deferred_open: false,
             gpu,
             gpu_rx,
             gpu_gen,
@@ -411,7 +412,7 @@ enum Wake {
     /// The UI's visibility or tile size changed (`false`: the handle is gone).
     Ui(bool),
     Pipe(Role, Option<PipelineEvent>),
-    Health(bool),
+    Health(Level),
     Provider(Result<ProviderEvent, broadcast::error::RecvError>),
     Gpu(Option<GpuStatus>),
     Timer,
@@ -428,7 +429,10 @@ struct Runner {
     store: Arc<dyn SecretStore>,
     health: watch::Receiver<ProviderHealth>,
     health_open: bool,
-    health_up: bool,
+    health_level: Level,
+    /// An `Open` the machine asked for while the provider was [`Level::Starting`]; it runs
+    /// when the provider turns up, so a tile's first attempt meets a ready bridge.
+    deferred_open: bool,
     gpu: Option<Arc<DeviceManager>>,
     gpu_rx: Option<watch::Receiver<GpuStatus>>,
     gpu_gen: u64,
@@ -463,8 +467,25 @@ struct Runner {
     rec: Option<Arc<Recorder>>,
 }
 
-fn is_up(h: &ProviderHealth) -> bool {
-    matches!(h, ProviderHealth::Running)
+/// Provider health as the runner acts on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Level {
+    Up,
+    /// Coming up: opens wait, the tile keeps showing "Connecting".
+    Starting,
+    Down,
+}
+
+impl Level {
+    fn of(h: &ProviderHealth) -> Self {
+        match h {
+            ProviderHealth::Running => Level::Up,
+            ProviderHealth::Starting => Level::Starting,
+            ProviderHealth::Unavailable { .. }
+            | ProviderHealth::Incompatible
+            | ProviderHealth::Disabled => Level::Down,
+        }
+    }
 }
 
 async fn recv_opt(rx: Option<&mut mpsc::Receiver<PipelineEvent>>) -> Option<PipelineEvent> {
@@ -525,7 +546,7 @@ impl Runner {
                     if r.is_err() {
                         self.health_open = false;
                     }
-                    Wake::Health(is_up(&self.health.borrow_and_update()))
+                    Wake::Health(Level::of(&self.health.borrow_and_update()))
                 }
                 e = self.events.recv(), if self.events_open => Wake::Provider(e),
                 g = gpu_changed(self.gpu_rx.as_mut()) => Wake::Gpu(g),
@@ -554,17 +575,7 @@ impl Runner {
                 self.apply_ui();
             }
             Wake::Pipe(role, e) => self.on_pipe(role, e).await,
-            Wake::Health(up) => {
-                if up != self.health_up {
-                    self.health_up = up;
-                    let ev = if up {
-                        Event::ProviderUp
-                    } else {
-                        Event::ProviderDown
-                    };
-                    self.queue.push_back(ev);
-                }
-            }
+            Wake::Health(level) => self.on_health(level).await,
             Wake::Provider(Ok(ProviderEvent::StreamEnded(id, why))) => {
                 if self.cur.as_ref().is_some_and(|s| s.id == id) {
                     tracing::debug!(?why, "provider ended the tile's session");
@@ -608,6 +619,31 @@ impl Runner {
             Wake::Poll => self.on_poll(now),
         }
         true
+    }
+
+    async fn on_health(&mut self, level: Level) {
+        let was = std::mem::replace(&mut self.health_level, level);
+        if was == level {
+            return;
+        }
+        match (was, level) {
+            (_, Level::Up) => {
+                if std::mem::take(&mut self.deferred_open)
+                    && matches!(self.state, State::Opening { .. })
+                {
+                    self.execute(Action::Open).await;
+                } else {
+                    self.queue.push_back(Event::ProviderUp);
+                }
+            }
+            // A provider that goes down while coming up fails the waiting tile like any outage.
+            (Level::Up, _) | (Level::Starting, Level::Down) => {
+                self.deferred_open = false;
+                self.queue.push_back(Event::ProviderDown);
+            }
+            // Down -> Starting: still unavailable; the tile reopens once up.
+            _ => {}
+        }
     }
 
     async fn on_ctrl(&mut self, c: Ctrl) {
@@ -1013,6 +1049,13 @@ impl Runner {
                 if let Some(s) = self.cur.take() {
                     close_session(s);
                 }
+                if self.health_level == Level::Starting {
+                    // Opening now would fail against a bridge whose devices are not listed
+                    // yet and count toward giving up; wait for the provider instead.
+                    self.deferred_open = true;
+                    return;
+                }
+                self.deferred_open = false;
                 self.expires_tick = None;
                 // A (re)open plays the home stream; the wanted one is tried again once live.
                 self.stream = self.home_stream.clone();
@@ -1133,7 +1176,7 @@ impl Runner {
             Ok(s) => s,
             Err(e) => {
                 // T10: while the provider is down an open error is a provider outage.
-                return Err(Some(if is_up(&self.health.borrow()) {
+                return Err(Some(if Level::of(&self.health.borrow()) == Level::Up {
                     Event::OpenErr(e)
                 } else {
                     Event::ProviderDown
@@ -1332,7 +1375,11 @@ mod tests {
     }
 
     fn spawn_with(opener: Arc<dyn SourceOpener>) -> Rig {
-        let (health_tx, health) = watch::channel(ProviderHealth::Running);
+        spawn_with_health(opener, ProviderHealth::Running)
+    }
+
+    fn spawn_with_health(opener: Arc<dyn SourceOpener>, first: ProviderHealth) -> Rig {
+        let (health_tx, health) = watch::channel(first);
         let (events_tx, events) = broadcast::channel(8);
         let handle = TileRunner::spawn(
             opener,
@@ -1358,6 +1405,68 @@ mod tests {
             .await
             .expect("the tile closes in time")
             .expect("the runner keeps the view open");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_starting_provider_defers_the_first_open_until_it_runs() {
+        let opener = FakeOpener::hanging();
+        let rig = spawn_with_health(opener.clone(), ProviderHealth::Starting);
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!(
+            opener.started.load(Ordering::SeqCst),
+            0,
+            "no open while starting"
+        );
+        assert_eq!(view.borrow().state, StateKind::Opening, "shows Connecting");
+        assert_eq!(view.borrow().hint, None);
+
+        rig._health.send(ProviderHealth::Running).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(
+            opener.started.load(Ordering::SeqCst),
+            1,
+            "one open once running"
+        );
+        assert_eq!(view.borrow().state, StateKind::Opening);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_provider_that_fails_while_starting_reopens_once_it_runs() {
+        let opener = FakeOpener::hanging();
+        let rig = spawn_with_health(opener.clone(), ProviderHealth::Starting);
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        rig._health
+            .send(ProviderHealth::Unavailable {
+                reason: "bridge crashed".into(),
+            })
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(view.borrow().state, StateKind::ProviderUnavailable);
+
+        // The restarted bridge is coming up again: the tile waits where it is.
+        rig._health.send(ProviderHealth::Starting).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(view.borrow().state, StateKind::ProviderUnavailable);
+        assert_eq!(opener.started.load(Ordering::SeqCst), 0);
+
+        rig._health.send(ProviderHealth::Running).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(
+            opener.started.load(Ordering::SeqCst),
+            1,
+            "reopens once running"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_provider_opens_at_once() {
+        let opener = FakeOpener::hanging();
+        let _rig = spawn_with(opener.clone());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(opener.started.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test(start_paused = true)]
