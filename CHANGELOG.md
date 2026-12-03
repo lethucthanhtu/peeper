@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Project documentation: README, user guide, development and release guides, docs index,
   CONTRIBUTING, SECURITY and this changelog.
+- Local detection (ADR-0023), off by default: per camera Off, Motion or Objects. Objects
+  marks people, vehicles and animals with the YOLOX-nano model run on the CPU (tract), with a
+  colour per class, label, confidence and fade-out on the tile and in fullscreen. Motion
+  draws changed regions with an adjustable sensitivity. A worker drops frames instead of
+  waiting and keeps to a per-camera and global frame budget. Optional, throttled
+  notification centre entries.
+- Camera alarm events highlight the tile with a border and a kind badge for a few seconds
+  when local detection is off for that camera.
 
 ## [0.1.0] - not yet tagged
 

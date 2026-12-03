@@ -25,6 +25,7 @@ switch to English under [Settings](#settings).
 - [Device sheet](#device-sheet)
 - [Notifications](#notifications)
 - [Gamepad](#gamepad)
+- [Local detection](#local-detection)
 - [Settings](#settings)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
@@ -403,6 +404,42 @@ Settings under **Gamepad**:
 - **Buttons**: click a button name (**Click, then press a pad button**), press the new pad
   button, and repeat. **Test** shows live input. **Reset to default** restores the table.
 
+## Local detection
+
+Peeper can mark people, vehicles, animals and motion on live video. Everything runs on this
+computer; no video leaves it. It is off until you turn it on.
+
+1. In **Settings > Local detection**, turn on **Detect people, vehicles and motion on this
+   computer**.
+2. On a tile, open the More menu. Under **Detection**, pick **Off**, **Motion** or
+   **Objects**. With **Objects**, tick the classes to show: **Person**, **Vehicle** (car,
+   truck, bus, motorbike, bicycle) and **Animal**.
+
+Each box has its own colour per class, a label and the confidence, for example
+"Person 82%". Motion regions show **Motion** without a percentage. Boxes fade out a moment
+after the object is gone. Boxes show on the tile and in fullscreen.
+
+Settings under **Local detection**:
+
+- **Use the GPU**: not available yet; detection runs on the CPU.
+- **Cameras at once**: how many cameras are analysed at the same time (default 4). Each
+  camera is checked about twice a second.
+- **Motion sensitivity**: higher catches smaller changes. A change over most of the picture
+  (lights switching, day/night) is ignored.
+- **Highlight the tile border**: also colour the tile edge while something is detected.
+- **Add detections to notifications**: off by default. When on, detections appear in the
+  notification centre, at most one per camera and class per minute.
+
+The panel also shows the model status. "The model file is missing; reinstall Peeper." means
+the `models\yolox_nano.onnx` file next to `peeper.exe` is gone; motion still works.
+
+When a camera's detection is **Off**, events the camera itself reports (see
+[Notifications](#notifications)) still highlight its tile with a coloured border and a badge
+for a few seconds.
+
+Object detection uses about half a CPU core for four cameras. If Peeper feels slow, lower
+**Cameras at once** or switch some cameras to **Motion**.
+
 ## Settings
 
 Open **Settings** from the toolbar.
@@ -418,6 +455,7 @@ Open **Settings** from the toolbar.
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Data folder** | Shows where Peeper keeps its data. |
 | **Gamepad** | See [Gamepad](#gamepad). | |
+| **Local detection** | See [Local detection](#local-detection). | |
 | **Notifications** | See [Notifications](#notifications). | |
 
 A folder you enter must be a full path such as `E:\Peeper`. Peeper rejects relative paths
