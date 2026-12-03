@@ -53,6 +53,9 @@ pub struct SupervisorTuning {
     pub rand_unit: fn() -> f64,
     /// Extra command-line arguments for every spawn (the fake bridge's fault switches).
     pub extra_args: Vec<String>,
+    /// How long [`SupervisorHandle::ready`] waits for replayed accounts to leave
+    /// `CONNECTING` before it turns true anyway.
+    pub ready_timeout: Duration,
 }
 
 impl Default for SupervisorTuning {
@@ -64,6 +67,7 @@ impl Default for SupervisorTuning {
             shutdown_grace: Duration::from_secs(3),
             rand_unit: camdeck_core::backoff::rand_unit,
             extra_args: Vec::new(),
+            ready_timeout: READY_TIMEOUT,
         }
     }
 }
@@ -94,6 +98,9 @@ const PROTOCOL_VERSIONS: [&str; 3] = ["1.2", "1.1", "1.0"];
 const CORE_FEATURES: [&str; 1] = [m::FEATURE_SETTINGS];
 const STATE_HISTORY: usize = 64;
 const NOTE_BUFFER: usize = 256;
+/// Default [`SupervisorTuning::ready_timeout`]. Cloud bridges list devices only after a
+/// first fetch that normally takes a few seconds.
+const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Supervisor;
 
@@ -110,6 +117,7 @@ impl Supervisor {
     ) -> SupervisorHandle {
         let shared = Arc::new(Shared {
             state: watch::Sender::new(BridgeState::Starting),
+            ready: watch::Sender::new(false),
             transitions: broadcast::channel(STATE_HISTORY).0,
             client: Mutex::new(None),
             features: Mutex::new(Vec::new()),
@@ -161,6 +169,13 @@ impl SupervisorHandle {
     /// The current state.
     pub fn state(&self) -> watch::Receiver<BridgeState> {
         self.0.shared.state.subscribe()
+    }
+
+    /// True once the running process has finished its startup: every replayed account
+    /// has left `CONNECTING` (or [`SupervisorTuning::ready_timeout`] passed), so its
+    /// devices are listed. False again from every (re)spawn until then.
+    pub fn ready(&self) -> watch::Receiver<bool> {
+        self.0.shared.ready.subscribe()
     }
 
     /// Every state change from now on, including short-lived ones (`Crashed`) that a
@@ -227,6 +242,8 @@ enum Command {
 
 struct Shared {
     state: watch::Sender<BridgeState>,
+    /// See [`SupervisorHandle::ready`].
+    ready: watch::Sender<bool>,
     transitions: broadcast::Sender<BridgeState>,
     client: Mutex<Option<Arc<RpcClient>>>,
     features: Mutex<Vec<String>>,
@@ -370,6 +387,8 @@ impl Actor {
 
     /// Spawns, runs and tears down one bridge process.
     async fn run_once(&mut self) -> Outcome {
+        // Before `Starting`, so no reader sees the new process as both running and ready.
+        self.shared.ready.send_replace(false);
         self.shared.set(BridgeState::Starting);
         self.shared.generation.fetch_add(1, Ordering::SeqCst);
         let child =
@@ -485,13 +504,20 @@ impl Actor {
 
         let _ = rpc.notify(m::INITIALIZED, Empty {});
         *self.shared.client() = Some(Arc::clone(rpc));
+        // Subscribe before replaying, so no account state is missed.
+        let notes = self.shared.notes.subscribe();
         self.shared.set(BridgeState::Running);
         let since = Instant::now();
         let replay = AbortOnDrop(tokio::spawn(replay(
             Arc::clone(rpc),
             Arc::clone(&self.accounts),
             Arc::clone(&self.blocked),
-            self.shared.redactor.clone(),
+            Arc::clone(&self.shared),
+            notes,
+            Ready {
+                bridge: id.clone(),
+                timeout: self.tuning.ready_timeout,
+            },
         )));
         let liveness = liveness(rpc, &self.tuning);
         tokio::pin!(liveness);
@@ -595,18 +621,29 @@ async fn liveness(rpc: &RpcClient, tuning: &SupervisorTuning) {
     }
 }
 
-/// Reconnects stored accounts, skipping blocked ones, then subscribes to alarms (ADR-0016)
-/// so a plain app start gets live alarms and the recent history. Streams are never replayed.
+/// What [`replay`] needs to report readiness.
+struct Ready {
+    bridge: String,
+    timeout: Duration,
+}
+
+/// Reconnects stored accounts, skipping blocked ones, waits until they have settled and
+/// marks the bridge ready (ADR-0023), then subscribes to alarms (ADR-0016) so a plain app
+/// start gets live alarms and the recent history. Streams are never replayed.
 async fn replay(
     rpc: Arc<RpcClient>,
     accounts: Arc<dyn AccountReplay>,
     blocked: Blocked,
-    redactor: Redactor,
+    shared: Arc<Shared>,
+    mut notes: broadcast::Receiver<(String, Value)>,
+    ready: Ready,
 ) {
+    let started = Instant::now();
     let mut connected = false;
+    let mut pending = HashSet::new();
     for (account_id, creds) in accounts.accounts() {
         for secret in creds.values() {
-            redactor.add_secret(secret);
+            shared.redactor.add_secret(secret);
         }
         if blocked
             .lock()
@@ -633,7 +670,10 @@ async fn replay(
             )
             .await
         {
-            Ok(_) => connected = true,
+            Ok(_) => {
+                connected = true;
+                pending.insert(account_id);
+            }
             Err(Error::Auth { .. }) => {
                 blocked
                     .lock()
@@ -645,6 +685,16 @@ async fn replay(
             }
         }
     }
+    let accounts = pending.len();
+    let settled = settle(&mut notes, pending, started + ready.timeout).await;
+    shared.ready.send_replace(true);
+    tracing::info!(
+        bridge = %ready.bridge,
+        accounts,
+        settled,
+        waited_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "bridge ready"
+    );
     if !connected {
         return;
     }
@@ -663,6 +713,34 @@ async fn replay(
     {
         tracing::debug!(error = %e, "events.subscribe after replay failed");
     }
+}
+
+/// Waits until every account in `pending` reports a state other than `CONNECTING`, or
+/// until `deadline`. True if they all settled in time.
+async fn settle(
+    notes: &mut broadcast::Receiver<(String, Value)>,
+    mut pending: HashSet<String>,
+    deadline: Instant,
+) -> bool {
+    while !pending.is_empty() {
+        let note = match tokio::time::timeout_at(deadline, notes.recv()).await {
+            Err(_) => return false,
+            Ok(Ok(note)) => note,
+            // Missed notes cannot be recovered; stop waiting rather than wait in vain.
+            Ok(Err(broadcast::error::RecvError::Lagged(_))) => return false,
+            Ok(Err(broadcast::error::RecvError::Closed)) => return false,
+        };
+        let (method, params) = note;
+        if method != m::ACCOUNT_STATE {
+            continue;
+        }
+        if let Ok(s) = serde_json::from_value::<AccountState>(params)
+            && s.state != AccountStateKind::Connecting
+        {
+            pending.remove(&s.account_id);
+        }
+    }
+    true
 }
 
 struct AbortOnDrop(JoinHandle<()>);
@@ -700,6 +778,9 @@ mod tests {
         chatter_every: Option<Duration>,
         /// `account.connect` for these accounts reports `BAD_CREDENTIALS`.
         bad_accounts: Vec<String>,
+        /// `account.connect` reports `CONNECTING`, then `CONNECTED` this much later (like
+        /// the real cloud bridges).
+        connect_delay: Option<Duration>,
         ignore_exit: bool,
     }
 
@@ -711,6 +792,7 @@ mod tests {
                 exit_after: None,
                 chatter_every: None,
                 bad_accounts: Vec::new(),
+                connect_delay: None,
                 ignore_exit: false,
             }
         }
@@ -823,12 +905,20 @@ mod tests {
         let far = Instant::now() + Duration::from_secs(1 << 30);
         let mut exit_at = far;
         let mut chatter_at = far;
+        let mut connecting: VecDeque<(Instant, String)> = VecDeque::new();
         loop {
+            let connect_at = connecting.front().map_or(far, |(at, _)| *at);
             tokio::select! {
                 () = async { let _ = exit.wait_for(Option::is_some).await; } => return,
                 () = tokio::time::sleep_until(exit_at) => {
                     proc.crash();
                     return;
+                }
+                () = tokio::time::sleep_until(connect_at) => {
+                    if let Some((_, acc)) = connecting.pop_front() {
+                        let note = json!({"accountId": acc, "state": "CONNECTED"});
+                        peer.note(m::ACCOUNT_STATE, note).await;
+                    }
                 }
                 () = tokio::time::sleep_until(chatter_at) => {
                     peer.note("$/log", json!({"msg": "hi"})).await;
@@ -878,6 +968,9 @@ mod tests {
                             peer.send(Message::Response { id, result: json!({}) }).await;
                             let state = if script.bad_accounts.contains(&acc) {
                                 "BAD_CREDENTIALS"
+                            } else if let Some(d) = script.connect_delay {
+                                connecting.push_back((Instant::now() + d, acc.clone()));
+                                "CONNECTING"
                             } else {
                                 "CONNECTED"
                             };
@@ -1234,6 +1327,87 @@ mod tests {
         tokio::time::sleep(secs(1)).await;
         assert_eq!(r.spawner.proc(1).methods(), order);
         assert_eq!(r.sup.generation(), generation + 1);
+    }
+
+    /// Waits (in paused time) until `ready` equals `want`; returns how long that took.
+    async fn ready_within(rx: &mut watch::Receiver<bool>, want: bool) -> Duration {
+        let t0 = Instant::now();
+        tokio::time::timeout(secs(3600), rx.wait_for(|r| *r == want))
+            .await
+            .expect("ready flag reached")
+            .unwrap();
+        t0.elapsed()
+    }
+
+    /// ADR-0023: `ready` turns true only once every replayed account has left
+    /// `CONNECTING`, so tiles do not open against an empty device list.
+    #[tokio::test(start_paused = true)]
+    async fn ready_waits_for_replayed_accounts_to_connect() {
+        let mut r = rig_with(
+            Script {
+                connect_delay: Some(secs(5)),
+                ..Script::default()
+            },
+            vec![
+                account("acc-1", "FAKE-TOKEN"),
+                account("acc-2", "FAKE-CODE-123"),
+            ],
+        );
+        let mut ready = r.sup.ready();
+        r.running().await;
+        assert!(!*ready.borrow(), "running is not ready yet");
+        let waited = ready_within(&mut ready, true).await;
+        assert!(
+            waited >= secs(4) && waited <= secs(6),
+            "ready after the accounts connected, not before: {waited:?}"
+        );
+
+        // A restart is not ready again until its accounts connect.
+        r.spawner.proc(0).crash();
+        ready_within(&mut ready, false).await;
+        r.running().await;
+        assert!(!*ready.borrow());
+        ready_within(&mut ready, true).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ready_at_once_without_accounts() {
+        let mut r = rig(Script::default());
+        let mut ready = r.sup.ready();
+        r.running().await;
+        assert!(ready_within(&mut ready, true).await < secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ready_after_timeout_when_an_account_never_connects() {
+        let mut r = rig_with(
+            Script {
+                connect_delay: Some(secs(3600 * 24)),
+                ..Script::default()
+            },
+            vec![account("acc-1", "FAKE-TOKEN")],
+        );
+        let mut ready = r.sup.ready();
+        r.running().await;
+        let waited = ready_within(&mut ready, true).await;
+        assert!(
+            waited >= READY_TIMEOUT - secs(1) && waited <= READY_TIMEOUT + secs(1),
+            "{waited:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ready_when_an_account_has_bad_credentials() {
+        let mut r = rig_with(
+            Script {
+                bad_accounts: vec!["acc-1".into()],
+                ..Script::default()
+            },
+            vec![account("acc-1", "FAKE-TOKEN")],
+        );
+        let mut ready = r.sup.ready();
+        r.running().await;
+        assert!(ready_within(&mut ready, true).await < secs(1));
     }
 
     #[tokio::test(start_paused = true)]
