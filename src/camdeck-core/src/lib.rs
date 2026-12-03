@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod accounts;
+pub mod area;
 pub mod backoff;
 pub mod caps;
 pub mod error;

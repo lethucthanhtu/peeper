@@ -88,7 +88,7 @@ const LOG_FLUSH: Duration = Duration::from_secs(2);
 /// Versions offered in `initialize`, newest first. 1.1 adds the device `audio` capability,
 /// 1.2 the capability v2 flags and `settings.*`; an older bridge answers its own version
 /// and simply omits the newer fields.
-const PROTOCOL_VERSIONS: [&str; 3] = ["1.2", "1.1", "1.0"];
+const PROTOCOL_VERSIONS: [&str; 4] = ["1.3", "1.2", "1.1", "1.0"];
 
 /// Optional features offered in `initialize` (bp §4.3).
 const CORE_FEATURES: [&str; 1] = [m::FEATURE_SETTINGS];
@@ -1202,7 +1202,10 @@ mod tests {
         ];
         assert_eq!(p.methods(), order);
         let seen = p.seen.lock().unwrap().clone();
-        assert_eq!(seen[0].1["protocolVersions"], json!(["1.2", "1.1", "1.0"]));
+        assert_eq!(
+            seen[0].1["protocolVersions"],
+            json!(["1.3", "1.2", "1.1", "1.0"])
+        );
         assert_eq!(seen[0].1["features"], json!(["settings"]));
         assert_eq!(
             r.sup.features(),

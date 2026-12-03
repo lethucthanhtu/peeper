@@ -86,7 +86,7 @@ pub trait Bridge: Send + Sync + 'static {
     /// The newest protocol version spoken, `MAJOR.MINOR`. A core that offers only older
     /// minors of the same major gets the newest of those.
     fn protocol_version(&self) -> &'static str {
-        "1.2"
+        "1.3"
     }
 
     /// `capabilities` in the `initialize` result (bp section 4.1).
@@ -419,11 +419,11 @@ mod tests {
         let r = c
             .call(
                 "initialize",
-                json!({"protocolVersions": ["1.3", "1.1"], "features": ["x-unknown", "settings", "settings"]}),
+                json!({"protocolVersions": ["1.4", "1.1"], "features": ["x-unknown", "settings", "settings"]}),
             )
             .await;
         assert_eq!(
-            r["result"]["protocolVersion"], "1.2",
+            r["result"]["protocolVersion"], "1.3",
             "the lower of the offer and ours"
         );
         assert_eq!(r["result"]["bridge"]["id"], "echo");
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(r["error"]["code"], INCOMPATIBLE);
         assert_eq!(
             r["error"]["data"]["supported"],
-            json!(["1.2", "1.1", "1.0"])
+            json!(["1.3", "1.2", "1.1", "1.0"])
         );
         let r = c.call("initialize", json!({})).await;
         assert_eq!(r["error"]["code"], INVALID_PARAMS);

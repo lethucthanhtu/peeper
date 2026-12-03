@@ -32,7 +32,7 @@ use crate::settings::{SirenTracker, canonical_night_vision, ensure_supported, en
 use crate::stream::StreamManager;
 
 /// The newest protocol version this bridge speaks.
-pub const PROTOCOL_VERSION: &str = "1.2";
+pub const PROTOCOL_VERSION: &str = "1.3";
 /// The login flow this bridge offers.
 const LOGIN_FLOW: &str = "user_input";
 
@@ -131,6 +131,7 @@ fn capabilities() -> Value {
         "humanDetection": true,
         "vehicleDetection": true,
         "tracking": true,
+        "detectionArea": true,
         "deviceSettings": {
             "reboot": true,
             "storage": true,

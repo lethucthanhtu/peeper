@@ -18,7 +18,7 @@ fn bridge_manifest_is_discovered() {
     assert_eq!(manifest.name, "EZVIZ");
     assert_eq!(manifest.brands, ["EZVIZ"]);
     assert_eq!(manifest.protocol.min, "1.0");
-    assert_eq!(manifest.protocol.max, "1.2");
+    assert_eq!(manifest.protocol.max, "1.3");
     assert_eq!(manifest.display_name, "EZVIZ");
     assert_eq!(manifest.login, LoginKind::CaptchaSms);
     let rule = manifest.serial.as_ref().expect("serial rule");

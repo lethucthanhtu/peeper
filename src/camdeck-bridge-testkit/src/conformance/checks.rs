@@ -883,7 +883,7 @@ async fn features(ctx: &Ctx) -> CheckResult {
     let mut summary = Vec::new();
     for offer in [vec![m::FEATURE_SETTINGS, UNKNOWN_FEATURE], Vec::new()] {
         let mut bridge = ctx.spawn()?;
-        let mut params = initialize_params(&["1.2", "1.1", "1.0"], bridge.data_dir());
+        let mut params = initialize_params(&["1.3", "1.2", "1.1", "1.0"], bridge.data_dir());
         if !offer.is_empty() {
             params["features"] = json!(offer);
         }

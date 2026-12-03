@@ -326,6 +326,8 @@ pub struct ControlCaps {
     pub tracking: bool,
     pub device_settings: Option<DeviceSettingsCaps>,
     pub clip_export: bool,
+    /// The alert detection area can be read and written ([`crate::traits::DetectionAreas`]).
+    pub detection_area: bool,
 }
 
 /// Minimum motion detection sensitivity level (brand-agnostic 1..=6 scale).
