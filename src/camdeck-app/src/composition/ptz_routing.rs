@@ -246,11 +246,11 @@ mod tests {
             "ZZ0000009"
         ));
         assert!(serials_match(
-            "ZZ0000009",
+            "zz0000009",
             "CS-H8C-R100-1K3WKFL20000101AAAAZZ0000009"
         ));
         // A short tail is too weak to mean the same camera.
-        assert!(!serials_match("CS-H8c-R100-1K3WKFL2000AAAA009", "139"));
+        assert!(!serials_match("CS-H8c-R100-1K3WKFL2000AAAA009", "009"));
         assert!(!serials_match("XZZ0000009", "ZZ0000008"));
     }
 
