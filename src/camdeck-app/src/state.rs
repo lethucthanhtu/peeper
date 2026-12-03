@@ -194,7 +194,8 @@ pub struct SettingsView {
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
     pub updates: UpdatesConfig,
-    /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved\n    /// to config.toml.
+    /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
+    /// to config.toml.
     pub run_on_startup: bool,
     /// Local motion and object detection (ADR-0025).
     pub detection: DetectionConfig,
