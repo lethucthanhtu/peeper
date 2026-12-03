@@ -460,7 +460,7 @@ fn login_submit(shared: &Shared, p: &Value) -> Result<Value, RpcError> {
     }))
 }
 
-fn account_connect(shared: &Shared, p: &Value) -> Handled {
+fn account_connect(shared: &Arc<Shared>, p: &Value) -> Handled {
     let account_id = match str_param(p, "accountId") {
         Ok(a) => a,
         Err(e) => return only(Err(e)),
@@ -475,6 +475,28 @@ fn account_connect(shared: &Shared, p: &Value) -> Handled {
     }
     if !shared.state().valid_tokens.contains(token) {
         return only(Err(RpcError::new(AUTH, "bad credentials")));
+    }
+    if let Some(delay) = shared.faults.connect_delay {
+        // Like the real cloud bridges: reply now, fetch devices in the background.
+        let later = Arc::clone(shared);
+        let id = account_id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            later.state().connected.insert(id.clone());
+            later
+                .send(&[note(
+                    m::ACCOUNT_STATE,
+                    json!({"accountId": id, "state": "CONNECTED"}),
+                )])
+                .await;
+        });
+        return (
+            Ok(Value::Null),
+            vec![note(
+                m::ACCOUNT_STATE,
+                json!({"accountId": account_id, "state": "CONNECTING"}),
+            )],
+        );
     }
     (
         Ok(Value::Null),
@@ -507,9 +529,14 @@ fn wire_device(account_id: &str, d: &FakeDevice) -> Value {
 }
 
 fn devices_list(shared: &Shared, p: &Value) -> Result<Value, RpcError> {
-    let account_id = shared.state().fixture.account_id.clone();
+    let (account_id, pending) = {
+        let st = shared.state();
+        let id = st.fixture.account_id.clone();
+        let pending = shared.faults.connect_delay.is_some() && !st.connected.contains(&id);
+        (id, pending)
+    };
     let wanted = p.get("accountId").and_then(Value::as_str);
-    let devices: Vec<Value> = if wanted.is_none_or(|a| a == account_id) {
+    let devices: Vec<Value> = if !pending && wanted.is_none_or(|a| a == account_id) {
         DEVICES
             .iter()
             .map(|d| wire_device(&account_id, d))
@@ -940,6 +967,36 @@ mod tests {
         let (m, p) = c.notification(Duration::from_secs(1)).await.unwrap();
         assert_eq!(m, "account.state");
         assert_eq!(p, json!({"accountId":"acc-1","state":"CONNECTED"}));
+    }
+
+    /// `--connect-delay-ms`: connect replies at once with CONNECTING, devices appear and
+    /// CONNECTED is sent only after the delay, like the real cloud bridges.
+    #[tokio::test]
+    async fn connect_delay_lists_devices_only_after_connected() {
+        let mut c = DuplexClient::start(Faults {
+            connect_delay: Some(Duration::from_millis(300)),
+            ..Faults::default()
+        })
+        .await;
+        c.init().await;
+        let ok = c
+            .call(
+                "account.connect",
+                json!({"accountId":"acc-1","credentials":{"token":{"secret":"FAKE-TOKEN"}}}),
+            )
+            .await;
+        assert_eq!(ok, Value::Null);
+        let (m, p) = c.notification(Duration::from_secs(1)).await.unwrap();
+        assert_eq!(m, "account.state");
+        assert_eq!(p, json!({"accountId":"acc-1","state":"CONNECTING"}));
+        let early = c.call("devices.list", json!({})).await;
+        assert_eq!(early["devices"], json!([]));
+
+        let (m, p) = c.notification(Duration::from_secs(2)).await.unwrap();
+        assert_eq!(m, "account.state");
+        assert_eq!(p, json!({"accountId":"acc-1","state":"CONNECTED"}));
+        let late = c.call("devices.list", json!({})).await;
+        assert!(!late["devices"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]

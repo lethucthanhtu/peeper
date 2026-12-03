@@ -52,6 +52,9 @@ struct Args {
     /// Answer `stream.open` with `kind: "pipe"` when the host offers a pipe name.
     #[arg(long)]
     stream_pipe: bool,
+    /// Report `CONNECTED` and list devices only N ms after `account.connect`.
+    #[arg(long, value_name = "N")]
+    connect_delay_ms: Option<u64>,
 }
 
 #[tokio::main]
@@ -89,6 +92,7 @@ async fn main() -> ExitCode {
         reply_to_notifications: args.reply_to_notifications,
         crash_on_eof: args.crash_on_eof,
         stream_pipe: args.stream_pipe,
+        connect_delay: args.connect_delay_ms.map(std::time::Duration::from_millis),
     };
     log("info", "fake bridge started", json!({"fake": faults.fake}));
     let exit = serve(tokio::io::stdin(), tokio::io::stdout(), faults, fixture).await;

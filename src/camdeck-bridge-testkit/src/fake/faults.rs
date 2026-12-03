@@ -43,6 +43,10 @@ pub struct Faults {
     /// `--stream-pipe`: answer `stream.open` with `kind: "pipe"` when the host offers a
     /// `pipeName` (bp 7.3). The bogus `url` proves the host uses its own pipe name.
     pub stream_pipe: bool,
+    /// `--connect-delay-ms N`: `account.connect` replies at once with a `CONNECTING`
+    /// state, like the real EZVIZ and Imou bridges, and reports `CONNECTED` only after
+    /// N ms. Until then `devices.list` returns no devices for the account.
+    pub connect_delay: Option<Duration>,
 }
 
 /// Writes the sorted variable *names* (never values), one per line, prefixed `ENV `.
