@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bridge has signed in the saved accounts and listed the cameras, instead of failing and
   showing "Reconnecting" or "Can't connect" (ADR-0023).
 - Detection boxes draw below a tile's name bar, badges and hover bar instead of over them.
+- The update installer is checked again (size and SHA-256) right before it starts; a file
+  that changed since the download is deleted and the update reports the mismatch.
 
 ## [0.1.0] - not yet tagged
 

@@ -310,9 +310,22 @@ pub fn parse_sha256(text: &str, file_name: &str) -> Option<String> {
     Some(hash.to_ascii_lowercase())
 }
 
-/// Downloads the MSI of `release` into `dir` and returns its path once its size and SHA-256
-/// match the release. A mismatch deletes the file. Older files in `dir` are removed first.
-pub fn download(http: &dyn Http, release: &Release, dir: &Path) -> Result<PathBuf, UpdateError> {
+/// A downloaded MSI with the size and SHA-256 it was verified against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedMsi {
+    pub path: PathBuf,
+    pub size: u64,
+    /// Lowercase hex.
+    pub sha256: String,
+}
+
+/// Downloads the MSI of `release` into `dir` and returns it once its size and SHA-256 match
+/// the release. A mismatch deletes the file. Older files in `dir` are removed first.
+pub fn download(
+    http: &dyn Http,
+    release: &Release,
+    dir: &Path,
+) -> Result<VerifiedMsi, UpdateError> {
     let io = |e: std::io::Error| UpdateError::Io(e.to_string());
     let mut sha_text = Vec::new();
     let status = http.get(&release.sha256.url, MAX_SHA_BYTES, &mut |chunk| {
@@ -329,13 +342,53 @@ pub fn download(http: &dyn Http, release: &Release, dir: &Path) -> Result<PathBu
     fs::create_dir_all(dir).map_err(io)?;
     let part = dir.join(format!("{}.part", release.msi.name));
     let result = download_to(http, release, &part, &expected);
-    if result.is_err() {
+    if let Err(e) = result {
         let _ = fs::remove_file(&part);
-        return result.map(|()| part);
+        return Err(e);
     }
     let done = dir.join(&release.msi.name);
     fs::rename(&part, &done).map_err(io)?;
-    Ok(done)
+    Ok(VerifiedMsi {
+        path: done,
+        size: release.msi.size,
+        sha256: expected,
+    })
+}
+
+/// Checks `msi` again right before it is run: the file sits in the data folder and could have
+/// changed since the download. A mismatch (or a missing file) deletes it and is an error.
+pub fn reverify(msi: &VerifiedMsi) -> Result<(), UpdateError> {
+    let result = hash_file(&msi.path).and_then(|(size, hash)| {
+        if size != msi.size {
+            Err(UpdateError::SizeMismatch)
+        } else if hash != msi.sha256 {
+            Err(UpdateError::HashMismatch)
+        } else {
+            Ok(())
+        }
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&msi.path);
+    }
+    result
+}
+
+/// The size and lowercase hex SHA-256 of the file at `path`.
+fn hash_file(path: &Path) -> Result<(u64, String), UpdateError> {
+    let io = |e: std::io::Error| UpdateError::Io(e.to_string());
+    let mut file = fs::File::open(path).map_err(io)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut size: u64 = 0;
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf).map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((size, hex::encode(hasher.finalize())))
 }
 
 fn download_to(

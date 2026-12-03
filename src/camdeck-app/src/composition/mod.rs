@@ -497,7 +497,10 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 )));
             });
         }
-        Effect::InstallUpdate(msi) => match (rt.launch_installer)(&msi) {
+        Effect::InstallUpdate(msi) => match crate::update::reverify(&msi).and_then(|()| {
+            (rt.launch_installer)(&msi.path)
+                .map_err(|e| crate::update::UpdateError::Io(e.to_string()))
+        }) {
             Ok(()) => {
                 tracing::info!("update installer started, closing");
                 if let Some(quit) = &rt.quit {
@@ -505,10 +508,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             }
             Err(e) => {
-                tracing::warn!(error = %e, "starting the update installer failed");
-                n.send(Msg::UpdateInstallFailed(crate::update::UpdateError::Io(
-                    e.to_string(),
-                )));
+                tracing::warn!(error = ?e, "the update installer was not started");
+                n.send(Msg::UpdateInstallFailed(e));
             }
         },
         Effect::OpenNotices => {
@@ -1417,9 +1418,22 @@ mod startup_update_tests {
         }
     }
 
+    /// A verified MSI written to a temp folder.
+    fn msi_on_disk(dir: &std::path::Path, bytes: &[u8]) -> crate::update::VerifiedMsi {
+        use sha2::Digest as _;
+        let path = dir.join("Peeper-9.9.9-x64.msi");
+        std::fs::write(&path, bytes).unwrap();
+        crate::update::VerifiedMsi {
+            path,
+            size: bytes.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(bytes)),
+        }
+    }
+
     #[test]
     fn the_installer_starts_and_then_the_window_closes() {
         let mut f = fixture();
+        let dir = tempfile::tempdir().unwrap();
         let launched = Arc::new(AtomicUsize::new(0));
         let quit = Arc::new(AtomicBool::new(false));
         let l = launched.clone();
@@ -1431,12 +1445,33 @@ mod startup_update_tests {
         let q = quit.clone();
         f.rt.quit = Some(Box::new(move || q.store(true, Ordering::SeqCst)));
         apply(
-            Effect::InstallUpdate(PathBuf::from(r"E:\d\updates\Peeper-9.9.9-x64.msi")),
+            Effect::InstallUpdate(msi_on_disk(dir.path(), b"msi")),
             &f.state,
             &mut f.rt,
         );
         assert_eq!(launched.load(Ordering::SeqCst), 1);
         assert!(quit.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_changed_installer_is_deleted_and_never_started() {
+        let mut f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let launched = Arc::new(AtomicUsize::new(0));
+        let l = launched.clone();
+        f.rt.launch_installer = Arc::new(move |_| {
+            l.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let msi = msi_on_disk(dir.path(), b"msi");
+        std::fs::write(&msi.path, b"MSI").unwrap();
+        apply(Effect::InstallUpdate(msi.clone()), &f.state, &mut f.rt);
+        assert_eq!(launched.load(Ordering::SeqCst), 0);
+        assert!(!msi.path.exists());
+        assert!(matches!(
+            next_msg(&f),
+            Msg::UpdateInstallFailed(crate::update::UpdateError::HashMismatch)
+        ));
     }
 
     #[test]
@@ -1446,8 +1481,9 @@ mod startup_update_tests {
         let q = quit.clone();
         f.rt.quit = Some(Box::new(move || q.store(true, Ordering::SeqCst)));
         // The default launcher refuses.
+        let dir = tempfile::tempdir().unwrap();
         apply(
-            Effect::InstallUpdate(PathBuf::from(r"E:\x.msi")),
+            Effect::InstallUpdate(msi_on_disk(dir.path(), b"msi")),
             &f.state,
             &mut f.rt,
         );

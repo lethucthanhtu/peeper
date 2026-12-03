@@ -420,7 +420,7 @@ pub enum Msg {
     },
     /// The user pressed "Download and install".
     DownloadUpdate,
-    UpdateDownloaded(Result<PathBuf, UpdateError>),
+    UpdateDownloaded(Result<crate::update::VerifiedMsi, UpdateError>),
     /// Starting the installer failed.
     UpdateInstallFailed(UpdateError),
     OpenNotices,
@@ -596,7 +596,7 @@ pub enum Effect {
     CheckUpdate(bool),
     /// Downloads and verifies the release, then starts its installer and quits.
     DownloadUpdate(Release),
-    InstallUpdate(PathBuf),
+    InstallUpdate(crate::update::VerifiedMsi),
     /// Opens THIRD_PARTY_NOTICES.md from the install folder.
     OpenNotices,
     BridgeEnable(String, bool),
@@ -1367,9 +1367,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             _ => Vec::new(),
         },
         Msg::UpdateDownloaded(result) => match (&state.update, result) {
-            (UpdateStatus::Downloading(_), Ok(path)) => {
+            (UpdateStatus::Downloading(_), Ok(msi)) => {
                 state.update = UpdateStatus::Installing;
-                vec![Effect::InstallUpdate(path)]
+                vec![Effect::InstallUpdate(msi)]
             }
             (UpdateStatus::Downloading(_), Err(e)) => {
                 state.update = UpdateStatus::Failed(e);
@@ -3266,9 +3266,13 @@ mod tests {
         // A second press while downloading does nothing.
         assert!(update(&mut st, Msg::DownloadUpdate).is_empty());
 
-        let path = PathBuf::from(r"E:\data\updates\Peeper-9.9.9-x64.msi");
-        let fx = update(&mut st, Msg::UpdateDownloaded(Ok(path.clone())));
-        assert!(matches!(fx.as_slice(), [Effect::InstallUpdate(p)] if *p == path));
+        let msi = crate::update::VerifiedMsi {
+            path: PathBuf::from(r"E:\data\updates\Peeper-9.9.9-x64.msi"),
+            size: 3,
+            sha256: "ab".repeat(32),
+        };
+        let fx = update(&mut st, Msg::UpdateDownloaded(Ok(msi.clone())));
+        assert!(matches!(fx.as_slice(), [Effect::InstallUpdate(m)] if *m == msi));
         assert_eq!(st.update, UpdateStatus::Installing);
 
         let mut st = state_with(&DeviceId::lan("a"));
@@ -3280,7 +3284,7 @@ mod tests {
         assert!(fx.is_empty());
         assert_eq!(st.update, UpdateStatus::Failed(UpdateError::HashMismatch));
         // A download that nobody asked for never installs.
-        assert!(update(&mut st, Msg::UpdateDownloaded(Ok(path))).is_empty());
+        assert!(update(&mut st, Msg::UpdateDownloaded(Ok(msi))).is_empty());
         assert_eq!(st.update, UpdateStatus::Failed(UpdateError::HashMismatch));
     }
 

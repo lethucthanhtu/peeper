@@ -230,9 +230,13 @@ fn a_good_download_is_kept_under_its_name() {
         &format!("{}  Peeper-0.2.0-x64.msi\n", sha_of(msi)),
         msi.len() as u64,
     );
-    let path = download(&http, &r, &updates).unwrap();
+    let got = download(&http, &r, &updates).unwrap();
+    let path = got.path.clone();
     assert_eq!(path, updates.join("Peeper-0.2.0-x64.msi"));
     assert_eq!(fs::read(&path).unwrap(), msi);
+    assert_eq!(got.size, msi.len() as u64);
+    assert_eq!(got.sha256, sha_of(msi));
+    assert_eq!(reverify(&got), Ok(()));
     let names: Vec<_> = fs::read_dir(&updates)
         .unwrap()
         .flatten()
@@ -241,6 +245,29 @@ fn a_good_download_is_kept_under_its_name() {
     assert_eq!(names.len(), 1);
     // Only the two assets of this release were asked for.
     assert_eq!(http.asked(), vec![r.sha256.url.clone(), r.msi.url.clone()]);
+}
+
+#[test]
+fn a_download_changed_on_disk_is_refused_and_deleted_before_install() {
+    let msi = b"MSI bytes of the new version";
+    let dir = tempfile::tempdir().unwrap();
+    let sha = sha_of(msi);
+    let (r, http) = download_setup(msi, &sha, msi.len() as u64);
+
+    // Same size, other bytes.
+    let got = download(&http, &r, dir.path()).unwrap();
+    fs::write(&got.path, b"MSI bytes of the old version").unwrap();
+    assert_eq!(reverify(&got), Err(UpdateError::HashMismatch));
+    assert!(!got.path.exists());
+
+    // Cut short.
+    let got = download(&http, &r, dir.path()).unwrap();
+    fs::write(&got.path, b"MSI").unwrap();
+    assert_eq!(reverify(&got), Err(UpdateError::SizeMismatch));
+    assert!(!got.path.exists());
+
+    // Gone.
+    assert!(matches!(reverify(&got), Err(UpdateError::Io(_))));
 }
 
 #[test]
