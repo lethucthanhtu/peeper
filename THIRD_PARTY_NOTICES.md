@@ -38,6 +38,19 @@ contains no pyezvizapi code; it is credited for the API knowledge.
 - **rustls-platform-verifier** (MIT OR Apache-2.0), https://github.com/rustls/rustls-platform-verifier.
   It checks certificates against the Windows trust store, so no root certificate list is bundled.
 
+## YOLOX-nano object detection model (Apache-2.0)
+
+`models\yolox_nano.onnx` is the YOLOX-nano ONNX export from the YOLOX project by Megvii,
+https://github.com/Megvii-BaseDetection/YOLOX (release `0.1.1rc0`), licensed under the Apache
+License 2.0, https://www.apache.org/licenses/LICENSE-2.0. It ships unmodified (SHA-256
+`c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d`). The model was trained on
+the COCO dataset (annotations under CC BY 4.0, https://cocodataset.org/#termsofuse).
+
+## tract (MIT OR Apache-2.0)
+
+Peeper runs the detection model with tract, a pure-Rust neural network inference engine by
+Sonos, https://github.com/sonos/tract, licensed under MIT OR Apache-2.0.
+
 ## Development-only tools (not shipped)
 
 - **mediamtx** (MIT), https://github.com/bluenviron/mediamtx: a local RTSP server that the

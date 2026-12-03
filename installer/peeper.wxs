@@ -68,7 +68,8 @@
   </Package>
 
   <Fragment>
-    <!-- Everything in the stage dir ships: peeper.exe, the FFmpeg DLLs, bridges\ and the notices.
+    <!-- Everything in the stage dir ships: peeper.exe, the FFmpeg DLLs, bridges\, models\ (the
+         YOLOX-nano detection model, ADR-0023) and the notices.
          peeper.exe gets a fixed id so the shortcuts and the launch action can point at it. -->
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Component Id="PeeperExeComponent">

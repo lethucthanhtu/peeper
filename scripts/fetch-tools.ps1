@@ -1,5 +1,5 @@
-# Downloads the pinned FFmpeg and MediaMTX builds into the shared tools folder.
-# Each archive is checked against the SHA-256 below and nothing downloaded is run.
+# Downloads the pinned FFmpeg and MediaMTX builds and the YOLOX-nano detection model
+# (ADR-0023) into the shared tools folder. Each download is checked against the SHA-256 below and nothing downloaded is run.
 # Windows PowerShell 5.1 syntax.
 param([string]$OutDir)
 
@@ -11,6 +11,9 @@ $FfmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-
 $FfmpegSha256 = '54f91e995868b0ebe28673ab93bab7299ccd15ef07135ca69446b5972f32d8d1'
 $MediamtxUrl = 'https://github.com/bluenviron/mediamtx/releases/download/v1.21.4/mediamtx_v1.21.4_windows_amd64.zip'
 $MediamtxSha256 = '835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8'
+# YOLOX-nano ONNX export from the YOLOX 0.1.1rc0 release (Apache-2.0).
+$ModelUrl = 'https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx'
+$ModelSha256 = 'c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d'
 $RequiredDlls = 'avcodec-63.dll', 'avformat-63.dll', 'avutil-61.dll', 'swscale-10.dll', 'swresample-7.dll'
 
 if (-not $OutDir) {
@@ -68,6 +71,17 @@ try {
     $mtxDest = Join-Path $OutDir 'mediamtx'
     New-FreshDir $mtxDest
     Copy-Item -Path (Join-Path $mtxUnpacked '*') -Destination $mtxDest -Recurse
+
+    $modelTmp = Join-Path $work 'yolox_nano.onnx'
+    Write-Host "Downloading $ModelUrl"
+    Invoke-WebRequest -Uri $ModelUrl -OutFile $modelTmp -UseBasicParsing
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $modelTmp).Hash.ToLowerInvariant()
+    if ($actual -ne $ModelSha256) {
+        throw "fetch-tools.ps1: SHA-256 mismatch for $ModelUrl (expected $ModelSha256, got $actual)"
+    }
+    $modelDest = Join-Path $OutDir 'models'
+    New-Item -ItemType Directory -Force -Path $modelDest | Out-Null
+    Copy-Item -LiteralPath $modelTmp -Destination (Join-Path $modelDest 'yolox_nano.onnx') -Force
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -80,5 +94,8 @@ foreach ($dll in $RequiredDlls) {
 }
 if (-not (Test-Path -LiteralPath (Join-Path $OutDir 'mediamtx\mediamtx.exe') -PathType Leaf)) {
     throw 'fetch-tools.ps1: mediamtx.exe is missing from the MediaMTX build'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $OutDir 'models\yolox_nano.onnx') -PathType Leaf)) {
+    throw 'fetch-tools.ps1: models\yolox_nano.onnx is missing'
 }
 Write-Host "Tools ready in $OutDir"
