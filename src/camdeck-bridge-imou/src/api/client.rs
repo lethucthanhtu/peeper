@@ -447,6 +447,20 @@ impl CloudApi for HttpApi {
                     })?;
                     Ok(SettingValue::Mode(mode.to_string()))
                 }
+                SettingKey::DetectionArea => {
+                    let url = self.resolve_url(&s.api_domain, "openapi/getDeviceAlarmParam");
+                    let params = json!({
+                        "token": s.access_token.expose_secret(),
+                        "deviceId": serial,
+                        "channelId": "0"
+                    });
+                    let data: serde_json::Value = self
+                        .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                        .await?;
+                    crate::settings::parse_alarm_region(&data)
+                        .map(SettingValue::Area)
+                        .ok_or_else(|| ApiError::Protocol("unreadable alarm region".into()))
+                }
                 _ => Err(ApiError::NotSupported),
             }
         })
@@ -461,6 +475,21 @@ impl CloudApi for HttpApi {
     ) -> BoxFut<'a, Result<SettingValue, ApiError>> {
         Box::pin(async move {
             match (key, value) {
+                (SettingKey::DetectionArea, SettingValue::Area(area)) => {
+                    let region = crate::settings::region_string(area)
+                        .ok_or_else(|| ApiError::Protocol("alarm region is too wide".into()))?;
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceAlarmRegion");
+                    let params = json!({
+                        "token": s.access_token.expose_secret(),
+                        "deviceId": serial,
+                        "channelId": "0",
+                        "region": region
+                    });
+                    let _: serde_json::Value = self
+                        .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                        .await?;
+                    Ok(SettingValue::Area(area.clone()))
+                }
                 (SettingKey::Privacy, SettingValue::Switch(enabled)) => {
                     let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus");
                     let params = json!({

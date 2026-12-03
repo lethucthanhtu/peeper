@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::api::{BoxFut, CloudApi};
+use crate::api::{ApiError, BoxFut, CloudApi};
 use crate::devices::{device_id, serial_of};
 use crate::ptz::{PtzController, clamp_timeout, plan_operation};
 use crate::session::{Accounts, Notify, rpc_err};
@@ -303,11 +303,14 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
             {
                 return Err(invalid_params("unknown night vision mode"));
             }
-            let val = ctx
-                .accounts
-                .set_setting(serial, p.key, &p.value)
-                .await
-                .map_err(|e| rpc_err(&e))?;
+            let val = if let m::SettingValue::Area(ref want) = p.value {
+                set_area(&ctx.accounts, serial, want).await?
+            } else {
+                ctx.accounts
+                    .set_setting(serial, p.key, &p.value)
+                    .await
+                    .map_err(|e| rpc_err(&e))?
+            };
             if p.key == m::SettingKey::Siren
                 && let m::SettingValue::Switch(on) = val
             {
@@ -364,6 +367,60 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
         | m::PLAYBACK_OPEN => Err(not_supported(method)),
         _ => Err(method_not_found(method)),
     }
+}
+
+/// Reads the camera's alarm region as an area value.
+async fn read_area(accounts: &Accounts, serial: &str) -> Result<m::DetectionAreaValue, RpcError> {
+    match accounts
+        .get_setting(serial, m::SettingKey::DetectionArea)
+        .await
+        .map_err(|e| rpc_err(&e))?
+    {
+        m::SettingValue::Area(a) => Ok(a),
+        _ => Err(rpc_err(&ApiError::Protocol(
+            "alarm region read returned another type".into(),
+        ))),
+    }
+}
+
+/// Writes the alarm region fail-safe and returns the area now in effect. The current area
+/// is read first (a failed read writes nothing) and the new one must have its size; after
+/// the write it is read back, and on a mismatch the original is written back and an error
+/// is returned, so a camera is never left with a half-applied area.
+async fn set_area(
+    accounts: &Accounts,
+    serial: &str,
+    want: &m::DetectionAreaValue,
+) -> Result<m::SettingValue, RpcError> {
+    if want.kind != m::AreaKind::Motion {
+        return Err(invalid_params("Imou cameras only take a motion area"));
+    }
+    if !want.is_valid() {
+        return Err(invalid_params("detectionArea size or cells are invalid"));
+    }
+    let before = read_area(accounts, serial).await?;
+    if (want.rows, want.cols) != (before.rows, before.cols) {
+        return Err(invalid_params(format!(
+            "detectionArea must be {} rows by {} columns on this camera",
+            before.rows, before.cols
+        )));
+    }
+    let key = m::SettingKey::DetectionArea;
+    accounts
+        .set_setting(serial, key, &m::SettingValue::Area(want.clone()))
+        .await
+        .map_err(|e| rpc_err(&e))?;
+    let after = read_area(accounts, serial).await?;
+    if after == *want {
+        return Ok(m::SettingValue::Area(after));
+    }
+    // The camera kept something else: put the original back so nothing is half-applied.
+    let _ = accounts
+        .set_setting(serial, key, &m::SettingValue::Area(before))
+        .await;
+    Err(rpc_err(&ApiError::Protocol(
+        "the camera did not keep the new detection area; the old one was restored".into(),
+    )))
 }
 
 async fn ptz_device(ctx: &ImouBridge, device_id: &str) -> Result<(String, m::PtzCaps), RpcError> {
