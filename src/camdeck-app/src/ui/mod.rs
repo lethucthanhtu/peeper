@@ -7,6 +7,7 @@ pub mod add_camera;
 pub mod audio;
 pub mod bridges;
 pub mod clip_export;
+pub mod detect_overlay;
 pub mod device_sheet;
 pub mod grid;
 pub mod icons;
@@ -315,6 +316,7 @@ pub fn draw(
 
     let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
     msgs.extend(pad::frame(&ctx, state, tiles, ui_state, focused));
+    ui_state.dialogs.settings.detect_model = ui_state.grid.detect.model_state();
     let pad_panel = &mut ui_state.dialogs.settings.pad;
     pad_panel.live = ui_state.pad.live();
     pad_panel.capturing = ui_state.pad.capturing();
@@ -387,7 +389,7 @@ pub fn draw(
                         state,
                         id,
                         tile,
-                        &more_menu(tiles, id),
+                        &more_menu(state, tiles, id),
                         more_open,
                         can_talk,
                     );
@@ -446,13 +448,14 @@ pub fn draw(
 }
 
 /// The tile's More menu content, from the running tiles.
-fn more_menu(tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
+fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
     audio::MoreMenu {
         audio: tiles.audio(id),
         quick: tiles.quick_controls(id),
         settings: tiles.camera_settings(id),
         device: tiles.device_sheet(id).is_some(),
         live_quality: tiles.live_quality_offered(id),
+        detect: state.settings.detection.enabled,
     }
 }
 

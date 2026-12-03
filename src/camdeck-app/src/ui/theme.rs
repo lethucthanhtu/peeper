@@ -92,6 +92,11 @@ pub struct Palette {
     pub badge_cloud_bg: Color32,
     /// Cloud recordings on the playback timeline.
     pub cloud_segment: Color32,
+    /// Detection boxes drawn over video; always bright because video is dark or busy.
+    pub detect_person: Color32,
+    pub detect_vehicle: Color32,
+    pub detect_animal: Color32,
+    pub detect_motion: Color32,
 
     pub window_shadow: Color32,
     pub popup_shadow: Color32,
@@ -145,6 +150,10 @@ pub const DARK: Palette = Palette {
     badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
     badge_cloud_bg: Color32::from_rgba_premultiplied(21, 36, 60, 60),
     cloud_segment: Color32::from_rgb(45, 170, 160),
+    detect_person: Color32::from_rgb(255, 184, 28),
+    detect_vehicle: Color32::from_rgb(40, 200, 255),
+    detect_animal: Color32::from_rgb(110, 230, 90),
+    detect_motion: Color32::from_rgb(255, 90, 210),
 
     window_shadow: Color32::from_black_alpha(150),
     popup_shadow: Color32::from_black_alpha(130),
@@ -199,6 +208,10 @@ pub const LIGHT: Palette = Palette {
     badge_lan_bg: Color32::from_rgba_premultiplied(28, 28, 28, 28),
     badge_cloud_bg: Color32::from_rgba_premultiplied(21, 36, 60, 60),
     cloud_segment: Color32::from_rgb(14, 124, 116),
+    detect_person: Color32::from_rgb(255, 184, 28),
+    detect_vehicle: Color32::from_rgb(40, 200, 255),
+    detect_animal: Color32::from_rgb(110, 230, 90),
+    detect_motion: Color32::from_rgb(255, 90, 210),
 
     window_shadow: Color32::from_black_alpha(44),
     popup_shadow: Color32::from_black_alpha(32),

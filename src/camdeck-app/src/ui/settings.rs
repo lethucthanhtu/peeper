@@ -75,6 +75,8 @@ pub struct SettingsState {
     focus_first: bool,
     record: RecordDirField,
     pub pad: super::pad_settings::PadPanel,
+    /// The detection model's state, copied from the grid each frame.
+    pub detect_model: crate::detect::worker::ModelState,
 }
 
 /// The recording folder field: same rules as the snapshot folder.
@@ -420,6 +422,12 @@ pub fn show_body(
     }
     ui.separator();
     msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
+    ui.separator();
+    msgs.extend(super::detect_overlay::settings_section(
+        ui,
+        state,
+        &mem.detect_model,
+    ));
     ui.separator();
 
     // The id is language independent so switching language keeps the section open or closed.
