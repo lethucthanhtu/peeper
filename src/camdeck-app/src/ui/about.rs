@@ -56,38 +56,59 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
                 .load_texture("peeper-logo", img, egui::TextureOptions::LINEAR),
         );
     }
+    let p = theme::palette();
     ui.horizontal(|ui| {
         if let Some(logo) = &mem.logo {
             ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE)));
         }
+        ui.add_space(theme::space::MD);
         ui.vertical(|ui| {
-            ui.heading(brand::APP_NAME);
-            ui.label(i18n::about_version(env!("CARGO_PKG_VERSION")));
-            ui.label(i18n::t(Key::AboutMadeBy));
+            ui.label(
+                egui::RichText::new(brand::APP_NAME)
+                    .font(theme::font(theme::text::DISPLAY))
+                    .strong()
+                    .color(p.text),
+            );
+            caption(ui, &i18n::about_version(env!("CARGO_PKG_VERSION")));
+            caption(ui, i18n::t(Key::AboutMadeBy));
+        });
+    });
+    ui.add_space(theme::space::LG);
+    theme::settings_group(ui, |ui| {
+        theme::settings_row(ui, i18n::t(Key::AboutEmail), None, |ui| {
+            ui.hyperlink_to(AUTHOR_EMAIL, mailto());
+        });
+        theme::settings_divider(ui);
+        theme::settings_row(ui, i18n::t(Key::AboutWebsite), None, |ui| {
+            ui.hyperlink_to(AUTHOR_WEBSITE, AUTHOR_WEBSITE);
+        });
+        theme::settings_divider(ui);
+        theme::settings_row(ui, i18n::t(Key::AboutGithub), None, |ui| {
+            ui.hyperlink_to(AUTHOR_GITHUB, AUTHOR_GITHUB);
         });
     });
     ui.add_space(theme::space::SM);
-    egui::Grid::new("camdeck.about.links")
-        .num_columns(2)
-        .show(ui, |ui| {
-            ui.label(i18n::t(Key::AboutEmail));
-            ui.hyperlink_to(AUTHOR_EMAIL, mailto());
-            ui.end_row();
-            ui.label(i18n::t(Key::AboutWebsite));
-            ui.hyperlink_to(AUTHOR_WEBSITE, AUTHOR_WEBSITE);
-            ui.end_row();
-            ui.label(i18n::t(Key::AboutGithub));
-            ui.hyperlink_to(AUTHOR_GITHUB, AUTHOR_GITHUB);
-            ui.end_row();
-        });
-    ui.add_space(theme::space::SM);
-    ui.hyperlink_to(i18n::t(Key::AboutLicense), LICENSE_URL);
-    if ui.link(i18n::t(Key::AboutNotices)).clicked() {
-        msgs.push(Msg::OpenNotices);
-    }
-    ui.separator();
-    msgs.extend(update_section(ui, state));
+    ui.horizontal(|ui| {
+        ui.hyperlink_to(i18n::t(Key::AboutLicense), LICENSE_URL);
+        ui.add_space(theme::space::MD);
+        if ui.link(i18n::t(Key::AboutNotices)).clicked() {
+            msgs.push(Msg::OpenNotices);
+        }
+    });
+    ui.add_space(theme::space::LG);
+    theme::settings_group(ui, |ui| {
+        msgs.extend(update_section(ui, state));
+    });
     msgs
+}
+
+/// A caption-sized, muted line of text.
+fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(
+        egui::RichText::new(text)
+            .font(theme::font(theme::text::CAPTION))
+            .color(theme::palette().text_muted),
+    )
 }
 
 fn update_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
@@ -96,58 +117,74 @@ fn update_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         state.update,
         UpdateStatus::Checking | UpdateStatus::Downloading(_) | UpdateStatus::Installing
     );
-    if ui
-        .add_enabled(
+    let status: Option<String> = match &state.update {
+        UpdateStatus::Idle | UpdateStatus::Available(_) | UpdateStatus::Failed(_) => None,
+        UpdateStatus::Checking => Some(i18n::t(Key::UpdateChecking).to_owned()),
+        UpdateStatus::UpToDate => Some(i18n::t(Key::UpdateUpToDate).to_owned()),
+        UpdateStatus::NoReleases => Some(i18n::t(Key::UpdateNoReleases).to_owned()),
+        UpdateStatus::Downloading(r) => Some(i18n::update_downloading(&r.version.to_string())),
+        UpdateStatus::Installing => Some(i18n::t(Key::UpdateInstalling).to_owned()),
+    };
+    ui.add_space(theme::space::XS);
+    ui.horizontal(|ui| {
+        if theme::add_button(
+            ui,
+            theme::ButtonKind::Secondary,
+            i18n::t(Key::UpdateCheck),
             !busy,
-            theme::button(theme::ButtonKind::Secondary, i18n::t(Key::UpdateCheck)),
         )
         .clicked()
-    {
-        msgs.push(Msg::CheckForUpdates);
-    }
+        {
+            msgs.push(Msg::CheckForUpdates);
+        }
+        if busy {
+            ui.add_space(theme::space::SM);
+            ui.spinner();
+        }
+        if let Some(status) = &status {
+            ui.add_space(theme::space::SM);
+            caption(ui, status);
+        }
+    });
     ui.add_space(theme::space::XS);
     match &state.update {
-        UpdateStatus::Idle => {}
-        UpdateStatus::Checking => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(i18n::t(Key::UpdateChecking));
-            });
-        }
-        UpdateStatus::UpToDate => {
-            ui.label(i18n::t(Key::UpdateUpToDate));
-        }
-        UpdateStatus::NoReleases => {
-            ui.label(i18n::t(Key::UpdateNoReleases));
-        }
         UpdateStatus::Available(r) => {
-            ui.strong(i18n::update_available(&r.version.to_string()));
+            theme::settings_divider(ui);
+            ui.add_space(theme::space::XS);
+            ui.label(
+                egui::RichText::new(i18n::update_available(&r.version.to_string()))
+                    .font(theme::font(theme::text::TITLE))
+                    .strong(),
+            );
             notes(ui, &r.notes);
+            ui.add_space(theme::space::SM);
             ui.horizontal(|ui| {
-                if ui
-                    .add(theme::button(
-                        theme::ButtonKind::Primary,
-                        i18n::t(Key::UpdateDownload),
-                    ))
-                    .clicked()
+                if theme::add_button(
+                    ui,
+                    theme::ButtonKind::Primary,
+                    i18n::t(Key::UpdateDownload),
+                    true,
+                )
+                .clicked()
                 {
                     msgs.push(Msg::DownloadUpdate);
                 }
+                ui.add_space(theme::space::SM);
                 ui.hyperlink_to(i18n::t(Key::UpdateReleasePage), &r.page_url);
             });
-        }
-        UpdateStatus::Downloading(r) => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(i18n::update_downloading(&r.version.to_string()));
-            });
-        }
-        UpdateStatus::Installing => {
-            ui.label(i18n::t(Key::UpdateInstalling));
+            ui.add_space(theme::space::XS);
         }
         UpdateStatus::Failed(e) => {
-            ui.colored_label(theme::palette().danger, i18n::update_failed(e));
+            theme::settings_divider(ui);
+            ui.add_space(theme::space::XS);
+            ui.label(
+                egui::RichText::new(i18n::update_failed(e))
+                    .font(theme::font(theme::text::CAPTION))
+                    .color(theme::palette().danger),
+            );
+            ui.add_space(theme::space::XS);
         }
+        _ => {}
     }
     msgs
 }
@@ -157,7 +194,7 @@ fn notes(ui: &mut egui::Ui, text: &str) {
         return;
     }
     ui.add_space(theme::space::XS);
-    ui.label(egui::RichText::new(i18n::t(Key::UpdateNotes)).strong());
+    caption(ui, i18n::t(Key::UpdateNotes));
     egui::ScrollArea::vertical()
         .max_height(NOTES_MAX_HEIGHT)
         .id_salt("camdeck.about.notes")
