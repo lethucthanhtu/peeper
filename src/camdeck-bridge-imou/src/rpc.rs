@@ -386,7 +386,15 @@ async fn read_area(accounts: &Accounts, serial: &str) -> Result<m::DetectionArea
 /// Writes the alarm region fail-safe and returns the area now in effect. The current area
 /// is read first (a failed read writes nothing) and the new one must have its size; after
 /// the write it is read back, and on a mismatch the original is written back and an error
-/// is returned, so a camera is never left with a half-applied area.
+/// is returned, so a camera is never left with a half-applied area. If writing the original
+/// back fails too, the error says so.
+/// The area write was not kept and the old area was written back.
+const AREA_RESTORED: &str =
+    "the camera did not keep the new detection area; the old one was restored";
+/// The area write was not kept and writing the old area back failed too.
+const AREA_RESTORE_FAILED: &str = "the camera did not keep the new area and restoring the old \
+     one failed; check the area in the vendor app";
+
 async fn set_area(
     accounts: &Accounts,
     serial: &str,
@@ -415,12 +423,21 @@ async fn set_area(
         return Ok(m::SettingValue::Area(after));
     }
     // The camera kept something else: put the original back so nothing is half-applied.
-    let _ = accounts
+    // If that write fails too, say so instead of claiming the old area is back.
+    match accounts
         .set_setting(serial, key, &m::SettingValue::Area(before))
-        .await;
-    Err(rpc_err(&ApiError::Protocol(
-        "the camera did not keep the new detection area; the old one was restored".into(),
-    )))
+        .await
+    {
+        Ok(_) => Err(rpc_err(&ApiError::Protocol(AREA_RESTORED.into()))),
+        Err(e) => {
+            crate::log::log(
+                "warn",
+                "restoring the old detection area failed",
+                json!({"error": e.to_string()}),
+            );
+            Err(rpc_err(&ApiError::Protocol(AREA_RESTORE_FAILED.into())))
+        }
+    }
 }
 
 async fn ptz_device(ctx: &ImouBridge, device_id: &str) -> Result<(String, m::PtzCaps), RpcError> {

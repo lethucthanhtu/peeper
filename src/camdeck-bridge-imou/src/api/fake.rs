@@ -94,6 +94,8 @@ pub struct FakeApi {
     ignore_area_writes: AtomicBool,
     /// When set, reading the area fails.
     fail_area_reads: AtomicBool,
+    /// Area writes still allowed before they fail; `u32::MAX` means no limit.
+    area_write_budget: AtomicU32,
 }
 
 impl FakeApi {
@@ -147,6 +149,7 @@ impl FakeApi {
             area_writes: Mutex::new(Vec::new()),
             ignore_area_writes: AtomicBool::new(false),
             fail_area_reads: AtomicBool::new(false),
+            area_write_budget: AtomicU32::new(u32::MAX),
         }
     }
 
@@ -162,6 +165,12 @@ impl FakeApi {
     /// Makes area writes succeed without changing the area, like a camera that ignores them.
     pub fn ignore_area_writes(&self) {
         self.ignore_area_writes.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets only the next `n` area writes through; later ones fail with a vendor error and
+    /// are not recorded.
+    pub fn fail_area_writes_after(&self, n: u32) {
+        self.area_write_budget.store(n, Ordering::SeqCst);
     }
 
     /// Makes area reads fail with a vendor error.
@@ -387,6 +396,16 @@ impl CloudApi for FakeApi {
                 (SettingKey::DetectionArea, SettingValue::Area(a)) => {
                     let region = crate::settings::region_string(a)
                         .ok_or_else(|| ApiError::Protocol("alarm region is too wide".into()))?;
+                    let left = self.area_write_budget.load(Ordering::SeqCst);
+                    if left == 0 {
+                        return Err(ApiError::Vendor {
+                            code: "OP1009".into(),
+                            msg: "fake area write failure".into(),
+                        });
+                    }
+                    if left != u32::MAX {
+                        self.area_write_budget.store(left - 1, Ordering::SeqCst);
+                    }
                     self.area_writes
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())

@@ -38,6 +38,12 @@ pub const SIREN_AUTO_STOP: Duration = Duration::from_secs(60);
 
 /// Privacy switch types: 7 (privacy) first, 21 (sleep) on firmwares without it.
 const PRIVACY: [u32; 2] = [7, 21];
+/// The area write was not kept and the old area was written back.
+const AREA_RESTORED: &str =
+    "the camera did not keep the new detection area; the old one was restored";
+/// The area write was not kept and writing the old area back failed too.
+const AREA_RESTORE_FAILED: &str = "the camera did not keep the new area and restoring the old \
+     one failed; check the area in the vendor app";
 /// Auto-tracking switch types: 650 first, 25 on older firmwares.
 const TRACKING: [u32; 2] = [650, 25];
 /// Alarm light switch type.
@@ -592,10 +598,18 @@ impl Controls {
             return area_result(&after);
         }
         // The camera kept something else: put the original back so nothing is half-applied.
-        let _ = self.write_area(accounts, serial, before.raw.clone()).await;
-        Err(rpc_err(&ApiError::Protocol(
-            "the camera did not keep the new detection area; the old one was restored".into(),
-        )))
+        // If that write fails too, say so instead of claiming the old area is back.
+        match self.write_area(accounts, serial, before.raw.clone()).await {
+            Ok(()) => Err(rpc_err(&ApiError::Protocol(AREA_RESTORED.into()))),
+            Err(e) => {
+                crate::log::log(
+                    "warn",
+                    "restoring the old detection area failed",
+                    json!({"error": e.message}),
+                );
+                Err(rpc_err(&ApiError::Protocol(AREA_RESTORE_FAILED.into())))
+            }
+        }
     }
 
     async fn write_area(

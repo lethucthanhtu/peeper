@@ -510,6 +510,8 @@ struct State {
     motion_area: HashMap<String, CloudArea>,
     /// When set, the fake accepts motion area writes but keeps the old area.
     ignore_area_writes: bool,
+    /// When set, only this many more motion area writes go through; later ones fail.
+    area_write_budget: Option<u32>,
     /// Current `NightVision_Model` config per serial.
     night_vision: HashMap<String, CloudNightVision>,
     /// Current `Alarm_DetectHumanCar.type` per serial.
@@ -614,6 +616,7 @@ impl FakeApi {
                 sensitivity,
                 motion_area,
                 ignore_area_writes: false,
+                area_write_budget: None,
                 night_vision,
                 human_detect,
                 vehicle_detect,
@@ -668,6 +671,11 @@ impl FakeApi {
     /// Makes motion area writes succeed without changing the stored area.
     pub fn ignore_area_writes(&self) {
         self.st().ignore_area_writes = true;
+    }
+
+    /// Lets only the next `n` motion area writes through; later ones fail with a vendor code.
+    pub fn fail_area_writes_after(&self, n: u32) {
+        self.st().area_write_budget = Some(n);
     }
 
     /// The current motion area of a camera, if it has one.
@@ -1220,6 +1228,14 @@ impl CloudApi for FakeApi {
                 area: area.to_string(),
             });
             self.control(&st, s, serial, |d| d.motion_area.is_some())?;
+            if let Some(left) = st.area_write_budget.as_mut() {
+                if *left == 0 {
+                    return Err(ApiError::Vendor {
+                        code: "2009".into(),
+                    });
+                }
+                *left -= 1;
+            }
             if st.ignore_area_writes {
                 return Ok(());
             }

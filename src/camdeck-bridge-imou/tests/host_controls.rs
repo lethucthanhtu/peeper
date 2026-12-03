@@ -309,6 +309,23 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
         "the last write restores the original area"
     );
 
+    // The camera ignores the write and the restore fails too: the error says so.
+    let before = api.area_writes().len();
+    api.fail_area_writes_after(1);
+    let mut other = want.clone();
+    other.fill(false);
+    let err = areas.set(other).await.unwrap_err();
+    assert!(
+        err.to_string().contains("restoring the old one failed"),
+        "{err}"
+    );
+    assert_eq!(
+        api.area_writes().len(),
+        before + 1,
+        "only the new area got through"
+    );
+    assert_eq!(areas.get().await.unwrap(), want);
+
     // A failing read means no write at all.
     let before = api.area_writes().len();
     api.fail_area_reads();
