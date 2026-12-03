@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    BridgeConfig, CameraConfig, Config, GamepadConfig, Grid, LanguagePref, Layout,
-    NotificationConfig, ThemePref,
+    BridgeConfig, CameraConfig, CameraDetection, Config, DetectionConfig, GamepadConfig, Grid,
+    LanguagePref, Layout, NotificationConfig, ThemePref,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{
@@ -191,6 +191,8 @@ pub struct SettingsView {
     pub log_level: Option<String>,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    /// Local motion and object detection (ADR-0023).
+    pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
@@ -504,6 +506,10 @@ pub enum Msg {
     ToastActivated(DeviceId),
     SetNotificationConfig(NotificationConfig),
     SetGamepadConfig(GamepadConfig),
+    /// The global detection settings changed; per-camera entries are kept from the state.
+    SetDetectionConfig(DetectionConfig),
+    /// One camera's detection mode or classes changed.
+    SetCameraDetection(DeviceId, CameraDetection),
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -671,6 +677,7 @@ impl AppState {
                 log_level: config.log_level.clone(),
                 notifications: config.notifications.clone(),
                 gamepad: config.gamepad.clone(),
+                detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
                 live_quality: config.live_quality.clone(),
@@ -718,6 +725,7 @@ impl AppState {
         c.recordings.clip_dir = self.settings.clip_dir.clone();
         c.notifications = self.settings.notifications.clone();
         c.gamepad = self.settings.gamepad.clone();
+        c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.live_quality = self.settings.live_quality.clone();
         c
@@ -1928,6 +1936,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.gamepad = cfg;
             vec![Effect::SaveConfig]
         }
+        Msg::SetDetectionConfig(cfg) => {
+            let cameras = state.settings.detection.cameras.clone();
+            let next = DetectionConfig { cameras, ..cfg };
+            if state.settings.detection == next {
+                return vec![];
+            }
+            state.settings.detection = next;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetCameraDetection(id, cam) => {
+            if state.settings.detection.camera(&id) == cam {
+                return vec![];
+            }
+            state.settings.detection.set_camera(&id, cam);
+            vec![Effect::SaveConfig]
+        }
     }
 }
 
@@ -1984,6 +2008,40 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
         assert_eq!(reloaded.settings.gamepad, cfg);
+    }
+
+    #[test]
+    fn detection_settings_save_and_survive_a_reload() {
+        use camdeck_config::model::DetectMode;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        assert!(!st.settings.detection.enabled);
+        let cam = CameraDetection {
+            mode: DetectMode::Objects,
+            vehicle: false,
+            ..CameraDetection::default()
+        };
+        let fx = update(&mut st, Msg::SetCameraDetection(id.clone(), cam));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetCameraDetection(id.clone(), cam)).is_empty());
+        // The global section does not carry the per-camera map; it must not wipe it.
+        let global = DetectionConfig {
+            enabled: true,
+            motion_sensitivity: 0.8,
+            ..DetectionConfig::default()
+        };
+        let fx = update(&mut st, Msg::SetDetectionConfig(global.clone()));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetDetectionConfig(global)).is_empty());
+        assert_eq!(st.settings.detection.camera(&id), cam);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert_eq!(reloaded.settings.detection, st.settings.detection);
+        assert!(reloaded.settings.detection.enabled);
+        assert_eq!(
+            reloaded.settings.detection.camera(&id).mode,
+            DetectMode::Objects
+        );
     }
 
     #[test]
