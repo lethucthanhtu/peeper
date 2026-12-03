@@ -414,48 +414,68 @@ pub fn menu_section(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<M
         cam.mode = m;
     }
     if cam.mode == DetectMode::Objects {
-        ui.checkbox(&mut cam.person, i18n::t(Key::DetectPerson));
-        ui.checkbox(&mut cam.vehicle, i18n::t(Key::DetectVehicle));
-        ui.checkbox(&mut cam.animal, i18n::t(Key::DetectAnimal));
+        theme::toggle_row(ui, i18n::t(Key::DetectPerson), None, &mut cam.person);
+        theme::toggle_row(ui, i18n::t(Key::DetectVehicle), None, &mut cam.vehicle);
+        theme::toggle_row(ui, i18n::t(Key::DetectAnimal), None, &mut cam.animal);
     }
     changed(id, before, cam).into_iter().collect()
 }
 
 /// The "Local detection" section of Settings: the global switch, limits, motion sensitivity,
 /// border and notifications. `model` is the worker's model state, shown as a short status.
+/// The Settings pane already shows the section title, so this draws no heading of its own.
 pub fn settings_section(ui: &mut egui::Ui, state: &AppState, model: &ModelState) -> Vec<Msg> {
     let p = theme::palette();
     let saved = &state.settings.detection;
     let mut cfg = saved.clone();
-    let muted = |ui: &mut egui::Ui, s: &str| ui.label(egui::RichText::new(s).color(p.text_muted));
-    ui.strong(i18n::t(Key::SettingsDetection));
-    ui.checkbox(&mut cfg.enabled, i18n::t(Key::DetectEnable));
+    let caption = |ui: &mut egui::Ui, s: &str| {
+        ui.label(
+            egui::RichText::new(s)
+                .font(theme::font(theme::text::CAPTION))
+                .color(p.text_muted),
+        )
+    };
+    theme::settings_group(ui, |ui| {
+        theme::toggle_row(ui, i18n::t(Key::DetectEnable), None, &mut cfg.enabled);
+    });
+    ui.add_space(theme::space::MD);
     ui.add_enabled_ui(cfg.enabled, |ui| {
-        // No GPU runtime ships yet (ADR-0025), so the switch is shown but cannot be turned on.
-        ui.add_enabled(
-            false,
-            egui::Checkbox::new(&mut cfg.gpu, i18n::t(Key::DetectGpu)),
-        );
-        muted(ui, i18n::t(Key::DetectGpuNote));
-        egui::Grid::new("camdeck.settings.detect")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label(i18n::t(Key::DetectMaxCameras));
+        theme::settings_group(ui, |ui| {
+            // No GPU runtime ships yet (ADR-0025), so the switch is shown but cannot be turned on.
+            ui.add_enabled_ui(false, |ui| {
+                theme::toggle_row(
+                    ui,
+                    i18n::t(Key::DetectGpu),
+                    Some(i18n::t(Key::DetectGpuNote)),
+                    &mut cfg.gpu,
+                );
+            });
+            theme::settings_divider(ui);
+            theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
                 let r = ui.add(egui::Slider::new(&mut cfg.max_cameras, 1..=16));
                 theme::paint_focus_ring(ui, &r, theme::radius::SM);
-                ui.end_row();
-                ui.label(i18n::t(Key::DetectSensitivity));
+            });
+            theme::settings_divider(ui);
+            theme::settings_row(ui, i18n::t(Key::DetectSensitivity), None, |ui| {
                 let r = ui.add(
                     egui::Slider::new(&mut cfg.motion_sensitivity, 0.0..=1.0).fixed_decimals(2),
                 );
                 theme::paint_focus_ring(ui, &r, theme::radius::SM);
-                ui.end_row();
             });
-        ui.checkbox(&mut cfg.highlight_border, i18n::t(Key::DetectBorder));
-        ui.checkbox(&mut cfg.notify, i18n::t(Key::DetectNotify));
-        muted(ui, model_text(model));
-        muted(ui, i18n::t(Key::DetectPerCameraHint));
+            theme::settings_divider(ui);
+            theme::toggle_row(
+                ui,
+                i18n::t(Key::DetectBorder),
+                None,
+                &mut cfg.highlight_border,
+            );
+            theme::settings_divider(ui);
+            theme::toggle_row(ui, i18n::t(Key::DetectNotify), None, &mut cfg.notify);
+        });
     });
+    ui.add_space(theme::space::SM);
+    caption(ui, model_text(model));
+    caption(ui, i18n::t(Key::DetectPerCameraHint));
     if cfg != *saved {
         vec![Msg::SetDetectionConfig(cfg)]
     } else {
