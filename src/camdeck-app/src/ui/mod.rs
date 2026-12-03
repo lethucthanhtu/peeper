@@ -1212,7 +1212,7 @@ fn verify_code_footer(
     let mut msgs = Vec::new();
     let can_submit = !mem.buf.trim().is_empty();
     let actions = [
-        theme::DialogAction::secondary(i18n::cancel()),
+        theme::DialogAction::ghost(i18n::cancel()),
         theme::DialogAction::primary(i18n::verify_code_submit()).enabled(can_submit),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
@@ -1283,7 +1283,7 @@ fn preset_name_footer(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let actions = [
-        theme::DialogAction::secondary(i18n::cancel()),
+        theme::DialogAction::ghost(i18n::cancel()),
         theme::DialogAction::primary(i18n::t(Key::Save)),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
