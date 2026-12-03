@@ -107,6 +107,8 @@ pub struct MoreMenu {
     pub device: bool,
     /// The camera has a sub stream, so the live quality row applies.
     pub live_quality: bool,
+    /// The camera shows (and maybe lets Peeper edit) its detection area.
+    pub area: Option<super::detection_area::AreaOffer>,
 }
 
 impl MoreMenu {
@@ -117,6 +119,7 @@ impl MoreMenu {
             settings: OfferedSettings::default(),
             device: false,
             live_quality: false,
+            area: None,
         }
     }
 
@@ -127,6 +130,7 @@ impl MoreMenu {
             || !self.settings.is_empty()
             || self.device
             || self.live_quality
+            || self.area.is_some()
     }
 }
 
@@ -199,6 +203,10 @@ pub fn show_sized(
             if slider.changed() {
                 out.push(Msg::SetVolume(id.clone(), pct / 100.0));
             }
+        }
+        if let Some(offer) = menu.area {
+            next(ui);
+            out.extend(super::detection_area::menu_section(ui, state, id, offer));
         }
         if menu.device {
             next(ui);
@@ -368,6 +376,7 @@ mod tests {
             settings: OfferedSettings::default(),
             device: false,
             live_quality: false,
+            area: None,
         };
         assert!(quick.shown());
         let det = MoreMenu {
@@ -379,6 +388,7 @@ mod tests {
             },
             device: false,
             live_quality: false,
+            area: None,
         };
         assert!(det.shown());
         let device = MoreMenu {
@@ -391,6 +401,11 @@ mod tests {
             ..MoreMenu::audio(TileAudio::None)
         };
         assert!(quality.shown());
+        let area = MoreMenu {
+            area: Some(super::super::detection_area::AreaOffer::ReadOnly),
+            ..MoreMenu::audio(TileAudio::None)
+        };
+        assert!(area.shown());
     }
 
     fn full_menu() -> MoreMenu {
@@ -406,6 +421,7 @@ mod tests {
             },
             device: true,
             live_quality: true,
+            area: Some(super::super::detection_area::AreaOffer::Editable),
         }
     }
 

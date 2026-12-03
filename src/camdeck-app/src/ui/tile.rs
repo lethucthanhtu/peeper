@@ -52,6 +52,8 @@ pub struct TileInput<'a> {
     pub speaker: Speaker,
     /// App-side digital zoom and pan crop.
     pub zoom: super::zoom::TileZoom,
+    /// The detection area to draw over the picture, while its overlay is on.
+    pub detection_area: Option<&'a camdeck_core::area::DetectionArea>,
 }
 
 /// Where a camera's video comes from.
@@ -728,6 +730,9 @@ pub fn show(
             input.zoom.uv_rect(),
             color::IMAGE_TINT,
         );
+        if let Some(area) = input.detection_area {
+            super::detection_area::paint_overlay(&painter, fit(rect, w, h), input.zoom, area);
+        }
     }
 
     // Name bar: status dot, name, source badge. Always shown; it is how you tell tiles apart.
@@ -999,6 +1004,7 @@ mod tests {
             siren_on: false,
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
+            detection_area: None,
         };
         assert_eq!(overlay_of(&input), None);
         input.privacy_on = true;
@@ -1046,6 +1052,7 @@ mod tests {
             siren_on: false,
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
+            detection_area: None,
         }
     }
 

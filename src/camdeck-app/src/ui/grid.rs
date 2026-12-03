@@ -239,6 +239,7 @@ pub fn show_with(
     let modal_open = state.dialogs.open.is_some()
         || state.notifications.open
         || state.maint.open.is_some()
+        || state.area.editor().is_some()
         || popup_was_open
         || egui::Popup::is_any_open(&ctx);
     if mem.selected.as_ref().is_some_and(|id| !known(id)) {
@@ -443,6 +444,7 @@ pub fn show_with(
             siren_on: state.quick.siren_on(&id),
             speaker: tile::Speaker::of(super::audio::speaker_button(state, &id, tiles.audio(&id))),
             zoom: zoom_val,
+            detection_area: state.area.overlay(&id),
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));
