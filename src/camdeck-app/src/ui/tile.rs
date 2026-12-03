@@ -709,12 +709,14 @@ fn pill(painter: &egui::Painter, at: egui::Pos2, label: &str, fg: Color32, bg: C
 
 /// Draws one tile and returns its messages. `password` is the tile's field buffer.
 /// `hovered` reveals the chrome that only matters while the pointer is on the tile.
+/// `over_picture` paints right after the picture and before the chrome (the detection layer).
 pub fn show(
     ui: &mut egui::Ui,
     rect: Rect,
     input: &TileInput<'_>,
     password: &mut String,
     hovered: bool,
+    over_picture: impl FnOnce(&egui::Painter),
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
@@ -729,6 +731,7 @@ pub fn show(
             color::IMAGE_TINT,
         );
     }
+    over_picture(&painter);
 
     // Name bar: status dot, name, source badge. Always shown; it is how you tell tiles apart.
     let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H + 10.0));
@@ -1137,7 +1140,7 @@ mod tests {
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
                 let size = egui::vec2(220.0, 130.0);
                 let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), size);
-                let msgs = show(ui, rect, &input, &mut pw, hovered);
+                let msgs = show(ui, rect, &input, &mut pw, hovered, |_| {});
                 assert!(msgs.is_empty(), "drawing badges asks for nothing");
             });
         }

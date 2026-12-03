@@ -2,8 +2,9 @@
 //!
 //! [`DetectUi`] owns the detection worker, which it starts only while local detection is on
 //! and at least one camera has a mode other than Off. Decoded frames are offered to it after
-//! they are uploaded; results become fading boxes per camera ([`Tracks`]). The layer draws
-//! above the picture and below the tile chrome, so the hover bar and menus stay on top.
+//! they are uploaded; results become fading boxes per camera ([`Tracks`]). The boxes draw
+//! above the picture and below the tile chrome (name bar, badges, hover bar), so the chrome
+//! stays readable; popups are separate windows above everything.
 //!
 //! When local detection is off for a camera, a recent camera alarm (ADR-0019) draws a border
 //! and a kind badge instead for a few seconds.

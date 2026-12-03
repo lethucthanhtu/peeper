@@ -451,13 +451,25 @@ pub fn show_with(
             zoom: zoom_val,
         };
         let password = mem.passwords.entry(id.clone()).or_default();
-        msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));
-        if !has_card {
-            let painter = ui.painter_at(rect);
-            if let Some(video) = video_rect {
+        // Detection boxes go above the picture and below the name bar, badges and hover bar.
+        let detect = &mem.detect;
+        let boxes = |painter: &egui::Painter| {
+            if let Some(video) = video_rect.filter(|_| !has_card) {
                 let cfg = &state.settings.detection;
-                mem.detect.paint(&painter, cfg, &id, rect, video, zoom_val);
+                detect.paint(painter, cfg, &id, rect, video, zoom_val);
             }
+        };
+        msgs.extend(tile::show(
+            ui,
+            rect,
+            &input,
+            password,
+            ctx_tile.hovered,
+            boxes,
+        ));
+        if !has_card {
+            // The alarm border marks the whole tile, like the selection border, so it stays on top.
+            let painter = ui.painter_at(rect);
             if super::detect_overlay::paint_alarm(&painter, state, &id, rect) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
