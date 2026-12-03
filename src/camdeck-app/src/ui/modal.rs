@@ -298,20 +298,17 @@ impl PopupManager {
         anchor: InitialAnchor,
     ) -> (Option<Pos2>, Vec2) {
         let saved = self.session_rects.get(kind).copied();
-        let entry = self
-            .active
-            .entry(kind.to_owned())
-            .or_insert_with(|| {
-                let (initial_pos, initial_size) =
-                    resolve_initial_rect(saved, parent_outer, default_size, min_size, anchor);
-                ActivePopup {
-                    initial_pos,
-                    initial_size,
-                    live: None,
-                    last_committed: saved,
-                    seen_this_frame: true,
-                }
-            });
+        let entry = self.active.entry(kind.to_owned()).or_insert_with(|| {
+            let (initial_pos, initial_size) =
+                resolve_initial_rect(saved, parent_outer, default_size, min_size, anchor);
+            ActivePopup {
+                initial_pos,
+                initial_size,
+                live: None,
+                last_committed: saved,
+                seen_this_frame: true,
+            }
+        });
         entry.seen_this_frame = true;
         (entry.initial_pos, entry.initial_size)
     }
@@ -594,7 +591,8 @@ fn popup_header(
             bar_rect.right()
         };
         if drag_right > bar_rect.left() {
-            let drag_rect = Rect::from_min_max(bar_rect.min, Pos2::new(drag_right, bar_rect.bottom()));
+            let drag_rect =
+                Rect::from_min_max(bar_rect.min, Pos2::new(drag_right, bar_rect.bottom()));
             let resp = ui.interact(drag_rect, id.with("drag"), Sense::click_and_drag());
             if resizable && resp.double_clicked() {
                 let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
@@ -905,9 +903,7 @@ pub fn show_anchored_panel<S, H>(
                     .frame(egui::Frame::new().fill(pal.bg_raised))
                     .show(ui, |ui| {
                         let content_top = ui.cursor().top();
-                        if !system_title_bar
-                            && popup_header(ui, spec.id, spec.title, true, true)
-                        {
+                        if !system_title_bar && popup_header(ui, spec.id, spec.title, true, true) {
                             closed = true;
                         }
                         let top_chrome_h = (ui.cursor().top() - content_top).max(0.0);
@@ -986,8 +982,7 @@ fn show_embedded_anchored_panel<S, H>(
     let margin = space::MD;
     let width = max_window_width(viewport.width(), spec.preferred_width);
     let max_h = max_window_height(viewport.height()).min(
-        (viewport.height() - spec.offset.y.abs() - space::SM)
-            .max(120.0_f32.min(viewport.height())),
+        (viewport.height() - spec.offset.y.abs() - space::SM).max(120.0_f32.min(viewport.height())),
     );
 
     egui::Area::new(spec.id)
@@ -1212,13 +1207,8 @@ mod tests {
         assert_eq!(frameless.resizable, Some(true));
         assert_eq!(frameless.taskbar, Some(false));
 
-        let decorated_bg = build_viewport_builder(
-            &spec,
-            None,
-            Vec2::new(720.0, 540.0),
-            true,
-            false,
-        );
+        let decorated_bg =
+            build_viewport_builder(&spec, None, Vec2::new(720.0, 540.0), true, false);
         assert_eq!(decorated_bg.decorations, Some(true));
         assert_eq!(decorated_bg.window_level, Some(egui::WindowLevel::Normal));
     }

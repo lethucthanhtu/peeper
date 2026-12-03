@@ -483,46 +483,51 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
 
             if let Some(dnd) = &mut notif_cfg.dnd {
                 theme::settings_divider(ui);
-                theme::settings_row(ui, i18n::t(Key::SettingsNotificationsDndRange), None, |ui| {
-                    let mut s_h = dnd.start.0;
-                    let mut s_m = dnd.start.1;
-                    let mut e_h = dnd.end.0;
-                    let mut e_m = dnd.end.1;
-                    // Render left-to-right inside the right-aligned control slot.
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        if ui
-                            .add(egui::DragValue::new(&mut s_h).range(0..=23))
-                            .changed()
-                        {
-                            dnd.start.0 = s_h;
-                            notif_changed = true;
-                        }
-                        ui.label(":");
-                        if ui
-                            .add(egui::DragValue::new(&mut s_m).range(0..=59))
-                            .changed()
-                        {
-                            dnd.start.1 = s_m;
-                            notif_changed = true;
-                        }
-                        ui.label("–");
-                        if ui
-                            .add(egui::DragValue::new(&mut e_h).range(0..=23))
-                            .changed()
-                        {
-                            dnd.end.0 = e_h;
-                            notif_changed = true;
-                        }
-                        ui.label(":");
-                        if ui
-                            .add(egui::DragValue::new(&mut e_m).range(0..=59))
-                            .changed()
-                        {
-                            dnd.end.1 = e_m;
-                            notif_changed = true;
-                        }
-                    });
-                });
+                theme::settings_row(
+                    ui,
+                    i18n::t(Key::SettingsNotificationsDndRange),
+                    None,
+                    |ui| {
+                        let mut s_h = dnd.start.0;
+                        let mut s_m = dnd.start.1;
+                        let mut e_h = dnd.end.0;
+                        let mut e_m = dnd.end.1;
+                        // Render left-to-right inside the right-aligned control slot.
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if ui
+                                .add(egui::DragValue::new(&mut s_h).range(0..=23))
+                                .changed()
+                            {
+                                dnd.start.0 = s_h;
+                                notif_changed = true;
+                            }
+                            ui.label(":");
+                            if ui
+                                .add(egui::DragValue::new(&mut s_m).range(0..=59))
+                                .changed()
+                            {
+                                dnd.start.1 = s_m;
+                                notif_changed = true;
+                            }
+                            ui.label("–");
+                            if ui
+                                .add(egui::DragValue::new(&mut e_h).range(0..=23))
+                                .changed()
+                            {
+                                dnd.end.0 = e_h;
+                                notif_changed = true;
+                            }
+                            ui.label(":");
+                            if ui
+                                .add(egui::DragValue::new(&mut e_m).range(0..=59))
+                                .changed()
+                            {
+                                dnd.end.1 = e_m;
+                                notif_changed = true;
+                            }
+                        });
+                    },
+                );
             }
         }
     });

@@ -479,7 +479,9 @@ pub fn toggle_switch(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui
         *checked = !*checked;
         resp.mark_changed();
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *checked, label));
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *checked, label)
+    });
     if ui.is_rect_visible(rect) {
         let p = palette();
         let how_on = ui.ctx().animate_bool_with_time(resp.id, *checked, 0.12);

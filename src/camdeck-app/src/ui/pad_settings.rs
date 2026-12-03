@@ -147,7 +147,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
     });
 
     ui.add_space(space::MD);
-    if theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::PadReset), true).clicked() {
+    if theme::add_button(
+        ui,
+        theme::ButtonKind::Secondary,
+        i18n::t(Key::PadReset),
+        true,
+    )
+    .clicked()
+    {
         cfg = GamepadConfig {
             enabled: cfg.enabled,
             ..GamepadConfig::default()
