@@ -56,7 +56,7 @@ windows = "0.62.2"
 # Gamepad input (camdeck-app only). Default `wgi` backend: Xbox and PlayStation pads (ADR-0022).
 gilrs = "0.11.2"
 
-# Local object detection (camdeck-app only): pure-Rust ONNX inference, no DLL, no TLS (ADR-0023).
+# Local object detection (camdeck-app only): pure-Rust ONNX inference, no DLL, no TLS (ADR-0025).
 tract-onnx = { version = "0.23.11", default-features = false }
 
 # Async and networking. TLS only in camdeck-bridge-ezviz (ADR-0012); every other crate stays TLS-free.

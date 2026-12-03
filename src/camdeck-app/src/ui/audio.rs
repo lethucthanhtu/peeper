@@ -107,7 +107,7 @@ pub struct MoreMenu {
     pub device: bool,
     /// The camera has a sub stream, so the live quality row applies.
     pub live_quality: bool,
-    /// Local detection is on, so the per-camera Detection section applies (ADR-0023).
+    /// Local detection is on, so the per-camera Detection section applies (ADR-0025).
     pub detect: bool,
 }
 

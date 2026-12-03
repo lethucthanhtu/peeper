@@ -1,5 +1,5 @@
 # Downloads the pinned FFmpeg and MediaMTX builds and the YOLOX-nano detection model
-# (ADR-0023) into the shared tools folder. Each download is checked against the SHA-256 below and nothing downloaded is run.
+# (ADR-0025) into the shared tools folder. Each download is checked against the SHA-256 below and nothing downloaded is run.
 # Windows PowerShell 5.1 syntax.
 param([string]$OutDir)
 

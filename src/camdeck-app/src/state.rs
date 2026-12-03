@@ -196,7 +196,7 @@ pub struct SettingsView {
     pub updates: UpdatesConfig,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved\n    /// to config.toml.
     pub run_on_startup: bool,
-    /// Local motion and object detection (ADR-0023).
+    /// Local motion and object detection (ADR-0025).
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.

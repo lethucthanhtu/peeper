@@ -84,7 +84,7 @@ $bridgesSrc = Join-Path $profileDir 'bridges'
 if (-not (Test-Path -LiteralPath $bridgesSrc -PathType Container)) { throw "missing $bridgesSrc" }
 Copy-Item -LiteralPath $bridgesSrc -Destination $stage -Recurse -Force
 
-# The object detection model (ADR-0023) that package.ps1 put next to peeper.exe.
+# The object detection model (ADR-0025) that package.ps1 put next to peeper.exe.
 $modelStage = Join-Path $stage 'models'
 New-Item -ItemType Directory -Force -Path $modelStage | Out-Null
 Copy-Shipped (Join-Path $profileDir 'models\yolox_nano.onnx') $modelStage

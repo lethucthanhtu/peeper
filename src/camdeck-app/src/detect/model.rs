@@ -1,4 +1,4 @@
-//! The object detection model: where its file lives and how it runs (ADR-0023).
+//! The object detection model: where its file lives and how it runs (ADR-0025).
 //!
 //! The model is YOLOX-nano (Apache-2.0) exported to ONNX with a fixed `[1, 3, 416, 416]` input,
 //! run on the CPU by tract, a pure-Rust inference engine: no DLL, no network, no TLS.

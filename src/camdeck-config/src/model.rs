@@ -118,7 +118,7 @@ impl Default for GamepadConfig {
     }
 }
 
-/// `[detection]`: local motion and object detection (ADR-0023). Off by default.
+/// `[detection]`: local motion and object detection (ADR-0025). Off by default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DetectionConfig {

@@ -1,4 +1,4 @@
-//! UI: the detection layer over live video (ADR-0023) and its per-camera menu section.
+//! UI: the detection layer over live video (ADR-0025) and its per-camera menu section.
 //!
 //! [`DetectUi`] owns the detection worker, which it starts only while local detection is on
 //! and at least one camera has a mode other than Off. Decoded frames are offered to it after
@@ -431,7 +431,7 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, model: &ModelState)
     ui.strong(i18n::t(Key::SettingsDetection));
     ui.checkbox(&mut cfg.enabled, i18n::t(Key::DetectEnable));
     ui.add_enabled_ui(cfg.enabled, |ui| {
-        // No GPU runtime ships yet (ADR-0023), so the switch is shown but cannot be turned on.
+        // No GPU runtime ships yet (ADR-0025), so the switch is shown but cannot be turned on.
         ui.add_enabled(
             false,
             egui::Checkbox::new(&mut cfg.gpu, i18n::t(Key::DetectGpu)),

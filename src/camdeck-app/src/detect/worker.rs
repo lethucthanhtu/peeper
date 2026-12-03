@@ -683,7 +683,7 @@ mod tests {
         (t(kernel) + t(user)) as f64 / 10_000.0
     }
 
-    /// The 4-tile measurement from ADR-0023: four synthetic 1280×720 cameras offered at 25 fps
+    /// The 4-tile measurement from ADR-0025: four synthetic 1280×720 cameras offered at 25 fps
     /// for 20 s with the default limits (2 fps each, 8 fps budget) and the real model. Run with
     /// `cargo test -p camdeck-app --release -- --ignored four_tile --nocapture`.
     #[test]

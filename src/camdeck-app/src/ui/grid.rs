@@ -146,7 +146,7 @@ pub struct GridMemory {
     pub zooms: ZoomState,
     /// One frame of gamepad zoom for a tile: zoom factor and screen-space pan.
     pub pad_nudge: Option<(DeviceId, f32, egui::Vec2)>,
-    /// Local detection: worker, fading boxes and notification throttle (ADR-0023).
+    /// Local detection: worker, fading boxes and notification throttle (ADR-0025).
     pub detect: super::detect_overlay::DetectUi,
 }
 

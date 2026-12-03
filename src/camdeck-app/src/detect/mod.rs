@@ -1,4 +1,4 @@
-//! Local motion and object detection (ADR-0023).
+//! Local motion and object detection (ADR-0025).
 //!
 //! Everything here is pure logic or runs on the detection worker thread; nothing touches egui.
 //! The grid offers decoded frames to [`worker::Detector`], which samples them at a few frames per

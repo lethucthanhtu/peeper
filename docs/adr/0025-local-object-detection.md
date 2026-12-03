@@ -1,4 +1,4 @@
-# ADR-0023: Local motion and object detection
+# ADR-0025: Local motion and object detection
 
 - Status: accepted
 - Date: 2026-12-03

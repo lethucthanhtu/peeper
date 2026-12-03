@@ -3,7 +3,7 @@
 #   <target>\<profile>\bridges\<id>\bridge.toml
 #   <target>\<profile>\bridges\<id>\<exec from bridge.toml>
 #   <target>\<profile>\bridges\<id>\<helper exes>   (see below)
-#   <target>\<profile>\models\yolox_nano.onnx      (object detection model, ADR-0023)
+#   <target>\<profile>\models\yolox_nano.onnx      (object detection model, ADR-0025)
 # Bridges are the workspace crates with a bridge.toml (scripts\bridges.ps1, ADR-0018). A bridge
 # may list helpers in [package.metadata.camdeck]; each is its own workspace and lockfile, built
 # for its own target (output under <target>\<triple>\<profile>). Helpers are not members of the
@@ -83,7 +83,7 @@ foreach ($b in $bridges) {
     }
 }
 
-# The object detection model (ADR-0023). Without it Peeper still runs; object mode reports the model
+# The object detection model (ADR-0025). Without it Peeper still runs; object mode reports the model
 # as missing. Only a warning here so a dev build works before fetch-tools.ps1; installer.ps1 requires it.
 $modelSrc = Join-Path $env:CAMDECK_TOOLS 'models\yolox_nano.onnx'
 if (Test-Path -LiteralPath $modelSrc -PathType Leaf) {
