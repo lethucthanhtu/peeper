@@ -31,9 +31,6 @@ pub struct Config {
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
     pub updates: UpdatesConfig,
-    }
-
-    #[test]
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
@@ -57,9 +54,6 @@ impl Default for Config {
             notifications: NotificationConfig::default(),
             gamepad: GamepadConfig::default(),
             updates: UpdatesConfig::default(),
-    }
-
-    #[test]
             detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
