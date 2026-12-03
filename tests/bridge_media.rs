@@ -6,11 +6,12 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camdeck_app::wiring::{health_watch, opener_for};
+use camdeck_app::wiring::{TileDevice, health_watch, opener_for};
 use camdeck_bridge::host::job::JobSpawner;
 use camdeck_bridge::host::manifest::{Manifest, load_manifest};
 use camdeck_bridge::host::provider::{BridgeAccounts, BridgeProvider, InMemoryBridgeAccounts};
@@ -18,9 +19,11 @@ use camdeck_bridge::host::supervisor::{
     AccountReplay, BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
 };
 use camdeck_core::caps::{DecodeMode, StreamId};
+use camdeck_core::error::Error;
 use camdeck_core::frame::{FrameSlot, RepaintFn, TileSize};
-use camdeck_core::secret::{InMemorySecretStore, SecretStore};
-use camdeck_core::traits::{Device, Provider};
+use camdeck_core::ids::{DeviceId, SessionId};
+use camdeck_core::secret::{InMemorySecretStore, SecretStore, SecretString};
+use camdeck_core::traits::{BoxFuture, Device, Provider, SourceOpener, StreamSession};
 use camdeck_media::d3d::D3d11Factory;
 use camdeck_media::device_manager::DeviceManager;
 use camdeck_media::path::env_forces_cpu;
@@ -67,6 +70,42 @@ fn write_fixture(root: &Path, mtx: &MediaMtx) -> std::path::PathBuf {
     path
 }
 
+/// Replays one saved account whose token the fake bridge accepts.
+struct SavedAccount;
+
+impl AccountReplay for SavedAccount {
+    fn accounts(&self) -> Vec<(String, BTreeMap<String, SecretString>)> {
+        let creds = BTreeMap::from([(
+            "token".to_owned(),
+            SecretString::from("FAKE-TOKEN".to_owned()),
+        )]);
+        vec![("acc-1".to_owned(), creds)]
+    }
+}
+
+/// Looks the device up from its provider on the first open, as a cloud tile restored at launch
+/// does: the bridge lists no devices until its accounts have connected.
+struct LookupOpener {
+    dev: Arc<TileDevice>,
+}
+
+impl SourceOpener for LookupOpener {
+    fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+        Box::pin(async move {
+            let dev = self.dev.get().await?;
+            opener_for(dev, StreamId::Main).open().await
+        })
+    }
+
+    fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(dev) = self.dev.cached() {
+                opener_for(dev, StreamId::Main).close(session).await;
+            }
+        })
+    }
+}
+
 struct Rig {
     sup: SupervisorHandle,
     provider: Arc<BridgeProvider>,
@@ -77,8 +116,19 @@ struct Rig {
 }
 
 impl Rig {
+    /// A rig whose tile opens once the bridge runs and lists the camera.
     /// `None` when MediaMTX or its fixtures are not installed.
     async fn start(extra: &[&str]) -> Option<Rig> {
+        Rig::build(extra, false).await
+    }
+
+    /// A rig like the app at launch: the bridge replays a saved account and the tile is spawned
+    /// at once, before the bridge is up or lists any camera.
+    async fn launch(extra: &[&str]) -> Option<Rig> {
+        Rig::build(extra, true).await
+    }
+
+    async fn build(extra: &[&str], at_launch: bool) -> Option<Rig> {
         let mtx = MediaMtx::start(
             &[
                 ("fake1-main", Fixture::H264_720p),
@@ -97,16 +147,20 @@ impl Rig {
 
         let store = Arc::new(InMemorySecretStore::new());
         let accounts = Arc::new(InMemoryBridgeAccounts::new());
-        let replay = Arc::new(BridgeAccounts::new(
-            "fake".to_owned(),
-            store.clone(),
-            accounts.clone(),
-        ));
+        let replay: Arc<dyn AccountReplay> = if at_launch {
+            Arc::new(SavedAccount)
+        } else {
+            Arc::new(BridgeAccounts::new(
+                "fake".to_owned(),
+                store.clone(),
+                accounts.clone(),
+            ))
+        };
         let sup = Supervisor::start(
             fake_manifest(home.path()),
             home.path().join("data"),
             Arc::new(JobSpawner::default()),
-            replay as Arc<dyn AccountReplay>,
+            replay,
             home.path().join("logs"),
             SupervisorTuning {
                 rand_unit: || 0.0,
@@ -121,21 +175,30 @@ impl Rig {
             accounts,
             None,
         ));
-        tokio::time::timeout(
-            WAIT,
-            sup.state().wait_for(|s| matches!(s, BridgeState::Running)),
-        )
-        .await
-        .expect("bridge reaches Running")
-        .expect("state channel open");
-
-        let device: Arc<dyn Device> = provider
-            .devices()
+        let opener: Arc<dyn SourceOpener> = if at_launch {
+            Arc::new(LookupOpener {
+                dev: TileDevice::lazy(
+                    DeviceId::new(CAM.to_owned()),
+                    provider.clone() as Arc<dyn Provider>,
+                ),
+            })
+        } else {
+            tokio::time::timeout(
+                WAIT,
+                sup.state().wait_for(|s| matches!(s, BridgeState::Running)),
+            )
             .await
-            .expect("devices")
-            .into_iter()
-            .find(|d| d.id().as_str() == CAM)
-            .expect("fake camera listed");
+            .expect("bridge reaches Running")
+            .expect("state channel open");
+            let device: Arc<dyn Device> = provider
+                .devices()
+                .await
+                .expect("devices")
+                .into_iter()
+                .find(|d| d.id().as_str() == CAM)
+                .expect("fake camera listed");
+            opener_for(device, StreamId::Main)
+        };
 
         let env_cpu = env_forces_cpu();
         let gpu = (!env_cpu).then(|| DeviceManager::new(Arc::new(D3d11Factory::new())));
@@ -143,13 +206,9 @@ impl Rig {
         let repaint: RepaintFn = Arc::new(|| {});
         let secrets: Arc<dyn SecretStore> = store;
         let tile = TileRunner::spawn(
-            opener_for(device, StreamId::Main),
+            opener,
             secrets,
-            health_watch(
-                &tokio::runtime::Handle::current(),
-                sup.state(),
-                sup.ready(),
-            ),
+            health_watch(&tokio::runtime::Handle::current(), sup.state(), sup.ready()),
             gpu,
             DecodeMode::Auto,
             env_cpu,
@@ -207,6 +266,38 @@ async fn bridge_stream_plays() {
     rig.wait_frame(Duration::from_secs(5)).await;
     let view = rig.tile.state().borrow().clone();
     assert_eq!(view.stream, StreamId::Main);
+    rig.shutdown().await;
+}
+
+/// At launch a cloud tile is restored before its bridge has connected the saved account. It
+/// must wait in "Connecting" and open once, never showing a failed attempt (ADR-0023).
+#[tokio::test(flavor = "multi_thread")]
+async fn tile_restored_at_launch_connects_on_the_first_attempt() {
+    let Some(rig) = Rig::launch(&["--connect-delay-ms", "1500"]).await else {
+        eprintln!("skipped: MediaMTX is not available");
+        return;
+    };
+    let mut state = rig.tile.state();
+    let seen = tokio::time::timeout(WAIT, async {
+        let mut seen = Vec::new();
+        loop {
+            let view = state.borrow_and_update().clone();
+            let live = view.state == StateKind::Live;
+            seen.push(view);
+            if live {
+                return seen;
+            }
+            state.changed().await.expect("tile state channel open");
+        }
+    })
+    .await
+    .expect("tile reaches Live");
+    assert!(
+        seen.iter()
+            .all(|v| matches!(v.state, StateKind::Opening | StateKind::Live) && v.hint.is_none()),
+        "tile showed a failed attempt: {seen:?}"
+    );
+    rig.wait_frame(Duration::from_secs(5)).await;
     rig.shutdown().await;
 }
 
