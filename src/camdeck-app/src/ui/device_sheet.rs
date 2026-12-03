@@ -111,21 +111,36 @@ fn row(ui: &mut egui::Ui, label: &str, value: &str) {
 
 fn body(ui: &mut egui::Ui, state: &AppState, info: &DeviceSheetInfo) {
     let p = theme::palette();
-    ui.spacing_mut().item_spacing.y = space::SM;
-    for (label, value) in info_rows(info) {
-        row(ui, label, &value);
-    }
-    if info.storage {
-        ui.separator();
-        ui.label(
-            RichText::new(i18n::t(Key::StorageTitle))
-                .size(text::CAPTION)
-                .color(p.text_muted)
-                .strong(),
-        );
-        for (name, status) in storage_lines(&state.maint.storage) {
-            row(ui, &name, &status);
+    ui.spacing_mut().item_spacing.y = space::XS;
+    theme::settings_group(ui, |ui| {
+        let rows = info_rows(info);
+        for (idx, (label, value)) in rows.iter().enumerate() {
+            if idx > 0 {
+                theme::settings_divider(ui);
+            }
+            ui.add_space(space::XS);
+            row(ui, label, value);
+            ui.add_space(space::XS);
         }
+    });
+    if info.storage {
+        ui.add_space(space::MD);
+        theme::section_heading(ui, i18n::t(Key::StorageTitle));
+        theme::settings_group(ui, |ui| {
+            let lines = storage_lines(&state.maint.storage);
+            for (idx, (name, status)) in lines.iter().enumerate() {
+                if idx > 0 {
+                    theme::settings_divider(ui);
+                }
+                ui.add_space(space::XS);
+                if name.is_empty() {
+                    ui.label(RichText::new(status).size(text::BODY).color(p.text_muted));
+                } else {
+                    row(ui, name, status);
+                }
+                ui.add_space(space::XS);
+            }
+        });
     }
 }
 
@@ -133,39 +148,52 @@ fn body(ui: &mut egui::Ui, state: &AppState, info: &DeviceSheetInfo) {
 pub fn footer(ui: &mut egui::Ui, state: &AppState, info: &DeviceSheetInfo) -> Vec<Msg> {
     let mut out = Vec::new();
     if !info.reboot {
+        if theme::dialog_actions(ui, &[theme::DialogAction::secondary(i18n::t(Key::Close))])
+            == Some(0)
+        {
+            out.push(Msg::Maint(MaintMsg::Close));
+        }
         return out;
     }
     let p = theme::palette();
     if state.maint.confirm_reboot {
         ui.label(RichText::new(i18n::t(Key::RebootConfirm)).color(p.text));
-        ui.horizontal(|ui| {
-            let kind = theme::ButtonKind::Danger;
-            let label = i18n::t(Key::RebootButton);
-            if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
-                out.push(Msg::Maint(MaintMsg::ConfirmReboot));
-            }
-            let kind = theme::ButtonKind::Secondary;
-            if theme::add_kind(ui, kind, theme::button(kind, i18n::cancel()), true).clicked() {
-                out.push(Msg::Maint(MaintMsg::CancelReboot));
-            }
-        });
+        ui.add_space(space::XS);
+        let actions = [
+            theme::DialogAction::ghost(i18n::cancel()),
+            theme::DialogAction::danger(i18n::t(Key::RebootButton)),
+        ];
+        match theme::dialog_actions(ui, &actions) {
+            Some(0) => out.push(Msg::Maint(MaintMsg::CancelReboot)),
+            Some(1) => out.push(Msg::Maint(MaintMsg::ConfirmReboot)),
+            _ => {}
+        }
     } else {
         let busy = state
             .maint
             .open
             .as_ref()
             .is_some_and(|id| state.maint.restarting(id));
-        let kind = theme::ButtonKind::Secondary;
-        let label = i18n::t(Key::RebootButton);
-        if theme::add_kind(ui, kind, theme::button(kind, label), !busy).clicked() {
-            out.push(Msg::Maint(MaintMsg::AskReboot));
+        let actions = [
+            theme::DialogAction::secondary(i18n::t(Key::RebootButton)).enabled(!busy),
+            theme::DialogAction::ghost(i18n::t(Key::Close)),
+        ];
+        match theme::dialog_actions(ui, &actions) {
+            Some(0) => out.push(Msg::Maint(MaintMsg::AskReboot)),
+            Some(1) => out.push(Msg::Maint(MaintMsg::Close)),
+            _ => {}
         }
     }
     out
 }
 
 /// Draws the open Device sheet, if any.
-pub fn show(ctx: &egui::Context, state: &AppState, tiles: &dyn TileSource) -> Vec<Msg> {
+pub fn show(
+    ctx: &egui::Context,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    popups: &mut modal::PopupManager,
+) -> Vec<Msg> {
     let Some(id) = state.maint.open.clone() else {
         return Vec::new();
     };
@@ -177,10 +205,18 @@ pub fn show(ctx: &egui::Context, state: &AppState, tiles: &dyn TileSource) -> Ve
         i18n::t(Key::DeviceSheet),
         state.display_name(&id)
     );
-    let spec = ModalSpec::new(egui::Id::unique(("camdeck.dialog", "device_sheet")), &title)
-        .widths(320.0, 420.0);
+    let spec = ModalSpec::new(
+        egui::Id::unique(("camdeck.dialog", "device_sheet")),
+        "device_sheet",
+        &title,
+    )
+    .widths(340.0, 440.0)
+    .default_size(400.0, 360.0)
+    .min_size(340.0, 260.0)
+    .resizable(true);
     let outcome = modal::show_window(
         ctx,
+        popups,
         spec,
         &mut (),
         |ui, ()| body(ui, state, &info),

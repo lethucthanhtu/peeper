@@ -169,12 +169,14 @@ fn notes(ui: &mut egui::Ui, text: &str) {
 /// The About dialog as a modal window. `ModalSpec` comes from the caller.
 pub fn show(
     ctx: &egui::Context,
+    popups: &mut modal::PopupManager,
     spec: modal::ModalSpec<'_>,
     state: &AppState,
     mem: &mut AboutState,
 ) -> (Vec<Msg>, bool) {
     let out = modal::show_window(
         ctx,
+        popups,
         spec,
         mem,
         |ui, mem| show_body(ui, state, mem),

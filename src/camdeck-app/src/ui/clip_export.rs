@@ -45,30 +45,35 @@ pub fn view(clip: &ClipState) -> ClipView<'_> {
 }
 
 /// Draws the clip export UI and returns what the user did.
-pub fn show(ctx: &egui::Context, clip: &ClipState) -> Vec<Msg> {
+pub fn show(ctx: &egui::Context, clip: &ClipState, popups: &mut modal::PopupManager) -> Vec<Msg> {
     let msgs = match view(clip) {
         ClipView::None => Vec::new(),
-        ClipView::Dialog(d) => dialog(ctx, d),
+        ClipView::Dialog(d) => dialog(ctx, d, popups),
         ClipView::Saving { label, fraction } => saving_card(ctx, &label, fraction),
         ClipView::Saved { label } => saved_card(ctx, &label),
     };
     msgs.into_iter().map(Msg::Clip).collect()
 }
 
-fn dialog(ctx: &egui::Context, d: &ClipDialog) -> Vec<ClipMsg> {
+fn dialog(ctx: &egui::Context, d: &ClipDialog, popups: &mut modal::PopupManager) -> Vec<ClipMsg> {
     let spec = ModalSpec::new(
         egui::Id::unique(("camdeck.dialog", "clip_export")),
+        "clip_export",
         i18n::clip_export(),
     )
-    .widths(360.0, 460.0);
+    .widths(360.0, 460.0)
+    .default_size(440.0, 270.0)
+    .min_size(360.0, 230.0)
+    .resizable(false);
     let outcome = modal::show_window(
         ctx,
+        popups,
         spec,
         &mut (),
         |ui, ()| body(ui, d),
         |ui, (), (mut out, field_enter): (Vec<ClipMsg>, bool)| {
             let save = DialogAction::primary(i18n::clip_save());
-            let cancel = DialogAction::secondary(i18n::cancel());
+            let cancel = DialogAction::ghost(i18n::cancel());
             match theme::dialog_actions(ui, &[cancel, save]) {
                 Some(0) => out.push(ClipMsg::Close),
                 Some(_) => out.push(ClipMsg::Confirm),
@@ -244,12 +249,13 @@ mod tests {
         clip.job = None;
         clip.saved = Some(PathBuf::from(r"E:\Clips\a.mp4"));
         frames.push(clip.clone());
+        let mut popups = modal::PopupManager::default();
         for clip in frames {
             // Two frames: the first lays out, the second may react to it.
             for _ in 0..2 {
                 let mut msgs = Vec::new();
                 theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-                    msgs = show(ui.ctx(), &clip);
+                    msgs = show(ui.ctx(), &clip, &mut popups);
                 });
                 assert!(msgs.is_empty(), "{msgs:?}");
             }

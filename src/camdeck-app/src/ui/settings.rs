@@ -1,20 +1,23 @@
 //! Owner: T23. UI: settings.
 //!
-//! Appearance (language, theme), storage folders, and a collapsed Advanced section (decode mode,
-//! log level, read-only data folder). There is no native folder picker (no `rfd` dependency), so
-//! the folder text fields are the picker: the user types or pastes a path and presses Apply.
-//! [`accept_dir`] decides whether CamDeck may write there; it is also used by the Studio import
-//! for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
+//! Beeper-inspired two-pane settings layout (`docs/design/popups.md`): left section navigation
+//! rail (Appearance, Storage, Notifications, Gamepad, Advanced) and right scrollable content pane
+//! with grouped rounded cards and pill toggles. There is no native folder picker (no `rfd`
+//! dependency), so the folder text fields are the picker: the user types or pastes a path and
+//! presses Apply. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
+//! Studio import for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
-use eframe::egui;
+use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use camdeck_config::model::{LanguagePref, ThemePref};
 use camdeck_core::caps::DecodeMode;
 
-use super::{DialogContext, icons, modal, theme};
+use super::icons::{self, Icon};
+use super::theme::{self, size, space, text};
+use super::{DialogContext, modal};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -67,8 +70,58 @@ fn rejected_text(e: DirRejected) -> &'static str {
     })
 }
 
+/// Sections listed in the left navigation rail of the Settings popup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsSection {
+    #[default]
+    Appearance,
+    Storage,
+    Notifications,
+    Gamepad,
+    Detection,
+    Startup,
+    Advanced,
+}
+
+impl SettingsSection {
+    pub const ALL: [SettingsSection; 7] = [
+        SettingsSection::Appearance,
+        SettingsSection::Storage,
+        SettingsSection::Notifications,
+        SettingsSection::Gamepad,
+        SettingsSection::Detection,
+        SettingsSection::Startup,
+        SettingsSection::Advanced,
+    ];
+
+    pub fn label(self) -> &'static str {
+        i18n::t(match self {
+            SettingsSection::Appearance => Key::SettingsAppearance,
+            SettingsSection::Storage => Key::SettingsStorage,
+            SettingsSection::Notifications => Key::SettingsNotifications,
+            SettingsSection::Gamepad => Key::SettingsGamepad,
+            SettingsSection::Detection => Key::SettingsDetection,
+            SettingsSection::Startup => Key::SettingsStartup,
+            SettingsSection::Advanced => Key::SettingsAdvanced,
+        })
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            SettingsSection::Appearance => Icon::Bulb,
+            SettingsSection::Storage => Icon::SdCard,
+            SettingsSection::Notifications => Icon::Bell,
+            SettingsSection::Gamepad => Icon::Tracking,
+            SettingsSection::Detection => Icon::Motion,
+            SettingsSection::Startup => Icon::Refresh,
+            SettingsSection::Advanced => Icon::Gear,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    pub section: SettingsSection,
     input: String,
     loaded: bool,
     error: Option<DirRejected>,
@@ -91,8 +144,8 @@ fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
     accept_dir(Path::new(input.trim())).map(|p| Msg::SetRecordDir(Some(p)))
 }
 
-/// A labelled folder field with Reset / Apply actions. Returns whether Enter was pressed in the
-/// field and which action (0 = reset, 1 = apply) was clicked.
+/// A labelled folder field inside a grouped card with Reset / Apply actions. Returns whether Enter
+/// was pressed in the field and which action (0 = reset, 1 = apply) was clicked.
 fn folder_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -100,23 +153,37 @@ fn folder_field(
     custom: bool,
     focus: bool,
 ) -> (bool, Option<usize>) {
-    let label = ui.label(label);
+    let p = theme::palette();
+    ui.add_space(space::XS);
+    let label = ui.label(
+        RichText::new(label)
+            .font(theme::font(text::BODY))
+            .color(p.text),
+    );
+    ui.add_space(space::XS);
     let edit = ui
-        .add(egui::TextEdit::singleline(input).desired_width(360.0))
+        .add(egui::TextEdit::singleline(input).desired_width(f32::INFINITY))
         .labelled_by(label.id)
         .on_hover_text(i18n::t(Key::SettingsDirTooltip));
     theme::focus_if(ui, &edit, focus);
     let field_enter = theme::text_edit_enter(ui, &edit);
+    ui.add_space(space::SM);
     let actions = [
-        theme::DialogAction::secondary(i18n::t(Key::ResetDefault)).enabled(custom),
+        theme::DialogAction::ghost(i18n::t(Key::ResetDefault)).enabled(custom),
         theme::DialogAction::primary(i18n::t(Key::Apply)),
     ];
-    (field_enter, theme::dialog_actions(ui, &actions))
+    let clicked = theme::dialog_actions(ui, &actions);
+    ui.add_space(space::XS);
+    (field_enter, clicked)
 }
 
 fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
     if let Some(e) = error {
-        ui.colored_label(theme::palette().error, rejected_text(e));
+        ui.label(
+            RichText::new(rejected_text(e))
+                .font(theme::font(text::CAPTION))
+                .color(theme::palette().error),
+        );
     }
 }
 
@@ -150,20 +217,19 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
     msg
 }
 
-/// A label followed by a combo box over `options`; returns the newly picked option, if any.
-/// The label names the combo for assistive technology.
-fn pref_combo<T: Copy + PartialEq>(
+/// A combo box over `options` placed on the right side of a settings row; returns the newly
+/// picked option, if any.
+fn pref_combo_control<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     id: &'static str,
-    label: &str,
     current: T,
     options: &[T],
     text: fn(T) -> &'static str,
 ) -> Option<T> {
     let mut picked = None;
-    let label = ui.label(label);
-    let combo = egui::ComboBox::from_id_salt(id)
+    egui::ComboBox::from_id_salt(id)
         .selected_text(text(current))
+        .width(150.0)
         .show_ui(ui, |ui| {
             for &opt in options {
                 if ui.selectable_label(current == opt, text(opt)).clicked() && current != opt {
@@ -171,7 +237,6 @@ fn pref_combo<T: Copy + PartialEq>(
                 }
             }
         });
-    let _ = combo.response.labelled_by(label.id);
     picked
 }
 
@@ -183,29 +248,6 @@ impl SettingsState {
     pub fn request_focus(&mut self) {
         self.focus_first = true;
     }
-}
-
-/// The start-at-sign-in and update checkboxes and the About button.
-fn startup_rows(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
-    let mut msgs = Vec::new();
-    let mut run_on_startup = state.settings.run_on_startup;
-    if ui
-        .checkbox(&mut run_on_startup, i18n::t(Key::SettingsRunOnStartup))
-        .changed()
-    {
-        msgs.push(Msg::SetRunOnStartup(run_on_startup));
-    }
-    let mut auto = state.settings.updates.auto_check;
-    if ui
-        .checkbox(&mut auto, i18n::t(Key::SettingsAutoUpdates))
-        .changed()
-    {
-        msgs.push(Msg::SetAutoUpdates(auto));
-    }
-    if ui.button(i18n::t(Key::SettingsAbout)).clicked() {
-        msgs.push(Msg::OpenAbout);
-    }
-    msgs
 }
 
 const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
@@ -243,283 +285,436 @@ pub fn show_body(
     dialogs: &DialogContext<'_>,
     mem: &mut SettingsState,
 ) -> Vec<Msg> {
+    let pal = theme::palette();
+    let total = ui.available_size();
+    let avail_h = total.y.max(200.0);
+    let nav_w = size::SETTINGS_NAV_W.min((total.x * 0.34).max(132.0));
+    let content_w = (total.x - nav_w - 1.0).max(200.0);
+
     let mut msgs = Vec::new();
-    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
 
-    ui.strong(i18n::t(Key::SettingsAppearance));
-    egui::Grid::new("camdeck.settings.appearance")
-        .num_columns(2)
-        .show(ui, |ui| {
-            if let Some(pref) = pref_combo(
-                ui,
-                "camdeck.settings.language",
-                i18n::t(Key::SettingsLanguage),
-                state.settings.language,
-                &[LanguagePref::System, LanguagePref::Vi, LanguagePref::En],
-                i18n::language_pref_label,
-            ) {
-                msgs.push(Msg::SetLanguage(pref));
-            }
-            ui.end_row();
-            if let Some(pref) = pref_combo(
-                ui,
-                "camdeck.settings.theme",
-                i18n::t(Key::SettingsTheme),
-                state.settings.theme,
-                &[ThemePref::System, ThemePref::Light, ThemePref::Dark],
-                i18n::theme_pref_label,
-            ) {
-                msgs.push(Msg::SetTheme(pref));
-            }
-            ui.end_row();
-        });
-    let mut system_title_bar = state.settings.system_title_bar;
-    if ui
-        .checkbox(&mut system_title_bar, i18n::t(Key::SettingsSystemTitleBar))
-        .changed()
-    {
-        msgs.push(Msg::SetSystemTitleBar(system_title_bar));
-    }
-    ui.separator();
-
-    ui.strong(i18n::t(Key::SettingsStartup));
-    msgs.extend(startup_rows(ui, state));
-    ui.separator();
-
-    ui.strong(i18n::t(Key::SettingsStorage));
-    let custom = state.settings.snapshot_dir.is_some();
-    if !mem.loaded {
-        mem.input = state.snapshot_dir().display().to_string();
-        mem.loaded = true;
-    }
-    let (field_enter, clicked) = folder_field(
-        ui,
-        i18n::t(Key::SettingsSnapshotsDir),
-        &mut mem.input,
-        custom,
-        std::mem::take(&mut mem.focus_first),
-    );
-    let apply = clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open);
-    if apply {
-        match snapshot_dir_msg(&mem.input) {
-            Ok(msg) => {
-                mem.error = None;
-                msgs.push(msg);
-            }
-            Err(e) => mem.error = Some(e),
-        }
-    } else if clicked == Some(0) {
-        mem.error = None;
-        mem.loaded = false;
-        msgs.push(Msg::SetSnapshotDir(None));
-    }
-    error_line(ui, mem.error);
-    ui.add_space(theme::space::SM);
-
-    msgs.extend(record_dir_row(ui, state, &mut mem.record));
-    ui.separator();
-
-    ui.strong(i18n::t(Key::SettingsNotifications));
-    let mut notif_cfg = state.settings.notifications.clone();
-    let mut notif_changed = false;
-
-    if ui
-        .checkbox(
-            &mut notif_cfg.enabled,
-            i18n::t(Key::SettingsNotificationsEnabled),
-        )
-        .changed()
-    {
-        notif_changed = true;
-    }
-
-    if notif_cfg.enabled {
-        ui.add_space(theme::space::XS);
-        let mut dnd_enabled = notif_cfg.dnd.is_some();
-        if ui
-            .checkbox(&mut dnd_enabled, i18n::t(Key::SettingsNotificationsDnd))
-            .changed()
-        {
-            if dnd_enabled {
-                notif_cfg.dnd = Some(camdeck_config::model::DndSchedule {
-                    start: (22, 0),
-                    end: (7, 0),
-                });
-            } else {
-                notif_cfg.dnd = None;
-            }
-            notif_changed = true;
-        }
-
-        if let Some(dnd) = &mut notif_cfg.dnd {
-            ui.horizontal(|ui| {
-                ui.label(i18n::t(Key::SettingsNotificationsDndRange));
-                let mut s_h = dnd.start.0;
-                let mut s_m = dnd.start.1;
-                let mut e_h = dnd.end.0;
-                let mut e_m = dnd.end.1;
-                if ui
-                    .add(egui::DragValue::new(&mut s_h).range(0..=23))
-                    .changed()
-                {
-                    dnd.start.0 = s_h;
-                    notif_changed = true;
-                }
-                ui.label(":");
-                if ui
-                    .add(egui::DragValue::new(&mut s_m).range(0..=59))
-                    .changed()
-                {
-                    dnd.start.1 = s_m;
-                    notif_changed = true;
-                }
-                ui.label("–");
-                if ui
-                    .add(egui::DragValue::new(&mut e_h).range(0..=23))
-                    .changed()
-                {
-                    dnd.end.0 = e_h;
-                    notif_changed = true;
-                }
-                ui.label(":");
-                if ui
-                    .add(egui::DragValue::new(&mut e_m).range(0..=59))
-                    .changed()
-                {
-                    dnd.end.1 = e_m;
-                    notif_changed = true;
-                }
-            });
-        }
-
-        egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsKinds))
-            .id_salt("camdeck.settings.notif_kinds")
-            .default_open(false)
-            .show(ui, |ui| {
-                let other = camdeck_core::caps::EventKind::Other("".into());
-                let kinds = camdeck_core::caps::EventKind::KNOWN
-                    .iter()
-                    .chain(std::iter::once(&other));
-                let fg = theme::palette().text_muted;
-                egui::Grid::new("camdeck.settings.notif_kinds.grid")
-                    .num_columns(2)
-                    .spacing([theme::space::LG, theme::space::XS])
-                    .show(ui, |ui| {
-                        for (i, kind) in kinds.enumerate() {
-                            let key = kind.filter_key();
-                            let mut enabled = notif_cfg.kind_enabled(key);
-                            ui.horizontal(|ui| {
-                                icons::glyph(ui, icons::event_kind_icon(kind), 14.0, fg);
-                                if ui
-                                    .checkbox(&mut enabled, i18n::event_kind_label(kind))
-                                    .changed()
-                                {
-                                    notif_cfg.set_kind_enabled(key, enabled);
-                                    notif_changed = true;
-                                }
-                            });
-                            if i % 2 == 1 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-            });
-
-        if !state.cameras.is_empty() {
-            egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsCameras))
-                .id_salt("camdeck.settings.notif_cameras")
-                .default_open(false)
+        // Left navigation rail (Beeper-style pill tabs)
+        let nav_size = egui::vec2(nav_w, avail_h);
+        ui.allocate_ui_with_layout(nav_size, Layout::top_down(Align::Min), |ui| {
+            ui.set_min_size(nav_size);
+            ui.set_max_size(nav_size);
+            egui::Frame::new()
+                .fill(pal.bg_panel)
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    for cam in &state.cameras {
-                        let cam_id_str = cam.id.as_str();
-                        let mut enabled =
-                            notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
-                        let name = state.display_name(&cam.id);
-                        if ui.checkbox(&mut enabled, name).changed() {
-                            notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
-                            notif_changed = true;
+                    ui.set_min_height((avail_h - 20.0).max(0.0));
+                    ui.spacing_mut().item_spacing.y = space::XS;
+                    for sec in SettingsSection::ALL {
+                        if theme::nav_item(ui, Some(sec.icon()), sec.label(), mem.section == sec)
+                            .clicked()
+                        {
+                            mem.section = sec;
                         }
                     }
                 });
+        });
+
+        // 1 px vertical rail divider
+        let (div_rect, _) = ui.allocate_exact_size(egui::vec2(1.0, avail_h), egui::Sense::hover());
+        ui.painter().vline(
+            div_rect.center().x,
+            div_rect.y_range(),
+            Stroke::new(1.0, pal.border),
+        );
+
+        // Right scrollable content pane
+        let right_size = egui::vec2(content_w, avail_h);
+        ui.allocate_ui_with_layout(right_size, Layout::top_down(Align::Min), |ui| {
+            ui.set_min_size(right_size);
+            ui.set_max_size(right_size);
+            egui::ScrollArea::vertical()
+                .id_salt(("camdeck.settings.pane", mem.section))
+                .max_height(avail_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(pal.bg_raised)
+                        .inner_margin(egui::Margin::symmetric(20, 16))
+                        .show(ui, |ui| {
+                            ui.set_width((content_w - 40.0).clamp(160.0, 560.0));
+                            ui.label(
+                                RichText::new(mem.section.label())
+                                    .font(theme::font(text::HEADING))
+                                    .color(pal.text)
+                                    .strong(),
+                            );
+                            ui.add_space(space::MD);
+                            match mem.section {
+                                SettingsSection::Appearance => {
+                                    appearance_section(ui, state, &mut msgs);
+                                }
+                                SettingsSection::Storage => {
+                                    storage_section(ui, state, mem, &mut msgs);
+                                }
+                                SettingsSection::Notifications => {
+                                    notifications_section(ui, state, &mut msgs);
+                                }
+                                SettingsSection::Gamepad => {
+                                    msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
+                                }
+                                SettingsSection::Detection => {
+                                    msgs.extend(super::detect_overlay::settings_section(
+                                        ui,
+                                        state,
+                                        &mem.detect_model,
+                                    ));
+                                }
+                                SettingsSection::Startup => {
+                                    msgs.extend(startup_section(ui, state));
+                                }
+                                SettingsSection::Advanced => {
+                                    advanced_section(ui, state, dialogs, &mut msgs);
+                                }
+                            }
+                        });
+                });
+        });
+    });
+    msgs
+}
+
+fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    theme::settings_group(ui, |ui| {
+        if let Some(pref) = theme::settings_row(ui, i18n::t(Key::SettingsLanguage), None, |ui| {
+            pref_combo_control(
+                ui,
+                "camdeck.settings.language",
+                state.settings.language,
+                &[LanguagePref::System, LanguagePref::Vi, LanguagePref::En],
+                i18n::language_pref_label,
+            )
+        }) {
+            msgs.push(Msg::SetLanguage(pref));
         }
+        theme::settings_divider(ui);
+        if let Some(pref) = theme::settings_row(ui, i18n::t(Key::SettingsTheme), None, |ui| {
+            pref_combo_control(
+                ui,
+                "camdeck.settings.theme",
+                state.settings.theme,
+                &[ThemePref::System, ThemePref::Light, ThemePref::Dark],
+                i18n::theme_pref_label,
+            )
+        }) {
+            msgs.push(Msg::SetTheme(pref));
+        }
+        theme::settings_divider(ui);
+        let mut system_title_bar = state.settings.system_title_bar;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsSystemTitleBar),
+            None,
+            &mut system_title_bar,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetSystemTitleBar(system_title_bar));
+        }
+    });
+}
+
+fn storage_section(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    mem: &mut SettingsState,
+    msgs: &mut Vec<Msg>,
+) {
+    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
+    theme::settings_group(ui, |ui| {
+        let custom = state.settings.snapshot_dir.is_some();
+        if !mem.loaded {
+            mem.input = state.snapshot_dir().display().to_string();
+            mem.loaded = true;
+        }
+        let (field_enter, clicked) = folder_field(
+            ui,
+            i18n::t(Key::SettingsSnapshotsDir),
+            &mut mem.input,
+            custom,
+            std::mem::take(&mut mem.focus_first),
+        );
+        let apply = clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open);
+        if apply {
+            match snapshot_dir_msg(&mem.input) {
+                Ok(msg) => {
+                    mem.error = None;
+                    msgs.push(msg);
+                }
+                Err(e) => mem.error = Some(e),
+            }
+        } else if clicked == Some(0) {
+            mem.error = None;
+            mem.loaded = false;
+            msgs.push(Msg::SetSnapshotDir(None));
+        }
+        error_line(ui, mem.error);
+    });
+
+    ui.add_space(space::MD);
+    theme::settings_group(ui, |ui| {
+        msgs.extend(record_dir_row(ui, state, &mut mem.record));
+    });
+}
+
+fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    let mut notif_cfg = state.settings.notifications.clone();
+    let mut notif_changed = false;
+
+    theme::settings_group(ui, |ui| {
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsNotificationsEnabled),
+            None,
+            &mut notif_cfg.enabled,
+        )
+        .changed()
+        {
+            notif_changed = true;
+        }
+
+        if notif_cfg.enabled {
+            theme::settings_divider(ui);
+            let mut dnd_enabled = notif_cfg.dnd.is_some();
+            if theme::toggle_row(
+                ui,
+                i18n::t(Key::SettingsNotificationsDnd),
+                None,
+                &mut dnd_enabled,
+            )
+            .changed()
+            {
+                if dnd_enabled {
+                    notif_cfg.dnd = Some(camdeck_config::model::DndSchedule {
+                        start: (22, 0),
+                        end: (7, 0),
+                    });
+                } else {
+                    notif_cfg.dnd = None;
+                }
+                notif_changed = true;
+            }
+
+            if let Some(dnd) = &mut notif_cfg.dnd {
+                theme::settings_divider(ui);
+                theme::settings_row(
+                    ui,
+                    i18n::t(Key::SettingsNotificationsDndRange),
+                    None,
+                    |ui| {
+                        let mut s_h = dnd.start.0;
+                        let mut s_m = dnd.start.1;
+                        let mut e_h = dnd.end.0;
+                        let mut e_m = dnd.end.1;
+                        // Render left-to-right inside the right-aligned control slot.
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if ui
+                                .add(egui::DragValue::new(&mut s_h).range(0..=23))
+                                .changed()
+                            {
+                                dnd.start.0 = s_h;
+                                notif_changed = true;
+                            }
+                            ui.label(":");
+                            if ui
+                                .add(egui::DragValue::new(&mut s_m).range(0..=59))
+                                .changed()
+                            {
+                                dnd.start.1 = s_m;
+                                notif_changed = true;
+                            }
+                            ui.label("–");
+                            if ui
+                                .add(egui::DragValue::new(&mut e_h).range(0..=23))
+                                .changed()
+                            {
+                                dnd.end.0 = e_h;
+                                notif_changed = true;
+                            }
+                            ui.label(":");
+                            if ui
+                                .add(egui::DragValue::new(&mut e_m).range(0..=59))
+                                .changed()
+                            {
+                                dnd.end.1 = e_m;
+                                notif_changed = true;
+                            }
+                        });
+                    },
+                );
+            }
+        }
+    });
+
+    if notif_cfg.enabled {
+        ui.add_space(space::MD);
+        theme::settings_group(ui, |ui| {
+            ui.add_space(space::XS);
+            egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsKinds))
+                .id_salt("camdeck.settings.notif_kinds")
+                .default_open(false)
+                .show(ui, |ui| {
+                    let other = camdeck_core::caps::EventKind::Other("".into());
+                    let kinds = camdeck_core::caps::EventKind::KNOWN
+                        .iter()
+                        .chain(std::iter::once(&other));
+                    let fg = theme::palette().text_muted;
+                    egui::Grid::new("camdeck.settings.notif_kinds.grid")
+                        .num_columns(2)
+                        .spacing([space::LG, space::XS])
+                        .show(ui, |ui| {
+                            for (i, kind) in kinds.enumerate() {
+                                let key = kind.filter_key();
+                                let mut enabled = notif_cfg.kind_enabled(key);
+                                ui.horizontal(|ui| {
+                                    icons::glyph(ui, icons::event_kind_icon(kind), 14.0, fg);
+                                    let lbl = i18n::event_kind_label(kind);
+                                    if theme::toggle_switch(ui, &mut enabled, lbl).changed() {
+                                        notif_cfg.set_kind_enabled(key, enabled);
+                                        notif_changed = true;
+                                    }
+                                    ui.label(lbl);
+                                });
+                                if i % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            ui.add_space(space::XS);
+
+            if !state.cameras.is_empty() {
+                theme::settings_divider(ui);
+                ui.add_space(space::XS);
+                egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsCameras))
+                    .id_salt("camdeck.settings.notif_cameras")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        for (idx, cam) in state.cameras.iter().enumerate() {
+                            if idx > 0 {
+                                theme::settings_divider(ui);
+                            }
+                            let cam_id_str = cam.id.as_str();
+                            let mut enabled =
+                                notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
+                            let name = state.display_name(&cam.id);
+                            if theme::toggle_row(ui, &name, None, &mut enabled).changed() {
+                                notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
+                                notif_changed = true;
+                            }
+                        }
+                    });
+                ui.add_space(space::XS);
+            }
+        });
     }
 
     if notif_changed {
         msgs.push(Msg::SetNotificationConfig(notif_cfg));
     }
-    ui.separator();
-    msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
-    ui.separator();
-    msgs.extend(super::detect_overlay::settings_section(
-        ui,
-        state,
-        &mem.detect_model,
-    ));
-    ui.separator();
+}
 
-    // The id is language independent so switching language keeps the section open or closed.
-    egui::CollapsingHeader::new(i18n::t(Key::SettingsAdvanced))
-        .id_salt("camdeck.settings.advanced")
-        .default_open(false)
-        .show(ui, |ui| {
-            egui::Grid::new("camdeck.settings.advanced_grid")
-                .num_columns(2)
-                .show(ui, |ui| advanced_rows(ui, state, dialogs, &mut msgs));
-        });
+/// The Start-up and updates section: start at sign-in, the daily update check and About.
+fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    theme::settings_group(ui, |ui| {
+        let mut run_on_startup = state.settings.run_on_startup;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsRunOnStartup),
+            None,
+            &mut run_on_startup,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetRunOnStartup(run_on_startup));
+        }
+        theme::settings_divider(ui);
+        let mut auto = state.settings.updates.auto_check;
+        if theme::toggle_row(ui, i18n::t(Key::SettingsAutoUpdates), None, &mut auto).changed() {
+            msgs.push(Msg::SetAutoUpdates(auto));
+        }
+    });
+    ui.add_space(space::MD);
+    if theme::add_button(
+        ui,
+        theme::ButtonKind::Secondary,
+        i18n::t(Key::SettingsAbout),
+        true,
+    )
+    .clicked()
+    {
+        msgs.push(Msg::OpenAbout);
+    }
     msgs
 }
 
-/// The rows of the collapsed Advanced section: decode mode, log level and the data folder.
-fn advanced_rows(
+/// The rows of the Advanced section: decode mode, log level and the data folder.
+fn advanced_section(
     ui: &mut egui::Ui,
     state: &AppState,
     dialogs: &DialogContext<'_>,
     msgs: &mut Vec<Msg>,
 ) {
-    ui.label(i18n::t(Key::SettingsDecode));
-    ui.horizontal(|ui| {
-        for (mode, label) in [
-            (DecodeMode::Auto, i18n::t(Key::SettingsDecodeAuto)),
-            (DecodeMode::Cpu, i18n::t(Key::SettingsDecodeCpu)),
-        ] {
-            let resp = ui
-                .radio(state.settings.decode == mode, label)
-                .on_hover_text(i18n::t(Key::SettingsDecodeTooltip));
-            if resp.clicked() && state.settings.decode != mode {
-                msgs.push(Msg::SetDecodeMode(mode));
-            }
-        }
-    });
-    ui.end_row();
-
-    let current = state.settings.log_level.as_deref();
-    let log_label = ui.label(i18n::t(Key::SettingsLogLevel));
-    let combo = egui::ComboBox::from_id_salt("camdeck.settings.log_level")
-        .selected_text(current.unwrap_or(i18n::t(Key::SettingsLogDefault)))
-        .show_ui(ui, |ui| {
-            let default_picked = ui
-                .selectable_label(current.is_none(), i18n::t(Key::SettingsLogDefault))
-                .clicked();
-            if default_picked && current.is_some() {
-                msgs.push(Msg::SetLogLevel(None));
-            }
-            for level in LOG_LEVELS {
-                if ui.selectable_label(current == Some(level), level).clicked()
-                    && current != Some(level)
-                {
-                    msgs.push(Msg::SetLogLevel(Some(level.to_owned())));
+    let pal = theme::palette();
+    theme::settings_group(ui, |ui| {
+        theme::settings_row(ui, i18n::t(Key::SettingsDecode), None, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                for (mode, label) in [
+                    (DecodeMode::Auto, i18n::t(Key::SettingsDecodeAuto)),
+                    (DecodeMode::Cpu, i18n::t(Key::SettingsDecodeCpu)),
+                ] {
+                    let resp = ui
+                        .radio(state.settings.decode == mode, label)
+                        .on_hover_text(i18n::t(Key::SettingsDecodeTooltip));
+                    if resp.clicked() && state.settings.decode != mode {
+                        msgs.push(Msg::SetDecodeMode(mode));
+                    }
                 }
-            }
+            });
         });
-    combo
-        .response
-        .labelled_by(log_label.id)
-        .on_hover_text(i18n::t(Key::SettingsLogRestartTip));
-    ui.end_row();
+        theme::settings_divider(ui);
 
-    ui.label(i18n::t(Key::SettingsDataDir));
-    ui.label(dialogs.data_dir.root().display().to_string());
-    ui.end_row();
+        let current = state.settings.log_level.as_deref();
+        theme::settings_row(ui, i18n::t(Key::SettingsLogLevel), None, |ui| {
+            let combo = egui::ComboBox::from_id_salt("camdeck.settings.log_level")
+                .selected_text(current.unwrap_or(i18n::t(Key::SettingsLogDefault)))
+                .width(130.0)
+                .show_ui(ui, |ui| {
+                    let default_picked = ui
+                        .selectable_label(current.is_none(), i18n::t(Key::SettingsLogDefault))
+                        .clicked();
+                    if default_picked && current.is_some() {
+                        msgs.push(Msg::SetLogLevel(None));
+                    }
+                    for level in LOG_LEVELS {
+                        if ui.selectable_label(current == Some(level), level).clicked()
+                            && current != Some(level)
+                        {
+                            msgs.push(Msg::SetLogLevel(Some(level.to_owned())));
+                        }
+                    }
+                });
+            combo
+                .response
+                .on_hover_text(i18n::t(Key::SettingsLogRestartTip));
+        });
+        theme::settings_divider(ui);
+
+        theme::settings_row(ui, i18n::t(Key::SettingsDataDir), None, |ui| {
+            ui.label(
+                RichText::new(dialogs.data_dir.root().display().to_string())
+                    .font(theme::font(text::CAPTION))
+                    .color(pal.text_muted),
+            );
+        });
+    });
 }
 
 #[cfg(test)]
@@ -620,7 +815,10 @@ mod tests {
             login_steps: &login_steps,
         };
 
-        let mut mem = SettingsState::default();
+        let mut mem = SettingsState {
+            section: SettingsSection::Storage,
+            ..SettingsState::default()
+        };
         mem.request_focus();
 
         let ctx = egui::Context::default();
@@ -691,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_dialog_follows_the_active_language() {
+    fn settings_dialog_follows_the_active_language_across_sections() {
         use std::collections::HashMap;
         use std::sync::{Arc, Mutex};
 
@@ -724,8 +922,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut mem = SettingsState::default();
-        // Two frames so layout-sizing passes settle; the text of the second frame is returned.
-        let mut render = || {
+        let mut render_section = |sec: SettingsSection| {
+            mem.section = sec;
             let mut text = String::new();
             for _ in 0..2 {
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -741,36 +939,46 @@ mod tests {
         };
 
         crate::i18n::set_lang(crate::i18n::Lang::Vi);
-        let vi = render();
-        for want in [
-            "Giao diện",
-            "Ngôn ngữ",
-            "Chế độ màu",
-            "Lưu trữ",
-            "Ảnh chụp",
-            "Nâng cao",
-        ] {
+        let vi_app = render_section(SettingsSection::Appearance);
+        for want in ["Giao diện", "Ngôn ngữ", "Chế độ màu", "Lưu trữ", "Nâng cao"] {
             assert!(
-                vi.contains(want),
-                "Vietnamese label {want:?} missing in {vi:?}"
+                vi_app.contains(want),
+                "Vietnamese label {want:?} missing in {vi_app:?}"
             );
         }
+        let vi_store = render_section(SettingsSection::Storage);
+        assert!(
+            vi_store.contains("Ảnh chụp"),
+            "Vietnamese snapshot label missing in {vi_store:?}"
+        );
 
         crate::i18n::set_lang(crate::i18n::Lang::En);
-        let en = render();
-        for want in [
-            "Appearance",
-            "Language",
-            "Theme",
-            "Storage",
-            "Snapshots",
-            "Advanced",
-        ] {
+        let en_app = render_section(SettingsSection::Appearance);
+        for want in ["Appearance", "Language", "Theme", "Storage", "Advanced"] {
             assert!(
-                en.contains(want),
-                "English label {want:?} missing in {en:?}"
+                en_app.contains(want),
+                "English label {want:?} missing in {en_app:?}"
             );
         }
-        assert!(!en.contains("Giao diện"), "stale Vietnamese text in {en:?}");
+        assert!(
+            !en_app.contains("Giao diện"),
+            "stale Vietnamese text in {en_app:?}"
+        );
+        let en_store = render_section(SettingsSection::Storage);
+        assert!(
+            en_store.contains("Snapshots"),
+            "English snapshot label missing in {en_store:?}"
+        );
+
+        // Smoke-render every remaining section to verify no panics or layout errors.
+        for sec in [
+            SettingsSection::Notifications,
+            SettingsSection::Gamepad,
+            SettingsSection::Detection,
+            SettingsSection::Startup,
+            SettingsSection::Advanced,
+        ] {
+            let _ = render_section(sec);
+        }
     }
 }

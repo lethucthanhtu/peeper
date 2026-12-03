@@ -161,6 +161,7 @@ pub struct UiState {
     pub playback: playback::PlaybackUiState,
     pub ptz: ptz::PtzState,
     pub dialogs: DialogsState,
+    pub popups: modal::PopupManager,
     pub notifications: notifications::NotificationsUiState,
     pub pad: pad::PadUi,
 }
@@ -177,6 +178,7 @@ impl Default for UiState {
             playback: playback::PlaybackUiState::default(),
             ptz: ptz::PtzState::default(),
             dialogs: DialogsState::default(),
+            popups: modal::PopupManager::default(),
             notifications: notifications::NotificationsUiState::default(),
             pad: pad::PadUi::default(),
         }
@@ -320,20 +322,31 @@ pub fn draw(
     let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
     msgs.extend(pad::frame(&ctx, state, tiles, ui_state, focused));
     ui_state.dialogs.settings.detect_model = ui_state.grid.detect.model_state();
+    ui_state
+        .popups
+        .begin_frame(&state.layout.popups, state.settings.system_title_bar);
     let pad_panel = &mut ui_state.dialogs.settings.pad;
     pad_panel.live = ui_state.pad.live();
     pad_panel.capturing = ui_state.pad.capturing();
-    msgs.extend(dialog(&ctx, state, tiles, dialogs, &mut ui_state.dialogs));
+    msgs.extend(dialog(
+        &ctx,
+        state,
+        tiles,
+        dialogs,
+        &mut ui_state.dialogs,
+        &mut ui_state.popups,
+    ));
     if let Some(req) = ui_state.dialogs.settings.pad.request.take() {
         ui_state.pad.capture(req);
     }
-    msgs.extend(clip_export::show(&ctx, &state.clip));
-    msgs.extend(device_sheet::show(&ctx, state, tiles));
+    msgs.extend(clip_export::show(&ctx, &state.clip, &mut ui_state.popups));
+    msgs.extend(device_sheet::show(&ctx, state, tiles, &mut ui_state.popups));
     msgs.extend(notifications::show_panel(
         &ctx,
         state,
         tiles,
         &mut ui_state.notifications,
+        &mut ui_state.popups,
     ));
     msgs.extend(toasts(&ctx, state));
 
@@ -446,6 +459,7 @@ pub fn draw(
     msgs.extend(audio::sync(state, tiles, |id| {
         state.playback.is_none() && grid.shown(id)
     }));
+    msgs.extend(ui_state.popups.end_frame(&ctx));
     titlebar::handle_frameless_chrome(&ctx, state.settings.system_title_bar);
     msgs
 }
@@ -1204,7 +1218,7 @@ fn verify_code_footer(
     let mut msgs = Vec::new();
     let can_submit = !mem.buf.trim().is_empty();
     let actions = [
-        theme::DialogAction::secondary(i18n::cancel()),
+        theme::DialogAction::ghost(i18n::cancel()),
         theme::DialogAction::primary(i18n::verify_code_submit()).enabled(can_submit),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
@@ -1275,7 +1289,7 @@ fn preset_name_footer(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let actions = [
-        theme::DialogAction::secondary(i18n::cancel()),
+        theme::DialogAction::ghost(i18n::cancel()),
         theme::DialogAction::primary(i18n::t(Key::Save)),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
@@ -1297,39 +1311,94 @@ fn dialog(
     tiles: &dyn TileSource,
     dialogs: &DialogContext<'_>,
     dialogs_state: &mut DialogsState,
+    popups: &mut modal::PopupManager,
 ) -> Vec<Msg> {
     dialogs_state.sync_open(state.dialogs.open.as_ref());
     let mut msgs = Vec::new();
     let Some(which) = state.dialogs.open.clone() else {
         return msgs;
     };
-    let (stable_id, title, min_w, max_w) = match &which {
-        Dialog::Settings => ("settings", i18n::settings(), 360.0, 520.0),
-        Dialog::About => ("about", i18n::t(Key::AboutTitle), 360.0, 480.0),
-        Dialog::AddCamera => ("add_camera", i18n::add_camera(), 440.0, 560.0),
-        Dialog::Import => ("import", i18n::import_dialog_title(), 420.0, 620.0),
-        Dialog::Bridges => ("bridges", i18n::accounts_and_bridges(), 400.0, 580.0),
-        Dialog::VerifyCode(_) => ("verify_code", i18n::verify_code_title(), 320.0, 400.0),
-        Dialog::SavePreset { .. } => (
+    let spec = match &which {
+        Dialog::Settings => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "settings")),
+            "settings",
+            i18n::settings(),
+        )
+        .widths(540.0, 720.0)
+        .default_size(720.0, 540.0)
+        .min_size(540.0, 400.0)
+        .resizable(true)
+        .body_padding(false),
+        Dialog::About => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "about")),
+            "about",
+            i18n::t(Key::AboutTitle),
+        )
+        .widths(380.0, 520.0)
+        .default_size(460.0, 520.0)
+        .min_size(380.0, 360.0)
+        .resizable(true),
+        Dialog::AddCamera => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "add_camera")),
+            "add_camera",
+            i18n::add_camera(),
+        )
+        .widths(440.0, 560.0)
+        .default_size(560.0, 560.0)
+        .min_size(440.0, 380.0)
+        .resizable(true),
+        Dialog::Import => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "import")),
+            "import",
+            i18n::import_dialog_title(),
+        )
+        .widths(440.0, 620.0)
+        .default_size(580.0, 500.0)
+        .min_size(440.0, 360.0)
+        .resizable(true),
+        Dialog::Bridges => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "bridges")),
+            "bridges",
+            i18n::accounts_and_bridges(),
+        )
+        .widths(420.0, 580.0)
+        .default_size(560.0, 520.0)
+        .min_size(420.0, 360.0)
+        .resizable(true),
+        Dialog::VerifyCode(_) => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "verify_code")),
+            "verify_code",
+            i18n::verify_code_title(),
+        )
+        .widths(340.0, 420.0)
+        .default_size(400.0, 240.0)
+        .min_size(340.0, 210.0)
+        .resizable(false),
+        Dialog::SavePreset { .. } => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "save_preset")),
             "save_preset",
             i18n::t(Key::PtzPresetSaveTitle),
-            300.0,
-            380.0,
-        ),
-        Dialog::RenamePreset { .. } => (
+        )
+        .widths(320.0, 400.0)
+        .default_size(380.0, 200.0)
+        .min_size(320.0, 180.0)
+        .resizable(false),
+        Dialog::RenamePreset { .. } => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "rename_preset")),
             "rename_preset",
             i18n::t(Key::PtzPresetRenameTitle),
-            300.0,
-            380.0,
-        ),
+        )
+        .widths(320.0, 400.0)
+        .default_size(380.0, 200.0)
+        .min_size(320.0, 180.0)
+        .resizable(false),
     };
-    let spec =
-        ModalSpec::new(egui::Id::unique(("camdeck.dialog", stable_id)), title).widths(min_w, max_w);
 
     let closed = match &which {
         Dialog::Settings => {
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.settings,
                 |ui, mem| settings::show_body(ui, state, dialogs, mem),
@@ -1344,13 +1413,14 @@ fn dialog(
             out.closed
         }
         Dialog::About => {
-            let (m, closed) = about::show(ctx, spec, state, &mut dialogs_state.about);
+            let (m, closed) = about::show(ctx, popups, spec, state, &mut dialogs_state.about);
             msgs.extend(m);
             closed
         }
         Dialog::AddCamera => {
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.add_camera,
                 |ui, mem| add_camera::show_body(ui, state, dialogs, mem),
@@ -1364,6 +1434,7 @@ fn dialog(
         Dialog::Import => {
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.import,
                 |ui, mem| import::show_body(ui, state, dialogs, mem),
@@ -1378,6 +1449,7 @@ fn dialog(
             let cloud = tiles.cloud();
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.bridges,
                 |ui, mem| bridges::show_body(ui, state, dialogs, &cloud, mem),
@@ -1394,6 +1466,7 @@ fn dialog(
         Dialog::VerifyCode(id) => {
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.verify_code,
                 |ui, mem| verify_code_body(ui, state, id, mem),
@@ -1413,6 +1486,7 @@ fn dialog(
             let hint = i18n::ptz_preset_numbered(*default_index);
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.preset_name,
                 |ui, mem| preset_name_body(ui, state, device, &hint, mem),
@@ -1434,6 +1508,7 @@ fn dialog(
             let hint = i18n::t(Key::PtzPresetNameHint);
             let out = modal::show_window(
                 ctx,
+                popups,
                 spec,
                 &mut dialogs_state.preset_name,
                 |ui, mem| preset_name_body(ui, state, device, hint, mem),
@@ -1748,6 +1823,7 @@ mod tests {
             login_steps: &login_steps,
         };
         let mut dialogs_state = DialogsState::default();
+        let mut popups = modal::PopupManager::default();
         let ctx = egui::Context::default();
         theme::install(&ctx);
 
@@ -1759,6 +1835,7 @@ mod tests {
                 &EmptyTiles,
                 &dialogs_ctx,
                 &mut dialogs_state,
+                &mut popups,
             );
         });
         dialogs_state
@@ -1786,6 +1863,7 @@ mod tests {
                 &EmptyTiles,
                 &dialogs_ctx,
                 &mut dialogs_state,
+                &mut popups,
             );
         });
         assert!(
@@ -1803,6 +1881,7 @@ mod tests {
                 &EmptyTiles,
                 &dialogs_ctx,
                 &mut dialogs_state,
+                &mut popups,
             );
         });
         assert!(matches!(msgs.as_slice(), [Msg::CloseDialog]));
