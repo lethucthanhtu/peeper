@@ -427,6 +427,50 @@ pub(crate) fn parse_sensitivity(body: &Value) -> Option<u8> {
     None
 }
 
+/// Largest grid edge the legacy motion area call is trusted with (a row mask is a `u32`).
+const MOTION_AREA_MAX: i64 = 32;
+
+/// Parses `data.{width,height,area}` from `queryMotionDetectArea`. Strict: `area` must be
+/// exactly `height` comma-separated decimal masks that fit in `width` bits, or the reply
+/// is refused so that nothing is ever written from a misread area.
+pub(crate) fn parse_motion_area(body: &Value) -> Option<super::CloudArea> {
+    let data = body.get("data").unwrap_or(body);
+    let width = data.get("width").and_then(as_i64)?;
+    let height = data.get("height").and_then(as_i64)?;
+    if !(1..=MOTION_AREA_MAX).contains(&width) || !(1..=MOTION_AREA_MAX).contains(&height) {
+        return None;
+    }
+    let raw = data.get("area").and_then(Value::as_str)?;
+    let limit = (1u64 << width) - 1;
+    let rows = raw
+        .split(',')
+        .map(|p| {
+            p.trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|m| *m <= limit)
+                .and_then(|m| u32::try_from(m).ok())
+        })
+        .collect::<Option<Vec<u32>>>()?;
+    if i64::try_from(rows.len()).ok()? != height {
+        return None;
+    }
+    Some(super::CloudArea {
+        width: u8::try_from(width).ok()?,
+        height: u8::try_from(height).ok()?,
+        rows,
+        raw: raw.to_string(),
+    })
+}
+
+/// The `area` form value for `configMotionDetectArea`: decimal row masks joined by commas.
+pub(crate) fn motion_area_string(rows: &[u32]) -> String {
+    rows.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// A usable camera address: parses as an IP and is not the unspecified `0.0.0.0`.
 pub(crate) fn usable_ip(raw: Option<&str>) -> Option<String> {
     let ip: IpAddr = raw?.trim().parse().ok()?;
@@ -789,5 +833,28 @@ mod tests {
         assert!(support_ext_has(Some(&json!({"214": "1"})), &["7", "214"]));
         assert!(!support_ext_has(Some(&json!({"214": "0"})), &["7", "214"]));
         assert!(!support_ext_has(None, &["37"]));
+    }
+
+    #[test]
+    fn motion_area_parses_strictly() {
+        let a =
+            parse_motion_area(&json!({"data": {"width": 22, "height": 2, "area": "4194303, 1"}}))
+                .unwrap();
+        assert_eq!((a.width, a.height), (22, 2));
+        assert_eq!(a.rows, [4_194_303, 1]);
+        assert_eq!(a.raw, "4194303, 1");
+        // Numbers given as strings are accepted, like other legacy calls.
+        assert!(parse_motion_area(&json!({"width": "2", "height": "1", "area": "3"})).is_some());
+        for bad in [
+            json!({"data": {"width": 2, "height": 2, "area": "3"}}),
+            json!({"data": {"width": 2, "height": 1, "area": "4"}}),
+            json!({"data": {"width": 2, "height": 1, "area": "x"}}),
+            json!({"data": {"width": 0, "height": 1, "area": "0"}}),
+            json!({"data": {"width": 33, "height": 1, "area": "0"}}),
+            json!({"data": {"width": 2, "height": 1}}),
+        ] {
+            assert_eq!(parse_motion_area(&bad), None, "{bad}");
+        }
+        assert_eq!(motion_area_string(&[3, 0, 1]), "3,0,1");
     }
 }

@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use url::Url;
 
+use crate::area::DetectionArea;
 use crate::caps::{
     CameraSettingKey, CameraSettingValue, Capabilities, DeviceInfo, EventKind, QuickControl,
     StorageCard, StreamId,
@@ -156,6 +157,10 @@ pub trait Device: Send + Sync {
     }
     /// Present when the device flags at least one [`CameraSettingKey`].
     fn camera_settings(&self) -> Option<&dyn CameraSettings> {
+        None
+    }
+    /// Present when the device flags `detection_area` in `ControlCaps`.
+    fn detection_area(&self) -> Option<&dyn DetectionAreas> {
         None
     }
     /// Present when the device flags reboot or storage in `DeviceSettingsCaps`.
@@ -323,6 +328,16 @@ pub trait CameraSettings: Send + Sync {
         key: CameraSettingKey,
         value: CameraSettingValue,
     ) -> BoxFuture<'_, Result<CameraSettingValue, Error>>;
+}
+
+/// The alert detection area (ADR-0027). Each call is `NotSupported` unless the device's
+/// `ControlCaps` flags `detection_area`.
+pub trait DetectionAreas: Send + Sync {
+    /// Reads the area the camera uses now.
+    fn get(&self) -> BoxFuture<'_, Result<DetectionArea, Error>>;
+    /// Writes the whole area and returns the area now in effect. The grid size must match
+    /// the one [`Self::get`] returned; on any error the camera keeps its previous area.
+    fn set(&self, area: DetectionArea) -> BoxFuture<'_, Result<DetectionArea, Error>>;
 }
 
 /// Device housekeeping: remote reboot and storage status. Each call is `NotSupported`

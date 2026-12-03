@@ -32,6 +32,7 @@ use crate::ui::TileSource;
 mod alarms;
 mod clip;
 mod cloud;
+mod detection_area;
 mod maintenance;
 mod ptz_fallback;
 pub(crate) mod ptz_routing;
@@ -419,6 +420,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::QuickSet(id, c, on, seq) => quick::set(rt, id, c, on, seq, n),
         Effect::QuickWatchSiren(id, seq, delay) => quick::watch_siren(rt, id, seq, delay, n),
         Effect::CamSettingsRead(id) => quick::read_settings(rt, id, n),
+        Effect::AreaRead(id) => detection_area::read(rt, id, n),
+        Effect::AreaSet(id, area, seq) => detection_area::set(rt, id, area, seq, n),
         Effect::MaintStorage(id) => maintenance::read_storage(rt, id, n),
         Effect::MaintReboot(id) => maintenance::reboot(rt, id, n),
         Effect::MaintSchedule(id, seq, d) => maintenance::schedule(rt, id, seq, d, n),

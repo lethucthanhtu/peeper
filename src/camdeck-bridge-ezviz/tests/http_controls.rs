@@ -930,3 +930,81 @@ async fn alarm_picture_refuses_a_non_web_url() {
         .unwrap_err();
     assert!(matches!(err, ApiError::Protocol(_)));
 }
+
+#[tokio::test]
+async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/device/queryMotionDetectArea"))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_string("subSerial=FAKE0001&channelNo=1"))
+        .respond_with(reply(json!({
+            "resultCode": "0",
+            "data": {"width": 4, "height": 3, "area": "15,0,9"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/device/configMotionDetectArea"))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_string("subSerial=FAKE0001&channelNo=1&area=1%2C2%2C3"))
+        .respond_with(reply(json!({"resultCode": "0"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let area = api.motion_area(&s, "FAKE0001").await.unwrap();
+    assert_eq!((area.width, area.height), (4, 3));
+    assert_eq!(area.rows, [15, 0, 9]);
+    assert_eq!(area.raw, "15,0,9");
+    api.set_motion_area(&s, "FAKE0001", "1,2,3").await.unwrap();
+    server.verify().await;
+
+    // A malformed area string is refused before the network.
+    server.reset().await;
+    for bad in ["", "1,a", "1;2", "-1"] {
+        assert!(matches!(
+            api.set_motion_area(&s, "FAKE0001", bad).await,
+            Err(ApiError::Protocol(_))
+        ));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // A reply that does not add up is a protocol error, never a guessed area.
+    Mock::given(method("POST"))
+        .and(path("/api/device/queryMotionDetectArea"))
+        .respond_with(reply(json!({
+            "resultCode": "0",
+            "data": {"width": 4, "height": 3, "area": "15,0"}
+        })))
+        .mount(&server)
+        .await;
+    assert!(matches!(
+        api.motion_area(&s, "FAKE0001").await,
+        Err(ApiError::Protocol(_))
+    ));
+
+    // Offline maps cleanly on both calls.
+    server.reset().await;
+    for route in [
+        "/api/device/queryMotionDetectArea",
+        "/api/device/configMotionDetectArea",
+    ] {
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(reply(json!({"resultCode": "2009"})))
+            .mount(&server)
+            .await;
+    }
+    assert!(matches!(
+        api.motion_area(&s, "FAKE0001").await,
+        Err(ApiError::DeviceOffline)
+    ));
+    assert!(matches!(
+        api.set_motion_area(&s, "FAKE0001", "1,2,3").await,
+        Err(ApiError::DeviceOffline)
+    ));
+}

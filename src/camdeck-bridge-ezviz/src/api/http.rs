@@ -25,7 +25,7 @@ use super::wire::{
     meta_code, supports_ptz, usable_ip,
 };
 use super::{
-    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudDevice,
+    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudDevice,
     CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest,
     PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
@@ -904,6 +904,23 @@ impl CloudApi for HttpApi {
         level: u8,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(self.set_sensitivity_impl(s, serial, level))
+    }
+
+    fn motion_area<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<CloudArea, ApiError>> {
+        Box::pin(self.motion_area_impl(s, serial))
+    }
+
+    fn set_motion_area<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        area: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_motion_area_impl(s, serial, area))
     }
 
     fn optionals<'a>(

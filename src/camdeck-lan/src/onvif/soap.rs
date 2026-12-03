@@ -13,6 +13,7 @@ pub const MEDIA1_NS: &str = "http://www.onvif.org/ver10/media/wsdl";
 pub const MEDIA2_NS: &str = "http://www.onvif.org/ver20/media/wsdl";
 pub const PTZ_NS: &str = "http://www.onvif.org/ver20/ptz/wsdl";
 pub const SCHEMA_NS: &str = "http://www.onvif.org/ver10/schema";
+pub const ANALYTICS_NS: &str = "http://www.onvif.org/ver20/analytics/wsdl";
 
 /// Escapes text for XML element content and attribute values.
 pub fn xml_escape(s: &str) -> String {
@@ -51,6 +52,20 @@ pub fn get_device_information() -> String {
 pub fn get_services() -> String {
     format!(
         r#"<tds:GetServices xmlns:tds="{DEVICE_NS}"><tds:IncludeCapability>false</tds:IncludeCapability></tds:GetServices>"#
+    )
+}
+
+pub fn get_analytics_modules(config_token: &str) -> String {
+    let token = xml_escape(config_token);
+    format!(
+        r#"<tan:GetAnalyticsModules xmlns:tan="{ANALYTICS_NS}"><tan:ConfigurationToken>{token}</tan:ConfigurationToken></tan:GetAnalyticsModules>"#
+    )
+}
+
+pub fn get_rules(config_token: &str) -> String {
+    let token = xml_escape(config_token);
+    format!(
+        r#"<tan:GetRules xmlns:tan="{ANALYTICS_NS}"><tan:ConfigurationToken>{token}</tan:ConfigurationToken></tan:GetRules>"#
     )
 }
 

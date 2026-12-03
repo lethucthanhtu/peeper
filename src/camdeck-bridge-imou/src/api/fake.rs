@@ -3,9 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageCard, StorageState};
+use camdeck_bridge::proto::methods::{
+    AreaKind, DetectionAreaValue, SettingKey, SettingValue, StorageCard, StorageState,
+};
 use secrecy::SecretString;
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -53,6 +55,7 @@ struct CameraSettingsState {
     vehicle_detection: bool,
     status_led: bool,
     tracking: bool,
+    area: DetectionAreaValue,
 }
 
 impl Default for CameraSettingsState {
@@ -66,6 +69,14 @@ impl Default for CameraSettingsState {
             vehicle_detection: false,
             status_led: true,
             tracking: false,
+            // 18 rows of 22 cells, all watched.
+            area: DetectionAreaValue::from_row_masks(
+                AreaKind::Motion,
+                18,
+                22,
+                &[(1 << 22) - 1; 18],
+            )
+            .unwrap_or_else(|| unreachable!("a valid grid")),
         }
     }
 }
@@ -77,6 +88,12 @@ pub struct FakeApi {
     collections: Mutex<HashMap<String, Vec<CloudPreset>>>,
     alarms: Mutex<Vec<CloudAlarm>>,
     reboots: Mutex<Vec<String>>,
+    /// `region` strings sent to the alarm region write, in order.
+    area_writes: Mutex<Vec<String>>,
+    /// When set, area writes succeed but the camera keeps its old area.
+    ignore_area_writes: AtomicBool,
+    /// When set, reading the area fails.
+    fail_area_reads: AtomicBool,
 }
 
 impl FakeApi {
@@ -127,7 +144,29 @@ impl FakeApi {
             collections: Mutex::new(collections),
             alarms: Mutex::new(alarms),
             reboots: Mutex::new(Vec::new()),
+            area_writes: Mutex::new(Vec::new()),
+            ignore_area_writes: AtomicBool::new(false),
+            fail_area_reads: AtomicBool::new(false),
         }
+    }
+
+    /// `region` strings written to the alarm region, oldest first.
+    #[must_use]
+    pub fn area_writes(&self) -> Vec<String> {
+        self.area_writes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Makes area writes succeed without changing the area, like a camera that ignores them.
+    pub fn ignore_area_writes(&self) {
+        self.ignore_area_writes.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes area reads fail with a vendor error.
+    pub fn fail_area_reads(&self) {
+        self.fail_area_reads.store(true, Ordering::SeqCst);
     }
 
     /// Serials that received a reboot, oldest first.
@@ -288,6 +327,13 @@ impl CloudApi for FakeApi {
                 SettingKey::VehicleDetection => Ok(SettingValue::Switch(state.vehicle_detection)),
                 SettingKey::StatusLed => Ok(SettingValue::Switch(state.status_led)),
                 SettingKey::Tracking => Ok(SettingValue::Switch(state.tracking)),
+                SettingKey::DetectionArea if self.fail_area_reads.load(Ordering::SeqCst) => {
+                    Err(ApiError::Vendor {
+                        code: "OP1009".into(),
+                        msg: "fake read failure".into(),
+                    })
+                }
+                SettingKey::DetectionArea => Ok(SettingValue::Area(state.area.clone())),
                 _ => Err(ApiError::NotSupported),
             }
         })
@@ -337,6 +383,18 @@ impl CloudApi for FakeApi {
                 (SettingKey::Tracking, SettingValue::Switch(v)) => {
                     state.tracking = *v;
                     Ok(SettingValue::Switch(*v))
+                }
+                (SettingKey::DetectionArea, SettingValue::Area(a)) => {
+                    let region = crate::settings::region_string(a)
+                        .ok_or_else(|| ApiError::Protocol("alarm region is too wide".into()))?;
+                    self.area_writes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(region);
+                    if !self.ignore_area_writes.load(Ordering::SeqCst) {
+                        state.area = a.clone();
+                    }
+                    Ok(SettingValue::Area(a.clone()))
                 }
                 _ => Err(ApiError::NotSupported),
             }

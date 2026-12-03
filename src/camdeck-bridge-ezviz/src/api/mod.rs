@@ -21,7 +21,7 @@ pub mod fake;
 pub mod http;
 mod picture_crypto;
 mod region;
-mod wire;
+pub(crate) mod wire;
 
 pub use http::install_crypto_provider;
 
@@ -299,6 +299,24 @@ pub struct CloudControls {
     pub image_flip_iot: bool,
     /// Defence mode: group switchDefenceMode endpoint available.
     pub defence_mode: bool,
+    /// Motion detection area editing. No `supportExt` key is known for it, so it
+    /// follows motion sensitivity (key 61); see `docs/recon/detection-area.md`.
+    pub detection_area: bool,
+}
+
+/// A motion detection area as the legacy `queryMotionDetectArea` call returns it:
+/// `height` rows of `width` cells, one bitmask per row with the left column in the
+/// highest of the `width` bits (assumed; see `docs/recon/detection-area.md`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudArea {
+    /// Columns.
+    pub width: u8,
+    /// Rows.
+    pub height: u8,
+    /// One mask per row, top row first.
+    pub rows: Vec<u32>,
+    /// The `area` string exactly as the cloud sent it, used to restore a failed write.
+    pub raw: String,
 }
 
 /// A PTZ direction the cloud understands.
@@ -569,6 +587,26 @@ pub trait CloudApi: Send + Sync + 'static {
         level: u8,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         let _ = (s, serial, level);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Reads the motion detection area via `POST /api/device/queryMotionDetectArea`.
+    fn motion_area<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<CloudArea, ApiError>> {
+        let _ = (s, serial);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Writes the motion detection area (`area` string, same encoding as the read) via
+    /// `POST /api/device/configMotionDetectArea`.
+    fn set_motion_area<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        area: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, area);
         Box::pin(async { Err(ApiError::NotSupported) })
     }
     /// Reads `STATUS.optionals`, `FEATURE_INFO`, and `SWITCH` for one camera.

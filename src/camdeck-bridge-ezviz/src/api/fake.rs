@@ -14,10 +14,11 @@ use camdeck_bridge::proto::methods::SecretValue;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
+use super::wire::{motion_area_string, parse_motion_area};
 use super::{
-    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudControls, CloudDevice,
-    CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState, CloudSwitch,
-    CloudVideo, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudControls,
+    CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState,
+    CloudSwitch, CloudVideo, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -99,6 +100,9 @@ pub struct FakeDevice {
     /// Starting motion sensitivity (`1..=6`), if supported.
     #[serde(default)]
     pub detection_sensitivity: Option<u8>,
+    /// Starting motion area as `(width, height, row masks)`, if supported.
+    #[serde(default)]
+    pub motion_area: Option<(u8, u8, Vec<u32>)>,
     /// Starting human detection state, if supported.
     #[serde(default)]
     pub human_detection: Option<bool>,
@@ -300,6 +304,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             alarm_light: true,
             image_flip: true,
             detection_sensitivity: Some(3),
+            motion_area: Some((22, 18, vec![(1 << 22) - 1; 18])),
             human_detection: Some(true),
             vehicle_detection: None,
             night_vision_model: Some(2),
@@ -335,6 +340,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             alarm_light: false,
             image_flip: false,
             detection_sensitivity: None,
+            motion_area: None,
             human_detection: None,
             vehicle_detection: None,
             night_vision_model: None,
@@ -448,6 +454,18 @@ pub enum FakeCall {
         /// Level 1..=6.
         level: u8,
     },
+    /// `motion_area`.
+    MotionArea {
+        /// Camera serial.
+        serial: String,
+    },
+    /// `set_motion_area`.
+    SetMotionArea {
+        /// Camera serial.
+        serial: String,
+        /// The `area` form value.
+        area: String,
+    },
     /// `optionals`.
     Optionals {
         /// Camera serial.
@@ -488,6 +506,10 @@ struct State {
     switches: HashMap<(String, u32), bool>,
     /// Current motion sensitivity per serial.
     sensitivity: HashMap<String, u8>,
+    /// Current motion area per serial.
+    motion_area: HashMap<String, CloudArea>,
+    /// When set, the fake accepts motion area writes but keeps the old area.
+    ignore_area_writes: bool,
     /// Current `NightVision_Model` config per serial.
     night_vision: HashMap<String, CloudNightVision>,
     /// Current `Alarm_DetectHumanCar.type` per serial.
@@ -526,6 +548,22 @@ impl FakeApi {
         let sensitivity = devices
             .iter()
             .filter_map(|d| d.detection_sensitivity.map(|v| (d.serial.clone(), v)))
+            .collect();
+        let motion_area = devices
+            .iter()
+            .filter_map(|d| {
+                d.motion_area.as_ref().map(|(w, h, rows)| {
+                    (
+                        d.serial.clone(),
+                        CloudArea {
+                            width: *w,
+                            height: *h,
+                            rows: rows.clone(),
+                            raw: motion_area_string(rows),
+                        },
+                    )
+                })
+            })
             .collect();
         let night_vision = devices
             .iter()
@@ -574,6 +612,8 @@ impl FakeApi {
                 reject_refresh: false,
                 switches,
                 sensitivity,
+                motion_area,
+                ignore_area_writes: false,
                 night_vision,
                 human_detect,
                 vehicle_detect,
@@ -623,6 +663,16 @@ impl FakeApi {
     /// vendor code.
     pub fn fail_controls(&self, code: &str) {
         self.st().fail_controls = Some(code.to_string());
+    }
+
+    /// Makes motion area writes succeed without changing the stored area.
+    pub fn ignore_area_writes(&self) {
+        self.st().ignore_area_writes = true;
+    }
+
+    /// The current motion area of a camera, if it has one.
+    pub fn motion_area_state(&self, serial: &str) -> Option<CloudArea> {
+        self.st().motion_area.get(serial).cloned()
     }
 
     /// The current state of one switch, if the camera has it.
@@ -751,6 +801,7 @@ impl FakeApi {
                     alarm_light: d.alarm_light,
                     image_flip: d.image_flip,
                     detection_sensitivity: d.detection_sensitivity.is_some(),
+                    detection_area: d.motion_area.is_some(),
                     human_detection: d.human_detection.is_some(),
                     vehicle_detection: d.vehicle_detection.is_some(),
                     night_vision_model: d.night_vision_model.is_some(),
@@ -1134,6 +1185,53 @@ impl CloudApi for FakeApi {
                 return Err(ApiError::Protocol("sensitivity must be 1..=6".into()));
             }
             st.sensitivity.insert(serial.to_string(), level);
+            Ok(())
+        })
+    }
+
+    fn motion_area<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+    ) -> BoxFut<'a, Result<CloudArea, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::MotionArea {
+                serial: serial.to_string(),
+            });
+            self.control(&st, s, serial, |d| d.motion_area.is_some())?;
+            st.motion_area
+                .get(serial)
+                .cloned()
+                .ok_or(ApiError::NotSupported)
+        })
+    }
+
+    fn set_motion_area<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        area: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetMotionArea {
+                serial: serial.to_string(),
+                area: area.to_string(),
+            });
+            self.control(&st, s, serial, |d| d.motion_area.is_some())?;
+            if st.ignore_area_writes {
+                return Ok(());
+            }
+            let Some(cur) = st.motion_area.get(serial).cloned() else {
+                return Err(ApiError::NotSupported);
+            };
+            let body = serde_json::json!({
+                "data": {"width": cur.width, "height": cur.height, "area": area}
+            });
+            let new = parse_motion_area(&body)
+                .ok_or_else(|| ApiError::Protocol("bad motion area".into()))?;
+            st.motion_area.insert(serial.to_string(), new);
             Ok(())
         })
     }

@@ -41,7 +41,7 @@ use crate::stream::{HelperCmd, StreamManager};
 
 /// The newest protocol version this bridge speaks. 1.1 adds the `audio` capability; a core
 /// that offers only 1.0 is answered with 1.0 and ignores the extra field.
-pub const PROTOCOL_VERSION: &str = "1.2";
+pub const PROTOCOL_VERSION: &str = "1.3";
 /// The only login flow this bridge offers.
 const LOGIN_FLOW: &str = "user_input";
 
@@ -147,7 +147,8 @@ fn capabilities() -> Value {
         "vehicleDetection": true,
         "tracking": true,
         "deviceSettings": {"reboot": true, "storage": true, "statusLed": true},
-        "clipExport": true
+        "clipExport": true,
+        "detectionArea": true
     })
 }
 
@@ -451,9 +452,10 @@ mod tests {
     #[tokio::test]
     async fn initialize_picks_the_highest_common_version() {
         for (offer, want) in [
+            (json!(["1.3", "1.2", "1.1", "1.0"]), "1.3"),
             (json!(["1.2", "1.1", "1.0"]), "1.2"),
             (json!(["1.1", "1.0"]), "1.1"),
-            (json!(["1.3", "1.0"]), "1.2"),
+            (json!(["1.4", "1.0"]), "1.3"),
             (json!(["1.0"]), "1.0"),
         ] {
             let r = initialize(json!({"protocolVersions": offer})).await;
@@ -467,7 +469,7 @@ mod tests {
         assert_eq!(r["error"]["code"], INCOMPATIBLE);
         assert_eq!(
             r["error"]["data"]["supported"],
-            json!(["1.2", "1.1", "1.0"])
+            json!(["1.3", "1.2", "1.1", "1.0"])
         );
         let r = initialize(json!({})).await;
         assert_eq!(r["error"]["code"], INVALID_PARAMS);
@@ -518,6 +520,7 @@ mod tests {
             "humanDetection",
             "vehicleDetection",
             "tracking",
+            "detectionArea",
         ] {
             assert_eq!(c[flag], true, "{flag}");
         }

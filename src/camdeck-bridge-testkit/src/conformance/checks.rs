@@ -28,7 +28,7 @@ const OVERSIZE: usize = 5 * 1024 * 1024;
 const UNKNOWN_FEATURE: &str = "x-conformance-unknown";
 
 /// How many checks [`checks`] returns.
-pub const CHECK_COUNT: usize = 16;
+pub const CHECK_COUNT: usize = 17;
 
 /// The checks, in order.
 pub fn checks() -> [Check; CHECK_COUNT] {
@@ -112,6 +112,11 @@ pub fn checks() -> [Check; CHECK_COUNT] {
             n: 16,
             name: "audio",
             run: |c| Box::pin(audio(c)),
+        },
+        Check {
+            n: 17,
+            name: "detection area",
+            run: |c| Box::pin(detection_area(c)),
         },
     ]
 }
@@ -883,7 +888,7 @@ async fn features(ctx: &Ctx) -> CheckResult {
     let mut summary = Vec::new();
     for offer in [vec![m::FEATURE_SETTINGS, UNKNOWN_FEATURE], Vec::new()] {
         let mut bridge = ctx.spawn()?;
-        let mut params = initialize_params(&["1.2", "1.1", "1.0"], bridge.data_dir());
+        let mut params = initialize_params(&["1.3", "1.2", "1.1", "1.0"], bridge.data_dir());
         if !offer.is_empty() {
             params["features"] = json!(offer);
         }
@@ -1019,9 +1024,100 @@ async fn audio(ctx: &Ctx) -> CheckResult {
     ))
 }
 
+/// The `detectionArea` value of a `settings.get`/`settings.set` result, validated.
+fn area_of(result: &Value) -> Result<m::DetectionAreaValue, String> {
+    if result.get("key").and_then(Value::as_str) != Some("detectionArea") {
+        return Err(format!("result key is not detectionArea: {result}"));
+    }
+    let area: m::DetectionAreaValue = result
+        .get("value")
+        .cloned()
+        .ok_or("result has no value")
+        .and_then(|v| serde_json::from_value(v).map_err(|_| "value is not an area"))?;
+    if !area.is_valid() {
+        return Err(format!(
+            "area {}x{} with {} cells is invalid",
+            area.rows,
+            area.cols,
+            area.cells.len()
+        ));
+    }
+    Ok(area)
+}
+
+/// Check 17 (v1.3), for bridges with the `detectionArea` capability: on a device without
+/// it, `settings.get detectionArea` yields −32010.
+/// With it, the area reads back valid, a write of the wrong size yields −32602, and the
+/// area is unchanged afterwards (no partial write).
+async fn detection_area(ctx: &Ctx) -> CheckResult {
+    let mut s = logged_in(ctx).await?;
+    if !has_cap(&s.capabilities, "detectionArea") {
+        return Ok("not applicable: the bridge has no detectionArea capability".into());
+    }
+    let mut summary = Vec::new();
+    for device in s.devices.clone() {
+        let id = device_id(&device);
+        let caps = device.get("capabilities").cloned().unwrap_or_default();
+        let get = json!({"deviceId": id, "key": "detectionArea"});
+        if !has_cap(&caps, "detectionArea") {
+            s.bridge
+                .call_err(m::SETTINGS_GET, get, codes::NOT_SUPPORTED.into())
+                .await
+                .map_err(|e| format!("{id}: {e}"))?;
+            summary.push(format!("{id} -32010"));
+            continue;
+        }
+        let before = area_of(&s.bridge.call(m::SETTINGS_GET, get.clone()).await?)
+            .map_err(|e| format!("{id}: {e}"))?;
+        let rows = if before.rows < m::AREA_MAX_DIM {
+            before.rows + 1
+        } else {
+            before.rows - 1
+        };
+        let wrong = json!({
+            "kind": before.kind,
+            "rows": rows,
+            "cols": before.cols,
+            "cells": "1".repeat(usize::from(rows) * usize::from(before.cols)),
+        });
+        s.bridge
+            .call_err(
+                m::SETTINGS_SET,
+                json!({"deviceId": id, "key": "detectionArea", "value": wrong}),
+                codes::INVALID_PARAMS.into(),
+            )
+            .await
+            .map_err(|e| format!("{id} wrong-size write: {e}"))?;
+        let after = area_of(&s.bridge.call(m::SETTINGS_GET, get).await?)
+            .map_err(|e| format!("{id}: {e}"))?;
+        if after != before {
+            return Err(format!("{id}: a refused write changed the area"));
+        }
+        summary.push(format!("{id} {}x{} kept", before.rows, before.cols));
+    }
+    if summary.is_empty() {
+        return Ok("not applicable: no devices".into());
+    }
+    Ok(summary.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn area_of_validates_the_result() {
+        let ok = json!({"key": "detectionArea",
+            "value": {"kind": "motion", "rows": 1, "cols": 2, "cells": "10"}});
+        assert_eq!(area_of(&ok).unwrap().cells, "10");
+        for bad in [
+            json!({"key": "privacy", "value": true}),
+            json!({"key": "detectionArea", "value": {"kind": "motion", "rows": 1, "cols": 2, "cells": "1"}}),
+            json!({"key": "detectionArea", "value": 3}),
+        ] {
+            assert!(area_of(&bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn checks_are_numbered_in_order() {

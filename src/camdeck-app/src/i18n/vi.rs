@@ -560,5 +560,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrSize => "Bộ cài tải về có kích thước sai.",
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
         Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
+
+        // Detection area
+        Key::AreaGroup => "Vùng phát hiện",
+        Key::AreaShow => "Hiện vùng phát hiện",
+        Key::AreaShowTip => "Vẽ các ô camera theo dõi lên hình.",
+        Key::AreaEdit => "Sửa vùng phát hiện…",
+        Key::AreaReadOnlyHint => "Camera này chỉ cho Peeper đọc vùng phát hiện.",
+        Key::AreaHelp => {
+            "Kéo trên hình để đánh dấu hoặc bỏ đánh dấu ô. Chỉ ô được đánh dấu mới báo động."
+        }
+        Key::AreaHumanZone => "Vùng này dùng cho phát hiện người.",
+        Key::AreaCells => "Đã đánh dấu {on} / {total} ô",
+        Key::AreaSelectAll => "Chọn tất cả",
+        Key::AreaClear => "Xóa hết",
+        Key::AreaLoading => "Đang đọc vùng từ camera…",
+        Key::AreaSaving => "Đang lưu vào camera…",
+        Key::AreaSaved => "Đã lưu vào camera.",
+        Key::AreaReadFailed => "Không đọc được vùng phát hiện: {error}",
+        Key::AreaSaveFailed => "Không lưu được: {error}. Camera giữ vùng cũ.",
+        Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
+        Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
     }
 }

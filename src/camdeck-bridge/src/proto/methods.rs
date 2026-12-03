@@ -386,6 +386,9 @@ pub struct ControlCaps {
     /// Export a recorded clip to a file.
     #[serde(default, skip_serializing_if = "is_false")]
     pub clip_export: bool,
+    /// Alert detection area, read and written as the `detectionArea` setting (v1.3).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub detection_area: bool,
 }
 
 /// Device housekeeping capabilities (v1.2).
@@ -1201,6 +1204,8 @@ pub enum SettingKey {
     Tracking,
     /// Status LED; a switch.
     StatusLed,
+    /// Alert detection area; an area (v1.3).
+    DetectionArea,
 }
 
 /// The value type a [`SettingKey`] takes.
@@ -1212,6 +1217,8 @@ pub enum SettingType {
     Level,
     /// A short string from a vendor list.
     Mode,
+    /// A [`DetectionAreaValue`] object.
+    Area,
 }
 
 impl SettingKey {
@@ -1221,6 +1228,7 @@ impl SettingKey {
         match self {
             Self::NightVision | Self::DefenceMode => SettingType::Mode,
             Self::DetectionSensitivity => SettingType::Level,
+            Self::DetectionArea => SettingType::Area,
             Self::Privacy
             | Self::Siren
             | Self::AlarmLight
@@ -1247,11 +1255,12 @@ impl SettingKey {
             Self::DefenceMode => caps.defence_mode,
             Self::Tracking => caps.tracking,
             Self::StatusLed => caps.device_settings.as_ref().is_some_and(|d| d.status_led),
+            Self::DetectionArea => caps.detection_area,
         }
     }
 }
 
-/// A setting value. Its JSON type picks the variant: boolean, integer or string.
+/// A setting value. Its JSON type picks the variant: boolean, integer, string or object.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SettingValue {
@@ -1261,6 +1270,90 @@ pub enum SettingValue {
     Level(u32),
     /// A mode.
     Mode(String),
+    /// A detection area (v1.3).
+    Area(DetectionAreaValue),
+}
+
+/// Largest number of rows or columns in a [`DetectionAreaValue`].
+pub const AREA_MAX_DIM: u8 = 64;
+
+/// Which detector a detection area feeds (v1.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AreaKind {
+    /// Pixel-change (motion) detection.
+    Motion,
+    /// Human (person) detection.
+    Human,
+}
+
+/// The `detectionArea` setting value (bp §8.1, v1.3): a `rows` x `cols` grid over the
+/// picture, row 0 at the top and column 0 at the left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectionAreaValue {
+    /// The detector this area feeds.
+    pub kind: AreaKind,
+    /// Grid rows, 1 to 64.
+    pub rows: u8,
+    /// Grid columns, 1 to 64.
+    pub cols: u8,
+    /// `rows * cols` characters of `0` (ignored) or `1` (watched), row-major.
+    pub cells: String,
+}
+
+impl DetectionAreaValue {
+    /// Whether the size is in range and `cells` has exactly `rows * cols` `0`/`1` characters.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        (1..=AREA_MAX_DIM).contains(&self.rows)
+            && (1..=AREA_MAX_DIM).contains(&self.cols)
+            && self.cells.len() == usize::from(self.rows) * usize::from(self.cols)
+            && self.cells.bytes().all(|b| b == b'0' || b == b'1')
+    }
+
+    /// Builds an area from one integer per row where the leftmost column is the highest
+    /// of the `cols` low bits (Hikvision/Dahua style). `None` when `cols > 32`, the size is
+    /// out of range or `masks.len() != rows`. Bits above `cols` are ignored.
+    #[must_use]
+    pub fn from_row_masks(kind: AreaKind, rows: u8, cols: u8, masks: &[u32]) -> Option<Self> {
+        if cols > 32 || masks.len() != usize::from(rows) {
+            return None;
+        }
+        let mut cells = String::with_capacity(usize::from(rows) * usize::from(cols));
+        for m in masks {
+            for c in 0..cols {
+                let bit = u32::from(cols - 1 - c);
+                cells.push(if m >> bit & 1 == 1 { '1' } else { '0' });
+            }
+        }
+        let v = Self {
+            kind,
+            rows,
+            cols,
+            cells,
+        };
+        v.is_valid().then_some(v)
+    }
+
+    /// The inverse of [`Self::from_row_masks`]. `None` when invalid or `cols > 32`.
+    #[must_use]
+    pub fn to_row_masks(&self) -> Option<Vec<u32>> {
+        if !self.is_valid() || self.cols > 32 {
+            return None;
+        }
+        let cols = usize::from(self.cols);
+        Some(
+            self.cells
+                .as_bytes()
+                .chunks(cols)
+                .map(|row| {
+                    row.iter()
+                        .fold(0u32, |acc, &b| (acc << 1) | u32::from(b == b'1'))
+                })
+                .collect(),
+        )
+    }
 }
 
 impl SettingValue {
@@ -1271,6 +1364,7 @@ impl SettingValue {
             Self::Switch(_) => SettingType::Switch,
             Self::Level(_) => SettingType::Level,
             Self::Mode(_) => SettingType::Mode,
+            Self::Area(_) => SettingType::Area,
         }
     }
 }
@@ -1608,5 +1702,69 @@ mod tests {
         );
         let back: PtzPointParams = serde_json::from_value(v).unwrap();
         assert_eq!(back, p);
+    }
+
+    #[test]
+    fn detection_area_value_wire_shape_and_validation() {
+        let v: SettingValue =
+            serde_json::from_str(r#"{"kind":"motion","rows":2,"cols":3,"cells":"110001"}"#)
+                .unwrap();
+        let SettingValue::Area(a) = &v else {
+            panic!("an object is an area");
+        };
+        assert!(a.is_valid());
+        assert_eq!(v.value_type(), SettingType::Area);
+        assert_eq!(SettingKey::DetectionArea.value_type(), SettingType::Area);
+        let back = serde_json::to_value(&v).unwrap();
+        assert_eq!(back["kind"], "motion");
+        let key: SettingKey = serde_json::from_str(r#""detectionArea""#).unwrap();
+        assert_eq!(key, SettingKey::DetectionArea);
+
+        let bad = |rows, cols, cells: &str| DetectionAreaValue {
+            kind: AreaKind::Human,
+            rows,
+            cols,
+            cells: cells.into(),
+        };
+        assert!(!bad(0, 1, "").is_valid());
+        assert!(!bad(65, 1, &"0".repeat(65)).is_valid());
+        assert!(!bad(1, 2, "1").is_valid());
+        assert!(!bad(1, 2, "12").is_valid());
+        assert!(bad(1, 2, "01").is_valid());
+        assert!(
+            serde_json::from_str::<SettingValue>(r#"{"kind":"car","rows":1,"cols":1,"cells":"1"}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn detection_area_flag_gates_the_key() {
+        let mut caps = ControlCaps::default();
+        assert!(!SettingKey::DetectionArea.supported_by(&caps));
+        assert!(
+            serde_json::to_value(&caps)
+                .unwrap()
+                .get("detectionArea")
+                .is_none()
+        );
+        caps.detection_area = true;
+        assert!(SettingKey::DetectionArea.supported_by(&caps));
+        assert_eq!(serde_json::to_value(&caps).unwrap()["detectionArea"], true);
+    }
+
+    #[test]
+    fn row_masks_put_the_left_column_in_the_high_bit() {
+        // 22 columns: 0x3FFFFF is a full row; 0x200000 is only the leftmost cell.
+        let a =
+            DetectionAreaValue::from_row_masks(AreaKind::Motion, 2, 22, &[0x3F_FFFF, 0x20_0000])
+                .unwrap();
+        assert_eq!(&a.cells[..22], "1".repeat(22));
+        assert_eq!(&a.cells[22..], format!("1{}", "0".repeat(21)));
+        assert_eq!(a.to_row_masks().unwrap(), vec![0x3F_FFFF, 0x20_0000]);
+        // Bits above the column count are ignored.
+        let b = DetectionAreaValue::from_row_masks(AreaKind::Motion, 1, 2, &[0xFFFF_FFFE]).unwrap();
+        assert_eq!(b.cells, "10");
+        assert!(DetectionAreaValue::from_row_masks(AreaKind::Motion, 2, 22, &[1]).is_none());
+        assert!(DetectionAreaValue::from_row_masks(AreaKind::Motion, 1, 33, &[1]).is_none());
     }
 }

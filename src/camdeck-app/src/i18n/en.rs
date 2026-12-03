@@ -570,5 +570,26 @@ pub fn lookup(key: Key) -> &'static str {
             "The downloaded installer does not match its checksum and was deleted."
         }
         Key::UpdateErrIo => "Could not save or start the installer: {detail}",
+
+        // Detection area
+        Key::AreaGroup => "Detection area",
+        Key::AreaShow => "Show detection area",
+        Key::AreaShowTip => "Draw the cells the camera watches over the picture.",
+        Key::AreaEdit => "Edit detection area…",
+        Key::AreaReadOnlyHint => "This camera only lets Peeper read its area.",
+        Key::AreaHelp => {
+            "Drag over the picture to mark or unmark cells. Alerts come only from marked cells."
+        }
+        Key::AreaHumanZone => "This area is used for human detection.",
+        Key::AreaCells => "{on} of {total} cells marked",
+        Key::AreaSelectAll => "Select all",
+        Key::AreaClear => "Clear",
+        Key::AreaLoading => "Reading the area from the camera…",
+        Key::AreaSaving => "Saving to the camera…",
+        Key::AreaSaved => "Saved to the camera.",
+        Key::AreaReadFailed => "Couldn't read the detection area: {error}",
+        Key::AreaSaveFailed => "Couldn't save: {error}. The camera keeps its previous area.",
+        Key::AreaEmptyWarn => "No cells marked: the camera won't alert on motion.",
+        Key::AreaNoPicture => "No picture yet: the grid is shown on a blank frame.",
     }
 }

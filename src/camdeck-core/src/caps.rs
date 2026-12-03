@@ -309,7 +309,8 @@ pub struct EventCaps {
     pub kinds: Vec<EventKind>,
 }
 
-/// Capability v2 flags (ADR-0018). All false by default; the LAN provider reports none.
+/// Capability v2 flags (ADR-0018). All false by default; the LAN provider reports only
+/// a read-only `detection_area`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControlCaps {
     pub privacy: bool,
@@ -326,6 +327,11 @@ pub struct ControlCaps {
     pub tracking: bool,
     pub device_settings: Option<DeviceSettingsCaps>,
     pub clip_export: bool,
+    /// The alert detection area can be read and written ([`crate::traits::DetectionAreas`]).
+    pub detection_area: bool,
+    /// With `detection_area`: the area can only be read (ONVIF cameras); writes are
+    /// `NotSupported` and the app offers no editor.
+    pub detection_area_read_only: bool,
 }
 
 /// Minimum motion detection sensitivity level (brand-agnostic 1..=6 scale).

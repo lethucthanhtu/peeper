@@ -109,6 +109,8 @@ pub struct MoreMenu {
     pub live_quality: bool,
     /// Local detection is on, so the per-camera Detection section applies (ADR-0025).
     pub detect: bool,
+    /// The camera shows (and maybe lets Peeper edit) its detection area.
+    pub area: Option<super::detection_area::AreaOffer>,
 }
 
 impl MoreMenu {
@@ -120,6 +122,7 @@ impl MoreMenu {
             device: false,
             live_quality: false,
             detect: false,
+            area: None,
         }
     }
 
@@ -131,6 +134,7 @@ impl MoreMenu {
             || self.device
             || self.live_quality
             || self.detect
+            || self.area.is_some()
     }
 }
 
@@ -207,6 +211,10 @@ pub fn show_sized(
             if slider.changed() {
                 out.push(Msg::SetVolume(id.clone(), pct / 100.0));
             }
+        }
+        if let Some(offer) = menu.area {
+            next(ui);
+            out.extend(super::detection_area::menu_section(ui, state, id, offer));
         }
         if menu.device {
             next(ui);
@@ -377,6 +385,7 @@ mod tests {
             device: false,
             live_quality: false,
             detect: false,
+            area: None,
         };
         assert!(quick.shown());
         let det = MoreMenu {
@@ -389,6 +398,7 @@ mod tests {
             device: false,
             live_quality: false,
             detect: false,
+            area: None,
         };
         assert!(det.shown());
         let device = MoreMenu {
@@ -406,6 +416,11 @@ mod tests {
             ..MoreMenu::audio(TileAudio::None)
         };
         assert!(detect.shown());
+        let area = MoreMenu {
+            area: Some(super::super::detection_area::AreaOffer::ReadOnly),
+            ..MoreMenu::audio(TileAudio::None)
+        };
+        assert!(area.shown());
     }
 
     fn full_menu() -> MoreMenu {
@@ -422,6 +437,7 @@ mod tests {
             device: true,
             live_quality: true,
             detect: true,
+            area: Some(super::super::detection_area::AreaOffer::Editable),
         }
     }
 

@@ -27,6 +27,7 @@ use camdeck_media::session::StateKind;
 
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
 use crate::clip::{ClipMsg, ClipOut};
+use crate::detection_area::{AreaMsg, AreaOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
@@ -395,6 +396,8 @@ pub enum Msg {
     Quick(crate::quick::QuickMsg),
     /// Detection and night vision settings of a tile.
     CamSettings(crate::cam_settings::CamSettingsMsg),
+    /// The detection area overlay and editor of a tile.
+    Area(AreaMsg),
     /// The device sheet of a tile: storage and restart.
     Maint(crate::maintenance::MaintMsg),
     Recording(DeviceId, RecordEvent),
@@ -574,6 +577,10 @@ pub enum Effect {
     CamSettingsRead(DeviceId),
     /// Set a detection or night-vision setting; `u64` tags the result.
     CamSettingsSet(DeviceId, CameraSettingKey, CameraSettingValue, u64),
+    /// Read the detection area of a device.
+    AreaRead(DeviceId),
+    /// Write a whole detection area; `u64` tags the result.
+    AreaSet(DeviceId, camdeck_core::area::DetectionArea, u64),
     /// Read the storage cards of a device.
     MaintStorage(DeviceId),
     /// Restart a device.
@@ -694,6 +701,7 @@ pub struct AppState {
     pub talk: crate::talk::TalkState,
     pub quick: crate::quick::QuickState,
     pub cam_settings: crate::cam_settings::CamSettingsState,
+    pub area: crate::detection_area::AreaState,
     pub maint: crate::maintenance::MaintState,
     pub clip: crate::clip::ClipState,
     pub notifications: NotificationCenter,
@@ -749,6 +757,7 @@ impl AppState {
             talk: crate::talk::TalkState::default(),
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),
+            area: crate::detection_area::AreaState::default(),
             maint: crate::maintenance::MaintState::default(),
             clip: crate::clip::ClipState::default(),
             notifications: NotificationCenter::default(),
@@ -949,6 +958,15 @@ fn cam_settings_effects(state: &mut AppState, out: Vec<CamSettingsOut>) -> Vec<E
     fx
 }
 
+fn area_effects(out: Vec<AreaOut>) -> Vec<Effect> {
+    out.into_iter()
+        .map(|o| match o {
+            AreaOut::Read(id) => Effect::AreaRead(id),
+            AreaOut::Set(id, area, seq) => Effect::AreaSet(id, area, seq),
+        })
+        .collect()
+}
+
 fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
     let mut fx = Vec::new();
     for o in out {
@@ -1061,6 +1079,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.talk.forget(&id);
                 state.quick.forget(&id);
                 state.cam_settings.forget(&id);
+                state.area.forget(&id);
                 state.maint.forget(&id);
                 fx.push(Effect::StopTile(id.clone()));
             }
@@ -1078,6 +1097,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.talk.forget(&id);
             state.quick.forget(&id);
             state.cam_settings.forget(&id);
+            state.area.forget(&id);
             state.maint.forget(&id);
             vec![
                 Effect::SaveConfig,
@@ -1114,6 +1134,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.talk.forget(&id);
             state.quick.forget(&id);
             state.cam_settings.forget(&id);
+            state.area.forget(&id);
             state.maint.forget(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
@@ -1641,6 +1662,19 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             let out = state.cam_settings.update(m);
             cam_settings_effects(state, out)
+        }
+        Msg::Area(m) => {
+            let known = match &m {
+                AreaMsg::Toggle(id)
+                | AreaMsg::Read(id, _)
+                | AreaMsg::Edit(id)
+                | AreaMsg::Saved(id, ..) => state.camera(id).is_some(),
+                AreaMsg::Paint { .. } | AreaMsg::Fill(_) | AreaMsg::Save | AreaMsg::Close => true,
+            };
+            if !known {
+                return Vec::new();
+            }
+            area_effects(state.area.update(m))
         }
         Msg::Maint(m) => {
             let known = match &m {
@@ -3269,6 +3303,29 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(st.settings.system_title_bar);
         assert!(st.to_config().ui.system_title_bar);
+    }
+
+    #[test]
+    fn area_messages_reach_the_editor_and_drop_unknown_cameras() {
+        use camdeck_core::area::{DetectionArea, DetectionZone};
+
+        let id = DeviceId::lan("cam-area");
+        let mut st = state_with(&id);
+        let fx = update(&mut st, Msg::Area(AreaMsg::Edit(id.clone())));
+        assert!(matches!(fx.as_slice(), [Effect::AreaRead(d)] if d == &id));
+        let area = DetectionArea::new(DetectionZone::Motion, 2, 2).unwrap();
+        update(&mut st, Msg::Area(AreaMsg::Read(id.clone(), Ok(area))));
+        update(&mut st, Msg::Area(AreaMsg::Fill(true)));
+        let fx = update(&mut st, Msg::Area(AreaMsg::Save));
+        assert!(
+            matches!(fx.as_slice(), [Effect::AreaSet(d, a, 1)] if d == &id && a.active_count() == 4)
+        );
+        // Removing the camera closes its editor.
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.area.editor().is_none());
+        let gone = DeviceId::lan("gone");
+        assert!(update(&mut st, Msg::Area(AreaMsg::Toggle(gone.clone()))).is_empty());
+        assert!(!st.area.shown(&gone));
     }
 
     #[test]

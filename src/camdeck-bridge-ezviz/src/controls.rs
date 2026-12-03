@@ -8,6 +8,9 @@
 //!   matches the camera after its alarm stops.
 //! - Image flip reads back real state via IoT `VideoAdjustment.ImageFlip` when reported,
 //!   otherwise falls back to `CENTER/mirror` with last-sent state.
+//! - The motion detection area uses the legacy `queryMotionDetectArea` /
+//!   `configMotionDetectArea` calls; writes are fail-safe (see [`Controls::set`]).
+//!   Vendor details: `docs/recon/detection-area.md`.
 //!
 //! Vendor details: `docs/recon/ezviz-quick-controls.md`.
 
@@ -16,15 +19,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{
-    ControlCaps, DeviceSettingsCaps, SettingKey, SettingResult, SettingValue,
+    AreaKind, ControlCaps, DetectionAreaValue, DeviceSettingsCaps, SettingKey, SettingResult,
+    SettingValue,
 };
 use camdeck_bridge_sdk::{RpcError, invalid_params, not_supported};
 use serde_json::json;
 use tokio::time::Instant;
 
+use crate::api::wire::motion_area_string;
 use crate::api::{
-    ApiError, BoxFut, CloudApi, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch,
-    Session,
+    ApiError, BoxFut, CloudApi, CloudArea, CloudControls, CloudNightVision, CloudOptionals,
+    CloudSwitch, Session,
 };
 use crate::session::{Accounts, rpc_err};
 
@@ -98,6 +103,7 @@ pub fn caps(c: &CloudControls) -> ControlCaps {
         }),
         // Every camera has SD playback, which the app remuxes into a clip.
         clip_export: true,
+        detection_area: c.detection_area,
         ..ControlCaps::default()
     }
 }
@@ -139,6 +145,34 @@ fn check(
         }
         _ => Ok(()),
     }
+}
+
+/// Reads the camera's motion area.
+async fn motion_area(accounts: &Accounts, serial: &str) -> Result<CloudArea, RpcError> {
+    accounts
+        .on_camera(serial, |api, s, serial| {
+            Box::pin(async move { api.motion_area(&s, &serial).await })
+        })
+        .await
+        .map_err(|e| rpc_err(&e))
+}
+
+/// The wire value for a cloud area; a grid the protocol cannot carry is a vendor error.
+fn area_value(a: &CloudArea) -> Result<DetectionAreaValue, RpcError> {
+    DetectionAreaValue::from_row_masks(AreaKind::Motion, a.height, a.width, &a.rows).ok_or_else(
+        || {
+            rpc_err(&ApiError::Protocol(
+                "motion area does not fit the protocol".into(),
+            ))
+        },
+    )
+}
+
+fn area_result(a: &CloudArea) -> Result<SettingResult, RpcError> {
+    Ok(SettingResult {
+        key: SettingKey::DetectionArea,
+        value: SettingValue::Area(area_value(a)?),
+    })
 }
 
 fn switch_result(key: SettingKey, on: bool) -> SettingResult {
@@ -337,6 +371,7 @@ impl Controls {
                     value: SettingValue::Mode(mode),
                 })
             }
+            SettingKey::DetectionArea => area_result(&motion_area(accounts, serial).await?),
             SettingKey::DefenceMode => {
                 // Defence mode is not readable from device-level APIs; it's group-based
                 // Return the last set value or default to Off
@@ -348,6 +383,10 @@ impl Controls {
     }
 
     /// `settings.set`; returns the value now in effect.
+    ///
+    /// The detection area is written fail-safe: the current area is read first and the
+    /// new one must have its size; after the write it is read back, and on a mismatch the
+    /// original is written back and an error is returned.
     pub async fn set(
         &self,
         accounts: &Accounts,
@@ -402,6 +441,9 @@ impl Controls {
                     self.lock().entry(serial.to_string()).or_default().flipped = on;
                 }
                 Ok(switch_result(key, on))
+            }
+            (SettingKey::DetectionArea, SettingValue::Area(want)) => {
+                self.set_area(accounts, serial, want).await
             }
             (SettingKey::DetectionSensitivity, &SettingValue::Level(level)) => {
                 if !(1..=6).contains(&level) {
@@ -521,6 +563,54 @@ impl Controls {
         }
     }
 
+    async fn set_area(
+        &self,
+        accounts: &Accounts,
+        serial: &str,
+        want: &DetectionAreaValue,
+    ) -> Result<SettingResult, RpcError> {
+        if want.kind != AreaKind::Motion {
+            return Err(invalid_params("EZVIZ cameras only take a motion area"));
+        }
+        if !want.is_valid() {
+            return Err(invalid_params("detectionArea size or cells are invalid"));
+        }
+        let before = motion_area(accounts, serial).await?;
+        if (want.rows, want.cols) != (before.height, before.width) {
+            return Err(invalid_params(format!(
+                "detectionArea must be {} rows by {} columns on this camera",
+                before.height, before.width
+            )));
+        }
+        let masks = want
+            .to_row_masks()
+            .ok_or_else(|| invalid_params("detectionArea is too wide"))?;
+        let area = motion_area_string(&masks);
+        self.write_area(accounts, serial, area).await?;
+        let after = motion_area(accounts, serial).await?;
+        if after.rows == masks && after.width == before.width && after.height == before.height {
+            return area_result(&after);
+        }
+        // The camera kept something else: put the original back so nothing is half-applied.
+        let _ = self.write_area(accounts, serial, before.raw.clone()).await;
+        Err(rpc_err(&ApiError::Protocol(
+            "the camera did not keep the new detection area; the old one was restored".into(),
+        )))
+    }
+
+    async fn write_area(
+        &self,
+        accounts: &Accounts,
+        serial: &str,
+        area: String,
+    ) -> Result<(), RpcError> {
+        self.call(accounts, serial, move |api, s, serial| {
+            let area = area.clone();
+            Box::pin(async move { api.set_motion_area(&s, &serial, &area).await })
+        })
+        .await
+    }
+
     async fn call<F>(&self, accounts: &Accounts, serial: &str, op: F) -> Result<(), RpcError>
     where
         F: Fn(Arc<dyn CloudApi>, Session, String) -> BoxFut<'static, Result<(), ApiError>>,
@@ -572,8 +662,10 @@ mod tests {
             smart_fill_light: false,
             image_flip_iot: false,
             defence_mode: false,
+            detection_area: true,
         });
         assert!(c.privacy && c.tracking && c.siren);
+        assert!(c.detection_area);
         assert!(!c.alarm_light && !c.image_flip);
         assert!(c.detection_sensitivity && c.human_detection && !c.vehicle_detection);
         assert!(c.night_vision);

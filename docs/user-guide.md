@@ -22,6 +22,7 @@ switch to English under [Settings](#settings).
 - [Playback and clips](#playback-and-clips)
 - [Audio and push-to-talk](#audio-and-push-to-talk)
 - [Quick controls](#quick-controls)
+- [Detection area](#detection-area)
 - [Device sheet](#device-sheet)
 - [Notifications](#notifications)
 - [Gamepad](#gamepad)
@@ -338,6 +339,26 @@ supports are shown.
 | **Live quality** | **Auto**, **Smooth** or **HD**. |
 
 If the camera rejects a change you see **Couldn't change the setting**.
+
+## Detection area
+
+The detection area is the part of the picture where the camera watches for motion. Only
+motion in marked cells raises an alert. The **Detection area** section of the tile's **More**
+menu appears only when the camera reports an area.
+
+- **Show detection area** draws the marked cells over the picture. The cells follow digital
+  zoom and pan, and stay on in fullscreen.
+- **Edit detection area…** opens the editor. Drag over the picture to mark cells; start the
+  drag on a marked cell to unmark them instead. **Select all** and **Clear** change every cell.
+  The editor counts the marked cells and warns you when none are marked.
+- **Save** writes the whole area to the camera and shows **Saved to the camera.** If the
+  camera refuses, you see **Couldn't save** and the camera keeps its previous area. Your
+  changes stay in the editor so that you can try again. **Cancel** closes the editor without
+  saving.
+
+EZVIZ and Imou cameras can be edited. A LAN camera can only show its area ("This camera only
+lets Peeper read its area."), unless the same camera is also in a signed-in EZVIZ or Imou
+account; Peeper then edits it through that account.
 
 ## Device sheet
 

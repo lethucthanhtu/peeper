@@ -4,9 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
+use camdeck_core::area::DetectionArea;
 use camdeck_core::caps::{
-    AudioCaps, Capabilities, CapabilityKind, Codec, DeviceInfo, LiveCaps, PtzCaps, SnapshotCaps,
-    StreamId, StreamInfo,
+    AudioCaps, Capabilities, CapabilityKind, Codec, ControlCaps, DeviceInfo, LiveCaps, PtzCaps,
+    SnapshotCaps, StreamId, StreamInfo,
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, PresetKey, SessionId};
@@ -14,8 +15,8 @@ use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore};
 use camdeck_core::source::{RtspUrl, SourceDescriptor};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
-    BoxFuture, Device, DeviceSpec, Image, LiveStream, Preset, Ptz, PtzVelocity, Snapshot,
-    StreamSession,
+    BoxFuture, DetectionAreas, Device, DeviceSpec, Image, LiveStream, Preset, Ptz, PtzVelocity,
+    Snapshot, StreamSession,
 };
 use url::Url;
 
@@ -248,12 +249,12 @@ impl LanDevice {
                 .collect()
         };
 
-        let has_ptz_service = match client.services().await {
-            Ok(s) => s.ptz.is_some(),
+        let (has_ptz_service, has_analytics_service) = match client.services().await {
+            Ok(s) => (s.ptz.is_some(), s.analytics.is_some()),
             Err(e) => {
                 tracing::warn!(step = "services", error = %e, "capability probe step failed");
                 ptz_failed = true;
-                false
+                (false, false)
             }
         };
         let ptz_profile = profiles.iter().find(|p| p.has_ptz);
@@ -298,11 +299,28 @@ impl LanDevice {
             .then_some(SnapshotCaps { device_side: true });
         lock(&self.inner.conn).snapshot = snapshot_url;
 
+        // The cell motion area is only flagged when it actually reads back.
+        let detection_area = match analytics_token(&profiles) {
+            Some(token) if has_analytics_service => match client.cell_motion_area(&token).await {
+                Ok(_) => true,
+                Err(e) => {
+                    tracing::warn!(step = "detection area", error = %e, "capability probe step failed");
+                    false
+                }
+            },
+            _ => false,
+        };
+
         let caps = Capabilities {
             live: Some(LiveCaps { streams }),
             ptz,
             snapshot,
             audio: audio_caps(&profiles),
+            controls: ControlCaps {
+                detection_area,
+                detection_area_read_only: detection_area,
+                ..ControlCaps::default()
+            },
             probed_at: Some(SystemTime::now()),
             ..Capabilities::default()
         };
@@ -525,6 +543,11 @@ fn audio_caps(profiles: &[Profile]) -> Option<AudioCaps> {
     })
 }
 
+/// The first profile's video analytics configuration token.
+fn analytics_token(profiles: &[Profile]) -> Option<String> {
+    profiles.iter().find_map(|p| p.analytics.clone())
+}
+
 fn default_caps(spec: &DeviceSpec) -> Capabilities {
     Capabilities {
         live: Some(LiveCaps {
@@ -577,6 +600,34 @@ impl Device for LanDevice {
             .snapshot
             .is_some_and(|s| s.device_side);
         has.then_some(self as &dyn Snapshot)
+    }
+
+    fn detection_area(&self) -> Option<&dyn DetectionAreas> {
+        let has = lock(&self.inner.caps).controls.detection_area;
+        has.then_some(self as &dyn DetectionAreas)
+    }
+}
+
+/// ONVIF cell motion: read only. Writing needs `ModifyRules` with the whole rule, which
+/// is not done here (see `docs/recon/detection-area.md`).
+impl DetectionAreas for LanDevice {
+    fn get(&self) -> BoxFuture<'_, Result<DetectionArea, Error>> {
+        Box::pin(async move {
+            let client = self.client()?;
+            let profiles = self.profiles(&client).await?;
+            let token = analytics_token(&profiles).ok_or(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })?;
+            client.cell_motion_area(&token).await
+        })
+    }
+
+    fn set(&self, _area: DetectionArea) -> BoxFuture<'_, Result<DetectionArea, Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Other,
+            })
+        })
     }
 }
 
@@ -650,7 +701,7 @@ impl Snapshot for LanDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::{audio_caps, check_host};
+    use super::{analytics_token, audio_caps, check_host};
     use crate::onvif::parse::Profile;
 
     fn profile(has_audio: bool) -> Profile {
@@ -661,7 +712,19 @@ mod tests {
             codec: None,
             has_ptz: false,
             has_audio,
+            analytics: None,
         }
+    }
+
+    #[test]
+    fn analytics_token_is_the_first_profile_with_one() {
+        assert_eq!(analytics_token(&[profile(false)]), None);
+        let mut with = profile(false);
+        with.analytics = Some("VA1".to_owned());
+        assert_eq!(
+            analytics_token(&[profile(true), with]).as_deref(),
+            Some("VA1")
+        );
     }
 
     #[test]

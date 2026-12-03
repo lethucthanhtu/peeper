@@ -6,6 +6,7 @@
 
 use std::time::SystemTime;
 
+use camdeck_core::area::{AREA_MAX_DIM, DetectionArea, DetectionZone};
 use camdeck_core::caps::{CapabilityKind, Codec};
 use camdeck_core::error::Error;
 use camdeck_core::ids::PresetId;
@@ -211,6 +212,8 @@ pub struct Services {
     pub media2: Option<Url>,
     pub media: Option<Url>,
     pub ptz: Option<Url>,
+    /// The Analytics service (cell motion detection rules).
+    pub analytics: Option<Url>,
 }
 
 /// Reads a GetServices or a GetCapabilities response. Malformed input gives no services.
@@ -226,6 +229,9 @@ pub fn parse_services(xml: &[u8]) -> Services {
             Some("http://www.onvif.org/ver20/media/wsdl") => s.media2 = s.media2.or(addr),
             Some("http://www.onvif.org/ver10/media/wsdl") => s.media = s.media.or(addr),
             Some("http://www.onvif.org/ver20/ptz/wsdl") => s.ptz = s.ptz.or(addr),
+            Some("http://www.onvif.org/ver20/analytics/wsdl") => {
+                s.analytics = s.analytics.or(addr);
+            }
             _ => {}
         }
     }
@@ -235,6 +241,9 @@ pub fn parse_services(xml: &[u8]) -> Services {
         }
         if s.ptz.is_none() {
             s.ptz = url(caps.child("PTZ").and_then(|m| m.child("XAddr")));
+        }
+        if s.analytics.is_none() {
+            s.analytics = url(caps.child("Analytics").and_then(|m| m.child("XAddr")));
         }
     }
     s
@@ -249,6 +258,9 @@ pub struct Profile {
     pub has_ptz: bool,
     /// The profile carries an audio source or encoder configuration (the camera has a microphone).
     pub has_audio: bool,
+    /// Token of the profile's video analytics configuration (Media1
+    /// `VideoAnalyticsConfiguration`, Media2 `Configurations/Analytics`).
+    pub analytics: Option<String>,
 }
 
 fn codec(s: &str) -> Option<Codec> {
@@ -289,9 +301,105 @@ pub fn parse_profiles(xml: &[u8]) -> Vec<Profile> {
                 codec: enc.and_then(|e| e.find_text("Encoding")).and_then(codec),
                 has_ptz: p.find("PTZConfiguration").is_some() || p.find("PTZ").is_some(),
                 has_audio: AUDIO_NODES.iter().any(|n| p.find(n).is_some()),
+                analytics: p
+                    .find("VideoAnalyticsConfiguration")
+                    .or_else(|| p.find("Configurations").and_then(|c| c.child("Analytics")))
+                    .and_then(|a| a.attr("token"))
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned),
             })
         })
         .collect()
+}
+
+/// Whether a `Type` attribute (`tt:CellMotionEngine`) names this type, ignoring the prefix.
+fn is_type(n: &Node, name: &str) -> bool {
+    n.attr("Type")
+        .is_some_and(|t| t.rsplit(':').next() == Some(name))
+}
+
+fn no_cell_motion() -> Error {
+    Error::Protocol("the camera reports no cell motion detection".into())
+}
+
+/// `(rows, columns)` of the `CellMotionEngine` module's `CellLayout` in a
+/// GetAnalyticsModules response.
+pub fn parse_cell_layout(xml: &[u8]) -> Result<(u8, u8), Error> {
+    let root = parse_tree(xml)?;
+    let module = root
+        .all("AnalyticsModule")
+        .into_iter()
+        .find(|m| is_type(m, "CellMotionEngine"))
+        .ok_or_else(no_cell_motion)?;
+    let layout = module.find("CellLayout").ok_or_else(no_cell_motion)?;
+    let dim = |name: &str| {
+        layout
+            .attr(name)
+            .and_then(|v| v.trim().parse::<u8>().ok())
+            .filter(|v| (1..=AREA_MAX_DIM).contains(v))
+            .ok_or_else(|| Error::Protocol("cell motion layout is out of range".into()))
+    };
+    Ok((dim("Rows")?, dim("Columns")?))
+}
+
+/// The `ActiveCells` value (base64) of the `CellMotionDetector` rule in a GetRules response.
+pub fn parse_active_cells(xml: &[u8]) -> Result<String, Error> {
+    let root = parse_tree(xml)?;
+    root.all("Rule")
+        .into_iter()
+        .filter(|r| is_type(r, "CellMotionDetector"))
+        .flat_map(|r| r.all("SimpleItem"))
+        .find(|i| i.attr("Name") == Some("ActiveCells"))
+        .and_then(|i| i.attr("Value"))
+        .map(|v| v.trim().to_owned())
+        .ok_or_else(no_cell_motion)
+}
+
+/// Decodes PackBits (ONVIF Analytics, cell motion `ActiveCells`). Stops once `want` bytes
+/// are out; `None` when the data ends early.
+fn packbits_decode(data: &[u8], want: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(want);
+    let mut i = 0;
+    while out.len() < want {
+        let n = i8::from_ne_bytes([*data.get(i)?]);
+        i += 1;
+        match n {
+            0..=127 => {
+                let len = usize::from(n.unsigned_abs()) + 1;
+                out.extend_from_slice(data.get(i..i + len)?);
+                i += len;
+            }
+            -127..=-1 => {
+                let b = *data.get(i)?;
+                i += 1;
+                out.extend(std::iter::repeat_n(b, 1 + usize::from(n.unsigned_abs())));
+            }
+            -128 => {}
+        }
+    }
+    out.truncate(want);
+    Some(out)
+}
+
+/// The motion area from a cell layout and an `ActiveCells` value: base64, then PackBits,
+/// then one bit per cell, row by row, most significant bit first, `1` = watched.
+pub fn decode_active_cells(rows: u8, cols: u8, b64: &str) -> Result<DetectionArea, Error> {
+    use base64::Engine as _;
+    let bad = || Error::Protocol("cell motion ActiveCells is malformed".into());
+    let packed = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|_| bad())?;
+    let mut area = DetectionArea::new(DetectionZone::Motion, rows, cols).map_err(|_| bad())?;
+    let cells = usize::from(rows) * usize::from(cols);
+    let bytes = packbits_decode(&packed, cells.div_ceil(8)).ok_or_else(bad)?;
+    let mut idx = 0usize;
+    for r in 0..rows {
+        for c in 0..cols {
+            area.set(r, c, bytes[idx / 8] & (0x80 >> (idx % 8)) != 0);
+            idx += 1;
+        }
+    }
+    Ok(area)
 }
 
 fn percent_decode(s: &str) -> String {
@@ -436,6 +544,7 @@ pub fn check_xaddr(xaddr: &str) -> Result<Url, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use camdeck_core::area::DetectionZone;
     use camdeck_core::caps::{CapabilityKind, Codec};
     use camdeck_core::error::Error;
     use std::time::{Duration, UNIX_EPOCH};
@@ -494,6 +603,94 @@ mod tests {
         assert_eq!(
             c.ptz.unwrap().as_str(),
             "http://192.168.1.21/onvif/ptz_service"
+        );
+    }
+
+    const CELL_MODULES: &[u8] = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tan:GetAnalyticsModulesResponse><tan:AnalyticsModule Name="Other" Type="tt:TamperEngine"><tt:Parameters><tt:ElementItem Name="Layout"><tt:CellLayout Columns="9" Rows="9"/></tt:ElementItem></tt:Parameters></tan:AnalyticsModule><tan:AnalyticsModule Name="MyCellMotionModule" Type="tt:CellMotionEngine"><tt:Parameters><tt:SimpleItem Name="Sensitivity" Value="60"/><tt:ElementItem Name="Layout"><tt:CellLayout Columns="4" Rows="3"><tt:Transformation><tt:Translate x="-1.0" y="-1.0"/><tt:Scale x="0.5" y="0.6667"/></tt:Transformation></tt:CellLayout></tt:ElementItem></tt:Parameters></tan:AnalyticsModule></tan:GetAnalyticsModulesResponse></s:Body></s:Envelope>"#;
+
+    /// 3 x 4 cells `1100 0011 1111`: bytes C3 F0, PackBits literal `01 C3 F0`.
+    const CELL_RULES: &[u8] = br#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tan:GetRulesResponse><tan:Rule Name="Line" Type="tt:LineDetector"><tt:Parameters><tt:SimpleItem Name="ActiveCells" Value="zwA="/></tt:Parameters></tan:Rule><tan:Rule Name="MyMotionDetectorRule" Type="tt:CellMotionDetector"><tt:Parameters><tt:SimpleItem Name="MinCount" Value="5"/><tt:SimpleItem Name="AlarmOnDelay" Value="1000"/><tt:SimpleItem Name="AlarmOffDelay" Value="1000"/><tt:SimpleItem Name="ActiveCells" Value="AcPw"/></tt:Parameters></tan:Rule></tan:GetRulesResponse></s:Body></s:Envelope>"#;
+
+    #[test]
+    fn cell_motion_layout_and_cells_decode() {
+        assert_eq!(parse_cell_layout(CELL_MODULES).unwrap(), (3, 4));
+        let b64 = parse_active_cells(CELL_RULES).unwrap();
+        assert_eq!(
+            b64, "AcPw",
+            "the CellMotionDetector rule, not the line rule"
+        );
+        let area = decode_active_cells(3, 4, &b64).unwrap();
+        assert_eq!(area.zone(), DetectionZone::Motion);
+        assert_eq!(area.cells_string(), "110000111111");
+    }
+
+    #[test]
+    fn packbits_runs_and_literals() {
+        // A run of 50 x FF: 22 x 18 = 396 cells all watched.
+        let all = decode_active_cells(18, 22, "z/8=").unwrap();
+        assert_eq!(all.active_count(), 396);
+        // A run of 50 x 00 (the ONVIF spec example): nothing watched.
+        assert_eq!(
+            decode_active_cells(18, 22, "zwA=").unwrap().active_count(),
+            0
+        );
+        // Run, no-op (0x80) and literal mixed: FF FF, then A5.
+        assert_eq!(
+            packbits_decode(&[0xFF, 0xFF, 0x80, 0x00, 0xA5], 3),
+            Some(vec![0xFF, 0xFF, 0xA5])
+        );
+        // Extra decoded bytes are dropped; short data is refused.
+        assert_eq!(packbits_decode(&[0xFD, 0x11], 2), Some(vec![0x11, 0x11]));
+        assert_eq!(packbits_decode(&[0x02, 0x11], 3), None);
+        assert_eq!(packbits_decode(&[0xFD], 1), None);
+        assert_eq!(packbits_decode(&[], 1), None);
+    }
+
+    #[test]
+    fn malformed_cell_motion_is_refused() {
+        // Too few bytes for 18 x 22 cells.
+        assert!(matches!(
+            decode_active_cells(18, 22, "AcPw"),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            decode_active_cells(3, 4, "not base64!"),
+            Err(Error::Protocol(_))
+        ));
+        let no_engine = br#"<Envelope><Body><GetAnalyticsModulesResponse><AnalyticsModule Type="tt:TamperEngine"/></GetAnalyticsModulesResponse></Body></Envelope>"#;
+        assert!(parse_cell_layout(no_engine).is_err());
+        let too_big = br#"<Envelope><Body><AnalyticsModule Type="CellMotionEngine"><CellLayout Columns="65" Rows="3"/></AnalyticsModule></Body></Envelope>"#;
+        assert!(parse_cell_layout(too_big).is_err());
+        let zero = br#"<Envelope><Body><AnalyticsModule Type="CellMotionEngine"><CellLayout Columns="4" Rows="0"/></AnalyticsModule></Body></Envelope>"#;
+        assert!(parse_cell_layout(zero).is_err());
+        let no_rule = br#"<Envelope><Body><GetRulesResponse/></Body></Envelope>"#;
+        assert!(parse_active_cells(no_rule).is_err());
+        assert!(parse_active_cells(b"not xml <").is_err());
+    }
+
+    #[test]
+    fn profiles_carry_the_analytics_token() {
+        let m1 = br#"<Envelope><Body><GetProfilesResponse><Profiles token="P1"><VideoAnalyticsConfiguration token="VA1"><Name>a</Name></VideoAnalyticsConfiguration></Profiles><Profiles token="P2"/></GetProfilesResponse></Body></Envelope>"#;
+        let p = parse_profiles(m1);
+        assert_eq!(p[0].analytics.as_deref(), Some("VA1"));
+        assert_eq!(p[1].analytics, None);
+        let m2 = br#"<Envelope><Body><GetProfilesResponse><Profiles token="P1"><Configurations><Analytics token="A2"/></Configurations></Profiles></GetProfilesResponse></Body></Envelope>"#;
+        assert_eq!(parse_profiles(m2)[0].analytics.as_deref(), Some("A2"));
+        assert_eq!(parse_profiles(AUDIO_MEDIA1)[0].analytics, None);
+    }
+
+    #[test]
+    fn analytics_service_is_found() {
+        let s = parse_services(fixture!("services_ezviz_h8c.xml"));
+        assert_eq!(
+            s.analytics.unwrap().as_str(),
+            "http://192.0.2.10/onvif/Analytics"
+        );
+        assert!(parse_services(fixture!("services.xml")).analytics.is_none());
+        let caps = br#"<Envelope><Body><GetCapabilitiesResponse><Capabilities><Analytics><XAddr>http://192.0.2.11/onvif/analytics</XAddr></Analytics></Capabilities></GetCapabilitiesResponse></Body></Envelope>"#;
+        assert_eq!(
+            parse_services(caps).analytics.unwrap().as_str(),
+            "http://192.0.2.11/onvif/analytics"
         );
     }
 

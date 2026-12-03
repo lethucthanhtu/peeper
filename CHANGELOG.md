@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run-on-startup and daily update check switches, the detection settings and the per-camera
   person, vehicle and animal choices use the new toggle switches, and **About Peeper...** opens
   as a floating popup in the new design.
+- Detection area: show the cells a camera watches for motion over the tile, and edit them for
+  EZVIZ and Imou cameras (More menu). LAN/ONVIF cameras show their area read-only. Bridge
+  protocol 1.3 adds the `detectionArea` setting (ADR-0027).
 
 ### Fixed
 - Cloud cameras connect on the first attempt at launch: a tile shows "Connecting" until its

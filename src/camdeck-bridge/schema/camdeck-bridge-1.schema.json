@@ -118,6 +118,21 @@
         }
       ]
     },
+    "AreaKind": {
+      "description": "Which detector a detection area feeds (v1.3).",
+      "oneOf": [
+        {
+          "const": "motion",
+          "description": "Pixel-change (motion) detection.",
+          "type": "string"
+        },
+        {
+          "const": "human",
+          "description": "Human (person) detection.",
+          "type": "string"
+        }
+      ]
+    },
     "AudioCaps": {
       "description": "Audio capabilities [reserved].",
       "properties": {
@@ -169,6 +184,10 @@
         },
         "defenceMode": {
           "description": "Defence (arm/disarm) mode.",
+          "type": "boolean"
+        },
+        "detectionArea": {
+          "description": "Alert detection area, read and written as the `detectionArea` setting (v1.3).",
           "type": "boolean"
         },
         "detectionSensitivity": {
@@ -353,6 +372,40 @@
       ],
       "type": "object"
     },
+    "DetectionAreaValue": {
+      "description": "The `detectionArea` setting value (bp §8.1, v1.3): a `rows` x `cols` grid over the\npicture, row 0 at the top and column 0 at the left.",
+      "properties": {
+        "cells": {
+          "description": "`rows * cols` characters of `0` (ignored) or `1` (watched), row-major.",
+          "type": "string"
+        },
+        "cols": {
+          "description": "Grid columns, 1 to 64.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/AreaKind",
+          "description": "The detector this area feeds."
+        },
+        "rows": {
+          "description": "Grid rows, 1 to 64.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "rows",
+        "cols",
+        "cells"
+      ],
+      "type": "object"
+    },
     "DeviceCapabilities": {
       "description": "Device capabilities. An absent capability means \"not supported\".",
       "properties": {
@@ -377,6 +430,10 @@
         },
         "defenceMode": {
           "description": "Defence (arm/disarm) mode.",
+          "type": "boolean"
+        },
+        "detectionArea": {
+          "description": "Alert detection area, read and written as the `detectionArea` setting (v1.3).",
           "type": "boolean"
         },
         "detectionSensitivity": {
@@ -1690,6 +1747,11 @@
           "const": "statusLed",
           "description": "Status LED; a switch.",
           "type": "string"
+        },
+        {
+          "const": "detectionArea",
+          "description": "Alert detection area; an area (v1.3).",
+          "type": "string"
         }
       ]
     },
@@ -1726,9 +1788,13 @@
         {
           "description": "A mode.",
           "type": "string"
+        },
+        {
+          "$ref": "#/$defs/DetectionAreaValue",
+          "description": "A detection area (v1.3)."
         }
       ],
-      "description": "A setting value. Its JSON type picks the variant: boolean, integer or string."
+      "description": "A setting value. Its JSON type picks the variant: boolean, integer, string or object."
     },
     "SettingsGetParams": {
       "description": "`settings.get` params.",

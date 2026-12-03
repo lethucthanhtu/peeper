@@ -8,6 +8,7 @@ pub mod cam_settings;
 pub mod clip;
 pub mod composition;
 pub mod detect;
+pub mod detection_area;
 pub mod gamepad;
 #[allow(unsafe_code)]
 pub mod gl_upload;

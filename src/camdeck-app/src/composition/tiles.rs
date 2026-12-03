@@ -619,6 +619,10 @@ impl TileSource for Tiles {
             .unwrap_or_default()
     }
 
+    fn detection_area(&self, id: &DeviceId) -> Option<crate::ui::detection_area::AreaOffer> {
+        self.area_device(id).map(|(_, offer)| offer)
+    }
+
     fn device_sheet(&self, id: &DeviceId) -> Option<crate::ui::device_sheet::DeviceSheetInfo> {
         self.sheet_info(id)
     }

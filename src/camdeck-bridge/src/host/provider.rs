@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
+use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::{
     AudioCaps, CameraSettingKey, CameraSettingValue, Capabilities, CapabilityKind, Codec,
     ControlCaps, DefenceMode, DeviceInfo, DeviceSettingsCaps, EventCaps, EventKind, LiveCaps,
@@ -22,10 +23,10 @@ use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, 
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
 use camdeck_core::traits::{
-    AlarmEvent, BoxFuture, CameraSettings, Device, DeviceSpec, Events, Image, LiveStream,
-    Maintenance, Playback, PlaybackSegment, PlaybackSource, Preset, Provider, ProviderCapabilities,
-    ProviderEvent, ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot, StreamEndReason,
-    StreamSession,
+    AlarmEvent, BoxFuture, CameraSettings, DetectionAreas, Device, DeviceSpec, Events, Image,
+    LiveStream, Maintenance, Playback, PlaybackSegment, PlaybackSource, Preset, Provider,
+    ProviderCapabilities, ProviderEvent, ProviderHealth, Ptz, PtzVelocity, QuickControls, Snapshot,
+    StreamEndReason, StreamSession,
 };
 use secrecy::ExposeSecret;
 use serde::Serialize;
@@ -38,14 +39,14 @@ use super::manifest::SerialRule;
 use super::rpc::{RpcClient, default_timeout};
 use super::supervisor::{AccountReplay, BridgeState, SupervisorHandle};
 use crate::proto::methods::{
-    self as m, AccountConnectParams, AccountIdParams, CredentialsUpdated, DeviceIdParams,
-    DevicesList, DevicesListParams, EventAlarm, EventsListParams, EventsListResult,
-    EventsPictureParams, EventsSubscribeParams, LoginCancelParams, LoginStartParams,
-    LoginSubmitParams, LoginValue, PlaybackListParams, PlaybackListResult, PlaybackOpenParams,
-    PresetGoto, PresetsList, PtzMoveParams, PtzPointParams, SecretValue, SessionParams, SettingKey,
-    SettingResult, SettingValue, SettingsGetParams, SettingsSetParams, SnapshotGetParams,
-    SnapshotGetResult, StorageResult, StreamEnded, StreamKind, StreamOpenParams, StreamOpenResult,
-    WireAlarm, WireCodec, WireDevice,
+    self as m, AccountConnectParams, AccountIdParams, AreaKind, CredentialsUpdated,
+    DetectionAreaValue, DeviceIdParams, DevicesList, DevicesListParams, EventAlarm,
+    EventsListParams, EventsListResult, EventsPictureParams, EventsSubscribeParams,
+    LoginCancelParams, LoginStartParams, LoginSubmitParams, LoginValue, PlaybackListParams,
+    PlaybackListResult, PlaybackOpenParams, PresetGoto, PresetsList, PtzMoveParams, PtzPointParams,
+    SecretValue, SessionParams, SettingKey, SettingResult, SettingValue, SettingsGetParams,
+    SettingsSetParams, SnapshotGetParams, SnapshotGetResult, StorageResult, StreamEnded,
+    StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm, WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -811,6 +812,13 @@ fn check_setting(
             v.value_type()
         )));
     }
+    if let Some(SettingValue::Area(a)) = value
+        && !a.is_valid()
+    {
+        return Err(Error::Protocol(
+            "detectionArea: size or cells are invalid".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -917,6 +925,9 @@ fn map_controls(c: &m::ControlCaps) -> ControlCaps {
             status_led: d.status_led,
         }),
         clip_export: c.clip_export,
+        detection_area: c.detection_area,
+        // Bridges write the area through settings.set (bp §8.1).
+        detection_area_read_only: false,
     }
 }
 
@@ -988,6 +999,11 @@ impl Device for BridgeDevice {
             .any(|k| k.supported_by(&self.caps.controls));
         (any && self.inner.sup.has_feature(m::FEATURE_SETTINGS))
             .then_some(self as &dyn CameraSettings)
+    }
+
+    fn detection_area(&self) -> Option<&dyn DetectionAreas> {
+        (self.controls.detection_area && self.inner.sup.has_feature(m::FEATURE_SETTINGS))
+            .then_some(self as &dyn DetectionAreas)
     }
 
     fn maintenance(&self) -> Option<&dyn Maintenance> {
@@ -1184,6 +1200,48 @@ impl CameraSettings for BridgeDevice {
             from_wire_camera_setting(key, wire_out)
         })
     }
+}
+
+impl DetectionAreas for BridgeDevice {
+    fn get(&self) -> BoxFuture<'_, Result<DetectionArea, Error>> {
+        Box::pin(async move {
+            let wire = self.setting_get(SettingKey::DetectionArea).await?;
+            from_wire_area(wire)
+        })
+    }
+
+    fn set(&self, area: DetectionArea) -> BoxFuture<'_, Result<DetectionArea, Error>> {
+        Box::pin(async move {
+            let wire = SettingValue::Area(to_wire_area(&area));
+            let out = self.setting_set(SettingKey::DetectionArea, wire).await?;
+            from_wire_area(out)
+        })
+    }
+}
+
+fn to_wire_area(a: &DetectionArea) -> DetectionAreaValue {
+    DetectionAreaValue {
+        kind: match a.zone() {
+            DetectionZone::Motion => AreaKind::Motion,
+            DetectionZone::Human => AreaKind::Human,
+        },
+        rows: a.rows(),
+        cols: a.cols(),
+        cells: a.cells_string(),
+    }
+}
+
+/// A bridge reply that is not a well-formed area is a protocol error.
+fn from_wire_area(v: SettingValue) -> Result<DetectionArea, Error> {
+    let SettingValue::Area(v) = v else {
+        return Err(Error::Protocol("detectionArea reply is not an area".into()));
+    };
+    let zone = match v.kind {
+        AreaKind::Motion => DetectionZone::Motion,
+        AreaKind::Human => DetectionZone::Human,
+    };
+    DetectionArea::from_cells(zone, v.rows, v.cols, &v.cells)
+        .map_err(|e| Error::Protocol(format!("detectionArea reply: {e}")))
 }
 
 /// True if an absolute URL carries `user[:pass]@` before its host.
@@ -1990,6 +2048,72 @@ mod tests {
                 Some(&SettingValue::Level(1))
             ),
             Err(Error::Protocol(_))
+        ));
+    }
+
+    #[test]
+    fn areas_round_trip_between_core_and_wire() {
+        let core = DetectionArea::from_cells(DetectionZone::Human, 2, 3, "100011").unwrap();
+        let wire = to_wire_area(&core);
+        assert_eq!(wire.kind, AreaKind::Human);
+        assert_eq!((wire.rows, wire.cols), (2, 3));
+        assert_eq!(wire.cells, "100011");
+        assert_eq!(from_wire_area(SettingValue::Area(wire)).unwrap(), core);
+    }
+
+    #[test]
+    fn malformed_area_replies_are_protocol_errors() {
+        assert!(matches!(
+            from_wire_area(SettingValue::Switch(true)),
+            Err(Error::Protocol(_))
+        ));
+        let short = DetectionAreaValue {
+            kind: AreaKind::Motion,
+            rows: 2,
+            cols: 2,
+            cells: "101".into(),
+        };
+        assert!(matches!(
+            from_wire_area(SettingValue::Area(short)),
+            Err(Error::Protocol(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_areas_are_refused_before_reaching_the_bridge() {
+        let controls = m::ControlCaps {
+            detection_area: true,
+            ..m::ControlCaps::default()
+        };
+        let ok = DetectionAreaValue {
+            kind: AreaKind::Motion,
+            rows: 1,
+            cols: 2,
+            cells: "10".into(),
+        };
+        let bad = DetectionAreaValue {
+            cells: "1x".into(),
+            ..ok.clone()
+        };
+        assert!(
+            check_setting(
+                &controls,
+                SettingKey::DetectionArea,
+                Some(&SettingValue::Area(ok))
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            check_setting(
+                &controls,
+                SettingKey::DetectionArea,
+                Some(&SettingValue::Area(bad))
+            ),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            check_setting(&m::ControlCaps::default(), SettingKey::DetectionArea, None),
+            Err(Error::NotSupported { .. })
         ));
     }
 }

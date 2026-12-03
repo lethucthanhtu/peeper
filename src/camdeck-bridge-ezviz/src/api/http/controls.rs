@@ -7,12 +7,14 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::super::wire::{
-    SwitchList, decode_json_object, feature_video_section, parse_sensitivity, status_optionals,
-    support_ext_has, value_as_bool, value_as_i64,
+    SwitchList, decode_json_object, feature_video_section, parse_motion_area, parse_sensitivity,
+    status_optionals, support_ext_has, value_as_bool, value_as_i64,
 };
 use super::{HttpApi, MAX_PAGES, Reply, valid_serial};
 use crate::api::http::map_code;
-use crate::api::{ApiError, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, Session};
+use crate::api::{
+    ApiError, CloudArea, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, Session,
+};
 
 /// `supportExt` keys: siren (SupportAlarmVoice 7, SupportSiren 214).
 const SIREN_KEYS: [&str; 2] = ["7", "214"];
@@ -135,6 +137,7 @@ pub(super) fn from_page(
         // Defence mode: available when the group switchDefenceMode endpoint exists
         // This is not detectable from device-level APIs; we'll enable it based on account-level check
         defence_mode: false,
+        detection_area: support_ext_has(support_ext, &SENSITIVITY_KEYS),
     }
 }
 
@@ -294,6 +297,61 @@ impl HttpApi {
             &session.feature_code,
             Some(&session.session_id),
         )?;
+        device_call(self.authorised(rb).await)
+    }
+
+    /// `POST /api/device/queryMotionDetectArea` (form `subSerial`, `channelNo`): the legacy
+    /// call EZVIZ Studio uses. Replies `data.{width,height,area}`.
+    pub(super) async fn motion_area_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+    ) -> Result<CloudArea, ApiError> {
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::POST,
+                &host,
+                "/api/device/queryMotionDetectArea",
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .form(&[("subSerial", serial), ("channelNo", "1")]);
+        let body = match self.authorised(rb).await {
+            Ok(v) => v,
+            Err(ApiError::Vendor { code }) if code == "2009" => {
+                return Err(ApiError::DeviceOffline);
+            }
+            Err(e) => return Err(e),
+        };
+        parse_motion_area(&body)
+            .ok_or_else(|| ApiError::Protocol("unreadable motion area response".into()))
+    }
+
+    /// `POST /api/device/configMotionDetectArea` (form `subSerial`, `channelNo`, `area`).
+    pub(super) async fn set_motion_area_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        area: &str,
+    ) -> Result<(), ApiError> {
+        check_serial(serial)?;
+        if area.is_empty() || !area.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+            return Err(ApiError::Protocol(
+                "motion area must be comma-separated masks".into(),
+            ));
+        }
+        let host = Self::session_host(session)?;
+        let rb = self
+            .builder(
+                Method::POST,
+                &host,
+                "/api/device/configMotionDetectArea",
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .form(&[("subSerial", serial), ("channelNo", "1"), ("area", area)]);
         device_call(self.authorised(rb).await)
     }
 

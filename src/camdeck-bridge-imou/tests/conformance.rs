@@ -1,4 +1,4 @@
-//! Runs the camdeck-bridge/1 conformance suite (16 checks) against this bridge in fake
+//! Runs the camdeck-bridge/1 conformance suite (17 checks) against this bridge in fake
 //! mode. The runner is a binary of `camdeck-bridge-testkit`, so it only exists after
 //! `cargo build --workspace` (or `-p camdeck-bridge-testkit`). When it is missing the test
 //! skips, unless `CAMDECK_REQUIRE_CONFORMANCE` is set (CI sets it).
@@ -32,6 +32,6 @@ fn passes_conformance() {
         .expect("conformance runner starts");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
-    assert_eq!(stdout.matches("PASS").count(), 16, "{stdout}");
+    assert_eq!(stdout.matches("PASS").count(), 17, "{stdout}");
     assert!(!stdout.contains("FAIL"), "{stdout}");
 }

@@ -603,6 +603,11 @@ and runs these checks ([bridge §2.10]). A bridge is conformant if all applicabl
     `events.unsubscribe` succeeds.
 16. Audio: `audio` flags are booleans, and `audio.talk.open` on a device without
     `audio.talk` yields −32010.
+17. Detection area (1.3, §8.1), for a bridge with the `detectionArea` capability (else not
+    applicable): on a device without `detectionArea`, `settings.get` of
+    `detectionArea` yields −32010. On a device with it, the value is a valid area, a
+    `settings.set` with the wrong `rows` yields −32602, and a second `settings.get` returns
+    the area unchanged.
 
 Check 4 also sends a sentinel value in the unknown method's params and fails if the error
 echoes it. `camdeck-bridge-fake` (crate `camdeck-bridge-testkit`, which also builds

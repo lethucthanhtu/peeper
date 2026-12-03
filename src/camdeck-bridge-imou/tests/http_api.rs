@@ -457,3 +457,81 @@ async fn alarms_list_includes_pic_url_when_present() {
     assert_eq!(alarms[1].pic_url, None);
     server.verify().await;
 }
+
+#[tokio::test]
+async fn detection_area_get_and_set_match_openapi_shape() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getDeviceAlarmParam"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "row": 2, "column": 3, "region": "7,1", "enable": true }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/setDeviceAlarmRegion"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    let SettingValue::Area(cur) = api
+        .get_setting(&s, "9H03FA9PAZ5E821", SettingKey::DetectionArea)
+        .await
+        .unwrap()
+    else {
+        panic!("expected an area");
+    };
+    assert_eq!((cur.rows, cur.cols), (2, 3));
+    assert_eq!(cur.cells, "111001", "left column is the high bit");
+
+    let mut want = cur.clone();
+    want.cells = "100011".into();
+    let out = api
+        .set_setting(
+            &s,
+            "9H03FA9PAZ5E821",
+            SettingKey::DetectionArea,
+            &SettingValue::Area(want.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, SettingValue::Area(want));
+
+    let reqs = server.received_requests().await.unwrap();
+    let set_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_eq!(set_body["params"]["region"], "4,3");
+    assert_eq!(set_body["params"]["channelId"], "0");
+    assert_eq!(set_body["params"]["deviceId"], "9H03FA9PAZ5E821");
+
+    // A malformed region is refused rather than guessed.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/getDeviceAlarmParam"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "row": 2, "column": 3, "region": "7" }
+            }
+        })))
+        .mount(&server)
+        .await;
+    let err = api
+        .get_setting(&s, "9H03FA9PAZ5E821", SettingKey::DetectionArea)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+}

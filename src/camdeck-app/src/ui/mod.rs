@@ -9,6 +9,7 @@ pub mod audio;
 pub mod bridges;
 pub mod clip_export;
 pub mod detect_overlay;
+pub mod detection_area;
 pub mod device_sheet;
 pub mod grid;
 pub mod icons;
@@ -244,6 +245,10 @@ pub trait TileSource {
     fn camera_settings(&self, _id: &DeviceId) -> audio::OfferedSettings {
         audio::OfferedSettings::default()
     }
+    /// Whether the tile's camera shows (and maybe lets Peeper edit) its detection area.
+    fn detection_area(&self, _id: &DeviceId) -> Option<detection_area::AreaOffer> {
+        None
+    }
     /// What the tile's Device sheet shows; `None` hides the More menu entry.
     fn device_sheet(&self, _id: &DeviceId) -> Option<device_sheet::DeviceSheetInfo> {
         None
@@ -341,6 +346,13 @@ pub fn draw(
     }
     msgs.extend(clip_export::show(&ctx, &state.clip, &mut ui_state.popups));
     msgs.extend(device_sheet::show(&ctx, state, tiles, &mut ui_state.popups));
+    msgs.extend(detection_area::show(
+        &ctx,
+        &mut ui_state.popups,
+        state,
+        tiles,
+        &ui_state.grid.textures,
+    ));
     msgs.extend(notifications::show_panel(
         &ctx,
         state,
@@ -473,6 +485,7 @@ fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::
         device: tiles.device_sheet(id).is_some(),
         live_quality: tiles.live_quality_offered(id),
         detect: state.settings.detection.enabled,
+        area: tiles.detection_area(id),
     }
 }
 

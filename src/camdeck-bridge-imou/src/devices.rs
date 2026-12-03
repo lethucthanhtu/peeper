@@ -77,6 +77,9 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
         || has_token("aihumancar");
     let has_tracking = has_token("smarttrack") || has_token("smarttracking") || has_token("track");
     let has_led = has_token("breathinglight") || has_token("statusled");
+    // Motion-detection alarm ability (assumed name, docs/recon/detection-area.md): the
+    // region grid behind getDeviceAlarmParam / setDeviceAlarmRegion.
+    let has_area = has_token("alarmmd") || has_token("motiondetect");
 
     let ptz = if has_ptz {
         Some(PtzCaps {
@@ -120,6 +123,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             status_led: has_led,
         }),
         clip_export: false,
+        detection_area: has_area,
     };
 
     WireDevice {

@@ -17,6 +17,7 @@ use camdeck_bridge::host::supervisor::{BridgeState, Supervisor, SupervisorTuning
 use camdeck_bridge_imou::api::CloudApi;
 use camdeck_bridge_imou::api::fake::FakeApi;
 use camdeck_bridge_imou::rpc::{ServeOpts, serve};
+use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, NightVisionMode, QuickControl};
 use camdeck_core::error::Error;
 use camdeck_core::secret::{InMemorySecretStore, SecretString};
@@ -257,4 +258,60 @@ async fn tap_to_point_is_unflagged_and_refused_through_host_and_sdk() {
         ptz.point(0.5, 0.5).await,
         Err(Error::NotSupported { .. })
     ));
+}
+
+#[tokio::test]
+async fn detection_area_round_trips_and_writes_fail_safe() {
+    let api = Arc::new(FakeApi::standard());
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, cruiser, cue) = signed_in(&api, root.path()).await;
+
+    // Only the camera with motion detection advertises an area.
+    assert!(cue.detection_area().is_none());
+    let areas = cruiser.detection_area().expect("Cruiser has an area");
+
+    let now = areas.get().await.unwrap();
+    assert_eq!((now.rows(), now.cols()), (18, 22));
+    assert_eq!(now.active_count(), 18 * 22);
+
+    // Clear the left half of the top row; the camera keeps exactly that.
+    let mut want = now.clone();
+    for col in 0..11 {
+        want.set(0, col, false);
+    }
+    assert_eq!(areas.set(want.clone()).await.unwrap(), want);
+    let first_row = api.area_writes()[0].split(',').next().unwrap().to_string();
+    assert_eq!(
+        first_row,
+        ((1u32 << 11) - 1).to_string(),
+        "left column is the high bit"
+    );
+    assert_eq!(areas.get().await.unwrap(), want);
+
+    // A grid of the wrong size or kind is refused and nothing is written.
+    let before = api.area_writes().len();
+    let small = DetectionArea::new(DetectionZone::Motion, 12, 16).unwrap();
+    assert!(matches!(areas.set(small).await, Err(Error::Protocol(_))));
+    let human = DetectionArea::new(DetectionZone::Human, 18, 22).unwrap();
+    assert!(matches!(areas.set(human).await, Err(Error::Protocol(_))));
+    assert_eq!(api.area_writes().len(), before);
+
+    // The camera ignores the write: the original is written back and an error returned.
+    api.ignore_area_writes();
+    let mut other = want.clone();
+    other.fill(false);
+    assert!(areas.set(other).await.is_err());
+    let writes = api.area_writes();
+    assert_eq!(writes.len(), before + 2);
+    assert_eq!(
+        writes.last(),
+        writes.get(before - 1),
+        "the last write restores the original area"
+    );
+
+    // A failing read means no write at all.
+    let before = api.area_writes().len();
+    api.fail_area_reads();
+    assert!(areas.set(want).await.is_err());
+    assert_eq!(api.area_writes().len(), before);
 }
