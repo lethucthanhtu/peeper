@@ -30,6 +30,7 @@ pub struct Config {
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -51,6 +52,7 @@ impl Default for Config {
             recordings: RecordingConfig::default(),
             notifications: NotificationConfig::default(),
             gamepad: GamepadConfig::default(),
+            detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
             live_quality: BTreeMap::new(),
@@ -84,6 +86,94 @@ impl Default for GamepadConfig {
             invert_y: false,
             background: false,
             bindings: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[detection]`: local motion and object detection (ADR-0023). Off by default.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DetectionConfig {
+    /// Master switch: no camera is analysed while this is off.
+    pub enabled: bool,
+    /// Ask for a GPU runtime. The current runtime (tract) is CPU-only, so this is kept but unused.
+    pub gpu: bool,
+    /// How many cameras are analysed at once, `1..=16`.
+    pub max_cameras: u8,
+    /// Frames analysed per second per camera, `1.0..=5.0`.
+    pub fps: f32,
+    /// Frames analysed per second across all cameras, `1.0..=20.0`.
+    pub budget_fps: f32,
+    /// Motion sensitivity, `0.0..=1.0` (higher finds smaller changes).
+    pub motion_sensitivity: f32,
+    /// Draw a coloured border around a tile while something is detected.
+    pub highlight_border: bool,
+    /// Add local detections to the notification centre (throttled).
+    pub notify: bool,
+    /// Per-camera mode and classes: `device_id -> settings`. Absent means off.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cameras: BTreeMap<String, CameraDetection>,
+}
+
+impl Default for DetectionConfig {
+    fn default() -> Self {
+        DetectionConfig {
+            enabled: false,
+            gpu: false,
+            max_cameras: 4,
+            fps: 2.0,
+            budget_fps: 8.0,
+            motion_sensitivity: 0.5,
+            highlight_border: true,
+            notify: false,
+            cameras: BTreeMap::new(),
+        }
+    }
+}
+
+impl DetectionConfig {
+    /// The settings for one camera; off when none are saved.
+    pub fn camera(&self, id: &DeviceId) -> CameraDetection {
+        self.cameras.get(id.as_str()).copied().unwrap_or_default()
+    }
+
+    /// Stores `cam` for `id`; an all-default entry is removed so the file stays small.
+    pub fn set_camera(&mut self, id: &DeviceId, cam: CameraDetection) {
+        if cam == CameraDetection::default() {
+            self.cameras.remove(id.as_str());
+        } else {
+            self.cameras.insert(id.as_str().to_owned(), cam);
+        }
+    }
+}
+
+/// What to look for on one camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DetectMode {
+    #[default]
+    Off,
+    Motion,
+    Objects,
+}
+
+/// One camera's detection settings. Class switches apply to [`DetectMode::Objects`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraDetection {
+    pub mode: DetectMode,
+    pub person: bool,
+    pub vehicle: bool,
+    pub animal: bool,
+}
+
+impl Default for CameraDetection {
+    fn default() -> Self {
+        CameraDetection {
+            mode: DetectMode::Off,
+            person: true,
+            vehicle: true,
+            animal: true,
         }
     }
 }
@@ -435,6 +525,35 @@ mod tests {
         c.gamepad.bindings.insert("snapshot".into(), "north".into());
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.gamepad, c.gamepad);
+    }
+
+    #[test]
+    fn detection_is_off_by_default_and_round_trips() {
+        let c: Config = toml::from_str("version = 1
+").unwrap();
+        assert_eq!(c.detection, DetectionConfig::default());
+        assert!(!c.detection.enabled && !c.detection.notify && !c.detection.gpu);
+        let id = DeviceId::lan("u1");
+        assert_eq!(c.detection.camera(&id).mode, DetectMode::Off);
+
+        let mut c = Config::default();
+        c.detection.enabled = true;
+        c.detection.motion_sensitivity = 0.8;
+        let cam = CameraDetection {
+            mode: DetectMode::Objects,
+            animal: false,
+            ..CameraDetection::default()
+        };
+        c.detection.set_camera(&id, cam);
+        let s = toml::to_string(&c).unwrap();
+        assert!(s.contains("mode = \"objects\""), "{s}");
+        let back: Config = toml::from_str(&s).unwrap();
+        assert_eq!(back.detection, c.detection);
+        assert_eq!(back.detection.camera(&id), cam);
+
+        // Setting a camera back to the defaults drops its entry.
+        c.detection.set_camera(&id, CameraDetection::default());
+        assert!(c.detection.cameras.is_empty());
     }
 
     #[test]
