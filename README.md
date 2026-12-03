@@ -1,56 +1,131 @@
 # Peeper
 
-The app was called CamDeck; the crates, `CAMDECK_HOME` and this repo keep that name.
+> One light Windows app for the cameras in your home, whatever the brand.
 
-Lightweight Windows client for home security cameras (EZVIZ first, Imou later).
-Replacement for EZVIZ Studio with lower RAM use, faster start and smoother live view.
+Peeper shows and controls EZVIZ, Imou/Dahua and ONVIF/RTSP cameras in a single grid. It
+replaces EZVIZ Studio (a 32-bit Qt4/CEF app of about 750 MB) with a small native app that
+aims for low RAM use, fast start and smooth live video.
 
-> Under construction — not ready for use.
+The app was called CamDeck. The crates, the `CAMDECK_HOME` variable, the credential keys
+and this repository keep that name.
 
-See `AGENTS.md` for contributor/agent rules and `docs/` for design.
+> **Status: under construction.** Peeper is a private project and is not ready for general
+> use. Version 0.1.0 is the first build that can replace EZVIZ Studio for the owner's
+> cameras.
 
-## Build and package
+<!-- TODO: add a screenshot of the live grid here, for example docs/images/grid.png -->
 
-Run `scripts\check.ps1` for the local checks. To build Peeper with the EZVIZ bridge laid out
-next to it:
+## Why this exists
+
+Every camera brand ships its own heavy app, and none of them show the others' cameras.
+Peeper keeps one grid for all of them. Standard protocols (RTSP, ONVIF) run inside the
+app. Proprietary or cloud-only brands run as separate helper programs called bridges, so a
+crashing bridge never takes the app down.
+
+## Features
+
+- **Live grid** of 1, 4, 9 or 16 tiles with pages, fullscreen, per-tile status and
+  automatic reconnect.
+- **LAN cameras** over RTSP and ONVIF, added by network scan (WS-Discovery) or by hand,
+  with presets for EZVIZ, Dahua/Imou and generic cameras.
+- **Cloud accounts** through bridges: EZVIZ (SMS code sign-in) and Imou/Dahua/Lechange
+  (appKey sign-in). A camera that is on both the LAN and the cloud uses LAN video and
+  falls back to cloud PTZ when ONVIF PTZ is missing.
+- **PTZ** with arrow-key and on-screen pad control, three speeds, zoom, tap-to-point and
+  named presets.
+- **Snapshots and recording** to local folders you choose.
+- **Playback** of SD card recordings on a 24-hour timeline, with picture capture and clip
+  export of up to 10 minutes.
+- **Notifications**: a notification centre with event pictures, filters, and optional
+  Windows notifications with Do Not Disturb hours.
+- **Quick controls and device sheet** on cameras that support them: privacy, tracking,
+  alarm light, flip, siren, status LED, detection and night-vision settings, storage,
+  firmware and restart.
+- **Push-to-talk** two-way audio on cameras that support it.
+- **Gamepad** control of the grid and PTZ (Xbox, PlayStation and generic controllers).
+- **One-time import** of cameras from an existing EZVIZ Studio profile.
+- **Vietnamese and English** UI, light, dark or system theme.
+- **Secrets stay in Windows Credential Manager.** Passwords and verification codes are
+  never written to config files or logs. See [SECURITY.md](SECURITY.md).
+
+What a given camera offers depends on its brand and bridge. The UI shows a control only
+when the camera advertises the matching capability (live, ptz, snapshot, audio, playback,
+discovery, events).
+
+## Quick start
+
+### Install the MSI (Windows 10/11, x64)
+
+1. Build or obtain `Peeper-<version>-x64.msi`. See [docs/release.md](docs/release.md) for
+   how to build it and for install, upgrade and uninstall details.
+2. Double-click the MSI. It installs for the current user only and needs no
+   administrator rights. The default folder is `%LOCALAPPDATA%\Programs\Peeper`.
+3. Start **Peeper** from the Start menu.
+4. Click **Add camera**, then follow the [user guide](docs/user-guide.md).
+
+Peeper keeps its data in `<install dir>\data`. Upgrades and uninstall leave it in place.
+
+### Build from source
+
+You need the Rust toolchain, MSVC Build Tools with the Windows SDK, and LLVM, all on the
+`E:` drive. Full steps are in [docs/development.md](docs/development.md). In short:
 
 ```powershell
-scripts\package.ps1                      # release build
-scripts\package.ps1 -Profile debug       # debug build
-scripts\package.ps1 -NoBuild             # only lay out files from an existing build
+scripts\fetch-tools.ps1      # one time: downloads the pinned FFmpeg into tools\
+. scripts\env.ps1            # sets the toolchain and CARGO_TARGET_DIR (note the leading dot)
+scripts\package.ps1          # release build of peeper.exe plus the bridges
 ```
 
-The result is in the cargo target folder (`<target>\<profile>`):
+The result is in `<CARGO_TARGET_DIR>\release`:
 
 ```text
 peeper.exe
-bridges\ezviz\bridge.toml
-bridges\ezviz\camdeck-bridge-ezviz.exe
+bridges\ezviz\...
+bridges\imou\...
 ```
 
-The app and the bridge are built in two separate cargo runs on purpose, so `peeper.exe`
-stays free of TLS code (ADR-0012). Do not build them with one `cargo build -p ... -p ...`.
+Run `scripts\check.ps1` before you merge anything. It runs formatting, lints, tests,
+dependency policy and licence checks.
 
-## Installer
+## Repository map
 
-`scripts\installer.ps1` builds `<target>\dist\Peeper-Setup-<version>.exe` with Inno Setup 6.5+
-(found in `E:\Applications\Inno Setup`, `$env:CAMDECK_ISCC`, `-Iscc` or PATH). The installer is
-per-user (no admin), installs to `%LOCALAPPDATA%\Programs\Peeper` by default, and ships
-`peeper.exe`, the FFmpeg DLLs and `bridges\`. The app keeps its data in `<install dir>\data`;
-upgrades never touch it and uninstall asks before deleting it (a silent uninstall keeps it).
-Silent install: `Peeper-Setup-<version>.exe /VERYSILENT /DIR=<folder>`.
+| Path | What is there |
+|------|---------------|
+| `src/camdeck-app` | The `peeper.exe` binary: egui UI, state, i18n, gamepad. |
+| `src/camdeck-core` | Domain types, provider traits and the `SecretStore` trait. |
+| `src/camdeck-media` | RTSP and FFmpeg decode, render path, recording. |
+| `src/camdeck-lan` | In-process `lan` provider: RTSP, ONVIF, WS-Discovery, camera presets. |
+| `src/camdeck-bridge` | Bridge host: manifest, supervisor, protocol client. |
+| `src/camdeck-config` | `config.toml` and `layout.toml` models, data folder, Credential Manager store. |
+| `src/camdeck-bridge-sdk` | Shared helpers for writing bridges. |
+| `src/camdeck-bridge-ezviz` | EZVIZ bridge. |
+| `src/camdeck-bridge-imou` | Imou, Dahua and Lechange bridge. |
+| `src/camdeck-bridge-testkit` | Fake bridge and protocol conformance runner for tests. |
+| `helpers/` | Helper executables used by bridges, for example the 32-bit `ezviz-cas`. |
+| `tests/` | Cross-crate integration tests (`camdeck-tests`). |
+| `scripts/` | PowerShell build, check, package, installer and tool-fetch scripts. |
+| `installer/` | WiX source and brand bitmaps for the MSI. |
+| `assets/` | Icons and brand assets. |
+| `tools/` | Git-ignored. Pinned FFmpeg and MediaMTX fetched by `fetch-tools.ps1`. |
+| `docs/` | Documentation, design records and research notes. |
 
-## Cài bridge EZVIZ
+## Documentation
 
-Bridge EZVIZ cho phép xem danh sách camera của tài khoản EZVIZ và điều khiển PTZ qua đám mây.
-Video vẫn lấy từ mạng LAN.
+| Read this | To |
+|-----------|----|
+| [docs/user-guide.md](docs/user-guide.md) | Use Peeper day to day. |
+| [docs/development.md](docs/development.md) | Set up, build, test and extend the code. |
+| [docs/release.md](docs/release.md) | Build and ship the MSI installer. |
+| [docs/architecture.md](docs/architecture.md) | Understand how the parts fit together. |
+| [docs/bridge-protocol.md](docs/bridge-protocol.md) | Read the bridge wire protocol. |
+| [docs/bridges/new-bridge.md](docs/bridges/new-bridge.md) | Add a camera brand. |
+| [docs/adr/](docs/adr/) | See why a decision was made. |
+| [docs/README.md](docs/README.md) | Browse everything. |
+| [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md) | Project policy and history. |
 
-1. Chạy `scripts\package.ps1`, hoặc chép thư mục `bridges\ezviz\` (gồm `bridge.toml` và
-   `camdeck-bridge-ezviz.exe`) vào cùng thư mục với `peeper.exe`.
-2. Mở Peeper, vào màn hình **Bridges** và bật bridge `ezviz`.
-3. Chọn đăng nhập, nhập email hoặc số điện thoại và mật khẩu EZVIZ. Có thể bỏ trống ô khu vực.
-4. Nếu EZVIZ yêu cầu mã xác minh, nhập mã SMS vào ô `smsCode`.
-5. Trong danh sách camera của tài khoản, bấm **Thêm vào lưới** để thêm một camera. Camera đã có
-   trên mạng LAN (cùng số serial) dùng video LAN, và dùng PTZ qua đám mây khi PTZ ONVIF không có.
+Rules for every human and AI agent working in this repo are in [AGENTS.md](AGENTS.md).
 
-Mật khẩu không được lưu. Peeper chỉ lưu phiên đăng nhập trong Windows Credential Manager.
+## License
+
+`MIT OR Apache-2.0`. The shipped build also loads FFmpeg (LGPL-2.1-or-later, dynamically
+linked). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

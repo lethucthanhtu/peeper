@@ -1,0 +1,510 @@
+# Peeper user guide
+
+After reading this guide you can add your cameras to Peeper, watch them in a grid, control
+them, review recordings and tune the app.
+
+> **Status:** Peeper is under construction (version 0.1.0). What a camera offers depends on
+> its brand and bridge. Peeper shows a control only when the camera reports the matching
+> capability, so a button you read about here may be missing for your camera.
+
+Labels in this guide are the English UI strings. Peeper starts in Vietnamese by default;
+switch to English under [Settings](#settings).
+
+## Contents
+
+- [Getting started](#getting-started)
+- [Add a LAN camera](#add-a-lan-camera)
+- [Sign in to a cloud account](#sign-in-to-a-cloud-account)
+- [Import from EZVIZ Studio](#import-from-ezviz-studio)
+- [The grid](#the-grid)
+- [Pan, tilt, zoom and presets](#pan-tilt-zoom-and-presets)
+- [Snapshots and recording](#snapshots-and-recording)
+- [Playback and clips](#playback-and-clips)
+- [Audio and push-to-talk](#audio-and-push-to-talk)
+- [Quick controls](#quick-controls)
+- [Device sheet](#device-sheet)
+- [Notifications](#notifications)
+- [Gamepad](#gamepad)
+- [Settings](#settings)
+- [Where Peeper keeps your data](#where-peeper-keeps-your-data)
+- [Troubleshooting](#troubleshooting)
+
+## Getting started
+
+1. Install and start Peeper. See the [README](../README.md#quick-start) and
+   [release.md](release.md).
+2. The first window is empty and says **No cameras yet**: "Add a LAN camera, import from
+   EZVIZ Studio, or sign in to view cloud cameras."
+3. Pick one of the three ways to add cameras:
+   - **Add camera** for a camera on your network (RTSP/ONVIF). See
+     [Add a LAN camera](#add-a-lan-camera).
+   - **Accounts & bridges** to sign in to EZVIZ or Imou and list the cameras of your account.
+     See [Sign in to a cloud account](#sign-in-to-a-cloud-account).
+   - **Import** to bring over cameras from an existing EZVIZ Studio profile.
+
+The toolbar also holds **Cameras** (toggle the camera list), **Settings** and the
+notification bell.
+
+## Add a LAN camera
+
+Use this for any camera that serves RTSP video on your network, including EZVIZ, Imou and
+Dahua cameras with LAN RTSP enabled.
+
+1. Click **Add camera**.
+2. Under **On network**, Peeper scans for cameras (WS-Discovery). The text **Scanning…**
+   shows while it works. Click **Rescan** to scan again. If nothing is found, you see **No
+   cameras found. Enter details below.**
+3. Click **Use** next to a camera you found to fill in the form, or fill it in by hand under
+   **Camera details**:
+
+   | Field | What to enter |
+   |-------|---------------|
+   | **Name** | A label for the tile, for example "Front door". |
+   | **IP address** | The camera's IP address or host name. Enter the address only, without `rtsp://` or a port. |
+   | **Brand** | **EZVIZ**, **Imou/Dahua** or a generic camera. The brand picks default RTSP paths and the user name. |
+   | **Password** (Optional) | See the table below. |
+
+4. Click **Test**. You see **Testing connection…**, then either **Connected.** with a short
+   summary, or **Connection failed:** with the reason.
+5. Click **Add**.
+
+### Which password does the camera need?
+
+| Brand | Password |
+|-------|----------|
+| EZVIZ | The 6-character verification code printed on the camera label, or the custom code you set in the EZVIZ app. Turn on RTSP for the camera in the EZVIZ app first (LAN live view). |
+| Imou / Dahua | The Safety Code on the camera label, or your custom device password. |
+| Generic | The camera's RTSP password, if it has one. Enter the RTSP path from your camera manual under **Advanced**. |
+
+The password is optional when you add the camera. If a stream needs one, the tile asks for
+it later. Peeper stores it in Windows Credential Manager, never in a file. See
+[SECURITY.md](../SECURITY.md).
+
+### Advanced fields
+
+Open **Advanced** to change **Username**, **RTSP port**, **ONVIF port**, **Main path** and
+**Sub path**. The brand presets fill these in for you:
+
+| Preset | Main path | Sub path | User name |
+|--------|-----------|----------|-----------|
+| EZVIZ | `/Streaming/Channels/101` | `/Streaming/Channels/102` | `admin` |
+| Imou/Dahua | `/cam/realmonitor?channel=1&subtype=0` | `/cam/realmonitor?channel=1&subtype=1` | `admin` |
+| Generic | you enter it | you enter it | you enter it |
+
+The main stream is used in fullscreen and 1-tile layouts. The sub stream is used for the
+smaller tiles of larger grids.
+
+### Edit or remove a camera
+
+Select a saved camera under **LAN cameras** in the Add camera dialog to open **Edit
+camera**. Use **Clear password** to delete the saved password. To take a camera off the grid
+without deleting it, use **Remove from grid** on its tile.
+
+### Form errors
+
+| Message | Fix |
+|---------|-----|
+| Enter a camera name. | Fill in **Name**. |
+| Enter an IP address or host. | Fill in **IP address**. |
+| Invalid address. Enter only an IP or hostname. | Remove `rtsp://`, paths and ports. |
+| Port must be 1-65535. | Fix **RTSP port** or **ONVIF port**. |
+| Could not save password. Check Windows Credential Manager. | See [Troubleshooting](#troubleshooting). |
+
+## Sign in to a cloud account
+
+Cloud cameras come through bridges. A bridge is a small helper program that talks to one
+brand's cloud. Peeper ships two: **EZVIZ**, and **Imou** (which also serves Dahua and
+Lechange accounts).
+
+1. Click **Accounts & bridges**. The helper text reads "Enable a bridge and sign in for
+   cloud cameras."
+2. Find the bridge. Its state reads **Running** once started. Click **Connect** if it is
+   **Stopped**.
+3. Click **Sign in** (or **Sign in to {brand}** from the empty state) and complete the form.
+
+The sign-in form is supplied by the bridge. At the time of writing its field labels are
+Vietnamese, because the bridges ship fixed text.
+
+### EZVIZ
+
+1. Enter your EZVIZ **email or phone number** (`Email hoặc số điện thoại`), your password
+   (`Mật khẩu`) and, if you know it, your region (`Khu vực`). Leave the region empty if you
+   are not sure.
+2. If EZVIZ asks for a picture code, a **Verification image** appears with a field for the
+   characters (`Nhập mã trong ảnh`). Type them and submit. Click **New code** to get another
+   picture, or submit the field empty. If the image cannot be shown you see **Could not
+   display image. Click New code.**
+3. If EZVIZ asks for a second factor, enter the code it sends by SMS or email
+   (`Mã xác minh (SMS/email)`).
+4. A toast says **Signed in to ezviz.**
+
+Peeper never stores your EZVIZ password. It stores only the session tokens in Windows
+Credential Manager. If the session expires you see **Sign-in session expired. Please start
+again.** Sign in again.
+
+### Imou, Dahua and Lechange
+
+The Imou bridge signs in with the **App ID** and **App Secret** of an app you created in the
+Imou open platform. Enter both and submit. The App Secret is held in Windows Credential
+Manager.
+
+### Cloud camera list
+
+After sign-in, the dialog lists the account's cameras:
+
+- **Online** or **Offline** shows reachability.
+- **PTZ** marks cameras that can pan and tilt through the cloud.
+- **Add** (tooltip **Add to grid**) puts the camera on the grid. **In grid** means it is
+  already there.
+- `Linked: "<name>"` means the cloud camera is the same device as a LAN camera you already
+  added. Peeper then uses the LAN video and the cloud only for PTZ when needed ("Uses LAN
+  video; cloud PTZ when needed."). Peeper matches the two by serial number.
+
+Use **Sign out** to forget the account and delete its stored credentials. **Disconnect**
+stops the bridge but keeps the credentials.
+
+### Bridge states
+
+| State | Meaning |
+|-------|---------|
+| **Stopped** | The bridge is not running. Click **Connect**. |
+| **Starting** | The bridge is starting. |
+| **Running** | The bridge is ready. |
+| **Incompatible** | The bridge speaks a protocol version Peeper does not support. Reinstall a matching build. |
+| **Crashed** | The bridge exited unexpectedly. |
+| **Retry in {s} s** | Peeper restarts the bridge after a delay. |
+| **Disabled** | "Disabled after repeated errors." After 5 crashes in 10 minutes Peeper stops restarting the bridge. Hover the log tooltip for the log path, fix the cause, then click **Connect**. |
+
+A crashing bridge never takes the app down. Other cameras keep playing.
+
+## Import from EZVIZ Studio
+
+On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. You can
+also open **Import** from the toolbar.
+
+1. The dialog is titled **Import from EZVIZ Studio**. Its helper text reads "Check IPs, then
+   click Import. Passwords come later."
+2. The list has **Name**, **Serial** and **IP** columns. Peeper scans the network and fills
+   in an IP for each camera it finds (tooltip **Found on network**). Fix or fill in the rest
+   by hand. An invalid address shows **Invalid IP**.
+3. Click **Import ({count})**. You need at least one IP address.
+
+Imported cameras become LAN cameras with the EZVIZ preset. They have no password yet. Each
+tile asks for the verification code the first time it needs it. Peeper reads the Studio
+folder and never writes to it. If you import again, the dialog warns that "Importing again
+adds new cameras."
+
+The import also adopts the Studio snapshot folder, unless it is on drive C: or is not a full
+path.
+
+## The grid
+
+The main window shows your cameras as tiles.
+
+- **Layout.** Choose a 1, 4, 9 or 16 tile grid (**{n}-tile grid**). Larger layouts use
+  pages: **Page {n}/{total}**, **Previous page**, **Next page**.
+- **Camera list.** Click **Cameras** to show or hide the list (**Toggle camera list**).
+  Drag a camera onto a tile, or use **Add** from the cloud list.
+- **Fullscreen.** Double-click a tile (**Fullscreen (double-click)**). Press `Esc` to leave
+  (**Exit fullscreen (Esc)**).
+- **Remove a camera from a tile:** **Remove from grid**.
+- **Window.** Peeper has its own title bar. Turn on **Use system title bar** in Settings to
+  get the standard Windows one.
+
+Peeper remembers the grid size and which camera sits on which tile. They are saved in
+`layout.toml`.
+
+### Tile status
+
+A tile shows its state in the middle of the picture:
+
+| Tile says | Meaning and what to do |
+|-----------|------------------------|
+| **Connecting** | Opening the stream. |
+| **Reconnecting** | The stream dropped. Peeper retries with backoff. |
+| **Paused** | The tile is paused. |
+| **Offline** | The camera is off or unreachable. |
+| **Waiting for video…** | Connected, no picture yet. |
+| **Opened elsewhere** | Another client took the cloud stream. |
+| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). |
+| **Bridge unavailable** | The cloud bridge is not running. Open **Accounts & bridges**. |
+| **FFmpeg missing** | The FFmpeg libraries beside `peeper.exe` are missing. Reinstall. |
+| **Credential store unavailable** | Windows Credential Manager cannot be used. |
+| **Missing or wrong verification code** | Enter the code again. See below. |
+
+### Verification code prompt
+
+When a camera's video is encrypted and Peeper has no valid code, the tile asks for it. The
+dialog titled **Verification code** says "Enter the 6-character code on the camera label."
+Hover the field to see "Or the custom code set in the EZVIZ app." Peeper saves the code in
+Windows Credential Manager (**Verification code saved; reconnecting.**). If the credential
+store is unavailable, it uses the code for this session only.
+
+## Pan, tilt, zoom and presets
+
+PTZ controls appear on a tile only when the camera supports them. A camera can get PTZ from
+ONVIF on the LAN or from the cloud bridge ("PTZ via {brand} cloud"). If neither is
+available the tile says **PTZ unavailable**.
+
+| Action | How |
+|--------|-----|
+| Pan and tilt | Hold the on-screen pad, or hold the arrow keys. (**Pan/tilt: hold to move, or use arrow keys**) |
+| Zoom | **Zoom in (+)** and **Zoom out (-)** buttons, or the `+` and `-` keys. |
+| Speed | **Slow**, **Medium** or **Fast**. |
+| Point at a spot | **Tap to point**, then click the video to centre the camera there (**Click video to centre camera**). Only on cameras that support it. |
+| Reset zoom | Double-click the zoom control (**Reset zoom (double-click)**). |
+
+### Presets
+
+Open **Presets** to see saved positions (**Position {n}**, or **No presets**).
+
+- **Save position** stores where the camera points now.
+- **Rename** and **Delete position** manage existing ones.
+- Click a position to move the camera there.
+
+## Snapshots and recording
+
+- **Snapshot** saves the current picture as an image. A toast says **Snapshot saved:
+  {path}**.
+- **Record** starts recording the tile's live video. It changes to **Stop recording**.
+
+Both go to folders you can set in [Settings](#settings). By default snapshots go to
+`<data folder>\snapshots`, and recordings go to the snapshot folder. Folders must be full
+paths and may not be on drive C:.
+
+## Playback and clips
+
+Playback shows recordings stored on a camera's SD card. It needs a cloud-connected camera
+whose bridge reports the playback capability.
+
+> LAN cameras do not support playback yet. Sign in to a cloud account to view SD card
+> recordings. Cloud recordings can't play in Peeper yet.
+
+1. Click **Playback** on a tile. A badge shows the source: **SD card** or **SD card · Cloud**.
+2. Pick the day with **Previous day**, **Next day** or **Today**. Click **Reload recordings**
+   to refresh the list.
+3. The timeline covers 24 hours. The message "Select a segment on the timeline below to
+   play" appears until you click a recorded segment. **Play latest** jumps to the newest.
+4. Click **Back to live** to return to the live picture.
+
+### Save a picture or a clip
+
+- **Save picture** saves the frame you see.
+- **Save clip** opens a dialog with **Start**, **End** and **Folder**. Enter times as
+  `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
+  **Save**. You see progress (**Saving clip… {percent}%**), then **Clip saved: {path}** and
+  an **Open folder** button.
+
+Clip folder choice: the last folder you used, else your Videos folder, else the recording
+folder.
+
+| Message | Meaning |
+|---------|---------|
+| Enter time as HH:MM:SS. | Fix the time format. |
+| End must be after start. | Swap or fix the times. |
+| A clip can be at most 10 minutes. | Shorten the range. |
+| No video in this range. | Pick a range inside a recorded segment. |
+| Disk is full. Clip not saved. | Free space or choose another folder. |
+
+## Audio and push-to-talk
+
+- **Unmute** and **Mute** turn the camera's sound on and off. Tiles of cameras without audio
+  show no speaker button.
+- **Hold to talk** is two-way audio. The button appears only when the camera advertises
+  talk support. Hold the mic button, or hold `Space` while the tile is focused and you are
+  not typing in a text field. Talk is off during playback.
+- If Windows blocks the microphone, allow it in Settings > Privacy > Microphone.
+
+## Quick controls
+
+Open the **More** menu on a tile to see quick controls. Only the controls your camera
+supports are shown.
+
+| Control | What it does |
+|---------|--------------|
+| **Privacy** | Closes the lens and stops the video. |
+| **Tracking** | Turns the camera to follow moving people. |
+| **Light** | Alarm light. |
+| **Flip** | Turns the picture upside down. |
+| **Siren** | Sounds the siren after you confirm "Sound the siren?" Click **Stop siren** to end it. |
+| **LED** | The status light on the camera. |
+| **Detection** | **Sensitivity**, **Human** and **Vehicle** detection. |
+| **Night vision** | **Smart**, **Colour**, **IR** or **Off**. |
+| **Defence mode** | **Home**, **Away**, **Sleep** or **Off**. |
+| **Live quality** | **Auto**, **Smooth** or **HD**. |
+
+If the camera rejects a change you see **Couldn't change the setting**.
+
+## Device sheet
+
+Choose **Device** in the **More** menu to open the device sheet. It shows:
+
+- **Model** and **Firmware**.
+- **Serial**, masked. Peeper never shows or logs the full serial number.
+- **Wi-Fi** signal in percent.
+- **Storage**: each card with "{free} free of {total}", or **No card**, **Not formatted**,
+  **Formatting** or **Card error**.
+- **Restart**, after you confirm "Restart the camera? It goes offline for about a minute."
+
+## Notifications
+
+Cameras that report events (motion, people, vehicles and so on) feed the notification
+centre.
+
+- Click the bell (**Notifications**) to open **Notification Center**. It lists events with a
+  picture where one exists. Use **Mark all as read** to clear the badge.
+- Filter by camera (**All cameras**) and by kind (**All kinds**).
+- Click **View picture** to see the event image. Click **Playback** to jump to the
+  recording around the event.
+
+Events include **Motion detected**, **Person detected**, **Vehicle detected**, **Pet
+detected**, **Face detected**, **Line crossing**, **Area intrusion**, **PIR alarm**, **Sound
+detected**, **Baby crying**, **Doorbell**, **Lens blocked**, **Scene changed**, **Video
+lost**, **Door sensor**, **Emergency**, **Smoke**, **Gas leak**, **Water leak**, **Low
+battery**, **Storage error**, **Went offline**, **Back online**, **Privacy changed**,
+**Defence changed**, and **Alert** for everything else.
+
+### Windows notifications
+
+In **Settings > Notifications**:
+
+- **Enable system notifications** shows Windows toasts for events.
+- **Do Not Disturb** with a **Time range:** silences toasts during those hours.
+- **Notify for cameras** and **Event kinds** choose which cameras and event kinds notify.
+
+## Gamepad
+
+Peeper can run the grid and PTZ from a controller. Turn it on in **Settings > Gamepad** with
+**Use a gamepad**. If none is plugged in the panel says **No controller found**. Pick the
+controller style: **Xbox style**, **PlayStation style** or **Other controller**.
+
+Default buttons (Xbox naming):
+
+| Action | Button |
+|--------|--------|
+| **Fullscreen** | A (south) |
+| **Back** | B (east) |
+| **Snapshot** | X (west) |
+| **Mute** | Y (north) |
+| **More menu** | Start |
+| **Cycle grid** | Select |
+| **Previous** / **Next** | Left bumper / right bumper |
+| **Up**, **Down**, **Left**, **Right** | D-pad |
+
+The left stick pans and tilts, the right stick moves the zoom, and the triggers (LT/RT or
+L2/R2) zoom. Hold the preset button and press a D-pad direction to recall preset 1 to 4
+(**Hold {button} + D-pad: preset 1-4**).
+
+Settings under **Gamepad**:
+
+- **Deadzone**: how far a stick must move before it counts.
+- **PTZ speed** and **Invert Y**.
+- **Work in the background**: keep reading the controller while Peeper is not focused.
+- **Buttons**: click a button name (**Click, then press a pad button**), press the new pad
+  button, and repeat. **Test** shows live input. **Reset to default** restores the table.
+
+## Settings
+
+Open **Settings** from the toolbar.
+
+| Section | Setting | Notes |
+|---------|---------|-------|
+| **Appearance** | **Language** | **System**, **Tiếng Việt** or **English**. |
+| | **Theme** | **System**, **Light** or **Dark**. |
+| | **Use system title bar** | Use the standard Windows title bar. |
+| **Storage** | **Snapshots** | Full path outside drive C:, then **Apply**. |
+| | **Recordings** | Same rules. Empty means the snapshot folder. |
+| **Advanced** | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
+| | **Log level** | **Default**, or a level. "Applies after restart." |
+| | **Data folder** | Shows where Peeper keeps its data. |
+| **Gamepad** | See [Gamepad](#gamepad). | |
+| **Notifications** | See [Notifications](#notifications). | |
+
+A folder you enter must be a full path such as `E:\Peeper`. Peeper rejects relative paths
+("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
+
+## Where Peeper keeps your data
+
+All state lives in one data folder:
+
+- By default it is `data` inside the folder where `peeper.exe` is installed.
+- If the environment variable `CAMDECK_HOME` is set and not empty, Peeper uses that folder
+  instead.
+
+You can see the active path in **Settings > Advanced > Data folder**.
+
+```text
+<data folder>
+  config.toml        cameras, folders, notifications, gamepad and bridge settings
+  layout.toml        grid size and which camera is on which tile
+  import-done.toml   marks the one-time EZVIZ Studio import as done
+  logs\              log files
+  bridges\<id>\      per-bridge working data
+  snapshots\         default snapshot folder
+```
+
+Passwords, verification codes, session tokens and app secrets are not in these files. They
+are in Windows Credential Manager. The installer never packages the data folder, and
+upgrade and uninstall leave it in place, so back it up if you move to a new PC. Credentials
+do not move with the folder; you enter them again.
+
+If Peeper cannot write to the data folder on start, it shows **Cannot write to data
+folder:** with the path and exits. Make the folder writable, or set `CAMDECK_HOME` to a
+folder you can write to. If Peeper lives in a protected location such as `Program Files`,
+use the per-user MSI default or set `CAMDECK_HOME`.
+
+## Troubleshooting
+
+### A tile shows "Can't connect" or never shows video
+
+1. Check the camera is on and on the same network. Open its address in the Add camera
+   dialog and click **Test**.
+2. **EZVIZ:** RTSP must be turned on in the EZVIZ app. The password is the 6-character
+   verification code on the camera label, or your custom code.
+3. **Imou/Dahua:** the password is the Safety Code on the label, or your custom device
+   password.
+4. Check the RTSP port and the paths under **Advanced**.
+5. Wrong password or code shows "Wrong password or verification code. Update it and retry."
+   Enter it again.
+
+### Video glitches or colours are wrong
+
+Open **Settings > Advanced** and switch **Decoding** to **CPU**.
+
+### "FFmpeg missing"
+
+The FFmpeg DLLs must sit next to `peeper.exe`. Reinstall Peeper with the MSI. If you built
+from source, run `scripts\package.ps1` and start `peeper.exe` from the package folder.
+
+### "Credential store unavailable" or "Could not save password"
+
+Peeper keeps secrets in Windows Credential Manager. Check that the service is available and
+that your user can write to it. Without it, Peeper can use a code for the current session
+only and nothing is written to disk.
+
+### A cloud bridge shows Crashed, Retry or Disabled
+
+Open **Accounts & bridges**. Hover the state to see the log path (**Log: {path}**) and read
+the log. After the cause is fixed, click **Connect**. See [Bridge states](#bridge-states).
+
+### Sign-in says "Sign-in session expired"
+
+Start the sign-in again. For EZVIZ, you may be asked for the picture code and the SMS or
+email code again.
+
+### No picture or no recordings in Playback
+
+Playback needs a cloud-connected camera with an SD card. LAN cameras do not support it yet,
+and cloud recordings cannot play in Peeper yet.
+
+### Peeper will not start
+
+If a message says **Cannot write to data folder:**, see
+[Where Peeper keeps your data](#where-peeper-keeps-your-data).
+
+### Where are the logs?
+
+In `<data folder>\logs`. Bridge logs are written under the same folder. To raise detail,
+set **Log level** in Settings and restart, or set the `CAMDECK_LOG` environment variable
+(it overrides the setting). Logs never contain passwords, verification codes or tokens. If
+you share a log, still read it first.
