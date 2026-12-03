@@ -1,0 +1,571 @@
+//! The detection worker: one background thread fed through a one-slot queue that drops frames.
+//!
+//! The UI thread offers every decoded frame it uploads. [`Gate`] keeps only a few: at most
+//! `max_cameras` cameras, at most `fps` frames per camera and at most `budget_fps` frames across
+//! all cameras. A kept frame is moved (not copied) into the queue with `try_send`; when the
+//! worker is still busy the frame is dropped and counted, so decoding and painting never wait.
+//! The worker runs motion detection or the object model and leaves [`Outcome`]s for the UI to
+//! collect with [`Detector::take`].
+
+#![allow(unsafe_code)] // SetThreadPriority on the worker thread; see `lower_priority`.
+
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use camdeck_config::model::{DetectMode, DetectionConfig};
+use camdeck_core::frame::DecodedFrame;
+use camdeck_core::ids::DeviceId;
+use camdeck_core::sync::lock;
+
+use super::model::{self, INPUT, Infer, TractModel};
+use super::motion::MotionDetector;
+use super::{Bgra, Detection, preprocess, yolox};
+
+/// Seconds after which a camera that stopped sending frames frees its analysis slot.
+pub const EVICT_AFTER: f64 = 3.0;
+/// Seconds between motion samples after which the previous picture is too old to compare.
+pub const MOTION_STALE: f64 = 2.0;
+
+/// How much the worker may analyse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub max_cameras: usize,
+    pub fps: f64,
+    pub budget_fps: f64,
+}
+
+impl From<&DetectionConfig> for Limits {
+    fn from(c: &DetectionConfig) -> Self {
+        Limits {
+            max_cameras: usize::from(c.max_cameras.clamp(1, 16)),
+            fps: f64::from(c.fps.clamp(1.0, 5.0)),
+            budget_fps: f64::from(c.budget_fps.clamp(1.0, 20.0)),
+        }
+    }
+}
+
+/// Decides which offered frames are analysed. Pure; time is seconds on any monotonic clock.
+#[derive(Debug, Default)]
+pub struct Gate {
+    /// Cameras holding an analysis slot, with the time they last offered a frame.
+    admitted: Vec<(DeviceId, f64)>,
+    /// Time of the last analysed frame per camera.
+    last: HashMap<DeviceId, f64>,
+    tokens: f64,
+    refilled: Option<f64>,
+}
+
+impl Gate {
+    /// Whether to analyse a frame of `id` offered at `now`. A `true` answer spends the budget.
+    pub fn admit(&mut self, id: &DeviceId, now: f64, lim: &Limits) -> bool {
+        self.admitted.retain(|(_, seen)| now - seen < EVICT_AFTER);
+        self.admitted.truncate(lim.max_cameras.max(1));
+        if let Some(slot) = self.admitted.iter_mut().find(|(a, _)| a == id) {
+            slot.1 = now;
+        } else if self.admitted.len() < lim.max_cameras.max(1) {
+            self.admitted.push((id.clone(), now));
+        } else {
+            return false;
+        }
+        if let Some(&l) = self.last.get(id)
+            && now - l < 1.0 / lim.fps.max(0.01) - 1e-6
+        {
+            return false;
+        }
+        let budget = lim.budget_fps.max(0.01);
+        self.tokens = match self.refilled {
+            None => budget,
+            Some(t) => (self.tokens + (now - t).max(0.0) * budget).min(budget),
+        };
+        self.refilled = Some(now);
+        if self.tokens < 1.0 {
+            return false;
+        }
+        self.tokens -= 1.0;
+        self.last.insert(id.clone(), now);
+        true
+    }
+
+    /// Cameras currently holding a slot.
+    pub fn admitted(&self) -> impl Iterator<Item = &DeviceId> {
+        self.admitted.iter().map(|(id, _)| id)
+    }
+}
+
+/// Why the object model is not running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// No model file next to the exe.
+    Missing,
+    /// The file exists but could not be loaded or crashed.
+    Failed(String),
+}
+
+/// State of the object model, for the settings page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ModelState {
+    /// Not needed yet; loads on the first camera in object mode.
+    #[default]
+    Idle,
+    Ready,
+    Unavailable(LoadError),
+}
+
+/// Builds the model on the worker thread.
+pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Infer>, LoadError> + Send>;
+
+/// Loads the shipped YOLOX model.
+pub fn file_loader() -> Loader {
+    Box::new(|| {
+        let path = model::find().ok_or(LoadError::Missing)?;
+        let t = Instant::now();
+        let m = TractModel::load(&path).map_err(|e| LoadError::Failed(format!("{e:#}")))?;
+        tracing::info!(ms = t.elapsed().as_millis() as u64, "detection model loaded");
+        Ok(Box::new(m) as Box<dyn Infer>)
+    })
+}
+
+/// The result of analysing one frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub id: DeviceId,
+    pub mode: DetectMode,
+    pub detections: Vec<Detection>,
+}
+
+/// Counters for the status line and the CPU measurement.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stats {
+    pub analysed: u64,
+    pub dropped: u64,
+    /// Mean analysis time per frame in milliseconds.
+    pub mean_ms: f64,
+}
+
+struct Job {
+    id: DeviceId,
+    frame: DecodedFrame,
+    mode: DetectMode,
+    sensitivity: f32,
+    at: f64,
+}
+
+#[derive(Default)]
+struct Shared {
+    out: Mutex<Vec<Outcome>>,
+    model: Mutex<ModelState>,
+    analysed: AtomicU64,
+    busy_us: AtomicU64,
+}
+
+/// Owns the worker thread. Dropping it stops and joins the thread.
+pub struct Detector {
+    tx: Option<SyncSender<Job>>,
+    thread: Option<JoinHandle<()>>,
+    shared: Arc<Shared>,
+    gate: Gate,
+    dropped: u64,
+}
+
+impl Detector {
+    /// Starts the worker. `loader` runs on the worker the first time a camera needs objects.
+    pub fn spawn(loader: Loader) -> std::io::Result<Self> {
+        // One queued frame; a second offer while it waits is dropped.
+        let (tx, rx) = sync_channel::<Job>(1);
+        let shared = Arc::new(Shared::default());
+        let s = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("peeper-detect".into())
+            .spawn(move || run(&rx, loader, &s))?;
+        Ok(Detector {
+            tx: Some(tx),
+            thread: Some(thread),
+            shared,
+            gate: Gate::default(),
+            dropped: 0,
+        })
+    }
+
+    /// Offers a decoded frame. Returns whether it was queued; otherwise it is dropped at once
+    /// and its buffer goes back to the decoder's pool.
+    pub fn offer(
+        &mut self,
+        id: &DeviceId,
+        frame: DecodedFrame,
+        mode: DetectMode,
+        sensitivity: f32,
+        lim: &Limits,
+        now: f64,
+    ) -> bool {
+        if mode == DetectMode::Off || !self.gate.admit(id, now, lim) {
+            return false;
+        }
+        let Some(tx) = &self.tx else { return false };
+        let job = Job {
+            id: id.clone(),
+            frame,
+            mode,
+            sensitivity,
+            at: now,
+        };
+        match tx.try_send(job) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                self.dropped += 1;
+                false
+            }
+        }
+    }
+
+    /// Results finished since the last call, oldest first.
+    pub fn take(&self) -> Vec<Outcome> {
+        std::mem::take(&mut *lock(&self.shared.out))
+    }
+
+    pub fn model_state(&self) -> ModelState {
+        lock(&self.shared.model).clone()
+    }
+
+    pub fn stats(&self) -> Stats {
+        let analysed = self.shared.analysed.load(Ordering::Relaxed);
+        let busy = self.shared.busy_us.load(Ordering::Relaxed) as f64 / 1000.0;
+        Stats {
+            analysed,
+            dropped: self.dropped,
+            mean_ms: if analysed == 0 { 0.0 } else { busy / analysed as f64 },
+        }
+    }
+}
+
+impl Drop for Detector {
+    fn drop(&mut self) {
+        // Closing the queue ends the worker loop after the frame in hand.
+        self.tx = None;
+        if let Some(t) = self.thread.take()
+            && t.join().is_err()
+        {
+            tracing::warn!("detection worker panicked");
+        }
+    }
+}
+
+/// Outcomes kept when the UI does not collect them (e.g. minimized), per camera.
+const MAX_PENDING: usize = 64;
+
+fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
+    lower_priority();
+    let mut loader = Some(loader);
+    let mut model: Option<Box<dyn Infer>> = None;
+    let mut motion: HashMap<DeviceId, (MotionDetector, f64)> = HashMap::new();
+    let mut input = Vec::new();
+    while let Ok(job) = rx.recv() {
+        let start = Instant::now();
+        let frame = Bgra {
+            width: job.frame.width as usize,
+            height: job.frame.height as usize,
+            stride: job.frame.stride as usize,
+            data: &job.frame.data,
+        };
+        let detections = match job.mode {
+            DetectMode::Off => Vec::new(),
+            DetectMode::Motion => {
+                let (m, last) = motion.entry(job.id.clone()).or_default();
+                if job.at - *last > MOTION_STALE {
+                    m.reset();
+                }
+                *last = job.at;
+                m.detect(&frame, job.sensitivity)
+            }
+            DetectMode::Objects => {
+                if model.is_none()
+                    && let Some(load) = loader.take()
+                {
+                    let (m, state) = match load() {
+                        Ok(m) => (Some(m), ModelState::Ready),
+                        Err(e) => {
+                            tracing::warn!(error = ?e, "detection model unavailable");
+                            (None, ModelState::Unavailable(e))
+                        }
+                    };
+                    model = m;
+                    *lock(&shared.model) = state;
+                }
+                match model.as_mut() {
+                    Some(m) => match objects(m.as_mut(), &frame, &mut input) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "detection failed; model disabled");
+                            *lock(&shared.model) = ModelState::Unavailable(LoadError::Failed(e));
+                            model = None;
+                            Vec::new()
+                        }
+                    },
+                    None => Vec::new(),
+                }
+            }
+        };
+        let Job { id, mode, .. } = job;
+        let mut out = lock(&shared.out);
+        if out.len() >= MAX_PENDING {
+            out.remove(0);
+        }
+        out.push(Outcome { id, mode, detections });
+        drop(out);
+        shared.analysed.fetch_add(1, Ordering::Relaxed);
+        shared
+            .busy_us
+            .fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+}
+
+/// Letterbox, run, decode. A panic inside the model is turned into an error.
+fn objects(m: &mut dyn Infer, frame: &Bgra<'_>, input: &mut Vec<f32>) -> Result<Vec<Detection>, String> {
+    let Some(lb) = preprocess::letterbox(frame, INPUT, input) else {
+        return Ok(Vec::new());
+    };
+    let out = catch_unwind(AssertUnwindSafe(|| m.run(input)))
+        .map_err(|_| "the model panicked".to_owned())?
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(yolox::postprocess(&out, INPUT, &lb))
+}
+
+/// Runs the worker below normal priority so decoding and painting win any CPU contention.
+fn lower_priority() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    // SAFETY: GetCurrentThread returns a pseudo-handle that is always valid for the calling
+    // thread; SetThreadPriority only changes that thread's scheduling priority.
+    if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) } {
+        tracing::debug!(error = %e, "could not lower the detection thread priority");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use camdeck_core::frame::BufPool;
+
+    use super::*;
+    use crate::detect::{Class, testutil};
+
+    fn lim(max_cameras: usize, fps: f64, budget_fps: f64) -> Limits {
+        Limits {
+            max_cameras,
+            fps,
+            budget_fps,
+        }
+    }
+
+    #[test]
+    fn limits_come_from_the_config_clamped() {
+        let mut c = DetectionConfig::default();
+        assert_eq!(Limits::from(&c), lim(4, 2.0, 8.0));
+        c.max_cameras = 0;
+        c.fps = 60.0;
+        c.budget_fps = 0.0;
+        assert_eq!(Limits::from(&c), lim(1, 5.0, 1.0));
+    }
+
+    #[test]
+    fn gate_samples_each_camera_at_its_fps() {
+        let mut g = Gate::default();
+        let a = DeviceId::new("a");
+        let l = lim(4, 2.0, 100.0);
+        // Frames every 0.1 s at 2 fps: one in five passes.
+        let passed = (0..20).filter(|i| g.admit(&a, f64::from(*i) * 0.1, &l)).count();
+        assert_eq!(passed, 4);
+    }
+
+    #[test]
+    fn gate_admits_at_most_max_cameras_and_frees_idle_slots() {
+        let mut g = Gate::default();
+        let l = lim(2, 5.0, 100.0);
+        let (a, b, c) = (DeviceId::new("a"), DeviceId::new("b"), DeviceId::new("c"));
+        assert!(g.admit(&a, 0.0, &l));
+        assert!(g.admit(&b, 0.0, &l));
+        assert!(!g.admit(&c, 0.0, &l));
+        assert!(!g.admit(&c, 1.0, &l));
+        // a keeps offering, b stops; after EVICT_AFTER c takes b's slot.
+        assert!(g.admit(&a, 2.0, &l));
+        assert!(g.admit(&c, 3.5, &l));
+        assert_eq!(g.admitted().cloned().collect::<Vec<_>>(), vec![a, c]);
+    }
+
+    #[test]
+    fn gate_shares_a_global_frame_budget() {
+        let mut g = Gate::default();
+        // Four cameras at 5 fps but only 4 frames per second overall.
+        let l = lim(4, 5.0, 4.0);
+        let ids: Vec<DeviceId> = (0..4).map(|i| DeviceId::new(format!("c{i}"))).collect();
+        let mut passed = 0;
+        for step in 0..100 {
+            let now = f64::from(step) * 0.05;
+            for id in &ids {
+                if g.admit(id, now, &l) {
+                    passed += 1;
+                }
+            }
+        }
+        // Five seconds at 4 fps plus the initial burst of 4.
+        assert!((20..=25).contains(&passed), "{passed}");
+    }
+
+    struct Fake {
+        out: Vec<f32>,
+        delay: Duration,
+    }
+
+    impl Infer for Fake {
+        fn run(&mut self, input: &[f32]) -> anyhow::Result<Vec<f32>> {
+            assert_eq!(input.len(), 3 * INPUT * INPUT);
+            std::thread::sleep(self.delay);
+            Ok(self.out.clone())
+        }
+    }
+
+    /// One person box in the first stride-8 cell.
+    fn person_output() -> Vec<f32> {
+        let mut out = vec![0.0; yolox::cells(INPUT) * yolox::CELL];
+        out[..6].copy_from_slice(&[0.5, 0.5, 1.0, 1.0, 0.9, 0.9]);
+        out
+    }
+
+    fn frame(pool: &BufPool, bgr: [u8; 3]) -> DecodedFrame {
+        let (v, stride) = testutil::solid(64, 32, bgr);
+        let mut data = pool.get(v.len());
+        data.copy_from_slice(&v);
+        DecodedFrame {
+            seq: 0,
+            width: 64,
+            height: 32,
+            stride: stride as u32,
+            data,
+        }
+    }
+
+    fn wait_for(d: &Detector, n: usize) -> Vec<Outcome> {
+        let mut got = Vec::new();
+        for _ in 0..500 {
+            got.extend(d.take());
+            if got.len() >= n {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        got
+    }
+
+    fn fake(delay_ms: u64) -> Loader {
+        Box::new(move || {
+            Ok(Box::new(Fake {
+                out: person_output(),
+                delay: Duration::from_millis(delay_ms),
+            }) as Box<dyn Infer>)
+        })
+    }
+
+    #[test]
+    fn object_frames_run_the_model_on_the_worker() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(fake(0)).unwrap();
+        assert_eq!(d.model_state(), ModelState::Idle);
+        let id = DeviceId::new("cam");
+        assert!(d.offer(&id, frame(&pool, [9, 9, 9]), DetectMode::Objects, 0.5, &lim(4, 5.0, 10.0), 0.0));
+        let got = wait_for(&d, 1);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, id);
+        assert_eq!(got[0].detections.len(), 1);
+        assert_eq!(got[0].detections[0].class, Class::Person);
+        assert_eq!(d.model_state(), ModelState::Ready);
+        assert_eq!(d.stats().analysed, 1);
+    }
+
+    #[test]
+    fn a_busy_worker_drops_frames_instead_of_blocking() {
+        let pool = BufPool::new(8);
+        let mut d = Detector::spawn(fake(200)).unwrap();
+        let unlimited = lim(16, 5.0, 20.0);
+        let ids: Vec<DeviceId> = (0..6).map(|i| DeviceId::new(format!("c{i}"))).collect();
+        let t = Instant::now();
+        let queued = ids
+            .iter()
+            .filter(|id| d.offer(id, frame(&pool, [1, 1, 1]), DetectMode::Objects, 0.5, &unlimited, 0.0))
+            .count();
+        // Offering never waits for the 200 ms model.
+        assert!(t.elapsed() < Duration::from_millis(150), "{:?}", t.elapsed());
+        assert!(queued <= 2, "{queued}");
+        assert_eq!(d.stats().dropped as usize, ids.len() - queued);
+    }
+
+    #[test]
+    fn motion_frames_need_no_model_and_off_frames_are_ignored() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
+        let id = DeviceId::new("cam");
+        let l = lim(4, 5.0, 20.0);
+        assert!(!d.offer(&id, frame(&pool, [0, 0, 0]), DetectMode::Off, 0.5, &l, 0.0));
+        assert!(d.offer(&id, frame(&pool, [20, 20, 20]), DetectMode::Motion, 0.5, &l, 0.0));
+        wait_for(&d, 1);
+        let mut moved = {
+            let (mut v, stride) = testutil::solid(64, 32, [20, 20, 20]);
+            testutil::fill(&mut v, stride, (8, 8, 24, 24), [250, 250, 250]);
+            let mut data = pool.get(v.len());
+            data.copy_from_slice(&v);
+            Some(DecodedFrame {
+                seq: 1,
+                width: 64,
+                height: 32,
+                stride: stride as u32,
+                data,
+            })
+        };
+        assert!(d.offer(&id, moved.take().unwrap(), DetectMode::Motion, 0.5, &l, 0.5));
+        let got = wait_for(&d, 1);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].detections.len(), 1);
+        assert_eq!(got[0].detections[0].class, Class::Motion);
+        // The model was never needed.
+        assert_eq!(d.model_state(), ModelState::Idle);
+    }
+
+    #[test]
+    fn a_missing_model_is_reported_and_objects_yield_nothing() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
+        let id = DeviceId::new("cam");
+        assert!(d.offer(&id, frame(&pool, [5, 5, 5]), DetectMode::Objects, 0.5, &lim(4, 5.0, 20.0), 0.0));
+        let got = wait_for(&d, 1);
+        assert!(got[0].detections.is_empty());
+        assert_eq!(d.model_state(), ModelState::Unavailable(LoadError::Missing));
+    }
+
+    #[test]
+    fn a_failing_model_is_disabled() {
+        struct Broken;
+        impl Infer for Broken {
+            fn run(&mut self, _: &[f32]) -> anyhow::Result<Vec<f32>> {
+                anyhow::bail!("bad shape")
+            }
+        }
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(Box::new(|| Ok(Box::new(Broken) as Box<dyn Infer>))).unwrap();
+        let id = DeviceId::new("cam");
+        assert!(d.offer(&id, frame(&pool, [5, 5, 5]), DetectMode::Objects, 0.5, &lim(4, 5.0, 20.0), 0.0));
+        wait_for(&d, 1);
+        assert!(matches!(d.model_state(), ModelState::Unavailable(LoadError::Failed(_))));
+    }
+
+    #[test]
+    fn dropping_the_detector_joins_the_worker() {
+        let d = Detector::spawn(fake(0)).unwrap();
+        let shared = Arc::clone(&d.shared);
+        drop(d);
+        // Only this test's handle remains once the thread has exited.
+        assert_eq!(Arc::strong_count(&shared), 1);
+    }
+}
