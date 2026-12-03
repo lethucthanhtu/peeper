@@ -145,7 +145,11 @@ impl Rig {
         let tile = TileRunner::spawn(
             opener_for(device, StreamId::Main),
             secrets,
-            health_watch(&tokio::runtime::Handle::current(), sup.state()),
+            health_watch(
+                &tokio::runtime::Handle::current(),
+                sup.state(),
+                sup.ready(),
+            ),
             gpu,
             DecodeMode::Auto,
             env_cpu,
