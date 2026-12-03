@@ -165,7 +165,12 @@ pub fn footer(ui: &mut egui::Ui, state: &AppState, info: &DeviceSheetInfo) -> Ve
 }
 
 /// Draws the open Device sheet, if any.
-pub fn show(ctx: &egui::Context, state: &AppState, tiles: &dyn TileSource) -> Vec<Msg> {
+pub fn show(
+    ctx: &egui::Context,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    popups: &mut modal::PopupManager,
+) -> Vec<Msg> {
     let Some(id) = state.maint.open.clone() else {
         return Vec::new();
     };
@@ -177,10 +182,18 @@ pub fn show(ctx: &egui::Context, state: &AppState, tiles: &dyn TileSource) -> Ve
         i18n::t(Key::DeviceSheet),
         state.display_name(&id)
     );
-    let spec = ModalSpec::new(egui::Id::unique(("camdeck.dialog", "device_sheet")), &title)
-        .widths(320.0, 420.0);
+    let spec = ModalSpec::new(
+        egui::Id::unique(("camdeck.dialog", "device_sheet")),
+        "device_sheet",
+        &title,
+    )
+    .widths(340.0, 440.0)
+    .default_size(400.0, 360.0)
+    .min_size(340.0, 260.0)
+    .resizable(true);
     let outcome = modal::show_window(
         ctx,
+        popups,
         spec,
         &mut (),
         |ui, ()| body(ui, state, &info),

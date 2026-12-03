@@ -224,12 +224,13 @@ fn open_alarm_msgs(
     msgs
 }
 
-/// Renders the notification centre dropdown panel anchored under the toolbar bell.
+/// Renders the notification centre floating panel and alarm picture viewer.
 pub fn show_panel(
     ctx: &egui::Context,
     state: &AppState,
     tiles: &dyn TileSource,
     ui_state: &mut NotificationsUiState,
+    popups: &mut modal::PopupManager,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
 
@@ -241,21 +242,23 @@ pub fn show_panel(
         }
         ui_state.current_view_index = *maybe_idx;
         let pal = theme::palette();
-        let viewport = ctx.content_rect();
-        let img_max_w = modal::max_window_width(viewport.width(), 640.0) - 2.0 * space::LG;
-        let img_max_h = (modal::max_window_height(viewport.height()) - 140.0).max(120.0);
         let outcome = modal::show_window(
             ctx,
+            popups,
             ModalSpec::new(
                 egui::Id::unique("camdeck.alarm_picture_viewer"),
+                "alarm_picture_viewer",
                 i18n::t(Key::NotificationsViewPicture),
             )
-            .widths(320.0, 680.0),
+            .widths(380.0, 680.0)
+            .default_size(680.0, 540.0)
+            .min_size(380.0, 320.0)
+            .resizable(true),
             ui_state,
             |ui, ui_state| {
                 ui.add_space(space::XS);
 
-                // Toolbar: prev / next / playback-at / close
+                // Toolbar: prev / next / playback-at
                 ui.horizontal(|ui| {
                     let has_prev = ui_state.current_view_index.is_some_and(|i| i > 0);
                     let has_next = {
@@ -340,7 +343,7 @@ pub fn show_panel(
                         if ui_state.picture_texture.as_ref().map(|(id, _)| id) != Some(alarm_id)
                             && let Some(color_img) = decode_alarm_image(img)
                         {
-                            let tex = ctx.load_texture(
+                            let tex = ui.ctx().load_texture(
                                 format!("alarm-pic-{}", alarm_id.as_str()),
                                 color_img,
                                 egui::TextureOptions::LINEAR,
@@ -348,8 +351,14 @@ pub fn show_panel(
                             ui_state.picture_texture = Some((alarm_id.clone(), tex));
                         }
                         if let Some((_, tex)) = &ui_state.picture_texture {
-                            let max_size = egui::vec2(img_max_w.max(160.0), img_max_h);
-                            ui.add(egui::Image::new(tex).max_size(max_size));
+                            let img_max_w = ui.available_width().max(160.0);
+                            let img_max_h = (ui.ctx().content_rect().height() - 160.0).max(160.0);
+                            let max_size = egui::vec2(img_max_w, img_max_h);
+                            ui.add(
+                                egui::Image::new(tex)
+                                    .max_size(max_size)
+                                    .corner_radius(radius::CONTROL),
+                            );
                         } else {
                             ui.label(
                                 RichText::new(i18n::t(Key::NotificationsPictureError))
@@ -384,29 +393,55 @@ pub fn show_panel(
     }
 
     let pal = theme::palette();
-    modal::show_anchored_panel(
+    let in_native = popups.uses_native_viewport(ctx);
+    let panel_closed = modal::show_anchored_panel(
         ctx,
+        popups,
         PanelSpec {
             id: egui::Id::unique("camdeck.notifications_panel"),
+            kind: "notifications_panel",
+            title: i18n::t(Key::NotificationsTitle),
             anchor: Align2::RIGHT_TOP,
             offset: egui::vec2(-space::LG, theme::size::TOOLBAR_H + space::XS),
-            preferred_width: 404.0,
+            preferred_width: 420.0,
+            default_height: 560.0,
         },
         &mut msgs,
         |ui, msgs| {
-            // Header row: Title, Mark all read, Close button
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(i18n::t(Key::NotificationsTitle))
-                        .font(theme::font(text::TITLE))
-                        .color(pal.text)
-                        .strong(),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icons::button(ui, Icon::Close, i18n::close_dialog(), true, false).clicked() {
-                        msgs.push(Msg::CloseNotificationCenter);
-                    }
-                    if state.notifications.unread > 0 {
+            // In native OS mode the frameless/system header already carries the title and close
+            // button; only render the inline header row in embedded fallback mode (plus the
+            // "Mark all read" link when unread > 0).
+            if !in_native {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(i18n::t(Key::NotificationsTitle))
+                            .font(theme::font(text::TITLE))
+                            .color(pal.text)
+                            .strong(),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::close_icon_button(ui, i18n::close_dialog()).clicked() {
+                            msgs.push(Msg::CloseNotificationCenter);
+                        }
+                        if state.notifications.unread > 0 {
+                            let mark_all = ui.add(
+                                egui::Button::new(
+                                    RichText::new(i18n::t(Key::NotificationsMarkAllRead))
+                                        .font(theme::font(text::CAPTION))
+                                        .color(pal.accent),
+                                )
+                                .frame(false),
+                            );
+                            if mark_all.clicked() {
+                                msgs.push(Msg::MarkAllAlarmsRead);
+                            }
+                        }
+                    });
+                });
+                ui.add_space(space::XS);
+            } else if state.notifications.unread > 0 {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let mark_all = ui.add(
                             egui::Button::new(
                                 RichText::new(i18n::t(Key::NotificationsMarkAllRead))
@@ -418,14 +453,14 @@ pub fn show_panel(
                         if mark_all.clicked() {
                             msgs.push(Msg::MarkAllAlarmsRead);
                         }
-                    }
+                    });
                 });
-            });
-            ui.add_space(space::XS);
+                ui.add_space(space::XS);
+            }
 
             // Filters row: Camera and EventKind
-            let combo_w = ((ui.available_width() - space::SM) / 2.0).clamp(110.0, 160.0);
-            let popup_h = modal::max_popup_height(ctx.content_rect().height());
+            let combo_w = ((ui.available_width() - space::SM) / 2.0).clamp(110.0, 180.0);
+            let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
             ui.horizontal(|ui| {
                 // Camera filter
                 let current_cam = state.notifications.filter_camera.as_ref();
@@ -612,6 +647,10 @@ pub fn show_panel(
         },
     );
 
+    if panel_closed {
+        msgs.push(Msg::CloseNotificationCenter);
+    }
+
     msgs
 }
 
@@ -693,6 +732,7 @@ mod tests {
         theme::install(&ctx);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
         let mut ui_state = NotificationsUiState::default();
+        let mut popups = modal::PopupManager::default();
         let panel_id = egui::Id::unique("camdeck.notifications_panel");
         let mut rect_for = |state: &AppState| {
             for _ in 0..3 {
@@ -701,7 +741,7 @@ mod tests {
                     ..egui::RawInput::default()
                 };
                 theme::run_headless(&ctx, input, |ui| {
-                    let _ = show_panel(ui.ctx(), state, &NoTiles, &mut ui_state);
+                    let _ = show_panel(ui.ctx(), state, &NoTiles, &mut ui_state, &mut popups);
                 });
             }
             ctx.memory(|m| m.area_rect(panel_id)).expect("panel shown")
@@ -928,6 +968,7 @@ mod tests {
         theme::install(&ctx);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
         let mut ui_state = NotificationsUiState::default();
+        let mut popups = modal::PopupManager::default();
         let mut frame = |state: &AppState| {
             let mut out = Vec::new();
             for _ in 0..3 {
@@ -936,7 +977,7 @@ mod tests {
                     ..egui::RawInput::default()
                 };
                 theme::run_headless(&ctx, input, |ui| {
-                    out = show_panel(ui.ctx(), state, &NoTiles, &mut ui_state);
+                    out = show_panel(ui.ctx(), state, &NoTiles, &mut ui_state, &mut popups);
                 });
             }
             out
