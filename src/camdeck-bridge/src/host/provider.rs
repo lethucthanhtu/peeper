@@ -926,6 +926,8 @@ fn map_controls(c: &m::ControlCaps) -> ControlCaps {
         }),
         clip_export: c.clip_export,
         detection_area: c.detection_area,
+        // Bridges write the area through settings.set (bp §8.1).
+        detection_area_read_only: false,
     }
 }
 

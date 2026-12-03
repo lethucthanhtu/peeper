@@ -41,6 +41,7 @@ impl OnvifClient {
             media2: rebase(found.media2),
             media: rebase(found.media),
             ptz: rebase(found.ptz),
+            analytics: rebase(found.analytics),
         })
     }
 }

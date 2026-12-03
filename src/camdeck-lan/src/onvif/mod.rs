@@ -6,6 +6,7 @@
 //! client stays on it. Service addresses reported by the device are rebased onto the
 //! configured host, so credentials only ever go to the address the user entered.
 
+pub mod analytics;
 pub mod device;
 pub mod media;
 pub mod parse;
