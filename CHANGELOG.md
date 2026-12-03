@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - About Peeper dialog: logo, version, "Made by Le Thuc Thanh Tu" with email, website and GitHub links, the licence (MIT OR Apache-2.0) and the third-party notices.
 - Check for updates (About, plus once a day after start, setting on by default). It reads the latest GitHub release of `lethucthanhtu/peeper`, shows its notes, and **Download and install** downloads the MSI, verifies size and SHA-256 and starts `msiexec /i`. Uses WinHTTP, so `peeper.exe` still has no TLS library (ADR-0024).
 - `scripts\release.ps1` publishes a built MSI and its `.sha256` as a GitHub release; see docs/release.md.
+- Local detection (ADR-0023), off by default: per camera Off, Motion or Objects. Objects
+  marks people, vehicles and animals with the YOLOX-nano model run on the CPU (tract), with a
+  colour per class, label, confidence and fade-out on the tile and in fullscreen. Motion
+  draws changed regions with an adjustable sensitivity. A worker drops frames instead of
+  waiting and keeps to a per-camera and global frame budget. Optional, throttled
+  notification centre entries.
+- Camera alarm events highlight the tile with a border and a kind badge for a few seconds
+  when local detection is off for that camera.
 
 ### Fixed
 - Cloud cameras connect on the first attempt at launch: a tile shows "Connecting" until its

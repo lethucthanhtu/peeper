@@ -107,6 +107,8 @@ pub struct MoreMenu {
     pub device: bool,
     /// The camera has a sub stream, so the live quality row applies.
     pub live_quality: bool,
+    /// Local detection is on, so the per-camera Detection section applies (ADR-0023).
+    pub detect: bool,
 }
 
 impl MoreMenu {
@@ -117,6 +119,7 @@ impl MoreMenu {
             settings: OfferedSettings::default(),
             device: false,
             live_quality: false,
+            detect: false,
         }
     }
 
@@ -127,6 +130,7 @@ impl MoreMenu {
             || !self.settings.is_empty()
             || self.device
             || self.live_quality
+            || self.detect
     }
 }
 
@@ -185,6 +189,10 @@ pub fn show_sized(
         if !menu.settings.is_empty() {
             next(ui);
             out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
+        }
+        if menu.detect {
+            next(ui);
+            out.extend(super::detect_overlay::menu_section(ui, state, id));
         }
         if menu.audio != TileAudio::None {
             next(ui);
@@ -368,6 +376,7 @@ mod tests {
             settings: OfferedSettings::default(),
             device: false,
             live_quality: false,
+            detect: false,
         };
         assert!(quick.shown());
         let det = MoreMenu {
@@ -379,6 +388,7 @@ mod tests {
             },
             device: false,
             live_quality: false,
+            detect: false,
         };
         assert!(det.shown());
         let device = MoreMenu {
@@ -391,6 +401,11 @@ mod tests {
             ..MoreMenu::audio(TileAudio::None)
         };
         assert!(quality.shown());
+        let detect = MoreMenu {
+            detect: true,
+            ..MoreMenu::audio(TileAudio::None)
+        };
+        assert!(detect.shown());
     }
 
     fn full_menu() -> MoreMenu {
@@ -406,6 +421,7 @@ mod tests {
             },
             device: true,
             live_quality: true,
+            detect: true,
         }
     }
 

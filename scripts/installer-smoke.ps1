@@ -1,6 +1,7 @@
 # Smoke test for the Peeper MSI. It installs silently into a scratch folder, checks the result,
 # uninstalls, and checks that nothing is left behind except a data folder the test planted.
-#   - files: peeper.exe, the FFmpeg DLLs, bridges\ezviz, bridges\imou, THIRD_PARTY_NOTICES.md
+#   - files: peeper.exe, the FFmpeg DLLs, bridges\ezviz, bridges\imou, models\yolox_nano.onnx,
+#     THIRD_PARTY_NOTICES.md
 #   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
 #   - an "Apps & features" entry named Peeper with the right version
 #   - uninstall removes the files, shortcut, entry, HKCU\Software\Peeper and the Run value
@@ -59,7 +60,7 @@ Check ($code -eq 0) "msiexec /i exit code 0 (got $code, log $log)"
 try {
     foreach ($f in 'peeper.exe', 'THIRD_PARTY_NOTICES.md', 'bridges\ezviz\bridge.toml',
         'bridges\ezviz\camdeck-bridge-ezviz.exe', 'bridges\ezviz\ezviz-cas.exe',
-        'bridges\imou\bridge.toml', 'bridges\imou\camdeck-bridge-imou.exe') {
+        'bridges\imou\bridge.toml', 'bridges\imou\camdeck-bridge-imou.exe', 'models\yolox_nano.onnx') {
         Check (Test-Path -LiteralPath (Join-Path $InstallDir $f) -PathType Leaf) "installed $f"
     }
     foreach ($prefix in 'avcodec-', 'avdevice-', 'avfilter-', 'avformat-', 'avutil-', 'swresample-', 'swscale-') {

@@ -90,7 +90,7 @@ Invoke-Step 'third-party notices' {
     if ($text -notmatch 'FFmpeg' -or $text -notmatch 'LGPL-2\.1') { throw 'notice must mention FFmpeg LGPL-2.1' }
     if ($text -notmatch 'https://ffmpeg\.org/releases/ffmpeg-9\.0\.2\.tar\.xz') { throw 'notice must link the FFmpeg source' }
     foreach ($needle in @('avcodec-63', 'avformat-63', 'avutil-61', 'swscale-10', 'swresample-7', 'mediamtx',
-            'LGPL-2.1-or-later', 'https://github.com/BtbN/FFmpeg-Builds')) {
+            'LGPL-2.1-or-later', 'https://github.com/BtbN/FFmpeg-Builds', 'yolox_nano.onnx', 'tract')) {
         if (-not $text.Contains($needle)) { throw "notice must mention $needle" }
     }
     $ffmpeg = Join-Path $env:FFMPEG_DIR 'bin\ffmpeg.exe'

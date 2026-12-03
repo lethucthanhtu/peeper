@@ -1,7 +1,8 @@
 # Builds the Peeper installer: <target>\dist\Peeper-<version>-x64.msi.
 #   1. scripts\package.ps1 builds peeper.exe and lays out bridges\ next to it.
 #   2. The shipped files are copied to a clean stage dir:
-#        peeper.exe, the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, THIRD_PARTY_NOTICES.md
+#        peeper.exe, the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, models\yolox_nano.onnx,
+#        THIRD_PARTY_NOTICES.md
 #   3. WiX Toolset 6 compiles installer\peeper.wxs from that stage dir.
 # WiX is found through -Wix, $env:CAMDECK_WIX, E:\Applications\WiX\6.0.2, or `wix` on PATH.
 # A WiX folder holds wix.dll (run with `dotnet`, any runtime >= 6) and ext\WixToolset.{UI,Util}.wixext.dll.
@@ -82,6 +83,11 @@ foreach ($d in $dlls) { Copy-Shipped $d.FullName $stage }
 $bridgesSrc = Join-Path $profileDir 'bridges'
 if (-not (Test-Path -LiteralPath $bridgesSrc -PathType Container)) { throw "missing $bridgesSrc" }
 Copy-Item -LiteralPath $bridgesSrc -Destination $stage -Recurse -Force
+
+# The object detection model (ADR-0023) that package.ps1 put next to peeper.exe.
+$modelStage = Join-Path $stage 'models'
+New-Item -ItemType Directory -Force -Path $modelStage | Out-Null
+Copy-Shipped (Join-Path $profileDir 'models\yolox_nano.onnx') $modelStage
 
 Write-Host "installer stage ($stage):"
 Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {

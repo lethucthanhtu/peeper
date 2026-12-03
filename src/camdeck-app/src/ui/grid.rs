@@ -146,6 +146,8 @@ pub struct GridMemory {
     pub zooms: ZoomState,
     /// One frame of gamepad zoom for a tile: zoom factor and screen-space pan.
     pub pad_nudge: Option<(DeviceId, f32, egui::Vec2)>,
+    /// Local detection: worker, fading boxes and notification throttle (ADR-0023).
+    pub detect: super::detect_overlay::DetectUi,
 }
 
 /// Where a per-tile overlay draws and how the user is pointing at that tile.
@@ -244,6 +246,7 @@ pub fn show_with(
     if mem.selected.as_ref().is_some_and(|id| !known(id)) {
         mem.selected = None;
     }
+    msgs.extend(mem.detect.poll(state));
     let gl = frame.gl().cloned();
     if let Some(gl) = &gl {
         mem.textures.retain(gl, known);
@@ -340,10 +343,13 @@ pub fn show_with(
         );
         any = true;
         if !minimized
-            && let (Some(gl), Some(f)) = (&gl, tiles.take_frame(&id))
-            && let Err(e) = mem.textures.upload(gl, frame, &id, &f)
+            && let Some(gl) = &gl
+            && let Some(f) = tiles.take_frame(&id)
         {
-            tracing::debug!(device = %id.as_str(), "frame upload skipped: {e}");
+            if let Err(e) = mem.textures.upload(gl, frame, &id, &f) {
+                tracing::debug!(device = %id.as_str(), "frame upload skipped: {e}");
+            }
+            mem.detect.offer(&state.settings.detection, &id, f);
         }
         let size = physical_size(rect, ppp);
         if mem.targets.get(&id) != Some(&size) {
@@ -446,12 +452,26 @@ pub fn show_with(
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         msgs.extend(tile::show(ui, rect, &input, password, ctx_tile.hovered));
+        if !has_card {
+            let painter = ui.painter_at(rect);
+            if let Some(video) = video_rect {
+                let cfg = &state.settings.detection;
+                mem.detect.paint(&painter, cfg, &id, rect, video, zoom_val);
+            }
+            if super::detect_overlay::paint_alarm(&painter, state, &id, rect) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         if zoom_val.is_zoomed() && picture && !has_card && zoom_indicator(ui, rect, &id, zoom_val) {
             mem.zooms.reset(&id);
         }
         msgs.extend(overlay(ui, &id, &ctx_tile, caps.as_ref()));
     }
     ui.allocate_rect(area, egui::Sense::hover());
+    if mem.detect.animating() || mem.detect.running() {
+        // Boxes fade and new results arrive without other input.
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
     if any {
         // Lets a pending stream choice become stable without other input.
         ctx.request_repaint_after(STABLE_FOR);
