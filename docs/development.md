@@ -158,7 +158,7 @@ See [bridges/new-bridge.md](bridges/new-bridge.md). In short:
   - `camdeck-bridge-fake` — a conforming fake bridge with flags for crash/hang/leak/slow
     scenarios (`--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`,
     `--print-env`, `--stderr-flood`, `--reply-to-notifications`, `--crash-on-eof`, `--stream-pipe`).
-  - `camdeck-bridge-conformance` — runs the 16 checks from `bridge-protocol.md §13` against a
+  - `camdeck-bridge-conformance` — runs the 17 checks from `bridge-protocol.md §13` against a
     real bridge binary (`--bridge`, `--fixture`, `--only`, `--bridge-arg`).
 - WireMock is used for ONVIF SOAP mocking in `camdeck-lan` tests.
 - Set `CAMDECK_REQUIRE_HELPER=1` to run tests that need the 32-bit `ezviz-cas` helper.

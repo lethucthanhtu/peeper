@@ -17,8 +17,8 @@ struct Args {
     /// The fake-account fixture holding the login field values.
     #[arg(long)]
     fixture: PathBuf,
-    /// Run only this check (1..=16).
-    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
+    /// Run only this check (1 to the number of checks).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=conformance::checks::CHECK_COUNT as i64))]
     only: Option<u8>,
     /// An extra argument for the bridge; repeat for several.
     #[arg(long = "bridge-arg", allow_hyphen_values = true)]
