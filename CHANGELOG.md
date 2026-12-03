@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Floating OS-window popups (`eframe` multi-viewport) for all dialogs and the Notification
+  Center, allowing popups to be dragged outside the main window and onto other monitors while
+  remembering position and size per dialog kind in `layout.toml` (ADR-0023).
+- Beeper-inspired popup design language (`docs/design/popups.md`), pill toggle switches, grouped
+  settings cards, ghost buttons, and two-column sectioned Settings layout in both light and dark
+  themes.
 - Project documentation: README, user guide, development and release guides, docs index,
   CONTRIBUTING, SECURITY and this changelog.
 

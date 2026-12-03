@@ -209,10 +209,12 @@ The main window shows your cameras as tiles.
   (**Exit fullscreen (Esc)**).
 - **Remove a camera from a tile:** **Remove from grid**.
 - **Window.** Peeper has its own title bar. Turn on **Use system title bar** in Settings to
-  get the standard Windows one.
+  get the standard Windows one. Dialogs and the Notification Center open in their own floating
+  windows that you can drag outside the main window or onto another monitor; Peeper remembers
+  each popup's position and size across restarts.
 
-Peeper remembers the grid size and which camera sits on which tile. They are saved in
-`layout.toml`.
+Peeper remembers the grid size, which camera sits on which tile, and the last position and size
+of each floating popup window. They are saved in `layout.toml`.
 
 ### Tile status
 
@@ -405,20 +407,22 @@ Settings under **Gamepad**:
 
 ## Settings
 
-Open **Settings** from the toolbar.
+Open **Settings** from the toolbar. Sections are listed in the left sidebar (**Appearance**,
+**Storage**, **Notifications**, **Gamepad**, **Advanced**) with grouped cards and toggles on
+the right.
 
 | Section | Setting | Notes |
 |---------|---------|-------|
 | **Appearance** | **Language** | **System**, **Tiếng Việt** or **English**. |
 | | **Theme** | **System**, **Light** or **Dark**. |
-| | **Use system title bar** | Use the standard Windows title bar. |
+| | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | **Storage** | **Snapshots** | Full path outside drive C:, then **Apply**. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
+| **Notifications** | See [Notifications](#notifications). | |
+| **Gamepad** | See [Gamepad](#gamepad). | |
 | **Advanced** | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Data folder** | Shows where Peeper keeps its data. |
-| **Gamepad** | See [Gamepad](#gamepad). | |
-| **Notifications** | See [Notifications](#notifications). | |
 
 A folder you enter must be a full path such as `E:\Peeper`. Peeper rejects relative paths
 ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
@@ -436,7 +440,7 @@ You can see the active path in **Settings > Advanced > Data folder**.
 ```text
 <data folder>
   config.toml        cameras, folders, notifications, gamepad and bridge settings
-  layout.toml        grid size and which camera is on which tile
+  layout.toml        grid size, tile assignments, and floating popup window positions
   import-done.toml   marks the one-time EZVIZ Studio import as done
   logs\              log files
   bridges\<id>\      per-bridge working data
