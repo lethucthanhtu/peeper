@@ -415,7 +415,7 @@ computer; no video leaves it. It is off until you turn it on.
 1. In **Settings > Local detection**, turn on **Detect people, vehicles and motion on this
    computer**.
 2. On a tile, open the More menu. Under **Detection**, pick **Off**, **Motion** or
-   **Objects**. With **Objects**, tick the classes to show: **Person**, **Vehicle** (car,
+   **Objects**. With **Objects**, turn on the classes to show: **Person**, **Vehicle** (car,
    truck, bus, motorbike, bicycle) and **Animal**.
 
 Each box has its own colour per class, a label and the confidence, for example

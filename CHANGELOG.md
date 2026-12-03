@@ -28,11 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notification centre entries.
 - Camera alarm events highlight the tile with a border and a kind badge for a few seconds
   when local detection is off for that camera.
+- Settings has **Local detection** and **Start-up and updates** sections in its sidebar. The
+  run-on-startup and daily update check switches, the detection settings and the per-camera
+  person, vehicle and animal choices use the new toggle switches, and **About Peeper...** opens
+  as a floating popup in the new design.
 
 ### Fixed
 - Cloud cameras connect on the first attempt at launch: a tile shows "Connecting" until its
   bridge has signed in the saved accounts and listed the cameras, instead of failing and
   showing "Reconnecting" or "Can't connect" (ADR-0023).
+- Detection boxes draw below a tile's name bar, badges and hover bar instead of over them.
 
 ## [0.1.0] - not yet tagged
 
