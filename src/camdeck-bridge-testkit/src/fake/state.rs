@@ -142,6 +142,8 @@ pub struct State {
     pub sessions: BTreeSet<String>,
     /// PTZ motion per wire device id.
     pub ptz: HashMap<String, PtzMotion>,
+    /// Accounts whose delayed connect (`--connect-delay-ms`) has finished.
+    pub connected: BTreeSet<String>,
     next_login: u64,
     next_session: u64,
 }
@@ -156,6 +158,7 @@ impl State {
             logins: BTreeSet::new(),
             sessions: BTreeSet::new(),
             ptz: HashMap::new(),
+            connected: BTreeSet::new(),
             next_login: 0,
             next_session: 0,
         }

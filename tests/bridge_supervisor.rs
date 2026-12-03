@@ -120,6 +120,7 @@ async fn crash_after_n_restarts_with_backoff() {
         shutdown_grace: Duration::from_millis(500),
         rand_unit: half,
         extra_args: vec!["--crash-after".into(), "3".into()],
+        ..SupervisorTuning::default()
     };
     let (sup, _accounts, _home, log_dir) = start_supervisor(tuning).await;
 
@@ -212,6 +213,7 @@ async fn hang_is_killed_by_ping() {
         shutdown_grace: Duration::from_millis(500),
         rand_unit: camdeck_core::backoff::rand_unit,
         extra_args: vec!["--hang".into()],
+        ..SupervisorTuning::default()
     };
     let (sup, _accounts, _home, _log_dir) = start_supervisor(tuning).await;
 
@@ -258,6 +260,7 @@ async fn slow_ping_during_login_not_killed() {
         shutdown_grace: Duration::from_millis(100),
         rand_unit: camdeck_core::backoff::rand_unit,
         extra_args: vec!["--hang".into()],
+        ..SupervisorTuning::default()
     };
     let (sup, _accounts, _home, _log_dir) = start_supervisor(tuning).await;
 
@@ -323,6 +326,7 @@ async fn stdout_garbage_is_crash_path_core_survives() {
         shutdown_grace: Duration::from_millis(500),
         rand_unit: half,
         extra_args: vec!["--stdout-garbage".into()],
+        ..SupervisorTuning::default()
     };
     let (sup, _accounts, _home, _log_dir) = start_supervisor(tuning).await;
 
@@ -358,6 +362,7 @@ async fn stderr_flood_capped_and_marked() {
         shutdown_grace: Duration::from_millis(500),
         rand_unit: camdeck_core::backoff::rand_unit,
         extra_args: vec!["--stderr-flood".into()],
+        ..SupervisorTuning::default()
     };
     let (sup, _accounts, _home, log_dir) = start_supervisor(tuning).await;
 
@@ -425,6 +430,7 @@ async fn leak_secret_redacted_in_log() {
         shutdown_grace: Duration::from_millis(500),
         rand_unit: camdeck_core::backoff::rand_unit,
         extra_args: vec!["--leak-secret".into()],
+        ..SupervisorTuning::default()
     };
 
     let spawner = Arc::new(JobSpawner::default());
@@ -489,6 +495,7 @@ async fn stdin_not_read_write_timeout_kills() {
         shutdown_grace: Duration::from_millis(500),
         rand_unit: camdeck_core::backoff::rand_unit,
         extra_args: vec!["--hang".into()],
+        ..SupervisorTuning::default()
     };
     let (sup, _accounts, _home, _log_dir) = start_supervisor(tuning).await;
 

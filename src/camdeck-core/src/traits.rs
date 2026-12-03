@@ -33,7 +33,12 @@ pub struct ProviderCapabilities {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProviderHealth {
     Running,
-    Unavailable { reason: String },
+    /// The provider is coming up: a bridge has started but its accounts have not finished
+    /// connecting. Tiles show "Connecting" and open once it turns `Running` (ADR-0023).
+    Starting,
+    Unavailable {
+        reason: String,
+    },
     Incompatible,
     Disabled,
 }

@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project documentation: README, user guide, development and release guides, docs index,
   CONTRIBUTING, SECURITY and this changelog.
 
+### Fixed
+- Cloud cameras connect on the first attempt at launch: a tile shows "Connecting" until its
+  bridge has signed in the saved accounts and listed the cameras, instead of failing and
+  showing "Reconnecting" or "Can't connect" (ADR-0023).
+
 ## [0.1.0] - not yet tagged
 
 First build that can replace EZVIZ Studio for the owner's cameras.

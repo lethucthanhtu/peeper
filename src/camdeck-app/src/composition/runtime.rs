@@ -250,7 +250,7 @@ impl Runtime {
             accounts,
             serial,
         ));
-        let health = health_watch(&self.handle, sup.state());
+        let health = health_watch(&self.handle, sup.state(), sup.ready());
         lock(&self.bridge_states).insert(id.clone(), sup.state());
         tracing::info!(bridge = %id, "bridge started");
         let cloud_task = self
@@ -325,33 +325,46 @@ async fn shutdown_all<F: std::future::Future<Output = ()>>(
     }
 }
 
-/// Maps a bridge's lifecycle onto provider health for tile runners.
+/// Maps a bridge's lifecycle onto provider health for tile runners. A running bridge is
+/// `Starting` until `ready` says its replayed accounts have connected (ADR-0023), so tiles
+/// wait instead of opening against a bridge that lists no devices yet.
 pub fn health_watch(
     handle: &tokio::runtime::Handle,
     mut states: watch::Receiver<BridgeState>,
+    mut ready: watch::Receiver<bool>,
 ) -> watch::Receiver<ProviderHealth> {
-    fn health(s: BridgeState) -> Option<ProviderHealth> {
+    fn health(s: BridgeState, ready: bool) -> Option<ProviderHealth> {
         match s {
+            // A restart keeps the previous health: tiles stay where the crash left them.
             BridgeState::Starting => None,
-            BridgeState::Running => Some(ProviderHealth::Running),
+            BridgeState::Running if ready => Some(ProviderHealth::Running),
+            BridgeState::Running => Some(ProviderHealth::Starting),
             BridgeState::Incompatible => Some(ProviderHealth::Incompatible),
             BridgeState::Disabled => Some(ProviderHealth::Disabled),
-            _ => Some(ProviderHealth::Unavailable {
+            BridgeState::Crashed | BridgeState::Backoff(_) => Some(ProviderHealth::Unavailable {
                 reason: "bridge is not running".into(),
             }),
         }
     }
-    let first = health(*states.borrow_and_update()).unwrap_or(ProviderHealth::Unavailable {
-        reason: "bridge is starting".into(),
-    });
+    let first = health(*states.borrow_and_update(), *ready.borrow_and_update())
+        .unwrap_or(ProviderHealth::Starting);
     let (tx, rx) = watch::channel(first);
     handle.spawn(async move {
-        while states.changed().await.is_ok() {
-            let s = *states.borrow_and_update();
-            if let Some(h) = health(s)
-                && tx.send(h).is_err()
-            {
-                return;
+        loop {
+            tokio::select! {
+                r = states.changed() => if r.is_err() { return },
+                r = ready.changed() => if r.is_err() { return },
+            }
+            let h = health(*states.borrow_and_update(), *ready.borrow_and_update());
+            if let Some(h) = h {
+                tx.send_if_modified(|cur| {
+                    let changed = *cur != h;
+                    *cur = h;
+                    changed
+                });
+                if tx.is_closed() {
+                    return;
+                }
             }
         }
     });
@@ -477,6 +490,44 @@ mod tests {
     use camdeck_core::ids::{DeviceId, PresetKey};
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn health_is_starting_until_the_running_bridge_is_ready() {
+        let (state_tx, states) = watch::channel(BridgeState::Starting);
+        let (ready_tx, ready) = watch::channel(false);
+        let mut health = health_watch(&tokio::runtime::Handle::current(), states, ready);
+        assert_eq!(*health.borrow(), ProviderHealth::Starting);
+
+        async fn step(health: &mut watch::Receiver<ProviderHealth>, want: ProviderHealth) {
+            tokio::time::timeout(Duration::from_secs(1), health.wait_for(|h| *h == want))
+                .await
+                .expect("health changes in time")
+                .expect("the watch stays open");
+        }
+        state_tx.send(BridgeState::Running).unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(*health.borrow(), ProviderHealth::Starting);
+        ready_tx.send(true).unwrap();
+        step(&mut health, ProviderHealth::Running).await;
+
+        // A crash, then a restart: unavailable until the new process is ready again.
+        ready_tx.send(false).unwrap();
+        state_tx.send(BridgeState::Crashed).unwrap();
+        let down = ProviderHealth::Unavailable {
+            reason: "bridge is not running".into(),
+        };
+        step(&mut health, down).await;
+        state_tx.send(BridgeState::Starting).unwrap();
+        tokio::task::yield_now().await;
+        assert!(matches!(
+            *health.borrow(),
+            ProviderHealth::Unavailable { .. }
+        ));
+        state_tx.send(BridgeState::Running).unwrap();
+        step(&mut health, ProviderHealth::Starting).await;
+        ready_tx.send(true).unwrap();
+        step(&mut health, ProviderHealth::Running).await;
+    }
 
     fn cam(id: DeviceId, provider: ProviderId) -> CameraConfig {
         let mut c = CameraConfig::new(
