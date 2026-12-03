@@ -1,4 +1,4 @@
-# ADR-0023: Floating OS-Window Popups and Beeper-Inspired Dialog Design
+# ADR-0026: Floating OS-Window Popups and Beeper-Inspired Dialog Design
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

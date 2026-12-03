@@ -3,7 +3,7 @@
 //! Every dialog and floating panel in Peeper goes through this module so native OS multi-viewport
 //! windows (`eframe 0.37` `show_viewport_immediate`), Beeper-styled chrome (header, scrollable
 //! body, sticky footer), modality scrim, per-dialog position/size memory, and automatic embedded
-//! fallback live in one place. See `docs/design/popups.md` and ADR-0023.
+//! fallback live in one place. See `docs/design/popups.md` and ADR-0026.
 
 use std::collections::{BTreeMap, HashMap};
 
