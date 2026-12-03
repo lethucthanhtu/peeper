@@ -129,3 +129,13 @@ Rules for every human and AI agent working in this repo are in [AGENTS.md](AGENT
 
 `MIT OR Apache-2.0`. The shipped build also loads FFmpeg (LGPL-2.1-or-later, dynamically
 linked). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Credits
+
+Made by Le Thuc Thanh Tu.
+
+- Email: [lethucthanhtu@gmail.com](mailto:lethucthanhtu@gmail.com)
+- Website: <https://lttt.dev>
+- GitHub: <https://github.com/lethucthanhtu>
+
+The same credit is in **Settings > About Peeper**.

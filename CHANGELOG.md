@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Project documentation: README, user guide, development and release guides, docs index,
   CONTRIBUTING, SECURITY and this changelog.
+- Settings: **Start Peeper when I sign in to Windows** (off by default). It writes or removes the per-user `Run` value `Peeper`, no administrator rights. The dialog reads the real registry state, Peeper repairs the value when the install folder moved, and uninstall removes it.
+- About Peeper dialog: logo, version, "Made by Le Thuc Thanh Tu" with email, website and GitHub links, the licence (MIT OR Apache-2.0) and the third-party notices.
+- Check for updates (About, plus once a day after start, setting on by default). It reads the latest GitHub release of `lethucthanhtu/peeper`, shows its notes, and **Download and install** downloads the MSI, verifies size and SHA-256 and starts `msiexec /i`. Uses WinHTTP, so `peeper.exe` still has no TLS library (ADR-0024).
+- `scripts\release.ps1` publishes a built MSI and its `.sha256` as a GitHub release; see docs/release.md.
 
 ## [0.1.0] - not yet tagged
 
