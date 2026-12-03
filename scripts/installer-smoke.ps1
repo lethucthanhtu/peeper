@@ -3,7 +3,8 @@
 #   - files: peeper.exe, the FFmpeg DLLs, bridges\ezviz, bridges\imou, THIRD_PARTY_NOTICES.md
 #   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
 #   - an "Apps & features" entry named Peeper with the right version
-#   - uninstall removes the files, shortcut, entry and HKCU\Software\Peeper but keeps data\
+#   - uninstall removes the files, shortcut, entry, HKCU\Software\Peeper and the Run value
+#     HKCU\...\Run\Peeper (the app's "Start Peeper when I sign in") but keeps data\
 # It never starts peeper.exe and never touches a Peeper or CamDeck the owner already runs.
 # Usage: scripts\installer-smoke.ps1 [-Msi <path>] [-InstallDir <scratch dir>]
 param(
@@ -38,6 +39,8 @@ if (Test-Path -LiteralPath $InstallDir) { throw "$InstallDir already exists; pic
 
 $startMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Peeper.lnk'
 $desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Peeper.lnk'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runBackup = (Get-ItemProperty -LiteralPath $runKey -Name 'Peeper' -ErrorAction SilentlyContinue).Peeper
 $log = Join-Path $env:CARGO_TARGET_DIR 'dist\installer-smoke.log'
 $failures = [System.Collections.Generic.List[string]]::new()
 function Check([bool]$Ok, [string]$What) {
@@ -83,6 +86,10 @@ try {
         Check ($arp.Publisher -eq 'Peeper') "entry publisher Peeper (got $($arp.Publisher))"
     }
 
+    # Plant the Run value the app writes when the user turns on start-at-sign-in. The path is a
+    # fake: nothing ever starts it, and uninstall must remove it.
+    Set-ItemProperty -LiteralPath $runKey -Name 'Peeper' -Value ('"{0}\peeper.exe"' -f $InstallDir) -Type String
+
     # The app creates data\ next to peeper.exe at runtime; uninstall must leave it alone.
     $data = Join-Path $InstallDir 'data'
     New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -99,6 +106,8 @@ try {
 Check (-not (Get-ArpEntry)) 'Apps & features entry removed'
 Check (-not (Test-Path -LiteralPath $startMenuLnk)) 'Start Menu shortcut removed'
 Check (-not (Test-Path -LiteralPath 'HKCU:\Software\Peeper')) 'HKCU\Software\Peeper removed'
+Check ($null -eq (Get-ItemProperty -LiteralPath $runKey -Name 'Peeper' -ErrorAction SilentlyContinue)) 'Run value Peeper removed'
+if ($runBackup) { Set-ItemProperty -LiteralPath $runKey -Name 'Peeper' -Value $runBackup -Type String }
 Check (Test-Path -LiteralPath (Join-Path $InstallDir 'data\keep.txt')) 'data folder kept'
 $left = @(Get-ChildItem -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notlike (Join-Path $InstallDir 'data*') })

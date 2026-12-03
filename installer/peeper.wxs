@@ -62,6 +62,18 @@
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Peeper" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
 
+    <!-- Peeper writes HKCU\...\Run\Peeper itself when the user turns on "Start Peeper when I sign
+         in" (Settings), so the package does not own that value and Windows Installer would never
+         remove it. (RemoveRegistryValue only acts at install time.) On a real uninstall, not on an
+         upgrade, delete it so Windows does not try to start a program that is gone. Return="ignore":
+         reg.exe exits 1 when the value does not exist. -->
+    <CustomAction Id="RemovePeeperRunValue" Directory="INSTALLFOLDER" Execute="immediate" Return="ignore"
+                  ExeCommand="&quot;[SystemFolder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Peeper /f" />
+    <InstallExecuteSequence>
+      <Custom Action="RemovePeeperRunValue" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <Property Id="WixShellExecTarget" Value="[#PeeperExe]" />
     <CustomAction Id="LaunchPeeper" DllEntry="WixShellExec" Impersonate="yes"
                   BinaryRef="Wix4UtilCA_X64" />
