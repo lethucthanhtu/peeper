@@ -573,6 +573,23 @@ define_keys! {
     ImportSkipReasonRelative,
     ImportActionCount,
     ImportNeedIpTip,
+    AreaGroup,
+    AreaShow,
+    AreaShowTip,
+    AreaEdit,
+    AreaReadOnlyHint,
+    AreaHelp,
+    AreaHumanZone,
+    AreaCells,
+    AreaSelectAll,
+    AreaClear,
+    AreaLoading,
+    AreaSaving,
+    AreaSaved,
+    AreaReadFailed,
+    AreaSaveFailed,
+    AreaEmptyWarn,
+    AreaNoPicture,
 }
 
 /// Looks up `key` in a specific language.
@@ -669,6 +686,36 @@ pub fn error_kind_in(lang: Lang, e: &Error) -> &'static str {
 
 pub fn error_kind(e: &Error) -> &'static str {
     error_kind_in(current(), e)
+}
+
+/// "3 of 396 cells marked" in the detection area editor.
+pub fn area_cells_in(lang: Lang, on: usize, total: usize) -> String {
+    fmt2(
+        lang,
+        Key::AreaCells,
+        "{on}",
+        &on.to_string(),
+        "{total}",
+        &total.to_string(),
+    )
+}
+
+pub fn area_cells(on: usize, total: usize) -> String {
+    area_cells_in(current(), on, total)
+}
+
+/// Why the detection area could not be read; the error kind only, never its details.
+pub fn area_read_failed(e: &Error) -> String {
+    fmt1(current(), Key::AreaReadFailed, "{error}", error_kind(e))
+}
+
+/// Why the detection area could not be saved; the error kind only, never its details.
+pub fn area_save_failed_in(lang: Lang, e: &Error) -> String {
+    fmt1(lang, Key::AreaSaveFailed, "{error}", error_kind_in(lang, e))
+}
+
+pub fn area_save_failed(e: &Error) -> String {
+    area_save_failed_in(current(), e)
 }
 
 pub fn snapshot_saved(path: &Path) -> String {
@@ -1753,6 +1800,20 @@ mod tests {
             with_diacritics > Key::ALL.len() / 2,
             "expected most Vietnamese strings to carry diacritics, got {with_diacritics}/{}",
             Key::ALL.len()
+        );
+    }
+
+    #[test]
+    fn detection_area_texts_fill_their_placeholders() {
+        assert_eq!(area_cells_in(Lang::En, 3, 396), "3 of 396 cells marked");
+        assert_eq!(area_cells_in(Lang::Vi, 3, 396), "Đã đánh dấu 3 / 396 ô");
+        assert_eq!(
+            area_save_failed_in(Lang::En, &Error::Timeout),
+            "Couldn't save: timed out. The camera keeps its previous area."
+        );
+        assert_eq!(
+            area_save_failed_in(Lang::Vi, &Error::Timeout),
+            "Không lưu được: hết thời gian chờ. Camera giữ vùng cũ."
         );
     }
 
