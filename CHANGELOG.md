@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Project documentation: README, user guide, development and release guides, docs index,
   CONTRIBUTING, SECURITY and this changelog.
+- Detection area: show the cells a camera watches for motion over the tile, and edit them for
+  EZVIZ and Imou cameras (More menu). LAN/ONVIF cameras show their area read-only. Bridge
+  protocol 1.3 adds the `detectionArea` setting (ADR-0023).
 
 ## [0.1.0] - not yet tagged
 
