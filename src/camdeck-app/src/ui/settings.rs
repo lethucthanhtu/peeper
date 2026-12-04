@@ -130,6 +130,8 @@ pub struct SettingsState {
     pub pad: super::pad_settings::PadPanel,
     /// Whether local detection works, copied from the grid each frame.
     pub detect_status: super::detect_overlay::Status,
+    /// What the detection model runs on once loaded, copied from the grid each frame.
+    pub detect_backend: Option<crate::detect::backend::Backend>,
 }
 
 /// The recording folder field: same rules as the snapshot folder.
@@ -364,6 +366,7 @@ pub fn show_body(
                                         ui,
                                         state,
                                         &mem.detect_status,
+                                        mem.detect_backend,
                                     ));
                                 }
                                 SettingsSection::Startup => {
@@ -1188,6 +1191,33 @@ mod tests {
         );
         assert!(
             auto.left() - label.right() > 60.0,
+            "the radios hug the row label instead of the right edge"
+        );
+    }
+
+    #[test]
+    fn the_detection_device_radios_sit_at_the_right_edge_in_reading_order() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.settings.detection.enabled = true;
+        let painted = paint_section(&state, SettingsSection::Detection);
+        let right = card_content_right(&painted);
+        let label = text_rect(&painted, i18n::t(Key::DetectDevice));
+        let auto = text_rect(&painted, i18n::t(Key::DetectDeviceAuto));
+        let gpu = text_rect(&painted, i18n::t(Key::DetectDeviceGpu));
+        let cpu = text_rect(&painted, i18n::t(Key::DetectDeviceCpu));
+        assert!(
+            right - cpu.right() < 10.0,
+            "the last radio ends {} px short of the row's right edge",
+            right - cpu.right()
+        );
+        assert!(
+            auto.right() < gpu.left() && gpu.right() < cpu.left(),
+            "the radios read Auto, GPU, CPU from left to right"
+        );
+        assert!(
+            auto.left() - label.right() > 20.0,
             "the radios hug the row label instead of the right edge"
         );
     }

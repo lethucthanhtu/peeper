@@ -306,8 +306,17 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectMotion => "Motion",
         Key::SettingsDetection => "Local detection",
         Key::DetectEnable => "Detect people, vehicles and motion on this computer",
-        Key::DetectGpu => "Use the GPU",
-        Key::DetectGpuNote => "Not available yet: detection runs on the CPU.",
+        Key::DetectDevice => "Detection device",
+        Key::DetectDeviceNote => {
+            "Auto uses the graphics card when it works and the processor otherwise."
+        }
+        Key::DetectDeviceAuto => "Auto",
+        Key::DetectDeviceGpu => "GPU",
+        Key::DetectDeviceCpu => "CPU",
+        Key::DetectBackendGpu => "GPU (DirectML)",
+        Key::DetectBackendCpu => "CPU",
+        Key::DetectBackendCpuFallback => "CPU (GPU unavailable)",
+        Key::DetectStatusDevice => "Device:",
         Key::DetectMaxCameras => "Cameras at once",
         Key::DetectSensitivity => "Motion sensitivity",
         Key::DetectBorder => "Highlight the tile border",

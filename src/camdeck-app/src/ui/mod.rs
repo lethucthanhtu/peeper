@@ -336,6 +336,7 @@ pub fn draw(
         .grid
         .detect
         .status(&state.settings.detection, state.cameras.len());
+    ui_state.dialogs.settings.detect_backend = ui_state.grid.detect.backend();
     ui_state
         .popups
         .begin_frame(&state.layout.popups, state.settings.system_title_bar);

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Rect, Stroke, StrokeKind};
 
-use camdeck_config::model::{CameraDetection, DetectMode, DetectionConfig};
+use camdeck_config::model::{CameraDetection, DetectDevice, DetectMode, DetectionConfig};
 use camdeck_core::caps::EventKind;
 use camdeck_core::frame::DecodedFrame;
 use camdeck_core::ids::{AlarmId, DeviceId};
@@ -22,6 +22,7 @@ use camdeck_core::traits::AlarmEvent;
 
 use super::theme::{self, Palette};
 use super::zoom::TileZoom;
+use crate::detect::backend::Backend;
 use crate::detect::track::Tracks;
 use crate::detect::worker::{Detector, Limits, LoadError, ModelState, file_loader};
 use crate::detect::{Class, NormRect};
@@ -288,6 +289,8 @@ pub fn alarm_color(p: &Palette, kind: &EventKind) -> egui::Color32 {
 /// The detection worker, the fading boxes and the notification throttle.
 pub struct DetectUi {
     detector: Option<Detector>,
+    /// The device the running detector was started for; a change in Settings restarts it.
+    device: DetectDevice,
     /// The worker thread could not start; not retried until detection is switched off and on.
     spawn_failed: bool,
     tracks: HashMap<DeviceId, Tracks>,
@@ -333,6 +336,7 @@ impl DetectUi {
         let now = clock();
         DetectUi {
             detector: None,
+            device: DetectDevice::default(),
             spawn_failed: false,
             tracks: HashMap::new(),
             throttle: Throttle::default(),
@@ -357,6 +361,22 @@ impl DetectUi {
     /// Whether the worker thread runs.
     pub fn running(&self) -> bool {
         self.detector.is_some()
+    }
+
+    /// What the object model runs on; `None` until it is loaded.
+    pub fn backend(&self) -> Option<Backend> {
+        let d = self.detector.as_ref()?;
+        (d.model_state() == ModelState::Ready).then(|| d.backend())
+    }
+
+    /// Stops the worker when the user picked another device, so the next frame starts one for
+    /// the new choice. Joining waits for the frame in hand (or a model load) to finish.
+    fn sync_device(&mut self, cfg: &DetectionConfig) {
+        if self.detector.is_some() && self.device != cfg.device {
+            tracing::info!(device = ?cfg.device, "detection device changed; restarting the worker");
+            self.detector = None;
+            self.progress = None;
+        }
     }
 
     pub fn model_state(&self) -> ModelState {
@@ -415,9 +435,13 @@ impl DetectUi {
         if mode == DetectMode::Off || !active(cfg) {
             return;
         }
+        self.sync_device(cfg);
         if self.detector.is_none() && !self.spawn_failed {
-            match Detector::spawn(file_loader()) {
-                Ok(d) => self.detector = Some(d),
+            match Detector::spawn(file_loader(cfg.device)) {
+                Ok(d) => {
+                    self.device = cfg.device;
+                    self.detector = Some(d);
+                }
                 Err(e) => {
                     tracing::warn!("detection worker did not start: {e}");
                     self.spawn_failed = true;
@@ -459,6 +483,7 @@ impl DetectUi {
             self.log_status(s);
             return Vec::new();
         }
+        self.sync_device(cfg);
         // Progress since the last poll, or a long gap in polling (nothing was drawn), restarts
         // the wait for the next analysed frame.
         let analysed = self.analysed();
@@ -702,7 +727,12 @@ pub fn menu_section(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<M
 /// The "Local detection" section of Settings: the global switch, limits, motion sensitivity,
 /// border and notifications. `status` says whether detection works, and why not. The Settings
 /// pane already shows the section title, so this draws no heading of its own.
-pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) -> Vec<Msg> {
+pub fn settings_section(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    status: &Status,
+    backend: Option<Backend>,
+) -> Vec<Msg> {
     let p = theme::palette();
     let saved = &state.settings.detection;
     let mut cfg = saved.clone();
@@ -719,15 +749,12 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) ->
     ui.add_space(theme::space::MD);
     ui.add_enabled_ui(cfg.enabled, |ui| {
         theme::settings_group(ui, |ui| {
-            // No GPU runtime ships yet (ADR-0025), so the switch is shown but cannot be turned on.
-            ui.add_enabled_ui(false, |ui| {
-                theme::toggle_row(
-                    ui,
-                    i18n::t(Key::DetectGpu),
-                    Some(i18n::t(Key::DetectGpuNote)),
-                    &mut cfg.gpu,
-                );
-            });
+            theme::settings_row(
+                ui,
+                i18n::t(Key::DetectDevice),
+                Some(i18n::t(Key::DetectDeviceNote)),
+                |ui| device_controls(ui, &mut cfg.device),
+            );
             theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
                 let r = ui.add(egui::Slider::new(&mut cfg.max_cameras, 1..=16));
@@ -760,7 +787,7 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) ->
             p.text_muted
         };
         ui.label(
-            egui::RichText::new(status.text())
+            egui::RichText::new(status_line(status, saved.device, backend))
                 .font(theme::font(theme::text::CAPTION))
                 .color(color),
         );
@@ -785,6 +812,43 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) ->
         msgs.push(Msg::SetDetectionConfig(cfg));
     }
     msgs
+}
+
+/// The Detection device radios, inside the right-to-left control slot of [`theme::settings_row`]:
+/// added in reverse, so they read `Auto  GPU  CPU` from the left.
+fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice) {
+    for (d, key) in [
+        (DetectDevice::Cpu, Key::DetectDeviceCpu),
+        (DetectDevice::Gpu, Key::DetectDeviceGpu),
+        (DetectDevice::Auto, Key::DetectDeviceAuto),
+    ] {
+        if ui.radio(*device == d, i18n::t(key)).clicked() {
+            *device = d;
+        }
+    }
+}
+
+/// What the loaded model runs on, for the status line. A CPU engine under Auto or GPU means the
+/// GPU did not work.
+pub fn backend_text(device: DetectDevice, backend: Backend) -> &'static str {
+    i18n::t(match (backend, device) {
+        (Backend::Gpu, _) => Key::DetectBackendGpu,
+        (Backend::Cpu, DetectDevice::Cpu) => Key::DetectBackendCpu,
+        (Backend::Cpu, DetectDevice::Auto | DetectDevice::Gpu) => Key::DetectBackendCpuFallback,
+    })
+}
+
+/// The status sentence, with the device appended while detection works and the model is loaded.
+pub fn status_line(status: &Status, device: DetectDevice, backend: Option<Backend>) -> String {
+    match backend {
+        Some(b) if !status.is_problem() && *status != Status::Off => format!(
+            "{} {} {}",
+            status.text(),
+            i18n::t(Key::DetectStatusDevice),
+            backend_text(device, b)
+        ),
+        _ => status.text().to_owned(),
+    }
 }
 
 /// Sets every camera to Objects: the one-click way out of "on, but no camera uses it". Each
@@ -999,7 +1063,7 @@ mod tests {
             theme::set_mode(mode);
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
                 assert!(menu_section(ui, &st, &id).is_empty());
-                assert!(settings_section(ui, &st, &Status::Running).is_empty());
+                assert!(settings_section(ui, &st, &Status::Running, None).is_empty());
                 let tile = rect(0.0, 0.0, 320.0, 200.0);
                 d.paint(
                     ui.painter(),
@@ -1267,6 +1331,87 @@ mod tests {
         assert_eq!(d.warnings, 0);
     }
 
+    /// Restores the default test language even when an assertion panics.
+    struct RestoreVi;
+
+    impl Drop for RestoreVi {
+        fn drop(&mut self) {
+            i18n::set_lang(i18n::Lang::Vi);
+        }
+    }
+
+    /// Picking another device in Settings restarts the worker, so the model is loaded again for
+    /// the new choice; the same device keeps the worker.
+    #[test]
+    fn a_new_detection_device_restarts_the_worker_and_the_same_one_keeps_it() {
+        let clock = Clock::default();
+        let (mut d, mut st, id) = motion_ui(&clock);
+        d.poll(&st);
+        assert!(d.running(), "the unchanged device keeps the worker");
+        st.settings.detection.device = DetectDevice::Cpu;
+        d.poll(&st);
+        assert!(!d.running(), "the worker was stopped for the new device");
+        assert_eq!(d.progress, None);
+        d.offer(&st.settings.detection, &id, test_frame());
+        assert!(d.running(), "the next frame starts a worker");
+        assert_eq!(d.device, DetectDevice::Cpu);
+        d.poll(&st);
+        assert!(d.running());
+    }
+
+    #[test]
+    fn the_backend_is_known_only_once_the_model_is_loaded() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        assert_eq!(d.backend(), None, "no model yet");
+        assert_eq!(DetectUi::default().backend(), None, "no worker");
+        // A Motion camera never loads the model.
+        d.offer(&st.settings.detection, &id, test_frame());
+        wait_analysed(&d, 1);
+        assert_eq!(d.backend(), None);
+    }
+
+    #[test]
+    fn the_backend_text_says_why_a_gpu_choice_runs_on_the_cpu() {
+        let _restore = RestoreVi;
+        i18n::set_lang(i18n::Lang::En);
+        use DetectDevice::{Auto, Cpu, Gpu};
+        assert_eq!(backend_text(Auto, Backend::Gpu), "GPU (DirectML)");
+        assert_eq!(backend_text(Gpu, Backend::Gpu), "GPU (DirectML)");
+        assert_eq!(backend_text(Cpu, Backend::Cpu), "CPU");
+        assert_eq!(backend_text(Auto, Backend::Cpu), "CPU (GPU unavailable)");
+        assert_eq!(backend_text(Gpu, Backend::Cpu), "CPU (GPU unavailable)");
+        i18n::set_lang(i18n::Lang::Vi);
+        assert_eq!(
+            backend_text(Auto, Backend::Cpu),
+            "CPU (không dùng được GPU)"
+        );
+    }
+
+    #[test]
+    fn the_status_line_names_the_device_only_while_detection_works() {
+        let _restore = RestoreVi;
+        i18n::set_lang(i18n::Lang::En);
+        let line = status_line(&Status::Running, DetectDevice::Auto, Some(Backend::Gpu));
+        assert_eq!(
+            line,
+            format!("{} Device: GPU (DirectML)", Status::Running.text())
+        );
+        // Without a loaded model, or when something is wrong, it is the plain sentence.
+        assert_eq!(
+            status_line(&Status::Running, DetectDevice::Auto, None),
+            Status::Running.text()
+        );
+        assert_eq!(
+            status_line(&Status::ModelFailed, DetectDevice::Auto, Some(Backend::Cpu)),
+            Status::ModelFailed.text()
+        );
+        assert_eq!(
+            status_line(&Status::Off, DetectDevice::Auto, Some(Backend::Cpu)),
+            Status::Off.text()
+        );
+    }
+
     /// Slow-opening streams: the wait counts from the first offered frame, not from switching
     /// detection on.
     #[test]
@@ -1493,7 +1638,7 @@ mod tests {
             Status::ModelFailed,
         ] {
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-                assert!(settings_section(ui, &st, &s).is_empty(), "{s:?}");
+                assert!(settings_section(ui, &st, &s, None).is_empty(), "{s:?}");
             });
         }
     }
@@ -1515,7 +1660,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            assert!(settings_section(ui, &st, &Status::Running).is_empty());
+            assert!(settings_section(ui, &st, &Status::Running, None).is_empty());
         });
     }
 

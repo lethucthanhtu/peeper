@@ -302,8 +302,17 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectMotion => "Chuyển động",
         Key::SettingsDetection => "Nhận diện cục bộ",
         Key::DetectEnable => "Nhận diện người, xe và chuyển động ngay trên máy này",
-        Key::DetectGpu => "Dùng GPU",
-        Key::DetectGpuNote => "Chưa hỗ trợ: nhận diện chạy bằng CPU.",
+        Key::DetectDevice => "Thiết bị nhận diện",
+        Key::DetectDeviceNote => {
+            "Tự động dùng card đồ họa khi chạy được, nếu không thì dùng bộ xử lý."
+        }
+        Key::DetectDeviceAuto => "Tự động",
+        Key::DetectDeviceGpu => "GPU",
+        Key::DetectDeviceCpu => "CPU",
+        Key::DetectBackendGpu => "GPU (DirectML)",
+        Key::DetectBackendCpu => "CPU",
+        Key::DetectBackendCpuFallback => "CPU (không dùng được GPU)",
+        Key::DetectStatusDevice => "Thiết bị:",
         Key::DetectMaxCameras => "Số camera cùng lúc",
         Key::DetectSensitivity => "Độ nhạy chuyển động",
         Key::DetectBorder => "Tô viền ô camera",
