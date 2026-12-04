@@ -943,6 +943,7 @@ mod tests {
                 path: None,
                 hint: None,
                 stream: camdeck_core::caps::StreamId::Main,
+                retry: None,
             },
         );
     }
@@ -1419,6 +1420,7 @@ mod tests {
                 path: None,
                 hint: None,
                 stream: camdeck_core::caps::StreamId::Main,
+                retry: None,
             },
         );
         let Plan::Now(Err(f)) = snap(&st) else {
