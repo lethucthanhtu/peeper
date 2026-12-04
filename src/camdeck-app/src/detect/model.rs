@@ -17,6 +17,11 @@ pub const MODEL_FILE: &str = "yolox_nano.onnx";
 /// A trait so the worker can be tested with a fake.
 pub trait Infer: Send {
     fn run(&mut self, input: &[f32]) -> anyhow::Result<Vec<f32>>;
+
+    /// What the model currently runs on; the CPU unless it says otherwise.
+    fn backend(&self) -> super::backend::Backend {
+        super::backend::Backend::Cpu
+    }
 }
 
 /// Where to look for the model: `<exe dir>\models` first, then the developer tools folder.

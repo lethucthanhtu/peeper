@@ -5,10 +5,12 @@
 //! second, analyses them off the UI thread and publishes [`Detection`]s that
 //! [`track::Tracks`] turns into fading boxes for `ui::detect_overlay`.
 
+pub mod backend;
 pub mod model;
 pub mod motion;
 pub mod preprocess;
 pub mod track;
+pub mod winml;
 pub mod worker;
 pub mod yolox;
 
