@@ -7,7 +7,7 @@ know what it can and cannot do yet.
 > and iOS gets an unsigned `.ipa` that you re-sign yourself. The workflows can also build a
 > signed Android APK and a signed iOS `.ipa` (ad hoc or TestFlight) once you add your own signing
 > keys, see [Signed builds](#signed-builds-owner-only-steps). See
-> [ADR-0035](adr/0035-mobile-architecture.md) for why.
+> [ADR-0042](adr/0042-mobile-architecture.md) for why.
 
 ## What it is
 
@@ -23,9 +23,9 @@ VideoToolbox on iOS) plays the video, so FFmpeg is not used on a phone. The desk
 unchanged. The exact engine API is in the
 [contract](superpowers/specs/2026-12-04-mobile-engine-contract.md).
 
-Related decisions: [ADR-0035](adr/0035-mobile-architecture.md) (architecture),
-[ADR-0036](adr/0036-mobile-tls.md) (TLS in the mobile library) and
-[ADR-0037](adr/0037-licence-and-public-source.md) (licence and public source).
+Related decisions: [ADR-0042](adr/0042-mobile-architecture.md) (architecture),
+[ADR-0043](adr/0043-mobile-tls.md) (TLS in the mobile library) and
+[ADR-0044](adr/0044-licence-and-public-source.md) (licence and public source).
 
 ## What works and what does not
 
@@ -220,7 +220,7 @@ TestFlight have accepted only builds made with the iOS 26 SDK (Xcode 26 or later
 28 April 2026, which is why the workflow selects Xcode 26.x on `macos-26`.
 
 > **Legal gate.** Before you upload anything that contains the EZVIZ path to Apple (TestFlight
-> or the App Store), read [ADR-0037](adr/0037-licence-and-public-source.md). A public release
+> or the App Store), read [ADR-0044](adr/0044-licence-and-public-source.md). A public release
 > that includes the reverse-engineered EZVIZ path needs your explicit sign-off. Ad hoc and
 > sideload builds to your own devices are not an App Store submission, but the same ADR applies
 > to what you share.
@@ -321,4 +321,4 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
   Xcode 26.6 path (the job fails with a clear message if the runner image has no such Xcode).
 - The signed jobs (`ios-signed`, `android-release`) were checked with `actionlint`, and the
   Android signing config with `gradlew signingReport`, but have not run with real keys.
-- Which JNA licence option the final Gradle dependencies use (ADR-0037 assumes Apache-2.0).
+- Which JNA licence option the final Gradle dependencies use (ADR-0044 assumes Apache-2.0).

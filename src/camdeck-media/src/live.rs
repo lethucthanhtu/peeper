@@ -1,4 +1,4 @@
-//! The access-unit seam for mobile (ADR-0035).
+//! The access-unit seam for mobile (ADR-0042).
 //!
 //! A [`LiveSource`] is a pull-style live stream over the RTSP demux: [`LiveSource::next`]
 //! yields [`LiveEvent`]s. A [`LiveEvent::Format`] always comes before the first access unit

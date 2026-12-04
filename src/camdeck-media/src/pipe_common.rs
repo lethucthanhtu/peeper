@@ -281,7 +281,7 @@ where
     }
 }
 
-/// Reads records from one in-process connection until the stream ends (mobile, ADR-0035: the
+/// Reads records from one in-process connection until the stream ends (mobile, ADR-0042: the
 /// bridge runs as a task and writes into a `tokio::io::duplex`, so there is no respawn
 /// window). `Ok` means the stream ended: an end record, EOF, a silent writer (`stall`), the
 /// decoder hanging up or `tap.is_closed()`. `Err` is a corrupt stream or a failure of `start`.

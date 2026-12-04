@@ -1,4 +1,4 @@
-# ADR-0035: Mobile architecture (Rust engine with native shells)
+# ADR-0042: Mobile architecture (Rust engine with native shells)
 
 - Status: accepted
 - Date: 2026-12-04
@@ -12,7 +12,7 @@ the desktop app. On 2026-12-04 the owner decided:
 - The first priority is one viewer for many camera brands.
 - The reverse-engineered EZVIZ path stays (the EZVIZ Open Platform is not free after its trial).
 - Alarms are **foreground only**. There is no push backend.
-- The repository is public (ADR-0037).
+- The repository is public (ADR-0044).
 
 The desktop app is egui (ADR-0001) with FFmpeg decoding, and it stays that way. egui and FFmpeg
 are poor fits for a phone: the platform decoders (MediaCodec on Android, VideoToolbox on iOS)
@@ -60,7 +60,7 @@ every side. The points that matter for the architecture:
    tokio duplex pipes. The wire protocol (`camdeck-bridge/1`, `docs/bridge-protocol.md`) is
    unchanged, so supervision, handshake and conformance tests work as before. Only first-party
    bridges run this way; there is no third-party bridge loading on mobile. This is why the
-   mobile library needs a TLS stack (ADR-0036).
+   mobile library needs a TLS stack (ADR-0043).
 5. **Threading and callbacks.** Every engine call is synchronous and may block on the network.
    Shells call it off the main thread (Kotlin `Dispatchers.IO`, Swift `Task.detached`).
    Callbacks (`EngineListener`, `VideoSink`) arrive on engine threads and the shell hops to the
@@ -100,7 +100,7 @@ every side. The points that matter for the architecture:
   the LAN is linked, as on the desktop). Whether a pure-Rust cloud video path is possible is
   not decided here.
 - **UniFFI is MPL-2.0.** It is file-level copyleft and fits `MIT OR Apache-2.0` first-party
-  code (ADR-0037). `deny.toml` gets an exception scoped to the `uniffi*` crates.
+  code (ADR-0044). `deny.toml` gets an exception scoped to the `uniffi*` crates.
 
 ### Not in wave 4
 
@@ -121,7 +121,7 @@ the user guide says so (`docs/mobile.md`).
 - Bad: alarms stop when the OS suspends the app. Users must keep the app open for alerts.
 - Bad: an iOS sideload signature lasts 7 days and a free Apple ID allows 3 apps. Android needs
   "install unknown apps" turned on. Both are accepted for a personal tool.
-- Bad: the mobile library statically contains TLS (rustls with ring). ADR-0036 limits that to
+- Bad: the mobile library statically contains TLS (rustls with ring). ADR-0043 limits that to
   the mobile library.
 - The CI cannot run a device test. The Android emulator and a real phone are manual checks
   (`docs/mobile.md`).
@@ -142,5 +142,5 @@ the user guide says so (`docs/mobile.md`).
 ## Sources
 
 Contract `docs/superpowers/specs/2026-12-04-mobile-engine-contract.md`; ADR-0001, ADR-0010,
-ADR-0012, ADR-0014, ADR-0036, ADR-0037; `docs/architecture.md` §2 and §5.1;
+ADR-0012, ADR-0014, ADR-0043, ADR-0044; `docs/architecture.md` §2 and §5.1;
 `docs/bridge-protocol.md`; `docs/mobile.md`.

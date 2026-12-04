@@ -1,7 +1,7 @@
-# Mobile gate (ADR-0035): `cargo check --lib` of every non-UI crate for the mobile targets.
+# Mobile gate (ADR-0042): `cargo check --lib` of every non-UI crate for the mobile targets.
 # Runs under Windows PowerShell 5.1 and pwsh 7. Stops at the first failure.
 #   -Target  android | ios | all   (default: all)
-# ring (ADR-0036) needs Apple's C toolchain on iOS. On a host that is not macOS the iOS pass
+# ring (ADR-0043) needs Apple's C toolchain on iOS. On a host that is not macOS the iOS pass
 # therefore checks only the crates that do not depend on ring and skips the rest with a notice;
 # ios.yml runs the full pass on a macOS runner.
 param(
@@ -57,7 +57,7 @@ foreach ($t in $wanted) {
     $triple = $triples[$t]
     $noApple = $t -eq 'ios' -and -not $IsMacOS -and $env:OS -eq 'Windows_NT'
     if ($t -eq 'android') {
-        # ring (ADR-0036) compiles C and assembly: point cc-rs at the NDK clang. cargo-ndk does
+        # ring (ADR-0043) compiles C and assembly: point cc-rs at the NDK clang. cargo-ndk does
         # this for real builds; a bare `cargo check` has to do it itself.
         $prebuilt = Get-ChildItem -LiteralPath (Join-Path $env:ANDROID_NDK_HOME 'toolchains\llvm\prebuilt') -Directory |
             Select-Object -First 1

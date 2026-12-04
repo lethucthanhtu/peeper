@@ -1,4 +1,4 @@
-# ADR-0037: Licence and public source (MIT OR Apache-2.0, UniFFI MPL-2.0, RE clause)
+# ADR-0044: Licence and public source (MIT OR Apache-2.0, UniFFI MPL-2.0, RE clause)
 
 - Status: accepted
 - Date: 2026-12-04
@@ -96,7 +96,7 @@ Everything else in `AGENTS.md` is unchanged.
 
 ## Sources
 
-Owner decisions 2026-12-04 and 2026-11-23/24; ADR-0012, ADR-0035, ADR-0036; `deny.toml`;
+Owner decisions 2026-12-04 and 2026-11-23/24; ADR-0012, ADR-0042, ADR-0043; `deny.toml`;
 `AGENTS.md` lines 41-51; `THIRD_PARTY_NOTICES.md`; MPL-2.0 section 3.3; UniFFI crate
 licences.
 
@@ -105,4 +105,4 @@ licences.
 - Legal review of publishing the reverse-engineered EZVIZ path in a public repository.
 - Promoting the repo or sharing binaries beyond personal sideload.
 - Acceptance of the free Apple ID 3-app limit and 7-day re-sign cycle.
-- Whether a pure-Rust EZVIZ cloud video path is possible (ADR-0035 "Not in wave 4").
+- Whether a pure-Rust EZVIZ cloud video path is possible (ADR-0042 "Not in wave 4").

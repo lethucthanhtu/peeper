@@ -31,7 +31,7 @@ pub const QUEUE_DEPTH: usize = 32;
 
 /// Where a demuxed stream reports itself: whether it should stop, its access units (for
 /// recording) and its audio, and the skip/drop counters. The Windows pipeline's `Shared`
-/// implements this with a `FrameSlot` hand-off and a recorder; `live` (mobile, ADR-0035) with
+/// implements this with a `FrameSlot` hand-off and a recorder; `live` (mobile, ADR-0042) with
 /// plain atomics and no recorder.
 pub trait Tap: Send + Sync {
     /// The consumer is gone; stop pumping.

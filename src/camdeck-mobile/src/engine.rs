@@ -65,7 +65,7 @@ const MIN_DISCOVERY_MS: u32 = 200;
 const MAX_DISCOVERY_MS: u32 = 30_000;
 const GENERIC_PRESET: &str = "generic";
 
-/// Installs `ring` as the rustls process default once (ADR-0036). A provider the host process
+/// Installs `ring` as the rustls process default once (ADR-0043). A provider the host process
 /// installed first is left alone.
 fn install_tls_provider() {
     static ONCE: Once = Once::new();

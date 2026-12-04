@@ -1,6 +1,6 @@
-# CI for the Peeper mobile preview (ADR-0035). Three jobs on Linux:
+# CI for the Peeper mobile preview (ADR-0042). Three jobs on Linux:
 #   rust-mobile  the camdeck-mobile crate on the host (fmt, clippy, tests), in its own cargo run so
-#                feature unification cannot leak a TLS stack into the desktop crates (ADR-0036).
+#                feature unification cannot leak a TLS stack into the desktop crates (ADR-0043).
 #   android      cargo-ndk builds the native library, then Gradle runs unit tests and lint and
 #                builds the debug APK, which is uploaded as an artifact for sideload.
 #   android-release  Optional. Builds a release APK signed with the owner's keystore, so updates
@@ -73,7 +73,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      # Only this package, in its own run (ADR-0036). camdeck-media gates FFmpeg to Windows, so
+      # Only this package, in its own run (ADR-0043). camdeck-media gates FFmpeg to Windows, so
       # it builds on Linux without it.
       - name: Clippy
         run: cargo clippy --locked -p camdeck-mobile --all-targets -- -D warnings
@@ -116,7 +116,7 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # The mobile gate (ADR-0035), as scripts/check-mobile.ps1 does on Windows: every non-UI
+      # The mobile gate (ADR-0042), as scripts/check-mobile.ps1 does on Windows: every non-UI
       # crate must build for Android. ring compiles C, so cc-rs gets the NDK clang.
       - name: Check the non-UI crates for Android
         run: |

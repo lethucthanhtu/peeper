@@ -3,7 +3,7 @@
 This document explains how Peeper handles secrets, what rules apply to everyone who works on
 the code, and how to report a security problem.
 
-Peeper is a project under construction with public source (ADR-0037). These rules
+Peeper is a project under construction with public source (ADR-0044). These rules
 apply in full: the app holds the sign-in details of real cameras and cloud accounts.
 
 ## What counts as a secret

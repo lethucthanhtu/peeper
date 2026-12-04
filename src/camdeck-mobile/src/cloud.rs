@@ -1,4 +1,4 @@
-//! Cloud accounts: the EZVIZ and Imou bridges run inside the app process (ADR-0035).
+//! Cloud accounts: the EZVIZ and Imou bridges run inside the app process (ADR-0042).
 //!
 //! Mobile platforms cannot spawn child processes, so each bridge is linked as a library and
 //! hosted by the in-process spawner behind the same supervisor and `BridgeProvider` the desktop

@@ -4,7 +4,7 @@
 //! source) is available. On mobile (Android/iOS) only the platform-neutral pieces
 //! compile: the RTSP demux (`demux`), audio types (`audio_types`), the common
 //! pipe/record format (`pipe_common`), and the `live` access-unit seam used by the
-//! in-process bridge (ADR-0035).
+//! in-process bridge (ADR-0042).
 #![deny(unsafe_code)]
 
 // Neutral — always compiled

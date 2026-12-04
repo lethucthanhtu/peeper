@@ -1,4 +1,4 @@
-# CI for the Peeper iOS app (ADR-0035). Two jobs on macOS runners:
+# CI for the Peeper iOS app (ADR-0042). Two jobs on macOS runners:
 #   ios          PeeperKit unit tests, the Rust static libraries for the device and the simulator,
 #                the XCFramework and Swift bindings, then an UNSIGNED IPA uploaded as an artifact for
 #                sideloading with AltStore, SideStore or Sideloadly (they re-sign it with the
@@ -105,7 +105,7 @@ jobs:
           unzip -q xcodegen.zip
           echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
 
-      # The mobile gate (ADR-0035) for iOS: every non-UI crate must build for the device target.
+      # The mobile gate (ADR-0042) for iOS: every non-UI crate must build for the device target.
       - name: Check the non-UI crates for iOS
         working-directory: .
         run: |

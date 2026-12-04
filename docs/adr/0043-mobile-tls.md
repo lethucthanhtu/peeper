@@ -1,4 +1,4 @@
-# ADR-0036: TLS in the mobile library (rustls with ring, OS trust roots)
+# ADR-0043: TLS in the mobile library (rustls with ring, OS trust roots)
 
 - Status: accepted
 - Date: 2026-12-04
@@ -8,7 +8,7 @@
 
 The mobile library `src/camdeck-mobile` builds a `cdylib` and `staticlib` that run inside the
 app process on Android and iOS. It hosts the first-party EZVIZ and Imou bridges **in process**
-through the `InProcSpawner` (ADR-0035). Those bridges sign in, list cameras and send PTZ
+through the `InProcSpawner` (ADR-0042). Those bridges sign in, list cameras and send PTZ
 commands over HTTPS, so the mobile library carries a TLS client.
 
 ADR-0012 allows TLS only in bridge crates, as separate processes: `rustls` 0.23 with the `ring`
@@ -74,5 +74,5 @@ bridge executables, so the bridge code, and with it TLS, moves into the mobile l
 
 ## Sources
 
-ADR-0010, ADR-0012, ADR-0035, ADR-0037; `deny.toml`; `scripts/check-deps.ps1`;
+ADR-0010, ADR-0012, ADR-0042, ADR-0044; `deny.toml`; `scripts/check-deps.ps1`;
 `scripts/deny.ps1`; `.github/workflows/mobile.yml`; `docs/architecture.md`.
