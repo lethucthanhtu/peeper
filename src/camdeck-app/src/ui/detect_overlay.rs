@@ -257,7 +257,7 @@ pub fn recent_alarm<'a>(
 ) -> Option<(&'a EventKind, f32)> {
     alarms
         .iter()
-        .filter(|a| &a.device_id == id && a.at >= started)
+        .filter(|a| &a.device_id == id && a.at >= started && a.detail.is_none())
         .max_by_key(|a| a.at)
         .and_then(|a| {
             // A clock a little ahead of ours counts as "just now".
@@ -924,6 +924,7 @@ mod tests {
             at,
             has_picture: false,
             read: false,
+            detail: None,
         }
     }
 

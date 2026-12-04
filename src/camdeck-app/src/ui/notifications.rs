@@ -229,6 +229,9 @@ fn open_alarm_msgs(
     alarm: &crate::state::AlarmView,
     has_playback: bool,
 ) -> Vec<Msg> {
+    if alarm.detail.is_some() {
+        return vec![Msg::MarkAlarmRead(alarm.id.clone())];
+    }
     if has_playback {
         let at = alarm
             .at
@@ -567,8 +570,10 @@ pub fn show_panel(
                             for k in filter_kinds(&state.notifications.alarms) {
                                 let is_sel = current_kind == Some(&k);
                                 let lbl = match k.raw() {
-                                    Some(code) => format!("{} {code}", i18n::event_kind_label(&k)),
-                                    None => i18n::event_kind_label(&k).to_owned(),
+                                    Some(code) if code != crate::preset_schedule::EVENT_KIND => {
+                                        format!("{} {code}", i18n::event_kind_label(&k))
+                                    }
+                                    _ => i18n::event_kind_label(&k).to_owned(),
                                 };
                                 if ui.selectable_label(is_sel, lbl).clicked() && !is_sel {
                                     msgs.push(Msg::FilterAlarmsKind(Some(k)));
@@ -660,16 +665,28 @@ pub fn show_panel(
                                             .truncate(),
                                         );
                                     });
+                                    if let Some(detail) = &alarm.detail {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(detail)
+                                                    .font(theme::font(text::CAPTION))
+                                                    .color(pal.warning),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
                                 });
 
                                 // Right side action indicator / icon
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if has_pb {
-                                        let tip = i18n::t(Key::NotificationsViewPlayback);
-                                        icons::button(ui, Icon::Playback, tip, true, false);
-                                    } else if alarm.has_picture {
-                                        let tip = i18n::t(Key::NotificationsViewPicture);
-                                        icons::button(ui, Icon::Camera, tip, true, false);
+                                    if alarm.detail.is_none() {
+                                        if has_pb {
+                                            let tip = i18n::t(Key::NotificationsViewPlayback);
+                                            icons::button(ui, Icon::Playback, tip, true, false);
+                                        } else if alarm.has_picture {
+                                            let tip = i18n::t(Key::NotificationsViewPicture);
+                                            icons::button(ui, Icon::Camera, tip, true, false);
+                                        }
                                     }
                                 });
                             });
@@ -723,6 +740,7 @@ mod tests {
             at: std::time::SystemTime::UNIX_EPOCH,
             has_picture: false,
             read: false,
+            detail: None,
         }
     }
 

@@ -665,6 +665,34 @@ define_keys! {
     AreaSaveFailed,
     AreaEmptyWarn,
     AreaNoPicture,
+
+    // Preset schedules
+    PresetScheduleTitle,
+    PresetScheduleEnable,
+    PresetScheduleHint,
+    PresetScheduleEmpty,
+    PresetScheduleAdd,
+    PresetScheduleTime,
+    PresetSchedulePreset,
+    PresetScheduleDays,
+    PresetScheduleRemove,
+    PresetScheduleInvalidTime,
+    PresetScheduleNoDays,
+    PresetScheduleFailed,
+    WeekdayMon,
+    WeekdayTue,
+    WeekdayWed,
+    WeekdayThu,
+    WeekdayFri,
+    WeekdaySat,
+    WeekdaySun,
+    WeekdayMonFull,
+    WeekdayTueFull,
+    WeekdayWedFull,
+    WeekdayThuFull,
+    WeekdayFriFull,
+    WeekdaySatFull,
+    WeekdaySunFull,
 }
 
 /// Looks up `key` in a specific language.
@@ -938,6 +966,9 @@ pub fn event_kind_label(kind: &camdeck_core::caps::EventKind) -> &'static str {
         K::Online => t(Key::EventKindOnline),
         K::Privacy => t(Key::EventKindPrivacy),
         K::Defence => t(Key::EventKindDefence),
+        K::Other(s) if s.as_ref() == crate::preset_schedule::EVENT_KIND => {
+            t(Key::PresetScheduleTitle)
+        }
         K::Other(_) => t(Key::EventKindOther),
     }
 }
@@ -1687,6 +1718,44 @@ pub fn ptz_preset_delete_failed(e: &Error) -> String {
         "{error}",
         error_kind_in(lang, e),
     )
+}
+
+pub fn weekday_short(day: camdeck_config::model::Weekday) -> &'static str {
+    use camdeck_config::model::Weekday;
+    t(match day {
+        Weekday::Mon => Key::WeekdayMon,
+        Weekday::Tue => Key::WeekdayTue,
+        Weekday::Wed => Key::WeekdayWed,
+        Weekday::Thu => Key::WeekdayThu,
+        Weekday::Fri => Key::WeekdayFri,
+        Weekday::Sat => Key::WeekdaySat,
+        Weekday::Sun => Key::WeekdaySun,
+    })
+}
+
+pub fn weekday_full(day: camdeck_config::model::Weekday) -> &'static str {
+    use camdeck_config::model::Weekday;
+    t(match day {
+        Weekday::Mon => Key::WeekdayMonFull,
+        Weekday::Tue => Key::WeekdayTueFull,
+        Weekday::Wed => Key::WeekdayWedFull,
+        Weekday::Thu => Key::WeekdayThuFull,
+        Weekday::Fri => Key::WeekdayFriFull,
+        Weekday::Sat => Key::WeekdaySatFull,
+        Weekday::Sun => Key::WeekdaySunFull,
+    })
+}
+
+pub fn preset_schedule_failed(
+    preset: u16,
+    time: camdeck_config::model::ScheduleTime,
+    e: &Error,
+) -> String {
+    let lang = current();
+    tr(lang, Key::PresetScheduleFailed)
+        .replace("{preset}", &preset.to_string())
+        .replace("{time}", &time.to_string())
+        .replace("{error}", error_kind_in(lang, e))
 }
 
 pub fn data_dir_error() -> &'static str {

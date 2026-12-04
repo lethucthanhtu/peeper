@@ -131,6 +131,7 @@ impl CamDeckApp {
             .and_then(|d| i64::try_from(d.as_secs()).ok())
             .unwrap_or(0);
         self.dispatch(vec![Msg::AutoUpdateTick(now)]);
+        self.rt.start_preset_scheduler();
     }
 
     fn incoming(&mut self) -> Vec<Msg> {

@@ -111,6 +111,8 @@ pub struct MoreMenu {
     pub detect: bool,
     /// The camera shows (and maybe lets Peeper edit) its detection area.
     pub area: Option<super::detection_area::AreaOffer>,
+    /// The camera supports PTZ presets, so scheduled presets can be configured.
+    pub preset_schedule: bool,
 }
 
 impl MoreMenu {
@@ -123,6 +125,7 @@ impl MoreMenu {
             live_quality: false,
             detect: false,
             area: None,
+            preset_schedule: false,
         }
     }
 
@@ -135,6 +138,7 @@ impl MoreMenu {
             || self.live_quality
             || self.detect
             || self.area.is_some()
+            || self.preset_schedule
     }
 }
 
@@ -215,6 +219,15 @@ pub fn show_sized(
         if let Some(offer) = menu.area {
             next(ui);
             out.extend(super::detection_area::menu_section(ui, state, id, offer));
+        }
+        if menu.preset_schedule {
+            next(ui);
+            let kind = theme::ButtonKind::Secondary;
+            let label = i18n::t(i18n::Key::PresetScheduleTitle);
+            if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
+                out.push(Msg::OpenPresetSchedule(id.clone()));
+                ui.close();
+            }
         }
         if menu.device {
             next(ui);
@@ -386,6 +399,7 @@ mod tests {
             live_quality: false,
             detect: false,
             area: None,
+            preset_schedule: false,
         };
         assert!(quick.shown());
         let det = MoreMenu {
@@ -399,6 +413,7 @@ mod tests {
             live_quality: false,
             detect: false,
             area: None,
+            preset_schedule: false,
         };
         assert!(det.shown());
         let device = MoreMenu {
@@ -421,6 +436,11 @@ mod tests {
             ..MoreMenu::audio(TileAudio::None)
         };
         assert!(area.shown());
+        let sched = MoreMenu {
+            preset_schedule: true,
+            ..MoreMenu::audio(TileAudio::None)
+        };
+        assert!(sched.shown());
     }
 
     fn full_menu() -> MoreMenu {
@@ -438,6 +458,7 @@ mod tests {
             live_quality: true,
             detect: true,
             area: Some(super::super::detection_area::AreaOffer::Editable),
+            preset_schedule: true,
         }
     }
 

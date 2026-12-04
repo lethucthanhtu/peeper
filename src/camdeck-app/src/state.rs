@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    BridgeConfig, CameraConfig, CameraDetection, Config, DetectionConfig, GamepadConfig, Grid,
-    LanguagePref, Layout, NotificationConfig, PopupRect, ThemePref, UpdatesConfig,
+    BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config, DetectionConfig,
+    GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect, ScheduleTime,
+    ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{
@@ -116,6 +117,7 @@ pub enum Dialog {
         preset: PresetId,
         initial: String,
     },
+    PresetSchedule(DeviceId),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -205,6 +207,8 @@ pub struct SettingsView {
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
     /// Per-camera live quality; a camera without an entry plays on `Auto`.
     pub live_quality: BTreeMap<String, LiveQuality>,
+    /// Per-camera scheduled PTZ presets: `device_id -> schedule`.
+    pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
 }
@@ -249,6 +253,8 @@ pub struct AlarmView {
     pub at: std::time::SystemTime,
     pub has_picture: bool,
     pub read: bool,
+    /// Optional local status detail (e.g. a failed scheduled preset move).
+    pub detail: Option<String>,
 }
 
 /// A downscaled alarm preview: straight-alpha RGBA8, shared so a message can be cloned cheaply.
@@ -546,6 +552,23 @@ pub enum Msg {
     SetCamerasDetection(Vec<(DeviceId, CameraDetection)>),
     /// Persists the remembered position and size of a floating popup window in `layout.toml`.
     RememberPopupRect(String, PopupRect),
+    /// Opens the per-camera preset schedule editor dialog.
+    OpenPresetSchedule(DeviceId),
+    /// Saves the edited preset schedule for one camera.
+    SavePresetSchedule {
+        device: DeviceId,
+        schedule: CameraPresetSchedule,
+    },
+    /// Periodic local-clock tick for scheduled PTZ presets.
+    PresetScheduleTick(time::OffsetDateTime),
+    /// A scheduled preset move failed; recorded in the notification centre.
+    PresetScheduleFailed {
+        device: DeviceId,
+        preset: u16,
+        scheduled: ScheduleTime,
+        error: camdeck_core::error::Error,
+        at: std::time::SystemTime,
+    },
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -562,6 +585,14 @@ pub enum Effect {
     RetryTile(DeviceId),
     SetEphemeral(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
+    /// Move a camera to a scheduled preset through its provider; failures report back via
+    /// [`Msg::PresetScheduleFailed`].
+    ScheduledGotoPreset {
+        device: DeviceId,
+        preset_number: u16,
+        preset_id: PresetId,
+        scheduled: ScheduleTime,
+    },
     /// Device and the snapshot folder.
     Snapshot(DeviceId, PathBuf),
     /// Device, camera name (for the file name) and the recording folder.
@@ -712,7 +743,10 @@ pub struct AppState {
     pub names: crate::names::NameBook,
     /// The update check shown in the About dialog.
     pub update: UpdateStatus,
+    /// Pure scheduler for timed PTZ preset moves.
+    pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
+    schedule_fail_seq: u64,
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
 }
@@ -750,6 +784,7 @@ impl AppState {
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
                 live_quality: config.live_quality.clone(),
+                preset_schedules: config.preset_schedules.clone(),
                 snapshots_default: dir.snapshots_default(),
             },
             chosen: HashMap::new(),
@@ -766,7 +801,9 @@ impl AppState {
             notifications: NotificationCenter::default(),
             names: Default::default(),
             update: UpdateStatus::Idle,
+            preset_scheduler: crate::preset_schedule::PresetScheduler::new(),
             playback_seq: 0,
+            schedule_fail_seq: 0,
             started_at: std::time::SystemTime::now(),
         };
         s.normalize_layout();
@@ -800,6 +837,7 @@ impl AppState {
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.live_quality = self.settings.live_quality.clone();
+        c.preset_schedules = self.settings.preset_schedules.clone();
         c
     }
 
@@ -814,6 +852,15 @@ impl AppState {
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
+    }
+
+    /// The preset schedule saved for `id`, or an empty enabled schedule when absent.
+    pub fn preset_schedule_for(&self, id: &DeviceId) -> CameraPresetSchedule {
+        self.settings
+            .preset_schedules
+            .get(id.as_str())
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn camera(&self, id: &DeviceId) -> Option<&CameraView> {
@@ -1129,6 +1176,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.presets.remove(&id);
             state.settings.preset_names.remove(id.as_str());
             state.settings.live_quality.remove(id.as_str());
+            state.settings.preset_schedules.remove(id.as_str());
+            state.preset_scheduler.forget(&id);
+            if matches!(&state.dialogs.open, Some(Dialog::PresetSchedule(d)) if d == &id) {
+                state.dialogs.open = None;
+            }
             state.recordings.remove(&id);
             state.audio.volumes.remove(&id);
             if state.audio.plays(&id) {
@@ -1921,6 +1973,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 at: alarm.at,
                 has_picture: alarm.has_picture,
                 read: false,
+                detail: None,
             };
             if !state.notifications.push(alarm_view) {
                 return Vec::new();
@@ -2141,6 +2194,80 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.layout.popups.insert(kind, rect);
             vec![Effect::SaveLayout]
+        }
+        Msg::OpenPresetSchedule(id) => {
+            if state.camera(&id).is_some() {
+                open(state, Dialog::PresetSchedule(id))
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::SavePresetSchedule { device, schedule } => {
+            state.dialogs.open = None;
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            if schedule.entries.is_empty() {
+                state.settings.preset_schedules.remove(device.as_str());
+            } else {
+                state
+                    .settings
+                    .preset_schedules
+                    .insert(device.as_str().to_owned(), schedule);
+            }
+            vec![Effect::SaveConfig]
+        }
+        Msg::PresetScheduleTick(now) => {
+            let out = state
+                .preset_scheduler
+                .tick(now, &state.settings.preset_schedules);
+            for skip in &out.skipped {
+                // Never log device ids: bridge device ids carry camera serials.
+                tracing::info!(
+                    preset = skip.preset,
+                    scheduled = %skip.time,
+                    late_secs = skip.late_secs,
+                    reason = ?skip.reason,
+                    "scheduled PTZ preset skipped"
+                );
+            }
+            let mut fx = Vec::new();
+            for due in out.due {
+                if state.camera(&due.device).is_none() {
+                    continue;
+                }
+                let known = state.presets.get(&due.device).map(Vec::as_slice);
+                let preset_id = crate::preset_schedule::resolve_preset_id(known, due.preset);
+                fx.push(Effect::ScheduledGotoPreset {
+                    device: due.device,
+                    preset_number: due.preset,
+                    preset_id,
+                    scheduled: due.time,
+                });
+            }
+            fx
+        }
+        Msg::PresetScheduleFailed {
+            device,
+            preset,
+            scheduled,
+            error,
+            at,
+        } => {
+            state.schedule_fail_seq = state.schedule_fail_seq.saturating_add(1);
+            let cam_name = state.display_name(&device);
+            let detail = crate::i18n::preset_schedule_failed(preset, scheduled, &error);
+            state.notifications.push(AlarmView {
+                id: AlarmId::new(format!("preset-schedule-fail-{}", state.schedule_fail_seq)),
+                device_id: device,
+                camera_name: cam_name,
+                kind: EventKind::Other(crate::preset_schedule::EVENT_KIND.into()),
+                at,
+                has_picture: false,
+                read: false,
+                detail: Some(detail),
+            });
+            Vec::new()
         }
     }
 }

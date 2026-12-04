@@ -129,6 +129,10 @@ pub struct Runtime {
     bridge_states: Arc<Mutex<HashMap<String, watch::Receiver<BridgeState>>>>,
     /// `CloudDevices::version` the PTZ presets were last refreshed for.
     cloud_seen: AtomicU64,
+    /// Clock used by the background preset scheduler tick task (injectable for tests).
+    pub clock: Arc<dyn crate::preset_schedule::Clock>,
+    /// Periodic task that ticks [`crate::preset_schedule::PresetScheduler`].
+    schedule_task: Option<tokio::task::AbortHandle>,
 }
 
 impl Runtime {
@@ -169,7 +173,29 @@ impl Runtime {
             login_steps: Arc::new(Mutex::new(HashMap::new())),
             bridge_states: Arc::new(Mutex::new(HashMap::new())),
             cloud_seen: AtomicU64::new(0),
+            clock: Arc::new(crate::preset_schedule::SystemClock),
+            schedule_task: None,
         }
+    }
+
+    /// Starts the periodic preset-schedule ticker (every 5 s, plus an immediate anchor tick).
+    pub fn start_preset_scheduler(&mut self) {
+        if self.schedule_task.is_some() {
+            return;
+        }
+        let clock = self.clock.clone();
+        let notifier = self.notifier();
+        let handle = self.handle.spawn(async move {
+            notifier.send(Msg::PresetScheduleTick(clock.now_local()));
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                notifier.send(Msg::PresetScheduleTick(clock.now_local()));
+            }
+        });
+        self.schedule_task = Some(handle.abort_handle());
     }
 
     /// Live supervisor state of a bridge by id, for the bridges dialog.
@@ -319,6 +345,9 @@ impl Runtime {
 
     /// Stops every tile and bridge.
     pub fn shutdown(&mut self) {
+        if let Some(task) = self.schedule_task.take() {
+            task.abort();
+        }
         self.tiles.finish_recordings(RECORDING_CLOSE_TIMEOUT);
         self.tiles.stop_playback();
         for id in self.tiles.ids() {

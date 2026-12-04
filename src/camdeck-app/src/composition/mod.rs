@@ -239,6 +239,57 @@ async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
     }
 }
 
+/// Executes one scheduled preset move through the device's PTZ preset path.
+///
+/// Failures are logged at `warn` via [`ptz_fallback::warn_failed`] (no secrets, no serials, no
+/// raw device ids) and reported back to the notification centre.
+async fn run_scheduled_goto(
+    dev: Option<Arc<TileDevice>>,
+    device: DeviceId,
+    preset_number: u16,
+    preset_id: camdeck_core::ids::PresetId,
+    scheduled: camdeck_config::model::ScheduleTime,
+    n: Notifier,
+) {
+    let res = match dev {
+        None => Err(Error::Offline { device: None }),
+        Some(dev) => {
+            async {
+                let d = dev.get().await?;
+                if !d.capabilities().ptz.is_some_and(|p| p.presets) {
+                    return Err(Error::NotSupported {
+                        capability: camdeck_core::caps::CapabilityKind::Ptz,
+                    });
+                }
+                let p = d.ptz().ok_or(Error::NotSupported {
+                    capability: camdeck_core::caps::CapabilityKind::Ptz,
+                })?;
+                p.goto_preset(&preset_id).await
+            }
+            .await
+        }
+    };
+    match res {
+        Ok(()) => {
+            tracing::info!(
+                preset = preset_number,
+                scheduled = %scheduled,
+                "scheduled PTZ preset moved"
+            );
+        }
+        Err(e) => {
+            ptz_fallback::warn_failed("scheduled PTZ preset failed", &e, "schedule");
+            n.send(Msg::PresetScheduleFailed {
+                device,
+                preset: preset_number,
+                scheduled,
+                error: e,
+                at: SystemTime::now(),
+            });
+        }
+    }
+}
+
 /// Unix time now, in seconds.
 fn unix_now() -> i64 {
     SystemTime::now()
@@ -373,6 +424,22 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             }
         },
+        Effect::ScheduledGotoPreset {
+            device,
+            preset_number,
+            preset_id,
+            scheduled,
+        } => {
+            let dev = rt.tiles.preset_device(&device);
+            rt.handle.spawn(run_scheduled_goto(
+                dev,
+                device,
+                preset_number,
+                preset_id,
+                scheduled,
+                n,
+            ));
+        }
         Effect::FetchPresets(id) => {
             if let Some(dev) = rt.tiles.preset_device(&id) {
                 rt.handle.spawn(async move {
@@ -1493,5 +1560,482 @@ mod startup_update_tests {
         );
         assert!(!quit.load(Ordering::SeqCst));
         assert!(matches!(next_msg(&f), Msg::UpdateInstallFailed(_)));
+    }
+}
+
+#[cfg(test)]
+mod preset_schedule_tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    use camdeck_config::model::{
+        CameraConfig, CameraPresetSchedule, Config, Layout, PresetScheduleEntry, ScheduleTime,
+        Weekday,
+    };
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::caps::{Capabilities, DeviceInfo, PtzCaps};
+    use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_core::traits::{BoxFuture, Device, Preset, Ptz, PtzVelocity};
+    use camdeck_lan::provider::LanProvider;
+    use time::macros::datetime;
+    use wiremock::matchers::{body_string_contains, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::preset_schedule::{Clock, FakeClock};
+    use crate::state::update;
+
+    struct RecordingPtz {
+        id: DeviceId,
+        presets_cap: bool,
+        fail_with: Option<Error>,
+        calls: Mutex<Vec<PresetId>>,
+    }
+
+    impl RecordingPtz {
+        fn new(id: DeviceId, presets_cap: bool, fail_with: Option<Error>) -> Arc<Self> {
+            Arc::new(RecordingPtz {
+                id,
+                presets_cap,
+                fail_with,
+                calls: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl Device for RecordingPtz {
+        fn id(&self) -> &DeviceId {
+            &self.id
+        }
+        fn info(&self) -> DeviceInfo {
+            DeviceInfo {
+                name: "Fake PTZ".into(),
+                manufacturer: None,
+                model: None,
+                firmware: None,
+                serial: None,
+                online: true,
+                wifi_signal: None,
+            }
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                ptz: Some(PtzCaps {
+                    continuous: true,
+                    presets: self.presets_cap,
+                    ..PtzCaps::default()
+                }),
+                ..Capabilities::default()
+            }
+        }
+        fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
+            Box::pin(async move { Ok(self.capabilities()) })
+        }
+        fn ptz(&self) -> Option<&dyn Ptz> {
+            self.presets_cap.then_some(self as &dyn Ptz)
+        }
+    }
+
+    impl Ptz for RecordingPtz {
+        fn continuous_move(
+            &self,
+            _v: PtzVelocity,
+            _timeout: Duration,
+        ) -> BoxFuture<'_, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self) -> BoxFuture<'_, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>> {
+            Box::pin(async {
+                Ok(vec![
+                    Preset {
+                        id: PresetId::new("1"),
+                        name: "Gate".into(),
+                    },
+                    Preset {
+                        id: PresetId::new("3"),
+                        name: "Yard".into(),
+                    },
+                ])
+            })
+        }
+        fn goto_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+            lock(&self.calls).push(id.clone());
+            let fail = self.fail_with.clone();
+            Box::pin(async move {
+                match fail {
+                    Some(e) => Err(e),
+                    None => Ok(()),
+                }
+            })
+        }
+    }
+
+    fn test_env(
+        id: &DeviceId,
+        port: u16,
+        entries: Vec<PresetScheduleEntry>,
+    ) -> (
+        tempfile::TempDir,
+        tokio::runtime::Runtime,
+        AppState,
+        Runtime,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(dir.path().into()), Path::new("E:\\unused"));
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(data.clone())),
+            store,
+            lan,
+            dir.path().join("bridges"),
+        );
+        let mut cfg = Config::default();
+        let mut cam = CameraConfig::new(
+            id.clone(),
+            "Front Gate",
+            ProviderId::lan(),
+            PresetKey::new("ezviz-h8c"),
+            "127.0.0.1",
+        );
+        cam.onvif_port = port;
+        cfg.camera.push(cam);
+        cfg.preset_schedules.insert(
+            id.as_str().to_owned(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries,
+            },
+        );
+        let state = AppState::new(&data, &cfg, Layout::default());
+        (dir, tokio, state, rt)
+    }
+
+    fn wait_until(cond: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for condition");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_for_msg(rt: &Runtime) -> Msg {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut msgs = rt.drain_msgs();
+            if !msgs.is_empty() {
+                return msgs.remove(0);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for runtime msg"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn scheduled_preset_calls_goto_preset_on_fake_provider_with_right_id() {
+        let id = DeviceId::lan("fake-sched-1");
+        let entries = vec![
+            PresetScheduleEntry {
+                time: ScheduleTime::new(7, 0).unwrap(),
+                days: Weekday::ALL.to_vec(),
+                preset: 1,
+                enabled: true,
+            },
+            PresetScheduleEntry {
+                time: ScheduleTime::new(17, 0).unwrap(),
+                days: Weekday::ALL.to_vec(),
+                preset: 3,
+                enabled: true,
+            },
+        ];
+        let (_dir, _tokio, mut state, mut rt) = test_env(&id, 80, entries);
+        let dev = RecordingPtz::new(id.clone(), true, None);
+        rt.tiles
+            .devices
+            .insert(id.clone(), TileDevice::ready(dev.clone()));
+        state.presets.insert(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Gate".into(),
+                },
+                Preset {
+                    id: PresetId::new("3"),
+                    name: "Yard".into(),
+                },
+            ],
+        );
+
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        // Anchor tick: no retroactive move.
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+        assert!(lock(&dev.calls).is_empty());
+
+        // Cross 07:00 -> preset 1.
+        clock.advance(Duration::from_secs(10));
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+        wait_until(|| lock(&dev.calls).len() == 1);
+        assert_eq!(*lock(&dev.calls), vec![PresetId::new("1")]);
+
+        // Cross 17:00 -> preset 3.
+        clock.set(datetime!(2026-12-04 16:59:55 +07:00));
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+        clock.advance(Duration::from_secs(10));
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+        wait_until(|| lock(&dev.calls).len() == 2);
+        assert_eq!(
+            *lock(&dev.calls),
+            vec![PresetId::new("1"), PresetId::new("3")]
+        );
+    }
+
+    #[test]
+    fn scheduled_preset_failure_adds_notification_centre_entry() {
+        let id = DeviceId::lan("fake-sched-fail");
+        let entries = vec![PresetScheduleEntry {
+            time: ScheduleTime::new(7, 0).unwrap(),
+            days: Weekday::ALL.to_vec(),
+            preset: 2,
+            enabled: true,
+        }];
+        let (_dir, _tokio, mut state, mut rt) = test_env(&id, 80, entries);
+        let dev = RecordingPtz::new(id.clone(), true, Some(Error::Offline { device: None }));
+        rt.tiles.devices.insert(id.clone(), TileDevice::ready(dev));
+
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let _ = update(&mut state, Msg::PresetScheduleTick(clock.now_local()));
+        clock.advance(Duration::from_secs(10));
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+
+        let msg = wait_for_msg(&rt);
+        assert!(matches!(msg, Msg::PresetScheduleFailed { preset: 2, .. }));
+        let _ = update(&mut state, msg);
+        assert_eq!(state.notifications.alarms.len(), 1);
+        assert_eq!(state.notifications.unread, 1);
+        let entry = &state.notifications.alarms[0];
+        assert_eq!(entry.device_id, id);
+        assert!(
+            entry
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("07:00") && d.contains("#2")),
+            "{:?}",
+            entry.detail
+        );
+    }
+
+    #[test]
+    fn camera_without_ptz_preset_capability_never_executes_scheduled_goto() {
+        let id = DeviceId::lan("fake-no-ptz");
+        let entries = vec![PresetScheduleEntry {
+            time: ScheduleTime::new(7, 0).unwrap(),
+            days: Weekday::ALL.to_vec(),
+            preset: 1,
+            enabled: true,
+        }];
+        let (_dir, _tokio, mut state, mut rt) = test_env(&id, 80, entries);
+        let dev = RecordingPtz::new(id.clone(), false, None);
+        rt.tiles
+            .devices
+            .insert(id.clone(), TileDevice::ready(dev.clone()));
+
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let _ = update(&mut state, Msg::PresetScheduleTick(clock.now_local()));
+        clock.advance(Duration::from_secs(10));
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+
+        let msg = wait_for_msg(&rt);
+        assert!(matches!(
+            msg,
+            Msg::PresetScheduleFailed {
+                error: Error::NotSupported { .. },
+                ..
+            }
+        ));
+        assert!(lock(&dev.calls).is_empty());
+    }
+
+    #[test]
+    fn scheduled_preset_moves_fake_onvif_lan_camera() {
+        let id = DeviceId::lan("fake-lan-onvif");
+        let entries = vec![PresetScheduleEntry {
+            time: ScheduleTime::new(7, 0).unwrap(),
+            days: Weekday::ALL.to_vec(),
+            preset: 2,
+            enabled: true,
+        }];
+        let fixture = |name: &str| {
+            let path = format!(
+                "{}/../../tests/fixtures/onvif/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            std::fs::read_to_string(path).expect("fixture exists")
+        };
+        let xml = |body: String| {
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/soap+xml; charset=utf-8")
+                .set_body_string(body)
+        };
+        let (_dir, tokio, mut state, mut rt) = test_env(&id, 80, entries);
+        let server = tokio.block_on(async {
+            let server = MockServer::start().await;
+            let routes = [
+                ("GetSystemDateAndTime", fixture("system_date_and_time.xml")),
+                ("GetDeviceInformation", fixture("device_information.xml")),
+                ("GetServices", fixture("services_ezviz_h8c.xml")),
+                ("GetProfiles", fixture("profiles_media2.xml")),
+                ("GetStreamUri", fixture("stream_uri_media2.xml")),
+                ("GetPresets", fixture("presets.xml")),
+            ];
+            for (action, body) in routes {
+                Mock::given(method("POST"))
+                    .and(body_string_contains(action))
+                    .respond_with(xml(body))
+                    .mount(&server)
+                    .await;
+            }
+            Mock::given(method("POST"))
+                .and(body_string_contains("GotoPreset"))
+                .and(body_string_contains("<tptz:PresetToken>2</tptz:PresetToken>"))
+                .respond_with(xml(
+                    r#"<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><env:Body><tptz:GotoPresetResponse/></env:Body></env:Envelope>"#.into(),
+                ))
+                .expect(1)
+                .mount(&server)
+                .await;
+            server
+        });
+        state.cameras[0].onvif_port = server.address().port();
+        rt.sync_lan(&state);
+        let lan_dev = rt.lan.device(&id).expect("lan device loaded");
+        tokio.block_on(async {
+            lan_dev.probe().await.expect("probe ok");
+        });
+        let tile_dev = TileDevice::ready(lan_dev.clone());
+        rt.tiles.devices.insert(id.clone(), tile_dev);
+        rt.tiles.lan.insert(id.clone(), lan_dev);
+
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let _ = update(&mut state, Msg::PresetScheduleTick(clock.now_local()));
+        clock.advance(Duration::from_secs(10));
+        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+            apply(fx, &state, &mut rt);
+        }
+
+        wait_until(|| {
+            tokio.block_on(async {
+                server
+                    .received_requests()
+                    .await
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|r| {
+                        std::str::from_utf8(&r.body)
+                            .unwrap_or("")
+                            .contains("<tptz:PresetToken>2</tptz:PresetToken>")
+                    })
+            })
+        });
+        tokio.block_on(async { server.verify().await });
+    }
+
+    #[test]
+    fn scheduled_preset_failure_log_warns_without_serial_or_secret() {
+        use std::io::Write;
+        use std::sync::mpsc;
+
+        #[derive(Clone, Default)]
+        struct Buf(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buf {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                lock(&self.0).extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let serial = "FAKE-SERIAL-998877";
+        let secret = "SECRET-TOKEN-12345";
+        let id = DeviceId::bridge("ezviz", serial);
+        let dev = RecordingPtz::new(
+            id.clone(),
+            true,
+            Some(Error::Vendor {
+                code: "E99".into(),
+                message: format!("failed for {serial} at http://192.0.2.20/ptz token={secret}"),
+            }),
+        );
+        let (tx, rx) = mpsc::channel();
+        let n = Notifier {
+            tx,
+            repaint: Arc::new(|| {}),
+        };
+        let buf = Buf::default();
+        let capture = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || capture.clone())
+            .finish();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tracing::subscriber::with_default(subscriber, || {
+            rt.block_on(run_scheduled_goto(
+                Some(TileDevice::ready(dev)),
+                id,
+                3,
+                PresetId::new("3"),
+                ScheduleTime::new(17, 0).unwrap(),
+                n,
+            ));
+        });
+        let logged = String::from_utf8(lock(&buf.0).clone()).unwrap();
+        assert!(logged.contains("WARN"), "expected warn log: {logged}");
+        assert!(
+            logged.contains("scheduled PTZ preset failed"),
+            "missing message: {logged}"
+        );
+        assert!(!logged.contains(serial), "leaked serial: {logged}");
+        assert!(!logged.contains(secret), "leaked secret: {logged}");
+        assert!(
+            !logged.contains("192.0.2.20"),
+            "leaked host address: {logged}"
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Msg::PresetScheduleFailed { preset: 3, .. })
+        ));
     }
 }

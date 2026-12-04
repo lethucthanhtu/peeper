@@ -21,6 +21,7 @@ pub mod notifications;
 pub mod pad;
 pub mod pad_settings;
 pub mod playback;
+pub mod preset_schedule;
 pub mod ptz;
 pub mod quick;
 pub mod record;
@@ -119,6 +120,7 @@ pub struct DialogsState {
     pub import: import::ImportState,
     pub verify_code: VerifyCodeState,
     pub preset_name: PresetNameState,
+    pub preset_schedule: crate::preset_schedule::ScheduleEditorState,
 }
 
 impl DialogsState {
@@ -131,8 +133,10 @@ impl DialogsState {
         if self.last_open.as_ref() == current {
             return;
         }
-        if matches!(self.last_open.take(), Some(Dialog::VerifyCode(_))) {
-            self.verify_code.clear();
+        match self.last_open.take() {
+            Some(Dialog::VerifyCode(_)) => self.verify_code.clear(),
+            Some(Dialog::PresetSchedule(_)) => self.preset_schedule.clear(),
+            _ => {}
         }
         if let Some(d) = current {
             match d {
@@ -144,6 +148,7 @@ impl DialogsState {
                 Dialog::VerifyCode(_) => self.verify_code.request_focus(),
                 Dialog::SavePreset { .. } => self.preset_name.reset(""),
                 Dialog::RenamePreset { initial, .. } => self.preset_name.reset(initial),
+                Dialog::PresetSchedule(_) => self.preset_schedule.clear(),
             }
         }
         self.last_open = current.cloned();
@@ -481,6 +486,10 @@ pub fn draw(
 
 /// The tile's More menu content, from the running tiles.
 fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::MoreMenu {
+    let preset_schedule = tiles
+        .capabilities(id)
+        .and_then(|c| c.ptz)
+        .is_some_and(|p| p.presets);
     audio::MoreMenu {
         audio: tiles.audio(id),
         quick: tiles.quick_controls(id),
@@ -489,6 +498,7 @@ fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::
         live_quality: tiles.live_quality_offered(id),
         detect: state.settings.detection.enabled,
         area: tiles.detection_area(id),
+        preset_schedule,
     }
 }
 
@@ -1408,6 +1418,15 @@ fn dialog(
         .default_size(380.0, 200.0)
         .min_size(320.0, 180.0)
         .resizable(false),
+        Dialog::PresetSchedule(_) => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "preset_schedule")),
+            "preset_schedule",
+            i18n::t(Key::PresetScheduleTitle),
+        )
+        .widths(420.0, 560.0)
+        .default_size(500.0, 440.0)
+        .min_size(400.0, 320.0)
+        .resizable(true),
     };
 
     let closed = match &which {
@@ -1537,6 +1556,25 @@ fn dialog(
                         }
                     })
                 },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
+        Dialog::PresetSchedule(device) => {
+            if dialogs_state.preset_schedule.device.as_ref() != Some(device) {
+                dialogs_state
+                    .preset_schedule
+                    .load(device.clone(), &state.preset_schedule_for(device));
+            }
+            let out = modal::show_window(
+                ctx,
+                popups,
+                spec,
+                &mut dialogs_state.preset_schedule,
+                |ui, mem| preset_schedule::show_body(ui, state, device, mem),
+                |ui, mem, ()| preset_schedule::show_footer(ui, device, mem),
             );
             if let Some(m) = out.value {
                 msgs.extend(m);
@@ -2065,5 +2103,59 @@ mod tests {
             !tile_menus.contains(&id),
             "clicking outside must close the More menu"
         );
+    }
+
+    #[test]
+    fn more_menu_offers_preset_schedule_only_with_ptz_presets_capability() {
+        use camdeck_core::caps::PtzCaps;
+
+        struct CapsTile(Option<Capabilities>);
+        impl TileSource for CapsTile {
+            fn view(&self, _id: &DeviceId) -> Option<TileView> {
+                None
+            }
+            fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+                None
+            }
+            fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+            fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+            fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+                self.0.clone()
+            }
+        }
+
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let st = AppState::new(
+            &dir,
+            &camdeck_config::model::Config::default(),
+            GridLayout::default(),
+        );
+        let id = DeviceId::lan("cam1");
+
+        // Unprobed / no PTZ: hidden.
+        assert!(!more_menu(&st, &CapsTile(None), &id).preset_schedule);
+        assert!(!more_menu(&st, &CapsTile(Some(Capabilities::default())), &id).preset_schedule);
+
+        // Continuous PTZ without presets: hidden.
+        let ptz_no_presets = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                presets: false,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        assert!(!more_menu(&st, &CapsTile(Some(ptz_no_presets)), &id).preset_schedule);
+
+        // PTZ with presets: offered.
+        let ptz_with_presets = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                presets: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        assert!(more_menu(&st, &CapsTile(Some(ptz_with_presets)), &id).preset_schedule);
     }
 }
