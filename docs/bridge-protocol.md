@@ -476,6 +476,19 @@ JSON type; it checks both before sending. A bridge answers −32010 for a key it
 support on that device and −32602 for a wrong value. `settings.set` returns the value the
 camera now uses, which MAY differ from the one sent (for example a clamped level).
 
+When a bridge gets a `detectionArea` reply from the camera or cloud that it cannot turn into a
+valid area, it answers −32050 with `vendorCode` naming the check that refused it, so the app can
+say what went wrong. These codes are additive (no version change); the app shows any other
+`vendorCode` as a plain vendor error.
+
+| `vendorCode` | The reply |
+|---|---|
+| `area:noGrid` | holds no grid (width, height and area) |
+| `area:gridSize` | has a width or height that is missing, not a number or out of range |
+| `area:notMasks` | has an area that is not a list of decimal row masks |
+| `area:maskCount` | has a different number of row masks than the height |
+| `area:maskTooWide` | has a row mask with more bits than the width |
+
 ### 8.2 Device maintenance (1.2)
 
 `device.reboot` restarts the device and returns once the vendor accepted the request; the
@@ -535,7 +548,7 @@ JSON-RPC error objects. `message` is English and for logs. The core localizes fr
 | −32030 | DeviceOffline | `{ deviceId }` | tile "Offline", retry with backoff |
 | −32031 | Timeout | — | retry |
 | −32040 | RateLimited | `{ retryAfterMs }` | wait, then retry |
-| −32050 | VendorError | `{ vendorCode?, vendorMessage? }` | show message |
+| −32050 | VendorError | `{ vendorCode?, vendorMessage? }` | show message (`area:*` codes: §8.1) |
 | −32099 | Internal | — | retry with backoff |
 
 ## 11. Credentials and redaction

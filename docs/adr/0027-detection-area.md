@@ -41,22 +41,36 @@ verified/assumed split are in `docs/recon/detection-area.md`.
   check on real cameras. If one is wrong, the strict parsers fail closed (the area is shown as
   unreadable) rather than writing a wrong area.
 
-## 2026-12-04 Update (wave 4 detect-area)
+## 2026-12-04 Update: EZVIZ area read failures
 
-**Problem:** "Show detection area" failed on the owner's H8c cameras. The bridge log showed
-`unreadable cloud response (shape: {data:{area:string,height:int,width:int},resultCode:string,resultDes:string})`
-with HTTP 200 and resultCode 200.
+**Evidence.** The owner's install logged two failed reads at 11:45 UTC on 2026-12-04 from a build
+after 0.2.1. Each failed read logged the warn line `unreadable cloud response`, call `motion area`,
+HTTP 200, a success result code and the shape
+`{data:{area:string,height:int,width:int},resultCode:string,resultDes:string}`. The parser
+finds `width`, `height` and `area` in that shape, so it refused the values, not the shape. No
+value was logged, so the check that refused them is unknown: a grid size outside 1-32, an
+area that is not decimal masks, a mask count other than the height, or a mask wider than the
+width. The reply parser did not change in 0.3.0, so 0.3.0 most likely fails the same way. An
+earlier fix on this branch assumed the `area` string was JSON-encoded twice. Nothing supports
+that; the quote handling stays because it is harmless, but it is not the fix.
 
-**Root cause (hypothesis):** The log records only key names and JSON types, not values. Two hypotheses remain:
-1. The `area` field in the real reply might be a JSON-encoded string (double-encoded): `"\"4194303,0,..."` instead of a plain string `"4194303,0,..."`. Both appear as `string` in the log.
-2. The actual mask values might exceed the grid width (e.g., a mask ≥ 2^22 for width=22), or the mask count might not equal `height=18`.
-The parser already handles the wrapper shape (`data` with `resultCode`/`resultDes` siblings), as shown by the test `motion_area_is_found_in_every_plausible_shape` passing for that exact shape.
+**Decisions.**
 
-**Fix:** Made `parse_motion_area` more tolerant:
-- The `area_masks` function now strips one layer of JSON string encoding if `area` starts and ends with quotes (handles the double-encoding hypothesis).
-- The `area_holder` already searched recursively through wrappers (`data`, `result`, etc.).
-- The strict grid validation (exactly `height` masks, each fitting in `width` bits) remains unchanged — this is a safety feature.
+- **The reason travels to the app.** A refused `detectionArea` reply is −32050 with
+  `vendorCode` `area:<check>` (bridge protocol §8.1, additive). The app names the reason
+  ("an area row is wider than the grid") instead of "vendor error". The codes live in
+  `camdeck_bridge::proto::codes::AreaReadIssue`, the one crate both sides already share.
+- **Counts, never values, in the log.** Every EZVIZ area reply logs an info line,
+  `motion area reply`, with the width, height, area type, length, character class (`digits`,
+  `digitsAndSeparators`, `hex`, `other`), mask count and widest mask in bits. These counts tell
+  which check failed without exposing the area.
+- **Still fail closed.** The parser does not guess a grid (for example by shifting
+  left-aligned masks) until a real reply shows it is needed; a wrong guess would show or write
+  a wrong area.
+- **Canonical restore.** A failed write-back restores the area as the decimal mask string the
+  write call accepts, rebuilt from the parsed rows. Before, it restored the reply's own text,
+  which the write call refuses when it is not plain digits and commas.
 
-**Degradation path:** If the camera returns a reply that still cannot be parsed (wrong grid size, masks don't fit, etc.), the bridge logs the raw body shape (keys and types only) at warn level and returns a clear error: "unreadable motion area response (shape: ...)". The app shows "Couldn't read the detection area: vendor error" and the overlay stays off. The owner can then share the shape log to teach the parser the new shape.
-
-**Owner test step to confirm root cause:** Run the feature with the bridge log at `info` level. If it still fails, the log will show the exact shape. If the parser accepts it but masks exceed width or count != height, that confirms hypothesis 2. If the area is a double-encoded string, that confirms hypothesis 1. No claim of "confirmed on H8c" is made without a log line proving it.
+**To confirm.** On a build with this change, the owner opens **More** -> **Show detection area**
+once and sends the `motion area reply` line from `logs/bridge-ezviz.log`. The line holds
+counts only, and they name the failing check.
