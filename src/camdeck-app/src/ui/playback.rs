@@ -1,7 +1,7 @@
 //! Owner: V2 UI. Recorded-video playback view.
 //!
-//! Replaces the live grid in the central panel while active: top bar with back/camera/date
-//! picker, centre video viewport with state overlays, and a 24-hour clickable timeline at the
+//! Replaces the live grid in the central panel while active: the Hearth header (back,
+//! camera, date picker, recording source; see [`playback_header`]), centre video viewport with state overlays, and a 24-hour clickable timeline at the
 //! bottom: recorded stretches, the day's alarms as markers, and jump-to-event chips.
 
 use eframe::egui::{self, Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke};
@@ -16,13 +16,14 @@ use camdeck_core::ids::DeviceId;
 use super::TileSource;
 use super::grid::physical_size;
 use super::icons::{self, Icon};
-use super::theme::{self, color, radius, size, space, text};
+use super::playback_header::{self, HeaderAction, HeaderInput};
+use super::theme::{self, color, radius, space, text};
 use super::tile::{self, TileAction};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
 use crate::state::{AlarmView, AppState, Msg, PlaybackState, PlaybackStatus};
 
-const TOP_BAR_H: f32 = 40.0;
+const TOP_BAR_H: f32 = playback_header::HEADER_H;
 /// The 24-hour strip: hour labels inside along its bottom edge, recordings as a band in the
 /// middle, alarms as tall markers (Hearth `.tl`).
 const TRACK_H: f32 = 56.0;
@@ -538,7 +539,7 @@ pub fn show(
         full.max,
     );
 
-    msgs.extend(top_bar(ui, top_rect, state, pb, tiles).0);
+    msgs.extend(header(ui, top_rect, state, pb, tiles));
     msgs.extend(video_area(ui, frame, video_rect, pb, tiles, mem));
     let position = mem.clock.position(pb);
     // No source can change playback speed yet (ADR 0036).
@@ -558,6 +559,7 @@ pub fn show(
             bar,
             clip_export: tiles.clip_export(&pb.device),
             clip_busy: state.clip.busy(),
+            tools: playback_tools(&state.clip, pb, tiles.clip_export(&pb.device)),
             loading: state.day_events.load(&pb.device, pb.day_start_unix)
                 == crate::day_events::Load::Loading,
         };
@@ -629,7 +631,7 @@ fn play_keys(ctx: &egui::Context, bar: &PlayBar, position: Option<i64>) -> Vec<M
     out
 }
 
-/// Which top-bar tools the playback view offers.
+/// Which play-bar tools the playback view offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaybackTools {
     /// Save picture: enabled while a range plays.
@@ -649,273 +651,61 @@ pub fn playback_tools(
     }
 }
 
-/// Where the top bar put the back button and camera name, and the tools.
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(test), allow(dead_code))]
-struct TopBarRects {
-    title: Rect,
-    tools: Rect,
+/// What the header shows for this playback. Playback plays the SD card (through the
+/// matching cloud device when [`TileSource::playback_via_cloud`]); cloud recordings are
+/// listed on the timeline but cannot play yet, so SD is always the selected source.
+pub fn header_input<'a>(
+    camera: &'a str,
+    pb: &PlaybackState,
+    today: (i32, u8, u8),
+    via_cloud: bool,
+) -> HeaderInput<'a> {
+    HeaderInput {
+        camera,
+        day: pb.day,
+        today,
+        source: playback_header::Source::Sd,
+        sd: true,
+        cloud: !pb.cloud_segments.is_empty(),
+        sd_hint: via_cloud.then(i18n::playback_via_cloud_badge),
+    }
 }
 
-fn top_bar(
+/// The message for a header action. Picking the cloud explains, as a click on a
+/// cloud-only stretch of the timeline does, that cloud recordings can't play yet.
+pub fn header_msg(action: HeaderAction) -> Option<Msg> {
+    match action {
+        HeaderAction::Source(playback_header::Source::Cloud) => Some(cloud_not_playable()),
+        HeaderAction::Source(playback_header::Source::Sd) => None,
+        other => other.msg(),
+    }
+}
+
+fn cloud_not_playable() -> Msg {
+    Msg::Banner(crate::state::Banner {
+        kind: crate::state::BannerKind::Info,
+        text: i18n::playback_cloud_not_playable().to_owned(),
+    })
+}
+
+fn header(
     ui: &mut egui::Ui,
     rect: Rect,
     state: &AppState,
     pb: &PlaybackState,
     tiles: &dyn TileSource,
-) -> (Vec<Msg>, TopBarRects) {
-    let mut msgs = Vec::new();
-    let mut laid_out = TopBarRects {
-        title: Rect::NOTHING,
-        tools: Rect::NOTHING,
-    };
-    let cam_name = state.display_name(&pb.device);
-    let via_cloud = tiles.playback_via_cloud(&pb.device);
-    let badge = if via_cloud {
-        i18n::playback_via_cloud_badge()
-    } else {
-        i18n::playback_sd_badge()
-    };
-
-    let p = theme::palette();
-    let compact = compact(rect.width());
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-        egui::Frame::new()
-            .fill(p.bg_panel)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(radius::MD)
-            .inner_margin(egui::Margin::symmetric(space::SM as i8, 0))
-            .show(ui, |ui| {
-                ui.set_height(rect.height() - 2.0);
-                let inner = ui.available_rect_before_wrap();
-                // The tools take their room first; the camera name gets what is left.
-                let right = ui
-                    .scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(inner)
-                            .layout(Layout::right_to_left(Align::Center)),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = space::XS;
-                            let day_tip = compact.then_some(badge);
-                            msgs.extend(top_bar_tools(ui, state, pb, tiles, compact, day_tip));
-                            if !compact {
-                                ui.add_space(space::XS);
-                                badge_pill(
-                                    ui,
-                                    badge,
-                                    if via_cloud { p.info_bg } else { p.bg_active },
-                                    if via_cloud { p.info } else { p.text_muted },
-                                );
-                            }
-                        },
-                    )
-                    .response
-                    .rect;
-                let left = Rect::from_min_max(
-                    inner.min,
-                    Pos2::new((right.left() - space::SM).max(inner.left()), inner.bottom()),
-                );
-                let title = ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(left)
-                        .layout(Layout::left_to_right(Align::Center)),
-                    |ui| {
-                        ui.set_clip_rect(left.intersect(ui.clip_rect()));
-                        ui.spacing_mut().item_spacing.x = space::SM;
-                        let label = i18n::playback_back_to_live();
-                        let back = if compact {
-                            icons::button(ui, Icon::ChevronLeft, label, true, false)
-                        } else {
-                            back_button(ui, label)
-                        };
-                        if back.clicked() {
-                            msgs.push(Msg::ClosePlayback);
-                        }
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(cam_name)
-                                    .font(theme::font(text::TITLE))
-                                    .color(p.text)
-                                    .strong(),
-                            )
-                            .truncate(),
-                        );
-                    },
-                );
-                laid_out = TopBarRects {
-                    title: title.response.rect,
-                    tools: right,
-                };
-            });
-    });
-
-    (msgs, laid_out)
-}
-
-/// The right side of the top bar, laid out right to left: clip, picture, refresh, today
-/// and the day picker. `compact` turns Today into an icon with a tooltip; `day_tip`, if
-/// set, is shown on the day label (the source badge when the bar is too narrow for it).
-fn top_bar_tools(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    pb: &PlaybackState,
-    tiles: &dyn TileSource,
-    compact: bool,
-    day_tip: Option<&str>,
 ) -> Vec<Msg> {
-    let p = theme::palette();
-    let mut msgs = Vec::new();
-    let (today_day, today_start) = today_local();
-
-    let tools = playback_tools(&state.clip, pb, tiles.clip_export(&pb.device));
-    if let Some(enabled) = tools.export
-        && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false).clicked()
-    {
-        msgs.push(Msg::OpenClipExport);
-    }
-    if icons::button(
-        ui,
-        Icon::Camera,
-        i18n::playback_snapshot(),
-        tools.snapshot,
-        false,
-    )
-    .clicked()
-    {
-        msgs.push(Msg::PlaybackSnapshot);
-    }
-    if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false).clicked() {
-        msgs.push(Msg::PlaybackSelectDay {
-            day: pb.day,
-            day_start_unix: pb.day_start_unix,
-        });
-    }
-
-    let is_today = pb.day == today_day;
-    let today = if compact {
-        icons::button(ui, Icon::Calendar, i18n::playback_today(), !is_today, false)
-    } else {
-        let resp = ui.add_enabled(
-            !is_today,
-            egui::Button::new(
-                RichText::new(i18n::playback_today())
-                    .font(theme::font(text::CAPTION))
-                    .color(if is_today { p.text_faint } else { p.text }),
-            )
-            .corner_radius(radius::MD)
-            .min_size(egui::vec2(0.0, size::ICON_BUTTON)),
-        );
-        theme::paint_focus_ring(ui, &resp, radius::MD);
-        resp
-    };
-    if today.clicked() {
-        msgs.push(Msg::PlaybackSelectDay {
-            day: today_day,
-            day_start_unix: today_start,
-        });
-    }
-
-    let can_next = pb.day < today_day;
-    if icons::button(
-        ui,
-        Icon::ChevronRight,
-        i18n::playback_next_day(),
-        can_next,
-        false,
-    )
-    .clicked()
-    {
-        let (day, day_start_unix) = shift_day(pb.day, 1);
-        msgs.push(Msg::PlaybackSelectDay {
-            day,
-            day_start_unix,
-        });
-    }
-    let day = ui.label(
-        RichText::new(format_day(pb.day))
-            .font(theme::font(text::BODY))
-            .color(p.text)
-            .strong(),
+    let camera = state.display_name(&pb.device);
+    let input = header_input(
+        &camera,
+        pb,
+        today_local().0,
+        tiles.playback_via_cloud(&pb.device),
     );
-    if let Some(tip) = day_tip {
-        day.on_hover_text(tip);
-    }
-    if icons::button(
-        ui,
-        Icon::ChevronLeft,
-        i18n::playback_prev_day(),
-        true,
-        false,
-    )
-    .clicked()
-    {
-        let (day, day_start_unix) = shift_day(pb.day, -1);
-        msgs.push(Msg::PlaybackSelectDay {
-            day,
-            day_start_unix,
-        });
-    }
-    msgs
-}
-
-fn back_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let p = theme::palette();
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::font(text::BODY), p.text);
-    let pad = space::SM;
-    let icon_w = 14.0;
-    let w = pad + icon_w + space::XS + galley.size().x + pad;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let bg = if resp.is_pointer_button_down_on() {
-            p.border_strong
-        } else if resp.hovered() {
-            p.bg_hover
-        } else {
-            p.transparent
-        };
-        painter.rect_filled(rect, egui::CornerRadius::same(radius::MD), bg);
-        if resp.has_focus() {
-            painter.rect_stroke(
-                rect,
-                egui::CornerRadius::same(radius::MD),
-                Stroke::new(2.0, p.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let fg = if resp.hovered() { p.text } else { p.text_muted };
-        let icon_rect = Rect::from_center_size(
-            Pos2::new(rect.left() + pad + icon_w / 2.0, rect.center().y),
-            egui::vec2(icon_w, icon_w),
-        );
-        icons::paint(painter, icon_rect, Icon::ChevronLeft, fg);
-        painter.galley(
-            Pos2::new(
-                icon_rect.right() + space::XS,
-                rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            fg,
-        );
-    }
-    resp
-}
-
-fn badge_pill(ui: &mut egui::Ui, label: &str, bg: Color32, fg: Color32) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), fg);
-    let size = galley.size() + egui::vec2(12.0, 4.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        p.rect_filled(rect, egui::CornerRadius::same(radius::SM), bg);
-        p.galley(rect.min + egui::vec2(6.0, 2.0), galley, fg);
-    }
+    playback_header::show(ui, rect, &input)
+        .into_iter()
+        .filter_map(header_msg)
+        .collect()
 }
 
 fn video_area(
@@ -1313,6 +1103,8 @@ struct Timeline<'a> {
     bar: PlayBar,
     clip_export: bool,
     clip_busy: bool,
+    /// Save picture, Save clip and Refresh at the right end of the play bar.
+    tools: PlaybackTools,
     /// The camera's alarm list for the day is being read (ADR-0037).
     loading: bool,
 }
@@ -1444,7 +1236,8 @@ fn track_drag(
 }
 
 /// The Hearth play bar: −10 s, the round pause/resume button, +10 s and the time on the
-/// left; the speed chips and, with a selection, its actions on the right.
+/// left; the tools (clip, picture, refresh), the speed chips and, with a selection, its
+/// actions on the right.
 fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: &mut Vec<Msg>) {
     let p = theme::palette();
     let width = ui.available_width();
@@ -1504,6 +1297,9 @@ fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: 
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // The selection has its own Save clip.
+                msgs.extend(play_bar_tools(ui, pb, tl.tools, pb.selection.is_none()));
+                ui.add_space(space::SM);
                 speed_chips(ui, bar.speed, compact);
                 ui.add_space(space::MD);
                 if let Some((from, to)) = pb.selection {
@@ -1531,6 +1327,41 @@ fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: 
             });
         },
     );
+}
+
+/// Save clip (when `clip` and the device can export), Save picture and Refresh, right to
+/// left, as icon buttons.
+fn play_bar_tools(
+    ui: &mut egui::Ui,
+    pb: &PlaybackState,
+    tools: PlaybackTools,
+    clip: bool,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    if clip
+        && let Some(enabled) = tools.export
+        && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false).clicked()
+    {
+        msgs.push(Msg::OpenClipExport);
+    }
+    if icons::button(
+        ui,
+        Icon::Camera,
+        i18n::playback_snapshot(),
+        tools.snapshot,
+        false,
+    )
+    .clicked()
+    {
+        msgs.push(Msg::PlaybackSnapshot);
+    }
+    if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false).clicked() {
+        msgs.push(Msg::PlaybackSelectDay {
+            day: pb.day,
+            day_start_unix: pb.day_start_unix,
+        });
+    }
+    msgs
 }
 
 /// Clear, Save clip and Play from start for the selection, right to left; icons only when
@@ -1843,10 +1674,7 @@ pub fn track_click(pb: &PlaybackState, fraction: f32) -> Option<Msg> {
     let f = f64::from(fraction.clamp(0.0, 1.0));
     let t = pb.day_start_unix + (f * DAY_SECS as f64).round() as i64;
     if cloud_only_at(pb, t) {
-        return Some(Msg::Banner(crate::state::Banner {
-            kind: crate::state::BannerKind::Info,
-            text: i18n::playback_cloud_not_playable().to_owned(),
-        }));
+        return Some(cloud_not_playable());
     }
     seek_target_at(&pb.segments, pb.day_start_unix, fraction)
         .map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
@@ -2183,9 +2011,16 @@ mod tests {
         }
     }
 
-    /// Lays the top bar and timeline out at `width` and returns the bar rects, the
-    /// top-bar and timeline rects, and the space each of them took.
-    fn lay_out(width: f32, mode: theme::ThemeMode) -> (TopBarRects, [(Rect, Rect); 2]) {
+    /// A labelled accessibility node: label, bounds, enabled.
+    type Node = (String, Rect, bool);
+
+    /// Lays the header and timeline out at `width` and returns the header and timeline
+    /// rects with the space each of them took, plus every labelled node of the last pass.
+    fn lay_out(
+        width: f32,
+        mode: theme::ThemeMode,
+        selection: Option<(i64, i64)>,
+    ) -> ([(Rect, Rect); 2], Vec<Node>) {
         use camdeck_config::model::{CameraConfig, Config, Layout as GridLayout};
         use camdeck_core::ids::{PresetKey, ProviderId};
         let id = DeviceId::new("lan:0f8e2c4a");
@@ -2206,7 +2041,7 @@ mod tests {
         pb.device = id;
         pb.day = (2020, 1, 1);
         pb.playing = Some((3600, 7200));
-        pb.selection = Some((3900, 4500));
+        pb.selection = selection;
         let events: Vec<(i64, EventKind)> = (0..40)
             .map(|i| {
                 let kind = if i % 3 == 0 {
@@ -2229,13 +2064,9 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))),
             ..Default::default()
         };
-        let mut out = (
-            TopBarRects {
-                title: Rect::NOTHING,
-                tools: Rect::NOTHING,
-            },
-            [(Rect::NOTHING, Rect::NOTHING); 2],
-        );
+        ctx.enable_accesskit();
+        let mut areas = [(Rect::NOTHING, Rect::NOTHING); 2];
+        let mut nodes = Vec::new();
         // Several passes a second apart, so animated parts (the chips' scrollbar sliding in)
         // reach their final size.
         for pass in 0..6 {
@@ -2243,7 +2074,7 @@ mod tests {
                 time: Some(f64::from(pass)),
                 ..input.clone()
             };
-            theme::run_headless(&ctx, input, |ui| {
+            let mut frame = ctx.run_ui(input, |ui| {
                 let full = ui.available_rect_before_wrap();
                 let top = Rect::from_min_size(full.min, egui::vec2(full.width(), TOP_BAR_H));
                 let h = timeline_height(ui.style());
@@ -2251,7 +2082,7 @@ mod tests {
                     Rect::from_min_max(Pos2::new(full.left(), full.bottom() - h), full.max);
                 let top_used = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
-                        out.0 = top_bar(ui, top, &state, &pb, &Fake).1;
+                        header(ui, top, &state, &pb, &Fake);
                     })
                     .response
                     .rect;
@@ -2263,44 +2094,140 @@ mod tests {
                             bar: play_bar(&pb, false, Some(4000), false),
                             clip_export: true,
                             clip_busy: false,
+                            tools: playback_tools(&state.clip, &pb, true),
                             loading: false,
                         };
                         timeline_panel(ui, bottom, &pb, &tl, &mut None);
                     })
                     .response
                     .rect;
-                out.1 = [(top, top_used), (bottom, bottom_used)];
+                areas = [(top, top_used), (bottom, bottom_used)];
             });
+            frame.textures_delta.clear();
+            nodes = frame
+                .platform_output
+                .accesskit_update
+                .map(|u| {
+                    u.nodes
+                        .iter()
+                        .filter_map(|(_, n)| {
+                            let b = n.bounds()?;
+                            let r = Rect::from_min_max(
+                                Pos2::new(b.x0 as f32, b.y0 as f32),
+                                Pos2::new(b.x1 as f32, b.y1 as f32),
+                            );
+                            n.label().map(|l| (l.to_owned(), r, !n.is_disabled()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
         }
         theme::set_mode(theme::ThemeMode::Dark);
-        out
+        (areas, nodes)
+    }
+
+    fn node<'a>(nodes: &'a [Node], label: &str) -> Option<&'a Node> {
+        nodes.iter().find(|(l, _, _)| l == label)
     }
 
     #[test]
     fn playback_bars_fit_their_rects_from_narrow_to_4k() {
         for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
             for width in [400.0, 800.0, 3840.0] {
-                let (bar, areas) = lay_out(width, mode);
+                let (areas, nodes) = lay_out(width, mode, Some((3900, 4500)));
                 for (rect, used) in areas {
                     assert!(
                         rect.expand(0.5).contains_rect(used),
                         "{width}: {used:?} spills out of {rect:?}"
                     );
                 }
-                let top = areas[0].0;
-                assert!(
-                    top.contains_rect(bar.tools),
-                    "{width}: tools {:?}",
-                    bar.tools
-                );
-                assert!(
-                    bar.title.right() <= bar.tools.left(),
-                    "{width}: title {:?} overlaps tools {:?}",
-                    bar.title,
-                    bar.tools
-                );
+                let (top, bottom) = (areas[0].0, areas[1].0);
+                let close = node(&nodes, i18n::pb_header_close()).expect("header close");
+                assert!(top.contains_rect(close.1), "{width}: close {:?}", close.1);
+                for tool in [i18n::playback_snapshot(), i18n::playback_refresh()] {
+                    let (_, r, _) = node(&nodes, tool).expect(tool);
+                    assert!(bottom.contains_rect(*r), "{width}: {tool} at {r:?}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn the_play_bar_carries_picture_clip_and_refresh() {
+        let (areas, nodes) = lay_out(1280.0, theme::ThemeMode::Light, None);
+        let bottom = areas[1].0;
+        for tool in [
+            i18n::clip_export(),
+            i18n::playback_snapshot(),
+            i18n::playback_refresh(),
+        ] {
+            let (_, r, on) = node(&nodes, tool).expect(tool);
+            assert!(bottom.contains_rect(*r), "{tool} sits in the play bar");
+            assert!(*on, "{tool} is enabled while a range plays");
+        }
+        // The header has no tools of its own any more.
+        let top = areas[0].0;
+        for tool in [i18n::playback_snapshot(), i18n::playback_refresh()] {
+            assert_eq!(
+                nodes
+                    .iter()
+                    .filter(|(l, r, _)| l == tool && top.intersects(*r))
+                    .count(),
+                0
+            );
+        }
+        // With a selection, its own Save clip is the only one.
+        let (_, nodes) = lay_out(1280.0, theme::ThemeMode::Light, Some((3900, 4500)));
+        let clips = nodes
+            .iter()
+            .filter(|(l, _, _)| l == i18n::clip_export())
+            .count();
+        assert_eq!(clips, 1);
+    }
+
+    #[test]
+    fn header_actions_map_to_playback_messages() {
+        use playback_header::Source;
+        assert!(matches!(
+            header_msg(HeaderAction::Back),
+            Some(Msg::ClosePlayback)
+        ));
+        assert!(matches!(
+            header_msg(HeaderAction::Close),
+            Some(Msg::ClosePlayback)
+        ));
+        assert!(matches!(
+            header_msg(HeaderAction::SelectDay {
+                day: (2026, 3, 9),
+                day_start_unix: 42,
+            }),
+            Some(Msg::PlaybackSelectDay {
+                day: (2026, 3, 9),
+                day_start_unix: 42,
+            })
+        ));
+        // Cloud recordings can't play yet: the same note as a click on a cloud-only stretch.
+        let cloud = header_msg(HeaderAction::Source(Source::Cloud));
+        match (cloud, track_click(&pb(vec![], vec![(0, 86_400)]), 0.5)) {
+            (Some(Msg::Banner(a)), Some(Msg::Banner(b))) => assert_eq!(a, b),
+            other => panic!("expected two banners, got {other:?}"),
+        }
+        assert!(header_msg(HeaderAction::Source(Source::Sd)).is_none());
+    }
+
+    #[test]
+    fn header_input_shows_sd_and_the_days_cloud_recordings() {
+        use playback_header::Source;
+        let mut p = pb(vec![(10, 20)], vec![]);
+        let i = header_input("Gate", &p, (2026, 12, 1), false);
+        assert_eq!((i.camera, i.day, i.today), ("Gate", p.day, (2026, 12, 1)));
+        assert_eq!(i.source, Source::Sd);
+        assert!(i.sd && !i.cloud);
+        assert_eq!(i.sd_hint, None);
+        p.cloud_segments = vec![(30, 40)];
+        let i = header_input("Gate", &p, (2026, 12, 1), true);
+        assert!(i.cloud);
+        assert_eq!(i.sd_hint, Some(i18n::playback_via_cloud_badge()));
     }
 
     #[test]

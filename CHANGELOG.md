@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a state circle on failed and offline tiles, and a moon with a moving bar while a battery
   camera wakes up. The alarm border follows the tile's rounded corners. When a selected tile
   also shows an alarm border, the selection ring moves inside it so both stay visible.
+- Playback opens under the Hearth header: back, the camera name, the day picker with Today,
+  SD card and Cloud source chips, and Close. Save picture, Save clip and Refresh moved to the
+  right end of the play bar. Cloud recordings still can't play, so the Cloud chip says so.
 - Camera list rows no longer show a LAN/Cloud chip (the source is in the tooltip), and a group
   header shows its count right after the name.
 - The Playback timeline follows the new design: one taller strip with the hour labels inside,

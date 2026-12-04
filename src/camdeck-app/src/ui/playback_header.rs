@@ -46,6 +46,8 @@ pub struct HeaderInput<'a> {
     pub sd: bool,
     /// The cloud has recordings to play (a cloud plan, or a matching cloud device).
     pub cloud: bool,
+    /// Hover text for the SD chip, such as how the card is reached.
+    pub sd_hint: Option<&'a str>,
 }
 
 /// What the user did in the header.
@@ -283,7 +285,12 @@ fn source_chips(ui: &mut egui::Ui, input: &HeaderInput<'_>, actions: &mut Vec<He
         (Source::Sd, i18n::pb_source_sd(), input.sd),
     ] {
         let selected = input.source == source;
-        let resp = chip(ui, label, selected, available);
+        let mut resp = chip(ui, label, selected, available);
+        if source == Source::Sd
+            && let Some(hint) = input.sd_hint
+        {
+            resp = resp.on_hover_text(hint);
+        }
         if resp.clicked() && !selected {
             actions.push(HeaderAction::Source(source));
         }
@@ -366,6 +373,7 @@ mod tests {
             source,
             sd,
             cloud,
+            sd_hint: None,
         }
     }
 
