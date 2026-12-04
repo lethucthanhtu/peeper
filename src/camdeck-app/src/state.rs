@@ -541,6 +541,9 @@ pub enum Msg {
     SetDetectionConfig(DetectionConfig),
     /// One camera's detection mode or classes changed.
     SetCameraDetection(DeviceId, CameraDetection),
+    /// Several cameras' detection settings at once (one save, one LAN sync), e.g. "Objects for
+    /// all cameras".
+    SetCamerasDetection(Vec<(DeviceId, CameraDetection)>),
     /// Persists the remembered position and size of a floating popup window in `layout.toml`.
     RememberPopupRect(String, PopupRect),
 }
@@ -2115,6 +2118,20 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.detection.set_camera(&id, cam);
             vec![Effect::SaveConfig]
         }
+        Msg::SetCamerasDetection(list) => {
+            let mut changed = false;
+            for (id, cam) in list {
+                if state.settings.detection.camera(&id) != cam {
+                    state.settings.detection.set_camera(&id, cam);
+                    changed = true;
+                }
+            }
+            if changed {
+                vec![Effect::SaveConfig]
+            } else {
+                vec![]
+            }
+        }
         Msg::RememberPopupRect(kind, rect) => {
             if kind.is_empty() || rect.width == 0 || rect.height == 0 {
                 return vec![];
@@ -2243,6 +2260,18 @@ mod tests {
         let fx = update(&mut st, Msg::SetCameraDetection(id.clone(), cam));
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(update(&mut st, Msg::SetCameraDetection(id.clone(), cam)).is_empty());
+        // A batch saves once, and not at all when nothing differs.
+        let other = CameraDetection {
+            mode: DetectMode::Motion,
+            ..CameraDetection::default()
+        };
+        let batch = vec![(id.clone(), cam), (DeviceId::lan("b"), other)];
+        let fx = update(&mut st, Msg::SetCamerasDetection(batch.clone()));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetCamerasDetection(batch)).is_empty());
+        st.settings
+            .detection
+            .set_camera(&DeviceId::lan("b"), CameraDetection::default());
         // The global section does not carry the per-camera map; it must not wipe it.
         let global = DetectionConfig {
             enabled: true,
