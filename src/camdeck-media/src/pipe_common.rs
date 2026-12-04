@@ -46,6 +46,8 @@ pub(crate) enum Record {
     End,
 }
 
+// Only the Windows pipe reader inspects the payloads.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) enum ReadError {
     /// The stream ended inside a record.
@@ -238,6 +240,7 @@ where
 
     /// A respawned helper restarts the stream; whatever it sends before its first keyframe
     /// cannot be decoded against the old references.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn reconnected(&mut self) {
         self.gate.on_queue_full();
     }

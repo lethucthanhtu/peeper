@@ -418,6 +418,8 @@ pub(crate) fn nal_units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 /// The codec profile from the first SPS in an access unit; `Other` when there is none.
+// Only the Windows decode pipeline calls this.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn sps_profile(codec: Codec, data: &[u8]) -> Profile {
     for nal in nal_units(data) {
         match codec {
