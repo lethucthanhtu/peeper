@@ -336,6 +336,10 @@ define_keys! {
     PlaybackSegmentsCount,
     PlaybackCloudLegend,
     PlaybackCloudNotPlayable,
+    PlaybackJumpToEvent,
+    PlaybackLegendRecorded,
+    PlaybackLegendPerson,
+    PlaybackLegendOther,
     PlaybackSnapshot,
     ClipExport,
     ClipFrom,
@@ -1398,6 +1402,22 @@ pub fn playback_cloud_legend() -> &'static str {
 
 pub fn playback_cloud_not_playable() -> &'static str {
     t(Key::PlaybackCloudNotPlayable)
+}
+
+pub fn playback_jump_to_event() -> &'static str {
+    t(Key::PlaybackJumpToEvent)
+}
+
+pub fn playback_legend_recorded() -> &'static str {
+    t(Key::PlaybackLegendRecorded)
+}
+
+pub fn playback_legend_person() -> &'static str {
+    t(Key::PlaybackLegendPerson)
+}
+
+pub fn playback_legend_other() -> &'static str {
+    t(Key::PlaybackLegendOther)
 }
 
 pub fn clip_export() -> &'static str {

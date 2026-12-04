@@ -15,7 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sleep retries at once. A wrong password, a missing verification code or an account that must
   sign in again still waits for you instead of looping.
 
+- The Playback timeline shows the day's alarms for the camera as markers (red for a person,
+  amber for motion and other kinds) and lists them under **Jump to event**: click one to play
+  the recording at that time. Markers come from the in-app notification history.
+
 ### Changed
+- The Playback timeline follows the new design: one taller strip with the hour labels inside,
+  recordings as a band, the playing range shaded with a playhead grip, and a legend for
+  recordings, people, other alarms and cloud-only recordings.
 - A crashed cloud bridge restarts on the same schedule (2, 5, 15, 30 s, then every minute)
   instead of doubling up to 5 minutes. Five crashes within 10 minutes still disable it until
   you click **Connect**.

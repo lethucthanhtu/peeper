@@ -312,6 +312,16 @@ whose bridge reports the playback capability.
    to refresh the list.
 3. The timeline covers 24 hours. The message "Select a segment on the timeline below to
    play" appears until you click a recorded segment. **Play latest** jumps to the newest.
+   - Recorded stretches are the blue band; the range that is playing is shaded with a line
+     at each end, and the playhead marks where it starts.
+   - The day's alarms for this camera are tall marks: red for a person or face, amber for
+     motion and everything else. They come from the notification history, so only alarms
+     that arrived while Peeper was running appear.
+   - Under the timeline, **Jump to event** lists those alarms by time. Click one to play the
+     recording at that moment; an alarm with no recording near it is greyed out. Days
+     without alarms list the recorded segments instead.
+   - The legend on the right names the colours. Cloud-only recordings show in teal and
+     can't play in Peeper yet.
 4. Click **Back to live** to return to the live picture.
 
 ### Save a picture or a clip
