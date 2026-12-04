@@ -35,10 +35,9 @@ use ffmpeg_sys_next as ff;
 
 use crate::audio::decode::adts_frames;
 use crate::audio::{AudioCodec, AudioPacket};
-use crate::pipeline::AccessUnit;
+use crate::demux::{AccessUnit, nal_units};
+use crate::pipe_common::sps_dims;
 use crate::pipeline::decode_cpu;
-use crate::pipeline::demux::nal_units;
-use crate::pipeline::pipe::sps_dims;
 use crate::snapshot::{now_parts, safe_name, unique_path};
 
 /// Access units the writer may lag behind (about 5 s at 25 fps).

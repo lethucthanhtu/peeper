@@ -27,6 +27,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source chips (a source with no recordings is disabled) and **Close (Esc)**, on one 52-point
   row in English and Vietnamese. It is not on screen yet; the playback screen adopts it when
   the playback work lands.
+- The Playback timeline also shows the camera's own alarm list for the day (ADR-0037),
+  so alarms from before Peeper started appear as markers and under **Jump to event**. The EZVIZ
+  bridge reads it with the same sign-in and rate-limit handling as alarm notifications (an
+  optional `after` on `events.list`, protocol still 1.x), at most 12 pages per day. It is read
+  once when you open a day, cached per camera and day, and skipped while Eco mode is on and the
+  window is away. If it can't be read, the markers come from the in-app history, with no error.
+- Automatic retry for failed tiles (ADR-0035): a tile that cannot connect tries again after 2,
+  5, 15 and 30 seconds, then every minute for as long as it is on screen, and its card shows
+  **Retrying in N s** with a **Retry now** button. Hidden tiles (Playback, minimised window,
+  Eco mode) pause and retry as soon as they are shown again; a network change or wake from
+  sleep retries at once. A wrong password, a missing verification code or an account that must
+  sign in again still waits for you instead of looping.
+- The Playback timeline shows the day's alarms for the camera as markers (red for a person,
+  amber for motion and other kinds) and lists them under **Jump to event**: click one to play
+  the recording at that time. Markers come from the in-app notification history and the
+  camera's own alarm list (see above).
+- A play bar under the Playback picture (ADR-0036): **Pause** / **Resume** (Space), **Back 10
+  seconds** / **Forward 10 seconds** (Left / Right; holding an arrow jumps once) and the
+  current time. The speed chips are shown greyed with a tooltip because SD card recordings play
+  at normal speed only.
+- Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
+  start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
+  clears the selection.
+- AI agents (MCP, ADR-0038): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude Code,
+  Claude Desktop, Cursor and other MCP apps use the running Peeper. Off by default: **Settings** ->
+  **Advanced** -> **Allow AI agents (MCP)** turns on read-only tools (status, cameras, snapshot,
+  recent alarms with pictures, Eco mode, update status) and **Let AI agents control Peeper** adds
+  actions (open a camera, layout and page, recording, Eco mode, local detection, PTZ move and
+  presets). Only your Windows user can connect, over a local named pipe; there is no network
+  port. Peeper shows when an agent is connected and logs the tool name of every call, nothing
+  else. Setup for each app is in `docs/mcp.md`.
+- Mobile preview (ADR-0042, ADR-0043, ADR-0044): Android debug APK and iOS unsigned IPA built by
+  CI (`.github/workflows/mobile.yml` and `.github/workflows/ios.yml`), sideload only. The mobile
+  engine `src/camdeck-mobile` is a UniFFI library with in-process EZVIZ and Imou bridges. Native
+  decoding via MediaCodec (Android) and VideoToolbox (iOS); no FFmpeg on mobile.
 
 ### Changed
 - The main window follows the Hearth mockup more closely: a house mark at the top of the rail,
@@ -35,6 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also shows an alarm border, the selection ring moves inside it so both stay visible.
 - Camera list rows no longer show a LAN/Cloud chip (the source is in the tooltip), and a group
   header shows its count right after the name.
+- The Playback timeline follows the new design: one taller strip with the hour labels inside,
+  recordings as a band, the playing range shaded with a playhead grip, and a legend for
+  recordings, people, other alarms and cloud-only recordings.
+- A crashed cloud bridge restarts on the same schedule (2, 5, 15, 30 s, then every minute)
+  instead of doubling up to 5 minutes. Five crashes within 10 minutes still disable it until
+  you click **Connect**.
+- Mobile builds (ADR-0042): `camdeck-media` splits its platform-neutral RTSP demux, record format
+  and a pull-style live seam (`live`) from the Windows-only FFmpeg, D3D11, WASAPI and named-pipe
+  code, and the Job Object spawner in `camdeck-bridge` is Windows-only. Desktop behaviour is
+  unchanged. `scripts/check-mobile.ps1` checks every non-UI crate for Android and iOS.
+- Public source and licence (ADR-0044): repository is public, first-party code stays `MIT OR
+  Apache-2.0`, UniFFI is MPL-2.0.
 
 ### Fixed
 - Fullscreen no longer repaints every frame while idle: it asks for one repaint when the bars
@@ -48,6 +95,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Eco leaf outline is worked out once and reused instead of on every frame.
 - A camera in the list showed "Offline" while its tile said "Connecting"; the list now reads the
   same live state as the tile.
+- A tile that failed while Playback was open (or failed before it) showed "Can't connect" after
+  Playback closed until its slow retry came due; it now reconnects at once. Closing Playback
+  while the window was hidden in Eco mode no longer leaves the detection camera stopped.
+- Mobile LAN cameras: a camera that answers RTSP but not ONVIF no longer shows **Offline** when
+  it has an RTSP path; the live stream decides, as on the desktop. A LAN camera saved without a
+  password connects without credentials (ADR-0007) instead of failing with an auth error.
+- Mobile LAN cameras: a camera that is really off no longer flaps between **Connecting** and
+  **Offline** every probe. After a failed stream it stays offline for 30 s, doubling to at most
+  300 s, and a refused login is not retried (it can lock the camera out) until the camera is
+  renamed or added again. Snapshot and PTZ now treat an RTSP-only camera the same way as live.
 
 ## [0.3.0] - 2026-12-04
 

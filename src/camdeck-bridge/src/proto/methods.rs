@@ -1152,6 +1152,13 @@ pub struct EventsListParams {
     /// Only alarms strictly older than this (RFC 3339); absent for the newest page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
+    /// Range query (optional, ADR-0037): only alarms at or after this time (RFC 3339).
+    /// A bridge that supports it reads the cloud's alarm list for the range instead of its
+    /// cache, so alarms from before the core started are included; `before` then bounds the
+    /// range's end (default: one day after `after`). A bridge that ignores it answers as
+    /// before, and the core filters the reply by time itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// `events.list` result.

@@ -78,8 +78,11 @@ fn helper_cmd(fake: bool) -> Option<HelperCmd> {
     let exe = std::env::current_exe().ok()?;
     if fake {
         Some(HelperCmd::fake(exe))
-    } else {
+    } else if cfg!(windows) {
         Some(HelperCmd::real(exe.with_file_name("ezviz-cas.exe")))
+    } else {
+        // `ezviz-cas.exe` is a Windows program: elsewhere live video says "not supported".
+        None
     }
 }
 

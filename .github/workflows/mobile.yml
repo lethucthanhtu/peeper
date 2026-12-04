@@ -1,0 +1,266 @@
+# CI for the Peeper mobile preview (ADR-0042). Three jobs on Linux:
+#   rust-mobile  the camdeck-mobile crate on the host (fmt, clippy, tests), in its own cargo run so
+#                feature unification cannot leak a TLS stack into the desktop crates (ADR-0043).
+#   android      cargo-ndk builds the native library, then Gradle runs unit tests and lint and
+#                builds the debug APK, which is uploaded as an artifact for sideload.
+#   android-release  Optional. Builds a release APK signed with the owner's keystore, so updates
+#                install over the previous build. It never runs for pull requests, only runs when
+#                the repository variable ANDROID_SIGNED_BUILD is 'true', and skips cleanly when the
+#                secrets are not set. Secrets live in the protected GitHub Environment
+#                `android-release`. The owner-only setup steps are in docs/mobile.md.
+# The iOS build is in ios.yml. The Windows gate stays in ci.yml.
+# Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
+name: Mobile
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'mobile/android/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deny.toml'
+      - '.github/workflows/mobile.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'mobile/android/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deny.toml'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+# Read-only by default; no job here needs more.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CAMDECK_CI: '1'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-mobile:
+    name: rust (camdeck-mobile, host)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup show
+
+      # main saves the cache; pull requests only restore it.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mobile-host
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # Only this package, in its own run (ADR-0043). camdeck-media gates FFmpeg to Windows, so
+      # it builds on Linux without it.
+      - name: Clippy
+        run: cargo clippy --locked -p camdeck-mobile --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p camdeck-mobile
+
+  android:
+    name: android (cargo-ndk, Gradle, debug APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup show
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mobile-android
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-ndk
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # The mobile gate (ADR-0042), as scripts/check-mobile.ps1 does on Windows: every non-UI
+      # crate must build for Android. ring compiles C, so cc-rs gets the NDK clang.
+      - name: Check the non-UI crates for Android
+        run: |
+          llvm="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$llvm/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$llvm/llvm-ar"
+          for c in camdeck-core camdeck-config camdeck-lan camdeck-media camdeck-bridge \
+                   camdeck-bridge-sdk camdeck-bridge-ezviz camdeck-bridge-imou camdeck-mobile; do
+            cargo check --locked -p "$c" --lib --target aarch64-linux-android
+          done
+
+      # The runner image already has the Android SDK and NDK; cargo-ndk reads ANDROID_NDK_HOME.
+      # build-rust.sh builds libcamdeck_mobile.so for the ABIs in the contract and generates the
+      # Kotlin bindings (neither is committed).
+      - name: Build the native library
+        working-directory: mobile/android
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          bash ./build-rust.sh
+
+      # Run through bash so a missing executable bit on gradlew does not matter.
+      - name: Unit tests, lint and debug APK
+        working-directory: mobile/android
+        run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peeper-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # Optional signed release APK. Opt in by setting the repository variable ANDROID_SIGNED_BUILD to
+  # 'true' and the four secrets in the `android-release` Environment (restrict that Environment to
+  # main and to release tags). Pull requests never reach this job, so a fork cannot read the
+  # secrets. Without the secrets every step after the check is skipped and the job ends green.
+  android-release:
+    name: android-release (signed release APK)
+    needs: android
+    if: github.event_name != 'pull_request' && vars.ANDROID_SIGNED_BUILD == 'true'
+    runs-on: ubuntu-latest
+    environment: android-release
+    timeout-minutes: 60
+    steps:
+      - name: Check the signing secrets
+        id: gate
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice title=Signed Android build skipped::Missing secrets:${missing}. The debug APK from the android job is the result."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out
+        if: steps.gate.outputs.signed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        if: steps.gate.outputs.signed == 'true'
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup show
+
+      - name: Cache cargo
+        if: steps.gate.outputs.signed == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mobile-android-release
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-ndk
+        if: steps.gate.outputs.signed == 'true'
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-ndk
+
+      - name: Set up Java
+        if: steps.gate.outputs.signed == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build the native library (release)
+        if: steps.gate.outputs.signed == 'true'
+        working-directory: mobile/android
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$llvm/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$llvm/llvm-ar"
+          bash ./build-rust.sh --release
+
+      # The keystore is written to the runner's temp folder, outside the checkout, and removed at
+      # the end. Gradle reads the path and the passwords from the environment (build.gradle.kts).
+      - name: Decode the keystore
+        if: steps.gate.outputs.signed == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/peeper-release.p12"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/peeper-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build the signed release APK
+        if: steps.gate.outputs.signed == 'true'
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash ./gradlew --no-daemon assembleRelease
+
+      - name: Verify the signature
+        if: steps.gate.outputs.signed == 'true'
+        working-directory: mobile/android
+        run: |
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/apksigner" verify --verbose app/build/outputs/apk/release/*.apk
+
+      - name: Upload the release APK
+        if: steps.gate.outputs.signed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peeper-android-release
+          path: mobile/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove the keystore
+        if: always() && steps.gate.outputs.signed == 'true'
+        run: rm -f "$RUNNER_TEMP/peeper-release.p12"

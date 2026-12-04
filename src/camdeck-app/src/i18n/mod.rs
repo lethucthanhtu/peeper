@@ -36,16 +36,19 @@ impl Lang {
     }
 }
 
-/// Active process language. Defaults to `Vi` so unit tests that do not configure a language
-/// remain deterministic; startup calls [`sync_lang`] before showing any UI.
-static CURRENT_LANG: AtomicU8 = AtomicU8::new(Lang::Vi as u8);
+ui_global! {
+    /// Active process language. Defaults to `Vi` so unit tests that do not configure a
+    /// language remain deterministic; startup calls [`sync_lang`] before showing any UI. Per
+    /// test thread under `cfg(test)` (see `crate::global`).
+    static CURRENT_LANG: AtomicU8 = AtomicU8::new(Lang::Vi as u8);
+}
 
 pub fn current() -> Lang {
-    Lang::from_u8(CURRENT_LANG.load(Ordering::Relaxed))
+    Lang::from_u8(CURRENT_LANG.with(|l| l.load(Ordering::Relaxed)))
 }
 
 pub fn set_lang(lang: Lang) {
-    CURRENT_LANG.store(lang as u8, Ordering::Relaxed);
+    CURRENT_LANG.with(|l| l.store(lang as u8, Ordering::Relaxed));
 }
 
 /// Resolves a user preference against whether the OS UI language is Vietnamese.
@@ -272,6 +275,8 @@ define_keys! {
     CloseDialog,
     Cancel,
     Retry,
+    RetryNow,
+    TileRetryingIn,
     Save,
     Close,
     Apply,
@@ -334,8 +339,23 @@ define_keys! {
     PlaybackSegmentsCount,
     PlaybackCloudLegend,
     PlaybackCloudNotPlayable,
+    PlaybackJumpToEvent,
+    PlaybackEventsLoading,
+    PlaybackLegendRecorded,
+    PlaybackLegendPerson,
+    PlaybackLegendOther,
     PlaybackSnapshot,
     ClipExport,
+    PlaybackPause,
+    PlaybackResume,
+    PlaybackBack10,
+    PlaybackForward10,
+    PlaybackSpeedUnsupported,
+    PlaybackPlaySelection,
+    PlaybackClearSelection,
+    PlaybackSelectHint,
+    PlaybackPaused,
+    PlaybackSpeedHalf,
     ClipFrom,
     ClipTo,
     ClipFolder,
@@ -464,6 +484,12 @@ define_keys! {
     SettingsEcoHint,
     EcoBadge,
     EcoBadgeTip,
+    SettingsMcpAllow,
+    SettingsMcpAllowHint,
+    SettingsMcpControl,
+    SettingsMcpControlHint,
+    SettingsMcpConnected,
+    McpEcoStopped,
     SettingsDecode,
     SettingsDecodeAuto,
     SettingsDecodeCpu,
@@ -1174,6 +1200,15 @@ pub fn retry() -> &'static str {
     t(Key::Retry)
 }
 
+pub fn retry_now() -> &'static str {
+    t(Key::RetryNow)
+}
+
+/// The countdown on a failed tile before it tries again by itself (ADR-0035).
+pub fn tile_retrying_in(secs: u64) -> String {
+    fmt1(current(), Key::TileRetryingIn, "{secs}", &secs.to_string())
+}
+
 pub fn verify_code_saved() -> &'static str {
     t(Key::VerifyCodeSaved)
 }
@@ -1480,6 +1515,26 @@ pub fn playback_cloud_not_playable() -> &'static str {
     t(Key::PlaybackCloudNotPlayable)
 }
 
+pub fn playback_jump_to_event() -> &'static str {
+    t(Key::PlaybackJumpToEvent)
+}
+
+pub fn playback_events_loading() -> &'static str {
+    t(Key::PlaybackEventsLoading)
+}
+
+pub fn playback_legend_recorded() -> &'static str {
+    t(Key::PlaybackLegendRecorded)
+}
+
+pub fn playback_legend_person() -> &'static str {
+    t(Key::PlaybackLegendPerson)
+}
+
+pub fn playback_legend_other() -> &'static str {
+    t(Key::PlaybackLegendOther)
+}
+
 pub fn clip_export() -> &'static str {
     t(Key::ClipExport)
 }
@@ -1541,6 +1596,47 @@ pub fn clip_saved(path: &Path) -> String {
         "{path}",
         &path.display().to_string(),
     )
+}
+
+pub fn playback_pause() -> &'static str {
+    t(Key::PlaybackPause)
+}
+
+pub fn playback_resume() -> &'static str {
+    t(Key::PlaybackResume)
+}
+
+pub fn playback_back_10() -> &'static str {
+    t(Key::PlaybackBack10)
+}
+
+pub fn playback_forward_10() -> &'static str {
+    t(Key::PlaybackForward10)
+}
+
+pub fn playback_speed_unsupported() -> &'static str {
+    t(Key::PlaybackSpeedUnsupported)
+}
+
+pub fn playback_play_selection() -> &'static str {
+    t(Key::PlaybackPlaySelection)
+}
+
+pub fn playback_clear_selection() -> &'static str {
+    t(Key::PlaybackClearSelection)
+}
+
+pub fn playback_select_hint() -> &'static str {
+    t(Key::PlaybackSelectHint)
+}
+
+pub fn playback_paused() -> &'static str {
+    t(Key::PlaybackPaused)
+}
+
+/// The half-speed chip, with the language's decimal separator.
+pub fn playback_speed_half() -> &'static str {
+    t(Key::PlaybackSpeedHalf)
 }
 
 pub fn playback_segments_count(n: usize) -> String {
@@ -2385,6 +2481,7 @@ mod tests {
             path: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
+            retry: None,
         };
         assert_eq!(
             tile_text_in(Lang::Vi, &make(StateKind::AuthFailed, Hint::EncryptionKey)),
@@ -2409,6 +2506,7 @@ mod tests {
             path: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
+            retry: None,
         };
         let retrying = Hint::Retrying(Reason::Offline);
         assert_eq!(

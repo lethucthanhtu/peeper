@@ -220,6 +220,13 @@ pub struct PlaybackState {
     pub cloud_segments: Vec<(i64, i64)>,
     /// The alarm playback was opened from, for the default clip range.
     pub alarm_unix: Option<i64>,
+    /// Position (unix seconds) where the user paused; the stream is closed while paused and
+    /// `playing` keeps the range for resume.
+    pub paused: Option<i64>,
+    /// Clip range dragged on the timeline `(from_unix, to_unix)`, inside one recording.
+    pub selection: Option<(i64, i64)>,
+    /// Counts `playback.open`s, so the play clock starts over when the same range reopens.
+    pub open_gen: u64,
 }
 
 /// Settings that are saved to `config.toml`, plus the default snapshot folder.
@@ -245,6 +252,11 @@ pub struct SettingsView {
     pub updates: UpdatesConfig,
     /// Eco mode (ADR-0034): the lowest resource use that still raises alarms.
     pub eco: bool,
+    /// AI agents may read status, cameras, snapshots and alarms through peeper-mcp (ADR-0038).
+    pub mcp_allow: bool,
+    /// AI agents may also change things (focus, layout, recording, Eco, detection, PTZ). Needs
+    /// mcp_allow.
+    pub mcp_control: bool,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
     pub run_on_startup: bool,
@@ -496,6 +508,10 @@ pub enum Msg {
     SetPopupsOnTop(bool),
     /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
     SetEco(bool),
+    /// Allow or forbid AI agents (read-only tools). Turning it off also turns control off.
+    SetMcpAllow(bool),
+    /// Allow or forbid AI agents to change things. Only has an effect while agents are allowed.
+    SetMcpControl(bool),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
@@ -563,6 +579,12 @@ pub enum Msg {
         to_unix: i64,
     },
     PlaybackRetry,
+    /// Pause at this unix position: the stream closes, the last frame stays.
+    PlaybackPause(i64),
+    /// Resume from the paused position.
+    PlaybackResume,
+    /// Set or clear the clip range dragged on the timeline.
+    PlaybackSelect(Option<(i64, i64)>),
     /// Cloud recordings of list `request_id`; empty when there are none or listing failed.
     PlaybackCloudLoaded {
         request_id: u64,
@@ -570,6 +592,20 @@ pub enum Msg {
     },
     /// Playback was opened from an alarm at this unix time.
     PlaybackAlarm(i64),
+    /// The camera's alarm list for a day (ADR-0037). `None` is a failure: the timeline
+    /// keeps the in-app history and nothing is shown to the user.
+    DayEventsLoaded {
+        device: DeviceId,
+        day_start_unix: i64,
+        /// The end of that day (the next local midnight), unix seconds.
+        day_end_unix: i64,
+        /// When the list was read, unix seconds.
+        fetched_unix: i64,
+        events: Option<Vec<(i64, EventKind)>>,
+    },
+    /// The window is away (minimised, covered or unfocused) or back. Eco holds the day-events
+    /// fetch while it is away (ADR-0034, ADR-0037).
+    WindowAway(bool),
     /// Save the playing frame as a picture.
     PlaybackSnapshot,
     /// Open the clip export dialog with the default range.
@@ -711,6 +747,12 @@ pub enum Effect {
     },
     PlaybackStop,
     PlaybackRetry,
+    /// Read the camera's alarm list for the day starting at `day_start_unix` through its
+    /// provider; answered with [`Msg::DayEventsLoaded`].
+    DayEventsFetch {
+        device: DeviceId,
+        day_start_unix: i64,
+    },
     /// Save the playing frame of the playback tile into the folder.
     PlaybackSnapshot(PathBuf),
     /// Reopen playback for the range and save it as `<camera>_<time>.mp4` in `dir`.
@@ -805,9 +847,15 @@ pub struct AppState {
     pub names: crate::names::NameBook,
     /// The update check shown in the About dialog.
     pub update: UpdateStatus,
+    /// How many AI agents are connected through `peeper-mcp` right now (ADR-0038). The app sets it each frame.
+    pub mcp_agents: usize,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
+    /// The alarm lists read for the playback timeline, per camera and day (ADR-0037).
+    pub day_events: crate::day_events::DayEvents,
+    /// The window is minimised, covered or unfocused (`eco::Window::away`).
+    pub window_away: bool,
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
 }
@@ -844,6 +892,8 @@ impl AppState {
                 gamepad: config.gamepad.clone(),
                 updates: config.updates,
                 eco: config.performance.eco,
+                mcp_allow: config.mcp.allow,
+                mcp_control: config.mcp.control,
                 run_on_startup: false,
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
@@ -867,8 +917,11 @@ impl AppState {
             notifications: NotificationCenter::default(),
             names: Default::default(),
             update: UpdateStatus::Idle,
+            mcp_agents: 0,
             preset_scheduler: crate::preset_schedule::PresetScheduler::new(),
             playback_seq: 0,
+            day_events: Default::default(),
+            window_away: false,
             started_at: std::time::SystemTime::now(),
         };
         s.normalize_layout();
@@ -923,6 +976,8 @@ impl AppState {
         c.gamepad = self.settings.gamepad.clone();
         c.updates = self.settings.updates;
         c.performance.eco = self.settings.eco;
+        c.mcp.allow = self.settings.mcp_allow;
+        c.mcp.control = self.settings.mcp_control;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.live_quality = self.settings.live_quality.clone();
@@ -1143,6 +1198,7 @@ fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
                 let camera = state.display_name(&device);
                 if let Some(pb) = state.playback.as_mut().filter(|p| p.device == device) {
                     pb.playing = Some((from_unix, to_unix));
+                    pb.paused = None;
                 }
                 fx.push(Effect::ClipStart {
                     seq,
@@ -1172,6 +1228,32 @@ fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
 }
 
 /// Cancels a running clip export and closes its dialog; playback is about to change.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+/// Asks for the shown day's alarm list when it is not cached and fresh. Eco with the window
+/// away parks the ask until the window is back; there is never more than one fetch per ask.
+fn day_events_request(state: &mut AppState) -> Vec<Effect> {
+    let Some(pb) = &state.playback else {
+        return Vec::new();
+    };
+    let key = (pb.device.clone(), pb.day_start_unix);
+    let gated = state.settings.eco && state.window_away;
+    if state.day_events.request(&key, unix_now(), gated) {
+        vec![Effect::DayEventsFetch {
+            device: key.0,
+            day_start_unix: key.1,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
 fn cancel_clip(state: &mut AppState) -> Vec<Effect> {
     state.clip.dialog = None;
     state
@@ -1328,6 +1410,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.cam_settings.forget(&id);
             state.area.forget(&id);
             state.maint.forget(&id);
+            state.day_events.forget_device(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -1335,6 +1418,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             ];
             if state.playback.as_ref().is_some_and(|p| p.device == id) {
                 state.playback = None;
+                // As ClosePlayback: no panel is left to fill, so drop a parked fetch.
+                state.day_events.forget_deferred();
                 fx.push(Effect::PlaybackStop);
             }
             fx
@@ -1628,6 +1713,28 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.settings.eco = on;
+            let mut fx = vec![Effect::SaveConfig];
+            // Eco off lifts the gate: a fetch it held back goes out now, once.
+            if !on && state.day_events.take_deferred() {
+                fx.extend(day_events_request(state));
+            }
+            fx
+        }
+        Msg::SetMcpAllow(on) => {
+            // Without agent access there is nothing to control, so control goes off with it.
+            let control = state.settings.mcp_control && on;
+            if state.settings.mcp_allow == on && state.settings.mcp_control == control {
+                return Vec::new();
+            }
+            state.settings.mcp_allow = on;
+            state.settings.mcp_control = control;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetMcpControl(on) => {
+            if state.settings.mcp_control == on {
+                return Vec::new();
+            }
+            state.settings.mcp_control = on;
             vec![Effect::SaveConfig]
         }
         Msg::OpenSavePreset {
@@ -1936,6 +2043,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 request_id,
                 cloud_segments: Vec::new(),
                 alarm_unix: None,
+                paused: None,
+                selection: None,
+                open_gen: 0,
             });
             let mut fx = cancel_clip(state);
             fx.extend([
@@ -1947,10 +2057,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     request_id,
                 },
             ]);
+            fx.extend(day_events_request(state));
             fx
         }
         Msg::ClosePlayback => {
             if state.playback.take().is_some() {
+                state.day_events.forget_deferred();
                 let mut fx = cancel_clip(state);
                 fx.push(Effect::PlaybackStop);
                 fx
@@ -1974,6 +2086,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             pb.cloud_segments.clear();
             pb.alarm_unix = None;
             pb.playing = None;
+            pb.paused = None;
+            pb.selection = None;
             pb.request_id = request_id;
             let device = pb.device.clone();
             let mut fx = cancel_clip(state);
@@ -1986,7 +2100,35 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     request_id,
                 },
             ]);
+            fx.extend(day_events_request(state));
             fx
+        }
+        Msg::DayEventsLoaded {
+            device,
+            day_start_unix,
+            day_end_unix,
+            fetched_unix,
+            events,
+        } => {
+            // A reply that lands after the camera was removed is dropped, not cached.
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            state
+                .day_events
+                .loaded((device, day_start_unix), day_end_unix, fetched_unix, events);
+            Vec::new()
+        }
+        Msg::WindowAway(away) => {
+            if state.window_away == away {
+                return Vec::new();
+            }
+            state.window_away = away;
+            // Back from away: make the fetch Eco held back, once.
+            if !away && state.day_events.take_deferred() {
+                return day_events_request(state);
+            }
+            Vec::new()
         }
         Msg::PlaybackSegmentsLoaded { request_id, result } => {
             let Some(pb) = &mut state.playback else {
@@ -2021,6 +2163,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             };
             pb.playing = Some((from_unix, to_unix));
+            pb.paused = None;
+            pb.open_gen += 1;
             let device = pb.device.clone();
             let mut fx = cancel_clip(state);
             fx.push(Effect::PlaybackOpen {
@@ -2029,6 +2173,47 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 to_unix,
             });
             fx
+        }
+        Msg::PlaybackPause(at) => {
+            let Some(pb) = &mut state.playback else {
+                return Vec::new();
+            };
+            let Some((from, to)) = pb.playing else {
+                return Vec::new();
+            };
+            if pb.paused.is_some() || state.clip.busy() {
+                return Vec::new();
+            }
+            pb.paused = Some(at.clamp(from, to));
+            vec![Effect::PlaybackStop]
+        }
+        Msg::PlaybackResume => {
+            let Some(pb) = &state.playback else {
+                return Vec::new();
+            };
+            match (pb.paused, pb.playing) {
+                (Some(at), Some((_, to))) if at < to => update(
+                    state,
+                    Msg::PlaybackPlay {
+                        from_unix: at,
+                        to_unix: to,
+                    },
+                ),
+                (Some(_), Some((from, to))) => update(
+                    state,
+                    Msg::PlaybackPlay {
+                        from_unix: from,
+                        to_unix: to,
+                    },
+                ),
+                _ => Vec::new(),
+            }
+        }
+        Msg::PlaybackSelect(sel) => {
+            if let Some(pb) = state.playback.as_mut() {
+                pb.selection = sel.filter(|(a, b)| a < b);
+            }
+            Vec::new()
         }
         Msg::PlaybackCloudLoaded {
             request_id,
@@ -2053,7 +2238,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             autoplay_alarm(state)
         }
         Msg::PlaybackSnapshot => {
-            if state.playback.as_ref().is_some_and(|p| p.playing.is_some()) {
+            if state
+                .playback
+                .as_ref()
+                .is_some_and(|p| p.playing.is_some() && p.paused.is_none())
+            {
                 vec![Effect::PlaybackSnapshot(state.snapshot_dir())]
             } else {
                 Vec::new()
@@ -2063,12 +2252,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let Some(pb) = &state.playback else {
                 return Vec::new();
             };
-            let (from_unix, to_unix) = crate::clip::default_range(
-                pb.alarm_unix,
-                pb.playing.map(|p| p.0),
-                pb.segments.last().copied(),
-                pb.day_start_unix,
-            );
+            let (from_unix, to_unix) = pb.selection.unwrap_or_else(|| {
+                crate::clip::default_range(
+                    pb.alarm_unix,
+                    pb.playing.map(|p| p.0),
+                    pb.segments.last().copied(),
+                    pb.day_start_unix,
+                )
+            });
             let msg = ClipMsg::Open {
                 device: pb.device.clone(),
                 day_start_unix: pb.day_start_unix,
@@ -3024,6 +3215,10 @@ mod tests {
                     from_unix: 1_700_000_000,
                     to_unix: 1_700_086_400,
                     request_id: 1
+                },
+                Effect::DayEventsFetch {
+                    day_start_unix: 1_700_000_000,
+                    ..
                 }
             ] if device == &id
         ));
@@ -3120,6 +3315,10 @@ mod tests {
                     from_unix: 1_699_913_600,
                     to_unix: 1_700_000_000,
                     ..
+                },
+                Effect::DayEventsFetch {
+                    day_start_unix: 1_699_913_600,
+                    ..
                 }
             ]
         ));
@@ -3162,6 +3361,213 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::PlaybackStop]));
         assert!(st.playback.is_none());
         assert!(update(&mut st, Msg::ClosePlayback).is_empty());
+    }
+
+    fn open_day(st: &mut AppState, id: &DeviceId, day_start_unix: i64) -> Vec<Effect> {
+        update(
+            st,
+            Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix,
+            },
+        )
+    }
+
+    fn fetches(fx: &[Effect]) -> usize {
+        fx.iter()
+            .filter(|e| matches!(e, Effect::DayEventsFetch { .. }))
+            .count()
+    }
+
+    #[test]
+    fn opening_playback_fetches_the_day_once_and_a_reply_fills_the_cache() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let day = 1_700_000_000;
+        let fx = open_day(&mut st, &id, day);
+        assert_eq!(fetches(&fx), 1);
+        assert_eq!(
+            st.day_events.load(&id, day),
+            crate::day_events::Load::Loading
+        );
+
+        // Day change and back while the first fetch runs: no second request for that key.
+        let fx = open_day(&mut st, &id, day);
+        assert_eq!(fetches(&fx), 0, "one fetch per open, never a loop");
+
+        update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: day + 100,
+                events: Some(vec![(day + 50, EventKind::Person)]),
+            },
+        );
+        assert_eq!(st.day_events.get(&id, day), [(day + 50, EventKind::Person)]);
+    }
+
+    #[test]
+    fn a_past_day_is_cached_and_not_fetched_again_but_a_new_day_is() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let day = 1_700_000_000; // long past: "now" is after it ended
+        open_day(&mut st, &id, day);
+        update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: unix_now(),
+                events: Some(Vec::new()),
+            },
+        );
+        assert_eq!(fetches(&open_day(&mut st, &id, day)), 0, "cached");
+        let fx = update(
+            &mut st,
+            Msg::PlaybackSelectDay {
+                day: (2026, 11, 23),
+                day_start_unix: day - 86_400,
+            },
+        );
+        assert_eq!(fetches(&fx), 1, "another day is another key");
+    }
+
+    #[test]
+    fn a_failed_fetch_leaves_the_history_alone_and_shows_nothing_to_the_user() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let day = 1_700_000_000;
+        open_day(&mut st, &id, day);
+        let banners = st.banners.len();
+        let fx = update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: unix_now(),
+                events: None,
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(st.banners.len(), banners, "no popup, no banner");
+        assert!(st.day_events.get(&id, day).is_empty());
+        assert_eq!(st.day_events.load(&id, day), crate::day_events::Load::Idle);
+        // The next open tries again.
+        assert_eq!(fetches(&open_day(&mut st, &id, day)), 1);
+    }
+
+    #[test]
+    fn eco_with_the_window_away_never_fetches_and_the_return_fetches_once() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        update(&mut st, Msg::WindowAway(true));
+        let day = 1_700_000_000;
+        let fx = open_day(&mut st, &id, day);
+        assert_eq!(fetches(&fx), 0, "away under Eco: nothing is fetched");
+        assert_eq!(st.day_events.load(&id, day), crate::day_events::Load::Idle);
+
+        // Still away: still nothing.
+        assert!(update(&mut st, Msg::WindowAway(true)).is_empty());
+        // Back: the held-back fetch goes out, exactly once.
+        let fx = update(&mut st, Msg::WindowAway(false));
+        assert_eq!(fetches(&fx), 1);
+        assert!(update(&mut st, Msg::WindowAway(true)).is_empty());
+        assert!(update(&mut st, Msg::WindowAway(false)).is_empty());
+    }
+
+    #[test]
+    fn without_eco_an_away_window_still_fetches() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        st.settings.eco = false;
+        update(&mut st, Msg::WindowAway(true));
+        assert_eq!(fetches(&open_day(&mut st, &id, 1_700_000_000)), 1);
+    }
+
+    #[test]
+    fn closing_playback_drops_a_held_back_fetch() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        update(&mut st, Msg::WindowAway(true));
+        open_day(&mut st, &id, 1_700_000_000);
+        update(&mut st, Msg::ClosePlayback);
+        let fx = update(&mut st, Msg::WindowAway(false));
+        assert_eq!(fetches(&fx), 0, "the panel is closed: nothing to fill");
+    }
+
+    #[test]
+    fn turning_eco_off_sends_the_held_back_fetch_right_away() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        update(&mut st, Msg::WindowAway(true));
+        open_day(&mut st, &id, 1_700_000_000);
+        let fx = update(&mut st, Msg::SetEco(false));
+        assert_eq!(
+            fetches(&fx),
+            1,
+            "the gate is gone, the window need not return"
+        );
+        assert!(
+            update(&mut st, Msg::WindowAway(false)).is_empty(),
+            "and only once"
+        );
+
+        // Nothing parked: switching Eco off fetches nothing.
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        open_day(&mut st, &id, 1_700_000_000);
+        assert_eq!(fetches(&update(&mut st, Msg::SetEco(false))), 0);
+    }
+
+    #[test]
+    fn removing_a_camera_forgets_its_day_lists_and_a_parked_fetch() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let day = 1_700_000_000;
+        open_day(&mut st, &id, day);
+        update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: unix_now(),
+                events: Some(vec![(day + 5, EventKind::Motion)]),
+            },
+        );
+        assert!(!st.day_events.get(&id, day).is_empty());
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.day_events.get(&id, day).is_empty(), "no leak");
+        assert_eq!(st.day_events.load(&id, day), crate::day_events::Load::Idle);
+
+        // A late reply for the removed camera is not cached again.
+        update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: unix_now(),
+                events: Some(vec![(day + 5, EventKind::Motion)]),
+            },
+        );
+        assert!(st.day_events.get(&id, day).is_empty());
+
+        // A fetch parked by Eco does not outlive the playback the removal closed.
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        update(&mut st, Msg::WindowAway(true));
+        open_day(&mut st, &id, day);
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(!st.day_events.take_deferred());
     }
 
     #[test]
@@ -3325,6 +3731,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         };
         update(st, Msg::TileUpdate(id.clone(), view));
     }
@@ -3381,6 +3788,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         };
         let fx = update(&mut st, Msg::TileUpdate(a.clone(), view));
         assert!(
@@ -4098,6 +4506,37 @@ mod tests {
     }
 
     #[test]
+    fn mcp_switches_default_to_off_save_and_roundtrip() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(!st.settings.mcp_allow && !st.settings.mcp_control, "opt-in");
+        assert!(!st.to_config().mcp.allow && !st.to_config().mcp.control);
+        let fx = update(&mut st, Msg::SetMcpAllow(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetMcpAllow(true)).is_empty());
+        let fx = update(&mut st, Msg::SetMcpControl(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetMcpControl(true)).is_empty());
+        let cfg = st.to_config();
+        assert!(cfg.mcp.allow && cfg.mcp.control);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let again = AppState::new(&dir, &cfg, Layout::default());
+        assert!(again.settings.mcp_allow && again.settings.mcp_control);
+    }
+
+    #[test]
+    fn turning_agent_access_off_also_turns_control_off() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        update(&mut st, Msg::SetMcpAllow(true));
+        update(&mut st, Msg::SetMcpControl(true));
+        let fx = update(&mut st, Msg::SetMcpAllow(false));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(!st.settings.mcp_allow && !st.settings.mcp_control);
+        // Turning access on again does not bring control back.
+        update(&mut st, Msg::SetMcpAllow(true));
+        assert!(!st.settings.mcp_control);
+    }
+
+    #[test]
     fn accent_setting_defaults_to_blue_saves_and_roundtrips() {
         let mut st = state_with(&DeviceId::lan("a"));
         assert_eq!(st.settings.accent, AccentPref::Blue);
@@ -4402,6 +4841,152 @@ mod tests {
             update(&mut st, Msg::PlaybackSnapshot).as_slice(),
             [Effect::PlaybackSnapshot(_)]
         ));
+    }
+
+    #[test]
+    fn playback_pause_closes_the_stream_and_resume_reopens_at_the_position() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        // Nothing playing: pause and resume do nothing.
+        assert!(update(&mut st, Msg::PlaybackPause(1_700_001_100)).is_empty());
+        assert!(update(&mut st, Msg::PlaybackResume).is_empty());
+        update(
+            &mut st,
+            Msg::PlaybackPlay {
+                from_unix: 1_700_001_000,
+                to_unix: 1_700_002_000,
+            },
+        );
+        let fx = update(&mut st, Msg::PlaybackPause(1_700_001_100));
+        assert!(matches!(fx.as_slice(), [Effect::PlaybackStop]));
+        let pb = st.playback.as_ref().unwrap();
+        assert_eq!(pb.paused, Some(1_700_001_100));
+        assert_eq!(pb.playing, Some((1_700_001_000, 1_700_002_000)), "kept");
+        // A second pause and a snapshot while paused do nothing.
+        assert!(update(&mut st, Msg::PlaybackPause(1_700_001_200)).is_empty());
+        assert!(update(&mut st, Msg::PlaybackSnapshot).is_empty());
+
+        let fx = update(&mut st, Msg::PlaybackResume);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::PlaybackOpen {
+                from_unix: 1_700_001_100,
+                to_unix: 1_700_002_000,
+                ..
+            }]
+        ));
+        let pb = st.playback.as_ref().unwrap();
+        assert_eq!(pb.paused, None);
+        assert_eq!(pb.playing, Some((1_700_001_100, 1_700_002_000)));
+
+        // A pause past the end is clamped; resume then starts the range over.
+        update(&mut st, Msg::PlaybackPause(1_800_000_000));
+        assert_eq!(st.playback.as_ref().unwrap().paused, Some(1_700_002_000));
+        assert!(matches!(
+            update(&mut st, Msg::PlaybackResume).as_slice(),
+            [Effect::PlaybackOpen {
+                from_unix: 1_700_001_100,
+                to_unix: 1_700_002_000,
+                ..
+            }]
+        ));
+
+        // Another day clears the pause.
+        update(&mut st, Msg::PlaybackPause(1_700_001_500));
+        update(
+            &mut st,
+            Msg::PlaybackSelectDay {
+                day: (2026, 11, 25),
+                day_start_unix: 1_700_086_400,
+            },
+        );
+        assert_eq!(st.playback.as_ref().unwrap().paused, None);
+    }
+
+    #[test]
+    fn reopening_the_same_range_starts_the_play_clock_over() {
+        use crate::ui::playback::{PlayClock, skip_back};
+        const FROM: i64 = 1_700_001_000;
+        const TO: i64 = 1_700_002_000;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        let mut clock = PlayClock::default();
+        let mut now = 0.0;
+        // Plays `secs` of frames and returns the readout.
+        let mut play = |st: &AppState, clock: &mut PlayClock, secs: f64| {
+            let pb = st.playback.as_ref().unwrap();
+            clock.on_open(pb);
+            for _ in 0..=(secs as usize) {
+                clock.on_frame(now);
+                now += 1.0;
+            }
+            now += 30.0; // Time passes between steps, paused or not.
+            clock.position(st.playback.as_ref().unwrap())
+        };
+        let open = |st: &mut AppState, from_unix, to_unix| {
+            update(st, Msg::PlaybackPlay { from_unix, to_unix });
+        };
+
+        // A: paused at the start of the range; resume reopens that same range.
+        open(&mut st, FROM, TO);
+        assert_eq!(play(&st, &mut clock, 0.0), Some(FROM));
+        update(&mut st, Msg::PlaybackPause(FROM));
+        update(&mut st, Msg::PlaybackResume);
+        assert_eq!(st.playback.as_ref().unwrap().playing, Some((FROM, TO)));
+        assert_eq!(play(&st, &mut clock, 0.0), Some(FROM));
+
+        // B: paused at the end; resume plays the range from its start, so does the readout.
+        open(&mut st, FROM, TO);
+        assert_eq!(play(&st, &mut clock, 2_000.0), Some(TO));
+        update(&mut st, Msg::PlaybackPause(TO));
+        update(&mut st, Msg::PlaybackResume);
+        assert_eq!(play(&st, &mut clock, 3.0), Some(FROM + 3));
+
+        // C: back 10 s from 5 s into the recording reopens the whole recording.
+        open(&mut st, FROM, TO);
+        assert_eq!(play(&st, &mut clock, 5.0), Some(FROM + 5));
+        let (from_unix, to_unix) = skip_back(&[(FROM, TO)], FROM + 5).unwrap();
+        assert_eq!((from_unix, to_unix), (FROM, TO), "the same range");
+        open(&mut st, from_unix, to_unix);
+        assert_eq!(play(&st, &mut clock, 0.0), Some(FROM));
+    }
+
+    #[test]
+    fn clip_export_uses_the_timeline_selection() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        update(&mut st, Msg::PlaybackAlarm(1_700_001_200));
+        // An empty range is no selection.
+        update(
+            &mut st,
+            Msg::PlaybackSelect(Some((1_700_001_300, 1_700_001_300))),
+        );
+        assert_eq!(st.playback.as_ref().unwrap().selection, None);
+        update(
+            &mut st,
+            Msg::PlaybackSelect(Some((1_700_001_300, 1_700_001_360))),
+        );
+        update(&mut st, Msg::OpenClipExport);
+        let d = st.clip.dialog.clone().expect("dialog");
+        assert_eq!((d.from.as_str(), d.to.as_str()), ("00:21:40", "00:22:40"));
+        update(&mut st, Msg::PlaybackSelect(None));
+        assert_eq!(st.playback.as_ref().unwrap().selection, None);
+        // Another day clears the selection.
+        update(
+            &mut st,
+            Msg::PlaybackSelect(Some((1_700_001_300, 1_700_001_360))),
+        );
+        update(
+            &mut st,
+            Msg::PlaybackSelectDay {
+                day: (2026, 11, 25),
+                day_start_unix: 1_700_086_400,
+            },
+        );
+        assert_eq!(st.playback.as_ref().unwrap().selection, None);
     }
 
     #[test]

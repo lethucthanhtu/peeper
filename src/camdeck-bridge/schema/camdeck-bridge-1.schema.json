@@ -740,6 +740,13 @@
     "EventsListParams": {
       "description": "`events.list` params.",
       "properties": {
+        "after": {
+          "description": "Range query (optional, ADR-0037): only alarms at or after this time (RFC 3339).\nA bridge that supports it reads the cloud's alarm list for the range instead of its\ncache, so alarms from before the core started are included; `before` then bounds the\nrange's end (default: one day after `after`). A bridge that ignores it answers as\nbefore, and the core filters the reply by time itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "before": {
           "description": "Only alarms strictly older than this (RFC 3339); absent for the newest page.",
           "type": [

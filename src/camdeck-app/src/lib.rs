@@ -1,12 +1,16 @@
 //! Peeper (internal name CamDeck) desktop app: composition root and egui UI.
 #![deny(unsafe_code)]
 
+// First, so `ui_global!` is in scope for the modules below.
+#[macro_use]
+mod global;
 pub mod app;
 pub mod autostart;
 pub mod brand;
 pub mod cam_settings;
 pub mod clip;
 pub mod composition;
+pub mod day_events;
 pub mod detect;
 pub mod detection_area;
 pub mod eco;
@@ -16,6 +20,9 @@ pub mod gl_upload;
 pub mod i18n;
 pub mod logging;
 pub mod maintenance;
+pub mod mcp;
+#[allow(unsafe_code)]
+pub mod mcp_pipe;
 pub mod names;
 pub mod notify_toast;
 pub mod paths;

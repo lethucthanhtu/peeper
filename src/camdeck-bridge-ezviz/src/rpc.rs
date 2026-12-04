@@ -36,7 +36,7 @@ use crate::controls::Controls;
 use crate::devices::{device_id, serial_of};
 use crate::log::now_rfc3339;
 use crate::ptz::{PtzController, clamp_timeout, plan};
-use crate::session::{Accounts, Notify, rpc_err};
+use crate::session::{Accounts, Notify, default_before, rpc_err};
 use crate::stream::{HelperCmd, StreamManager};
 
 /// The newest protocol version this bridge speaks. 1.1 adds the `audio` capability; a core
@@ -300,9 +300,20 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
         }
         m::EVENTS_LIST => {
             let p: EventsListParams = parse(method, params)?;
-            let alarms = ctx
-                .accounts
-                .list_alarms(&p.device_id, p.limit, p.before.as_deref());
+            let alarms = match (&p.after, &p.before) {
+                // A range: read the cloud's list, not only what this bridge has cached.
+                // Without `before` the range is the 24 h after `after` (the protocol doc).
+                (Some(after), before) => {
+                    let before = before.clone().unwrap_or_else(|| default_before(after));
+                    ctx.accounts
+                        .list_alarms_range(&p.device_id, after, &before, p.limit)
+                        .await
+                        .map_err(|e| rpc_err(&e))?
+                }
+                _ => ctx
+                    .accounts
+                    .list_alarms(&p.device_id, p.limit, p.before.as_deref()),
+            };
             to_json(&EventsListResult { alarms })
         }
         m::EVENTS_PICTURE => {

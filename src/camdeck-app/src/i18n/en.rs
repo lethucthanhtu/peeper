@@ -196,6 +196,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::CloseDialog => "Close (Esc)",
         Key::Cancel => "Cancel",
         Key::Retry => "Retry",
+        Key::RetryNow => "Retry now",
+        Key::TileRetryingIn => "Retrying in {secs} s",
         Key::Save => "Save",
         Key::Close => "Close",
         Key::Apply => "Apply",
@@ -262,8 +264,23 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackSegmentsCount => "{count} segments",
         Key::PlaybackCloudLegend => "Cloud",
         Key::PlaybackCloudNotPlayable => "Cloud recordings can't play in Peeper yet",
+        Key::PlaybackJumpToEvent => "Jump to event",
+        Key::PlaybackEventsLoading => "Loading events…",
+        Key::PlaybackLegendRecorded => "Recorded",
+        Key::PlaybackLegendPerson => "Person",
+        Key::PlaybackLegendOther => "Motion, other",
         Key::PlaybackSnapshot => "Save picture",
         Key::ClipExport => "Save clip",
+        Key::PlaybackPause => "Pause",
+        Key::PlaybackResume => "Resume",
+        Key::PlaybackBack10 => "Back 10 seconds",
+        Key::PlaybackForward10 => "Forward 10 seconds",
+        Key::PlaybackSpeedUnsupported => "This camera's recordings can't change playback speed",
+        Key::PlaybackPlaySelection => "Play from start of selection",
+        Key::PlaybackClearSelection => "Clear selection (Esc)",
+        Key::PlaybackSelectHint => "Drag on the timeline to select a stretch",
+        Key::PlaybackPaused => "Paused",
+        Key::PlaybackSpeedHalf => "0.5×",
         Key::ClipFrom => "Start",
         Key::ClipTo => "End",
         Key::ClipFolder => "Folder",
@@ -414,6 +431,18 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::EcoBadge => "Eco",
         Key::EcoBadgeTip => "Eco mode is on. Click to turn it off.",
+        Key::SettingsMcpAllow => "Allow AI agents (MCP)",
+        Key::SettingsMcpAllowHint => {
+            "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alarms and the update status through peeper-mcp. Only your Windows user can connect. Off by default."
+        }
+        Key::SettingsMcpControl => "Let AI agents control Peeper",
+        Key::SettingsMcpControlHint => {
+            "Also lets them open a camera, change the layout, start or stop recording, switch Eco mode and detection, and move PTZ cameras. Needs the switch above."
+        }
+        Key::SettingsMcpConnected => "An AI agent is connected.",
+        Key::McpEcoStopped => {
+            "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
+        }
         Key::SettingsDecode => "Decoding",
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",

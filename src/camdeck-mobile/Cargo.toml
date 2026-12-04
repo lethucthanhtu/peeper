@@ -1,0 +1,47 @@
+[package]
+name = "camdeck-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "camdeck_mobile"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+# `cargo build -p camdeck-mobile --features bindgen` also builds `uniffi-bindgen`, which the
+# shells use to generate Kotlin and Swift bindings (generated files are never committed).
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+camdeck-bridge = { workspace = true, features = ["host"] }
+camdeck-bridge-ezviz.workspace = true
+camdeck-bridge-imou.workspace = true
+camdeck-config.workspace = true
+camdeck-core.workspace = true
+camdeck-lan.workspace = true
+camdeck-media.workspace = true
+futures.workspace = true
+rustls.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+uniffi = { workspace = true, features = ["macro-scaffolding"] }
+url.workspace = true
+
+[dev-dependencies]
+camdeck-core = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

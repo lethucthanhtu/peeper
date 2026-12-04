@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::alarms::{
-    AlarmBook, AlarmRecord, HISTORY_DAYS, MAX_HISTORY_PAGES, MAX_POLL_PAGES, PAGE_SIZE,
-    POLL_INITIAL, next_interval,
+    AlarmBook, AlarmRecord, HISTORY_DAYS, MAX_HISTORY_PAGES, MAX_POLL_PAGES, MAX_RANGE_ALARMS,
+    MAX_RANGE_DAYS, MAX_RANGE_PAGES, PAGE_SIZE, POLL_INITIAL, next_interval, to_wire,
 };
 use crate::api::{
     ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudPreset, LoginOutcome, LoginRequest,
@@ -126,13 +126,59 @@ fn wire<T: serde::Serialize>(v: T) -> Value {
 /// local offset is unknown.
 fn local_day(back: i64) -> String {
     let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-    let day = now.date() - time::Duration::days(back);
+    day_string(now.date() - time::Duration::days(back))
+}
+
+fn day_string(day: time::Date) -> String {
     format!(
         "{:04}{:02}{:02}",
         day.year(),
         u8::from(day.month()),
         day.day()
     )
+}
+
+/// The local UTC offset, UTC when it is unknown (the same fallback as [`local_day`]).
+fn local_offset() -> time::UtcOffset {
+    time::OffsetDateTime::now_local().map_or(time::UtcOffset::UTC, |n| n.offset())
+}
+
+/// The local days `YYYYMMDD` that `[after, before)` touches, newest first, at most
+/// [`MAX_RANGE_DAYS`]. Empty for an empty range.
+fn range_days(
+    after: time::OffsetDateTime,
+    before: time::OffsetDateTime,
+    offset: time::UtcOffset,
+) -> Vec<String> {
+    if before <= after {
+        return Vec::new();
+    }
+    let first = after.to_offset(offset).date();
+    // A range shorter than a second must still read the day it sits in.
+    let mut day = (before - time::Duration::SECOND)
+        .to_offset(offset)
+        .date()
+        .max(first);
+    let mut out = Vec::new();
+    while day >= first && out.len() < MAX_RANGE_DAYS {
+        out.push(day_string(day));
+        let Some(prev) = day.previous_day() else {
+            break;
+        };
+        day = prev;
+    }
+    out
+}
+
+/// `events.list` with `after` and no `before`: the range is the 24 h after `after`. An
+/// unparsable `after` is returned as is (the range read then answers an empty list).
+pub fn default_before(after: &str) -> String {
+    use time::format_description::well_known::Rfc3339;
+    time::OffsetDateTime::parse(after, &Rfc3339)
+        .ok()
+        .and_then(|t| t.checked_add(time::Duration::DAY))
+        .and_then(|t| t.format(&Rfc3339).ok())
+        .unwrap_or_else(|| after.to_string())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -789,6 +835,71 @@ impl Accounts {
         lock(&self.alarms).list(serial, limit, before)
     }
 
+    /// `events.list` with `after` (ADR-0037): the camera's alarms with
+    /// `after <= at < before` read from the cloud's own list, newest first, at most
+    /// `limit` (and [`MAX_RANGE_ALARMS`]). It reads the account's day lists through
+    /// [`Accounts::with_session`], so the session refresh and the rate-limit mapping are the
+    /// poller's; it adds no host. At most [`MAX_RANGE_PAGES`] pages are read in all, and it
+    /// stops as soon as a page reaches back past `after`. It does not touch the alarm book:
+    /// the poller must still see a new alarm as new and notify it.
+    pub async fn list_alarms_range(
+        &self,
+        device_id_str: &str,
+        after: &str,
+        before: &str,
+        limit: u32,
+    ) -> Result<Vec<WireAlarm>, ApiError> {
+        use time::format_description::well_known::Rfc3339;
+        let (Ok(t0), Ok(t1)) = (
+            time::OffsetDateTime::parse(after, &Rfc3339),
+            time::OffsetDateTime::parse(before, &Rfc3339),
+        ) else {
+            return Ok(Vec::new());
+        };
+        let serial = serial_of(device_id_str).ok_or(ApiError::NotSupported)?;
+        let account = self.account_for_serial(serial)?;
+        let cap = (limit as usize).min(MAX_RANGE_ALARMS);
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
+        let mut found: Vec<(time::OffsetDateTime, WireAlarm)> = Vec::new();
+        // Dedupe inside the loop so a page the cloud repeats cannot fill the cap.
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = 0;
+        'days: for day in range_days(t0, t1, local_offset()) {
+            let mut end_time: Option<String> = None;
+            while pages < MAX_RANGE_PAGES {
+                pages += 1;
+                let page = self.alarm_page(&account, &day, end_time.clone()).await?;
+                let more = page.len() >= PAGE_SIZE;
+                let next = page.last().and_then(CloudAlarm::page_cursor);
+                let oldest = page
+                    .last()
+                    .and_then(|a| time::OffsetDateTime::parse(&a.at, &Rfc3339).ok());
+                for a in page.iter().filter(|a| a.serial == serial) {
+                    let Some(at) = time::OffsetDateTime::parse(&a.at, &Rfc3339).ok() else {
+                        continue;
+                    };
+                    if t0 <= at && at < t1 && seen.insert(a.id.clone()) {
+                        found.push((at, to_wire(a)));
+                    }
+                }
+                if found.len() >= cap {
+                    break 'days;
+                }
+                // A cursor that is missing or does not move would re-read the same page.
+                let stuck = next.is_none() || next == end_time;
+                if !more || stuck || oldest.is_some_and(|o| o < t0) {
+                    break;
+                }
+                end_time = next;
+            }
+        }
+        found.sort_by_key(|a| std::cmp::Reverse(a.0));
+        found.truncate(cap);
+        Ok(found.into_iter().map(|(_, w)| w).collect())
+    }
+
     /// `events.picture`: fetches the still for one alarm through the owning account's
     /// session. `NotSupported` when the alarm has no picture or is not known.
     pub async fn alarm_picture(
@@ -1326,6 +1437,355 @@ mod tests {
         );
         assert!(alarm_ids(&rec).await.is_empty());
         assert_eq!(accounts.list_alarms("ezviz:FAKE0001", 100, None).len(), 65);
+    }
+
+    /// `many_alarms` for a camera the standard fixture knows, so the range query finds its account.
+    fn range_alarms(n: usize) -> FakeFixture {
+        let mut fixture = many_alarms(n);
+        for a in &mut fixture.alarms {
+            a.serial = "FAKE0000001".into();
+        }
+        fixture
+    }
+
+    const DAY_FROM: &str = "2026-11-24T00:00:00Z";
+    const DAY_TO: &str = "2026-11-25T00:00:00Z";
+
+    #[tokio::test]
+    async fn range_reads_the_cloud_list_in_pages_and_filters_by_time() {
+        let (accounts, api, _) = setup(range_alarms(35));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+
+        // Nothing was polled: the answer comes from the cloud list, not the cache.
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 35);
+        assert!(got.windows(2).all(|w| w[0].at >= w[1].at), "newest first");
+        let calls = alarm_calls(&api);
+        assert_eq!(calls[0].1, None, "the first page has no cursor");
+        assert_eq!(
+            calls[1].1.as_deref(),
+            Some("1005"),
+            "then back from its last id"
+        );
+        assert!(calls.iter().all(|(d, _)| d.len() == 8));
+
+        // A narrower range keeps only what falls inside it: 08:10 ..= 08:19.
+        let got = accounts
+            .list_alarms_range(
+                "ezviz:FAKE0000001",
+                "2026-11-24T08:10:00Z",
+                "2026-11-24T08:20:00Z",
+                100,
+            )
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 10);
+        assert!(
+            got.iter().all(|a| a.at.as_str() >= "2026-11-24T08:10:00Z"
+                && a.at.as_str() < "2026-11-24T08:20:00Z")
+        );
+    }
+
+    #[tokio::test]
+    async fn range_is_capped_by_the_limit_and_by_the_page_budget() {
+        let (accounts, api, _) = setup(range_alarms(55));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 20)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 20, "the limit wins");
+        assert_eq!(
+            alarm_calls(&api).len(),
+            1,
+            "and stops reading once it is met"
+        );
+
+        let before = alarm_calls(&api).len();
+        accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, u32::MAX)
+            .await
+            .unwrap();
+        assert!(alarm_calls(&api).len() - before <= MAX_RANGE_PAGES);
+    }
+
+    /// `n` alarms ten seconds apart on 2026-11-24 for a camera the standard fixture knows.
+    fn dense_alarms(n: usize, page_size: usize) -> FakeFixture {
+        let mut fixture = range_alarms(0);
+        fixture.alarm_page_size = Some(page_size);
+        fixture.alarms = (0..n)
+            .map(|i| {
+                let s = i * 10;
+                crate::api::fake::FakeAlarm {
+                    id: format!("{}", 1000 + i),
+                    serial: "FAKE0000001".into(),
+                    raw_kind: "motion".into(),
+                    at: format!(
+                        "2026-11-24T{:02}:{:02}:{:02}Z",
+                        s / 3600,
+                        s % 3600 / 60,
+                        s % 60
+                    ),
+                    has_picture: false,
+                }
+            })
+            .collect();
+        fixture
+    }
+
+    #[tokio::test]
+    async fn a_busy_day_stops_at_exactly_twelve_pages() {
+        let (accounts, api, _) = setup(dense_alarms(400, PAGE_SIZE));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, u32::MAX)
+            .await
+            .unwrap();
+        assert_eq!(alarm_calls(&api).len(), MAX_RANGE_PAGES, "the page budget");
+        assert_eq!(got.len(), MAX_RANGE_PAGES * PAGE_SIZE, "360 newest alarms");
+        assert!(got.windows(2).all(|w| w[0].at >= w[1].at));
+    }
+
+    #[tokio::test]
+    async fn the_alarm_cap_is_five_hundred_even_when_pages_are_big() {
+        let (accounts, _, _) = setup(dense_alarms(600, 100));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, u32::MAX)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), MAX_RANGE_ALARMS);
+    }
+
+    #[tokio::test]
+    async fn a_cursor_that_does_not_move_ends_the_read() {
+        // Non-numeric ids make the cursor an epoch time the fake does not know, so it
+        // serves the newest page again: the cloud "repeats" itself.
+        let mut fixture = range_alarms(0);
+        fixture.alarm_page_size = Some(PAGE_SIZE);
+        fixture.alarms = (0..40)
+            .map(|i| crate::api::fake::FakeAlarm {
+                id: format!("m{i:02}"),
+                serial: "FAKE0000001".into(),
+                raw_kind: "motion".into(),
+                at: format!("2026-11-24T08:{i:02}:00Z"),
+                has_picture: false,
+            })
+            .collect();
+        let (accounts, api, _) = setup(fixture);
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap();
+        // Two reads per local day (the repeat is spotted on the second), never all 12.
+        let days = range_days(
+            time::macros::datetime!(2026-11-24 00:00 UTC),
+            time::macros::datetime!(2026-11-25 00:00 UTC),
+            local_offset(),
+        )
+        .len();
+        assert!(
+            alarm_calls(&api).len() <= 2 * days,
+            "a repeated page is not read again and again: {}",
+            alarm_calls(&api).len()
+        );
+        assert_eq!(
+            got.len(),
+            PAGE_SIZE,
+            "and the repeats are not counted twice"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_zero_limit_asks_the_cloud_nothing() {
+        let (accounts, api, _) = setup(range_alarms(5));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 0)
+            .await
+            .unwrap();
+        assert!(got.is_empty());
+        assert!(alarm_calls(&api).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_throttled_range_read_reports_rate_limited() {
+        let (accounts, api, _) = setup(dense_alarms(100, PAGE_SIZE));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        api.throttle_alarms_after(1);
+        let err = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 500)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApiError::RateLimited), "{err:?}");
+        assert_eq!(rpc_err(&err).code, codes::RATE_LIMITED);
+    }
+
+    #[tokio::test]
+    async fn an_expired_session_is_refreshed_for_a_range_read_and_a_refused_refresh_is_an_error() {
+        let (accounts, api, _) = setup(range_alarms(5));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        api.expire_session();
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 5, "the poller's refresh path served it");
+        assert_eq!(
+            api.calls()
+                .iter()
+                .filter(|c| **c == FakeCall::Refresh)
+                .count(),
+            1
+        );
+
+        api.expire_session();
+        api.reject_refresh();
+        let err = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApiError::Auth), "{err:?}");
+    }
+
+    #[test]
+    fn no_before_means_the_day_after() {
+        assert_eq!(
+            default_before("2026-11-24T08:02:00Z"),
+            "2026-11-25T08:02:00Z"
+        );
+        assert_eq!(default_before("junk"), "junk");
+    }
+
+    #[tokio::test]
+    async fn range_leaves_the_alarm_book_alone_so_the_poller_still_notifies() {
+        let (accounts, _, rec) = setup(range_alarms(5));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap();
+        assert!(
+            accounts
+                .list_alarms("ezviz:FAKE0000001", 100, None)
+                .is_empty()
+        );
+        accounts.subscribe_events();
+        accounts.poll_alarms_once().await;
+        assert_eq!(alarm_ids(&rec).await.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn range_for_an_unknown_camera_or_bad_times_is_quiet() {
+        let (accounts, api, _) = setup(range_alarms(3));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        assert!(
+            accounts
+                .list_alarms_range("ezviz:FAKE0000001", "not a time", DAY_TO, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            accounts
+                .list_alarms_range("ezviz:FAKE0000001", DAY_TO, DAY_FROM, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            alarm_calls(&api).is_empty(),
+            "no cloud call for an empty range"
+        );
+        assert!(
+            accounts
+                .list_alarms_range("ezviz:NOPE", DAY_FROM, DAY_TO, 10)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn range_days_covers_the_local_days_of_the_range() {
+        use time::macros::{datetime, offset};
+        let d = |s: &str| s.to_string();
+        // UTC: one day.
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-24 00:00 UTC),
+                datetime!(2026-11-25 00:00 UTC),
+                offset!(UTC)
+            ),
+            [d("20261124")]
+        );
+        // UTC+7: a local day (17:00 UTC to 17:00 UTC) is one local date.
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-23 17:00 UTC),
+                datetime!(2026-11-24 17:00 UTC),
+                offset!(+7)
+            ),
+            [d("20261124")]
+        );
+        // A range that straddles local midnight: newest day first.
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-24 00:00 UTC),
+                datetime!(2026-11-25 00:00 UTC),
+                offset!(+7)
+            ),
+            [d("20261125"), d("20261124")]
+        );
+        // A sub-second range reads its own day and does not underflow.
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-24 10:00:00 UTC),
+                datetime!(2026-11-24 10:00:00.5 UTC),
+                offset!(UTC)
+            ),
+            [d("20261124")]
+        );
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-24 00:00:00 UTC),
+                datetime!(2026-11-24 00:00:00.2 UTC),
+                offset!(UTC)
+            ),
+            [d("20261124")]
+        );
+        // Empty and over-long ranges.
+        assert!(
+            range_days(
+                datetime!(2026-11-24 00:00 UTC),
+                datetime!(2026-11-24 00:00 UTC),
+                offset!(UTC)
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            range_days(
+                datetime!(2026-01-01 00:00 UTC),
+                datetime!(2026-11-25 00:00 UTC),
+                offset!(UTC)
+            )
+            .len(),
+            MAX_RANGE_DAYS
+        );
     }
 
     #[tokio::test]

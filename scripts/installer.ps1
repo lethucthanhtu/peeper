@@ -1,7 +1,7 @@
 # Builds the Peeper installer: <target>\dist\Peeper-<version>-x64.msi.
 #   1. scripts\package.ps1 builds peeper.exe and lays out bridges\ next to it.
 #   2. The shipped files are copied to a clean stage dir:
-#        peeper.exe, the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, models\yolox_nano.onnx,
+#        peeper.exe, peeper-mcp.exe, the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, models\yolox_nano.onnx,
 #        THIRD_PARTY_NOTICES.md
 #   3. WiX Toolset 6 compiles installer\peeper.wxs from that stage dir.
 # WiX is found through -Wix, $env:CAMDECK_WIX, E:\Applications\WiX\6.0.2, or `wix` on PATH.
@@ -70,6 +70,7 @@ function Copy-Shipped([string]$Src, [string]$DestDir) {
 }
 
 Copy-Shipped (Join-Path $profileDir 'peeper.exe') $stage
+Copy-Shipped (Join-Path $profileDir 'peeper-mcp.exe') $stage
 Copy-Shipped (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage
 
 # Only the DLLs peeper.exe links against; ffmpeg.exe, ffplay.exe and ffprobe.exe stay out.

@@ -18,6 +18,8 @@ stap = "stap"
 pn = "pn"
 # tasklist /FO (output format).
 fo = "fo"
+# Apple device identifier (the simctl JSON key used in ios.yml).
+udid = "udid"
 # Exp-Golomb ue(v) reader (H.264/HEVC).
 ue = "ue"
 # Test serials and Latin-1 sample text.

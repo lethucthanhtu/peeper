@@ -26,3 +26,33 @@ pub mod settings;
 pub mod stream;
 
 pub use camdeck_bridge_sdk::log;
+
+/// Runs this bridge against the real cloud over any byte streams, for hosts that link it as a
+/// library instead of spawning the executable (mobile). Returns when the host closes the input
+/// or sends `exit`.
+pub async fn serve_embedded<R, W>(reader: R, writer: W, data_dir: std::path::PathBuf)
+where
+    R: tokio::io::AsyncRead + Unpin + Send,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use crate::api::client::{HttpApi, install_crypto_provider};
+    use crate::rpc::{ServeOpts, serve};
+
+    install_crypto_provider();
+    let api = match HttpApi::new() {
+        Ok(api) => std::sync::Arc::new(api),
+        Err(e) => {
+            log::log(
+                "error",
+                "startup failed",
+                serde_json::json!({"error": e.to_string()}),
+            );
+            return;
+        }
+    };
+    let opts = ServeOpts {
+        fake: false,
+        data_dir: Some(data_dir),
+    };
+    serve(reader, writer, api, opts).await;
+}

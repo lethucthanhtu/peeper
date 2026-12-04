@@ -9,8 +9,11 @@ members = [
     "src/camdeck-app",
     "src/camdeck-bridge-testkit",
     "src/camdeck-bridge-sdk",
+    "src/camdeck-mcp-proto",
+    "src/peeper-mcp",
     "src/camdeck-bridge-ezviz",
     "src/camdeck-bridge-imou",
+    "src/camdeck-mobile",
     "tests",
 ]
 
@@ -41,6 +44,9 @@ camdeck-config = { path = "src/camdeck-config" }
 camdeck-app = { path = "src/camdeck-app" }
 camdeck-bridge-testkit = { path = "src/camdeck-bridge-testkit" }
 camdeck-bridge-sdk = { path = "src/camdeck-bridge-sdk" }
+camdeck-mcp-proto = { path = "src/camdeck-mcp-proto" }
+camdeck-bridge-ezviz = { path = "src/camdeck-bridge-ezviz" }
+camdeck-bridge-imou = { path = "src/camdeck-bridge-imou" }
 
 # UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
@@ -66,10 +72,16 @@ bytes = "1.12.2"
 reqwest = { version = "0.13.5", default-features = false }
 # TLS: rustls with the ring provider, used only by camdeck-bridge-ezviz (ADR-0012).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Mobile engine bindings (camdeck-mobile only). MPL-2.0: see deny.toml. Features are chosen locally.
+uniffi = { version = "0.33.0", default-features = false }
 diqwest = { version = "3.2.0", default-features = false }
 url = "2.5.9"
 socket2 = "0.6.5"
 if-addrs = "0.15.0"
+
+# MCP server SDK (peeper-mcp only, ADR-0038). No auth, no reqwest, no HTTP transport: stdio only,
+# so no TLS crate enters the tree.
+rmcp = { version = "3.12.1", default-features = false }
 
 # Data formats.
 serde = { version = "1.0.229", features = ["derive"] }

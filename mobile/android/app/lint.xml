@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- The UniFFI bindings are generated on every build and cannot carry suppressions. They guard
+         newer-API calls (java.lang.ref.Cleaner, Reference.reachabilityFence) at run time, which lint
+         cannot see. -->
+    <issue id="NewApi">
+        <ignore path="build/generated/uniffi/**" />
+    </issue>
+</lint>

@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vietnamese is the default catalogue. Keep the key set identical to values-en/strings.xml;
+     the :core StringCatalogParityTest enforces it. -->
+<resources>
+    <string name="app_name" translatable="false">Peeper</string>
+
+    <!-- Bottom tabs -->
+    <string name="tab_cameras">Camera</string>
+    <string name="tab_notifications">Thông báo</string>
+    <string name="tab_settings">Cài đặt</string>
+    <string name="unread_badge_desc">%1$d thông báo chưa đọc</string>
+
+    <!-- Common -->
+    <string name="action_back">Quay lại</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_remove">Xóa</string>
+    <string name="action_add">Thêm</string>
+    <string name="action_add_camera">Thêm camera</string>
+    <string name="chip_with_count">%1$s %2$d</string>
+
+    <!-- Source filters (also brand names; kept as words, never as colour only) -->
+    <string name="source_all">Tất cả</string>
+    <string name="source_lan" translatable="false">LAN</string>
+    <string name="source_ezviz" translatable="false">EZVIZ</string>
+    <string name="source_imou" translatable="false">Imou</string>
+
+    <!-- Tile states -->
+    <string name="state_live">Trực tiếp</string>
+    <string name="state_connecting">Đang kết nối</string>
+    <string name="state_waking">Đang đánh thức</string>
+    <string name="state_failed">Lỗi</string>
+    <string name="state_alarm">Báo động</string>
+    <string name="state_offline">Ngoại tuyến</string>
+    <string name="state_paused">Tạm dừng</string>
+
+    <!-- Relative time -->
+    <string name="time_just_now">Vừa xong</string>
+    <string name="time_minutes_ago">%1$s phút trước</string>
+    <string name="time_hours_ago">%1$s giờ trước</string>
+    <string name="time_yesterday">Hôm qua</string>
+    <string name="time_days_ago">%1$s ngày trước</string>
+
+    <!-- Notification kinds -->
+    <string name="notif_person">Có người</string>
+    <string name="notif_motion">Chuyển động</string>
+    <string name="notif_sound">Âm thanh</string>
+    <string name="notif_low_battery">Pin yếu</string>
+    <string name="notif_offline">Mất kết nối</string>
+    <string name="notif_other">Sự kiện khác</string>
+
+    <!-- Camera grid -->
+    <string name="cameras_title">Camera</string>
+    <string name="cameras_empty_title">Chưa có camera</string>
+    <string name="cameras_empty_body">Thêm camera trong mạng nhà bạn hoặc đăng nhập tài khoản EZVIZ hay Imou.</string>
+    <string name="camera_tile_desc">%1$s, %2$s</string>
+
+    <!-- Single camera -->
+    <string name="camera_no_live">Camera này không có luồng trực tiếp.</string>
+    <string name="snapshot_action">Chụp ảnh</string>
+    <string name="snapshot_saved">Đã lưu ảnh vào thư viện</string>
+    <string name="snapshot_failed">Không lưu được ảnh</string>
+    <string name="ptz_up">Xoay lên</string>
+    <string name="ptz_down">Xoay xuống</string>
+    <string name="ptz_left">Xoay trái</string>
+    <string name="ptz_right">Xoay phải</string>
+    <string name="zoom_in">Phóng to</string>
+    <string name="zoom_out">Thu nhỏ</string>
+    <string name="video_end_offline">Camera đang ngoại tuyến.</string>
+    <string name="video_end_auth">Sai tên đăng nhập hoặc mật khẩu.</string>
+    <string name="video_end_unsupported">Định dạng video này chưa được hỗ trợ.</string>
+    <string name="video_end_error">Không phát được video.</string>
+
+    <!-- Add camera -->
+    <string name="add_title">Thêm camera</string>
+    <string name="add_mode_lan">Trong mạng</string>
+    <string name="add_mode_ezviz" translatable="false">EZVIZ</string>
+    <string name="add_mode_imou" translatable="false">Imou</string>
+    <string name="field_name">Tên camera</string>
+    <string name="field_host">Địa chỉ IP hoặc tên máy</string>
+    <string name="field_rtsp_port">Cổng RTSP</string>
+    <string name="field_onvif_port">Cổng ONVIF</string>
+    <string name="field_username">Tên đăng nhập</string>
+    <string name="field_password">Mật khẩu</string>
+    <string name="field_main_path">Đường dẫn luồng chính</string>
+    <string name="field_sub_path">Đường dẫn luồng phụ</string>
+    <string name="field_optional">Không bắt buộc</string>
+    <string name="error_required">Không được để trống</string>
+    <string name="error_invalid_host">Địa chỉ không hợp lệ</string>
+    <string name="error_invalid_port">Cổng từ 1 đến 65535</string>
+    <string name="action_discover">Tìm trong mạng</string>
+    <string name="discover_searching">Đang tìm trong mạng…</string>
+    <string name="discover_empty">Không thấy camera nào trong mạng.</string>
+    <string name="discover_item_desc">%1$s, cổng ONVIF %2$d</string>
+    <string name="discover_unnamed">Camera chưa đặt tên</string>
+
+    <!-- Cloud sign-in -->
+    <string name="cloud_account_ezviz">Tài khoản EZVIZ</string>
+    <string name="cloud_secret_ezviz">Mật khẩu</string>
+    <string name="cloud_account_imou">App ID</string>
+    <string name="cloud_secret_imou">App Secret</string>
+    <string name="cloud_region">Máy chủ</string>
+    <string name="cloud_region_hint">Để trống để tự chọn</string>
+    <string name="action_sign_in">Đăng nhập</string>
+    <string name="code_title">Nhập mã xác minh</string>
+    <string name="code_hint">Mã đã được gửi đến email hoặc số điện thoại của tài khoản.</string>
+    <string name="field_code">Mã xác minh</string>
+    <string name="action_verify">Xác nhận</string>
+    <string name="cloud_added">Đã thêm %1$d camera</string>
+
+    <!-- Engine errors -->
+    <string name="error_invalid_input">Thông tin chưa hợp lệ.</string>
+    <string name="error_not_found">Không tìm thấy.</string>
+    <string name="error_auth">Sai tài khoản hoặc mật khẩu.</string>
+    <string name="error_unreachable">Không kết nối được. Kiểm tra mạng rồi thử lại.</string>
+    <string name="error_unsupported">Chưa hỗ trợ.</string>
+    <string name="error_internal">Có lỗi xảy ra. Thử lại sau.</string>
+
+    <!-- Notifications -->
+    <string name="notifications_title">Thông báo</string>
+    <string name="notifications_mark_read">Đánh dấu đã đọc</string>
+    <string name="notifications_empty">Chưa có thông báo</string>
+    <string name="notif_filter_all">Tất cả</string>
+    <string name="notif_filter_person">Có người</string>
+    <string name="notif_filter_motion">Chuyển động</string>
+    <string name="notif_filter_other">Khác</string>
+    <string name="notif_unread_desc">Chưa đọc</string>
+    <string name="notif_picture_desc">Ảnh chụp lúc có sự kiện</string>
+    <string name="notif_item_desc">%1$s, %2$s, %3$s</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Cài đặt</string>
+    <string name="settings_accounts">Tài khoản đám mây</string>
+    <string name="settings_accounts_empty">Chưa đăng nhập tài khoản nào.</string>
+    <string name="settings_account_row">%1$s · %2$d camera</string>
+    <string name="settings_remove_account">Xóa tài khoản</string>
+    <string name="settings_remove_title">Xóa tài khoản này?</string>
+    <string name="settings_remove_body">Các camera của tài khoản sẽ biến mất khỏi danh sách. Camera trong mạng không bị ảnh hưởng.</string>
+    <string name="settings_about">Giới thiệu</string>
+    <string name="settings_version">Phiên bản ứng dụng %1$s</string>
+    <string name="settings_engine_version">Lõi %1$s</string>
+    <string name="settings_licences">Giấy phép</string>
+    <string name="settings_licences_body">Peeper: MIT hoặc Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
+</resources>

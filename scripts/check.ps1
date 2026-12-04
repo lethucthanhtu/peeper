@@ -37,6 +37,8 @@ Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-def
 # (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck and every bridge exe).
 Invoke-Step 'build test binaries' {
     cargo build -p camdeck-bridge-testkit -p camdeck-app
+    # Separate call, as in package.ps1, so the MCP SDK's features do not leak into peeper.exe.
+    if ($LASTEXITCODE -eq 0) { cargo build -p peeper-mcp }
     foreach ($b in $bridges) {
         if ($LASTEXITCODE -ne 0) { return }
         cargo build -p $b.Crate
@@ -72,8 +74,11 @@ foreach ($b in $bridges) {
 # helper_decode runs the i686 helper built above; it must not skip here.
 Invoke-Step 'nextest' {
     $env:CAMDECK_REQUIRE_HELPER = '1'
-    cargo nextest run --workspace --all-features @excludeBridges
+    cargo nextest run --workspace --all-features --exclude camdeck-mobile @excludeBridges
 }
+# camdeck-mobile installs ring as the rustls default provider (ADR-0043), which other crates'
+# tests must not inherit, so it runs on its own.
+Invoke-Step 'nextest camdeck-mobile' { cargo nextest run -p camdeck-mobile }
 foreach ($b in $bridges) {
     Invoke-Step "nextest $($b.Crate)" {
         $env:CAMDECK_REQUIRE_CONFORMANCE = '1'

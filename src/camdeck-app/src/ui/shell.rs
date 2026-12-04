@@ -1374,6 +1374,9 @@ pub(crate) mod tests {
             request_id: 1,
             cloud_segments: Vec::new(),
             alarm_unix: None,
+            paused: None,
+            selection: None,
+            open_gen: 0,
         }
     }
 
@@ -1658,6 +1661,7 @@ pub(crate) mod tests {
                 path: None,
                 hint: None,
                 stream: StreamId::Main,
+                retry: None,
             })
         }
         fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
@@ -1896,6 +1900,7 @@ pub(crate) mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         }
     }
 

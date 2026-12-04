@@ -87,8 +87,12 @@
       <Component Id="PeeperExeComponent">
         <File Id="PeeperExe" Source="!(bindpath.Stage)\peeper.exe" KeyPath="yes" />
       </Component>
+      <Component Id="PeeperMcpExeComponent">
+        <File Id="PeeperMcpExe" Source="!(bindpath.Stage)\peeper-mcp.exe" KeyPath="yes" />
+      </Component>
       <Files Include="!(bindpath.Stage)\**">
         <Exclude Files="!(bindpath.Stage)\peeper.exe" />
+        <Exclude Files="!(bindpath.Stage)\peeper-mcp.exe" />
       </Files>
     </ComponentGroup>
 

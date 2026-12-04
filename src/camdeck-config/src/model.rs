@@ -32,6 +32,7 @@ pub struct Config {
     pub gamepad: GamepadConfig,
     pub updates: UpdatesConfig,
     pub performance: PerformanceConfig,
+    pub mcp: McpConfig,
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
@@ -63,6 +64,7 @@ impl Default for Config {
             gamepad: GamepadConfig::default(),
             updates: UpdatesConfig::default(),
             performance: PerformanceConfig::default(),
+            mcp: McpConfig::default(),
             detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
@@ -99,6 +101,18 @@ pub struct PerformanceConfig {
     /// Eco mode: sub streams for Auto quality, capped redraws, the Saver detection preset and
     /// no decoding for cameras nobody is watching while the window is hidden. Alarms keep working.
     pub eco: bool,
+}
+
+/// `[mcp]`: letting AI agents use Peeper through the `peeper-mcp` server (ADR-0038). Both switches
+/// are off by default and only the same Windows user can reach the pipe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpConfig {
+    /// Read-only tools: status, camera list, snapshots, recent alarms, update status.
+    pub allow: bool,
+    /// Tools that change something (focus, layout, recording, Eco, detection, PTZ). They also need
+    /// `allow`.
+    pub control: bool,
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -982,6 +996,20 @@ host = "192.0.2.10"
         assert!(text.contains("[performance]"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.performance.eco);
+    }
+
+    #[test]
+    fn mcp_access_is_off_by_default_and_round_trips() {
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert_eq!(c.mcp, McpConfig::default());
+        assert!(!c.mcp.allow && !c.mcp.control, "agents are opt-in");
+
+        let mut c = Config::default();
+        c.mcp.allow = true;
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("[mcp]"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.mcp.allow && !back.mcp.control);
     }
 
     #[test]

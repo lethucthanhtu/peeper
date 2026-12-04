@@ -191,7 +191,6 @@ pub struct UiState {
     pub sidebar_open: bool,
     /// The camera list's search box.
     pub list: shell::ListState,
-    pub was_playback: bool,
     empty_row_width: f32,
     last_system_title_bar: Option<bool>,
     /// Tiles whose overflow ("More") menu is currently open; keeps their hover bar visible.
@@ -210,7 +209,6 @@ impl Default for UiState {
         UiState {
             sidebar_open: true,
             list: shell::ListState::default(),
-            was_playback: false,
             empty_row_width: 0.0,
             last_system_title_bar: None,
             tile_menus: HashSet::new(),
@@ -463,10 +461,8 @@ pub fn draw(
         )
         .show(ui, |ui| {
             if let Some(pb) = &state.playback {
-                for cam in &state.cameras {
-                    tiles.set_visible(&cam.id, false);
-                }
-                ui_state.was_playback = true;
+                // Through the grid memory, so the grid shows the tiles again when it closes.
+                ui_state.grid.hide_all(tiles, state);
                 msgs.extend(playback::show(
                     ui,
                     frame,
@@ -476,15 +472,6 @@ pub fn draw(
                     &mut ui_state.playback,
                 ));
                 return;
-            }
-            if ui_state.was_playback {
-                ui_state.was_playback = false;
-                let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-                let vis = grid::visibility(&state.layout, state.page, state.fullscreen, minimized);
-                for cam in &state.cameras {
-                    let v = vis.get(&cam.id).copied().unwrap_or(false) && !hidden.contains(&cam.id);
-                    tiles.set_visible(&cam.id, v);
-                }
             }
             if state.cameras.is_empty() {
                 let sign_in = ui_state.dialogs.bridges.sign_in_label(dialogs.bridges_root);
@@ -1696,7 +1683,6 @@ mod tests {
     fn ui_state_defaults_keep_sidebar_open() {
         let st = UiState::default();
         assert!(st.sidebar_open);
-        assert!(!st.was_playback);
         assert!(st.grid.selected.is_none());
         assert_eq!(st.ptz.speed, ptz::PtzSpeed::Medium);
     }

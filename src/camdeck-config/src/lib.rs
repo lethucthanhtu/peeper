@@ -4,6 +4,7 @@
 pub mod atomic;
 pub mod import;
 pub mod import_done;
+#[cfg(windows)]
 pub mod keyring_store;
 pub mod migrate;
 pub mod model;

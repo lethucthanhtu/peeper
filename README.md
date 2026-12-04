@@ -9,7 +9,7 @@ aims for low RAM use, fast start and smooth live video.
 The app was called CamDeck. The crates, the `CAMDECK_HOME` variable, the credential keys
 and this repository keep that name.
 
-> **Status: under construction.** Peeper is a private project and is not ready for general
+> **Status: under construction.** Peeper is a pre-1.0 project and is not ready for general
 > use. Version 0.1.0 is the first build that can replace EZVIZ Studio for the owner's
 > cameras.
 
@@ -45,6 +45,7 @@ crashing bridge never takes the app down.
 - **Gamepad** control of the grid and PTZ (Xbox, PlayStation and generic controllers).
 - **One-time import** of cameras from an existing EZVIZ Studio profile.
 - **Vietnamese and English** UI, light, dark or system theme.
+- **Phone apps (preview)** for Android and iOS, sideload only. See [docs/mobile.md](docs/mobile.md).
 - **Secrets stay in Windows Credential Manager.** Passwords and verification codes are
   never written to config files or logs. See [SECURITY.md](SECURITY.md).
 

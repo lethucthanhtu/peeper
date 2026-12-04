@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English catalogue. Keep the key set identical to values/strings.xml (Vietnamese, default). -->
+<resources>
+    <!-- Bottom tabs -->
+    <string name="tab_cameras">Cameras</string>
+    <string name="tab_notifications">Notifications</string>
+    <string name="tab_settings">Settings</string>
+    <string name="unread_badge_desc">%1$d unread notifications</string>
+
+    <!-- Common -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_add">Add</string>
+    <string name="action_add_camera">Add camera</string>
+    <string name="chip_with_count">%1$s %2$d</string>
+
+    <!-- Source filters -->
+    <string name="source_all">All</string>
+
+    <!-- Tile states -->
+    <string name="state_live">Live</string>
+    <string name="state_connecting">Connecting</string>
+    <string name="state_waking">Waking</string>
+    <string name="state_failed">Failed</string>
+    <string name="state_alarm">Alarm</string>
+    <string name="state_offline">Offline</string>
+    <string name="state_paused">Paused</string>
+
+    <!-- Relative time -->
+    <string name="time_just_now">Just now</string>
+    <string name="time_minutes_ago">%1$s min ago</string>
+    <string name="time_hours_ago">%1$s h ago</string>
+    <string name="time_yesterday">Yesterday</string>
+    <string name="time_days_ago">%1$s days ago</string>
+
+    <!-- Notification kinds -->
+    <string name="notif_person">Person</string>
+    <string name="notif_motion">Motion</string>
+    <string name="notif_sound">Sound</string>
+    <string name="notif_low_battery">Low battery</string>
+    <string name="notif_offline">Lost connection</string>
+    <string name="notif_other">Other event</string>
+
+    <!-- Camera grid -->
+    <string name="cameras_title">Cameras</string>
+    <string name="cameras_empty_title">No cameras yet</string>
+    <string name="cameras_empty_body">Add a camera on your home network or sign in to an EZVIZ or Imou account.</string>
+    <string name="camera_tile_desc">%1$s, %2$s</string>
+
+    <!-- Single camera -->
+    <string name="camera_no_live">This camera has no live stream.</string>
+    <string name="snapshot_action">Take snapshot</string>
+    <string name="snapshot_saved">Snapshot saved to the gallery</string>
+    <string name="snapshot_failed">Could not save the snapshot</string>
+    <string name="ptz_up">Pan up</string>
+    <string name="ptz_down">Pan down</string>
+    <string name="ptz_left">Pan left</string>
+    <string name="ptz_right">Pan right</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="video_end_offline">The camera is offline.</string>
+    <string name="video_end_auth">Wrong user name or password.</string>
+    <string name="video_end_unsupported">This video format is not supported yet.</string>
+    <string name="video_end_error">Video could not be played.</string>
+
+    <!-- Add camera -->
+    <string name="add_title">Add camera</string>
+    <string name="add_mode_lan">On network</string>
+    <string name="field_name">Camera name</string>
+    <string name="field_host">IP address or host name</string>
+    <string name="field_rtsp_port">RTSP port</string>
+    <string name="field_onvif_port">ONVIF port</string>
+    <string name="field_username">User name</string>
+    <string name="field_password">Password</string>
+    <string name="field_main_path">Main stream path</string>
+    <string name="field_sub_path">Sub stream path</string>
+    <string name="field_optional">Optional</string>
+    <string name="error_required">Required</string>
+    <string name="error_invalid_host">Not a valid address</string>
+    <string name="error_invalid_port">Port must be 1 to 65535</string>
+    <string name="action_discover">Find on network</string>
+    <string name="discover_searching">Searching the network…</string>
+    <string name="discover_empty">No cameras found on the network.</string>
+    <string name="discover_item_desc">%1$s, ONVIF port %2$d</string>
+    <string name="discover_unnamed">Unnamed camera</string>
+
+    <!-- Cloud sign-in -->
+    <string name="cloud_account_ezviz">EZVIZ account</string>
+    <string name="cloud_secret_ezviz">Password</string>
+    <string name="cloud_account_imou">App ID</string>
+    <string name="cloud_secret_imou">App Secret</string>
+    <string name="cloud_region">Server</string>
+    <string name="cloud_region_hint">Leave empty to choose automatically</string>
+    <string name="action_sign_in">Sign in</string>
+    <string name="code_title">Enter the verification code</string>
+    <string name="code_hint">The code was sent to the email or phone number of the account.</string>
+    <string name="field_code">Verification code</string>
+    <string name="action_verify">Confirm</string>
+    <string name="cloud_added">Added %1$d camera(s)</string>
+
+    <!-- Engine errors -->
+    <string name="error_invalid_input">Some details are not valid.</string>
+    <string name="error_not_found">Not found.</string>
+    <string name="error_auth">Wrong account or password.</string>
+    <string name="error_unreachable">Could not connect. Check the network and try again.</string>
+    <string name="error_unsupported">Not supported yet.</string>
+    <string name="error_internal">Something went wrong. Try again later.</string>
+
+    <!-- Notifications -->
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_mark_read">Mark all as read</string>
+    <string name="notifications_empty">No notifications yet</string>
+    <string name="notif_filter_all">All</string>
+    <string name="notif_filter_person">Person</string>
+    <string name="notif_filter_motion">Motion</string>
+    <string name="notif_filter_other">Other</string>
+    <string name="notif_unread_desc">Unread</string>
+    <string name="notif_picture_desc">Picture taken at the event</string>
+    <string name="notif_item_desc">%1$s, %2$s, %3$s</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_accounts">Cloud accounts</string>
+    <string name="settings_accounts_empty">No account signed in.</string>
+    <string name="settings_account_row">%1$s · %2$d cameras</string>
+    <string name="settings_remove_account">Remove account</string>
+    <string name="settings_remove_title">Remove this account?</string>
+    <string name="settings_remove_body">The account\'s cameras disappear from the list. Cameras on your network are not affected.</string>
+    <string name="settings_about">About</string>
+    <string name="settings_version">App version %1$s</string>
+    <string name="settings_engine_version">Engine %1$s</string>
+    <string name="settings_licences">Licences</string>
+    <string name="settings_licences_body">Peeper: MIT or Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
+</resources>

@@ -1,7 +1,7 @@
 //! Owner: T16. One live stream: RTSP demux task, decoder thread and `FrameSlot` hand-off.
 //!
-//! `Pipeline::start` spawns a tokio task that connects and demuxes (see [`demux`]) or serves
-//! a named pipe a bridge helper writes into (see [`pipe`]) and,
+//! `Pipeline::start` spawns a tokio task that connects and demuxes (see [`crate::demux`]) or serves
+//! a named pipe a bridge helper writes into (see [`crate::pipe`]) and,
 //! once the codec is known, a decoder `std::thread` fed through a bounded queue. The decoder picks
 //! the decode path at the first keyframe (`path::select_path`), opens D3D11VA or FFmpeg CPU
 //! decode, scales every frame to the tile size and puts it in the current slot. Events go
@@ -9,8 +9,6 @@
 
 pub mod decode_cpu;
 pub mod decode_hw;
-pub mod demux;
-pub mod pipe;
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -27,11 +25,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use self::decode_cpu::CpuDecoder;
 use self::decode_hw::{DeviceProbe, HwDecoder};
-pub(crate) use self::demux::AccessUnit;
-use self::demux::{ConnectError, QUEUE_DEPTH, RtspStream, sps_profile};
 use crate::audio::{AudioPacket, AudioTap};
+use crate::demux::{AccessUnit, ConnectError, QUEUE_DEPTH, RtspStream, Tap, sps_profile};
 use crate::device_manager::DeviceManager;
 use crate::path::{DecodePath, GpuProbe, HwFallbackLog, Profile, select_path};
+use crate::pipe_common::Timing;
 use crate::recorder::Recorder;
 
 /// How long the decoder thread waits for an access unit before checking controls.
@@ -76,7 +74,7 @@ pub(crate) struct Shared {
     visible: AtomicBool,
     /// `w << 32 | h`.
     target: AtomicU64,
-    closed: AtomicBool,
+    pub(crate) closed: AtomicBool,
     /// A fatal error was reported; no `Ended` follows.
     failed: AtomicBool,
     slot: Mutex<Option<Arc<FrameSlot>>>,
@@ -93,7 +91,7 @@ fn pack(t: TileSize) -> u64 {
 }
 
 impl Shared {
-    fn new(slot: Option<Arc<FrameSlot>>, target: TileSize) -> Shared {
+    pub(crate) fn new(slot: Option<Arc<FrameSlot>>, target: TileSize) -> Shared {
         Shared {
             frames: AtomicU64::new(0),
             skips: AtomicU64::new(0),
@@ -189,6 +187,28 @@ impl Shared {
         {
             tap.video_shown(pts_us);
         }
+    }
+}
+
+impl Tap for Shared {
+    fn is_closed(&self) -> bool {
+        Shared::is_closed(self)
+    }
+
+    fn tap(&self, codec: Codec, au: &AccessUnit) {
+        Shared::tap(self, codec, au);
+    }
+
+    fn tap_audio(&self, pkt: AudioPacket) {
+        Shared::tap_audio(self, pkt);
+    }
+
+    fn on_skip(&self) {
+        self.skips.fetch_add(1, Relaxed);
+    }
+
+    fn on_drop(&self) {
+        self.dropped.fetch_add(1, Relaxed);
     }
 }
 
@@ -373,7 +393,7 @@ impl Pipeline {
                 };
                 let shared = shared.clone();
                 Some(tokio::spawn(async move {
-                    run_pipe(name, pipe::Timing::default(), shared, events, cfg).await;
+                    run_pipe(name, Timing::default(), shared, events, cfg).await;
                 }))
             }
             SourceDescriptor::Http { .. } => {
@@ -433,7 +453,7 @@ async fn run_demux(
         ))));
         return;
     }
-    let res = stream.pump(tx, &shared).await;
+    let res = stream.pump(tx, &*shared).await;
     if shared.is_closed() || shared.failed.load(Relaxed) {
         return;
     }
@@ -446,7 +466,7 @@ async fn run_demux(
 /// Serves a named pipe and feeds the decoder thread, which starts with the first video record.
 async fn run_pipe(
     name: String,
-    timing: pipe::Timing,
+    timing: Timing,
     shared: Arc<Shared>,
     events: mpsc::Sender<PipelineEvent>,
     cfg: DecoderCfg,
@@ -459,7 +479,7 @@ async fn run_pipe(
             .map(|_| tx)
             .map_err(|e| MediaError::Decoder(format!("spawn decoder thread: {e}")))
     };
-    let res = pipe::pump(&name, timing, &shared, start).await;
+    let res = crate::pipe::pump(&name, timing, &*shared, start).await;
     if shared.is_closed() || shared.failed.load(Relaxed) {
         return;
     }

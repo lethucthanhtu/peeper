@@ -29,7 +29,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::audio::AudioTap;
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
-use crate::path::{DecodePath, TileView};
+use crate::path::{DecodePath, Retry, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
 use crate::recorder::{RecordError, RecordState, Recorder};
 use crate::session::{
@@ -159,6 +159,7 @@ impl TileRunner {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         };
         let (view_tx, view) = watch::channel(initial);
         let (ctrl_tx, ctrl_rx) = mpsc::unbounded_channel();
@@ -293,6 +294,12 @@ impl TileHandle {
         let bytes =
             snapshot::capture(self.device_snapshot.as_deref(), || self.frame_jpeg()).await?;
         snapshot::write_jpeg(dir, name, bytes).await
+    }
+
+    /// The same picture as [`TileHandle::snapshot`] but returned as JPEG bytes instead of a file
+    /// (the MCP server hands it to an AI agent, ADR-0038).
+    pub async fn snapshot_jpeg(&self) -> Result<Vec<u8>, Error> {
+        snapshot::capture(self.device_snapshot.as_deref(), || self.frame_jpeg()).await
     }
 
     /// Starts recording the live stream to `dir` as `<name>_<date>_<time>.mp4`. Does nothing
@@ -1265,6 +1272,13 @@ impl Runner {
             path: self.cur.as_ref().and_then(|s| s.path),
             hint: self.hint,
             stream: self.stream.clone(),
+            retry: match self.state {
+                State::Reconnecting { attempt, next_at } => Some(Retry {
+                    attempt,
+                    at: next_at,
+                }),
+                _ => None,
+            },
         };
         self.view_tx.send_if_modified(|v| {
             if *v == view {
@@ -2038,5 +2052,102 @@ mod tests {
             "paused stream released once recorder ends"
         );
         assert_eq!(runner.state, State::Paused);
+    }
+
+    /// A camera that answers every open with "offline" after a few seconds, like an EZVIZ
+    /// camera asleep behind the cloud (5404).
+    struct OfflineOpener {
+        delay: Duration,
+        started: AtomicUsize,
+    }
+
+    impl SourceOpener for OfflineOpener {
+        fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+            Box::pin(async move {
+                self.started.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(self.delay).await;
+                Err(Error::Offline { device: None })
+            })
+        }
+
+        fn close<'a>(&'a self, _session: &'a SessionId) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    /// Regression: leaving playback (every live tile hidden for minutes) must reopen a tile
+    /// that was failing before it, not leave it on "can't connect" forever.
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_tile_hidden_for_playback_reopens_when_shown_again() {
+        let opener = Arc::new(OfflineOpener {
+            delay: Duration::from_secs(7),
+            started: AtomicUsize::new(0),
+        });
+        let rig = spawn_with(opener.clone());
+        // Several failures: the tile is on its slow retry.
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        let before = opener.started.load(Ordering::SeqCst);
+        assert!(before >= 4, "kept retrying while visible: {before}");
+
+        rig.handle.set_visible(false);
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        let hidden = opener.started.load(Ordering::SeqCst);
+        assert!(hidden <= before + 1, "no retries while hidden");
+
+        rig.handle.set_visible(true);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            opener.started.load(Ordering::SeqCst),
+            hidden + 1,
+            "reopens as soon as it is shown again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_tile_publishes_its_next_retry() {
+        let opener = Arc::new(OfflineOpener {
+            delay: Duration::ZERO,
+            started: AtomicUsize::new(0),
+        });
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = Instant::now().into_std();
+        let retry = view.borrow().retry.expect("a retry is pending");
+        assert_eq!(view.borrow().state, StateKind::Reconnecting);
+        assert_eq!(retry.attempt, 1);
+        let left = retry.at - now;
+        assert!(
+            left >= Duration::from_millis(1_400) && left <= Duration::from_millis(2_400),
+            "first retry after about 2 s: {left:?}"
+        );
+        // Ten minutes on, the retries run every minute and the count keeps going.
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        let retry = view.borrow().retry.expect("still retrying");
+        assert!(retry.attempt >= 10, "attempt {}", retry.attempt);
+        assert!(retry.at - Instant::now().into_std() <= Duration::from_secs(72));
+    }
+
+    /// Regression: a short playback hides the tiles for less than the pause delay. The
+    /// failed tile must retry as soon as it is shown again, not when its slow retry is due.
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_tile_hidden_briefly_retries_when_shown_again() {
+        for hide in [1u64, 4, 9, 11, 25, 59, 61] {
+            let opener = Arc::new(OfflineOpener {
+                delay: Duration::ZERO,
+                started: AtomicUsize::new(0),
+            });
+            let rig = spawn_with(opener.clone());
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            rig.handle.set_visible(false);
+            tokio::time::sleep(Duration::from_secs(hide)).await;
+            let at_show = opener.started.load(Ordering::SeqCst);
+            rig.handle.set_visible(true);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(
+                opener.started.load(Ordering::SeqCst) > at_show,
+                "hidden {hide} s: no retry right after showing again"
+            );
+        }
     }
 }

@@ -27,3 +27,36 @@ pub mod ptz;
 pub mod rpc;
 pub mod session;
 pub mod stream;
+
+/// Runs this bridge against the real cloud over any byte streams, for hosts that link it as a
+/// library instead of spawning the executable (mobile). Returns when the host closes the input
+/// or sends `exit`.
+pub async fn serve_embedded<R, W>(reader: R, writer: W, data_dir: std::path::PathBuf)
+where
+    R: tokio::io::AsyncRead + Unpin + Send,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use crate::api::http::{HttpApi, install_crypto_provider};
+    use crate::rpc::{ServeOpts, serve};
+
+    install_crypto_provider();
+    let api = match HttpApi::new() {
+        Ok(api) => std::sync::Arc::new(api),
+        Err(e) => {
+            log::log(
+                "error",
+                "startup failed",
+                serde_json::json!({"error": e.to_string()}),
+            );
+            return;
+        }
+    };
+    let opts = ServeOpts {
+        fake: false,
+        data_dir: Some(data_dir),
+        // The media helper is a Windows executable; without it live video and playback
+        // answer "not supported".
+        helper: None,
+    };
+    serve(reader, writer, api, opts).await;
+}

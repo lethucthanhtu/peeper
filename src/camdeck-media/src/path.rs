@@ -27,6 +27,17 @@ pub struct TileView {
     pub path: Option<DecodePath>,
     pub hint: Option<Hint>,
     pub stream: StreamId,
+    /// The pending automatic retry while the tile is reconnecting (ADR-0035).
+    pub retry: Option<Retry>,
+}
+
+/// When a failed tile tries again on its own, and how many tries came before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retry {
+    /// Consecutive failed attempts so far, starting at 1.
+    pub attempt: u32,
+    /// When the next attempt starts.
+    pub at: std::time::Instant,
 }
 
 /// The GPU adapter behind the D3D11 device.
