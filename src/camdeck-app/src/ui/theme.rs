@@ -49,6 +49,8 @@ pub struct Palette {
     pub bg_hover: Color32,
     /// Pressed / selected row.
     pub bg_active: Color32,
+    /// The 64 px navigation rail (Hearth surface 2).
+    pub bg_rail: Color32,
 
     pub border: Color32,
     pub border_strong: Color32,
@@ -66,6 +68,9 @@ pub struct Palette {
     pub accent_fill: Color32,
     pub accent_fill_hover: Color32,
     pub on_accent: Color32,
+    /// The accent at 16 % (dark) / 12 % (light) over `bg_panel`: the selected list row and chips.
+    /// Carries `text` at >= 4.5:1 and `accent` at >= 3:1.
+    pub accent_soft: Color32,
 
     pub online: Color32,
     pub success: Color32,
@@ -118,37 +123,39 @@ pub struct Palette {
 
 /// Dark palette: graphite neutrals with one blue accent.
 pub const DARK: Palette = Palette {
-    bg_app: Color32::from_rgb(14, 16, 19),
-    bg_panel: Color32::from_rgb(21, 24, 28),
-    bg_raised: Color32::from_rgb(28, 32, 38),
-    bg_card: Color32::from_rgb(34, 39, 47),
-    bg_input: Color32::from_rgb(12, 14, 17),
+    bg_app: Color32::from_rgb(20, 21, 23),
+    bg_panel: Color32::from_rgb(28, 30, 33),
+    bg_raised: Color32::from_rgb(37, 40, 44),
+    bg_card: Color32::from_rgb(42, 45, 50),
+    bg_input: Color32::from_rgb(20, 21, 23),
     bg_tile: Color32::from_rgb(9, 10, 12),
-    bg_hover: Color32::from_rgb(38, 43, 51),
-    bg_active: Color32::from_rgb(46, 53, 63),
+    bg_hover: Color32::from_rgb(46, 50, 56),
+    bg_active: Color32::from_rgb(56, 61, 68),
+    bg_rail: Color32::from_rgb(37, 40, 44),
 
-    border: Color32::from_rgb(42, 47, 54),
-    border_strong: Color32::from_rgb(64, 72, 83),
+    border: Color32::from_rgb(47, 51, 56),
+    border_strong: Color32::from_rgb(126, 133, 144),
 
-    text: Color32::from_rgb(230, 232, 235),
-    text_muted: Color32::from_rgb(163, 170, 179),
-    text_faint: Color32::from_rgb(138, 146, 156),
+    text: Color32::from_rgb(236, 234, 230),
+    text_muted: Color32::from_rgb(180, 177, 170),
+    text_faint: Color32::from_rgb(156, 153, 143),
 
     accent: Color32::from_rgb(91, 155, 255),
     accent_fill: Color32::from_rgb(40, 104, 214),
     accent_fill_hover: Color32::from_rgb(33, 92, 196),
     on_accent: Color32::WHITE,
+    accent_soft: Color32::from_rgb(38, 50, 69),
 
     online: Color32::from_rgb(61, 214, 140),
     success: Color32::from_rgb(61, 214, 140),
     warning: Color32::from_rgb(245, 181, 68),
-    danger: Color32::from_rgb(240, 106, 106),
-    error: Color32::from_rgb(240, 106, 106),
-    recording: Color32::from_rgb(240, 106, 106),
+    danger: Color32::from_rgb(242, 123, 123),
+    error: Color32::from_rgb(242, 123, 123),
+    recording: Color32::from_rgb(242, 123, 123),
     danger_fill: Color32::from_rgb(184, 42, 46),
     danger_fill_hover: Color32::from_rgb(160, 34, 38),
     on_danger: Color32::WHITE,
-    offline: Color32::from_rgb(107, 114, 128),
+    offline: Color32::from_rgb(154, 163, 177),
 
     info: Color32::from_rgb(91, 155, 255),
     info_bg: Color32::from_rgb(22, 44, 78),
@@ -181,38 +188,40 @@ pub const DARK: Palette = Palette {
 
 /// Light palette: cool paper neutrals with matching blue accent; video tiles stay dark.
 pub const LIGHT: Palette = Palette {
-    bg_app: Color32::from_rgb(238, 241, 245),
-    bg_panel: Color32::from_rgb(244, 246, 249),
+    bg_app: Color32::from_rgb(246, 243, 238),
+    bg_panel: Color32::from_rgb(255, 255, 255),
     bg_raised: Color32::from_rgb(255, 255, 255),
-    bg_card: Color32::from_rgb(247, 248, 250),
-    bg_input: Color32::from_rgb(243, 245, 248),
+    bg_card: Color32::from_rgb(249, 247, 243),
+    bg_input: Color32::from_rgb(246, 243, 238),
     // Video tiles keep a dark surround in both modes.
     bg_tile: Color32::from_rgb(9, 10, 12),
-    bg_hover: Color32::from_rgb(226, 231, 238),
-    bg_active: Color32::from_rgb(212, 220, 231),
+    bg_hover: Color32::from_rgb(239, 235, 228),
+    bg_active: Color32::from_rgb(229, 224, 214),
+    bg_rail: Color32::from_rgb(239, 235, 228),
 
-    border: Color32::from_rgb(214, 220, 228),
-    border_strong: Color32::from_rgb(176, 185, 198),
+    border: Color32::from_rgb(226, 221, 211),
+    border_strong: Color32::from_rgb(131, 124, 112),
 
-    text: Color32::from_rgb(20, 24, 31),
-    text_muted: Color32::from_rgb(66, 74, 87),
-    text_faint: Color32::from_rgb(89, 98, 112),
+    text: Color32::from_rgb(31, 29, 26),
+    text_muted: Color32::from_rgb(88, 83, 74),
+    text_faint: Color32::from_rgb(102, 95, 85),
 
     accent: Color32::from_rgb(26, 95, 204),
     accent_fill: Color32::from_rgb(32, 96, 206),
     accent_fill_hover: Color32::from_rgb(24, 80, 180),
     on_accent: Color32::WHITE,
+    accent_soft: Color32::from_rgb(228, 236, 249),
 
-    online: Color32::from_rgb(13, 110, 65),
-    success: Color32::from_rgb(13, 110, 65),
-    warning: Color32::from_rgb(146, 86, 6),
-    danger: Color32::from_rgb(186, 36, 40),
-    error: Color32::from_rgb(186, 36, 40),
-    recording: Color32::from_rgb(186, 36, 40),
+    online: Color32::from_rgb(14, 104, 68),
+    success: Color32::from_rgb(14, 104, 68),
+    warning: Color32::from_rgb(134, 80, 0),
+    danger: Color32::from_rgb(174, 42, 42),
+    error: Color32::from_rgb(174, 42, 42),
+    recording: Color32::from_rgb(174, 42, 42),
     danger_fill: Color32::from_rgb(184, 38, 42),
     danger_fill_hover: Color32::from_rgb(156, 30, 34),
     on_danger: Color32::WHITE,
-    offline: Color32::from_rgb(100, 108, 120),
+    offline: Color32::from_rgb(81, 92, 107),
 
     info: Color32::from_rgb(26, 95, 204),
     info_bg: Color32::from_rgb(226, 238, 255),
@@ -240,7 +249,7 @@ pub const LIGHT: Palette = Palette {
     detect_motion: Color32::from_rgb(255, 90, 210),
 
     window_shadow: Color32::from_black_alpha(44),
-    popup_shadow: Color32::from_black_alpha(32),
+    popup_shadow: Color32::from_black_alpha(66),
 };
 
 static ACTIVE_MODE: AtomicU8 = AtomicU8::new(ThemeMode::Dark as u8);
@@ -385,10 +394,21 @@ fn derived_palette(mode: ThemeMode, seed: [u8; 3], base: &Palette) -> &'static P
         accent_fill: t.accent_fill,
         accent_fill_hover: t.accent_fill_hover,
         on_accent: t.on_accent,
+        accent_soft: accent_soft(t.accent, base.bg_panel, mode),
         ..*base
     }));
     cache.push(((mode, seed), p));
     p
+}
+
+/// The accent tint of selected rows and chips: 16 % (dark) or 12 % (light) of `accent` over
+/// `surface`, opaque so text contrast can be checked against it.
+pub fn accent_soft(accent: Color32, surface: Color32, mode: ThemeMode) -> Color32 {
+    let t = match mode {
+        ThemeMode::Dark => 0.16,
+        ThemeMode::Light => 0.12,
+    };
+    mix(surface, accent, t)
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -612,12 +632,16 @@ pub mod radius {
     pub const SM: u8 = 4;
     pub const MD: u8 = 6;
     /// Buttons, inputs, combos, sidebar nav pills.
-    pub const CONTROL: u8 = 8;
+    pub const CONTROL: u8 = 10;
     /// Grouped settings cards and toast banners.
     pub const CARD: u8 = 10;
     pub const LG: u8 = 10;
     /// Elevated modal windows and floating panels.
-    pub const MODAL: u8 = 12;
+    pub const MODAL: u8 = 14;
+    /// Video tile (Hearth).
+    pub const TILE: u8 = 12;
+    /// Popup menus and floating panels (Hearth).
+    pub const POPUP: u8 = 16;
     /// Full pill (toggle tracks, circular icon buttons).
     pub const PILL: u8 = 255;
 }
@@ -626,15 +650,21 @@ pub mod radius {
 pub mod text {
     pub const CAPTION: f32 = 11.5;
     pub const BODY_SM: f32 = 12.5;
-    pub const BODY: f32 = 13.5;
-    pub const TITLE: f32 = 15.0;
-    pub const HEADING: f32 = 18.0;
-    pub const DISPLAY: f32 = 22.0;
+    pub const BODY: f32 = 14.0;
+    pub const TITLE: f32 = 16.0;
+    pub const HEADING: f32 = 20.0;
+    pub const DISPLAY: f32 = 26.0;
 }
 
 pub mod size {
     pub const TOOLBAR_H: f32 = 44.0;
     pub const SIDEBAR_W: f32 = 232.0;
+    /// The navigation rail (Hearth).
+    pub const RAIL_W: f32 = 64.0;
+    /// Square rail button.
+    pub const RAIL_BUTTON: f32 = 44.0;
+    /// The camera list panel (Hearth).
+    pub const LIST_W: f32 = 260.0;
     /// Square icon button; meets the 24 px minimum target with room to spare.
     pub const ICON_BUTTON: f32 = 30.0;
     pub const DIALOG_BUTTON_H: f32 = 32.0;
@@ -646,7 +676,7 @@ pub mod size {
     /// Round accent swatch in Settings; above the 24 px minimum target.
     pub const ACCENT_SWATCH: f32 = 26.0;
     pub const TILE_BAR_H: f32 = 30.0;
-    pub const TILE_GAP: f32 = 4.0;
+    pub const TILE_GAP: f32 = 12.0;
     /// Minimum width of a popup menu (tile assignment, tile overflow).
     pub const MENU_MIN_W: f32 = 180.0;
 }
@@ -1261,7 +1291,7 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
     v.window_fill = p.bg_raised;
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(radius::MODAL);
-    v.menu_corner_radius = CornerRadius::same(radius::CONTROL);
+    v.menu_corner_radius = CornerRadius::same(radius::POPUP);
     v.window_shadow = Shadow {
         offset: [0, 12],
         blur: 28,
@@ -1269,9 +1299,9 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
         color: p.window_shadow,
     };
     v.popup_shadow = Shadow {
-        offset: [0, 6],
-        blur: 20,
-        spread: 2,
+        offset: [0, 14],
+        blur: 44,
+        spread: 0,
         color: p.popup_shadow,
     };
     v.extreme_bg_color = p.bg_input;
@@ -1680,6 +1710,92 @@ mod tests {
         }
         for c in [DARK.accent, DARK.online, DARK.warning, DARK.danger] {
             assert!(contrast(c, DARK.bg_tile) >= 3.0, "{c:?} on bg_tile");
+        }
+    }
+
+    /// The Hearth neutrals and state colours of the approved mockup (`docs/design/redesign`).
+    #[test]
+    fn hearth_tokens_exist_for_both_themes_and_match_the_mockup() {
+        let hex = |c: Color32| format!("{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+        let light = [
+            (LIGHT.bg_app, "F6F3EE"),
+            (LIGHT.bg_panel, "FFFFFF"),
+            (LIGHT.bg_rail, "EFEBE4"),
+            (LIGHT.bg_active, "E5E0D6"),
+            (LIGHT.border, "E2DDD3"),
+            (LIGHT.border_strong, "837C70"),
+            (LIGHT.text, "1F1D1A"),
+            (LIGHT.text_muted, "58534A"),
+            (LIGHT.text_faint, "665F55"),
+            (LIGHT.online, "0E6844"),
+            (LIGHT.warning, "865000"),
+            (LIGHT.danger, "AE2A2A"),
+            (LIGHT.offline, "515C6B"),
+        ];
+        let dark = [
+            (DARK.bg_app, "141517"),
+            (DARK.bg_panel, "1C1E21"),
+            (DARK.bg_rail, "25282C"),
+            (DARK.bg_active, "383D44"),
+            (DARK.border, "2F3338"),
+            (DARK.border_strong, "7E8590"),
+            (DARK.text, "ECEAE6"),
+            (DARK.text_muted, "B4B1AA"),
+            (DARK.text_faint, "9C998F"),
+            (DARK.online, "3DD68C"),
+            (DARK.warning, "F5B544"),
+            (DARK.danger, "F27B7B"),
+            (DARK.offline, "9AA3B1"),
+        ];
+        for (c, want) in light.into_iter().chain(dark) {
+            assert_eq!(hex(c), want);
+        }
+        assert_eq!(
+            [size::RAIL_W, size::LIST_W, size::TILE_GAP],
+            [64.0, 260.0, 12.0]
+        );
+        assert_eq!([radius::TILE, radius::POPUP, radius::MODAL], [12, 16, 14]);
+        assert_eq!(
+            [
+                text::CAPTION,
+                text::BODY_SM,
+                text::BODY,
+                text::TITLE,
+                text::HEADING,
+                text::DISPLAY
+            ],
+            [11.5, 12.5, 14.0, 16.0, 20.0, 26.0]
+        );
+    }
+
+    #[test]
+    fn state_colours_and_accent_soft_pass_contrast_on_the_hearth_surfaces() {
+        for (name, mode, p) in ALL_PALETTES {
+            let soft = accent_soft(p.accent, p.bg_panel, mode);
+            assert_eq!(soft, p.accent_soft, "{name}: the const matches the formula");
+            for bg in [
+                p.bg_app,
+                p.bg_panel,
+                p.bg_rail,
+                p.bg_raised,
+                p.bg_card,
+                soft,
+            ] {
+                for (what, c) in [
+                    ("ok", p.online),
+                    ("warn", p.warning),
+                    ("bad", p.danger),
+                    ("off", p.offline),
+                ] {
+                    assert!(
+                        contrast(c, bg) >= 4.5,
+                        "{name}: {what} on {bg:?} = {:.2}",
+                        contrast(c, bg)
+                    );
+                }
+                assert!(contrast(p.text_muted, bg) >= 4.5, "{name}: text2 on {bg:?}");
+            }
+            assert!(contrast(p.border_strong, p.bg_panel) >= 3.0, "{name}: line");
         }
     }
 
@@ -2114,6 +2230,22 @@ mod tests {
                 "{name}: accent on {surface} is {c:.2}:1, needs 3:1"
             );
         }
+        // The selected list row: the accent tint carries the text and the accent mark.
+        let mode = if base == &DARK {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        let soft = accent_soft(t.accent, base.bg_panel, mode);
+        let c = contrast(base.text, soft);
+        assert!(c >= 7.0, "{name}: text on accent_soft is {c:.2}:1");
+        let c = contrast(base.text_muted, soft);
+        assert!(c >= 4.5, "{name}: text_muted on accent_soft is {c:.2}:1");
+        let c = contrast(t.accent, soft);
+        assert!(
+            c >= 3.0,
+            "{name}: accent on accent_soft is {c:.2}:1, needs 3:1"
+        );
     }
 
     #[test]
@@ -2172,6 +2304,7 @@ mod tests {
                     accent_fill: base.accent_fill,
                     accent_fill_hover: base.accent_fill_hover,
                     on_accent: base.on_accent,
+                    accent_soft: base.accent_soft,
                     ..*p
                 };
                 assert_eq!(&same_but_accent, base, "{pref:?} {name}");

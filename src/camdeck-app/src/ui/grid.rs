@@ -737,8 +737,9 @@ pub(crate) mod tests {
         let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(804.0, 604.0));
         let r = tile_rects(area, Grid::G4, None);
         assert_eq!(r.len(), 4);
-        assert_eq!(r[3].1.min, egui::pos2(404.0, 304.0));
-        assert_eq!(r[3].1.size(), egui::vec2(400.0, 300.0));
+        let (w, h) = ((804.0 - GAP) / 2.0, (604.0 - GAP) / 2.0);
+        assert_eq!(r[3].1.min, egui::pos2(w + GAP, h + GAP));
+        assert_eq!(r[3].1.size(), egui::vec2(w, h));
         assert_eq!(tile_rects(area, Grid::G4, Some(1)), vec![(1, area)]);
     }
 
