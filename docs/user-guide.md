@@ -331,10 +331,11 @@ whose bridge reports the playback capability.
      Hover them to see why.
    - The time shows where the playback is now.
    - With nothing else focused, **Space** pauses or resumes, and **Left** / **Right** jump 10
-     seconds.
+     seconds. Holding an arrow jumps once; press it again for the next 10 seconds.
 5. Drag on the timeline to select a stretch for a clip. The selection stays inside one
    recording (a drag that starts in a gap up to 5 minutes from a recording snaps to it) and
-   is at most 10 minutes long. It is shaded with a grip at each end; drag a grip to move that
+   is at most 10 minutes long. A drag that starts far from any recording keeps the current
+   selection. It is shaded with a grip at each end; drag a grip to move that
    end. A short click still plays from that moment. With a selection the play bar shows:
    - **Play from start of selection**, which plays it from its first second;
    - **Save clip**, which opens the clip dialog with the selection's times;

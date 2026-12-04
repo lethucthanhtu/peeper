@@ -508,7 +508,7 @@ pub fn show(
     let position = mem.clock.position(pb);
     // No source can change playback speed yet (ADR 0036).
     let bar = play_bar(pb, state.clip.busy(), position, false);
-    if keys_free && ctx.memory(|m| m.focused().is_none()) {
+    if keys_free {
         msgs.extend(play_keys(&ctx, &bar, position));
     }
     if show_timeline {
@@ -542,24 +542,48 @@ pub fn escape_msg(pb: &PlaybackState) -> Msg {
     }
 }
 
-/// Space pauses or resumes, the left and right arrows skip [`SKIP_SECS`].
+/// Space pauses or resumes, the left and right arrows skip [`SKIP_SECS`]. Each skip is a
+/// new `playback.open`, so a held arrow skips once (its key repeats are dropped), and of
+/// several presses in one frame only the last opens. Nothing while a widget (the clip
+/// dialog's time fields) has keyboard focus.
 fn play_keys(ctx: &egui::Context, bar: &PlayBar, position: Option<i64>) -> Vec<Msg> {
-    let none = egui::Modifiers::NONE;
-    let (space, left, right) = ctx.input_mut(|i| {
-        (
-            i.consume_key(none, egui::Key::Space),
-            i.consume_key(none, egui::Key::ArrowLeft),
-            i.consume_key(none, egui::Key::ArrowRight),
-        )
+    if ctx.memory(|m| m.focused().is_some()) {
+        return Vec::new();
+    }
+    use egui::Key::{ArrowLeft, ArrowRight, Space};
+    let (mut space, mut skip) = (false, None);
+    ctx.input_mut(|i| {
+        i.events.retain(|e| match e {
+            egui::Event::Key {
+                key: key @ (Space | ArrowLeft | ArrowRight),
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } if modifiers.is_none() => {
+                if *pressed && !*repeat {
+                    if *key == Space {
+                        space = !space;
+                    } else {
+                        skip = Some(*key);
+                    }
+                }
+                false
+            }
+            _ => true,
+        });
     });
     let mut out = Vec::new();
     if space {
         out.extend(bar.toggle_msg(position));
     }
-    for (pressed, target) in [(left, bar.back), (right, bar.forward)] {
-        if pressed && let Some((from_unix, to_unix)) = target {
-            out.push(Msg::PlaybackPlay { from_unix, to_unix });
-        }
+    let target = match skip {
+        Some(ArrowLeft) => bar.back,
+        Some(_) => bar.forward,
+        None => None,
+    };
+    if let Some((from_unix, to_unix)) = target {
+        out.push(Msg::PlaybackPlay { from_unix, to_unix });
     }
     out
 }
@@ -1353,7 +1377,11 @@ fn track_drag(
     if resp.drag_started()
         && let Some(origin) = ui.input(|i| i.pointer.press_origin())
     {
-        *drag_anchor = Some(near_edge(origin.x).unwrap_or_else(|| time_at_x(track, day, origin.x)));
+        // A drag from far off any recording selects nothing and keeps the selection.
+        *drag_anchor = near_edge(origin.x).or_else(|| {
+            let t = time_at_x(track, day, origin.x);
+            segment_near(&pb.segments, t).map(|_| t)
+        });
     }
     let mut out = None;
     if resp.dragged()
@@ -1908,6 +1936,7 @@ mod tests {
             alarm_unix: None,
             paused: None,
             selection: None,
+            open_gen: 0,
         }
     }
 
@@ -1936,7 +1965,6 @@ mod tests {
 
     #[test]
     fn a_click_on_cloud_only_time_explains_instead_of_playing() {
-            open_gen: 0,
         let day = DAY_SECS as f32;
         let p = pb(vec![(0, 3600)], vec![(1800, 7200)]);
         // 01:30 is cloud-only.
@@ -2226,6 +2254,7 @@ mod tests {
         let mut clock = PlayClock::default();
         assert_eq!(clock.position(&p), None);
         p.playing = Some((100, 200));
+        p.open_gen = 1;
         clock.on_open(&p);
         // No frame yet: the start of the range.
         assert_eq!(clock.position(&p), Some(100));
@@ -2245,14 +2274,142 @@ mod tests {
         clock.on_open(&p);
         assert_eq!(clock.position(&p), Some(150));
         clock.on_frame(600.0);
-        p.open_gen = 1;
         clock.on_open(&p);
         clock.on_frame(602.0);
         assert_eq!(clock.position(&p), Some(152));
+        // Reopening the same range starts over too.
+        p.open_gen = 3;
+        clock.on_open(&p);
+        assert_eq!(clock.position(&p), Some(150));
         // A frame of no range counts for nothing.
         let mut idle = PlayClock::default();
         idle.on_frame(1.0);
         assert_eq!(idle, PlayClock::default());
+    }
+
+    /// The messages `play_keys` makes for one frame of `events`, after a text field that
+    /// has keyboard focus when `typing`.
+    fn keys_msgs(events: Vec<egui::Event>, typing: bool) -> Vec<Msg> {
+        keys_msgs_over(vec![events], typing)
+    }
+
+    /// The messages `play_keys` makes over several frames, one `Vec` of events each.
+    fn keys_msgs_over(frames: Vec<Vec<egui::Event>>, typing: bool) -> Vec<Msg> {
+        let mut p = pb(vec![(100, 200)], vec![]);
+        p.playing = Some((100, 200));
+        let bar = play_bar(&p, false, Some(150), false);
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut msgs = Vec::new();
+        for (pass, events) in std::iter::once(vec![]).chain(frames).enumerate() {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                let field = ui.text_edit_singleline(&mut text);
+                if typing && pass == 0 {
+                    field.request_focus();
+                }
+                if pass > 0 {
+                    msgs.extend(play_keys(ui.ctx(), &bar, Some(150)));
+                }
+            });
+        }
+        msgs
+    }
+
+    fn key(key: egui::Key, pressed: bool, repeat: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn play_keys_pause_and_skip_once_per_press() {
+        use egui::Key::{ArrowLeft, ArrowRight, Space};
+        let msgs = keys_msgs(vec![key(Space, true, false)], false);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::PlaybackPause(150)]),
+            "{msgs:?}"
+        );
+        let msgs = keys_msgs(vec![key(ArrowLeft, true, false)], false);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay {
+                    from_unix: 140,
+                    to_unix: 200
+                }]
+            ),
+            "{msgs:?}"
+        );
+        // A held arrow jumps once: its repeats in later frames open nothing.
+        let press = key(ArrowRight, true, false);
+        let repeat = key(ArrowRight, true, true);
+        let msgs = keys_msgs_over(
+            vec![
+                vec![press],
+                vec![repeat.clone()],
+                vec![repeat.clone(), repeat],
+            ],
+            false,
+        );
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay {
+                    from_unix: 160,
+                    to_unix: 200
+                }]
+            ),
+            "{msgs:?}"
+        );
+        // Several presses in one frame: only the last opens.
+        let msgs = keys_msgs(
+            vec![
+                key(ArrowLeft, true, false),
+                key(ArrowLeft, false, false),
+                key(ArrowRight, true, false),
+            ],
+            false,
+        );
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay {
+                    from_unix: 160,
+                    to_unix: 200
+                }]
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn play_keys_do_nothing_while_a_text_field_has_focus() {
+        use egui::Key::{ArrowLeft, ArrowRight, Space};
+        for k in [Space, ArrowLeft, ArrowRight] {
+            let msgs = keys_msgs(vec![key(k, true, false)], true);
+            assert!(msgs.is_empty(), "{k:?}: {msgs:?}");
+            assert!(
+                !keys_msgs(vec![key(k, true, false)], false).is_empty(),
+                "{k:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_drag_far_from_any_recording_keeps_the_selection() {
+        let mut p = pb(vec![(3600, 7200)], vec![]);
+        p.selection = Some((4000, 4500));
+        // From 20:00, hours from the only recording.
+        let msgs = drag_on_track(&p, 72_000, 75_000);
+        assert!(msgs.is_empty(), "{msgs:?}");
     }
 
     #[test]
@@ -2277,10 +2434,6 @@ mod tests {
         let mut p = pb(vec![(100, 200), (300, 400)], vec![]);
         let idle = play_bar(&p, false, None, true);
         assert_eq!(
-        // Reopening the same range starts over too.
-        p.open_gen = 3;
-        clock.on_open(&p);
-        assert_eq!(clock.position(&p), Some(150));
             idle,
             PlayBar {
                 toggle: false,

@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   amber for motion and other kinds) and lists them under **Jump to event**: click one to play
   the recording at that time. Markers come from the in-app notification history.
 - A play bar under the Playback picture (ADR-0036): **Pause** / **Resume** (Space), **Back 10
-  seconds** / **Forward 10 seconds** (Left / Right) and the current time. The speed chips are
-  shown greyed with a tooltip because SD card recordings play at normal speed only.
+  seconds** / **Forward 10 seconds** (Left / Right; holding an arrow jumps once) and the
+  current time. The speed chips are shown greyed with a tooltip because SD card recordings play at normal speed only.
 - Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
   start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
   clears the selection.
