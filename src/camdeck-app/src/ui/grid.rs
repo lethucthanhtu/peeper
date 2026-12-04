@@ -90,6 +90,10 @@ pub fn physical_size(rect: egui::Rect, pixels_per_point: f32) -> TileSize {
 /// The stream a tile should play now. Capabilities win over the camera config when known.
 /// A live quality the user picked for the camera overrides the tile-size rule; the runner
 /// still opens on the main stream and upgrades to the chosen one in the background.
+///
+/// With Eco mode on (ADR-0034), `Auto` always means the sub stream, in a fullscreen or one-up tile
+/// too; a camera without a sub stream stays on main. `High` and `Smooth` still mean what the user
+/// picked.
 pub fn want_stream(
     kind: LayoutKind,
     tile_h_px: u32,
@@ -97,6 +101,7 @@ pub fn want_stream(
     caps: Option<&Capabilities>,
     camera: Option<&CameraView>,
     quality: LiveQuality,
+    eco: bool,
 ) -> StreamId {
     let streams = caps.and_then(|c| c.live.as_ref()).map(|l| &l.streams);
     let sub = streams.and_then(|s| s.iter().find(|i| i.id == StreamId::Sub));
@@ -105,7 +110,11 @@ pub fn want_stream(
         None => camera.is_some_and(|c| c.sub_path.is_some()),
     };
     let path = view.and_then(|v| v.path).unwrap_or(DecodePath::Hw);
-    let auto = choose_stream(kind, tile_h_px, sub.and_then(|s| s.height), path, has_sub);
+    let auto = if eco && has_sub {
+        StreamId::Sub
+    } else {
+        choose_stream(kind, tile_h_px, sub.and_then(|s| s.height), path, has_sub)
+    };
     quality.stream(auto, has_sub)
 }
 
@@ -366,7 +375,15 @@ pub fn show_with(
         let camera = state.camera(&id);
         let display_name = state.display_name(&id);
         let quality = state.live_quality(&id);
-        let want = want_stream(kind, size.h, view.as_ref(), caps.as_ref(), camera, quality);
+        let want = want_stream(
+            kind,
+            size.h,
+            view.as_ref(),
+            caps.as_ref(),
+            camera,
+            quality,
+            state.settings.eco,
+        );
         msgs.extend(mem.choosers.observe(&id, want, now));
 
         let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
@@ -697,7 +714,17 @@ pub(crate) mod tests {
         let mut c = Choosers::default();
         let id = dev(0);
         let t0 = Instant::now();
-        let want = || want_stream(LayoutKind::Four, 300, None, None, None, LiveQuality::Auto);
+        let want = || {
+            want_stream(
+                LayoutKind::Four,
+                300,
+                None,
+                None,
+                None,
+                LiveQuality::Auto,
+                false,
+            )
+        };
         let mut sent = Vec::new();
         for ms in [0, 600, 1200, 1800] {
             sent.extend(c.observe(&id, want(), t0 + Duration::from_millis(ms)));
@@ -711,7 +738,7 @@ pub(crate) mod tests {
                 sub_path: Some("/sub".into()),
                 ..camera(&id)
             };
-            want_stream(kind, 300, None, None, Some(&cam), LiveQuality::Auto)
+            want_stream(kind, 300, None, None, Some(&cam), LiveQuality::Auto, false)
         };
         let t1 = t0 + Duration::from_secs(3);
         assert!(c.observe(&id, has_sub(LayoutKind::Nine), t1).is_none());
@@ -727,7 +754,8 @@ pub(crate) mod tests {
             ..camera(&id)
         };
         let no_sub = camera(&id);
-        let want = |kind, cam: &CameraView, q| want_stream(kind, 300, None, None, Some(cam), q);
+        let want =
+            |kind, cam: &CameraView, q| want_stream(kind, 300, None, None, Some(cam), q, false);
         // Nine tiles would pick the sub stream; High forces the main stream.
         assert_eq!(
             want(LayoutKind::Nine, &with_sub, LiveQuality::Auto),
@@ -751,6 +779,51 @@ pub(crate) mod tests {
             want(LayoutKind::Nine, &no_sub, LiveQuality::Smooth),
             StreamId::Main
         );
+    }
+
+    #[test]
+    fn eco_makes_auto_the_sub_stream_and_respects_an_explicit_quality() {
+        let id = dev(0);
+        let with_sub = CameraView {
+            sub_path: Some("/sub".into()),
+            ..camera(&id)
+        };
+        let no_sub = camera(&id);
+        let eco =
+            |kind, cam: &CameraView, q| want_stream(kind, 2000, None, None, Some(cam), q, true);
+        let normal =
+            |kind, cam: &CameraView, q| want_stream(kind, 2000, None, None, Some(cam), q, false);
+        // Without Eco, one-up and fullscreen play main on Auto.
+        for kind in [LayoutKind::One, LayoutKind::Fullscreen, LayoutKind::Four] {
+            assert_eq!(
+                normal(kind, &with_sub, LiveQuality::Auto),
+                StreamId::Main,
+                "{kind:?}"
+            );
+            // With Eco, every layout plays the sub stream on Auto, fullscreen included.
+            assert_eq!(
+                eco(kind, &with_sub, LiveQuality::Auto),
+                StreamId::Sub,
+                "{kind:?}"
+            );
+            // An explicit pick wins over Eco in both directions.
+            assert_eq!(
+                eco(kind, &with_sub, LiveQuality::High),
+                StreamId::Main,
+                "{kind:?}"
+            );
+            assert_eq!(
+                eco(kind, &with_sub, LiveQuality::Smooth),
+                StreamId::Sub,
+                "{kind:?}"
+            );
+            // A camera without a sub stream has nothing cheaper to play.
+            assert_eq!(
+                eco(kind, &no_sub, LiveQuality::Auto),
+                StreamId::Main,
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
