@@ -1578,6 +1578,23 @@ impl Snapshot for BridgeDevice {
     }
 }
 
+/// The alarms of an `events.list` reply that fall in `from <= at < to`, newest first, at most
+/// `limit`. A bridge that ignores `after` answers from its cache, outside the range as well,
+/// so the core trims the reply itself; a bridge that honoured it passes through unchanged.
+fn range_reply(
+    res: EventsListResult,
+    map: impl Fn(&WireAlarm) -> Result<AlarmEvent, Error>,
+    from: SystemTime,
+    to: SystemTime,
+    limit: u32,
+) -> Result<Vec<AlarmEvent>, Error> {
+    let mut out = res.alarms.iter().map(map).collect::<Result<Vec<_>, _>>()?;
+    out.retain(|a| from <= a.at && a.at < to);
+    out.sort_by_key(|a| std::cmp::Reverse(a.at));
+    out.truncate(limit as usize);
+    Ok(out)
+}
+
 impl Events for BridgeDevice {
     fn list(
         &self,
@@ -1613,14 +1630,7 @@ impl Events for BridgeDevice {
                 after: Some(format_rfc3339(from)?),
             };
             let res: EventsListResult = self.call(m::EVENTS_LIST, params).await?;
-            let mut out = res
-                .alarms
-                .iter()
-                .map(|a| self.inner.map_alarm(a))
-                .collect::<Result<Vec<_>, _>>()?;
-            out.retain(|a| from <= a.at && a.at < to);
-            out.truncate(limit as usize);
-            Ok(out)
+            range_reply(res, |a| self.inner.map_alarm(a), from, to, limit)
         })
     }
 
@@ -1783,6 +1793,102 @@ mod tests {
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    /// A reply as an old bridge gives it: its whole cache, newest first, for a request whose
+    /// `after` it ignored. `at` is seconds past the epoch of 2026-11-24T00:00:00Z.
+    fn cache_reply() -> EventsListResult {
+        let alarm = |id: &str, at: &str| {
+            format!(
+                r#"{{"id":"{id}","deviceId":"fake:CAM-0001","kind":"motion","at":"{at}","hasPicture":false}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"alarms":[{},{},{},{},{}]}}"#,
+            alarm("a5", "2026-11-25T00:00:00Z"),
+            alarm("a4", "2026-11-24T23:59:59Z"),
+            alarm("a3", "2026-11-24T12:00:00Z"),
+            alarm("a2", "2026-11-24T00:00:00Z"),
+            alarm("a1", "2026-11-23T23:59:59Z"),
+        );
+        serde_json::from_str(&json).unwrap()
+    }
+
+    fn map_for_test(a: &WireAlarm) -> Result<AlarmEvent, Error> {
+        Ok(AlarmEvent {
+            id: AlarmId::new(a.id.clone()),
+            device_id: DeviceId::bridge("fake", "CAM-0001"),
+            kind: EventKind::from(a.kind.as_str()),
+            at: parse_rfc3339(&a.at).ok_or_else(|| Error::Protocol("time".into()))?,
+            has_picture: a.has_picture,
+        })
+    }
+
+    #[test]
+    fn a_range_reply_from_a_bridge_that_ignores_after_is_trimmed_to_the_range() {
+        let from = parse_rfc3339("2026-11-24T00:00:00Z").unwrap();
+        let to = parse_rfc3339("2026-11-25T00:00:00Z").unwrap();
+        let got = range_reply(cache_reply(), map_for_test, from, to, 100).unwrap();
+        let ids: Vec<&str> = got.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["a4", "a3", "a2"], "[from, to) only, newest first");
+
+        // The limit keeps the newest.
+        let got = range_reply(cache_reply(), map_for_test, from, to, 2).unwrap();
+        let ids: Vec<&str> = got.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["a4", "a3"]);
+        assert!(
+            range_reply(cache_reply(), map_for_test, from, to, 0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // An empty range, and a bad alarm time, which is a protocol error, not a panic.
+        assert!(
+            range_reply(cache_reply(), map_for_test, to, from, 10)
+                .unwrap()
+                .is_empty()
+        );
+        let bad: EventsListResult = serde_json::from_str(
+            r#"{"alarms":[{"id":"x","deviceId":"fake:CAM-0001","kind":"motion","at":"junk","hasPicture":false}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            range_reply(bad, map_for_test, from, to, 10),
+            Err(Error::Protocol(_))
+        ));
+    }
+
+    #[test]
+    fn a_range_reply_from_a_bridge_that_honoured_after_passes_through() {
+        let from = parse_rfc3339("2026-11-23T00:00:00Z").unwrap();
+        let to = parse_rfc3339("2026-11-26T00:00:00Z").unwrap();
+        let got = range_reply(cache_reply(), map_for_test, from, to, 100).unwrap();
+        assert_eq!(got.len(), 5);
+    }
+
+    #[test]
+    fn events_list_params_carry_after_only_when_set() {
+        let p = EventsListParams {
+            device_id: "fake:CAM-0001".into(),
+            limit: 5,
+            before: None,
+            after: None,
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert!(
+            v.get("after").is_none(),
+            "an old bridge sees no new field: {v}"
+        );
+        let p = EventsListParams {
+            after: Some("2026-11-24T00:00:00Z".into()),
+            before: Some("2026-11-25T00:00:00Z".into()),
+            ..p
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["after"], "2026-11-24T00:00:00Z");
+        assert_eq!(v["before"], "2026-11-25T00:00:00Z");
+        let back: EventsListParams = serde_json::from_value(v).unwrap();
+        assert_eq!(back.after.as_deref(), Some("2026-11-24T00:00:00Z"));
     }
 
     #[test]

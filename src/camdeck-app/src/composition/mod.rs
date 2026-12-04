@@ -716,7 +716,9 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             // rate limit) is `None`: the timeline keeps the in-app history, no popup.
             let dev = playback_device_of(&device, &rt.tiles, &rt.bridges).map(|(d, _)| d);
             let from = unix_to_system_time(day_start_unix);
-            let to = unix_to_system_time(day_start_unix + 86_400);
+            // The day ends at the next local midnight: a 23 h or 25 h day is not 86 400 s.
+            let day_end_unix = crate::ui::playback::day_end_unix(day_start_unix);
+            let to = unix_to_system_time(day_end_unix);
             rt.handle.spawn(async move {
                 let events = async {
                     let d = dev?.get().await.ok()?;
@@ -735,6 +737,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 n.send(Msg::DayEventsLoaded {
                     device,
                     day_start_unix,
+                    day_end_unix,
                     fetched_unix: unix_now(),
                     events,
                 });

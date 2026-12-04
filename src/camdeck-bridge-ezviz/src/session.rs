@@ -154,7 +154,11 @@ fn range_days(
         return Vec::new();
     }
     let first = after.to_offset(offset).date();
-    let mut day = (before - time::Duration::SECOND).to_offset(offset).date();
+    // A range shorter than a second must still read the day it sits in.
+    let mut day = (before - time::Duration::SECOND)
+        .to_offset(offset)
+        .date()
+        .max(first);
     let mut out = Vec::new();
     while day >= first && out.len() < MAX_RANGE_DAYS {
         out.push(day_string(day));
@@ -164,6 +168,17 @@ fn range_days(
         day = prev;
     }
     out
+}
+
+/// `events.list` with `after` and no `before`: the range is the 24 h after `after`. An
+/// unparsable `after` is returned as is (the range read then answers an empty list).
+pub fn default_before(after: &str) -> String {
+    use time::format_description::well_known::Rfc3339;
+    time::OffsetDateTime::parse(after, &Rfc3339)
+        .ok()
+        .and_then(|t| t.checked_add(time::Duration::DAY))
+        .and_then(|t| t.format(&Rfc3339).ok())
+        .unwrap_or_else(|| after.to_string())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -844,33 +859,43 @@ impl Accounts {
         let serial = serial_of(device_id_str).ok_or(ApiError::NotSupported)?;
         let account = self.account_for_serial(serial)?;
         let cap = (limit as usize).min(MAX_RANGE_ALARMS);
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
         let mut found: Vec<(time::OffsetDateTime, WireAlarm)> = Vec::new();
+        // Dedupe inside the loop so a page the cloud repeats cannot fill the cap.
+        let mut seen = std::collections::HashSet::new();
         let mut pages = 0;
         'days: for day in range_days(t0, t1, local_offset()) {
-            let mut end_time = None;
+            let mut end_time: Option<String> = None;
             while pages < MAX_RANGE_PAGES {
                 pages += 1;
-                let page = self.alarm_page(&account, &day, end_time).await?;
+                let page = self.alarm_page(&account, &day, end_time.clone()).await?;
                 let more = page.len() >= PAGE_SIZE;
-                end_time = page.last().and_then(CloudAlarm::page_cursor);
+                let next = page.last().and_then(CloudAlarm::page_cursor);
                 let oldest = page
                     .last()
                     .and_then(|a| time::OffsetDateTime::parse(&a.at, &Rfc3339).ok());
-                found.extend(page.iter().filter(|a| a.serial == serial).filter_map(|a| {
-                    let at = time::OffsetDateTime::parse(&a.at, &Rfc3339).ok()?;
-                    (t0 <= at && at < t1).then(|| (at, to_wire(a)))
-                }));
+                for a in page.iter().filter(|a| a.serial == serial) {
+                    let Some(at) = time::OffsetDateTime::parse(&a.at, &Rfc3339).ok() else {
+                        continue;
+                    };
+                    if t0 <= at && at < t1 && seen.insert(a.id.clone()) {
+                        found.push((at, to_wire(a)));
+                    }
+                }
                 if found.len() >= cap {
                     break 'days;
                 }
-                if !more || end_time.is_none() || oldest.is_some_and(|o| o < t0) {
+                // A cursor that is missing or does not move would re-read the same page.
+                let stuck = next.is_none() || next == end_time;
+                if !more || stuck || oldest.is_some_and(|o| o < t0) {
                     break;
                 }
+                end_time = next;
             }
         }
         found.sort_by_key(|a| std::cmp::Reverse(a.0));
-        let mut seen = std::collections::HashSet::new();
-        found.retain(|(_, w)| seen.insert(w.id.clone()));
         found.truncate(cap);
         Ok(found.into_iter().map(|(_, w)| w).collect())
     }
@@ -1490,6 +1515,161 @@ mod tests {
         assert!(alarm_calls(&api).len() - before <= MAX_RANGE_PAGES);
     }
 
+    /// `n` alarms ten seconds apart on 2026-11-24 for a camera the standard fixture knows.
+    fn dense_alarms(n: usize, page_size: usize) -> FakeFixture {
+        let mut fixture = range_alarms(0);
+        fixture.alarm_page_size = Some(page_size);
+        fixture.alarms = (0..n)
+            .map(|i| {
+                let s = i * 10;
+                crate::api::fake::FakeAlarm {
+                    id: format!("{}", 1000 + i),
+                    serial: "FAKE0000001".into(),
+                    raw_kind: "motion".into(),
+                    at: format!(
+                        "2026-11-24T{:02}:{:02}:{:02}Z",
+                        s / 3600,
+                        s % 3600 / 60,
+                        s % 60
+                    ),
+                    has_picture: false,
+                }
+            })
+            .collect();
+        fixture
+    }
+
+    #[tokio::test]
+    async fn a_busy_day_stops_at_exactly_twelve_pages() {
+        let (accounts, api, _) = setup(dense_alarms(400, PAGE_SIZE));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, u32::MAX)
+            .await
+            .unwrap();
+        assert_eq!(alarm_calls(&api).len(), MAX_RANGE_PAGES, "the page budget");
+        assert_eq!(got.len(), MAX_RANGE_PAGES * PAGE_SIZE, "360 newest alarms");
+        assert!(got.windows(2).all(|w| w[0].at >= w[1].at));
+    }
+
+    #[tokio::test]
+    async fn the_alarm_cap_is_five_hundred_even_when_pages_are_big() {
+        let (accounts, _, _) = setup(dense_alarms(600, 100));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, u32::MAX)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), MAX_RANGE_ALARMS);
+    }
+
+    #[tokio::test]
+    async fn a_cursor_that_does_not_move_ends_the_read() {
+        // Non-numeric ids make the cursor an epoch time the fake does not know, so it
+        // serves the newest page again: the cloud "repeats" itself.
+        let mut fixture = range_alarms(0);
+        fixture.alarm_page_size = Some(PAGE_SIZE);
+        fixture.alarms = (0..40)
+            .map(|i| crate::api::fake::FakeAlarm {
+                id: format!("m{i:02}"),
+                serial: "FAKE0000001".into(),
+                raw_kind: "motion".into(),
+                at: format!("2026-11-24T08:{i:02}:00Z"),
+                has_picture: false,
+            })
+            .collect();
+        let (accounts, api, _) = setup(fixture);
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap();
+        // Two reads per local day (the repeat is spotted on the second), never all 12.
+        let days = range_days(
+            time::macros::datetime!(2026-11-24 00:00 UTC),
+            time::macros::datetime!(2026-11-25 00:00 UTC),
+            local_offset(),
+        )
+        .len();
+        assert!(
+            alarm_calls(&api).len() <= 2 * days,
+            "a repeated page is not read again and again: {}",
+            alarm_calls(&api).len()
+        );
+        assert_eq!(
+            got.len(),
+            PAGE_SIZE,
+            "and the repeats are not counted twice"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_zero_limit_asks_the_cloud_nothing() {
+        let (accounts, api, _) = setup(range_alarms(5));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 0)
+            .await
+            .unwrap();
+        assert!(got.is_empty());
+        assert!(alarm_calls(&api).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_throttled_range_read_reports_rate_limited() {
+        let (accounts, api, _) = setup(dense_alarms(100, PAGE_SIZE));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        api.throttle_alarms_after(1);
+        let err = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 500)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApiError::RateLimited), "{err:?}");
+        assert_eq!(rpc_err(&err).code, codes::RATE_LIMITED);
+    }
+
+    #[tokio::test]
+    async fn an_expired_session_is_refreshed_for_a_range_read_and_a_refused_refresh_is_an_error() {
+        let (accounts, api, _) = setup(range_alarms(5));
+        let creds = sign_in(&accounts).await;
+        accounts.connect("ezv-12b2ace6cd5e", &creds).await;
+        api.expire_session();
+        let got = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 5, "the poller's refresh path served it");
+        assert_eq!(
+            api.calls()
+                .iter()
+                .filter(|c| **c == FakeCall::Refresh)
+                .count(),
+            1
+        );
+
+        api.expire_session();
+        api.reject_refresh();
+        let err = accounts
+            .list_alarms_range("ezviz:FAKE0000001", DAY_FROM, DAY_TO, 100)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApiError::Auth), "{err:?}");
+    }
+
+    #[test]
+    fn no_before_means_the_day_after() {
+        assert_eq!(
+            default_before("2026-11-24T08:02:00Z"),
+            "2026-11-25T08:02:00Z"
+        );
+        assert_eq!(default_before("junk"), "junk");
+    }
+
     #[tokio::test]
     async fn range_leaves_the_alarm_book_alone_so_the_poller_still_notifies() {
         let (accounts, _, rec) = setup(range_alarms(5));
@@ -1570,6 +1750,23 @@ mod tests {
                 offset!(+7)
             ),
             [d("20261125"), d("20261124")]
+        );
+        // A sub-second range reads its own day and does not underflow.
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-24 10:00:00 UTC),
+                datetime!(2026-11-24 10:00:00.5 UTC),
+                offset!(UTC)
+            ),
+            [d("20261124")]
+        );
+        assert_eq!(
+            range_days(
+                datetime!(2026-11-24 00:00:00 UTC),
+                datetime!(2026-11-24 00:00:00.2 UTC),
+                offset!(UTC)
+            ),
+            [d("20261124")]
         );
         // Empty and over-long ranges.
         assert!(

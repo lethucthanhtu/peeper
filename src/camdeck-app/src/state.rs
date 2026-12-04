@@ -538,6 +538,8 @@ pub enum Msg {
     DayEventsLoaded {
         device: DeviceId,
         day_start_unix: i64,
+        /// The end of that day (the next local midnight), unix seconds.
+        day_end_unix: i64,
         /// When the list was read, unix seconds.
         fetched_unix: i64,
         events: Option<Vec<(i64, EventKind)>>,
@@ -1278,6 +1280,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.cam_settings.forget(&id);
             state.area.forget(&id);
             state.maint.forget(&id);
+            state.day_events.forget_device(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::SaveConfig,
@@ -1285,6 +1288,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             ];
             if state.playback.as_ref().is_some_and(|p| p.device == id) {
                 state.playback = None;
+                // As ClosePlayback: no panel is left to fill, so drop a parked fetch.
+                state.day_events.forget_deferred();
                 fx.push(Effect::PlaybackStop);
             }
             fx
@@ -1575,7 +1580,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.settings.eco = on;
-            vec![Effect::SaveConfig]
+            let mut fx = vec![Effect::SaveConfig];
+            // Eco off lifts the gate: a fetch it held back goes out now, once.
+            if !on && state.day_events.take_deferred() {
+                fx.extend(day_events_request(state));
+            }
+            fx
         }
         Msg::OpenSavePreset {
             device,
@@ -1945,12 +1955,17 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::DayEventsLoaded {
             device,
             day_start_unix,
+            day_end_unix,
             fetched_unix,
             events,
         } => {
+            // A reply that lands after the camera was removed is dropped, not cached.
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
             state
                 .day_events
-                .loaded((device, day_start_unix), fetched_unix, events);
+                .loaded((device, day_start_unix), day_end_unix, fetched_unix, events);
             Vec::new()
         }
         Msg::WindowAway(away) => {
@@ -3234,6 +3249,7 @@ mod tests {
             Msg::DayEventsLoaded {
                 device: id.clone(),
                 day_start_unix: day,
+                day_end_unix: day + 86_400,
                 fetched_unix: day + 100,
                 events: Some(vec![(day + 50, EventKind::Person)]),
             },
@@ -3252,6 +3268,7 @@ mod tests {
             Msg::DayEventsLoaded {
                 device: id.clone(),
                 day_start_unix: day,
+                day_end_unix: day + 86_400,
                 fetched_unix: unix_now(),
                 events: Some(Vec::new()),
             },
@@ -3279,6 +3296,7 @@ mod tests {
             Msg::DayEventsLoaded {
                 device: id.clone(),
                 day_start_unix: day,
+                day_end_unix: day + 86_400,
                 fetched_unix: unix_now(),
                 events: None,
             },
@@ -3330,6 +3348,74 @@ mod tests {
         update(&mut st, Msg::ClosePlayback);
         let fx = update(&mut st, Msg::WindowAway(false));
         assert_eq!(fetches(&fx), 0, "the panel is closed: nothing to fill");
+    }
+
+    #[test]
+    fn turning_eco_off_sends_the_held_back_fetch_right_away() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        update(&mut st, Msg::WindowAway(true));
+        open_day(&mut st, &id, 1_700_000_000);
+        let fx = update(&mut st, Msg::SetEco(false));
+        assert_eq!(
+            fetches(&fx),
+            1,
+            "the gate is gone, the window need not return"
+        );
+        assert!(
+            update(&mut st, Msg::WindowAway(false)).is_empty(),
+            "and only once"
+        );
+
+        // Nothing parked: switching Eco off fetches nothing.
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        open_day(&mut st, &id, 1_700_000_000);
+        assert_eq!(fetches(&update(&mut st, Msg::SetEco(false))), 0);
+    }
+
+    #[test]
+    fn removing_a_camera_forgets_its_day_lists_and_a_parked_fetch() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let day = 1_700_000_000;
+        open_day(&mut st, &id, day);
+        update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: unix_now(),
+                events: Some(vec![(day + 5, EventKind::Motion)]),
+            },
+        );
+        assert!(!st.day_events.get(&id, day).is_empty());
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.day_events.get(&id, day).is_empty(), "no leak");
+        assert_eq!(st.day_events.load(&id, day), crate::day_events::Load::Idle);
+
+        // A late reply for the removed camera is not cached again.
+        update(
+            &mut st,
+            Msg::DayEventsLoaded {
+                device: id.clone(),
+                day_start_unix: day,
+                day_end_unix: day + 86_400,
+                fetched_unix: unix_now(),
+                events: Some(vec![(day + 5, EventKind::Motion)]),
+            },
+        );
+        assert!(st.day_events.get(&id, day).is_empty());
+
+        // A fetch parked by Eco does not outlive the playback the removal closed.
+        let mut st = state_with(&id);
+        st.settings.eco = true;
+        update(&mut st, Msg::WindowAway(true));
+        open_day(&mut st, &id, day);
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(!st.day_events.take_deferred());
     }
 
     #[test]

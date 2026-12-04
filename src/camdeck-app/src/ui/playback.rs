@@ -275,6 +275,41 @@ fn day_start_with_offset(day: (i32, u8, u8), offset: UtcOffset) -> i64 {
         .unix_timestamp()
 }
 
+/// The local UTC offset in force at `unix`, the current one when the system cannot say.
+fn offset_at(unix: i64) -> UtcOffset {
+    OffsetDateTime::from_unix_timestamp(unix)
+        .ok()
+        .and_then(|t| UtcOffset::local_offset_at(t).ok())
+        .unwrap_or_else(local_offset)
+}
+
+/// The end of the local day that starts at `day_start_unix`: the local midnight of the next
+/// day, so a 23 h or 25 h day (clocks changing) is not cut or padded to 86 400 s
+/// (ADR-0035-events). The offset is the viewed day's own, not today's.
+pub fn day_end_unix(day_start_unix: i64) -> i64 {
+    day_end_with(day_start_unix, offset_at)
+}
+
+/// [`day_end_unix`] with the offset lookup injected: `offset_of(unix)` is the local offset
+/// in force at that instant.
+fn day_end_with(day_start_unix: i64, offset_of: impl Fn(i64) -> UtcOffset) -> i64 {
+    let Ok(start) = OffsetDateTime::from_unix_timestamp(day_start_unix) else {
+        return day_start_unix.saturating_add(DAY_SECS);
+    };
+    let date = start.to_offset(offset_of(day_start_unix)).date();
+    let Some(next) = date.next_day() else {
+        return day_start_unix.saturating_add(DAY_SECS);
+    };
+    let midnight = |offset| {
+        PrimitiveDateTime::new(next, Time::MIDNIGHT)
+            .assume_offset(offset)
+            .unix_timestamp()
+    };
+    // The next midnight can sit across a clock change, so ask for the offset it has.
+    let guess = midnight(offset_of(day_start_unix));
+    midnight(offset_of(guess))
+}
+
 /// Today's local calendar date `(year, month, day)` and local midnight in UTC unix seconds.
 pub fn today_local() -> ((i32, u8, u8), i64) {
     let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
@@ -1197,13 +1232,14 @@ pub fn day_events(
     device: &DeviceId,
     day_start_unix: i64,
 ) -> Vec<(i64, EventKind)> {
+    let day_end = day_end_unix(day_start_unix);
     let mut out: Vec<(i64, EventKind)> = alarms
         .iter()
         .filter(|a| &a.device_id == device)
         .filter_map(|a| {
             let t = a.at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
             let t = i64::try_from(t).ok()?;
-            (day_start_unix <= t && t < day_start_unix + DAY_SECS).then(|| (t, a.kind.clone()))
+            (day_start_unix <= t && t < day_end).then(|| (t, a.kind.clone()))
         })
         .collect();
     out.sort_by_key(|(t, _)| *t);
@@ -2006,14 +2042,15 @@ mod tests {
 
     #[test]
     fn day_events_keeps_this_camera_and_day_oldest_first() {
-        let day = 1_000_000;
+        let (_, day) =
+            day_of_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000));
         let alarms = vec![
             // Newest first, as the notification centre keeps them.
             alarm("cam", day + 7200, EventKind::Motion),
             alarm("other", day + 5000, EventKind::Person),
             alarm("cam", day + 3600, EventKind::Person),
             alarm("cam", day + 3600, EventKind::Person),
-            alarm("cam", day + DAY_SECS, EventKind::Motion),
+            alarm("cam", day_end_unix(day), EventKind::Motion),
             alarm("cam", day - 1, EventKind::Motion),
         ];
         assert_eq!(
@@ -2513,6 +2550,60 @@ mod tests {
         let (_, ts_utc) = shift_day_with_offset((2026, 11, 24), 0, utc);
         let (_, ts_vn) = shift_day_with_offset((2026, 11, 24), 0, plus7);
         assert_eq!(ts_utc - ts_vn, 7 * 3600);
+    }
+
+    /// A fake zone like Paris: +01:00 until `change` (UTC unix), then +02:00, or the
+    /// reverse for a clock that goes back.
+    fn fake_zone(change: i64, before_h: i8, after_h: i8) -> impl Fn(i64) -> UtcOffset {
+        move |t| UtcOffset::from_hms(if t < change { before_h } else { after_h }, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn a_day_ends_at_the_next_local_midnight_even_when_it_has_23_or_25_hours() {
+        use time::macros::datetime;
+        // Plain day, fixed offset: 24 h.
+        let fixed = |_| UtcOffset::from_hms(7, 0, 0).unwrap();
+        let start = day_start_with_offset((2026, 11, 24), fixed(0));
+        assert_eq!(day_end_with(start, fixed), start + DAY_SECS);
+
+        // Clocks go forward at 01:00 UTC on 2026-03-29: that local day has 23 h.
+        let change = datetime!(2026-03-29 01:00 UTC).unix_timestamp();
+        let zone = fake_zone(change, 1, 2);
+        let start = day_start_with_offset((2026, 3, 29), zone(0));
+        assert_eq!(start, datetime!(2026-03-28 23:00 UTC).unix_timestamp());
+        let end = day_end_with(start, &zone);
+        assert_eq!(end, datetime!(2026-03-29 22:00 UTC).unix_timestamp());
+        assert_eq!(end - start, 23 * 3_600);
+        // The next day starts where this one ends.
+        assert_eq!(day_start_with_offset((2026, 3, 30), zone(end)), end);
+
+        // Clocks go back at 01:00 UTC on 2026-10-25: that local day has 25 h.
+        let change = datetime!(2026-10-25 01:00 UTC).unix_timestamp();
+        let zone = fake_zone(change, 2, 1);
+        let start = day_start_with_offset((2026, 10, 25), zone(0));
+        assert_eq!(start, datetime!(2026-10-24 22:00 UTC).unix_timestamp());
+        let end = day_end_with(start, &zone);
+        assert_eq!(end, datetime!(2026-10-25 23:00 UTC).unix_timestamp());
+        assert_eq!(end - start, 25 * 3_600);
+    }
+
+    #[test]
+    fn day_events_uses_the_days_real_bounds() {
+        let device = DeviceId::new("ezviz:cam");
+        let (_, start) =
+            day_of_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000));
+        let end = day_end_unix(start);
+        assert!((23 * 3_600..=25 * 3_600).contains(&(end - start)));
+        let alarms = [
+            alarm("ezviz:cam", start, EventKind::Motion),
+            alarm("ezviz:cam", end - 1, EventKind::Motion),
+            alarm("ezviz:cam", end, EventKind::Motion),
+            alarm("ezviz:cam", start - 1, EventKind::Motion),
+        ];
+        let got = day_events(&alarms, &device, start);
+        assert_eq!(got.len(), 2, "[start, end) only");
+        assert_eq!(got[0].0, start);
+        assert_eq!(got[1].0, end - 1);
     }
 
     #[test]

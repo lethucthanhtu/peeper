@@ -462,6 +462,26 @@ async fn events_list_with_a_range_reads_the_cloud_without_a_subscription() {
         .await
         .unwrap_err();
     assert_eq!(other.0, NOT_SUPPORTED);
+
+    // `after` alone means the 24 h after it, read from the cloud (the cache is empty here).
+    let after_only = c
+        .call(
+            m::EVENTS_LIST,
+            json!({"deviceId": PTZ_CAM, "limit": 10, "after": "2026-11-24T08:02:00Z"}),
+        )
+        .await
+        .unwrap();
+    let alarms = after_only["alarms"].as_array().unwrap();
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0]["id"], "a2");
+    let past_window = c
+        .call(
+            m::EVENTS_LIST,
+            json!({"deviceId": PTZ_CAM, "limit": 10, "after": "2026-11-25T08:02:00Z"}),
+        )
+        .await
+        .unwrap();
+    assert!(past_window["alarms"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

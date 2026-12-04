@@ -32,7 +32,9 @@ credential. The JSON schema and `docs/bridge-protocol.md` 8 are updated.
 day newest page first with `alarm_page`, the same call as the poller, so auth, session
 refresh and the rate-limit code are shared. Caps: at most `limit` alarms (never more than
 500), at most 12 pages per request (30 alarms a page), and it stops as soon as a page reaches
-back before `after`. A page that fails returns the error (`RATE_LIMITED` for the vendor's
+back before `after`, a page has no next cursor, or the cursor does not move (a repeating cursor
+must not burn all 12 pages). A limit of 0 asks the cloud nothing. Alarms are de-duplicated by id
+before the cap is checked. With `after` but no `before` the range is `after` plus 24 h. A page that fails returns the error (`RATE_LIMITED` for the vendor's
 throttle codes). The range read does not touch the `AlarmBook`: if it did, the poller would
 see those alarms as already known and skip their notifications. The Imou bridge keeps
 answering from its cache; the core's filter makes that safe.
@@ -55,12 +57,17 @@ requests in flight.
   open asks again.
 - The timeline merges the in-app history and the cloud list, one marker per second and kind.
   While a fetch runs, a muted **Loading events…** hint sits next to the segment count.
-- At most 500 events are kept per camera and day.
+- At most 500 events are kept per camera and day; above that the newest are kept.
+- The day ends at the next local midnight (`playback::day_end_unix`), so a 23 h or 25 h day on a
+  DST change is bounded correctly; the cache stores it per entry.
+- The cache holds at most 96 (camera, day) lists; the one read longest ago is evicted. Removing
+  a camera forgets its lists, running fetches and a parked fetch, and a reply that lands later is
+  dropped.
 
 **Eco (ADR-0034).** With `settings.eco` on and the window away (`eco::Window::away()`: hidden
 or unfocused), the request is parked, not sent. `CamDeckApp::logic`, which runs while the
 window is hidden too, reports the window state as `Msg::WindowAway`; when the window returns,
-a parked request goes out once. Closing the panel drops it. With Eco off nothing changes.
+a parked request goes out once; switching Eco off sends it right away. Closing the panel drops it. With Eco off nothing changes.
 
 ## Consequences
 
