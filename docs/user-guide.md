@@ -232,10 +232,10 @@ A tile shows its state in the middle of the picture:
 | **Offline** | The camera is off or unreachable. |
 | **Waiting for video…** | Connected, no picture yet. |
 | **Opened elsewhere** | Another client took the cloud stream. |
-| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). Peeper keeps retrying once a minute and shows the countdown. |
+| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). The tile shows this after three failures for the same reason, but it does not give up: an offline camera or a timeout is retried once a minute for as long as the tile is on screen, with the countdown. |
 | **Bridge unavailable** | The cloud bridge is not running. Open **Accounts & bridges**. |
 | **FFmpeg missing** | The FFmpeg libraries beside `peeper.exe` are missing. Reinstall. |
-| **Credential store unavailable** | Windows Credential Manager cannot be used. |
+| **Credential store unavailable** | Windows Credential Manager cannot be used. Peeper tries again every minute. |
 | **Missing or wrong verification code** | Enter the code again. See below. |
 
 ### Verification code prompt

@@ -28,9 +28,11 @@ the wait.
 3. **Retry at once when it matters.** A failed tile that is shown again (playback closed,
    window restored, Eco wake) retries immediately instead of waiting for its timer. A network
    change or resume from sleep already sends `Event::Resume` to every tile, which retries now.
-4. **Give-up keeps its meaning.** After three failures for the same reason the card still says
-   why it cannot connect (`Hint::Unreachable`), but the retries go on at the schedule's pace;
-   the old separate one-minute slow retry is gone because the schedule reaches it by itself.
+4. **Give-up only changes the words.** After `GIVE_UP_AFTER` (3) failures for the same reason
+   the card says why it cannot connect (`Hint::Unreachable`) instead of "Reconnecting"; it
+   does not stop anything. Offline and Timeout errors (and the other transient reasons) keep
+   retrying on the schedule, so once every 60 s for as long as the tile is visible. The old
+   separate one-minute slow retry is gone because the schedule reaches it by itself.
 5. **The card shows the wait.** `TileView::retry` carries `Retry { attempt, at }` while the
    tile is reconnecting. The failed card shows "Retrying in N s" (whole seconds, rounded up)
    and a **Retry now** button that sends the same `Msg::Retry` as before. The content lives in
@@ -39,9 +41,11 @@ the wait.
 6. **Waking cameras are left alone.** During the waking grace (ADR-0028) the card keeps its
    spinner and no countdown, as before.
 7. **Reasons that need the user do not loop.** Wrong password, a missing verification code,
-   an account that must sign in again (`BAD_CREDENTIALS` / `blockAutoReconnect`), a locked
-   secret store and an unavailable provider keep their action buttons and schedule no
-   automatic retry, as before.
+   an account that must sign in again (`BAD_CREDENTIALS` / `blockAutoReconnect`) and an
+   unavailable provider keep their action buttons and schedule no automatic retry, as before.
+   A locked or unavailable secret store (`SecretStoreUnavailable`) is the exception: it is not
+   on the schedule above but retries at a fixed `SECRET_RETRY` (60 s) in `session.rs`, as
+   before, so the tile recovers once Windows Credential Manager works again.
 8. **Bridge breaker stays.** Five bridge crashes within ten minutes still trip the breaker
    (`Disabled`) until the user retries; a crash loop must not respawn a process forever.
 9. **EZVIZ helper respawn stays.** Inside one EZVIZ stream the bridge respawns its playback
