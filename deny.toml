@@ -26,6 +26,16 @@ exceptions = [
     # eframe's clipboard support.
     { crate = "error-code", allow = ["BSL-1.0"] },
     { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "uniffi", allow = ["MPL-2.0"] },
+    { crate = "uniffi_bindgen", allow = ["MPL-2.0"] },
+    { crate = "uniffi_core", allow = ["MPL-2.0"] },
+    { crate = "uniffi_internal_macros", allow = ["MPL-2.0"] },
+    { crate = "uniffi_macros", allow = ["MPL-2.0"] },
+    { crate = "uniffi_meta", allow = ["MPL-2.0"] },
+    { crate = "uniffi_parse_rs", allow = ["MPL-2.0"] },
+    { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
+    { crate = "uniffi_udl", allow = ["MPL-2.0"] },
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
     # egui's bundled default fonts.
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
     # Mozilla root CA data; rustls-platform-verifier (bridges, ADR-0012) uses it only on
@@ -39,9 +49,9 @@ deny = [
     { crate = "rusqlite", reason = "no SQLite in v1" },
     # TLS is allowed only in bridge crates: rustls with the ring provider (ADR-0012).
     # Run through scripts/deny.ps1, which adds every bridge crate (found by its bridge.toml,
-    # ADR-0018) to this wrapper list. scripts/check-deps.ps1 also checks that camdeck-app's own
-    # tree has no TLS crate.
-    { crate = "rustls", wrappers = ["reqwest", "hyper-rustls", "tokio-rustls", "rustls-platform-verifier"], reason = "TLS only in bridge crates (ADR-0012)" },
+    # ADR-0018) and camdeck-mobile (the mobile engine, ADR-0036) to this wrapper
+    # list. scripts/check-deps.ps1 also checks that camdeck-app's own tree has no TLS crate.
+    { crate = "rustls", wrappers = ["reqwest", "hyper-rustls", "tokio-rustls", "rustls-platform-verifier"], reason = "TLS only in bridge crates and the mobile engine (ADR-0012, ADR-0036)" },
     { crate = "native-tls", reason = "one TLS stack only: rustls with ring (ADR-0012)" },
     { crate = "openssl", reason = "one TLS stack only: rustls with ring (ADR-0012)" },
     { crate = "openssl-sys", reason = "one TLS stack only: rustls with ring (ADR-0012)" },
