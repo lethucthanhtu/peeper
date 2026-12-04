@@ -1,0 +1,5 @@
+# Bindgen options for the Kotlin bindings (passed with --config by build-rust.ps1 / build-rust.sh).
+# `android = true` makes the generated code use the Android-safe cleaner (no java.lang.ref.Cleaner,
+# which needs API 33) so it works on every device from minSdk 26.
+[crates.camdeck_mobile.bindings.kotlin]
+android = true
