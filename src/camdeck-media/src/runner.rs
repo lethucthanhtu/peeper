@@ -1704,6 +1704,24 @@ mod tests {
         assert_eq!(runner.hint, Some(Hint::Retrying(Reason::Offline)));
     }
 
+    #[tokio::test]
+    async fn an_offline_end_before_any_frame_shows_waking_not_a_failure() {
+        let (mut runner, _handle, _rig, id) = live_runner().await;
+        // Opened, but no frame yet.
+        runner.state = State::Opening {
+            since: std::time::Instant::now(),
+        };
+        runner
+            .on_wake(Wake::Provider(Ok(ProviderEvent::StreamEnded(
+                id,
+                StreamEndReason::Offline,
+            ))))
+            .await;
+        runner.settle().await;
+        assert_eq!(runner.hint, Some(Hint::Waking));
+        assert_eq!(runner.state.kind(), StateKind::Reconnecting);
+    }
+
     /// A runner with an open fake session in `Live`, built but not spawned.
     async fn live_runner() -> (
         Runner,

@@ -46,6 +46,9 @@ struct FakeOpener {
     closes: AtomicUsize,
     last: Mutex<Option<SessionId>>,
     prefix: &'static str,
+    /// A camera that is still waking up: the provider ends each of the first `n` sessions
+    /// as offline right after the open, before a frame can play (VTM 5404, ADR-0028).
+    asleep: Option<(broadcast::Sender<ProviderEvent>, usize)>,
 }
 
 impl FakeOpener {
@@ -59,7 +62,13 @@ impl FakeOpener {
             closes: AtomicUsize::new(0),
             last: Mutex::new(None),
             prefix,
+            asleep: None,
         }
+    }
+
+    fn waking(mut self, events: broadcast::Sender<ProviderEvent>, sessions: usize) -> Self {
+        self.asleep = Some((events, sessions));
+        self
     }
 
     fn opens(&self) -> usize {
@@ -84,6 +93,11 @@ impl SourceOpener for FakeOpener {
             let n = self.opens.fetch_add(1, Ordering::SeqCst) + 1;
             let id = SessionId::new(format!("{}{n}", self.prefix));
             *self.last.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.clone());
+            if let Some((events, sessions)) = &self.asleep
+                && n <= *sessions
+            {
+                let _ = events.send(ProviderEvent::StreamEnded(id.clone(), StreamEndReason::Offline));
+            }
             Ok(StreamSession {
                 id,
                 source: SourceDescriptor::Rtsp {
@@ -242,11 +256,19 @@ impl Default for Opts {
 }
 
 fn spawn(opener: Arc<FakeOpener>, opts: Opts) -> Tile {
+    spawn_with_events(opener, opts, broadcast::channel(16).0)
+}
+
+fn spawn_with_events(
+    opener: Arc<FakeOpener>,
+    opts: Opts,
+    events: broadcast::Sender<ProviderEvent>,
+) -> Tile {
     let env_cpu = env_forces_cpu();
     // The device manager is never built when the CPU path is forced.
     let gpu = (!env_cpu).then(|| DeviceManager::new(Arc::new(D3d11Factory::new())));
     let (health, health_rx) = watch::channel(opts.health);
-    let (events, events_rx) = broadcast::channel(16);
+    let events_rx = events.subscribe();
     let slot = Arc::new(FrameSlot::default());
     let repaint: RepaintFn = Arc::new(|| {});
     let store: Arc<dyn SecretStore> = opts.store;
@@ -633,6 +655,46 @@ async fn stream_ended_event_reconnects() {
         .wait(rc, StateKind::Live, Duration::from_secs(15))
         .await;
     assert_eq!(opener.opens(), 2);
+    tile.handle.close();
+}
+
+/// A camera that is still waking up at launch: the provider ends the first two sessions as
+/// offline before any frame (VTM 5404). The tile must keep connecting and end Live without
+/// ever showing a failure or asking for a Retry (ADR-0028).
+#[tokio::test]
+async fn a_waking_camera_connects_without_a_failure_shown() {
+    let Some(mtx) = MediaMtx::start(&[("cam", Fixture::H264_720p)], None) else {
+        return;
+    };
+    let (events, _keep) = broadcast::channel(16);
+    let opener = Arc::new(FakeOpener::new(mtx.url("cam"), "w").waking(events.clone(), 2));
+    let tile = spawn_with_events(opener.clone(), Opts::default(), events);
+    tile.log
+        .wait(0, StateKind::Live, Duration::from_secs(30))
+        .await;
+    assert_eq!(opener.opens(), 3, "two waking ends, then the third open plays");
+    let seen = tile.log.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for (_, v) in &seen {
+        assert!(
+            !matches!(
+                v.hint,
+                Some(Hint::Retrying(_) | Hint::Unreachable(_) | Hint::EnterPassword)
+            ),
+            "a waking camera never shows a failure: {v:?}"
+        );
+        assert!(
+            matches!(
+                v.state,
+                StateKind::Opening | StateKind::Reconnecting | StateKind::Live
+            ),
+            "unexpected state {v:?}"
+        );
+    }
+    assert!(
+        seen.iter().any(|(_, v)| v.hint == Some(Hint::Waking)),
+        "the tile said it was waking the camera"
+    );
+    assert_eq!(tile.log.last().hint, None, "no hint once it plays");
     tile.handle.close();
 }
 
