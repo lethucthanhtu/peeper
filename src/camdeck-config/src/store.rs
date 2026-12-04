@@ -604,6 +604,7 @@ mod tests {
                 language,
                 theme,
                 system_title_bar,
+                ..UiConfig::default()
             };
             let c = Config {
                 ui,
@@ -614,6 +615,61 @@ mod tests {
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
             assert_eq!(loaded.value.ui, ui);
         }
+    }
+
+    #[test]
+    fn ui_accent_defaults_to_blue_roundtrips_and_unknown_value_falls_back() {
+        use crate::model::{AccentPref, UiConfig};
+
+        let (_t, s) = store();
+        // An old config with a [ui] table but no accent key loads as Blue with no warnings.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1
+
+[ui]
+language = \"en\"
+theme = \"dark\"
+",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert!(old.backup.is_none());
+        assert_eq!(old.value.ui.accent, AccentPref::Blue);
+        assert_eq!(AccentPref::default(), AccentPref::Blue);
+
+        // Every accent survives a save/load round trip.
+        for accent in AccentPref::ALL {
+            let c = Config {
+                ui: UiConfig {
+                    accent,
+                    ..UiConfig::default()
+                },
+                ..Config::default()
+            };
+            s.save_config(&c).unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.value.ui.accent, accent);
+        }
+
+        // An unknown value (for example written by a newer build) falls back to Blue and keeps
+        // the rest of the config, without a warning or a backup.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1
+
+[ui]
+theme = \"light\"
+accent = \"chartreuse\"
+",
+        )
+        .unwrap();
+        let unknown = s.load_config();
+        assert!(unknown.warnings.is_empty(), "{:?}", unknown.warnings);
+        assert_eq!(unknown.value.ui.accent, AccentPref::Blue);
+        assert_eq!(unknown.value.ui.theme, crate::model::ThemePref::Light);
     }
 
     #[test]

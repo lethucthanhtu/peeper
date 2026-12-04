@@ -228,12 +228,66 @@ pub enum ThemePref {
     Dark,
 }
 
+/// User-selected accent colour (`"blue"`, `"teal"`, `"green"`, `"amber"`, `"rose"`, `"violet"`,
+/// `"graphite"`, `"windows"`). Missing key defaults to `Blue`; an unknown value (for example a
+/// preset added by a newer build) also falls back to `Blue` instead of failing the whole config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccentPref {
+    #[default]
+    Blue,
+    Teal,
+    Green,
+    Amber,
+    Rose,
+    Violet,
+    Graphite,
+    /// Follow the Windows accent colour (falls back to blue when it cannot be read).
+    Windows,
+}
+
+impl AccentPref {
+    /// Every choice in the order the Settings swatches show them.
+    pub const ALL: [AccentPref; 8] = [
+        AccentPref::Blue,
+        AccentPref::Teal,
+        AccentPref::Green,
+        AccentPref::Amber,
+        AccentPref::Rose,
+        AccentPref::Violet,
+        AccentPref::Graphite,
+        AccentPref::Windows,
+    ];
+
+    fn from_token(token: &str) -> Self {
+        match token {
+            "teal" => Self::Teal,
+            "green" => Self::Green,
+            "amber" => Self::Amber,
+            "rose" => Self::Rose,
+            "violet" => Self::Violet,
+            "graphite" => Self::Graphite,
+            "windows" => Self::Windows,
+            _ => Self::Blue,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AccentPref {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = String::deserialize(deserializer)?;
+        Ok(Self::from_token(&token))
+    }
+}
+
 /// `[ui]` appearance preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     pub language: LanguagePref,
     pub theme: ThemePref,
+    /// Accent colour used for selection, focus, toggles and primary buttons.
+    pub accent: AccentPref,
     /// When `true`, keep the native Windows title bar instead of CamDeck's frameless header bar.
     pub system_title_bar: bool,
 }
