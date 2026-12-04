@@ -214,12 +214,27 @@ impl HttpApi {
         rb: RequestBuilder,
         max: usize,
     ) -> Result<(StatusCode, Vec<u8>), ApiError> {
+        let fetched = self.exec_capped_full(rb, max).await?;
+        Ok((fetched.status, fetched.body))
+    }
+
+    /// [`Self::exec_capped`] that also keeps the content type and the redirect target.
+    async fn exec_capped_full(&self, rb: RequestBuilder, max: usize) -> Result<Fetched, ApiError> {
         let too_large = || ApiError::Protocol("reply too large".into());
         let mut response = rb.send().await.map_err(transport_error)?;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError::RateLimited);
         }
+        let header = |name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let content_type = header(reqwest::header::CONTENT_TYPE).map(|v| clean_mime(&v));
+        let location = header(reqwest::header::LOCATION);
         if response
             .content_length()
             .is_some_and(|len| len > max as u64)
@@ -233,7 +248,13 @@ impl HttpApi {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok((status, body))
+        Ok(Fetched {
+            status,
+            content_type,
+            location,
+            hops: 0,
+            body,
+        })
     }
 
     async fn exec(&self, rb: RequestBuilder) -> Result<Reply, ApiError> {
@@ -706,58 +727,176 @@ impl HttpApi {
             .collect())
     }
 
-    /// Fetches an alarm's still picture. Same authenticated-`GET`-with-session-header
-    /// pattern as every other call; whether the real cloud instead wants a signed
-    /// one-time URL is **Unknown** without a live account (recon §2).
-    /// `Some(url)` when `url` is a full picture URL to fetch as is, `None` for a path on the
-    /// session's API host. Only `https` is accepted from the cloud; tests (a fixed base) may
-    /// also use plain `http`.
-    fn picture_absolute_url(&self, url: &str) -> Result<Option<reqwest::Url>, ApiError> {
+    /// The URLs to try for an alarm picture: `Some(urls)` when `url` is a full picture URL
+    /// (pre-signed, on a storage host) to fetch as is, `None` for a path on the session's API
+    /// host. A protocol-relative `//host/path` is `https`. Only `https` is accepted from the
+    /// cloud; tests (a fixed base) may also use plain `http`.
+    /// The URLs come back in the order to try: a cloud `http` URL is tried as `https` first
+    /// and as `http` only when that connection fails (the signed URL is the only secret on
+    /// it; the session id is never sent).
+    fn picture_urls(&self, url: &str) -> Result<Option<Vec<reqwest::Url>>, ApiError> {
+        let url = url.trim();
+        let absolute;
+        let url = if url.starts_with("//") {
+            absolute = format!("https:{url}");
+            absolute.as_str()
+        } else {
+            url
+        };
         if !url.contains("://") {
             return Ok(None);
         }
-        let bad = || ApiError::Protocol("alarm picture URL is not usable".into());
-        let parsed = reqwest::Url::parse(url).map_err(|_| bad())?;
-        let scheme_ok = match parsed.scheme() {
-            "https" => true,
-            "http" => matches!(self.base, Base::Fixed(_)),
-            _ => false,
-        };
-        if !scheme_ok || parsed.host_str().is_none() {
-            return Err(bad());
+        let parsed = reqwest::Url::parse(url).map_err(|_| picture_url_unusable())?;
+        let fixed = matches!(self.base, Base::Fixed(_));
+        let mut urls = Vec::new();
+        match parsed.scheme() {
+            "https" => {}
+            "http" if fixed => {}
+            "http" => {
+                let mut upgraded = parsed.clone();
+                if upgraded.set_scheme("https").is_ok() && upgraded.port() == Some(80) {
+                    let _ = upgraded.set_port(None);
+                }
+                urls.push(upgraded);
+            }
+            _ => return Err(picture_url_unusable()),
         }
-        Ok(Some(parsed))
+        urls.push(parsed);
+        for u in &urls {
+            self.check_picture_url(u)?;
+        }
+        Ok(Some(urls))
     }
 
+    /// A picture URL must name a host; against the real cloud it must not point at this
+    /// machine or a private network either (a redirect could otherwise aim the bridge there).
+    fn check_picture_url(&self, url: &reqwest::Url) -> Result<(), ApiError> {
+        if url.host_str().is_none() {
+            return Err(picture_url_unusable());
+        }
+        if !matches!(self.base, Base::Fixed(_)) && !public_host(url) {
+            return Err(picture_url_unusable());
+        }
+        Ok(())
+    }
+
+    /// Fetches the first reachable of `urls`, then follows redirects.
+    async fn fetch_picture_urls(&self, urls: Vec<reqwest::Url>) -> Result<Fetched, ApiError> {
+        let mut last = ApiError::Protocol("alarm picture URL is not usable".into());
+        for u in urls {
+            match self
+                .exec_capped_full(self.client.get(u.clone()), MAX_ALARM_PICTURE_BYTES)
+                .await
+            {
+                Ok(f) => return self.follow_redirects(f, Some(u)).await,
+                // Only a connection that did not work falls back to the next URL.
+                Err(e @ (ApiError::Offline(_) | ApiError::Timeout)) => last = e,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last)
+    }
+
+    /// Follows up to [`MAX_PICTURE_HOPS`] redirects of a picture fetch. The cloud's storage
+    /// hosts answer with a redirect; the client itself never follows one. A hop is fetched
+    /// plainly, with no session header, and is held to the same URL rules.
+    async fn follow_redirects(
+        &self,
+        mut fetched: Fetched,
+        mut base: Option<reqwest::Url>,
+    ) -> Result<Fetched, ApiError> {
+        for hop in 0..MAX_PICTURE_HOPS {
+            if !fetched.status.is_redirection() {
+                return Ok(fetched);
+            }
+            let next = fetched.location.as_deref().and_then(|loc| {
+                reqwest::Url::parse(loc)
+                    .ok()
+                    .or_else(|| base.as_ref().and_then(|b| b.join(loc).ok()))
+            });
+            let next = next
+                .filter(|u| u.scheme() == "https" || matches!(self.base, Base::Fixed(_)))
+                .ok_or_else(|| {
+                    ApiError::Protocol(format!(
+                        "alarm picture redirect (HTTP {}) has no usable target",
+                        fetched.status.as_u16()
+                    ))
+                })?;
+            self.check_picture_url(&next)?;
+            fetched = self
+                .exec_capped_full(self.client.get(next.clone()), MAX_ALARM_PICTURE_BYTES)
+                .await?;
+            fetched.hops = hop + 1;
+            base = Some(next);
+        }
+        Ok(fetched)
+    }
+
+    /// `events.picture`: fetches the picture and warns, once, why it failed (see
+    /// [`PictureTrace`]); the app only ever shows "vendor error".
     async fn alarm_picture_impl(
         &self,
         session: &Session,
         url: &str,
         key: Option<SecretValue>,
     ) -> Result<AlarmPicture, ApiError> {
-        let rb = match self.picture_absolute_url(url)? {
+        let mut trace = PictureTrace::new(url);
+        let result = self
+            .fetch_alarm_picture(session, url, key, &mut trace)
+            .await;
+        if let Err(e) = &result {
+            trace.warn(e);
+        }
+        result
+    }
+
+    async fn fetch_alarm_picture(
+        &self,
+        session: &Session,
+        url: &str,
+        key: Option<SecretValue>,
+        trace: &mut PictureTrace,
+    ) -> Result<AlarmPicture, ApiError> {
+        trace.stage = "url";
+        let fetched = match self.picture_urls(url)? {
             // The alarm list hands out a full (pre-signed) storage URL on another host: fetch
             // it plainly, never with the session id or feature code.
-            Some(abs) => self.client.get(abs),
+            Some(urls) => {
+                trace.stage = "fetch";
+                self.fetch_picture_urls(urls).await?
+            }
             None => {
                 let host = Self::session_host(session)?;
-                self.builder(
+                let rb = self.builder(
                     Method::GET,
                     &host,
                     url,
                     &session.feature_code,
                     Some(&session.session_id),
-                )?
+                )?;
+                trace.stage = "fetch";
+                let base = rb
+                    .try_clone()
+                    .and_then(|r| r.build().ok())
+                    .map(|r| r.url().clone());
+                let first = self.exec_capped_full(rb, MAX_ALARM_PICTURE_BYTES).await?;
+                self.follow_redirects(first, base).await?
             }
         };
-        let (status, bytes) = self.exec_capped(rb, MAX_ALARM_PICTURE_BYTES).await?;
+        trace.observe(&fetched);
+        let Fetched {
+            status,
+            body: bytes,
+            ..
+        } = fetched;
 
-        // 1. Handle non-200 HTTP status FIRST — no decrypt attempt.
+        // 1. Handle non-200 HTTP status FIRST: no decrypt attempt.
+        trace.stage = "status";
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SessionExpired);
         }
         if status != StatusCode::OK {
-            // Try to parse EZVIZ error JSON body and map_code; if not JSON, treat as protocol error.
+            // An EZVIZ error JSON maps through its code; anything else is a protocol error.
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             return match (Reply { status, body }).code()? {
                 200 => Err(ApiError::Protocol(
@@ -772,37 +911,35 @@ impl HttpApi {
             return Ok(AlarmPicture { mime, bytes });
         }
 
-        // 3. status == 200 but not an image. Check if it's an EZVIZ error JSON with non-200 code.
+        // 3. 200 but not an image: an EZVIZ error JSON with a non-200 code maps, no decrypt.
+        trace.stage = "body";
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        if let Ok(reply) = (Reply {
-            status,
-            body: body.clone(),
-        })
-        .code()
-            && reply != 200
+        if let Ok(code) = (Reply { status, body }).code()
+            && code != 200
         {
-            // EZVIZ returned 200 HTTP but error code in JSON body — map it, don't decrypt.
-            return Err(map_code(reply));
+            return Err(map_code(code));
         }
 
-        // 4. status == 200, body is not an image and not an EZVIZ error JSON.
-        // If we have a key, try decrypting.
-        if let Some(secret_value) = key {
-            return match picture_crypto::decrypt_picture(&bytes, &secret_value.secret) {
-                Ok(plain) => match image_mime(&plain) {
-                    Some(mime) => Ok(AlarmPicture { mime, bytes: plain }),
-                    None => Err(ApiError::EncryptionKeyWrong),
-                },
-                // Not the envelope format: nothing a code could open.
-                Err(picture_crypto::CryptoError::NotEncrypted) => Err(ApiError::Protocol(
-                    "alarm picture is neither an image nor an encrypted picture".into(),
-                )),
-                Err(picture_crypto::CryptoError::WrongCode) => Err(ApiError::EncryptionKeyWrong),
-            };
+        // 4. Not an image and not an EZVIZ error JSON: with a key, try to decrypt.
+        let Some(secret_value) = key else {
+            // 5. No key and not a valid image: the encryption key is missing.
+            return Err(ApiError::EncryptionKeyMissing);
+        };
+        trace.stage = "decrypt";
+        match picture_crypto::decrypt_picture(&bytes, &secret_value.secret) {
+            Ok(plain) => match image_mime(&plain) {
+                Some(mime) => Ok(AlarmPicture { mime, bytes: plain }),
+                None => Err(ApiError::EncryptionKeyWrong),
+            },
+            // Not the envelope format: nothing a code could open.
+            Err(picture_crypto::CryptoError::NotEncrypted) => Err(ApiError::Protocol(
+                "alarm picture is neither an image nor an encrypted picture".into(),
+            )),
+            Err(picture_crypto::CryptoError::Malformed) => Err(ApiError::Protocol(
+                "alarm picture envelope is malformed".into(),
+            )),
+            Err(picture_crypto::CryptoError::WrongCode) => Err(ApiError::EncryptionKeyWrong),
         }
-
-        // 5. No key provided and not a valid image - encryption key missing
-        Err(ApiError::EncryptionKeyMissing)
     }
 }
 
@@ -1104,6 +1241,181 @@ fn map_code(code: i64) -> ApiError {
     }
 }
 
+/// A picture fetch: the status, the cleaned content type, the redirect target (kept for
+/// [`HttpApi::follow_redirects`]), how many redirects were followed, and the body.
+struct Fetched {
+    status: StatusCode,
+    content_type: Option<String>,
+    location: Option<String>,
+    hops: usize,
+    body: Vec<u8>,
+}
+
+/// Redirects followed for one picture (the storage hosts answer with one or two).
+const MAX_PICTURE_HOPS: usize = 3;
+
+/// The media type of a `Content-Type` header: lower case, without parameters, and only when
+/// it is made of plain token characters (it is logged).
+fn clean_mime(raw: &str) -> String {
+    let mime = raw.split(';').next().unwrap_or_default().trim();
+    let plain = mime
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '+' | '-'));
+    if plain && !mime.is_empty() && mime.len() <= 64 {
+        mime.to_ascii_lowercase()
+    } else {
+        "unusual".into()
+    }
+}
+
+fn picture_url_unusable() -> ApiError {
+    ApiError::Protocol("alarm picture URL is not usable".into())
+}
+
+/// False for a host name or address that is this machine or a private network.
+fn public_host(url: &reqwest::Url) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    fn public_v4(ip: Ipv4Addr) -> bool {
+        !(ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            || ip.is_multicast()
+            // 100.64.0.0/10, carrier-grade NAT
+            || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64))
+    }
+    fn public_v6(ip: Ipv6Addr) -> bool {
+        if let Some(v4) = ip.to_ipv4_mapped() {
+            return public_v4(v4);
+        }
+        let first = ip.segments()[0];
+        !(ip.is_loopback()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            // fc00::/7 unique local, fe80::/10 link local
+            || (first & 0xFE00) == 0xFC00
+            || (first & 0xFFC0) == 0xFE80)
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    // The URL parser has already normalised an IP literal; an IPv6 one is in brackets.
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<Ipv4Addr>() {
+        return public_v4(ip);
+    }
+    if let Ok(ip) = bare.parse::<Ipv6Addr>() {
+        return public_v6(ip);
+    }
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    name.contains('.')
+        && name != "localhost"
+        && !name.ends_with(".localhost")
+        && !name.ends_with(".local")
+        && !name.ends_with(".internal")
+}
+
+/// What is known about one `events.picture` call, kept so that a failure warns once with
+/// everything useful and nothing secret: no URL, host, token, key or body value (only the
+/// scheme kind, status, content type, length, body kind and JSON shape).
+struct PictureTrace {
+    /// Where the call stopped: url, fetch, status, body or decrypt.
+    stage: &'static str,
+    url_kind: &'static str,
+    signed: bool,
+    status: Option<u16>,
+    content_type: Option<String>,
+    hops: usize,
+    len: Option<usize>,
+    kind: Option<String>,
+}
+
+impl PictureTrace {
+    fn new(url: &str) -> Self {
+        let url = url.trim();
+        let url_kind = if url.starts_with("//") {
+            "protocol-relative"
+        } else if url.starts_with("https://") {
+            "https"
+        } else if url.starts_with("http://") {
+            "http"
+        } else if url.contains("://") {
+            "other scheme"
+        } else {
+            "relative path"
+        };
+        Self {
+            stage: "url",
+            url_kind,
+            signed: url.contains('?'),
+            status: None,
+            content_type: None,
+            hops: 0,
+            len: None,
+            kind: None,
+        }
+    }
+
+    fn observe(&mut self, fetched: &Fetched) {
+        self.status = Some(fetched.status.as_u16());
+        self.content_type.clone_from(&fetched.content_type);
+        self.hops = fetched.hops;
+        self.len = Some(fetched.body.len());
+        self.kind = Some(body_kind(&fetched.body));
+    }
+
+    fn warn(&self, err: &ApiError) {
+        crate::log::log(
+            "warn",
+            "alarm picture failed",
+            serde_json::json!({
+                "stage": self.stage,
+                "urlKind": self.url_kind,
+                "signedUrl": self.signed,
+                "httpStatus": self.status,
+                "contentType": self.content_type,
+                "redirects": self.hops,
+                "bytes": self.len,
+                "bodyKind": self.kind,
+                "error": err.to_string(),
+            }),
+        );
+    }
+}
+
+/// A one-line description of a picture body that never contains a value: the image or
+/// envelope format, or the shape of a JSON reply.
+fn body_kind(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return "empty".into();
+    }
+    if let Some(mime) = image_mime(bytes) {
+        return mime.into();
+    }
+    if bytes.starts_with(b"mutichhikpic") {
+        return "framed multi-image envelope".into();
+    }
+    if bytes.windows(16).any(|w| w == b"hikencodepicture") {
+        return "encrypted picture envelope".into();
+    }
+    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+        return format!("json {}", describe_shape(&value));
+    }
+    let head = &bytes[..bytes.len().min(16)];
+    let trimmed = head.trim_ascii_start();
+    if trimmed.starts_with(b"<") {
+        return "markup".into();
+    }
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        return "webp".into();
+    }
+    if bytes.starts_with(b"GIF8") {
+        return "gif".into();
+    }
+    "unknown binary".into()
+}
+
 fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -1207,5 +1519,110 @@ mod tests {
     #[test]
     fn page_size_matches_the_poller() {
         assert_eq!(UNIFIEDMSG_PAGE_SIZE, crate::alarms::PAGE_SIZE.to_string());
+    }
+
+    fn cloud() -> HttpApi {
+        HttpApi::new().unwrap()
+    }
+
+    fn urls(api: &HttpApi, url: &str) -> Vec<String> {
+        api.picture_urls(url)
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_cloud_https_picture_url_is_used_as_is() {
+        let list = urls(&cloud(), "https://pic.example.com/a/b.jpg?sig=x");
+        assert_eq!(list, ["https://pic.example.com/a/b.jpg?sig=x"]);
+    }
+
+    #[test]
+    fn a_cloud_http_picture_url_is_tried_as_https_first_then_as_http() {
+        let list = urls(&cloud(), " http://pic.example.com:80/a.jpg?sig=x ");
+        assert_eq!(
+            list,
+            [
+                "https://pic.example.com/a.jpg?sig=x",
+                "http://pic.example.com/a.jpg?sig=x"
+            ]
+        );
+        let list = urls(&cloud(), "http://pic.example.com:8080/a.jpg");
+        assert_eq!(list[0], "https://pic.example.com:8080/a.jpg");
+    }
+
+    #[test]
+    fn a_protocol_relative_picture_url_is_https() {
+        let list = urls(&cloud(), "//pic.example.com/a.jpg");
+        assert_eq!(list, ["https://pic.example.com/a.jpg"]);
+    }
+
+    #[test]
+    fn a_path_is_not_a_picture_url() {
+        assert!(cloud().picture_urls("/v3/alarm/picture").unwrap().is_none());
+    }
+
+    #[test]
+    fn picture_urls_refuse_other_schemes_and_private_hosts() {
+        let api = cloud();
+        for bad in [
+            "file:///C:/Windows/win.ini",
+            "ftp://pic.example.com/a.jpg",
+            "https://localhost/a.jpg",
+            "https://127.0.0.1/a.jpg",
+            "http://192.168.1.5/a.jpg",
+            "https://[::1]/a.jpg",
+            "https://printer.local/a.jpg",
+            "https://intranet/a.jpg",
+            "https://169.254.169.254/latest",
+            "https://100.64.0.1/a.jpg",
+            "https://[::ffff:10.0.0.1]/a.jpg",
+        ] {
+            assert!(
+                matches!(api.picture_urls(bad), Err(ApiError::Protocol(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn public_hosts_are_accepted() {
+        for good in [
+            "https://pic.example.com/x",
+            "https://8.8.8.8/x",
+            "https://[2606:4700::1111]/x",
+        ] {
+            assert!(public_host(&reqwest::Url::parse(good).unwrap()), "{good}");
+        }
+    }
+
+    #[test]
+    fn a_content_type_is_cleaned_before_it_is_logged() {
+        assert_eq!(clean_mime("Image/JPEG; charset=binary"), "image/jpeg");
+        assert_eq!(
+            clean_mime("application/octet-stream"),
+            "application/octet-stream"
+        );
+        assert_eq!(clean_mime("text/html\r\nX-Secret: 1"), "unusual");
+        assert_eq!(clean_mime(""), "unusual");
+    }
+
+    #[test]
+    fn a_body_is_described_without_its_values() {
+        assert_eq!(body_kind(b""), "empty");
+        assert_eq!(body_kind(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+        assert_eq!(
+            body_kind(b"xx hikencodepicture yy"),
+            "encrypted picture envelope"
+        );
+        assert_eq!(body_kind(b"mutichhikpic.."), "framed multi-image envelope");
+        assert_eq!(body_kind(b"  <html>"), "markup");
+        assert_eq!(body_kind(&[1, 2, 3]), "unknown binary");
+        let kind = body_kind(br#"{"meta":{"code":404,"message":"SECRET-VALUE"}}"#);
+        assert!(kind.starts_with("json "), "{kind}");
+        assert!(!kind.contains("SECRET-VALUE"), "{kind}");
     }
 }
