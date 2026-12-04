@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page's other cameras (last picture, click to switch). Fullscreen hides the rail, the
   camera list and the page header so the camera fills the window. The bars hide after 3 seconds
   without mouse movement and come back with it. Peeper remembers the open fullscreen camera.
+- Playback header (ADR-0041), ready for the playback screen: back, **Playback · camera name**,
+  previous day, the date, next day and **Today** (both stop at today), **SD card** / **Cloud**
+  source chips (a source with no recordings is disabled) and **Close (Esc)**, on one 52-point
+  row in English and Vietnamese. It is not on screen yet; the playback screen adopts it when
+  the playback work lands.
 
 ### Changed
 - The main window follows the Hearth mockup more closely: a house mark at the top of the rail,

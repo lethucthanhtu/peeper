@@ -22,6 +22,7 @@ pub mod notifications;
 pub mod pad;
 pub mod pad_settings;
 pub mod playback;
+pub mod playback_header;
 pub mod preset_schedule;
 pub mod ptz;
 pub mod quick;

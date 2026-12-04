@@ -718,5 +718,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::FsOthers => "Other cameras",
         Key::StateAttempt => "Attempt {n}",
         Key::ContentGridSummary => "{n}×{n} grid",
+        Key::PbHeaderTitle => "Playback · {name}",
+        Key::PbHeaderClose => "Close (Esc)",
+        Key::PbSourceGroup => "Recording source",
+        Key::PbSourceSd => "SD card",
+        Key::PbSourceCloud => "Cloud",
+        Key::PbSourceMissing => "No recordings from this source",
     }
 }

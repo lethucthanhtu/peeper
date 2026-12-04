@@ -706,5 +706,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::FsSchedule => "Lịch preset",
         Key::FsOthers => "Camera khác",
         Key::StateAttempt => "Lần thử {n}",
+        Key::PbHeaderTitle => "Phát lại · {name}",
+        Key::PbHeaderClose => "Đóng (Esc)",
+        Key::PbSourceGroup => "Nguồn ghi hình",
+        Key::PbSourceSd => "Thẻ nhớ",
+        Key::PbSourceCloud => "Cloud",
+        Key::PbSourceMissing => "Nguồn này không có bản ghi",
     }
 }

@@ -758,6 +758,12 @@ define_keys! {
     FsSchedule,
     FsOthers,
     StateAttempt,
+    PbHeaderTitle,
+    PbHeaderClose,
+    PbSourceGroup,
+    PbSourceSd,
+    PbSourceCloud,
+    PbSourceMissing,
 }
 
 /// Looks up `key` in a specific language.
@@ -1343,6 +1349,36 @@ pub fn list_group_a11y_in(lang: Lang, name: &str, count: usize, open: bool) -> S
 /// "Attempt {n}", the reconnect attempt shown under a connecting or failed tile.
 pub fn state_attempt(n: u32) -> String {
     fmt1(current(), Key::StateAttempt, "{n}", &n.to_string())
+}
+
+/// Title of the playback header: "Playback · {name}".
+pub fn pb_header_title(name: &str) -> String {
+    fmt1(current(), Key::PbHeaderTitle, "{name}", name)
+}
+
+/// Close button of the playback header, with its shortcut.
+pub fn pb_header_close() -> &'static str {
+    t(Key::PbHeaderClose)
+}
+
+/// Accessible name of the playback source chips.
+pub fn pb_source_group() -> &'static str {
+    t(Key::PbSourceGroup)
+}
+
+/// Source chip: the camera's SD card.
+pub fn pb_source_sd() -> &'static str {
+    t(Key::PbSourceSd)
+}
+
+/// Source chip: cloud recordings.
+pub fn pb_source_cloud() -> &'static str {
+    t(Key::PbSourceCloud)
+}
+
+/// Tooltip on a source chip that has nothing to play.
+pub fn pb_source_missing() -> &'static str {
+    t(Key::PbSourceMissing)
 }
 
 /// Elapsed recording time on a tile: `mm:ss`, or `h:mm:ss` from one hour.
