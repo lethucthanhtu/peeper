@@ -32,6 +32,7 @@ struct CameraTileView: View {
         .onAppear { updateStream() }
         .onDisappear { session.stop() }
         .onChange(of: scenePhase) { _ in updateStream() }
+        .onChange(of: row.state) { _ in updateStream() }
     }
 
     /// The engine's state, unless the stream itself ended or is still connecting.
@@ -43,8 +44,10 @@ struct CameraTileView: View {
         }
     }
 
+    /// An offline or failed camera is not asked to stream: the engine holds it offline with a
+    /// backoff after a failed stream, and a wrong password must not be retried.
     private func updateStream() {
-        if scenePhase == .active, row.hasLive {
+        if scenePhase == .active, row.hasLive, row.state.wantsStream {
             session.start(store: store, cameraId: row.id, quality: .sub)
         } else {
             session.stop()

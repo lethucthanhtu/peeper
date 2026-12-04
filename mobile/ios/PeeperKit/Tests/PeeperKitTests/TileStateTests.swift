@@ -27,6 +27,11 @@ final class TileStateTests: XCTestCase {
         XCTAssertEqual(Set(withVideo), [.live, .alarm])
     }
 
+    func testOfflineAndFailedTilesAreNotAskedToStream() {
+        let wanting = TileKind.allCases.filter(\.wantsStream)
+        XCTAssertEqual(Set(wanting), [.live, .alarm, .connecting, .waking])
+    }
+
     func testStreamEndMapsToTileState() {
         XCTAssertEqual(StreamEndKind.stopped.tileState, .paused)
         XCTAssertEqual(StreamEndKind.offline.tileState, .offline)

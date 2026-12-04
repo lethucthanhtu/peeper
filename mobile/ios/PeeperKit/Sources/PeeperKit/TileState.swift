@@ -42,6 +42,17 @@ public enum TileKind: String, CaseIterable, Sendable {
         case .connecting, .waking, .failed, .offline, .paused: return false
         }
     }
+
+    /// Whether the shell should keep a live stream running, mirroring the Android
+    /// `TileState.wantsStream()`. A failed or offline camera is left alone until a probe or a
+    /// user action (such as a rename) clears it, so the tile does not retry every scene-phase
+    /// change while the engine's own backoff is in effect.
+    public var wantsStream: Bool {
+        switch self {
+        case .live, .alarm, .connecting, .waking: return true
+        case .failed, .offline, .paused: return false
+        }
+    }
 }
 
 /// Why a stream ended, as reported by the engine's `VideoSink.onEnd`.
