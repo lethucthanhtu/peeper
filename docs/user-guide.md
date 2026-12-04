@@ -54,23 +54,21 @@ notification bell.
 Use this for any camera that serves RTSP video on your network, including EZVIZ, Imou and
 Dahua cameras with LAN RTSP enabled.
 
-1. Click **Add camera**.
-2. Under **On network**, Peeper scans for cameras (WS-Discovery). The text **Scanning…**
-   shows while it works. Click **Rescan** to scan again. If nothing is found, you see **No
-   cameras found. Enter details below.**
-3. Click **Use** next to a camera you found to fill in the form, or fill it in by hand under
-   **Camera details**:
-
-   | Field | What to enter |
-   |-------|---------------|
-   | **Name** | A label for the tile, for example "Front door". |
-   | **IP address** | The camera's IP address or host name. Enter the address only, without `rtsp://` or a port. |
-   | **Brand** | **EZVIZ**, **Imou/Dahua** or a generic camera. The brand picks default RTSP paths and the user name. |
-   | **Password** (Optional) | See the table below. |
-
-4. Click **Test**. You see **Testing connection…**, then either **Connected.** with a short
-   summary, or **Connection failed:** with the reason.
-5. Click **Add**.
+1. Click **Add camera**. The 3-step wizard opens on **Choose method**:
+   - **Scan my network** (recommended default) discovers ONVIF/WS-Discovery cameras on your Wi-Fi/LAN.
+   - **Enter manually** lets you type an IP address or RTSP details directly.
+   - **Through a vendor bridge** opens **Accounts & bridges** for cloud-only cameras.
+   - **Import from file** opens the EZVIZ Studio profile importer.
+2. Click **Continue** to move to **Connect**:
+   - With **Scan my network**, Peeper scans automatically (**Rescan** runs it again) and lists
+     discovered cameras as selectable rows. Pick one to pre-fill the host, ONVIF port, brand and
+     name.
+   - Check or enter **IP address**, **Brand** (**EZVIZ**, **Imou/Dahua** or **Generic**),
+     **Username**, and **Password** (optional; use the eye button to show or hide what you type).
+   - Click **Test** to check the connection (**Testing connection…**, then **Connected.** with a
+     short summary or **Connection failed:** with the reason).
+3. Click **Continue** to move to **Finish**, review the summary, enter a clear **Name** for the
+   tile (for example "Front door"), and click **Add camera**.
 
 ### Which password does the camera need?
 
@@ -100,9 +98,9 @@ smaller tiles of larger grids.
 
 ### Edit or remove a camera
 
-Select a saved camera under **LAN cameras** in the Add camera dialog to open **Edit
-camera**. Use **Clear password** to delete the saved password. To take a camera off the grid
-without deleting it, use **Remove from grid** on its tile.
+Open **Manage saved LAN cameras** at the bottom of Step 1 in the Add camera wizard to edit or
+delete an existing LAN camera. Use **Clear password** inside **Edit camera** to delete its saved
+password. To take a camera off the grid without deleting it, use **Remove from grid** on its tile.
 
 ### Form errors
 
@@ -398,11 +396,18 @@ Choose **Device** in the **More** menu to open the device sheet. It shows:
 Cameras that report events (motion, people, vehicles and so on) feed the notification
 centre.
 
-- Click the bell (**Notifications**) to open **Notification Center**. It lists events with a
-  picture where one exists. Use **Mark all as read** to clear the badge.
-- Filter by camera (**All cameras**) and by kind (**All kinds**).
-- Click **View picture** to see the event image. Click **Playback** to jump to the
-  recording around the event.
+- Click the bell (**Notifications**) to open the **Notifications** panel. Events are grouped by
+  day (**Today**, **Yesterday**, earlier dates) as rounded picture cards (with `HH:MM` timestamps
+  and an unread accent dot) or icon cards for pictureless events. Use **Mark all read** in the
+  header to clear the badge.
+- Filter quickly with the **All**, **People**, **Motion** and **System** chips, or narrow to one
+  camera with the **Camera** menu.
+- Click a card's picture or **View picture** to open the full-viewport **Picture Lightbox**.
+  Press `Esc` (or click the backdrop) to close, use `Left`/`Right` arrow keys or the side buttons
+  to step through pictures, click **Save picture** to save a copy to your snapshot folder, or
+  click **Play back** to jump to the recording.
+- Click the rest of a card or **Playback** to jump directly to the recording around the event.
+  Offline events offer **Reconnect**, and preset-schedule failures offer **Open schedule**.
 
 Events include **Motion detected**, **Person detected**, **Vehicle detected**, **Pet
 detected**, **Face detected**, **Line crossing**, **Area intrusion**, **PIR alarm**, **Sound

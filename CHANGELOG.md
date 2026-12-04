@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Panels and dialogs now match the "A. Hearth" redesign (ADR-0033, ADR-0035) across light and dark
+  themes in Vietnamese and English:
+  - **Notification Center**: 460 px panel with Bell header icon, right-aligned **Mark all read**,
+    quick category filter chips (**All**, **People**, **Motion**, **System**) alongside the camera
+    filter, day-grouped headers (**Today**, **Yesterday**, earlier dates), rounded 16:9 picture
+    cards with `HH:MM` timestamp pills, 54×54 icon tiles for pictureless events, unread accent
+    dots, and explicit **View picture** / **Playback** buttons for keyboard and gamepad users.
+  - **Picture Lightbox**: full-viewport dark scrim painted above the Notification Center, large
+    rounded 16:9 picture with `HH:MM` pill, floating circular close/previous/next controls,
+    `Esc` and `Left`/`Right` keyboard navigation, caption bar with **Save picture** (writes to
+    the snapshot folder) and **Play back** actions.
+  - **Settings**: 880×640 footerless layout with a 216 px warm-surface left sidebar, active
+    `accent_soft` pill, Hearth segmented controls (Theme with Sun/Moon icons, Language, Detection
+    device, Detection speed, Decoding), labelled accent swatches with a live preview box,
+    zero-padded Do Not Disturb time range, Gamepad status dot and 2-column keycap summary, Local
+    detection privacy subtitle, separated **Start-up** and **Updates** cards, and a **Bridges**
+    shortcut in **Advanced** while keeping **Eco mode** first.
+  - **Add camera**: 3-step Hearth wizard (**Choose method** → **Connect** → **Finish**) with 2×2
+    choice cards (Scan recommended default, Manual, Vendor bridge, Import from file), radio-style
+    discovery picker, 2-column form with password show/hide toggle, inline connection test, and
+    collapsible saved LAN camera management.
+  - **About**: centred Hearth layout with the 72 px mark, bold wordmark, version and live update
+    status chip, tagline, centred update/notices/licence actions, **Built with** technology chips,
+    local-privacy footer, and author links.
+
+### Fixed
+- Alarm picture viewer no longer opens behind the Notification Center panel, and Previous/Next
+  navigation now steps cleanly across picture-bearing alarms in list order.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
