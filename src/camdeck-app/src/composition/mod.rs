@@ -1784,14 +1784,20 @@ mod preset_schedule_tests {
 
         let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
         // Anchor tick: no retroactive move.
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
         assert!(lock(&dev.calls).is_empty());
 
         // Cross 07:00 -> preset 1.
         clock.advance(Duration::from_secs(10));
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
         wait_until(|| lock(&dev.calls).len() == 1);
@@ -1799,11 +1805,17 @@ mod preset_schedule_tests {
 
         // Cross 17:00 -> preset 3.
         clock.set(datetime!(2026-12-04 16:59:55 +07:00));
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
         clock.advance(Duration::from_secs(10));
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
         wait_until(|| lock(&dev.calls).len() == 2);
@@ -1827,9 +1839,15 @@ mod preset_schedule_tests {
         rt.tiles.devices.insert(id.clone(), TileDevice::ready(dev));
 
         let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
-        let _ = update(&mut state, Msg::PresetScheduleTick(clock.now_local()));
+        let _ = update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        );
         clock.advance(Duration::from_secs(10));
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
 
@@ -1866,9 +1884,15 @@ mod preset_schedule_tests {
             .insert(id.clone(), TileDevice::ready(dev.clone()));
 
         let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
-        let _ = update(&mut state, Msg::PresetScheduleTick(clock.now_local()));
+        let _ = update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        );
         clock.advance(Duration::from_secs(10));
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
 
@@ -1944,9 +1968,15 @@ mod preset_schedule_tests {
         rt.tiles.lan.insert(id.clone(), lan_dev);
 
         let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
-        let _ = update(&mut state, Msg::PresetScheduleTick(clock.now_local()));
+        let _ = update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        );
         clock.advance(Duration::from_secs(10));
-        for fx in update(&mut state, Msg::PresetScheduleTick(clock.now_local())) {
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
             apply(fx, &state, &mut rt);
         }
 

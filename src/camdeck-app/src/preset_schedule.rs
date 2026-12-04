@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use camdeck_config::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime, Weekday};
@@ -28,30 +29,60 @@ pub const EVENT_KIND: &str = "preset_schedule";
 
 /// Injectable local clock used by the preset scheduler.
 pub trait Clock: Send + Sync {
-    fn now_local(&self) -> OffsetDateTime;
+    /// The current local time, or `None` when the local UTC offset cannot be determined.
+    fn now_local(&self) -> Option<OffsetDateTime>;
 }
 
-/// Real wall-clock source using the OS local timezone (falling back to UTC only if unavailable).
+/// Real wall-clock source using the OS local timezone.
+///
+/// It never falls back to UTC: with an unknown offset every schedule would silently shift by the
+/// zone offset, so the reading is reported as unavailable and the tick is skipped instead.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now_local(&self) -> OffsetDateTime {
-        OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc())
+    fn now_local(&self) -> Option<OffsetDateTime> {
+        OffsetDateTime::now_local().ok()
     }
+}
+
+/// Reads `clock`, warning once per outage when the local time is unavailable.
+///
+/// `warned` is the caller's per-outage flag: set on the first failure, cleared on recovery.
+pub fn read_clock(clock: &dyn Clock, warned: &mut bool) -> Option<OffsetDateTime> {
+    let now = clock.now_local();
+    match (now, *warned) {
+        (None, false) => {
+            tracing::warn!("local time zone offset unavailable; preset schedules paused");
+            *warned = true;
+        }
+        (Some(_), true) => {
+            tracing::info!("local time zone offset available again; preset schedules resumed");
+            *warned = false;
+        }
+        _ => {}
+    }
+    now
 }
 
 /// Deterministic clock for unit and integration tests.
 #[derive(Debug)]
 pub struct FakeClock {
     now: Mutex<OffsetDateTime>,
+    available: AtomicBool,
 }
 
 impl FakeClock {
     pub fn new(start: OffsetDateTime) -> Self {
         FakeClock {
             now: Mutex::new(start),
+            available: AtomicBool::new(true),
         }
+    }
+
+    /// Simulates the OS failing to report the local UTC offset.
+    pub fn set_available(&self, available: bool) {
+        self.available.store(available, Ordering::Release);
     }
 
     pub fn set(&self, at: OffsetDateTime) {
@@ -76,8 +107,10 @@ impl FakeClock {
 }
 
 impl Clock for FakeClock {
-    fn now_local(&self) -> OffsetDateTime {
-        *lock(&self.now)
+    fn now_local(&self) -> Option<OffsetDateTime> {
+        self.available
+            .load(Ordering::Acquire)
+            .then(|| *lock(&self.now))
     }
 }
 
@@ -145,7 +178,10 @@ impl PresetScheduler {
         clock: &dyn Clock,
         schedules: &BTreeMap<String, CameraPresetSchedule>,
     ) -> TickOutcome {
-        self.tick(clock.now_local(), schedules)
+        match clock.now_local() {
+            Some(now) => self.tick(now, schedules),
+            None => TickOutcome::default(),
+        }
     }
 
     /// Drops remembered fired history for a removed camera.
@@ -687,7 +723,10 @@ mod tests {
             Duration::from_secs(1),
             UtcOffset::from_hms(-5, 0, 0).unwrap(),
         );
-        assert_eq!(clock.now_local(), datetime!(2026-11-01 01:00:00 -05:00));
+        assert_eq!(
+            clock.now_local(),
+            Some(datetime!(2026-11-01 01:00:00 -05:00))
+        );
         assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
 
         // Second 01:30 (EST) must NOT double-fire.
@@ -713,7 +752,10 @@ mod tests {
             Duration::from_secs(1),
             UtcOffset::from_hms(-4, 0, 0).unwrap(),
         );
-        assert_eq!(clock.now_local(), datetime!(2026-03-08 03:00:00 -04:00));
+        assert_eq!(
+            clock.now_local(),
+            Some(datetime!(2026-03-08 03:00:00 -04:00))
+        );
 
         let out = sched.tick_clock(&clock, &cfg);
         assert_eq!(
@@ -749,7 +791,10 @@ mod tests {
             Duration::from_secs(150),
             UtcOffset::from_hms(-4, 0, 0).unwrap(),
         );
-        assert_eq!(clock.now_local(), datetime!(2026-03-08 03:00:30 -04:00));
+        assert_eq!(
+            clock.now_local(),
+            Some(datetime!(2026-03-08 03:00:30 -04:00))
+        );
 
         let out = sched.tick_clock(&clock, &cfg);
         assert_eq!(
@@ -807,7 +852,10 @@ mod tests {
             Duration::from_secs(5),
             UtcOffset::from_hms(-4, 0, 0).unwrap(),
         );
-        assert_eq!(clock.now_local(), datetime!(2026-03-08 03:00:02 -04:00));
+        assert_eq!(
+            clock.now_local(),
+            Some(datetime!(2026-03-08 03:00:02 -04:00))
+        );
 
         let out = sched.tick_clock(&clock, &cfg);
         assert_eq!(out.due.len(), 1);
@@ -836,7 +884,10 @@ mod tests {
             Duration::from_secs(210),
             UtcOffset::from_hms(5, 45, 0).unwrap(),
         );
-        assert_eq!(clock.now_local(), datetime!(2026-06-01 02:46:30 +05:45));
+        assert_eq!(
+            clock.now_local(),
+            Some(datetime!(2026-06-01 02:46:30 +05:45))
+        );
 
         let out = sched.tick_clock(&clock, &cfg);
         // 02:45 is real and 90 s old: it fires. 01:59 was real (150 s old) but is superseded.
@@ -869,7 +920,10 @@ mod tests {
             Duration::from_secs(9 * 3600 + 30 * 60),
             UtcOffset::from_hms(-4, 0, 0).unwrap(),
         );
-        assert_eq!(clock.now_local(), datetime!(2026-03-08 08:30:00 -04:00));
+        assert_eq!(
+            clock.now_local(),
+            Some(datetime!(2026-03-08 08:30:00 -04:00))
+        );
 
         let out = sched.tick_clock(&clock, &cfg);
         assert!(out.due.is_empty(), "no burst after sleep: {out:?}");
@@ -879,6 +933,30 @@ mod tests {
                 .iter()
                 .all(|s| s.reason != SkipReason::Superseded)
         );
+    }
+
+    #[test]
+    fn unavailable_local_offset_skips_ticks_instead_of_using_utc() {
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let mut sched = PresetScheduler::new();
+        let mut warned = false;
+        assert!(read_clock(&clock, &mut warned).is_some());
+        sched.tick_clock(&clock, &cfg);
+
+        clock.set_available(false);
+        clock.advance(Duration::from_secs(10)); // 07:00:05, offset unknown
+        assert!(read_clock(&clock, &mut warned).is_none());
+        assert!(warned, "the outage is flagged (and logged) once");
+        assert!(read_clock(&clock, &mut warned).is_none());
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Recovery inside the lateness window still fires the crossed boundary exactly once.
+        clock.set_available(true);
+        assert!(read_clock(&clock, &mut warned).is_some());
+        assert!(!warned, "the flag resets on recovery");
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1, "{out:?}");
     }
 
     #[test]

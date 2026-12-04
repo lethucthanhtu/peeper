@@ -186,13 +186,20 @@ impl Runtime {
         let clock = self.clock.clone();
         let notifier = self.notifier();
         let handle = self.handle.spawn(async move {
-            notifier.send(Msg::PresetScheduleTick(clock.now_local()));
+            // Without a known local offset a tick is skipped (warned once), never read as UTC.
+            let mut warned = false;
+            let mut tick = || {
+                if let Some(now) = crate::preset_schedule::read_clock(clock.as_ref(), &mut warned) {
+                    notifier.send(Msg::PresetScheduleTick(now));
+                }
+            };
+            tick();
             let mut interval = tokio::time::interval(Duration::from_secs(5));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             interval.tick().await;
             loop {
                 interval.tick().await;
-                notifier.send(Msg::PresetScheduleTick(clock.now_local()));
+                tick();
             }
         });
         self.schedule_task = Some(handle.abort_handle());
