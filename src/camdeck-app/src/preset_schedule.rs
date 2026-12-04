@@ -132,7 +132,8 @@ pub enum SkipReason {
     /// [`MANUAL_HOLD_SECS`] window ends if its slot is still the active one.
     Deferred,
     /// A deferred move was dropped: its slot ended (a later boundary, the next day, or a changed
-    /// schedule) before the manual-PTZ window did.
+    /// schedule) before the manual-PTZ window did, or it was released more than
+    /// [`MAX_LATENESS_SECS`] after the window ended (sleep/resume).
     DeferredExpired,
     /// Crossed more than [`MAX_LATENESS_SECS`] ago (sleep/resume or forward clock jump).
     TooLate,
@@ -249,6 +250,12 @@ impl PresetScheduler {
             let Some(d) = self.deferred.remove(&device) else {
                 continue;
             };
+            // A release long after the hold ended (sleep/resume, forward clock jump) is stale even
+            // when no later boundary exists: never send the move hours late.
+            let released_late = self
+                .manual_until
+                .get(&device)
+                .is_some_and(|&until| now_utc.saturating_sub(until) > MAX_LATENESS_SECS);
             let wd = Weekday::from_time(d.date.weekday());
             let entries = schedules
                 .get(device.as_str())
@@ -267,8 +274,10 @@ impl PresetScheduler {
                 .filter(|e| e.time > d.time)
                 .filter_map(|e| boundary_naive_secs(d.date, e.time))
                 .min();
-            let slot_active =
-                unchanged && now.date() == d.date && next_boundary.is_none_or(|b| now_local < b);
+            let slot_active = unchanged
+                && !released_late
+                && now.date() == d.date
+                && next_boundary.is_none_or(|b| now_local < b);
             if slot_active {
                 outcome.due.push(DuePreset {
                     device,
@@ -1346,6 +1355,51 @@ mod tests {
             reasons.contains(&SkipReason::DeferredExpired),
             "{reasons:?}"
         );
+    }
+
+    #[test]
+    fn deferred_move_in_the_last_slot_of_the_day_is_not_sent_hours_late_after_sleep() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        // 07:00 is the last (only) slot of the day: no later boundary ends it.
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::Deferred]);
+
+        // The PC sleeps and wakes at 12:00, same day, still inside the slot.
+        clock.set(datetime!(2026-12-04 12:00:00 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "must not fire 5 h late: {out:?}");
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::DeferredExpired]);
+        assert!(out.skipped[0].late_secs > MAX_LATENESS_SECS);
+
+        // And it stays dropped.
+        clock.set(datetime!(2026-12-04 12:00:05 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty() && out.skipped.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn deferred_move_still_fires_when_released_within_the_lateness_tolerance() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        sched.tick_clock(&clock, &cfg);
+
+        // The hold ends at 07:05:01; a tick 2 minutes later (a slow wake) is still tolerated.
+        clock.set(datetime!(2026-12-04 07:07:01 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1, "{out:?}");
     }
 
     #[test]
