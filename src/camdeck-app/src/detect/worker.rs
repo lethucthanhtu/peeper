@@ -49,9 +49,19 @@ impl From<&DetectionConfig> for Limits {
     fn from(c: &DetectionConfig) -> Self {
         Limits {
             max_cameras: usize::from(c.max_cameras.clamp(1, 16)),
-            fps: f64::from(c.fps.clamp(1.0, 5.0)),
-            budget_fps: f64::from(c.budget_fps.clamp(1.0, 20.0)),
+            fps: f64::from(c.fps.clamp(1.0, 15.0)),
+            budget_fps: f64::from(c.budget_fps.clamp(1.0, 40.0)),
         }
+    }
+}
+
+impl Limits {
+    /// Seconds between two analysed frames of one camera when `cameras_on` cameras share the
+    /// budget: the slower of the per-camera rate and an equal share of the total. The boxes of
+    /// [`super::track::Tracks`] are timed from this.
+    pub fn sample_interval(&self, cameras_on: usize) -> f64 {
+        let share = self.budget_fps / cameras_on.clamp(1, self.max_cameras.max(1)) as f64;
+        1.0 / self.fps.min(share)
     }
 }
 
@@ -488,6 +498,7 @@ fn lower_priority() {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
+    use camdeck_config::model::DetectSpeed;
     use camdeck_core::frame::BufPool;
 
     use super::*;
@@ -504,11 +515,39 @@ mod tests {
     #[test]
     fn limits_come_from_the_config_clamped() {
         let mut c = DetectionConfig::default();
-        assert_eq!(Limits::from(&c), lim(4, 2.0, 8.0));
+        assert_eq!(Limits::from(&c), lim(4, 5.0, 15.0));
         c.max_cameras = 0;
         c.fps = 60.0;
         c.budget_fps = 0.0;
-        assert_eq!(Limits::from(&c), lim(1, 5.0, 1.0));
+        assert_eq!(Limits::from(&c), lim(1, 15.0, 1.0));
+    }
+
+    #[test]
+    fn limits_allow_the_realtime_preset_and_clamp_above_it() {
+        let mut c = DetectionConfig::default();
+        c.set_speed(DetectSpeed::Realtime);
+        assert_eq!(Limits::from(&c), lim(4, 10.0, 30.0));
+        c.fps = 15.0;
+        c.budget_fps = 40.0;
+        assert_eq!(Limits::from(&c), lim(4, 15.0, 40.0));
+        c.fps = 16.0;
+        c.budget_fps = 41.0;
+        assert_eq!(Limits::from(&c), lim(4, 15.0, 40.0));
+        c.fps = 0.5;
+        c.budget_fps = 0.5;
+        assert_eq!(Limits::from(&c), lim(4, 1.0, 1.0));
+    }
+
+    #[test]
+    fn the_sample_interval_follows_the_slower_of_fps_and_the_budget_share() {
+        let l = lim(8, 10.0, 30.0);
+        // One to three cameras get their full 10 fps; four share 30 fps.
+        assert!((l.sample_interval(1) - 0.1).abs() < 1e-9);
+        assert!((l.sample_interval(3) - 0.1).abs() < 1e-9);
+        assert!((l.sample_interval(6) - 0.2).abs() < 1e-9);
+        // No camera on counts as one; more than max_cameras are not analysed.
+        assert!((l.sample_interval(0) - 0.1).abs() < 1e-9);
+        assert!((lim(2, 10.0, 8.0).sample_interval(9) - 0.25).abs() < 1e-9);
     }
 
     #[test]

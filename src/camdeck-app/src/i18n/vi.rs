@@ -309,6 +309,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectDeviceAuto => "Tự động",
         Key::DetectDeviceGpu => "GPU",
         Key::DetectDeviceCpu => "CPU",
+        Key::DetectSpeed => "Tốc độ nhận diện",
+        Key::DetectSpeedNote => {
+            "Tốc độ cao bám vật thể chuyển động sát hơn nhưng tốn nhiều CPU hoặc GPU hơn."
+        }
+        Key::DetectSpeedSaver => "Tiết kiệm",
+        Key::DetectSpeedBalanced => "Cân bằng",
+        Key::DetectSpeedRealtime => "Thời gian thực",
         Key::DetectBackendGpu => "GPU (DirectML)",
         Key::DetectBackendCpu => "CPU",
         Key::DetectBackendCpuFallback => "CPU (không dùng được GPU)",

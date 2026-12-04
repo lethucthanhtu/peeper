@@ -313,6 +313,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectDeviceAuto => "Auto",
         Key::DetectDeviceGpu => "GPU",
         Key::DetectDeviceCpu => "CPU",
+        Key::DetectSpeed => "Detection speed",
+        Key::DetectSpeedNote => {
+            "Higher speed follows moving objects more closely but uses more CPU or GPU."
+        }
+        Key::DetectSpeedSaver => "Saver",
+        Key::DetectSpeedBalanced => "Balanced",
+        Key::DetectSpeedRealtime => "Real-time",
         Key::DetectBackendGpu => "GPU (DirectML)",
         Key::DetectBackendCpu => "CPU",
         Key::DetectBackendCpuFallback => "CPU (GPU unavailable)",

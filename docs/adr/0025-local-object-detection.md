@@ -98,3 +98,27 @@ Before the refund fix only 80 of 160 frames were analysed and two tiles got none
 - Camera alarm payloads (ADR-0019) carry no region today, so the fallback cannot draw one.
 - A larger model and detection areas are follow-ups (the GPU backend shipped in ADR-0030);
   the config already has room for them.
+
+## Update 2026-12-04: speed presets and smoother boxes
+
+Boxes on the tiles felt like they moved every two seconds. Three things caused it: the clamps
+capped `fps` at 5 and `budget_fps` at 20 while a saved config sat at 2 and 8; a box was held
+1.5 s and faded over 1 s, so ghosts lingered; and matching by IoU alone broke a fast mover into
+a new box each result.
+
+- **Speed.** Settings has a Detection speed row with three presets stored in the existing
+  `fps` and `budget_fps` fields: Saver (2, 8), Balanced (5, 15), Real-time (10, 30). A preset
+  is shown as selected only when both values match it exactly; any other pair shows none.
+  The clamps are now `fps` 1 to 15 and `budget_fps` 1 to 40. New installs default to
+  Balanced. Existing configs are not migrated, so a saved 2 and 8 shows as Saver until the
+  owner picks another. The row says that higher speed uses more CPU or GPU. The Settings
+  bullet and the Measurement section above describe the older defaults (2 and 8, up to 5 and
+  20); Saver is that old default.
+- **Matching.** A detection continues a track of the same class when IoU is at least 0.3 or
+  when the centres are within half the larger box diagonal, greedy by score, overlap first.
+  A moved object is not reported as newly started.
+- **Smoothing.** The shown box eases linearly from where it was to the new result over one
+  sample interval (1 / the slower of `fps` and the budget share, clamped to 80 to 300 ms). It
+  is a pure function of time. A box is held for about three intervals (0.4 to 1.5 s) and then
+  fades over 0.3 s. The tile repaints every 16 ms only while a box glides or fades, and not at
+  all when idle with no boxes.

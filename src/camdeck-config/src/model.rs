@@ -133,9 +133,10 @@ pub struct DetectionConfig {
     pub device: DetectDevice,
     /// How many cameras are analysed at once, `1..=16`.
     pub max_cameras: u8,
-    /// Frames analysed per second per camera, `1.0..=5.0`.
+    /// Frames analysed per second per camera, `1.0..=15.0`. The Settings page offers the three
+    /// [`DetectSpeed`] pairs; other values (a hand-edited file) are kept and shown as custom.
     pub fps: f32,
-    /// Frames analysed per second across all cameras, `1.0..=20.0`.
+    /// Frames analysed per second across all cameras, `1.0..=40.0`.
     pub budget_fps: f32,
     /// Motion sensitivity, `0.0..=1.0` (higher finds smaller changes).
     pub motion_sensitivity: f32,
@@ -155,8 +156,8 @@ impl Default for DetectionConfig {
             gpu: false,
             device: DetectDevice::default(),
             max_cameras: 4,
-            fps: 2.0,
-            budget_fps: 8.0,
+            fps: DetectSpeed::Balanced.fps(),
+            budget_fps: DetectSpeed::Balanced.budget_fps(),
             motion_sensitivity: 0.5,
             highlight_border: true,
             notify: false,
@@ -166,6 +167,20 @@ impl Default for DetectionConfig {
 }
 
 impl DetectionConfig {
+    /// The speed preset whose `fps` and `budget_fps` equal this config's, `None` for any other
+    /// (custom) pair.
+    pub fn speed(&self) -> Option<DetectSpeed> {
+        DetectSpeed::ALL
+            .into_iter()
+            .find(|s| s.fps() == self.fps && s.budget_fps() == self.budget_fps)
+    }
+
+    /// Stores the `fps` and `budget_fps` of `speed`.
+    pub fn set_speed(&mut self, speed: DetectSpeed) {
+        self.fps = speed.fps();
+        self.budget_fps = speed.budget_fps();
+    }
+
     /// The settings for one camera; off when none are saved.
     pub fn camera(&self, id: &DeviceId) -> CameraDetection {
         self.cameras.get(id.as_str()).copied().unwrap_or_default()
@@ -177,6 +192,45 @@ impl DetectionConfig {
             self.cameras.remove(id.as_str());
         } else {
             self.cameras.insert(id.as_str().to_owned(), cam);
+        }
+    }
+}
+
+/// How often local detection looks at a camera: a named pair of `fps` and `budget_fps`. It is
+/// not stored itself; the two numbers are (ADR-0025), so older files keep loading unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DetectSpeed {
+    /// 2 frames per second per camera, 8 in total: the least work.
+    Saver,
+    /// 5 per camera, 15 in total: the default.
+    Balanced,
+    /// 10 per camera, 30 in total: boxes follow moving objects closely, at a higher cost.
+    Realtime,
+}
+
+impl DetectSpeed {
+    /// In the order the Settings page lists them.
+    pub const ALL: [DetectSpeed; 3] = [
+        DetectSpeed::Saver,
+        DetectSpeed::Balanced,
+        DetectSpeed::Realtime,
+    ];
+
+    /// Frames analysed per second per camera.
+    pub fn fps(self) -> f32 {
+        match self {
+            DetectSpeed::Saver => 2.0,
+            DetectSpeed::Balanced => 5.0,
+            DetectSpeed::Realtime => 10.0,
+        }
+    }
+
+    /// Frames analysed per second across all cameras.
+    pub fn budget_fps(self) -> f32 {
+        match self {
+            DetectSpeed::Saver => 8.0,
+            DetectSpeed::Balanced => 15.0,
+            DetectSpeed::Realtime => 30.0,
         }
     }
 }
@@ -895,6 +949,35 @@ mod tests {
             let back: Config = toml::from_str(&s).unwrap();
             assert_eq!(back.detection.device, device);
         }
+    }
+
+    #[test]
+    fn the_speed_presets_map_to_their_fps_pairs_and_a_custom_pair_matches_none() {
+        let pairs = DetectSpeed::ALL.map(|s| (s.fps(), s.budget_fps()));
+        assert_eq!(pairs, [(2.0, 8.0), (5.0, 15.0), (10.0, 30.0)]);
+        let mut c = DetectionConfig::default();
+        assert_eq!(c.speed(), Some(DetectSpeed::Balanced), "new installs");
+        for s in DetectSpeed::ALL {
+            c.set_speed(s);
+            assert_eq!((c.fps, c.budget_fps), (s.fps(), s.budget_fps()));
+            assert_eq!(c.speed(), Some(s));
+        }
+        // Hand-edited values: no preset is selected, and they are left alone.
+        c.fps = 3.0;
+        assert_eq!(c.speed(), None);
+        c.fps = 10.0;
+        c.budget_fps = 31.0;
+        assert_eq!(c.speed(), None);
+    }
+
+    #[test]
+    fn a_file_that_spells_out_the_old_default_speed_keeps_it() {
+        let c: Config =
+            toml::from_str("version = 1\n[detection]\nfps = 2.0\nbudget_fps = 8.0\n").unwrap();
+        assert_eq!(c.detection.speed(), Some(DetectSpeed::Saver));
+        // A file without the keys gets the new default.
+        let c: Config = toml::from_str("version = 1\n[detection]\nenabled = true\n").unwrap();
+        assert_eq!(c.detection.speed(), Some(DetectSpeed::Balanced));
     }
 
     #[test]

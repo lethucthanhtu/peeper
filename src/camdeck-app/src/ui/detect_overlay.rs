@@ -15,7 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Rect, Stroke, StrokeKind};
 
-use camdeck_config::model::{CameraDetection, DetectDevice, DetectMode, DetectionConfig};
+use camdeck_config::model::{
+    CameraDetection, DetectDevice, DetectMode, DetectSpeed, DetectionConfig,
+};
 use camdeck_core::caps::EventKind;
 use camdeck_core::frame::DecodedFrame;
 use camdeck_core::ids::{AlarmId, DeviceId};
@@ -50,6 +52,9 @@ pub const NO_FRAMES_AFTER: f64 = 10.0;
 /// A gap between two polls longer than this (the window was minimized, the app slept) restarts
 /// the no-frames wait instead of counting as a stall.
 const POLL_GAP: f64 = 2.0;
+/// How soon to redraw while a box glides to a new place or fades: about every frame, so the motion
+/// is smooth. Held still boxes and empty tiles ask for nothing.
+const REPAINT_WHILE_MOVING: Duration = Duration::from_millis(16);
 /// How long the app exit waits for the detection worker to end.
 const EXIT_WAIT: Duration = Duration::from_millis(500);
 
@@ -541,6 +546,14 @@ impl DetectUi {
             .as_ref()
             .map(Detector::take)
             .unwrap_or_default();
+        // How often each camera is expected to be analysed, from the speed setting and how many
+        // cameras share the budget: it sets how long boxes are held and how fast they glide.
+        let on = state
+            .cameras
+            .iter()
+            .filter(|c| mode_of(cfg, &c.id) != DetectMode::Off)
+            .count();
+        let interval = Limits::from(cfg).sample_interval(on);
         let mut msgs = Vec::new();
         for o in outcomes {
             let cam = cfg.camera(&o.id);
@@ -557,7 +570,7 @@ impl DetectUi {
                 .tracks
                 .entry(o.id.clone())
                 .or_default()
-                .update(&dets, now);
+                .update(&dets, now, interval);
             if cfg.notify {
                 for class in started {
                     if self.throttle.allow(&o.id, class, now) {
@@ -651,6 +664,11 @@ impl DetectUi {
         let now = self.now();
         let font = theme::font(theme::text::CAPTION);
         let mut strongest: Option<(Class, f32)> = None;
+        // A glide or a fade is drawn every frame; held still boxes and an empty tile cost no
+        // repaint of their own (the grid keeps its slower tick while boxes exist).
+        if tracks.moving(now) {
+            painter.ctx().request_repaint_after(REPAINT_WHILE_MOVING);
+        }
         for (d, alpha) in tracks.visible(now) {
             if strongest.is_none_or(|(_, a)| alpha > a) {
                 strongest = Some((d.class, alpha));
@@ -796,6 +814,13 @@ pub fn settings_section(
                 |ui| device_controls(ui, &mut cfg.device),
             );
             theme::settings_divider(ui);
+            theme::settings_row(
+                ui,
+                i18n::t(Key::DetectSpeed),
+                Some(i18n::t(Key::DetectSpeedNote)),
+                |ui| speed_controls(ui, &mut cfg),
+            );
+            theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
                 let r = ui.add(egui::Slider::new(&mut cfg.max_cameras, 1..=16));
                 theme::paint_focus_ring(ui, &r, theme::radius::SM);
@@ -864,6 +889,22 @@ fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice) {
     ] {
         if ui.radio(*device == d, i18n::t(key)).clicked() {
             *device = d;
+        }
+    }
+}
+
+/// The Detection speed radios, in the same right-to-left slot: `Saver  Balanced  Real-time` from
+/// the left. A radio is selected only when the saved fps and budget match a preset exactly, so a
+/// hand-edited value shows none and keeps working until the owner picks one.
+fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig) {
+    let current = cfg.speed();
+    for (s, key) in [
+        (DetectSpeed::Realtime, Key::DetectSpeedRealtime),
+        (DetectSpeed::Balanced, Key::DetectSpeedBalanced),
+        (DetectSpeed::Saver, Key::DetectSpeedSaver),
+    ] {
+        if ui.radio(current == Some(s), i18n::t(key)).clicked() {
+            cfg.set_speed(s);
         }
     }
 }
@@ -1076,6 +1117,7 @@ mod tests {
                 score: 0.9,
             }],
             now,
+            0.5,
         );
         assert!(d.animating());
         assert!(d.poll(&st).is_empty());
@@ -1098,6 +1140,7 @@ mod tests {
                 score: 0.6,
             }],
             now,
+            0.5,
         );
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             theme::set_mode(mode);
@@ -1805,5 +1848,181 @@ mod tests {
             changed(&id, before, after),
             Some(Msg::SetCameraDetection(m, c)) if m == id && c == after
         ));
+    }
+
+    /// How long the frame that paints camera `id` asks to wait before the next one.
+    fn repaint_delay(ctx: &egui::Context, d: &DetectUi, st: &AppState, id: &DeviceId) -> Duration {
+        let tile = rect(0.0, 0.0, 320.0, 200.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            d.paint(
+                ui.painter(),
+                &st.settings.detection,
+                id,
+                tile,
+                tile,
+                TileZoom::default(),
+            );
+        });
+        out.textures_delta.clear();
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    fn person_at(x: f32) -> Detection {
+        Detection {
+            rect: NormRect::new(x, 0.1, x + 0.2, 0.5),
+            class: Class::Person,
+            score: 0.9,
+        }
+    }
+
+    /// A gliding or fading box asks for a redraw within a frame; a box held still, or no box at
+    /// all, asks for nothing of its own.
+    #[test]
+    fn the_tile_repaints_only_while_a_box_glides_or_fades() {
+        let (st, id) = state_with(objects(), true);
+        let clock = Clock::default();
+        let mut d = clock.ui();
+        let idle = Duration::MAX;
+        // The first frames ask for an immediate repaint of their own; let them settle.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        clock.set(0.0);
+        for _ in 0..6 {
+            repaint_delay(&ctx, &d, &st, &id);
+        }
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "no boxes");
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.1)], 0.0, 0.2);
+        clock.set(0.3);
+        assert_eq!(
+            repaint_delay(&ctx, &d, &st, &id),
+            idle,
+            "a held box sits still"
+        );
+        // The object moves: the box glides for one interval.
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.22)], 0.3, 0.2);
+        clock.set(0.4);
+        assert!(
+            repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING,
+            "gliding"
+        );
+        clock.set(0.55);
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "arrived");
+        // Past the hold (0.6 s at this speed) it fades.
+        clock.set(0.3 + 0.6 + 0.1);
+        assert!(
+            repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING,
+            "fading"
+        );
+        // Gone: nothing left to draw, and the grid stops its own tick too.
+        clock.set(5.0);
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "faded away");
+        if let Some(t) = d.tracks.get_mut(&id) {
+            t.prune(5.0);
+        }
+        d.tracks.retain(|_, t| !t.is_empty());
+        assert!(!d.animating());
+    }
+
+    /// Every text galley painted this frame, with its on-screen rectangle.
+    fn painted_texts(out: &egui::FullOutput) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::Shape, v: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => v.push((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    /// Clicks the radio with this label in the real Settings section, after a few frames so the
+    /// layout has settled, and returns the messages the click produced.
+    fn click_speed(st: &AppState, label: &str) -> Vec<Msg> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |input: egui::RawInput| {
+            let mut msgs = Vec::new();
+            let mut out = ctx.run_ui(input, |ui| {
+                msgs = settings_section(ui, st, &Status::Running, None);
+            });
+            out.textures_delta.clear();
+            (msgs, painted_texts(&out))
+        };
+        let mut texts = Vec::new();
+        for _ in 0..6 {
+            texts = frame(egui::RawInput::default()).1;
+        }
+        let at = texts
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label:?} not painted"))
+            .1
+            .center();
+        let press = |pressed| egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        frame(press(true));
+        frame(press(false)).0
+    }
+
+    #[test]
+    fn picking_real_time_in_settings_saves_ten_fps_and_a_budget_of_thirty() {
+        let _restore = RestoreVi;
+        i18n::set_lang(i18n::Lang::En);
+        let (st, _) = state_with_cameras(1);
+        assert_eq!(st.settings.detection.speed(), Some(DetectSpeed::Balanced));
+        let msgs = click_speed(&st, i18n::t(Key::DetectSpeedRealtime));
+        let sent: Vec<_> = msgs
+            .iter()
+            .filter_map(|m| match m {
+                Msg::SetDetectionConfig(c) => Some((c.fps, c.budget_fps)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, vec![(10.0, 30.0)], "{msgs:?}");
+    }
+
+    #[test]
+    fn a_custom_speed_selects_no_preset_and_clicking_the_current_preset_changes_nothing() {
+        let _restore = RestoreVi;
+        i18n::set_lang(i18n::Lang::En);
+        let (mut st, _) = state_with_cameras(1);
+        // A hand-edited 3 fps / 9 budget matches no preset.
+        st.settings.detection.fps = 3.0;
+        st.settings.detection.budget_fps = 9.0;
+        assert_eq!(st.settings.detection.speed(), None);
+        // Picking Saver from there is a change to the preset values.
+        let msgs = click_speed(&st, i18n::t(Key::DetectSpeedSaver));
+        assert!(
+            msgs.iter().any(|m| matches!(
+                m,
+                Msg::SetDetectionConfig(c) if c.fps == 2.0 && c.budget_fps == 8.0
+            )),
+            "{msgs:?}"
+        );
+        // Clicking the preset that is already stored changes nothing.
+        st.settings.detection.set_speed(DetectSpeed::Saver);
+        let msgs = click_speed(&st, i18n::t(Key::DetectSpeedSaver));
+        assert!(msgs.is_empty(), "{msgs:?}");
     }
 }
