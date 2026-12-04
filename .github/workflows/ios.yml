@@ -1,7 +1,15 @@
-# CI for the Peeper iOS app (ADR-0035). One job on a macOS runner:
-#   PeeperKit unit tests, the Rust static libraries for the device and the simulator, the
-#   XCFramework and Swift bindings, then an unsigned IPA uploaded as an artifact for sideloading
-#   with AltStore or Sideloadly (they re-sign it with the user's own Apple ID).
+# CI for the Peeper iOS app (ADR-0035). Two jobs on macOS runners:
+#   ios          PeeperKit unit tests, the Rust static libraries for the device and the simulator,
+#                the XCFramework and Swift bindings, then an UNSIGNED IPA uploaded as an artifact for
+#                sideloading with AltStore, SideStore or Sideloadly (they re-sign it with the
+#                user's own Apple ID). This is the default and needs no secrets.
+#   ios-signed   Optional. Builds a signed IPA (ad hoc, or an App Store Connect upload) with the
+#                owner's Apple Distribution certificate. It never runs for pull requests, only
+#                runs when the repository variable IOS_SIGNED_BUILD is 'true', and skips cleanly
+#                when the signing secrets are not set. Secrets live in the protected GitHub
+#                Environment `ios-release`. The owner-only setup steps are in docs/mobile.md.
+# The runner is macos-26 with Xcode 26.x selected explicitly: since 2026-04-28 App Store Connect
+# and TestFlight accept only builds made with the iOS 26 SDK (Xcode 26 or later).
 # The Android build is in mobile.yml. The Windows gate stays in ci.yml.
 # Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
 name: iOS
@@ -25,8 +33,16 @@ on:
       - 'rust-toolchain.toml'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
+    inputs:
+      export_method:
+        description: 'Signed build only: ad hoc IPA (release-testing) or App Store Connect (app-store-connect)'
+        type: choice
+        options:
+          - release-testing
+          - app-store-connect
+        default: release-testing
 
-# Read-only by default; the job needs nothing more.
+# Read-only by default; neither job needs more.
 permissions:
   contents: read
 
@@ -37,11 +53,13 @@ concurrency:
 env:
   CAMDECK_CI: '1'
   CARGO_TERM_COLOR: always
+  # Preinstalled on macos-26 as /Applications/Xcode_<version>.app (the image default today).
+  XCODE_VERSION: '26.6'
 
 jobs:
   ios:
     name: ios (PeeperKit tests, XCFramework, unsigned IPA)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     defaults:
       run:
@@ -51,6 +69,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Select Xcode
+        working-directory: .
+        run: |
+          dev="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          test -d "$dev" || { echo "::error::Xcode ${XCODE_VERSION} is not installed on this runner"; ls /Applications | grep -i xcode; exit 1; }
+          sudo xcode-select -s "$dev"
+          xcodebuild -version
 
       - name: Install the pinned Rust toolchain
         working-directory: .
@@ -89,13 +115,42 @@ jobs:
             cargo check --locked -p "$c" --lib --target aarch64-apple-ios
           done
 
+      # The runner image has different simulators from one Xcode to the next (macos-26 has the
+      # iPhone 17 family and no iPhone 16), so take the first iPhone of the newest iOS runtime.
+      - name: Find an iPhone simulator
+        id: sim
+        run: |
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/simulators.json"
+          python3 -I - "$RUNNER_TEMP/simulators.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
+              devices = json.load(f)["devices"]
+
+          def version(runtime):
+              m = re.search(r"iOS-(\d+(?:-\d+)*)$", runtime)
+              return tuple(int(p) for p in m.group(1).split("-")) if m else None
+
+          for runtime in sorted((r for r in devices if version(r)), key=version, reverse=True):
+              for d in devices[runtime]:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      print("udid=" + d["udid"])
+                      print("name=" + d["name"])
+                      sys.exit(0)
+          sys.exit("no available iPhone simulator on this runner")
+          PY
+
       # PeeperKit is plain Swift with no Rust dependency, so it is tested on its own first.
       - name: PeeperKit tests
         working-directory: mobile/ios/PeeperKit
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+          SIM_NAME: ${{ steps.sim.outputs.name }}
         run: |
+          echo "Simulator: ${SIM_NAME} (${SIM_UDID})"
           xcodebuild test \
             -scheme PeeperKit \
-            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -destination "id=${SIM_UDID}" \
             -skipPackagePluginValidation
 
       # Writes build/camdeck_mobile.xcframework and Peeper/Generated/camdeck_mobile.swift.
@@ -131,3 +186,239 @@ jobs:
           path: mobile/ios/build/Peeper-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
+
+  # Optional signed build. Opt in by setting the repository variable IOS_SIGNED_BUILD to 'true'
+  # and the secrets in the `ios-release` Environment (restrict that Environment to main and to
+  # release tags, and add yourself as a required reviewer). Pull requests never reach this job,
+  # so a fork cannot read the secrets. Without the secrets every step after the check is skipped
+  # and the job ends green.
+  ios-signed:
+    name: ios-signed (archive, export, optional upload)
+    needs: ios
+    if: github.event_name != 'pull_request' && vars.IOS_SIGNED_BUILD == 'true'
+    runs-on: macos-26
+    environment: ios-release
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile/ios
+    env:
+      # Written into the plist and the build command by shell variables only.
+      EXPORT_METHOD: ${{ inputs.export_method || 'release-testing' }}
+    steps:
+      # Secrets are visible to this one step and to the steps that need them, never job-wide.
+      - name: Check the signing secrets
+        id: gate
+        working-directory: .
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          missing=""
+          for v in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 \
+                   KEYCHAIN_PASSWORD APPLE_TEAM_ID APP_BUNDLE_ID; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice title=Signed iOS build skipped::Missing secrets:${missing}. The unsigned IPA from the ios job is the result."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8_BASE64" ]; then
+            echo "asc=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "asc=false" >> "$GITHUB_OUTPUT"
+          fi
+          case "$EXPORT_METHOD" in
+            release-testing|app-store-connect) ;;
+            *) echo "::error::Unknown export method"; exit 1 ;;
+          esac
+
+      - name: Check out
+        if: steps.gate.outputs.signed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        if: steps.gate.outputs.signed == 'true'
+        working-directory: .
+        run: |
+          dev="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          test -d "$dev" || { echo "::error::Xcode ${XCODE_VERSION} is not installed on this runner"; exit 1; }
+          sudo xcode-select -s "$dev"
+          xcodebuild -version
+
+      - name: Install the pinned Rust toolchain
+        if: steps.gate.outputs.signed == 'true'
+        working-directory: .
+        run: |
+          rustup toolchain install --no-self-update
+          rustup show
+
+      - name: Cache cargo
+        if: steps.gate.outputs.signed == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mobile-ios-device
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install XcodeGen
+        if: steps.gate.outputs.signed == 'true'
+        working-directory: ${{ runner.temp }}
+        env:
+          XCODEGEN_VERSION: '2.49.0'
+          XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+        run: |
+          curl -fsSL -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
+
+      # A signed device build never runs in a simulator, so skip that Rust compile.
+      - name: Build the Rust library and bindings (device only)
+        if: steps.gate.outputs.signed == 'true'
+        env:
+          DEVICE_ONLY: '1'
+        run: bash ./build-rust.sh
+
+      - name: Generate the Xcode project
+        if: steps.gate.outputs.signed == 'true'
+        run: xcodegen generate --spec project.yml
+
+      # An ephemeral keychain holds the certificate for this run only. set-key-partition-list lets
+      # codesign use the key without a GUI prompt, which would hang a headless runner.
+      - name: Install the certificate and provisioning profile
+        if: steps.gate.outputs.signed == 'true'
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          cert_path="$RUNNER_TEMP/build_certificate.p12"
+          pp_path="$RUNNER_TEMP/build_pp.mobileprovision"
+          keychain_path="$RUNNER_TEMP/app-signing.keychain-db"
+
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$cert_path"
+          printf '%s' "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o "$pp_path"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain_path"
+          security import "$cert_path" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain_path"
+          security list-keychain -d user -s "$keychain_path"
+
+          plist="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$pp_path" > "$plist"
+          pp_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$plist")"
+          pp_name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$plist")"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$pp_path" "$HOME/Library/MobileDevice/Provisioning Profiles/${pp_uuid}.mobileprovision"
+          rm -f "$cert_path" "$plist"
+          echo "PP_NAME=${pp_name}" >> "$GITHUB_ENV"
+
+      # The project defaults to unsigned (project.yml), so every signing setting is overridden here.
+      - name: Archive (signed)
+        if: steps.gate.outputs.signed == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
+        run: |
+          xcodebuild archive \
+            -project Peeper.xcodeproj \
+            -scheme Peeper \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Peeper.xcarchive \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=YES \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            PROVISIONING_PROFILE_SPECIFIER="${PP_NAME}" \
+            PRODUCT_BUNDLE_IDENTIFIER="${APP_BUNDLE_ID}" \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+      # release-testing is ad hoc (the profile lists your devices); app-store-connect is TestFlight
+      # and the App Store. It uploads when the App Store Connect API key is set, else it only
+      # exports the IPA, which you can send with Transporter.
+      - name: Export the IPA
+        if: steps.gate.outputs.signed == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          HAVE_ASC: ${{ steps.gate.outputs.asc }}
+        run: |
+          destination=export
+          auth=()
+          if [ "$EXPORT_METHOD" = "app-store-connect" ]; then
+            if [ "$HAVE_ASC" = "true" ]; then
+              destination=upload
+              printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode -o "$RUNNER_TEMP/AuthKey.p8"
+              auth=(-authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8"
+                    -authenticationKeyID "$ASC_KEY_ID"
+                    -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+            else
+              echo "::notice title=No upload::ASC_KEY_ID, ASC_ISSUER_ID or ASC_KEY_P8_BASE64 is not set, so the IPA is exported but not uploaded."
+            fi
+          fi
+
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>${EXPORT_METHOD}</string>
+            <key>destination</key><string>${destination}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${APP_BUNDLE_ID}</key><string>${PP_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath build/Peeper.xcarchive \
+            -exportPath build/export \
+            -exportOptionsPlist build/ExportOptions.plist \
+            ${auth[@]+"${auth[@]}"}
+          echo "DESTINATION=${destination}" >> "$GITHUB_ENV"
+
+      # An artifact on a public repository can be downloaded by any signed-in GitHub user, and an
+      # ad hoc profile lists the device UDIDs. The retention is short for that reason.
+      - name: Upload the signed IPA
+        if: steps.gate.outputs.signed == 'true' && env.DESTINATION == 'export'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peeper-ios-signed
+          path: mobile/ios/build/export/*.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+      # Always remove the keychain and the profile, also when an earlier step failed.
+      - name: Clean up the keychain and keys
+        if: always() && steps.gate.outputs.signed == 'true'
+        working-directory: .
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/build_pp.mobileprovision"
