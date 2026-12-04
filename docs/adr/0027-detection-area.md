@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-03
+- Updated: 2026-12-04 (wave 4 lane detect-area)
 
 ## Context
 
@@ -39,3 +40,37 @@ verified/assumed split are in `docs/recon/detection-area.md`.
 - The grid size, bit order and capability flags marked "assumed" in the recon note need a
   check on real cameras. If one is wrong, the strict parsers fail closed (the area is shown as
   unreadable) rather than writing a wrong area.
+
+## 2026-12-04 Update: EZVIZ area read failures
+
+**Evidence.** The owner's install logged two failed reads at 11:45 UTC on 2026-12-04 from a build
+after 0.2.1. Each failed read logged the warn line `unreadable cloud response`, call `motion area`,
+HTTP 200, a success result code and the shape
+`{data:{area:string,height:int,width:int},resultCode:string,resultDes:string}`. The parser
+finds `width`, `height` and `area` in that shape, so it refused the values, not the shape. No
+value was logged, so the check that refused them is unknown: a grid size outside 1-32, an
+area that is not decimal masks, a mask count other than the height, or a mask wider than the
+width. The reply parser did not change in 0.3.0, so 0.3.0 most likely fails the same way. An
+earlier fix on this branch assumed the `area` string was JSON-encoded twice. Nothing supports
+that; the quote handling stays because it is harmless, but it is not the fix.
+
+**Decisions.**
+
+- **The reason travels to the app.** A refused `detectionArea` reply is −32050 with
+  `vendorCode` `area:<check>` (bridge protocol §8.1, additive). The app names the reason
+  ("an area row is wider than the grid") instead of "vendor error". The codes live in
+  `camdeck_bridge::proto::codes::AreaReadIssue`, the one crate both sides already share.
+- **Counts, never values, in the log.** Every EZVIZ area reply logs an info line,
+  `motion area reply`, with the width, height, area type, length, character class (`digits`,
+  `digitsAndSeparators`, `hex`, `other`), mask count and widest mask in bits. These counts tell
+  which check failed without exposing the area.
+- **Still fail closed.** The parser does not guess a grid (for example by shifting
+  left-aligned masks) until a real reply shows it is needed; a wrong guess would show or write
+  a wrong area.
+- **Canonical restore.** A failed write-back restores the area as the decimal mask string the
+  write call accepts, rebuilt from the parsed rows. Before, it restored the reply's own text,
+  which the write call refuses when it is not plain digits and commas.
+
+**To confirm.** On a build with this change, the owner opens **More** -> **Show detection area**
+once and sends the `motion area reply` line from `logs/bridge-ezviz.log`. The line holds
+counts only, and they name the failing check.

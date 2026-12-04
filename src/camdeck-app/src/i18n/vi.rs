@@ -673,6 +673,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaSaved => "Đã lưu vào camera.",
         Key::AreaReadFailed => "Không đọc được vùng phát hiện: {error}",
         Key::AreaSaveFailed => "Không lưu được: {error}. Camera giữ vùng cũ.",
+        Key::AreaIssueNoGrid => "câu trả lời của đám mây không có lưới vùng",
+        Key::AreaIssueGridSize => "đám mây báo kích thước lưới không hợp lệ",
+        Key::AreaIssueNotMasks => "dữ liệu vùng ở dạng Peeper chưa hiểu được",
+        Key::AreaIssueMaskCount => "số hàng của vùng không khớp với chiều cao lưới",
+        Key::AreaIssueMaskTooWide => "một hàng của vùng rộng hơn lưới",
         Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
         Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
 

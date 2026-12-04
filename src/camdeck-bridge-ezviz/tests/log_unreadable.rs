@@ -15,6 +15,8 @@ const SESSION_ID: &str = "SENTINEL-SESSION-ID-aaa";
 const SERIAL: &str = "FAKE0001";
 const VALUE: &str = "SENTINEL-VALUE-c41d";
 const ID_KEY: &str = "SENTINEL0012345";
+/// Two row masks; the first has bit 22 set, one past a 22-column grid.
+const AREA: &str = "4194304,777";
 
 fn session() -> Session {
     Session {
@@ -56,9 +58,40 @@ async fn failed_setting_reads_log_status_code_and_shape_without_values() {
     let err = api.motion_area(&s, SERIAL).await.unwrap_err();
     assert!(matches!(err, ApiError::Vendor { .. }), "{err}");
 
+    // The shape from the owner's log (string result code, area as a string) with a
+    // mask wider than the grid: refused with the reason, and the INFO line gives the
+    // counts that tell which check refused it, never the area itself.
+    let owner_shape = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/device/queryMotionDetectArea"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "resultCode": "0",
+            "resultDes": VALUE,
+            "data": {"width": 22, "height": 2, "area": AREA},
+        })))
+        .mount(&owner_shape)
+        .await;
+    let err = HttpApi::with_base_url(&owner_shape.uri())
+        .unwrap()
+        .motion_area(&s, SERIAL)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, ApiError::Vendor { code } if code == "area:maskTooWide"),
+        "{err}"
+    );
+
     let lines = take_captured();
     let text = lines.join("\n");
-    for secret in [VALUE, ID_KEY, SESSION_ID, SERIAL, "127.0.0.1"] {
+    for secret in [
+        VALUE,
+        ID_KEY,
+        SESSION_ID,
+        SERIAL,
+        "127.0.0.1",
+        "4194304",
+        "777",
+    ] {
         assert!(!text.contains(secret), "{secret} leaked: {text}");
     }
     let parsed: Vec<Value> = lines
@@ -85,4 +118,23 @@ async fn failed_setting_reads_log_status_code_and_shape_without_values() {
     assert_eq!(refused["fields"]["httpStatus"], 200);
     assert_eq!(refused["fields"]["code"], 1234);
     assert_eq!(refused["fields"]["message"], "Denied for #");
+
+    let reply = parsed
+        .iter()
+        .find(|v| v["msg"] == "motion area reply")
+        .expect("the motion area reply counts are logged");
+    assert_eq!(reply["level"], "info");
+    assert_eq!(
+        reply["fields"]["stats"],
+        json!({
+            "grid": true, "width": 22, "height": 2, "areaType": "string", "areaLen": 11,
+            "areaChars": "digits", "masks": 2, "maxMaskBits": 23,
+        })
+    );
+    let rejected = parsed
+        .iter()
+        .find(|v| v["msg"] == "unreadable cloud response" && v["fields"]["call"] == "motion area")
+        .expect("the refused area is logged");
+    assert_eq!(rejected["level"], "warn");
+    assert_eq!(rejected["fields"]["issue"], "area:maskTooWide");
 }

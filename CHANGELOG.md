@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A build run from a source folder counts as installed only when Windows Installer registered
   that same folder, not when Peeper is installed anywhere else on the machine.
 - A staged update is checked again every 6 hours, and a newer release replaces it.
+- EZVIZ detection area: when Peeper cannot read a camera's area, it now says why ("an area
+  row is wider than the grid", "the number of area rows doesn't match the grid height", ...)
+  instead of "vendor error". The bridge log gets a `motion area reply` line with counts only
+  (grid size, number and width of the rows), so the cause can be confirmed without exposing
+  the area. A failed save now restores the old area in the form the camera accepts.
 
 ## [0.3.0] - 2026-12-04
 

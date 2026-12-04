@@ -14,7 +14,7 @@ use camdeck_bridge::proto::methods::SecretValue;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
-use super::wire::{motion_area_string, parse_motion_area};
+use super::wire::parse_motion_area;
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudControls,
     CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState,
@@ -512,6 +512,9 @@ struct State {
     ignore_area_writes: bool,
     /// When set, only this many more motion area writes go through; later ones fail.
     area_write_budget: Option<u32>,
+    /// When set, only this many more motion area reads go through; later ones fail with
+    /// the vendor code.
+    area_read_budget: Option<(u32, String)>,
     /// Current `NightVision_Model` config per serial.
     night_vision: HashMap<String, CloudNightVision>,
     /// Current `Alarm_DetectHumanCar.type` per serial.
@@ -561,7 +564,6 @@ impl FakeApi {
                             width: *w,
                             height: *h,
                             rows: rows.clone(),
-                            raw: motion_area_string(rows),
                         },
                     )
                 })
@@ -616,6 +618,7 @@ impl FakeApi {
                 sensitivity,
                 motion_area,
                 ignore_area_writes: false,
+                area_read_budget: None,
                 area_write_budget: None,
                 night_vision,
                 human_detect,
@@ -676,6 +679,11 @@ impl FakeApi {
     /// Lets only the next `n` motion area writes through; later ones fail with a vendor code.
     pub fn fail_area_writes_after(&self, n: u32) {
         self.st().area_write_budget = Some(n);
+    }
+
+    /// Lets only the next `n` motion area reads through; later ones fail with `code`.
+    pub fn fail_area_reads_after(&self, n: u32, code: &str) {
+        self.st().area_read_budget = Some((n, code.to_string()));
     }
 
     /// The current motion area of a camera, if it has one.
@@ -1208,6 +1216,12 @@ impl CloudApi for FakeApi {
                 serial: serial.to_string(),
             });
             self.control(&st, s, serial, |d| d.motion_area.is_some())?;
+            if let Some((left, code)) = st.area_read_budget.as_mut() {
+                if *left == 0 {
+                    return Err(ApiError::Vendor { code: code.clone() });
+                }
+                *left -= 1;
+            }
             st.motion_area
                 .get(serial)
                 .cloned()
@@ -1246,7 +1260,7 @@ impl CloudApi for FakeApi {
                 "data": {"width": cur.width, "height": cur.height, "area": area}
             });
             let new = parse_motion_area(&body)
-                .ok_or_else(|| ApiError::Protocol("bad motion area".into()))?;
+                .map_err(|_| ApiError::Protocol("bad motion area".into()))?;
             st.motion_area.insert(serial.to_string(), new);
             Ok(())
         })

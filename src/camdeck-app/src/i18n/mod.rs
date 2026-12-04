@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui;
 
+use camdeck_bridge::proto::codes::AreaReadIssue;
 use camdeck_config::model::LanguagePref;
 use camdeck_core::error::Error;
 use camdeck_media::path::TileView;
@@ -711,6 +712,11 @@ define_keys! {
     AreaSaved,
     AreaReadFailed,
     AreaSaveFailed,
+    AreaIssueNoGrid,
+    AreaIssueGridSize,
+    AreaIssueNotMasks,
+    AreaIssueMaskCount,
+    AreaIssueMaskTooWide,
     AreaEmptyWarn,
     AreaNoPicture,
 
@@ -958,14 +964,36 @@ pub fn detect_limit_note(on: usize, limit: usize) -> String {
     detect_limit_note_in(current(), on, limit)
 }
 
-/// Why the detection area could not be read; the error kind only, never its details.
-pub fn area_read_failed(e: &Error) -> String {
-    fmt1(current(), Key::AreaReadFailed, "{error}", error_kind(e))
+/// What went wrong with a detection area call: the reason the bridge could not read the
+/// camera's area (an `area:<issue>` vendor code, bridge protocol §8.1) or else the error
+/// kind; never the error details.
+fn area_error_in(lang: Lang, e: &Error) -> &'static str {
+    let issue = match e {
+        Error::Vendor { code, .. } => AreaReadIssue::from_vendor_code(code),
+        _ => None,
+    };
+    match issue {
+        Some(AreaReadIssue::NoGrid) => tr(lang, Key::AreaIssueNoGrid),
+        Some(AreaReadIssue::GridSize) => tr(lang, Key::AreaIssueGridSize),
+        Some(AreaReadIssue::NotMasks) => tr(lang, Key::AreaIssueNotMasks),
+        Some(AreaReadIssue::MaskCount) => tr(lang, Key::AreaIssueMaskCount),
+        Some(AreaReadIssue::MaskTooWide) => tr(lang, Key::AreaIssueMaskTooWide),
+        None => error_kind_in(lang, e),
+    }
 }
 
-/// Why the detection area could not be saved; the error kind only, never its details.
+/// Why the detection area could not be read.
+pub fn area_read_failed_in(lang: Lang, e: &Error) -> String {
+    fmt1(lang, Key::AreaReadFailed, "{error}", area_error_in(lang, e))
+}
+
+pub fn area_read_failed(e: &Error) -> String {
+    area_read_failed_in(current(), e)
+}
+
+/// Why the detection area could not be saved (a save reads the area first).
 pub fn area_save_failed_in(lang: Lang, e: &Error) -> String {
-    fmt1(lang, Key::AreaSaveFailed, "{error}", error_kind_in(lang, e))
+    fmt1(lang, Key::AreaSaveFailed, "{error}", area_error_in(lang, e))
 }
 
 pub fn area_save_failed(e: &Error) -> String {
@@ -2406,6 +2434,45 @@ mod tests {
             area_save_failed_in(Lang::Vi, &Error::Timeout),
             "Không lưu được: hết thời gian chờ. Camera giữ vùng cũ."
         );
+    }
+
+    #[test]
+    fn area_errors_name_the_reason_the_bridge_reports() {
+        let vendor = |code: &str| Error::Vendor {
+            code: code.into(),
+            message: "SENTINEL-DETAIL".into(),
+        };
+        assert_eq!(
+            area_read_failed_in(Lang::En, &vendor("area:maskTooWide")),
+            "Couldn't read the detection area: an area row is wider than the grid"
+        );
+        assert_eq!(
+            area_read_failed_in(Lang::Vi, &vendor("area:maskCount")),
+            "Không đọc được vùng phát hiện: số hàng của vùng không khớp với chiều cao lưới"
+        );
+        for lang in [Lang::En, Lang::Vi] {
+            let mut seen = std::collections::HashSet::new();
+            for issue in AreaReadIssue::ALL {
+                let text = area_read_failed_in(lang, &vendor(issue.vendor_code()));
+                assert!(
+                    !text.contains("SENTINEL") && !text.contains(issue.vendor_code()),
+                    "{text}"
+                );
+                assert!(seen.insert(text), "{issue:?} shares its text");
+                let saved = area_save_failed_in(lang, &vendor(issue.vendor_code()));
+                assert!(saved.contains(area_error_in(lang, &vendor(issue.vendor_code()))));
+            }
+            // Any other vendor code stays the plain error kind.
+            assert_eq!(
+                area_read_failed_in(lang, &vendor("2003")),
+                fmt1(
+                    lang,
+                    Key::AreaReadFailed,
+                    "{error}",
+                    tr(lang, Key::ErrVendor)
+                )
+            );
+        }
     }
 
     #[test]

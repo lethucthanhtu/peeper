@@ -376,6 +376,10 @@ menu appears only when the camera reports an area.
   changes stay in the editor so that you can try again. **Cancel** closes the editor without
   saving.
 
+If Peeper cannot read the area, **Couldn't read the detection area** says why, for
+example "an area row is wider than the grid". The reason is also in `logs/bridge-ezviz.log`
+(the `motion area reply` line, with counts only); share that line when you report it.
+
 EZVIZ and Imou cameras can be edited. A LAN camera can only show its area ("This camera only
 lets Peeper read its area."), unless the same camera is also in a signed-in EZVIZ or Imou
 account; Peeper then edits it through that account.

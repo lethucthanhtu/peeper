@@ -959,7 +959,6 @@ async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
     let area = api.motion_area(&s, "FAKE0001").await.unwrap();
     assert_eq!((area.width, area.height), (4, 3));
     assert_eq!(area.rows, [15, 0, 9]);
-    assert_eq!(area.raw, "15,0,9");
     api.set_motion_area(&s, "FAKE0001", "1,2,3").await.unwrap();
     server.verify().await;
 
@@ -973,7 +972,8 @@ async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
     }
     assert!(server.received_requests().await.unwrap().is_empty());
 
-    // A reply that does not add up is a protocol error, never a guessed area.
+    // A reply that does not add up is refused with the reason as the vendor code, never a
+    // guessed area.
     Mock::given(method("POST"))
         .and(path("/api/device/queryMotionDetectArea"))
         .respond_with(reply(json!({
@@ -984,7 +984,7 @@ async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
         .await;
     assert!(matches!(
         api.motion_area(&s, "FAKE0001").await,
-        Err(ApiError::Protocol(_))
+        Err(ApiError::Vendor { code }) if code == "area:maskCount"
     ));
 
     // Offline maps cleanly on both calls.
@@ -1036,7 +1036,6 @@ async fn sensitivity_and_motion_area_read_the_variant_shapes() {
     let area = api.motion_area(&s, "FAKE0001").await.unwrap();
     assert_eq!((area.width, area.height), (4, 2));
     assert_eq!(area.rows, [15, 1]);
-    assert_eq!(area.raw, "15,1");
     server.verify().await;
 }
 
