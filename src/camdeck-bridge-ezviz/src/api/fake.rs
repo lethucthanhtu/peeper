@@ -14,7 +14,7 @@ use camdeck_bridge::proto::methods::SecretValue;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
-use super::wire::{motion_area_string, parse_motion_area};
+use super::wire::parse_motion_area;
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudControls,
     CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState,
@@ -561,7 +561,6 @@ impl FakeApi {
                             width: *w,
                             height: *h,
                             rows: rows.clone(),
-                            raw: motion_area_string(rows),
                         },
                     )
                 })
@@ -1246,7 +1245,7 @@ impl CloudApi for FakeApi {
                 "data": {"width": cur.width, "height": cur.height, "area": area}
             });
             let new = parse_motion_area(&body)
-                .ok_or_else(|| ApiError::Protocol("bad motion area".into()))?;
+                .map_err(|_| ApiError::Protocol("bad motion area".into()))?;
             st.motion_area.insert(serial.to_string(), new);
             Ok(())
         })

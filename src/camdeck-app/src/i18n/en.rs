@@ -653,6 +653,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaSaved => "Saved to the camera.",
         Key::AreaReadFailed => "Couldn't read the detection area: {error}",
         Key::AreaSaveFailed => "Couldn't save: {error}. The camera keeps its previous area.",
+        Key::AreaIssueNoGrid => "the cloud reply has no area grid",
+        Key::AreaIssueGridSize => "the cloud reported an invalid grid size",
+        Key::AreaIssueNotMasks => "the area data is in a format Peeper doesn't understand",
+        Key::AreaIssueMaskCount => "the number of area rows doesn't match the grid height",
+        Key::AreaIssueMaskTooWide => "an area row is wider than the grid",
         Key::AreaEmptyWarn => "No cells marked: the camera won't alert on motion.",
         Key::AreaNoPicture => "No picture yet: the grid is shown on a blank frame.",
 

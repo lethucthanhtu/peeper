@@ -598,8 +598,12 @@ impl Controls {
             return area_result(&after);
         }
         // The camera kept something else: put the original back so nothing is half-applied.
-        // If that write fails too, say so instead of claiming the old area is back.
-        match self.write_area(accounts, serial, before.raw.clone()).await {
+        // If that write fails too, say so instead of claiming the old area is back. The old
+        // masks go back in the same canonical form as every other write.
+        match self
+            .write_area(accounts, serial, motion_area_string(&before.rows))
+            .await
+        {
             Ok(()) => Err(rpc_err(&ApiError::Protocol(AREA_RESTORED.into()))),
             Err(e) => {
                 crate::log::log(

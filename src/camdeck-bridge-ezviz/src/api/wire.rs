@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+use camdeck_bridge::proto::codes::AreaReadIssue;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde_json::Value;
@@ -588,35 +589,33 @@ fn area_holder(v: &Value, depth: usize) -> Option<serde_json::Map<String, Value>
         .find_map(|(_, inner)| area_holder(inner, depth + 1))
 }
 
-/// The masks of `area` and the text to send back when it must be restored: a string of
-/// masks separated by commas, semicolons or whitespace, or a list of numbers or numeric
-/// strings.
-fn area_masks(v: &Value) -> Option<(Vec<u64>, String)> {
+/// The masks of `area`: a string of masks separated by commas, semicolons or whitespace, or
+/// a list of numbers or numeric strings. A string wrapped in JSON quotes (encoded twice) is
+/// unwrapped first; no real reply has shown that, but the logged shape cannot rule it out.
+fn area_masks(v: &Value) -> Option<Vec<u64>> {
     match v {
         Value::String(s) => {
-            let masks = s
+            let trimmed = s.trim();
+            let inner = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"')
+            {
+                serde_json::from_str::<String>(trimmed).ok()?
+            } else {
+                trimmed.to_string()
+            };
+            inner
                 .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
                 .filter(|p| !p.is_empty())
                 .map(|p| p.parse::<u64>().ok())
-                .collect::<Option<Vec<u64>>>()?;
-            Some((masks, s.clone()))
+                .collect()
         }
-        Value::Array(items) => {
-            let masks = items
-                .iter()
-                .map(|i| match i {
-                    Value::Number(n) => n.as_u64(),
-                    Value::String(s) => s.trim().parse().ok(),
-                    _ => None,
-                })
-                .collect::<Option<Vec<u64>>>()?;
-            let raw = masks
-                .iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
-            Some((masks, raw))
-        }
+        Value::Array(items) => items
+            .iter()
+            .map(|i| match i {
+                Value::Number(n) => n.as_u64(),
+                Value::String(s) => s.trim().parse().ok(),
+                _ => None,
+            })
+            .collect(),
         _ => None,
     }
 }
@@ -624,29 +623,86 @@ fn area_masks(v: &Value) -> Option<(Vec<u64>, String)> {
 /// Parses the grid from `queryMotionDetectArea`: `width`, `height` and `area` (the row
 /// masks), in the body or a wrapper such as `data`, with a few alternative key names. Strict
 /// about the grid itself: `area` must be exactly `height` decimal masks that fit in `width`
-/// bits, or the reply is refused so that nothing is ever written from a misread area.
-pub(crate) fn parse_motion_area(body: &Value) -> Option<super::CloudArea> {
-    let data = area_holder(body, 0)?;
-    let width = key_ci(&data, &WIDTH_KEYS).and_then(as_i64)?;
-    let height = key_ci(&data, &HEIGHT_KEYS).and_then(as_i64)?;
-    if !(1..=MOTION_AREA_MAX).contains(&width) || !(1..=MOTION_AREA_MAX).contains(&height) {
-        return None;
+/// bits, or the reply is refused, with the reason, so that nothing is ever written from a
+/// misread area.
+pub(crate) fn parse_motion_area(body: &Value) -> Result<super::CloudArea, AreaReadIssue> {
+    let data = area_holder(body, 0).ok_or(AreaReadIssue::NoGrid)?;
+    let size = |keys: &[&str]| {
+        key_ci(&data, keys)
+            .and_then(as_i64)
+            .filter(|n| (1..=MOTION_AREA_MAX).contains(n))
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or(AreaReadIssue::GridSize)
+    };
+    let (width, height) = (size(&WIDTH_KEYS)?, size(&HEIGHT_KEYS)?);
+    let area = key_ci(&data, &AREA_KEYS).ok_or(AreaReadIssue::NoGrid)?;
+    let masks = area_masks(area).ok_or(AreaReadIssue::NotMasks)?;
+    if masks.len() != usize::from(height) {
+        return Err(AreaReadIssue::MaskCount);
     }
-    let (masks, raw) = area_masks(key_ci(&data, &AREA_KEYS)?)?;
     let limit = (1u64 << width) - 1;
     let rows = masks
         .into_iter()
         .map(|m| u32::try_from(m).ok().filter(|_| m <= limit))
-        .collect::<Option<Vec<u32>>>()?;
-    if i64::try_from(rows.len()).ok()? != height {
-        return None;
-    }
-    Some(super::CloudArea {
-        width: u8::try_from(width).ok()?,
-        height: u8::try_from(height).ok()?,
+        .collect::<Option<Vec<u32>>>()
+        .ok_or(AreaReadIssue::MaskTooWide)?;
+    Ok(super::CloudArea {
+        width,
+        height,
         rows,
-        raw,
     })
+}
+
+/// What a `queryMotionDetectArea` reply holds, for the diagnostic log line: the grid size,
+/// how many row masks `area` has, the bit length of the widest one and which characters the
+/// area text uses. Counts and character classes only, never a mask value.
+pub(crate) fn motion_area_stats(body: &Value) -> Value {
+    let Some(data) = area_holder(body, 0) else {
+        return serde_json::json!({ "grid": false });
+    };
+    let area = key_ci(&data, &AREA_KEYS);
+    let text = area.and_then(Value::as_str).map(str::trim);
+    let chars = text.map(|t| {
+        if t.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+            "digits"
+        } else if t
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b",; \"".contains(&b))
+        {
+            "digitsAndSeparators"
+        } else if t
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() || b",; ".contains(&b))
+        {
+            "hex"
+        } else {
+            "other"
+        }
+    });
+    let masks = area.and_then(area_masks);
+    serde_json::json!({
+        "grid": true,
+        "width": key_ci(&data, &WIDTH_KEYS).and_then(as_i64),
+        "height": key_ci(&data, &HEIGHT_KEYS).and_then(as_i64),
+        "areaType": area.map(json_type),
+        "areaLen": text.map(str::len).or_else(|| area.and_then(Value::as_array).map(Vec::len)),
+        "areaChars": chars,
+        "masks": masks.as_ref().map(Vec::len),
+        "maxMaskBits": masks
+            .as_ref()
+            .map(|m| m.iter().map(|v| 64 - v.leading_zeros()).max().unwrap_or(0)),
+    })
+}
+
+fn json_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
 }
 
 /// The `area` form value for `configMotionDetectArea`: decimal row masks joined by commas.
@@ -1115,83 +1171,171 @@ mod tests {
                 .unwrap();
         assert_eq!((a.width, a.height), (22, 2));
         assert_eq!(a.rows, [4_194_303, 1]);
-        assert_eq!(a.raw, "4194303, 1");
         // Numbers given as strings are accepted, like other legacy calls.
-        assert!(parse_motion_area(&json!({"width": "2", "height": "1", "area": "3"})).is_some());
-        for bad in [
-            json!({"data": {"width": 2, "height": 2, "area": "3"}}),
-            json!({"data": {"width": 2, "height": 1, "area": "4"}}),
-            json!({"data": {"width": 2, "height": 1, "area": "x"}}),
-            json!({"data": {"width": 0, "height": 1, "area": "0"}}),
-            json!({"data": {"width": 33, "height": 1, "area": "0"}}),
-            json!({"data": {"width": 2, "height": 1}}),
-        ] {
-            assert_eq!(parse_motion_area(&bad), None, "{bad}");
-        }
+        assert!(parse_motion_area(&json!({"width": "2", "height": "1", "area": "3"})).is_ok());
         assert_eq!(motion_area_string(&[3, 0, 1]), "3,0,1");
     }
 
     #[test]
     fn motion_area_is_found_in_every_plausible_shape() {
-        for (name, body) in [
+        let small = (4, 2, vec![15, 1]);
+        let wide = (22, 2, vec![4_194_303, 1]);
+        for (name, body, (width, height, rows)) in [
             (
                 "data wrapper",
                 json!({"meta": {"code": 200}, "data": {"width": 4, "height": 2, "area": "15,1"}}),
+                small.clone(),
             ),
-            ("flat", json!({"width": 4, "height": 2, "area": "15,1"})),
+            (
+                "flat",
+                json!({"width": 4, "height": 2, "area": "15,1"}),
+                small.clone(),
+            ),
             (
                 "other wrapper",
                 json!({"result": {"width": 4, "height": 2, "area": "15,1"}}),
+                small.clone(),
             ),
             (
                 "double wrapper",
                 json!({"meta": {"code": 200}, "data": {"info": {"width": 4, "height": 2, "area": "15,1"}}}),
+                small.clone(),
             ),
             (
                 "json string wrapper",
                 json!({"data": "{\"width\":4,\"height\":2,\"area\":\"15,1\"}"}),
+                small.clone(),
             ),
             (
                 "list of masks",
                 json!({"data": {"width": 4, "height": 2, "area": [15, 1]}}),
+                small.clone(),
             ),
             (
                 "list of string masks",
                 json!({"data": {"width": 4, "height": 2, "area": ["15", "1"]}}),
+                small.clone(),
             ),
             (
                 "other separators",
                 json!({"data": {"width": 4, "height": 2, "area": "15; 1"}}),
+                small.clone(),
             ),
             (
                 "case and names",
                 json!({"data": {"Columns": "4", "Rows": 2, "AreaData": "15,1"}}),
+                small.clone(),
+            ),
+            (
+                // The key names and JSON types the owner's bridge log recorded.
+                "logged shape with resultCode and resultDes",
+                json!({"data": {"width": 22, "height": 2, "area": "4194303,1"}, "resultCode": "200", "resultDes": "ok"}),
+                wide.clone(),
+            ),
+            (
+                // Not seen in a real reply; tolerated because the log cannot rule it out.
+                "area string with JSON quotes",
+                json!({"data": {"width": 22, "height": 2, "area": "\"4194303,1\""}, "resultCode": "200"}),
+                wide.clone(),
             ),
         ] {
-            let a = parse_motion_area(&body).unwrap_or_else(|| panic!("{name}"));
-            assert_eq!((a.width, a.height), (4, 2), "{name}");
-            assert_eq!(a.rows, [15, 1], "{name}");
+            let a = parse_motion_area(&body).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((a.width, a.height), (width, height), "{name}");
+            assert_eq!(a.rows, rows, "{name}");
         }
-        // The restore text keeps the cloud's own string, or a canonical join for a list.
-        let raw = parse_motion_area(&json!({"data": {"width": 4, "height": 2, "area": "15; 1"}}));
-        assert_eq!(raw.unwrap().raw, "15; 1");
-        let list = parse_motion_area(&json!({"data": {"width": 4, "height": 2, "area": [15, 1]}}));
-        assert_eq!(list.unwrap().raw, "15,1");
     }
 
     #[test]
-    fn motion_area_keeps_refusing_a_grid_that_does_not_add_up() {
-        for bad in [
-            json!({"data": {"width": 4, "height": 2, "area": [15]}}),
-            json!({"data": {"width": 4, "height": 1, "area": [16]}}),
-            json!({"data": {"width": 4, "height": 1, "area": [-1]}}),
-            json!({"data": {"width": 4, "height": 1, "area": [1.5]}}),
-            json!({"data": {"width": 4, "height": 1, "area": {"a": 1}}}),
-            json!({"data": {"width": 4, "height": 1, "area": ""}}),
-            json!({"meta": {"code": 200}}),
-            Value::Null,
+    fn motion_area_refusals_name_the_reason() {
+        use AreaReadIssue::*;
+        for (bad, why) in [
+            (json!({"meta": {"code": 200}}), NoGrid),
+            (Value::Null, NoGrid),
+            (json!({"data": {"width": 2, "height": 1}}), NoGrid),
+            (
+                json!({"data": {"width": 0, "height": 1, "area": "0"}}),
+                GridSize,
+            ),
+            (
+                json!({"data": {"width": 33, "height": 1, "area": "0"}}),
+                GridSize,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 99, "area": "0"}}),
+                GridSize,
+            ),
+            (
+                json!({"data": {"width": "x", "height": 1, "area": "0"}}),
+                GridSize,
+            ),
+            (
+                json!({"data": {"width": 2, "height": 1, "area": "x"}}),
+                NotMasks,
+            ),
+            (
+                json!({"data": {"width": 22, "height": 1, "area": "3fffff"}}),
+                NotMasks,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 1, "area": [-1]}}),
+                NotMasks,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 1, "area": [1.5]}}),
+                NotMasks,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 1, "area": {"a": 1}}}),
+                NotMasks,
+            ),
+            (
+                json!({"data": {"width": 2, "height": 2, "area": "3"}}),
+                MaskCount,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 2, "area": [15]}}),
+                MaskCount,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 1, "area": ""}}),
+                MaskCount,
+            ),
+            (
+                json!({"data": {"width": 2, "height": 1, "area": "4"}}),
+                MaskTooWide,
+            ),
+            (
+                json!({"data": {"width": 4, "height": 1, "area": [16]}}),
+                MaskTooWide,
+            ),
+            // A 22-column row left-aligned in 32 bits.
+            (
+                json!({"data": {"width": 22, "height": 1, "area": "4294966272"}}),
+                MaskTooWide,
+            ),
         ] {
-            assert_eq!(parse_motion_area(&bad), None, "{bad}");
+            assert_eq!(parse_motion_area(&bad).map(|_| ()), Err(why), "{bad}");
         }
+    }
+
+    #[test]
+    fn motion_area_stats_count_without_values() {
+        let s = motion_area_stats(
+            &json!({"data": {"width": 22, "height": 18, "area": "4194303,1,4294966272"}, "resultCode": "200"}),
+        );
+        assert_eq!(
+            s,
+            json!({"grid": true, "width": 22, "height": 18, "areaType": "string", "areaLen": 20,
+                   "areaChars": "digits", "masks": 3, "maxMaskBits": 32})
+        );
+        let hex = motion_area_stats(&json!({"width": 22, "height": 1, "area": "3fffff"}));
+        assert_eq!(hex["areaChars"], "hex");
+        assert_eq!(hex["masks"], Value::Null);
+        assert_eq!(
+            motion_area_stats(&json!({"data": {}})),
+            json!({"grid": false})
+        );
+        // No mask value ever reaches the line.
+        assert!(!s.to_string().contains("4194303"));
     }
 }

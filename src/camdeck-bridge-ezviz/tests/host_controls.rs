@@ -430,9 +430,15 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
         })
         .collect();
     assert_eq!(restores.len(), before + 2);
+    let canonical = stored
+        .rows
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     assert_eq!(
         restores.last().unwrap(),
-        &stored.raw,
+        &canonical,
         "the last write restores the original area"
     );
 
@@ -448,8 +454,8 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
     );
     assert_eq!(writes(&api), before + 2, "the restore was attempted");
     assert_eq!(
-        api.motion_area_state("FAKE0000001").unwrap().raw,
-        stored.raw
+        api.motion_area_state("FAKE0000001").unwrap().rows,
+        stored.rows
     );
 
     // A failing read means no write at all.
@@ -457,4 +463,11 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
     api.fail_controls("2003");
     assert!(areas.set(want).await.is_err());
     assert_eq!(writes(&api), before);
+
+    // An unreadable area reaches the app with its reason as the vendor code (§8.1).
+    api.fail_controls("area:maskTooWide");
+    assert!(matches!(
+        areas.get().await,
+        Err(Error::Vendor { code, .. }) if code == "area:maskTooWide"
+    ));
 }

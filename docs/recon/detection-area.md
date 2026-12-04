@@ -24,12 +24,12 @@ partial on our side.
 
 | Item | Status |
 |---|---|
-| Read: `POST /api/device/queryMotionDetectArea`, form `subSerial`, `channelNo=1` | taken from EZVIZ Studio's legacy call; not confirmed against a real reply |
-| Reply: `data.{width, height, area}`, where `area` holds `height` comma-separated decimal row masks | **not confirmed.** The first release read exactly this shape and the owner's install answered `unreadable motion area response`, so the real shape differs. The parser now looks for `width`/`height`/`area` in the body or a wrapper (`data`, `result`, ...), accepts a few alternative key names and `area` as a string of masks (comma, semicolon or space separated) or a list of numbers, and still refuses any area that is not exactly `height` masks that fit in `width` bits. Best-effort until a real reply is seen. |
+| Read: `POST /api/device/queryMotionDetectArea`, form `subSerial`, `channelNo=1` | taken from EZVIZ Studio's legacy call; **not confirmed against a real reply** (shape log shows only key names and JSON types) |
+| Reply: `data.{width, height, area}`, where `area` holds `height` comma-separated decimal row masks | **not confirmed.** The shape log records `{data:{area:string,height:int,width:int},resultCode:string,resultDes:string}` at HTTP 200, code 200. The parser now handles this exact wrapper shape, `resultCode`/`resultDes` siblings, and double-encoded JSON strings in `area`. Still refuses any area that is not exactly `height` masks that fit in `width` bits. The double-encoding hypothesis cannot be confirmed from the log (both normal and double-encoded strings appear as `string`). |
 | Unreadable reply | The bridge log (`logs/bridge-ezviz.log`) gets a warn `unreadable cloud response` (call `motion area`) or `cloud call refused`, with the HTTP status, the vendor code and the key names and JSON types of the reply (never a value). Use that line to teach the parser the real shape. |
 | Write: `POST /api/device/configMotionDetectArea`, form `subSerial`, `channelNo=1`, `area` | verified (Studio) |
 | The left column is the most significant bit of each row mask | assumed (it matches Imou and the ONVIF bit order) |
-| Typical grid is 22 x 18 | assumed (seen in Studio's UI, not on every model) |
+| Typical grid is 22 x 18 | **assumed** (seen in Studio's UI; not confirmed by a real reply) |
 | Offered when `supportExt` key 61 (sensitivity) is present | assumed (no separate area key has been found) |
 | Error 2009 means the device is offline | verified (same code as the other legacy calls) |
 
