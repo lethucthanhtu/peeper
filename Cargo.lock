@@ -1006,9 +1006,14 @@ dependencies = [
 name = "camdeck-mobile"
 version = "0.3.0"
 dependencies = [
+ "camdeck-bridge",
+ "camdeck-bridge-ezviz",
+ "camdeck-bridge-imou",
  "camdeck-config",
  "camdeck-core",
  "camdeck-lan",
+ "camdeck-media",
+ "futures",
  "rustls",
  "secrecy",
  "tempfile",
