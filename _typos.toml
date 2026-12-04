@@ -3,6 +3,7 @@
 extend-exclude = [
     "*.ulaw",
     "*.html",
+    "docs/design/redesign/",
     "docs/recon/",
     "docs/reviews/",
     "docs/spikes/",
