@@ -28,6 +28,7 @@ switch to English under [Settings](#settings).
 - [Gamepad](#gamepad)
 - [Local detection](#local-detection)
 - [Eco mode](#eco-mode)
+- [AI agents (MCP)](#ai-agents-mcp)
 - [Settings](#settings)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
@@ -538,6 +539,16 @@ Cloud alarms from EZVIZ and Imou are not affected, and Windows notifications kee
 If you keep Peeper on a second screen as a wall display, turn Eco mode off: a window you are
 not typing in counts as not in focus.
 
+## AI agents (MCP)
+
+Peeper can let an AI app such as Claude Code, Claude Desktop or Cursor look at your cameras and,
+if you allow it, control Peeper. It is off by default. Turn it on in **Settings > Advanced**:
+**Allow AI agents (MCP)** gives read-only tools (camera list, pictures, alarms, status) and **Let
+AI agents control Peeper** adds actions (open a camera, layout, recording, Eco mode, detection,
+PTZ). Only programs running as your Windows user can connect, and there is no network port.
+Pictures an agent asks for go to the AI app you connected. Setup steps for each AI app are in
+[Peeper and AI agents](mcp.md).
+
 ## Settings
 
 Open **Settings** from the toolbar. Sections are listed in the left sidebar (**Appearance**,
@@ -559,6 +570,8 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | | **Check for updates once a day** | On by default. See [About and updates](#about-and-updates). |
 | | **About Peeper...** | Opens the About dialog. |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
+| | **Allow AI agents (MCP)** | Off by default. Lets a connected AI app read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). |
+| | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Data folder** | Shows where Peeper keeps its data. |

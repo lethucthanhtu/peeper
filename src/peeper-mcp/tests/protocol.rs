@@ -1,6 +1,8 @@
 //! MCP protocol tests: a real rmcp client talks to `PeeperMcp` over in-memory stdio, and the server
 //! reaches a fake Peeper over an in-memory "pipe". No camera, pipe or network is involved.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
+
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- AI agents (MCP, ADR-0035): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude Code,
+  Claude Desktop, Cursor and other MCP apps use the running Peeper. Off by default: **Settings** ->
+  **Advanced** -> **Allow AI agents (MCP)** turns on read-only tools (status, cameras, snapshot,
+  recent alarms with pictures, Eco mode, update status) and **Let AI agents control Peeper** adds
+  actions (open a camera, layout and page, recording, Eco mode, local detection, PTZ move and
+  presets). Only your Windows user can connect, over a local named pipe; there is no network
+  port. Peeper shows when an agent is connected and logs the tool name of every call, nothing
+  else. Setup for each app is in `docs/mcp.md`.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

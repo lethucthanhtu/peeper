@@ -262,7 +262,7 @@ enum Plan {
     Act {
         msgs: Vec<Msg>,
         reply: Reply,
-        later: Option<(Duration, Msg)>,
+        later: Option<Box<(Duration, Msg)>>,
     },
     Layout {
         grid: Option<Grid>,
@@ -306,7 +306,8 @@ pub fn handle(app: &mut CamDeckApp, job: Job) {
             later,
         } => {
             app.dispatch(msgs);
-            if let Some((delay, msg)) = later {
+            if let Some(after) = later {
+                let (delay, msg) = *after;
                 app.rt.post_after(delay, msg);
             }
             let _ = reply.send(Ok(answer));
@@ -547,10 +548,10 @@ fn plan(state: &AppState, tiles: &dyn TileSource, call: Call) -> Plan {
             Plan::Act {
                 msgs: vec![Msg::Ptz(id.clone(), PtzCmd::Move(v))],
                 reply: done(format!("Moving for {ms} ms, then stopping.")),
-                later: Some((
+                later: Some(Box::new((
                     Duration::from_millis(u64::from(ms)),
                     Msg::Ptz(id, PtzCmd::Stop),
-                )),
+                ))),
             }
         }
         Call::PtzGoto { camera, preset } => {
@@ -919,7 +920,7 @@ mod tests {
             panic!("one move message");
         };
         assert_eq!(v.pan, 1.0, "the speed is clamped");
-        let (delay, stop) = later.unwrap();
+        let (delay, stop) = *later.unwrap();
         assert_eq!(delay, Duration::from_millis(u64::from(MAX_PTZ_MS)));
         assert!(
             matches!(stop, Msg::Ptz(_, PtzCmd::Stop)),

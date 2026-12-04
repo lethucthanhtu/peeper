@@ -1,5 +1,6 @@
 # Builds Peeper (internal name CamDeck) and lays out every bridge next to peeper.exe, where the app discovers it:
 #   <target>\<profile>\peeper.exe
+#   <target>\<profile>\peeper-mcp.exe                (the stdio MCP server AI apps launch, ADR-0035)
 #   <target>\<profile>\av*.dll, sw*.dll              (the FFmpeg DLLs peeper.exe links against)
 #   <target>\<profile>\bridges\<id>\bridge.toml
 #   <target>\<profile>\bridges\<id>\<exec from bridge.toml>
@@ -22,6 +23,7 @@ $ErrorActionPreference = 'Stop'
 $repo = $camdeckRepo
 Set-Location $repo
 $appExeName = 'peeper.exe'             # [[bin]] name = "peeper" in src\camdeck-app\Cargo.toml
+$mcpExeName = 'peeper-mcp.exe'         # [[bin]] name = "peeper-mcp" in src\peeper-mcp\Cargo.toml
 $bridges = @(Get-CamDeckBridges)
 
 function Invoke-Cargo([string[]]$CargoArgs) {
@@ -43,6 +45,7 @@ if (-not $NoBuild) {
     # reqwest features a bridge turns on (rustls) would also be compiled into peeper.exe. Built
     # alone, peeper.exe stays TLS-free (ADR-0012).
     Invoke-Cargo (@('build') + $profileFlag + @('-p', 'camdeck-app'))
+    Invoke-Cargo (@('build') + $profileFlag + @('-p', 'peeper-mcp'))
     foreach ($b in $bridges) {
         Invoke-Cargo (@('build') + $profileFlag + @('-p', $b.Crate))
         foreach ($h in $b.Helpers) {
@@ -55,8 +58,12 @@ $profileDir = Join-Path $env:CARGO_TARGET_DIR $Profile
 $appExe = Join-Path $profileDir $appExeName
 if (-not (Test-Path -LiteralPath $appExe -PathType Leaf)) { throw "missing $appExe (build first, or drop -NoBuild)" }
 
+$mcpExe = Join-Path $profileDir $mcpExeName
+if (-not (Test-Path -LiteralPath $mcpExe -PathType Leaf)) { throw "missing $mcpExe (build first, or drop -NoBuild)" }
+
 Write-Host "package layout ($Profile):"
 Write-Host "  $appExe"
+Write-Host "  $mcpExe"
 
 # The FFmpeg DLLs peeper.exe links against. Without them Windows refuses to start the exe
 # ("avcodec-63.dll was not found"), so a missing one is an error. Same set as installer.ps1;
