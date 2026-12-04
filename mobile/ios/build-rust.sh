@@ -10,6 +10,8 @@
 #
 #   bash mobile/ios/build-rust.sh              device (arm64) + simulator (arm64)
 #   SIM_X86_64=1 bash mobile/ios/build-rust.sh also an Intel simulator slice
+#   DEVICE_ONLY=1 bash mobile/ios/build-rust.sh    device slice only, about half the compile time
+#                                              (for release builds that never run in a simulator)
 #   PROFILE=debug bash mobile/ios/build-rust.sh   faster, larger, for local work
 set -euo pipefail
 
@@ -37,34 +39,45 @@ if [[ "$PROFILE" == "release" ]]; then
 fi
 
 device_targets=(aarch64-apple-ios)
-sim_targets=(aarch64-apple-ios-sim)
-if [[ "${SIM_X86_64:-0}" == "1" ]]; then
-  sim_targets+=(x86_64-apple-ios)
+sim_targets=()
+if [[ "${DEVICE_ONLY:-0}" != "1" ]]; then
+  sim_targets=(aarch64-apple-ios-sim)
+  if [[ "${SIM_X86_64:-0}" == "1" ]]; then
+    sim_targets+=(x86_64-apple-ios)
+  fi
+fi
+# Kept as one array so an empty simulator list is safe under `set -u` in macOS's bash 3.2.
+all_targets=("${device_targets[@]}")
+if [[ ${#sim_targets[@]} -gt 0 ]]; then
+  all_targets+=("${sim_targets[@]}")
 fi
 
 cd "$ROOT"
 
 echo "==> Rust targets"
-rustup target add "${device_targets[@]}" "${sim_targets[@]}"
+rustup target add "${all_targets[@]}"
 
-for target in "${device_targets[@]}" "${sim_targets[@]}"; do
+for target in "${all_targets[@]}"; do
   echo "==> cargo build ($target)"
   cargo build --locked "${cargo_profile_flag[@]}" -p "$CRATE" --lib --target "$target"
 done
 
 rm -rf "$BUILD"
-mkdir -p "$BUILD/device" "$BUILD/sim" "$BUILD/headers"
+mkdir -p "$BUILD/device" "$BUILD/headers"
 
 # One static library per platform; the simulator may need a fat file for two architectures.
 cp "target/${device_targets[0]}/$profile_dir/lib${LIB}.a" "$BUILD/device/lib${LIB}.a"
-sim_libs=()
-for target in "${sim_targets[@]}"; do
-  sim_libs+=("target/$target/$profile_dir/lib${LIB}.a")
-done
-if [[ ${#sim_libs[@]} -eq 1 ]]; then
-  cp "${sim_libs[0]}" "$BUILD/sim/lib${LIB}.a"
-else
-  lipo -create "${sim_libs[@]}" -output "$BUILD/sim/lib${LIB}.a"
+if [[ ${#sim_targets[@]} -gt 0 ]]; then
+  mkdir -p "$BUILD/sim"
+  sim_libs=()
+  for target in "${sim_targets[@]}"; do
+    sim_libs+=("target/$target/$profile_dir/lib${LIB}.a")
+  done
+  if [[ ${#sim_libs[@]} -eq 1 ]]; then
+    cp "${sim_libs[0]}" "$BUILD/sim/lib${LIB}.a"
+  else
+    lipo -create "${sim_libs[@]}" -output "$BUILD/sim/lib${LIB}.a"
+  fi
 fi
 
 echo "==> UniFFI Swift bindings"
