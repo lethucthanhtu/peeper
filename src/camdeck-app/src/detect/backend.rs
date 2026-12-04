@@ -4,6 +4,8 @@
 //! CPU model next to a GPU one, so a GPU that fails while detecting costs one frame, not the
 //! feature: the engine switches to the CPU once, logs the kind of the error and carries on.
 
+use std::time::{Duration, Instant};
+
 use camdeck_config::model::DetectDevice;
 
 use super::model::{INPUT, Infer};
@@ -21,6 +23,15 @@ pub enum Backend {
 /// How far a GPU output value may be from the CPU's in the self-check: absolute for values near
 /// zero, relative for large ones (boxes are in model pixels, scores in `0..=1`).
 pub const TOLERANCE: f32 = 0.05;
+
+/// In Auto the GPU must take less than this share of the CPU's time for one frame, or the CPU
+/// stays: a slow adapter (software rendering, an old iGPU) is no gain and costs power.
+pub const GPU_MAX_RATIO: f64 = 0.8;
+
+/// Whether a warm GPU run is clearly faster than a warm CPU run on the same input.
+pub fn gpu_is_faster(gpu: Duration, cpu: Duration) -> bool {
+    gpu.as_secs_f64() < cpu.as_secs_f64() * GPU_MAX_RATIO
+}
 
 /// The CPU engine, plus the GPU one when it is in use.
 pub struct Engine {
@@ -137,9 +148,23 @@ fn self_check(gpu: &mut dyn Infer, cpu: &mut dyn Infer, compare: bool) -> Result
     Ok(())
 }
 
+/// Times one run of each model on the check input, after the self-check has warmed both up.
+/// `None` when either run fails.
+fn time_both(gpu: &mut dyn Infer, cpu: &mut dyn Infer) -> Option<(Duration, Duration)> {
+    let input = check_input();
+    let mut time = |m: &mut dyn Infer| {
+        let t = Instant::now();
+        m.run(&input).ok().map(|_| t.elapsed())
+    };
+    let g = time(gpu)?;
+    let c = time(cpu)?;
+    Some((g, c))
+}
+
 /// Picks the engine for `device`. `gpu` builds the GPU model and is not called for
-/// [`DetectDevice::Cpu`]. Auto checks the GPU output against the CPU's; Gpu only checks that the
-/// output is usable. Either way, a GPU that fails to load or to pass falls back to the CPU.
+/// [`DetectDevice::Cpu`]. Auto checks the GPU output against the CPU's and keeps the CPU unless
+/// the GPU is clearly faster ([`gpu_is_faster`]); Gpu only checks that the output is usable.
+/// Either way, a GPU that fails to load or to pass falls back to the CPU.
 pub fn choose(
     device: DetectDevice,
     cpu: Box<dyn Infer>,
@@ -161,13 +186,28 @@ pub fn choose(
             return Engine::cpu(cpu);
         }
     };
-    match self_check(g.as_mut(), cpu.as_mut(), device == DetectDevice::Auto) {
-        Ok(()) => Engine::gpu(g, cpu),
-        Err(why) => {
-            tracing::warn!(%why, "GPU detection failed its self-check; using the CPU");
-            Engine::cpu(cpu)
+    let auto = device == DetectDevice::Auto;
+    if let Err(why) = self_check(g.as_mut(), cpu.as_mut(), auto) {
+        tracing::warn!(%why, "GPU detection failed its self-check; using the CPU");
+        return Engine::cpu(cpu);
+    }
+    if auto {
+        let Some((gpu_t, cpu_t)) = time_both(g.as_mut(), cpu.as_mut()) else {
+            tracing::warn!("GPU detection failed its timing run; using the CPU");
+            return Engine::cpu(cpu);
+        };
+        let faster = gpu_is_faster(gpu_t, cpu_t);
+        tracing::info!(
+            gpu_ms = gpu_t.as_secs_f64() * 1000.0,
+            cpu_ms = cpu_t.as_secs_f64() * 1000.0,
+            faster,
+            "GPU against CPU speed"
+        );
+        if !faster {
+            return Engine::cpu(cpu);
         }
     }
+    Engine::gpu(g, cpu)
 }
 
 #[cfg(test)]
@@ -179,19 +219,26 @@ mod tests {
 
     const LEN: usize = 3549 * 85;
 
-    /// Returns `value` everywhere, or fails; counts its calls.
+    /// Returns `value` everywhere after `delay`, or fails; counts its calls.
     struct Fake {
         value: f32,
         fail: bool,
+        delay: Duration,
         calls: Arc<AtomicUsize>,
     }
 
     impl Fake {
         fn ok(value: f32) -> (Box<dyn Infer>, Arc<AtomicUsize>) {
+            Fake::slow(value, 0)
+        }
+
+        /// Takes `ms` milliseconds per run: a CPU the GPU can be measured against.
+        fn slow(value: f32, ms: u64) -> (Box<dyn Infer>, Arc<AtomicUsize>) {
             let calls = Arc::new(AtomicUsize::new(0));
             let f = Fake {
                 value,
                 fail: false,
+                delay: Duration::from_millis(ms),
                 calls: Arc::clone(&calls),
             };
             (Box::new(f), calls)
@@ -201,6 +248,7 @@ mod tests {
             Box::new(Fake {
                 value: 0.0,
                 fail: true,
+                delay: Duration::ZERO,
                 calls: Arc::default(),
             })
         }
@@ -209,6 +257,7 @@ mod tests {
     impl Infer for Fake {
         fn run(&mut self, _: &[f32]) -> anyhow::Result<Vec<f32>> {
             self.calls.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(self.delay);
             anyhow::ensure!(!self.fail, "device removed");
             Ok(vec![self.value; LEN])
         }
@@ -247,13 +296,65 @@ mod tests {
     }
 
     #[test]
-    fn auto_uses_a_gpu_that_agrees_with_the_cpu() {
-        let (cpu, _) = Fake::ok(0.5);
+    fn auto_uses_a_gpu_that_agrees_with_the_cpu_and_is_faster() {
+        let (cpu, _) = Fake::slow(0.5, 40);
         let (gpu, _) = Fake::ok(0.51);
         let mut e = choose(DetectDevice::Auto, cpu, || Ok(gpu));
         assert_eq!(e.backend(), Backend::Gpu);
         assert!(e.run(&input()).is_ok());
         assert_eq!(e.backend(), Backend::Gpu);
+    }
+
+    #[test]
+    fn auto_keeps_the_cpu_when_the_gpu_is_not_clearly_faster() {
+        // As fast as the CPU: no gain.
+        let (cpu, _) = Fake::slow(0.5, 20);
+        let (gpu, _) = Fake::slow(0.5, 20);
+        let e = choose(DetectDevice::Auto, cpu, || Ok(gpu));
+        assert_eq!(e.backend(), Backend::Cpu);
+        // Slower than the CPU: a software adapter.
+        let (cpu, _) = Fake::ok(0.5);
+        let (gpu, _) = Fake::slow(0.5, 20);
+        let e = choose(DetectDevice::Auto, cpu, || Ok(gpu));
+        assert_eq!(e.backend(), Backend::Cpu);
+    }
+
+    #[test]
+    fn auto_times_one_warm_run_of_each_after_the_self_check() {
+        let (cpu, cpu_calls) = Fake::slow(0.5, 40);
+        let (gpu, gpu_calls) = Fake::ok(0.5);
+        choose(DetectDevice::Auto, cpu, || Ok(gpu));
+        // The self-check run, then the timed one: the same input, both warm.
+        assert_eq!(gpu_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(cpu_calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn auto_falls_back_when_a_timing_run_fails() {
+        // Fine for the self-check run, then fails.
+        let (cpu, _) = Fake::slow(0.5, 40);
+        let e = choose(DetectDevice::Auto, cpu, || Ok(Box::new(Dying { ok: 1 })));
+        assert_eq!(e.backend(), Backend::Cpu);
+    }
+
+    #[test]
+    fn gpu_mode_forces_the_gpu_even_when_it_is_slower() {
+        let (cpu, cpu_calls) = Fake::ok(0.5);
+        let (gpu, _) = Fake::slow(0.5, 20);
+        let e = choose(DetectDevice::Gpu, cpu, || Ok(gpu));
+        assert_eq!(e.backend(), Backend::Gpu);
+        assert_eq!(cpu_calls.load(Ordering::Relaxed), 0, "no timing in Gpu mode");
+    }
+
+    #[test]
+    fn the_gpu_must_take_under_four_fifths_of_the_cpu_time() {
+        let ms = Duration::from_millis;
+        assert!(gpu_is_faster(ms(5), ms(34)));
+        assert!(gpu_is_faster(ms(79), ms(100)));
+        assert!(!gpu_is_faster(ms(81), ms(100)));
+        assert!(!gpu_is_faster(ms(100), ms(100)));
+        assert!(!gpu_is_faster(ms(120), ms(100)));
+        assert!(!gpu_is_faster(ms(1), Duration::ZERO));
     }
 
     #[test]

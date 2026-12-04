@@ -55,8 +55,11 @@ uuid.workspace = true
 windows = { workspace = true, features = [
     "AI_MachineLearning",
     "Data_Xml_Dom",
+    "Devices_Display_Core",
     "Foundation",
     "Foundation_Collections",
+    "Foundation_Numerics",
+    "Graphics",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Globalization",

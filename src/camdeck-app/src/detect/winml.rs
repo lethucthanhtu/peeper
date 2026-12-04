@@ -10,9 +10,29 @@ use windows::AI::MachineLearning::{
     LearningModel, LearningModelBinding, LearningModelDevice, LearningModelDeviceKind,
     LearningModelSession, TensorFloat,
 };
+use windows::Devices::Display::Core::DisplayAdapter;
 use windows::core::{HSTRING, Interface as _};
 
 use super::model::{INPUT, Infer};
+
+/// PCI vendor id of Microsoft. Only Microsoft's own software adapters carry it: the WARP
+/// rasteriser and the Basic Render Driver (also what a VM without GPU passthrough shows).
+const MICROSOFT_VENDOR: u32 = 0x1414;
+
+/// Whether an adapter with this PCI vendor id is a software renderer.
+fn is_software_vendor(vendor: u32) -> bool {
+    vendor == MICROSOFT_VENDOR
+}
+
+/// Whether the DirectX device Windows ML picked is a software adapter. Failing to find out
+/// counts as "no": the speed check of Auto still catches a slow adapter.
+fn is_software(device: &LearningModelDevice) -> bool {
+    device
+        .AdapterId()
+        .and_then(DisplayAdapter::FromId)
+        .and_then(|a| a.PciVendorId())
+        .is_ok_and(is_software_vendor)
+}
 
 /// YOLOX on the GPU. Holds the Windows ML session; `run` blocks until the GPU is done.
 pub struct WinMlModel {
@@ -23,8 +43,10 @@ pub struct WinMlModel {
 
 impl WinMlModel {
     /// Loads the model on the high-performance DirectX adapter. Fails when Windows ML or a
-    /// DirectX 12 adapter is missing, or the model uses something it cannot run.
-    pub fn load(path: &Path) -> anyhow::Result<Self> {
+    /// DirectX 12 adapter is missing, or the model uses something it cannot run. With
+    /// `reject_software`, a software adapter (WARP) is an error too: it works but is slower
+    /// than the CPU path, so Auto does not want it.
+    pub fn load(path: &Path, reject_software: bool) -> anyhow::Result<Self> {
         let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let model = LearningModel::LoadFromFilePath(&HSTRING::from(abs.as_os_str()))
             .context("Windows ML could not load the model")?;
@@ -32,6 +54,9 @@ impl WinMlModel {
         let output = model.OutputFeatures()?.GetAt(0)?.Name()?;
         let device = LearningModelDevice::Create(LearningModelDeviceKind::DirectXHighPerformance)
             .context("no DirectX device")?;
+        if reject_software && is_software(&device) {
+            anyhow::bail!("the DirectX adapter is a software renderer");
+        }
         let session = LearningModelSession::CreateFromModelOnDevice(&model, &device)
             .context("Windows ML could not create a session")?;
         Ok(Self {
@@ -73,7 +98,7 @@ mod tests {
     fn both() -> Option<(TractModel, WinMlModel)> {
         let path = find_or_skip()?;
         let tract = TractModel::load(&path).unwrap();
-        match WinMlModel::load(&path) {
+        match WinMlModel::load(&path, false) {
             Ok(gpu) => Some((tract, gpu)),
             Err(e) => {
                 println!(
@@ -82,6 +107,14 @@ mod tests {
                 );
                 None
             }
+        }
+    }
+
+    #[test]
+    fn only_microsofts_own_adapters_count_as_software() {
+        assert!(is_software_vendor(0x1414), "WARP / Basic Render Driver");
+        for vendor in [0x10DE, 0x1002, 0x8086, 0x5143] {
+            assert!(!is_software_vendor(vendor), "{vendor:#x} is real hardware");
         }
     }
 

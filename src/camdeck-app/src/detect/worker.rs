@@ -158,7 +158,8 @@ pub fn file_loader(device: DetectDevice) -> Loader {
         let t = Instant::now();
         let cpu = TractModel::load(&path).map_err(|e| LoadError::Failed(format!("{e:#}")))?;
         let engine = backend::choose(device, Box::new(cpu), || {
-            Ok(Box::new(WinMlModel::load(&path)?) as Box<dyn Infer>)
+            let model = WinMlModel::load(&path, device == DetectDevice::Auto)?;
+            Ok(Box::new(model) as Box<dyn Infer>)
         });
         tracing::info!(
             ms = t.elapsed().as_millis() as u64,
