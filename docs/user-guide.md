@@ -267,6 +267,22 @@ Open **Presets** to see saved positions (**Position {n}**, or **No presets**).
 - **Rename** and **Delete position** manage existing ones.
 - Click a position to move the camera there.
 
+### Preset schedule
+
+For cameras that support PTZ presets, open the tile's **More** menu and click **Preset
+schedule** to move the camera automatically at chosen local times (for example, `07:00` to
+preset `#1`, `17:00` to preset `#3`).
+
+- Turn **Enable schedule** on or off per camera without deleting your rows.
+- Click **Add schedule** to add a row, set a 24-hour local time (`HH:MM`), pick the 1-based
+  preset number, choose which days of the week it applies to (defaults to every day), and
+  toggle each row on or off.
+- Schedules run only while Peeper is open. Peeper does not run missed moves retroactively at
+  start-up or after sleep/resume (entries more than 3 minutes late are skipped).
+- If two enabled rows for the same camera share the same minute, the last row in the list
+  wins. If a scheduled move fails (for example, the camera is offline), Peeper logs a warning
+  and adds an entry to the Notification Center.
+
 ## Snapshots and recording
 
 - **Snapshot** saves the current picture as an image. A toast says **Snapshot saved:

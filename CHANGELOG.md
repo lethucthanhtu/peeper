@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Scheduled PTZ presets per camera (ADR-00XX): configure timed preset moves (24-hour local
+  `HH:MM`, days of the week, preset number, per-row and per-camera enable switches) from the
+  tile **More** menu -> **Preset schedule** for cameras with PTZ preset support. Runs while
+  Peeper is open with no retroactive moves at start-up, handles DST transitions and clock
+  jumps without double-firing or post-sleep bursts, resolves same-minute collisions in favour
+  of the last-defined row, and reports failed moves in the Notification Center.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added
