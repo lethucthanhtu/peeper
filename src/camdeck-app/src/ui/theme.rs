@@ -2053,7 +2053,7 @@ mod tests {
     }
 
     /// Colours Windows might report, on top of the presets: extremes and mid tones.
-    const WINDOWS_SEEDS: [[u8; 3]; 8] = [
+    const WINDOWS_SAMPLES: [[u8; 3]; 8] = [
         [0, 120, 215],
         [0, 0, 0],
         [255, 255, 255],
@@ -2063,6 +2063,26 @@ mod tests {
         [0, 255, 255],
         [70, 70, 80],
     ];
+
+    /// Every colour of a coarse RGB grid: 8 steps per channel, 512 seeds in all.
+    fn rgb_grid() -> impl Iterator<Item = [u8; 3]> {
+        const STEPS: u32 = 8;
+        let level = |i: u32| (i * 255 / (STEPS - 1)) as u8;
+        (0..STEPS).flat_map(move |r| {
+            (0..STEPS).flat_map(move |g| (0..STEPS).map(move |b| [level(r), level(g), level(b)]))
+        })
+    }
+
+    #[test]
+    fn the_rgb_grid_covers_8_steps_per_channel_from_black_to_white() {
+        let grid: Vec<[u8; 3]> = rgb_grid().collect();
+        assert_eq!(grid.len(), 512);
+        assert_eq!(grid.first(), Some(&[0, 0, 0]));
+        assert_eq!(grid.last(), Some(&[255, 255, 255]));
+        let mut reds: Vec<u8> = grid.iter().map(|c| c[0]).collect();
+        reds.dedup();
+        assert_eq!(reds, [0, 36, 72, 109, 145, 182, 218, 255]);
+    }
 
     fn assert_accent_tokens_pass_wcag(name: &str, base: &Palette, t: AccentTokens) {
         let stand_out = contrast(t.accent_fill, base.bg_raised);
@@ -2110,10 +2130,10 @@ mod tests {
                     on_accent: base.on_accent,
                 },
             );
-            // Every preset, plus Windows with a spread of reported colours.
+            // Every preset, plus Windows with a coarse grid of every RGB region and some samples.
             for pref in AccentPref::ALL {
                 let seeds: Vec<[u8; 3]> = if pref == AccentPref::Windows {
-                    WINDOWS_SEEDS.to_vec()
+                    rgb_grid().chain(WINDOWS_SAMPLES).collect()
                 } else {
                     accent_seed(pref, None).into_iter().collect()
                 };
