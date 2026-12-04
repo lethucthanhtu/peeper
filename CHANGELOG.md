@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A camera that is waking up at launch connects without manual retries: a tile that never
+  showed a frame and gets "camera offline or asleep" (VTM 5404) shows "Waking the camera" and
+  retries every few seconds for up to 45 s before it says "Can't connect" (ADR-0028).
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

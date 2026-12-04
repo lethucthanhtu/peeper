@@ -73,3 +73,9 @@ In `<data folder>\logs`:
 - Bridge log `bridge-<id>.log`: `first device fetch failed` explains a slow or failed sign-in.
 - On screen: cloud tiles show "Connecting" until the bridge is ready, then go live without
   "Reconnecting".
+
+## Follow-up: a camera that is waking up
+
+The gate fixes the bridge not being ready. A camera that is itself waking up still failed:
+see ADR-0028. After the helper's own retries (about 6 s) the VTM keeps answering 5404, the
+bridge ends the session as `offline`, and three identical reasons gave up after about 20 s.

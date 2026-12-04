@@ -22,7 +22,7 @@ what you want to do.
 | [Architecture](architecture.md) | Module boundaries, provider contracts and data flow. Parts of its crate table predate the Peeper rename and the Imou bridge; the workspace `Cargo.toml` files are authoritative. |
 | [Bridge protocol](bridge-protocol.md) | The `camdeck-bridge/1` wire protocol (JSON-RPC 2.0 over stdio), capabilities, errors and the conformance checks. |
 | [Adding a bridge](bridges/new-bridge.md) | How to add a new camera brand as an out-of-process bridge. |
-| [Decision records](adr/) | One file per accepted decision (ADR-0001 to ADR-0027). Read the ADR before changing the area it covers. |
+| [Decision records](adr/) | One file per accepted decision (ADR-0001 to ADR-0028). Read the ADR before changing the area it covers. |
 
 ## Research and design history
 

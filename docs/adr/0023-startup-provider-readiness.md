@@ -39,3 +39,8 @@ failures it gave up per ADR-0021 and showed "Can't connect". Details are in
 - The first-attempt grace (not counting a failed first attempt toward give-up) was not
   added; with readiness gating it should not be needed, and adding it would change
   ADR-0021.
+
+## Amendment
+
+ADR-0028 adds a wake grace for cameras that answer "offline or asleep" before any frame,
+which this gate does not cover.
