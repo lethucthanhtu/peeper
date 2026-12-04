@@ -265,6 +265,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackCloudLegend => "Cloud",
         Key::PlaybackCloudNotPlayable => "Cloud recordings can't play in Peeper yet",
         Key::PlaybackJumpToEvent => "Jump to event",
+        Key::PlaybackEventsLoading => "Loading events…",
         Key::PlaybackLegendRecorded => "Recorded",
         Key::PlaybackLegendPerson => "Person",
         Key::PlaybackLegendOther => "Motion, other",

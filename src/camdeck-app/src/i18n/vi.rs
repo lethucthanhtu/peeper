@@ -261,6 +261,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackCloudLegend => "Cloud",
         Key::PlaybackCloudNotPlayable => "Bản ghi cloud chưa phát được trong Peeper",
         Key::PlaybackJumpToEvent => "Nhảy tới sự kiện",
+        Key::PlaybackEventsLoading => "Đang tải sự kiện…",
         Key::PlaybackLegendRecorded => "Có bản ghi",
         Key::PlaybackLegendPerson => "Người",
         Key::PlaybackLegendOther => "Chuyển động, khác",

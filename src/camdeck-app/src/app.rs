@@ -176,6 +176,8 @@ impl eframe::App for CamDeckApp {
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
+            // First, so a fetch Eco held back goes out when the window is back (ADR-0035-events).
+            self.dispatch(vec![Msg::WindowAway(eco::Window::read(ctx).away())]);
             let incoming = self.incoming();
             self.dispatch(incoming);
             // Eco with the window hidden: `ui` does not run, so the streams and the detector

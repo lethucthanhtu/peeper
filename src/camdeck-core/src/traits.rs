@@ -360,6 +360,24 @@ pub trait Events: Send + Sync {
         limit: u32,
         before: Option<std::time::SystemTime>,
     ) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>>;
+    /// Alarms with `from <= at < to`, newest first, at most `limit` (ADR-0035-events). The
+    /// default asks [`Events::list`] for the alarms before `to` and filters, which only
+    /// reaches as far back as that list does; a provider that can read the vendor's own
+    /// alarm list for a range overrides it, so alarms from before the app started appear.
+    fn range(
+        &self,
+        from: std::time::SystemTime,
+        to: std::time::SystemTime,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>> {
+        Box::pin(async move {
+            let all = self.list(limit, Some(to)).await?;
+            Ok(all
+                .into_iter()
+                .filter(|a| from <= a.at && a.at < to)
+                .collect())
+        })
+    }
     /// The still picture for one alarm. `NotSupported` if `AlarmEvent::has_picture` was false.
     fn picture<'a>(&'a self, id: &'a AlarmId) -> BoxFuture<'a, Result<Image, Error>>;
 }

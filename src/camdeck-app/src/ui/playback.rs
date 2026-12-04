@@ -508,13 +508,19 @@ pub fn show(
         msgs.extend(play_keys(&ctx, &bar, position));
     }
     if show_timeline {
-        let events = day_events(&state.notifications.alarms, &pb.device, pb.day_start_unix);
+        // The in-app history plus the camera's own alarm list for the day (ADR-0035-events).
+        let events = crate::day_events::merge(
+            day_events(&state.notifications.alarms, &pb.device, pb.day_start_unix),
+            state.day_events.get(&pb.device, pb.day_start_unix),
+        );
         let tl = Timeline {
             events: &events,
             position,
             bar,
             clip_export: tiles.clip_export(&pb.device),
             clip_busy: state.clip.busy(),
+            loading: state.day_events.load(&pb.device, pb.day_start_unix)
+                == crate::day_events::Load::Loading,
         };
         msgs.extend(timeline_panel(
             ui,
@@ -1184,7 +1190,8 @@ fn state_card(
 }
 
 /// The day's alarms for `device` as `(unix seconds, kind)`, oldest first, from the
-/// notification history. One marker per second and kind.
+/// in-app notification history (the camera's own list is merged in by the caller). One
+/// marker per second and kind.
 pub fn day_events(
     alarms: &[AlarmView],
     device: &DeviceId,
@@ -1242,6 +1249,8 @@ struct Timeline<'a> {
     bar: PlayBar,
     clip_export: bool,
     clip_busy: bool,
+    /// The camera's alarm list for the day is being read (ADR-0035-events).
+    loading: bool,
 }
 
 fn timeline_panel(
@@ -1417,6 +1426,14 @@ fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: 
                     .strong(),
             )
             .on_hover_text(i18n::playback_segments_count(pb.segments.len()));
+            if tl.loading {
+                // Quiet: a muted hint, no spinner, no popup.
+                ui.label(
+                    RichText::new(i18n::playback_events_loading())
+                        .font(theme::font(text::CAPTION))
+                        .color(p.text_faint),
+                );
+            }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 speed_chips(ui, bar.speed, compact);
@@ -2176,6 +2193,7 @@ mod tests {
                             bar: play_bar(&pb, false, Some(4000), false),
                             clip_export: true,
                             clip_busy: false,
+                            loading: false,
                         };
                         timeline_panel(ui, bottom, &pb, &tl, &mut None);
                     })

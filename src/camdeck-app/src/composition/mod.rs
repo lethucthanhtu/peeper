@@ -708,6 +708,38 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             });
         }
+        Effect::DayEventsFetch {
+            device,
+            day_start_unix,
+        } => {
+            // One request for the day, no timer. Any failure (no events capability, offline,
+            // rate limit) is `None`: the timeline keeps the in-app history, no popup.
+            let dev = playback_device_of(&device, &rt.tiles, &rt.bridges).map(|(d, _)| d);
+            let from = unix_to_system_time(day_start_unix);
+            let to = unix_to_system_time(day_start_unix + 86_400);
+            rt.handle.spawn(async move {
+                let events = async {
+                    let d = dev?.get().await.ok()?;
+                    let ev = d.events()?;
+                    let list = ev
+                        .range(from, to, crate::day_events::MAX_DAY_EVENTS as u32)
+                        .await
+                        .ok()?;
+                    Some(
+                        list.into_iter()
+                            .map(|a| (system_time_to_unix(a.at), a.kind))
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                .await;
+                n.send(Msg::DayEventsLoaded {
+                    device,
+                    day_start_unix,
+                    fetched_unix: unix_now(),
+                    events,
+                });
+            });
+        }
         Effect::PlaybackOpen {
             device,
             from_unix,

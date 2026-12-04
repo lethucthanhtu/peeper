@@ -315,8 +315,13 @@ whose bridge reports the playback capability.
    - Recorded stretches are the blue band; the range that is playing is shaded with a line
      at each end, and the playhead marks where it starts.
    - The day's alarms for this camera are tall marks: red for a person or face, amber for
-     motion and everything else. They come from the notification history, so only alarms
-     that arrived while Peeper was running appear.
+     motion and everything else. They come from the notification history plus, for EZVIZ
+     cameras, the camera's own alarm list for that day, so alarms from before Peeper started
+     appear too. While the list loads, **Loading events…** shows quietly next to the segment
+     count; if it can't be read, the marks come from the notification history alone and no
+     error is shown. A day is read once when you open it (today again after a minute), and
+     never while Eco mode is on and the window is minimised or unfocused; it is read when you
+     come back.
    - Under the timeline, **Jump to event** lists those alarms by time. Click one to play the
      recording at that moment; an alarm with no recording near it is greyed out. Days
      without alarms list the recorded segments instead.

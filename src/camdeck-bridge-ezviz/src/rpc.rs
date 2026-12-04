@@ -300,9 +300,17 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
         }
         m::EVENTS_LIST => {
             let p: EventsListParams = parse(method, params)?;
-            let alarms = ctx
-                .accounts
-                .list_alarms(&p.device_id, p.limit, p.before.as_deref());
+            let alarms = match (&p.after, &p.before) {
+                // A range: read the cloud's list, not only what this bridge has cached.
+                (Some(after), Some(before)) => ctx
+                    .accounts
+                    .list_alarms_range(&p.device_id, after, before, p.limit)
+                    .await
+                    .map_err(|e| rpc_err(&e))?,
+                _ => ctx
+                    .accounts
+                    .list_alarms(&p.device_id, p.limit, p.before.as_deref()),
+            };
             to_json(&EventsListResult { alarms })
         }
         m::EVENTS_PICTURE => {

@@ -1589,9 +1589,38 @@ impl Events for BridgeDevice {
                 device_id: self.wire_id.clone(),
                 limit,
                 before: before.map(format_rfc3339).transpose()?,
+                after: None,
             };
             let res: EventsListResult = self.call(m::EVENTS_LIST, params).await?;
             res.alarms.iter().map(|a| self.inner.map_alarm(a)).collect()
+        })
+    }
+
+    /// `events.list` with `after`: a bridge that reads the vendor's alarm list for the range
+    /// answers it; one that ignores `after` answers with its cache, which the filter below
+    /// trims to the range, so either kind of bridge gives the same shape.
+    fn range(
+        &self,
+        from: SystemTime,
+        to: SystemTime,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>> {
+        Box::pin(async move {
+            let params = EventsListParams {
+                device_id: self.wire_id.clone(),
+                limit,
+                before: Some(format_rfc3339(to)?),
+                after: Some(format_rfc3339(from)?),
+            };
+            let res: EventsListResult = self.call(m::EVENTS_LIST, params).await?;
+            let mut out = res
+                .alarms
+                .iter()
+                .map(|a| self.inner.map_alarm(a))
+                .collect::<Result<Vec<_>, _>>()?;
+            out.retain(|a| from <= a.at && a.at < to);
+            out.truncate(limit as usize);
+            Ok(out)
         })
     }
 

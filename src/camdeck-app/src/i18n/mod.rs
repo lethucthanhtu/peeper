@@ -340,6 +340,7 @@ define_keys! {
     PlaybackCloudLegend,
     PlaybackCloudNotPlayable,
     PlaybackJumpToEvent,
+    PlaybackEventsLoading,
     PlaybackLegendRecorded,
     PlaybackLegendPerson,
     PlaybackLegendOther,
@@ -1419,6 +1420,10 @@ pub fn playback_cloud_not_playable() -> &'static str {
 
 pub fn playback_jump_to_event() -> &'static str {
     t(Key::PlaybackJumpToEvent)
+}
+
+pub fn playback_events_loading() -> &'static str {
+    t(Key::PlaybackEventsLoading)
 }
 
 pub fn playback_legend_recorded() -> &'static str {
