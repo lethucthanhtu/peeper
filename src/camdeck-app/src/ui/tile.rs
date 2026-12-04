@@ -63,7 +63,7 @@ pub struct TileInput<'a> {
     /// amount so the two never draw over each other.
     pub reveal: f32,
     /// Draw the name bar (dot, name and chips). Off in the fullscreen view, whose top bar says
-    /// the same (ADR-0035).
+    /// the same (ADR-0041).
     pub header: bool,
 }
 
@@ -278,11 +278,11 @@ pub struct TileOverlay {
     pub title: &'static str,
     pub detail: Option<&'static str>,
     /// The reconnect attempt, shown under the detail as "Lần thử {n}". The slot is reserved: the
-    /// bridge does not report its attempt count yet, so every card has `None` (ADR-0035).
+    /// bridge does not report its attempt count yet, so every card has `None` (ADR-0041).
     pub attempts: Option<u32>,
     /// The card spins instead of showing an icon.
     pub busy: bool,
-    /// The camera is waking up: a moon and a progress bar instead of the spinner (ADR-0035).
+    /// The camera is waking up: a moon and a progress bar instead of the spinner (ADR-0041).
     pub waking: bool,
     /// Ask for a session password.
     pub password: bool,
@@ -1269,7 +1269,7 @@ fn state_badge_size(compact: bool) -> (f32, f32) {
 
 /// The waking progress: a 4 px track, 60 % of the card and at most 200 px, with a short white
 /// bar sliding along it. The camera says nothing about its progress, so the bar only shows that
-/// work goes on, like the spinner it replaces (ADR-0035).
+/// work goes on, like the spinner it replaces (ADR-0041).
 fn waking_bar(ui: &mut egui::Ui, card_w: f32) {
     let (w, h) = ((card_w * 0.6).min(200.0), 4.0);
     let (track, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());

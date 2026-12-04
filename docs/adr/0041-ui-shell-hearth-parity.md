@@ -1,4 +1,4 @@
-# ADR-0035: UI shell parity with the Hearth mockup
+# ADR-0041: UI shell parity with the Hearth mockup
 
 - Status: accepted
 - Date: 2026-12-04

@@ -1,4 +1,4 @@
-//! Owner: W4 ui-shell. UI: the fullscreen view (ADR-0035, mockup `#screen=full`).
+//! Owner: W4 ui-shell. UI: the fullscreen view (ADR-0041, mockup `#screen=full`).
 //!
 //! When a tile is fullscreen the grid splits its area in three: a top bar ("Back to grid", the
 //! camera's name, its state, resolution and REC chips, a clock and the exit button), the tile

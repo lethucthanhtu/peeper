@@ -616,7 +616,7 @@ pub mod color {
     pub const PAD_DOT: Color32 = DARK.pad_dot;
     pub const BADGE_LAN_BG: Color32 = DARK.badge_lan_bg;
     pub const BADGE_CLOUD_BG: Color32 = DARK.badge_cloud_bg;
-    /// The translucent circle behind a tile card's state icon (white at 14 %, ADR-0035).
+    /// The translucent circle behind a tile card's state icon (white at 14 %, ADR-0041).
     pub const BADGE_GLASS: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
     /// The track of the waking progress bar on a tile (white at 22 %).
     pub const BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
@@ -774,7 +774,7 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
 }
 
 /// The look of an [`icon_label_button`]. It is a separate variant from [`ButtonKind`], so the
-/// text-only dialog buttons keep their look (ADR-0035).
+/// text-only dialog buttons keep their look (ADR-0041).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconButtonTone {
     /// The mockup's cream `.btn.sec`: a light raised fill, a hairline and body text. Hover darkens

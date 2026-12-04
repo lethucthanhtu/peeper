@@ -50,7 +50,7 @@ pub enum ListEntry {
     Camera(DeviceId),
 }
 
-/// The lines of the camera list (ADR-0035). Cameras without a group come first, under no header,
+/// The lines of the camera list (ADR-0041). Cameras without a group come first, under no header,
 /// then each group in name order under a foldable header with its count. While `query` is set,
 /// every group is open, a group shows only when one of its cameras matches, and its count is the
 /// number of matches. `cams` is the list order of the cameras that are not hidden.
@@ -90,7 +90,7 @@ pub fn list_entries(
     out
 }
 
-/// Global shortcuts of the main window (ADR-0035): Ctrl+E turns Eco mode on or off, Ctrl+K opens
+/// Global shortcuts of the main window (ADR-0041): Ctrl+E turns Eco mode on or off, Ctrl+K opens
 /// the camera list and puts the cursor in its search. They stay quiet while a dialog is open, so
 /// they never act behind it, and while a text field has the keyboard, so typing stays typing.
 pub fn shortcuts(
@@ -572,7 +572,7 @@ fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
 }
 
 /// The full-width cream (secondary) "+ Add camera" button at the foot of the list, as the mockup's
-/// `.btn.sec` (ADR-0035).
+/// `.btn.sec` (ADR-0041).
 fn add_button(ui: &mut egui::Ui) -> egui::Response {
     let w = ui.available_width();
     theme::icon_label_button(
@@ -966,7 +966,7 @@ pub fn content_header(
 
 /// The Eco toggle: a leaf that is outlined when Eco mode is off and filled on a tinted square
 /// when it is on, so the state does not rest on colour alone. Screen readers hear a check box
-/// named after the setting, checked or not; the tooltip says what a click does (ADR-0035).
+/// named after the setting, checked or not; the tooltip says what a click does (ADR-0041).
 pub fn eco_toggle(ui: &mut egui::Ui, eco: bool) -> egui::Response {
     let side = size::ICON_BUTTON;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());

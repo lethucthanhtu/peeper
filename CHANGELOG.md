@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Grid header buttons (ADR-0035): an **Eco** leaf that turns Eco mode on or off in one click
+- Grid header buttons (ADR-0041): an **Eco** leaf that turns Eco mode on or off in one click
   (outlined when off, filled when on, announced as a check box), **Refresh** to reconnect the
   cameras on the page that are not live, and **Fullscreen** for the selected camera.
 - Shortcuts: `Ctrl+E` turns Eco mode on or off and `Ctrl+K` opens the camera list with the focus

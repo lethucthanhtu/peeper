@@ -158,7 +158,7 @@ pub struct GridMemory {
     pub pad_nudge: Option<(DeviceId, f32, egui::Vec2)>,
     /// Local detection: worker, fading boxes and notification throttle (ADR-0025).
     pub detect: super::detect_overlay::DetectUi,
-    /// The fullscreen view's bars: hide timer and talk hold (ADR-0035).
+    /// The fullscreen view's bars: hide timer and talk hold (ADR-0041).
     pub fullscreen: super::fullscreen::FullscreenMemory,
 }
 
