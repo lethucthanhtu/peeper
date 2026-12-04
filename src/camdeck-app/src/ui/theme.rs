@@ -318,7 +318,7 @@ pub fn set_accent(pref: AccentPref) {
     ACTIVE_ACCENT.store(index as u8, Ordering::Relaxed);
 }
 
-/// Records the Windows accent colour (`None` = unreadable, which falls back to blue).
+/// Records the Windows accent colour (`None` = never read, which falls back to blue).
 pub fn set_windows_accent(rgb: Option<[u8; 3]>) {
     let packed = rgb.map_or(0, |[r, g, b]| {
         0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
@@ -439,12 +439,16 @@ pub fn derive_accent(seed: [u8; 3], mode: ThemeMode) -> AccentTokens {
     }
 }
 
-/// The primary-fill colour of `pref` in `mode`, for the Settings swatches.
+/// The primary-fill colour of `pref` in `mode`, for the Settings swatches. The Windows swatch
+/// refreshes the cached Windows accent first (throttled), so it is right before Windows is picked.
 pub fn accent_preview(pref: AccentPref, mode: ThemeMode) -> Color32 {
     let base = match mode {
         ThemeMode::Dark => &DARK,
         ThemeMode::Light => &LIGHT,
     };
+    if pref == AccentPref::Windows {
+        refresh_windows_accent();
+    }
     match accent_seed(pref, windows_accent()) {
         None => base.accent_fill,
         Some(seed) => derive_accent(seed, mode).accent_fill,
@@ -453,14 +457,24 @@ pub fn accent_preview(pref: AccentPref, mode: ThemeMode) -> Color32 {
 
 /// Re-reads the Windows accent at most every [`WINDOWS_ACCENT_REFRESH`].
 fn refresh_windows_accent() {
+    refresh_windows_accent_at(Instant::now(), crate::single_instance::system_accent_colour);
+}
+
+/// [`refresh_windows_accent`] with the clock and the registry read passed in, for tests.
+fn refresh_windows_accent_at(now: Instant, read: impl FnOnce() -> Option<[u8; 3]>) {
     let mut last = WINDOWS_ACCENT_READ
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if last.is_some_and(|t| t.elapsed() < WINDOWS_ACCENT_REFRESH) {
+    if last.is_some_and(|t| now.saturating_duration_since(t) < WINDOWS_ACCENT_REFRESH) {
         return;
     }
-    *last = Some(Instant::now());
-    set_windows_accent(crate::single_instance::system_accent_colour());
+    *last = Some(now);
+    set_windows_accent(keep_last_good(read(), windows_accent()));
+}
+
+/// A failed read keeps the last colour that was read; blue is used only while none ever was.
+fn keep_last_good(read: Option<[u8; 3]>, last: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    read.or(last)
 }
 
 fn applied_accent_key() -> u32 {
@@ -474,6 +488,8 @@ fn applied_accent_key() -> u32 {
 pub fn sync_accent(ctx: &egui::Context, pref: AccentPref) {
     if pref == AccentPref::Windows {
         refresh_windows_accent();
+        // The registry is polled, so wake up even when the app is otherwise idle.
+        ctx.request_repaint_after(WINDOWS_ACCENT_REFRESH);
     }
     set_accent(pref);
     let key = applied_accent_key();
@@ -1829,7 +1845,137 @@ mod tests {
         fn drop(&mut self) {
             set_windows_accent(None);
             set_accent(AccentPref::Blue);
+            *WINDOWS_ACCENT_READ
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
         }
+    }
+
+    fn windows_read_stamp() -> Option<Instant> {
+        *WINDOWS_ACCENT_READ
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn the_windows_swatch_preview_refreshes_the_cached_accent_before_windows_is_selected() {
+        let _restore = RestoreBlue;
+        assert!(windows_read_stamp().is_none());
+        set_accent(AccentPref::Blue);
+
+        // Other swatches never touch the registry.
+        accent_preview(AccentPref::Teal, ThemeMode::Dark);
+        assert!(windows_read_stamp().is_none(), "Teal refreshed the accent");
+
+        // The Windows swatch reads it, and shows what it read (blue when nothing was readable).
+        let preview = accent_preview(AccentPref::Windows, ThemeMode::Dark);
+        assert!(windows_read_stamp().is_some(), "the swatch never refreshed");
+        let expected = windows_accent().map_or(DARK.accent_fill, |seed| {
+            derive_accent(seed, ThemeMode::Dark).accent_fill
+        });
+        assert_eq!(preview, expected);
+
+        // A fresh reading is not read again until the refresh interval has passed.
+        set_windows_accent(Some([200, 40, 90]));
+        let shown = accent_preview(AccentPref::Windows, ThemeMode::Dark);
+        assert_eq!(
+            shown,
+            derive_accent([200, 40, 90], ThemeMode::Dark).accent_fill
+        );
+    }
+
+    #[test]
+    fn windows_accent_refresh_is_throttled_and_keeps_the_last_good_reading() {
+        let _restore = RestoreBlue;
+        let t0 = Instant::now();
+        let reads = std::cell::Cell::new(0);
+        let refresh = |at: Duration, reading: Option<[u8; 3]>| {
+            refresh_windows_accent_at(t0 + at, || {
+                reads.set(reads.get() + 1);
+                reading
+            });
+        };
+        let (red, green) = ([200, 40, 90], [20, 160, 60]);
+
+        // Nothing was ever read: a failed read leaves blue.
+        refresh(Duration::ZERO, None);
+        assert_eq!(windows_accent(), None);
+        assert_eq!(reads.get(), 1);
+
+        // Within the interval the registry is not read at all.
+        refresh(Duration::from_secs(1), Some(red));
+        assert_eq!(reads.get(), 1);
+        assert_eq!(windows_accent(), None);
+
+        refresh(Duration::from_secs(2), Some(red));
+        assert_eq!(reads.get(), 2);
+        assert_eq!(windows_accent(), Some(red));
+
+        // A transient failure keeps the last good colour instead of dropping to blue.
+        refresh(Duration::from_secs(4), None);
+        assert_eq!(reads.get(), 3);
+        assert_eq!(windows_accent(), Some(red));
+        set_accent(AccentPref::Windows);
+        assert_ne!(palette_for(ThemeMode::Dark), &DARK);
+
+        // A later good read replaces it.
+        refresh(Duration::from_secs(6), Some(green));
+        assert_eq!(windows_accent(), Some(green));
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_last_good_value_and_blue_only_if_there_never_was_one() {
+        let a = Some([1, 2, 3]);
+        let b = Some([4, 5, 6]);
+        assert_eq!(keep_last_good(b, a), b);
+        assert_eq!(keep_last_good(None, a), a);
+        assert_eq!(keep_last_good(b, None), b);
+        assert_eq!(keep_last_good(None, None), None);
+    }
+
+    /// The repaint delay egui reports for the frame in which `sync_accent` ran.
+    fn repaint_delay_after_sync(ctx: &egui::Context, pref: AccentPref) -> Duration {
+        let c = ctx.clone();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_ui| sync_accent(&c, pref));
+        out.textures_delta.clear();
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    #[test]
+    fn only_the_windows_accent_asks_for_a_repaint_while_idle() {
+        let _restore = RestoreBlue;
+        let ctx = egui::Context::default();
+        install(&ctx);
+        // No registry read in this test.
+        set_windows_accent(Some([200, 40, 90]));
+        *WINDOWS_ACCENT_READ
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+
+        // Let the first frames settle (applying the accent asks for an immediate repaint).
+        for _ in 0..3 {
+            repaint_delay_after_sync(&ctx, AccentPref::Windows);
+        }
+        assert_eq!(
+            repaint_delay_after_sync(&ctx, AccentPref::Windows),
+            WINDOWS_ACCENT_REFRESH
+        );
+
+        for _ in 0..3 {
+            repaint_delay_after_sync(&ctx, AccentPref::Teal);
+        }
+        assert_eq!(
+            repaint_delay_after_sync(&ctx, AccentPref::Teal),
+            Duration::MAX,
+            "a preset accent must not schedule repaints"
+        );
+        for _ in 0..3 {
+            repaint_delay_after_sync(&ctx, AccentPref::Blue);
+        }
+        assert_eq!(
+            repaint_delay_after_sync(&ctx, AccentPref::Blue),
+            Duration::MAX
+        );
     }
 
     /// Colours Windows might report, on top of the presets: extremes and mid tones.

@@ -295,7 +295,9 @@ pub fn system_uses_light_theme() -> Option<bool> {
 
 /// Reads the Windows accent colour the user picked in Settings, as `[r, g, b]`, or `None` when
 /// neither registry value can be read. `AccentColorMenu` holds `0xAABBGGRR`; the DWM
-/// `ColorizationColor` is the fallback and holds `0xAARRGGBB`.
+/// `ColorizationColor` is the fallback and holds `0xAARRGGBB`. A `None` may be a transient read
+/// failure, so the caller keeps the last colour it got and falls back to blue only before the
+/// first successful read.
 pub fn system_accent_colour() -> Option<[u8; 3]> {
     if let Some(abgr) = read_hkcu_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
