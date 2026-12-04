@@ -3,9 +3,11 @@
 After reading this page you can build the Peeper phone app, install it on your own phone, and
 know what it can and cannot do yet.
 
-> **Status:** preview. The phone apps are for sideload only. There is no app store build, and
-> no signing budget. Android gets a debug APK and iOS gets an unsigned `.ipa` that you re-sign
-> yourself. See [ADR-0035](adr/0035-mobile-architecture.md) for why.
+> **Status:** preview. By default the phone apps are for sideload only: Android gets a debug APK
+> and iOS gets an unsigned `.ipa` that you re-sign yourself. The workflows can also build a
+> signed Android APK and a signed iOS `.ipa` (ad hoc or TestFlight) once you add your own signing
+> keys, see [Signed builds](#signed-builds-owner-only-steps). See
+> [ADR-0035](adr/0035-mobile-architecture.md) for why.
 
 ## What it is
 
@@ -106,7 +108,8 @@ emulator and not a real phone. To test on a phone, use a camera on your LAN.
 4. Open Peeper.
 
 The APK is signed with a debug key, so Android may warn about it, and an update from a different
-build machine needs an uninstall first.
+build machine needs an uninstall first. A release APK signed with your own keystore updates in
+place; see [Signed builds](#signed-builds-owner-only-steps).
 
 ## Build for iOS (macOS only)
 
@@ -129,8 +132,13 @@ You need a Mac with Xcode, Rust with the iOS targets, and XcodeGen.
    Then build the `Peeper` scheme in Xcode, or with `xcodebuild` as the iOS workflow does
    (`.github/workflows/ios.yml`, step "Build the app (unsigned)").
 
-The iOS workflow on GitHub builds the same thing on a macOS runner and uploads an unsigned
-`.ipa`. You cannot build the iOS app on Windows.
+The iOS workflow on GitHub builds the same thing on a `macos-26` runner with Xcode 26.x
+selected explicitly, and uploads an unsigned `.ipa`. It picks an iPhone simulator for the
+PeeperKit tests at run time, so it does not depend on one device name. You cannot build the iOS
+app on Windows.
+
+`DEVICE_ONLY=1 mobile/ios/build-rust.sh` builds only the device library (no simulator slice).
+The signed job uses it because a signed build never runs in a simulator.
 
 ## Install the iOS app on a phone
 
@@ -142,6 +150,143 @@ An unsigned `.ipa` does not run as it is. Re-sign and install it with
 - A free Apple ID allows **3 apps** at the same time on a device.
 - Both tools send your Apple ID to Apple to get the signature. Use an account you trust them
   with.
+
+## Signed builds (owner-only steps)
+
+The default builds need no secrets. Everything in this section is optional and only you, the
+account owner, can do it: it needs your own Apple and Google accounts and keys. The workflows
+never create accounts and never log in for you.
+
+### How the CI gate works
+
+- The signed jobs (`ios-signed` in `ios.yml`, `android-release` in `mobile.yml`) never run for
+  pull requests. Secrets are therefore never exposed to code from a fork.
+- A job only runs when you set the repository variable `IOS_SIGNED_BUILD` or
+  `ANDROID_SIGNED_BUILD` to `true` (Settings, Secrets and variables, Actions, Variables).
+- Each job uses a protected GitHub Environment (`ios-release`, `android-release`). Create them
+  under Settings, Environments. Put the secrets in the Environment, not in the repository, limit
+  the deployment branches to `main` (and release tags), and add yourself as a required reviewer.
+- If a secret is missing, the job prints a notice, skips every build step and ends green. The
+  unsigned iOS IPA and the debug APK are then still the result.
+- A signed artifact is kept 3 days (iOS) or 7 days (Android). On a public repository any
+  signed-in GitHub user can download an artifact, and an ad hoc profile lists the UDIDs of the
+  devices in it. Download it soon and treat it as semi-public.
+
+### Android: your own release keystore
+
+1. Create the keystore once, outside the repository (a folder such as `E:\secrets\peeper`):
+
+   ```powershell
+   keytool -genkeypair -v -keystore peeper-release.p12 -storetype PKCS12 `
+     -keyalg RSA -keysize 2048 -validity 10000 -alias peeper-release
+   ```
+
+2. Back it up offline (two copies, and keep the passwords in a password manager). If you lose
+   it you can never update an installed app: users must uninstall first. Never commit it.
+3. Encode it for GitHub:
+
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("peeper-release.p12")) | Set-Clipboard
+   ```
+
+4. In the `android-release` Environment add these secrets:
+
+   | Secret | Value |
+   | --- | --- |
+   | `ANDROID_KEYSTORE_BASE64` | the base64 text from step 3 |
+   | `ANDROID_KEYSTORE_PASSWORD` | the store password you typed |
+   | `ANDROID_KEY_ALIAS` | `peeper-release` |
+   | `ANDROID_KEY_PASSWORD` | the key password (the same as the store password for PKCS12) |
+
+5. Set the variable `ANDROID_SIGNED_BUILD` to `true` and run the Mobile workflow on `main`. The
+   `peeper-android-release` artifact is checked with `apksigner verify`.
+
+Locally, Gradle signs the release build when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are set in the environment. Without them
+`assembleRelease` makes an unsigned APK, as before.
+
+### iOS: pick how you want to distribute
+
+| Path | Cost | What you get | Limits |
+| --- | --- | --- | --- |
+| A. Free sideload | free | the unsigned IPA, re-signed on the phone by SideStore, Sideloadly or AltStore | 7-day expiry, 3 apps, your Apple ID goes to the tool |
+| B. Ad hoc | Apple Developer Program, 99 USD per year | a signed IPA for up to 100 registered devices | the profile and the app expire after 1 year; each device UDID must be registered |
+| C. TestFlight | Apple Developer Program, 99 USD per year | builds you invite testers to, uploaded to App Store Connect | each build expires after 90 days; Apple review for external testers |
+
+Path A needs none of this section. For B and C do the steps below. App Store Connect and
+TestFlight have accepted only builds made with the iOS 26 SDK (Xcode 26 or later) since
+28 April 2026, which is why the workflow selects Xcode 26.x on `macos-26`.
+
+> **Legal gate.** Before you upload anything that contains the EZVIZ path to Apple (TestFlight
+> or the App Store), read [ADR-0037](adr/0037-licence-and-public-source.md). A public release
+> that includes the reverse-engineered EZVIZ path needs your explicit sign-off. Ad hoc and
+> sideload builds to your own devices are not an App Store submission, but the same ADR applies
+> to what you share.
+
+### iOS steps for paths B and C
+
+1. **Join the Apple Developer Program** (developer.apple.com/programs). Find your Team ID under
+   Membership details.
+2. **Register the App ID** (Certificates, Identifiers and Profiles, Identifiers). The default
+   bundle ID in `project.yml` is `app.peeper.Peeper`. It may already be taken by someone else, in
+   which case pick your own (for example `com.yourname.peeper`) and use that for the
+   `APP_BUNDLE_ID` secret. The workflow overrides the bundle ID at build time, so no file change
+   is needed.
+3. **Make a certificate signing request and a `.p12` on Windows** with OpenSSL. Keep every file
+   outside the repository and back them up (a lost key means a new certificate):
+
+   ```powershell
+   openssl genrsa -out ios_distribution.key 2048
+   openssl req -new -key ios_distribution.key -out ios_distribution.csr `
+     -subj "/emailAddress=you@example.com/CN=Your Name/C=VN"
+   ```
+
+   In the Apple portal, Certificates, add an **Apple Distribution** certificate, upload the
+   `.csr` and download `distribution.cer`. Then:
+
+   ```powershell
+   openssl x509 -inform DER -in distribution.cer -out distribution.pem
+   openssl pkcs12 -export -legacy -out ios_distribution.p12 `
+     -inkey ios_distribution.key -in distribution.pem
+   ```
+
+   The `-legacy` flag is required with OpenSSL 3.x. Without it the macOS `security import`
+   step fails with a MAC verification error. Choose a password; it becomes `P12_PASSWORD`.
+4. **Create the provisioning profile** (Profiles, add). For path B choose **Ad Hoc**, pick the
+   App ID, the certificate and your devices. For path C choose **App Store Connect**. Download the
+   `.mobileprovision` file.
+5. **Path C only: create an App Store Connect API key** (App Store Connect, Users and Access,
+   Integrations, App Store Connect API, role App Manager). The `.p8` file can be downloaded only
+   once, so save it and back it up. Note the Key ID and the Issuer ID. Also create the app record
+   in App Store Connect with the same bundle ID.
+6. **Encode the files:**
+
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("ios_distribution.p12")) | Set-Clipboard
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("Peeper.mobileprovision")) | Set-Clipboard
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("AuthKey_XXXXXXXXXX.p8")) | Set-Clipboard
+   ```
+
+7. **Add the secrets** to the `ios-release` Environment:
+
+   | Secret | Value |
+   | --- | --- |
+   | `BUILD_CERTIFICATE_BASE64` | the `.p12`, base64 |
+   | `P12_PASSWORD` | the `.p12` password |
+   | `BUILD_PROVISION_PROFILE_BASE64` | the `.mobileprovision`, base64 |
+   | `KEYCHAIN_PASSWORD` | any long random string (protects the temporary keychain on the runner) |
+   | `APPLE_TEAM_ID` | your 10-character Team ID |
+   | `APP_BUNDLE_ID` | the bundle ID you registered |
+   | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64` | path C only: the API key (the `.p8` as base64) |
+
+8. **Run it.** Set the variable `IOS_SIGNED_BUILD` to `true`, then start the iOS workflow by hand
+   (Run workflow) on `main` and pick `release-testing` (path B, the signed IPA is the artifact
+   `peeper-ios-signed`) or `app-store-connect` (path C, uploaded to App Store Connect when the
+   three `ASC_*` secrets are set, otherwise only exported). Pushes to `main` run the
+   `release-testing` method.
+
+There is no fastlane. The job uses `xcodebuild archive` and `xcodebuild -exportArchive` with a
+temporary keychain that is deleted at the end of the run.
 
 ## Where Peeper keeps your data on a phone
 
@@ -164,5 +309,8 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
 ## Not verified yet
 
 - The iOS app has not been built yet. No Mac was used to build or run it in wave 4, so the
-  first run of `ios.yml` is the first real build.
+  first run of `ios.yml` is the first real build. That includes the `macos-26` runner and the
+  Xcode 26.6 path (the job fails with a clear message if the runner image has no such Xcode).
+- The signed jobs (`ios-signed`, `android-release`) were checked with `actionlint`, and the
+  Android signing config with `gradlew signingReport`, but have not run with real keys.
 - Which JNA licence option the final Gradle dependencies use (ADR-0037 assumes Apache-2.0).
