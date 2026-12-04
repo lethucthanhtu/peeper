@@ -228,7 +228,7 @@ TestFlight have accepted only builds made with the iOS 26 SDK (Xcode 26 or later
 1. **Join the Apple Developer Program** (developer.apple.com/programs). Find your Team ID under
    Membership details.
 2. **Register the App ID** (Certificates, Identifiers and Profiles, Identifiers). The default
-   bundle ID in `project.yml` is `app.peeper.Peeper`. It may already be taken by someone else, in
+   bundle ID in `project.yml` is `app.peeper.mobile`. It may already be taken by someone else, in
    which case pick your own (for example `com.yourname.peeper`) and use that for the
    `APP_BUNDLE_ID` secret. The workflow overrides the bundle ID at build time, so no file change
    is needed.

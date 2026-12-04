@@ -47,7 +47,7 @@ targets:
         NSPhotoLibraryAddUsageDescription: "Peeper saves snapshots you take to your photo library."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.peeper.Peeper
+        PRODUCT_BUNDLE_IDENTIFIER: app.peeper.mobile
         INFOPLIST_FILE: Peeper/Info.plist
         # The Rust static library pulls in these system frameworks (rustls/ring, reqwest).
         OTHER_LDFLAGS: "$(inherited) -framework Security -framework SystemConfiguration -lc++ -lresolv"
