@@ -673,6 +673,34 @@ accent = \"chartreuse\"
     }
 
     #[test]
+    fn ui_accent_that_is_not_a_string_falls_back_to_blue_and_keeps_the_rest() {
+        use crate::model::{AccentPref, LanguagePref, ThemePref};
+
+        let (_t, s) = store();
+        for bad in ["5", "true", "1.5", "[\"teal\"]", "{ name = \"teal\" }"] {
+            std::fs::write(
+                s.data_dir().config(),
+                format!(
+                    "version = 1
+
+[ui]
+language = \"vi\"
+theme = \"light\"
+accent = {bad}
+"
+                ),
+            )
+            .unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{bad}: {:?}", loaded.warnings);
+            assert!(loaded.backup.is_none(), "{bad}: config was set aside");
+            assert_eq!(loaded.value.ui.accent, AccentPref::Blue, "{bad}");
+            assert_eq!(loaded.value.ui.theme, ThemePref::Light, "{bad}");
+            assert_eq!(loaded.value.ui.language, LanguagePref::Vi, "{bad}");
+        }
+    }
+
+    #[test]
     fn preset_names_roundtrip_and_old_config_loads_cleanly() {
         let (_t, s) = store();
         let mut c = Config::default();

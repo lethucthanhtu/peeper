@@ -230,7 +230,8 @@ pub enum ThemePref {
 
 /// User-selected accent colour (`"blue"`, `"teal"`, `"green"`, `"amber"`, `"rose"`, `"violet"`,
 /// `"graphite"`, `"windows"`). Missing key defaults to `Blue`; an unknown value (for example a
-/// preset added by a newer build) also falls back to `Blue` instead of failing the whole config.
+/// preset added by a newer build) or a value that is not a string also falls back to `Blue`
+/// instead of failing the whole config.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AccentPref {
@@ -275,8 +276,11 @@ impl AccentPref {
 
 impl<'de> Deserialize<'de> for AccentPref {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let token = String::deserialize(deserializer)?;
-        Ok(Self::from_token(&token))
+        // Any value that is not a known token, a number or a table included, falls back to Blue.
+        Ok(match toml::Value::deserialize(deserializer)? {
+            toml::Value::String(token) => Self::from_token(&token),
+            _ => Self::Blue,
+        })
     }
 }
 
