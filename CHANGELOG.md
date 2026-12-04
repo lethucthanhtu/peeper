@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model missing or failed, worker not started) with a one-click **Turn on Objects for all
   cameras**, an Objects tile shows a badge when the model is unavailable, and each stuck
   state is logged once at warning level.
+- That button saves once for all cameras instead of once per camera, keeps each camera's
+  Person, Vehicle and Animal choices, and is hidden while no camera has been added (the
+  status then says to add one).
+- Cameras that the **Cameras at once** cap turns away now say so: a "Not analysed: limit of N
+  reached" badge on the tile and a note in Settings.
+- The model messages are translated, say that Motion still works, and no longer show the
+  raw English error and file path; the cause stays in the log.
+- Detection badges stack under the recording and siren badges instead of overlapping them.
+- The "no picture analysed" state clears when pictures flow again instead of staying stuck.
+- The real-model test says `SKIPPED` when the model file is absent; set
+  `CAMDECK_REQUIRE_MODEL=1` to make that a failure.
 
 ## [0.2.0] - 2026-12-04
 

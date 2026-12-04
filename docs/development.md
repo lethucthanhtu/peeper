@@ -216,6 +216,7 @@ from `<folder of peeper.exe>\bridges\<id>\`.
 | `CAMDECK_FAULT` | Fault injection (for example `device_lost_after=N`); only in builds with the `fault-injection` feature. |
 | `CAMDECK_TARGET_DIR` | Override `CARGO_TARGET_DIR`. |
 | `CAMDECK_REQUIRE_HELPER` | `1` = run tests that need `ezviz-cas`. |
+| `CAMDECK_REQUIRE_MODEL` | `1` = fail, instead of printing `SKIPPED`, when `models\yolox_nano.onnx` is absent (not set by `check.ps1`; nextest shows the line only with `--no-capture`). |
 | `CAMDECK_REQUIRE_CONFORMANCE` | `1` = run bridge conformance inside nextest. |
 | `FFMPEG_DIR` | FFmpeg bin folder (set by `env.ps1`). |
 | `LIBCLANG_PATH` | libclang for bindgen (set by `env.ps1`). |

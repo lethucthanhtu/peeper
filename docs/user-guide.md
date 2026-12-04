@@ -456,16 +456,30 @@ Settings under **Local detection**:
 
 The panel also shows a status line, in a warning colour when something stops detection:
 
-- "On, but no camera is set to Motion or Objects" is the usual reason nothing is drawn: the
-  switch alone does nothing, each camera needs a mode. **Turn on Objects for all cameras**
-  fixes it in one click.
-- "No picture has been analysed yet" means the cameras set to a mode are off screen or
-  minimized, or not showing video.
-- "The model file is missing; reinstall Peeper." means the `models\yolox_nano.onnx` file next
-  to `peeper.exe` is gone; motion still works. A tile set to **Objects** then shows
-  "Detection: model unavailable".
+- "Detection is on. Add a camera first, then set it to Motion or Objects." appears while no
+  camera has been added yet. There is nothing to click until you add one.
+- "Detection is on, but no camera uses it yet. Set a camera to Motion or Objects." is the
+  usual reason nothing is drawn: the switch alone does nothing, each camera needs a mode.
+  **Turn on Objects for all cameras** fixes it in one click, for every camera at once; each
+  camera keeps its **Person**, **Vehicle** and **Animal** choices.
+- "No picture was analysed lately. Cameras set to Motion or Objects must be visible in the
+  grid." appears when no new picture was analysed for 10 seconds after pictures had started
+  arriving: the cameras are off screen or minimized, or not showing video. It clears when a
+  picture is analysed again.
+- "Objects is unavailable: the model file is missing. Motion still works; reinstall Peeper to
+  get Objects back." means the `models\yolox_nano.onnx` file next to `peeper.exe` is gone. A
+  tile set to **Objects** then shows "Objects: model unavailable". If the file is there but
+  cannot be loaded, the message says so and points to the log, which has the cause.
+- "Detection could not start; see the log." means the analysis thread did not start. A tile
+  then shows "Detection could not start".
 
-Each of these is also written once to the log at warning level.
+**Cameras at once** is a hard cap. If more cameras are set to Motion or Objects than that,
+the extra ones are not analysed; their tiles show "Not analysed: limit of N reached" and the
+panel says how many cameras are on against how many are analysed. Raise **Cameras at once**
+to include them.
+
+The "no camera uses it" and "No picture was analysed" states are also written once to the log
+at warning level. The badge on a tile sits under the tile's other badges (recording, siren).
 
 When a camera's detection is **Off**, events the camera itself reports (see
 [Notifications](#notifications)) still highlight its tile with a coloured border and a badge
