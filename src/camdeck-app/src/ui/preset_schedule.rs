@@ -11,12 +11,14 @@ use super::icons::{self, Icon};
 use super::ptz::resolve_preset_name;
 use super::theme::{self, DialogAction, radius, space, text};
 use crate::i18n::{self, Key};
-use crate::preset_schedule::{MAX_PRESET_NUMBER, ScheduleEditorState, resolve_preset_id};
+use crate::preset_schedule::{ScheduleEditorState, resolve_preset_id};
 use crate::state::{AppState, Msg};
 
-const DAY_BTN_W: f32 = 30.0;
+const DAY_BTN_W: f32 = 28.0;
 const DAY_BTN_H: f32 = 24.0;
 const REMOVE_ICON: f32 = 24.0;
+/// Upper bound of the preset field. Above the valid 255 so a bad number can be typed and flagged.
+const PRESET_INPUT_MAX: u16 = 999;
 
 /// Renders the scrollable body of the Preset Schedule modal.
 pub fn show_body(
@@ -66,7 +68,17 @@ pub fn show_body(
                     .show(ui, |ui| {
                         let time_ok = row.parsed_time().is_some();
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut row.enabled, "");
+                            let row_label = i18n::t(Key::PresetScheduleRowEnabled);
+                            let check = ui.checkbox(&mut row.enabled, "").on_hover_text(row_label);
+                            let enabled_now = row.enabled;
+                            check.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::CheckBox,
+                                    true,
+                                    enabled_now,
+                                    row_label,
+                                )
+                            });
 
                             ui.label(
                                 RichText::new(i18n::t(Key::PresetScheduleTime))
@@ -96,13 +108,24 @@ pub fn show_body(
                                     .size(text::CAPTION)
                                     .color(p.text_muted),
                             );
-                            ui.add(
+                            // Wider than the valid range on purpose: an out-of-range number stays
+                            // visible and is flagged below instead of being clamped silently.
+                            let preset_resp = ui.add(
                                 egui::DragValue::new(&mut row.preset)
-                                    .range(1..=MAX_PRESET_NUMBER)
+                                    .range(0..=PRESET_INPUT_MAX)
                                     .prefix("#"),
                             );
+                            let preset_ok = row.preset_in_range();
+                            if !preset_ok {
+                                ui.painter().rect_stroke(
+                                    preset_resp.rect,
+                                    CornerRadius::same(radius::SM),
+                                    Stroke::new(1.0, p.danger),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
 
-                            if let Some(list) = presets {
+                            if let Some(list) = presets.filter(|_| preset_ok) {
                                 let resolved = resolve_preset_id(list, row.preset);
                                 if let Some((pos, preset)) = resolved.and_then(|resolved| {
                                     list.iter().enumerate().find(|(_, pr)| pr.id == resolved)
@@ -143,13 +166,15 @@ pub fn show_body(
                         });
 
                         ui.add_space(space::XS);
-                        ui.horizontal(|ui| {
+                        // Wrapped so the seven buttons drop to a second line instead of sticking
+                        // out of the card when the modal is at its narrowest.
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             ui.label(
                                 RichText::new(i18n::t(Key::PresetScheduleDays))
                                     .size(text::CAPTION)
                                     .color(p.text_muted),
                             );
-                            ui.spacing_mut().item_spacing.x = 4.0;
                             for (day_i, &wd) in Weekday::ALL.iter().enumerate() {
                                 let on = row.days[day_i];
                                 let (fill, fg, stroke) = if on {
@@ -164,10 +189,18 @@ pub fn show_body(
                                 )
                                 .fill(fill)
                                 .stroke(stroke)
-                                .corner_radius(CornerRadius::same(radius::SM));
-                                let resp = ui
-                                    .add_sized(egui::vec2(DAY_BTN_W, DAY_BTN_H), btn)
-                                    .on_hover_text(i18n::weekday_full(wd));
+                                .corner_radius(CornerRadius::same(radius::SM))
+                                .min_size(egui::vec2(DAY_BTN_W, DAY_BTN_H));
+                                let resp = ui.add(btn).on_hover_text(i18n::weekday_full(wd));
+                                let day_name = i18n::weekday_full(wd);
+                                resp.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::Role::Button,
+                                        true,
+                                        on,
+                                        day_name,
+                                    )
+                                });
                                 theme::paint_focus_ring(ui, &resp, radius::SM);
                                 if resp.clicked() {
                                     row.days[day_i] = !row.days[day_i];
@@ -179,6 +212,14 @@ pub fn show_body(
                             ui.add_space(2.0);
                             ui.label(
                                 RichText::new(i18n::t(Key::PresetScheduleInvalidTime))
+                                    .size(text::CAPTION)
+                                    .color(p.danger),
+                            );
+                        }
+                        if !row.preset_in_range() {
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(i18n::t(Key::PresetScheduleInvalidPreset))
                                     .size(text::CAPTION)
                                     .color(p.danger),
                             );
@@ -248,6 +289,10 @@ mod tests {
 
     use super::*;
 
+    /// Body width inside the narrowest modal: 420 minus the window margin, the body padding and
+    /// the vertical scroll bar.
+    const MIN_BODY_W: f32 = 330.0;
+
     fn test_state(id: &DeviceId) -> AppState {
         let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
         let mut cfg = Config::default();
@@ -271,10 +316,23 @@ mod tests {
 
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            show_body(ui, &state, &id, &mut mem);
-            let _ = show_footer(ui, &id, &mut mem);
-        });
+        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
+            i18n::set_lang(lang);
+            let mut used = 0.0_f32;
+            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                used = ui
+                    .scope(|ui| {
+                        ui.set_max_width(MIN_BODY_W);
+                        show_body(ui, &state, &id, &mut mem);
+                    })
+                    .response
+                    .rect
+                    .width();
+                let _ = show_footer(ui, &id, &mut mem);
+            });
+            // Nothing may stick out of the body at the narrowest modal (420 px).
+            assert!(used <= MIN_BODY_W + 0.5, "{lang:?}: body is {used} px wide");
+        }
         assert_eq!(mem.rows.len(), 1);
     }
 }

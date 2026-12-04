@@ -678,6 +678,8 @@ define_keys! {
     PresetScheduleRemove,
     PresetScheduleInvalidTime,
     PresetScheduleNoDays,
+    PresetScheduleInvalidPreset,
+    PresetScheduleRowEnabled,
     PresetScheduleFailed,
     WeekdayMon,
     WeekdayTue,
@@ -1963,6 +1965,36 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn short_weekday_labels_are_unique_in_every_language() {
+        use camdeck_config::model::Weekday;
+        for &lang in Lang::ALL {
+            let labels: Vec<&str> = Weekday::ALL
+                .iter()
+                .map(|&d| {
+                    tr(
+                        lang,
+                        match d {
+                            Weekday::Mon => Key::WeekdayMon,
+                            Weekday::Tue => Key::WeekdayTue,
+                            Weekday::Wed => Key::WeekdayWed,
+                            Weekday::Thu => Key::WeekdayThu,
+                            Weekday::Fri => Key::WeekdayFri,
+                            Weekday::Sat => Key::WeekdaySat,
+                            Weekday::Sun => Key::WeekdaySun,
+                        },
+                    )
+                })
+                .collect();
+            let unique: BTreeSet<_> = labels.iter().collect();
+            assert_eq!(
+                unique.len(),
+                7,
+                "{lang:?} weekday labels collide: {labels:?}"
+            );
+        }
     }
 
     #[test]

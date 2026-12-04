@@ -620,6 +620,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleRemove => "Xóa lịch",
         Key::PresetScheduleInvalidTime => "Dùng định dạng 24 giờ HH:MM (vd. 07:00).",
         Key::PresetScheduleNoDays => "Chọn ít nhất một ngày.",
+        Key::PresetScheduleInvalidPreset => "Vị trí phải là số từ 1 đến 255.",
+        Key::PresetScheduleRowEnabled => "Chạy lịch này",
         Key::PresetScheduleFailed => "Chuyển vị trí #{preset} ({time}) thất bại: {error}",
         Key::WeekdayMon => "T2",
         Key::WeekdayTue => "T3",
