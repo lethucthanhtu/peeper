@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -133,6 +133,40 @@ pub struct Runtime {
     pub clock: Arc<dyn crate::preset_schedule::Clock>,
     /// Periodic task that ticks [`crate::preset_schedule::PresetScheduler`].
     schedule_task: Option<tokio::task::AbortHandle>,
+    /// Whether any camera has an enabled schedule; the ticker is idle while this is false.
+    schedules_active: Arc<AtomicBool>,
+}
+
+/// How often the preset-schedule ticker runs.
+const SCHEDULE_TICK: Duration = Duration::from_secs(5);
+
+/// Posts `Msg::PresetScheduleTick` every `period` while `active` is set, starting at once.
+///
+/// While `active` is false nothing is sent and no repaint is requested.
+async fn run_schedule_ticker(
+    clock: Arc<dyn crate::preset_schedule::Clock>,
+    notifier: Notifier,
+    active: Arc<AtomicBool>,
+    period: Duration,
+) {
+    // Without a known local offset a tick is skipped (warned once), never read as UTC.
+    let mut warned = false;
+    let mut tick = || {
+        if !active.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(now) = crate::preset_schedule::read_clock(clock.as_ref(), &mut warned) {
+            notifier.send(Msg::PresetScheduleTick(now));
+        }
+    };
+    tick();
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        tick();
+    }
 }
 
 impl Runtime {
@@ -175,34 +209,31 @@ impl Runtime {
             cloud_seen: AtomicU64::new(0),
             clock: Arc::new(crate::preset_schedule::SystemClock),
             schedule_task: None,
+            schedules_active: Arc::new(AtomicBool::new(false)),
         }
     }
 
     /// Starts the periodic preset-schedule ticker (every 5 s, plus an immediate anchor tick).
+    ///
+    /// While no schedule is enabled ([`Self::set_schedules_active`]) it sends nothing and asks for
+    /// no repaint, so an idle app does not wake up every 5 s.
     pub fn start_preset_scheduler(&mut self) {
         if self.schedule_task.is_some() {
             return;
         }
-        let clock = self.clock.clone();
-        let notifier = self.notifier();
-        let handle = self.handle.spawn(async move {
-            // Without a known local offset a tick is skipped (warned once), never read as UTC.
-            let mut warned = false;
-            let mut tick = || {
-                if let Some(now) = crate::preset_schedule::read_clock(clock.as_ref(), &mut warned) {
-                    notifier.send(Msg::PresetScheduleTick(now));
-                }
-            };
-            tick();
-            let mut interval = tokio::time::interval(Duration::from_secs(5));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            interval.tick().await;
-            loop {
-                interval.tick().await;
-                tick();
-            }
-        });
+        let handle = self.handle.spawn(run_schedule_ticker(
+            self.clock.clone(),
+            self.notifier(),
+            self.schedules_active.clone(),
+            SCHEDULE_TICK,
+        ));
         self.schedule_task = Some(handle.abort_handle());
+    }
+
+    /// Tells the ticker whether any schedule is enabled (see
+    /// [`AppState::has_enabled_preset_schedule`]).
+    pub fn set_schedules_active(&self, active: bool) {
+        self.schedules_active.store(active, Ordering::Release);
     }
 
     /// Live supervisor state of a bridge by id, for the bridges dialog.
@@ -586,6 +617,71 @@ mod tests {
         step(&mut health, ProviderHealth::Starting).await;
         ready_tx.send(true).unwrap();
         step(&mut health, ProviderHealth::Running).await;
+    }
+
+    /// Runs the schedule ticker on paused time; returns the message receiver, the repaint
+    /// counter and the active flag.
+    fn spawn_ticker(
+        active: bool,
+    ) -> (
+        std::sync::mpsc::Receiver<Msg>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<AtomicBool>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaints = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = repaints.clone();
+        let repaint: RepaintFn = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let flag = Arc::new(AtomicBool::new(active));
+        let clock = Arc::new(crate::preset_schedule::FakeClock::new(
+            time::OffsetDateTime::UNIX_EPOCH,
+        ));
+        let task = tokio::spawn(run_schedule_ticker(
+            clock,
+            Notifier { tx, repaint },
+            flag.clone(),
+            SCHEDULE_TICK,
+        ));
+        (rx, repaints, flag, task)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn schedule_ticker_sends_nothing_and_requests_no_repaint_while_no_schedule_is_enabled() {
+        let (rx, repaints, _flag, task) = spawn_ticker(false);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(rx.try_recv().is_err(), "no tick while idle");
+        assert_eq!(repaints.load(Ordering::SeqCst), 0, "no repaint while idle");
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn schedule_ticker_ticks_at_start_and_every_period_while_a_schedule_is_enabled() {
+        let (rx, repaints, _flag, task) = spawn_ticker(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(rx.try_iter().count(), 1, "immediate anchor tick");
+        tokio::time::sleep(SCHEDULE_TICK * 3).await;
+        assert_eq!(rx.try_iter().count(), 3, "one tick per period");
+        assert_eq!(repaints.load(Ordering::SeqCst), 4);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn schedule_ticker_resumes_when_a_schedule_is_enabled_and_idles_when_none_is_left() {
+        let (rx, repaints, flag, task) = spawn_ticker(false);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!(repaints.load(Ordering::SeqCst), 0);
+        flag.store(true, Ordering::Release);
+        tokio::time::sleep(SCHEDULE_TICK).await;
+        assert!(rx.try_iter().count() >= 1, "ticks resume");
+        flag.store(false, Ordering::Release);
+        let before = repaints.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(repaints.load(Ordering::SeqCst), before, "idle again");
+        assert!(rx.try_recv().is_err());
+        task.abort();
     }
 
     fn cam(id: DeviceId, provider: ProviderId) -> CameraConfig {

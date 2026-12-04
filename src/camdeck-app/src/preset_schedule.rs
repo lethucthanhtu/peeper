@@ -219,6 +219,18 @@ impl PresetScheduler {
         self.deferred.remove(device);
     }
 
+    /// Forgets the time of the previous tick, so the next tick only anchors and fires nothing.
+    ///
+    /// Used when the ticker was idle because no schedule was enabled: the gap since the last tick
+    /// must not be read as time that passed under a schedule that did not exist yet. A manual
+    /// move or deferred move from before the idle period is dropped with it.
+    pub fn reanchor(&mut self) {
+        self.last_tick = None;
+        self.manual_pending.clear();
+        self.manual_until.clear();
+        self.deferred.clear();
+    }
+
     /// Records a manual PTZ move or preset goto by the user on `device`: its scheduled moves are
     /// held for [`MANUAL_HOLD_SECS`], counted from the next [`Self::tick`].
     pub fn note_manual(&mut self, device: &DeviceId) {

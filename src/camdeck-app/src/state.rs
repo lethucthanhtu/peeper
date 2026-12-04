@@ -861,6 +861,15 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// Whether any camera has a schedule that can move it (master switch on and a row on).
+    /// The background ticker stays idle while this is false.
+    pub fn has_enabled_preset_schedule(&self) -> bool {
+        self.settings
+            .preset_schedules
+            .values()
+            .any(|s| s.enabled && s.entries.iter().any(|e| e.enabled))
+    }
+
     pub fn camera(&self, id: &DeviceId) -> Option<&CameraView> {
         self.cameras.iter().find(|c| &c.id == id)
     }
@@ -2223,6 +2232,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.dialogs.open = None;
+            let was_active = state.has_enabled_preset_schedule();
             // An empty list in the default state (enabled) carries nothing: drop it. A switched-off
             // master flag is a choice the user made and is kept even with no rows.
             if schedule.entries.is_empty() && schedule.enabled {
@@ -2232,6 +2242,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .settings
                     .preset_schedules
                     .insert(device.as_str().to_owned(), schedule);
+            }
+            // The ticker is idle while no schedule is enabled; it resumes at the next tick, which
+            // only anchors (no move for time that passed before the schedule existed).
+            if !was_active && state.has_enabled_preset_schedule() {
+                state.preset_scheduler.reanchor();
             }
             vec![Effect::SaveConfig]
         }
@@ -2555,6 +2570,61 @@ mod tests {
         // Enabled and empty is the default state: nothing to remember.
         let _ = update(&mut st, save(true));
         assert!(!st.settings.preset_schedules.contains_key(id.as_str()));
+    }
+
+    #[test]
+    fn has_enabled_preset_schedule_needs_the_master_switch_and_an_enabled_row() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        assert!(!st.has_enabled_preset_schedule());
+        schedule_at_07(&id, &mut st);
+        assert!(st.has_enabled_preset_schedule());
+        let sched = st.settings.preset_schedules.get_mut(id.as_str()).unwrap();
+        sched.entries[0].enabled = false;
+        assert!(!st.has_enabled_preset_schedule(), "row off");
+        let sched = st.settings.preset_schedules.get_mut(id.as_str()).unwrap();
+        sched.entries[0].enabled = true;
+        sched.enabled = false;
+        assert!(!st.has_enabled_preset_schedule(), "master switch off");
+    }
+
+    #[test]
+    fn enabling_the_first_schedule_after_an_idle_period_only_anchors_the_next_tick() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        // The ticker ran at 06:00, then idled (no schedule) until the user saved one at 07:01.
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:00:00 +07:00)),
+        );
+        let mut schedule = CameraPresetSchedule::default();
+        schedule_at_07(&id, &mut st);
+        schedule.entries = st
+            .settings
+            .preset_schedules
+            .remove(id.as_str())
+            .unwrap()
+            .entries;
+        let _ = update(
+            &mut st,
+            Msg::SavePresetSchedule {
+                device: id.clone(),
+                schedule,
+            },
+        );
+        assert!(st.has_enabled_preset_schedule());
+        // The 07:00 boundary lies before the first tick after the save: it is not replayed.
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:01:05 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 0, "{fx:?}");
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-05 07:00:03 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
     }
 
     #[test]

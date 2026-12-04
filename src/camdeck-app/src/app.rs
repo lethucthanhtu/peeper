@@ -158,12 +158,14 @@ impl CamDeckApp {
                 apply(effect, &self.state, &mut self.rt);
             }
         }
+        self.rt
+            .set_schedules_active(self.state.has_enabled_preset_schedule());
     }
 }
 
 impl eframe::App for CamDeckApp {
-    /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (to the
-    /// tray or minimised) once a repaint is requested. The scheduler ticker requests one every
+    /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (for
+    /// example minimised) once a repaint is requested. The scheduler ticker requests one every
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {

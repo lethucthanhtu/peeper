@@ -59,7 +59,9 @@ and without requiring a background service or new workspace dependencies.
   verifies the number against it. A number that cannot be resolved, or a list that cannot be
   fetched, ends in `Msg::PresetScheduleFailed` and the camera is not moved.
 - **Wiring and failure reporting.** A lightweight 5-second tokio ticker in `Runtime` posts
-  `Msg::PresetScheduleTick(now)` (with an immediate anchor tick at start-up). Due presets
+  `Msg::PresetScheduleTick(now)` (with an immediate anchor tick at start-up). The ticker is
+  idle, with no message and no repaint, while no camera has an enabled schedule; saving the
+  first enabled schedule re-anchors the scheduler so the idle period is never replayed. Due presets
   emit `Effect::ScheduledGotoPreset`, which reuses `Tiles::preset_device` and `Ptz::goto_preset`.
   Failures are logged at `warn` through `ptz_fallback::warn_failed` (no secrets, no serials,
   no raw device IDs) and appended to the Notification Centre as an unread entry. Notifications
