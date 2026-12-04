@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   5 minutes; a move that was held fires once afterwards if it is still its slot. Preset numbers
   are checked against the camera's real preset list and never guessed.
 
+### Changed
+- Detection boxes follow moving objects smoothly and stale boxes clear faster (ADR-0025).
+  **Settings** -> **Local detection** has a new **Detection speed** row: Saver (2 fps per
+  camera, 8 in total), Balanced (5 and 15, the default for new installs) and Real-time (10 and
+  30). Higher speed uses more CPU or GPU. Existing settings are kept, so a saved 2 and 8 shows
+  as Saver until you pick another. A box now glides to its new place over one sample interval,
+  is held for about three intervals (0.4 to 1.5 s) and fades in 0.3 s, and a fast mover keeps
+  one box instead of starting a new one. The limits are now 1 to 15 fps per camera and 1 to 40
+  in total.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added
