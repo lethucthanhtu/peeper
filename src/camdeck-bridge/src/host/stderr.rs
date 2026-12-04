@@ -264,17 +264,60 @@ impl StderrSink {
         NOTICES.with(|n| n.borrow_mut().push(format!("{what}: {detail}")));
     }
 
-    /// Bytes already in the log file if it was last written during UTC `day`, else 0.
-    /// A restarted bridge gets a new sink on the same path (BR-02), so the daily
-    /// budget must start from what is on disk, not from zero.
-    fn existing_bytes_for(&self, day: u64) -> u64 {
-        std::fs::metadata(&self.path)
-            .ok()
-            .and_then(|meta| {
-                let mtime_day = utc_day(meta.modified().ok()?);
-                (mtime_day == day).then_some(meta.len())
-            })
-            .unwrap_or(0)
+    /// Where the previous log goes when the file is rotated: `<name>.1`, next to the log.
+    fn rotated_path(&self) -> PathBuf {
+        let mut name = self.path.clone().into_os_string();
+        name.push(".1");
+        PathBuf::from(name)
+    }
+
+    /// Starts UTC `day` for the log file, so its length on disk is the bytes of that day only.
+    ///
+    /// The file holds one day. When it holds an earlier day (it was last modified on an earlier
+    /// UTC day, or this sink wrote it before the day rolled over), or when it is bigger than
+    /// [`DAILY_CAP`] (a file grown across days by an older release), it is renamed to
+    /// `<name>.1`, replacing any older one, and the log starts empty. At most one old file is
+    /// kept. A restarted bridge gets a new sink on the same path (BR-02) and keeps today's
+    /// file, so the daily budget starts from what is on disk, not from zero.
+    ///
+    /// When the rename fails (for example the file is locked) logging goes on in the same
+    /// file with a fresh budget for today and one notice says why; the next day tries again.
+    fn start_day(&mut self, day: u64) -> io::Result<()> {
+        let rolled_over = self.day != 0;
+        self.day = day;
+        self.day_bytes = 0;
+        self.day_capped = false;
+        let Ok(meta) = std::fs::metadata(&self.path) else {
+            return Ok(());
+        };
+        let len = meta.len();
+        let earlier_day = rolled_over || meta.modified().is_ok_and(|m| utc_day(m) < day);
+        if !(len > 0 && (earlier_day || len > DAILY_CAP)) {
+            self.day_bytes = len;
+            // Past the limit already (the notice, if any, is in the file): stay silent.
+            self.day_capped = len > DAILY_DATA_LIMIT;
+            if self.day_capped {
+                // Say so in the app log, once, or the log just looks dead.
+                self.notice(
+                    "bridge log is already at its daily limit and takes no more lines today",
+                    &format!("{len} bytes on disk, limit {DAILY_CAP}"),
+                );
+            }
+            return Ok(());
+        }
+        // Close our handle first so nothing keeps the old file open under the new name.
+        self.file = None;
+        match std::fs::rename(&self.path, self.rotated_path()) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.notice("bridge log rotation failed; logging goes on in the old file", &e.to_string());
+                let notice = format!("[… could not rotate the old log: {e}]\n");
+                self.day_bytes = notice.len() as u64;
+                // Best effort: the lines that follow are still tried.
+                let _ = self.raw_write(&notice);
+                Ok(())
+            }
+        }
     }
 
     /// Copies `r` line by line until EOF, then writes any pending drop marker.
@@ -366,17 +409,7 @@ impl StderrSink {
     fn append(&mut self, text: &str, wall: SystemTime) -> io::Result<()> {
         let day = utc_day(wall);
         if day != self.day {
-            self.day = day;
-            self.day_bytes = self.existing_bytes_for(day);
-            // Past the limit already (the cap notice, if any, is in the file): the file takes
-            // nothing more today. Say so in the app log, once, or the log just looks dead.
-            self.day_capped = self.day_bytes > DAILY_DATA_LIMIT;
-            if self.day_capped {
-                self.notice(
-                    "bridge log is already at its daily limit and takes no more lines today",
-                    &format!("{} bytes on disk, limit {DAILY_CAP}", self.day_bytes),
-                );
-            }
+            self.start_day(day)?;
         }
         if self.day_capped {
             return Ok(());
@@ -732,6 +765,157 @@ mod tests {
 
         let size = std::fs::metadata(&path).unwrap().len();
         assert!(size <= DAILY_CAP + 100, "{size}");
+    }
+
+    /// A log file with `text`, last modified `days_ago` UTC days before `now`.
+    fn write_log(path: &std::path::Path, text: &str, now: SystemTime, days_ago: u64) {
+        std::fs::write(path, text).unwrap();
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(86_400 * days_ago))
+            .unwrap();
+    }
+
+    fn rotated(path: &std::path::Path) -> PathBuf {
+        let mut name = path.to_path_buf().into_os_string();
+        name.push(".1");
+        PathBuf::from(name)
+    }
+
+    #[test]
+    fn stderr_file_from_an_earlier_day_is_rotated_and_new_lines_start_a_fresh_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let now = SystemTime::now();
+        write_log(&path, "old line\n", now, 3);
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.write_line_at("new line", Instant::now(), now).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new line\n");
+        assert_eq!(
+            std::fs::read_to_string(rotated(&path)).unwrap(),
+            "old line\n"
+        );
+    }
+
+    #[test]
+    fn stderr_oversized_file_from_today_is_rotated() {
+        // An older release let the file grow across days; its mtime is today.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let now = SystemTime::now();
+        let big = "x".repeat(DAILY_CAP as usize + 1);
+        write_log(&path, &big, now, 0);
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.write_line_at("fresh", Instant::now(), now).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fresh\n");
+        assert_eq!(
+            std::fs::metadata(rotated(&path)).unwrap().len(),
+            DAILY_CAP + 1
+        );
+    }
+
+    #[test]
+    fn stderr_small_file_from_today_is_appended_not_rotated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let now = SystemTime::now();
+        write_log(&path, "earlier today\n", now, 0);
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.write_line_at("later", Instant::now(), now).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "earlier today\nlater\n"
+        );
+        assert!(!rotated(&path).exists());
+    }
+
+    #[test]
+    fn stderr_rotation_replaces_an_existing_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let now = SystemTime::now();
+        std::fs::write(rotated(&path), "two days before\n").unwrap();
+        write_log(&path, "yesterday\n", now, 1);
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.write_line_at("today", Instant::now(), now).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "today\n");
+        assert_eq!(
+            std::fs::read_to_string(rotated(&path)).unwrap(),
+            "yesterday\n"
+        );
+        let names = std::fs::read_dir(tmp.path()).unwrap().count();
+        assert_eq!(names, 2, "only the log and one old file");
+    }
+
+    #[test]
+    fn stderr_day_rollover_while_running_rotates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let t0 = Instant::now();
+        let wall = UNIX_EPOCH + Duration::from_secs(86_400 * 20_000 + 100);
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.write_line_at("day one", t0, wall).unwrap();
+        sink.write_line_at("day one again", t0, wall).unwrap();
+        let next = wall + Duration::from_secs(86_400);
+        sink.write_line_at("day two", t0 + Duration::from_secs(2), next)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "day two\n");
+        assert_eq!(
+            std::fs::read_to_string(rotated(&path)).unwrap(),
+            "day one\nday one again\n"
+        );
+    }
+
+    #[test]
+    fn stderr_failed_rotation_does_not_stop_logging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let now = SystemTime::now();
+        write_log(&path, "old line\n", now, 2);
+        // A non-empty directory under the old name makes the rename fail on every platform.
+        std::fs::create_dir(rotated(&path)).unwrap();
+        std::fs::write(rotated(&path).join("keep"), "x").unwrap();
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.write_line_at("still logging", Instant::now(), now)
+            .unwrap();
+        sink.write_line_at("and again", Instant::now(), now)
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("old line\n"), "{text}");
+        assert!(text.contains("could not rotate the old log"), "{text}");
+        assert!(text.ends_with("still logging\nand again\n"), "{text}");
+        assert_eq!(text.matches("could not rotate").count(), 1);
+    }
+
+    #[test]
+    fn stderr_cap_notice_after_a_rotation_stays_within_the_day() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let now = SystemTime::now();
+        write_log(&path, "old line\n", now, 1);
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        let t0 = Instant::now();
+        let line = "q".repeat(MAX_LINE - 1);
+        for sec in 0..200u64 {
+            for _ in 0..8 {
+                sink.write_line_at(&line, t0 + Duration::from_secs(sec), now)
+                    .unwrap();
+            }
+        }
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size <= DAILY_CAP, "{size}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("daily stderr limit reached").count(), 1);
+        // A new sink the same day keeps counting from this file: nothing is rotated.
+        let mut again = StderrSink::new(path.clone(), Redactor::default());
+        again.write_line_at("late", Instant::now(), now).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().ends_with("late\n"));
+        assert_eq!(
+            std::fs::read_to_string(rotated(&path)).unwrap(),
+            "old line\n"
+        );
     }
 
     #[test]

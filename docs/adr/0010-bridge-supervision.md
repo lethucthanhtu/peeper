@@ -19,7 +19,7 @@ The requirement is "A crashing bridge never crashes the app". Bridges are third-
 - **Backoff.** Restart delay starts at 1 s and doubles up to 5 min, with ±20 % jitter.
 - **Circuit breaker.** 5 crashes in 10 min → DISABLED until the user retries.
 - **Restart.** The core replays `initialize`, `initialized` and `account.connect` for accounts with stored credentials. Streams are **not** replayed: `rtsp` sessions keep playing because media goes straight to the camera, and each tile calls `stream.open` again only when its own state machine needs a new source (architecture §4.9). Stale session ids are never closed.
-- **Logs.** The bridge's stderr is redacted and written to `bridge-<id>.log`, with lines cut at 8 KiB, a 64 KiB/s rate cap (with a drop marker) and 10 MB per day.
+- **Logs.** The bridge's stderr is redacted and written to `bridge-<id>.log`, with lines cut at 8 KiB, a 64 KiB/s rate cap (with a drop marker) and 10 MB per day. The file holds one UTC day: on its first write of a day the writer renames a file from an earlier day (or one over 10 MB) to `bridge-<id>.log.1`, replacing any older one, so the file length is today's bytes and the daily cap stays correct across restarts. If the rename fails, logging continues in the same file with one notice line.
 
 ## Consequences
 

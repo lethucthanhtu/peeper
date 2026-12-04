@@ -562,7 +562,7 @@ States ([bridge §2.9]): `STARTING`, `RUNNING`, `INCOMPATIBLE`, `CRASHED`, `BACK
 | 5 crashes within 10 min | `DISABLED` until the user retries |
 | Restart | replay `initialize`, `initialized`, then `account.connect` for each account with stored credentials that is not in `BAD_CREDENTIALS` or `blockAutoReconnect`. **Streams are not replayed** |
 | Request timeout (10 s; `stream.open` / `playback.open` 15 s; `playback.list` / `login.*` 60 s) | that call fails with Timeout; no state change |
-| stderr | lines cut at 8 KiB, 64 KiB/s rate cap with a drop marker, 10 MB per day per bridge |
+| stderr | lines cut at 8 KiB, 64 KiB/s rate cap with a drop marker, 10 MB per day per bridge; the log file holds one UTC day and the previous day is kept as `.log.1` |
 
 An `rtsp` session that is already playing does not depend on the bridge process and keeps
 playing during a restart. The tile calls `stream.open` again only when its own state machine
