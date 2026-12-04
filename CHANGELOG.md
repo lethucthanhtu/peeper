@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
 ### Added
 - Eco mode (ADR-0034): **Settings** -> **Advanced** -> **Eco mode**, off by default, with an
   **Eco** badge in the title bar that turns it off with a click. It applies at once and uses as

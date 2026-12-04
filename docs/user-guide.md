@@ -3,7 +3,7 @@
 After reading this guide you can add your cameras to Peeper, watch them in a grid, control
 them, review recordings and tune the app.
 
-> **Status:** Peeper is under construction (version 0.2.1). What a camera offers depends on
+> **Status:** Peeper is under construction (version 0.3.0). What a camera offers depends on
 > its brand and bridge. Peeper shows a control only when the camera reports the matching
 > capability, so a button you read about here may be missing for your camera.
 

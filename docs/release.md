@@ -145,8 +145,8 @@ Double-click the MSI and follow Welcome, install folder, Install. The last page 
 Silent install:
 
 ```powershell
-msiexec /i Peeper-0.2.1-x64.msi /qn
-msiexec /i Peeper-0.2.1-x64.msi /qn INSTALLFOLDER="E:\Applications\Peeper\" INSTALLDESKTOPSHORTCUT=1
+msiexec /i Peeper-0.3.0-x64.msi /qn
+msiexec /i Peeper-0.3.0-x64.msi /qn INSTALLFOLDER="E:\Applications\Peeper\" INSTALLDESKTOPSHORTCUT=1
 ```
 
 | Property | Default | Meaning |
@@ -173,7 +173,7 @@ files and installs the new ones in the same folder, and `data\` stays.
 Use **Settings > Apps > Installed apps > Peeper > Uninstall**, or:
 
 ```powershell
-msiexec /x Peeper-0.2.1-x64.msi /qn
+msiexec /x Peeper-0.3.0-x64.msi /qn
 ```
 
 Close Peeper first. Uninstall removes the program files, shortcuts, the registry key and the
