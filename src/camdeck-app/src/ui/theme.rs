@@ -328,7 +328,7 @@ pub fn set_windows_accent(rgb: Option<[u8; 3]>) {
 
 fn windows_accent() -> Option<[u8; 3]> {
     let v = WINDOWS_ACCENT.load(Ordering::Relaxed);
-    (v != 0).then(|| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+    (v != 0).then_some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
 /// The seed colour of an accent choice; `None` means the built-in blue tokens.
@@ -453,7 +453,9 @@ pub fn accent_preview(pref: AccentPref, mode: ThemeMode) -> Color32 {
 
 /// Re-reads the Windows accent at most every [`WINDOWS_ACCENT_REFRESH`].
 fn refresh_windows_accent() {
-    let mut last = WINDOWS_ACCENT_READ.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = WINDOWS_ACCENT_READ
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if last.is_some_and(|t| t.elapsed() < WINDOWS_ACCENT_REFRESH) {
         return;
     }
@@ -524,7 +526,6 @@ pub mod color {
     pub const TEXT: Color32 = DARK.text;
     pub const TEXT_MUTED: Color32 = DARK.text_muted;
     pub const TEXT_FAINT: Color32 = DARK.text_faint;
-
 
     pub const ONLINE: Color32 = DARK.online;
     pub const SUCCESS: Color32 = DARK.success;
@@ -1391,7 +1392,10 @@ mod tests {
                     contrast(p.text_faint, bg)
                 );
             }
-            assert!(contrast(p.info, p.info_bg) >= 4.5, "{name}: info on info_bg");
+            assert!(
+                contrast(p.info, p.info_bg) >= 4.5,
+                "{name}: info on info_bg"
+            );
             for bg in [p.info_bg, p.warning_bg, p.danger_bg] {
                 assert!(
                     contrast(p.text, bg) >= 4.5,
@@ -1993,7 +1997,10 @@ mod tests {
                 |ui| {
                     ui.horizontal(|ui| {
                         accent_swatch(ui, AccentPref::Blue, true, "Blue");
-                        clicked.set(clicked.get() | accent_swatch(ui, AccentPref::Teal, false, "Teal").clicked());
+                        clicked.set(
+                            clicked.get()
+                                | accent_swatch(ui, AccentPref::Teal, false, "Teal").clicked(),
+                        );
                     });
                 },
             );
@@ -2013,7 +2020,8 @@ mod tests {
             frame(vec![key(egui::Key::Tab, true), key(egui::Key::Tab, false)]);
             frame(Vec::new());
         }
-        let focused: Vec<_> = events.borrow()
+        let focused: Vec<_> = events
+            .borrow()
             .iter()
             .filter_map(|e| match e {
                 OutputEvent::FocusGained(info) => Some((info.role, info.label.clone())),
@@ -2025,8 +2033,14 @@ mod tests {
             "the Teal swatch never took keyboard focus: {focused:?}"
         );
         assert!(!clicked.get());
-        frame(vec![key(egui::Key::Enter, true), key(egui::Key::Enter, false)]);
+        frame(vec![
+            key(egui::Key::Enter, true),
+            key(egui::Key::Enter, false),
+        ]);
         frame(Vec::new());
-        assert!(clicked.get(), "Enter on the focused swatch did not activate it");
+        assert!(
+            clicked.get(),
+            "Enter on the focused swatch did not activate it"
+        );
     }
 }

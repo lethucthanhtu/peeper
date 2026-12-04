@@ -1388,7 +1388,10 @@ mod tests {
             outline(false, true).map(|s| s.color),
             Some(color::BORDER_STRONG)
         );
-        assert_eq!(outline(true, true).map(|s| s.color), Some(theme::dark().accent));
+        assert_eq!(
+            outline(true, true).map(|s| s.color),
+            Some(theme::dark().accent)
+        );
     }
 
     #[test]

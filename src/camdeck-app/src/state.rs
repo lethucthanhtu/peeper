@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config, DetectionConfig,
-    GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect, ScheduleTime,
-    ThemePref, UpdatesConfig,
+    AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
+    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect,
+    ScheduleTime, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::{

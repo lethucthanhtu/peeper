@@ -498,7 +498,11 @@ fn pad(
         (egui::vec2(-1.0, 0.0), Icon::ChevronLeft, lit.left),
         (egui::vec2(1.0, 0.0), Icon::ChevronRight, lit.right),
     ] {
-        let fg = if on { theme::dark().accent } else { color::TEXT };
+        let fg = if on {
+            theme::dark().accent
+        } else {
+            color::TEXT
+        };
         let c = centre + dir * (r * 0.62);
         icons::paint(
             &painter,
@@ -594,7 +598,11 @@ fn point_mode_pill(
 ) {
     let painter = ui.painter_at(tile);
     let label = i18n::ptz_point_mode();
-    let fg = if *on { theme::dark().on_accent } else { color::TEXT };
+    let fg = if *on {
+        theme::dark().on_accent
+    } else {
+        color::TEXT
+    };
     let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), fg);
     let pad_xy = egui::vec2(14.0, 6.0);
     let pill = Rect::from_min_size(
