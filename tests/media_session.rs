@@ -96,7 +96,10 @@ impl SourceOpener for FakeOpener {
             if let Some((events, sessions)) = &self.asleep
                 && n <= *sessions
             {
-                let _ = events.send(ProviderEvent::StreamEnded(id.clone(), StreamEndReason::Offline));
+                let _ = events.send(ProviderEvent::StreamEnded(
+                    id.clone(),
+                    StreamEndReason::Offline,
+                ));
             }
             Ok(StreamSession {
                 id,
@@ -672,7 +675,11 @@ async fn a_waking_camera_connects_without_a_failure_shown() {
     tile.log
         .wait(0, StateKind::Live, Duration::from_secs(30))
         .await;
-    assert_eq!(opener.opens(), 3, "two waking ends, then the third open plays");
+    assert_eq!(
+        opener.opens(),
+        3,
+        "two waking ends, then the third open plays"
+    );
     let seen = tile.log.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
     for (_, v) in &seen {
         assert!(

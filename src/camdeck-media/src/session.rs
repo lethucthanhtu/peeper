@@ -2118,7 +2118,11 @@ mod tests {
             assert!(waking < 50, "never gave up");
         };
         assert_eq!(hint, Some(Hint::Unreachable(Reason::Offline)));
-        assert!(t >= t0 + WAKE_GRACE && t < t0 + WAKE_GRACE + secs(10), "{:?}", t - t0);
+        assert!(
+            t >= t0 + WAKE_GRACE && t < t0 + WAKE_GRACE + secs(10),
+            "{:?}",
+            t - t0
+        );
         let want = State::Reconnecting {
             attempt: mc.backoff.attempt(),
             next_at: t + SLOW_RETRY,
@@ -2135,7 +2139,10 @@ mod tests {
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
         // A user retry starts over: the camera may be asleep again.
         let (s, _) = mc.next(
-            State::Reconnecting { attempt: 1, next_at: t0 + secs(99) },
+            State::Reconnecting {
+                attempt: 1,
+                next_at: t0 + secs(99),
+            },
             Event::UserRetry,
             t0 + secs(40),
             0.5,

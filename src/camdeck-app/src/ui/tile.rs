@@ -281,7 +281,9 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
             o.actions.push(TileAction::Retry);
         }
         // The camera is waking up: connecting, no failure, no Retry (ADR-0028).
-        Some(Hint::Waking) if matches!(view.state, StateKind::Opening | StateKind::Reconnecting) => {
+        Some(Hint::Waking)
+            if matches!(view.state, StateKind::Opening | StateKind::Reconnecting) =>
+        {
             o.icon = Icon::CloudOff;
             o.detail = Some(i18n::t(i18n::Key::TileWakingDetail));
             o.busy = true;
