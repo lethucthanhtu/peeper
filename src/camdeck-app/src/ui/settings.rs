@@ -751,7 +751,7 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     });
 
     ui.add_space(space::MD);
-    // Dedicated Updates group — lane `updater` adds auto-update switches and Check now controls here.
+    // Updates group: automatic checks and background download (ADR-0039).
     theme::section_heading(ui, i18n::t(Key::SettingsUpdatesGroup));
     theme::settings_group(ui, |ui| {
         let ver_note = i18n::settings_current_version(env!("CARGO_PKG_VERSION"));
