@@ -466,7 +466,14 @@ after the object is gone. Boxes show on the tile and in fullscreen.
 
 Settings under **Local detection**:
 
-- **Use the GPU**: not available yet; detection runs on the CPU.
+- **Detection device**: where the analysis runs. **Auto** (default) uses the graphics card
+  when it works and checks its results once against the CPU, otherwise the CPU. **GPU**
+  prefers the graphics card. **CPU** never uses it. If the graphics card fails while
+  detecting, Peeper switches to the CPU by itself and keeps going. The status line shows
+  the device in use, for example "Device: GPU (DirectML)", "Device: CPU" or "Device: CPU
+  (GPU unavailable)". Changing the setting restarts the analysis; the first start on the
+  GPU takes about two seconds. The GPU needs Windows 10 1809 or later and a DirectX 12
+  graphics card; no extra download.
 - **Cameras at once**: how many cameras are analysed at the same time (default 4). Each
   camera is checked about twice a second.
 - **Motion sensitivity**: higher catches smaller changes. A change over most of the picture
@@ -506,8 +513,10 @@ When a camera's detection is **Off**, events the camera itself reports (see
 [Notifications](#notifications)) still highlight its tile with a coloured border and a badge
 for a few seconds.
 
-Object detection uses about half a CPU core for four cameras. If Peeper feels slow, lower
-**Cameras at once** or switch some cameras to **Motion**.
+Object detection on the CPU uses about half a CPU core for four cameras; on a graphics card
+each picture takes a few milliseconds and the CPU stays mostly free. If Peeper feels slow,
+check that **Detection device** is not set to **CPU**, lower **Cameras at once** or switch
+some cameras to **Motion**.
 
 ## Settings
 

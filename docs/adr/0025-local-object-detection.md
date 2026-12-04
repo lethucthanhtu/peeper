@@ -41,9 +41,9 @@ into `peeper.exe` (ADR-0012). When local detection is off, the camera's own alar
   Objects mode reports the model as missing.
 - **Runtime.** tract-onnx 0.23 (MIT OR Apache-2.0), CPU only. It is about 2.3 times slower
   than ONNX Runtime on one thread but needs no DLLs, no build-time download and no extra
-  licences, and 79 ms fits the 2–5 fps per camera target. There is no GPU path: the
-  **Use the GPU** switch is stored but shown disabled with a note, so a later DirectML or
-  ONNX Runtime backend can use it without a config change.
+  licences, and 79 ms fits the 2–5 fps per camera target. The CPU is the fall-back; a GPU
+  path through Windows ML was added later in [ADR-0030](0030-gpu-detection.md), which
+  replaces the stored-but-disabled **Use the GPU** switch with a **Detection device** setting.
 - **Decoding.** Letterbox to 416 with pad value 114, YOLOX grid decode over strides 8/16/32,
   score = objectness × class ≥ 0.35, class-wise NMS at IoU 0.45, at most 50 boxes. COCO 0 is
   Person; 1, 2, 3, 5, 7 (bicycle, car, motorcycle, bus, truck) are Vehicle; 14–23 are Animal;
@@ -96,5 +96,5 @@ Before the refund fix only 80 of 160 frames were analysed and two tiles got none
   CPU roughly linearly at about 80 ms per object frame.
 - Detection quality is YOLOX-nano's: small or distant objects at 416 px are often missed.
 - Camera alarm payloads (ADR-0019) carry no region today, so the fallback cannot draw one.
-- A GPU backend, a larger model and detection areas are follow-ups; the config already has
-  room for them.
+- A larger model and detection areas are follow-ups (the GPU backend shipped in ADR-0030);
+  the config already has room for them.

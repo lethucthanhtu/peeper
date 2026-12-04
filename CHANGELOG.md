@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   preset keeps text on the accent at WCAG AA (4.5:1) and the accent itself at 3:1 against the
   surfaces. Error, warning, success and info colours stay fixed. The swatches have names for
   screen readers and are reachable by keyboard.
+- Local object detection can run on the GPU (ADR-0030) through Windows ML and DirectML, with
+  no extra DLLs. The new **Detection device** setting (Auto / GPU / CPU, default Auto) replaces
+  the disabled **Use the GPU** switch. Auto uses the GPU only when it loads and its output
+  matches the CPU on a self-check; if the GPU fails while detecting, Peeper falls back to the
+  CPU once, logs the error kind and keeps detecting. The detection status line shows the
+  device in use. On the test machine a frame takes about 5 ms instead of 34 ms.
 - Scheduled PTZ presets per camera (ADR-0029): configure timed preset moves (24-hour local
   `HH:MM`, days of the week, preset number, per-row and per-camera enable switches) from the
   tile **More** menu -> **Preset schedule** for cameras with PTZ preset support. Runs while
