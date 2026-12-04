@@ -293,6 +293,23 @@ impl Runtime {
         });
     }
 
+    /// [`Self::post_after`], but the message is dropped unless `still` says yes when the delay is
+    /// over (an agent's newer PTZ move has replaced the one this stop belongs to).
+    pub fn post_after_if(
+        &self,
+        delay: Duration,
+        msg: Msg,
+        still: impl FnOnce() -> bool + Send + 'static,
+    ) {
+        let n = self.notifier();
+        self.handle.spawn(async move {
+            tokio::time::sleep(delay).await;
+            if still() {
+                n.send(msg);
+            }
+        });
+    }
+
     pub(super) fn notifier(&self) -> Notifier {
         Notifier {
             tx: self.msgs_tx.clone(),

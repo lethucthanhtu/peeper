@@ -469,6 +469,7 @@ define_keys! {
     SettingsMcpControl,
     SettingsMcpControlHint,
     SettingsMcpConnected,
+    McpEcoStopped,
     SettingsDecode,
     SettingsDecodeAuto,
     SettingsDecodeCpu,

@@ -13,7 +13,8 @@
 //! Agents never see a serial number, an address or a picture URL: cameras are named by display
 //! name and an opaque id ([`camdeck_mcp_proto::camera_id`]).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -25,14 +26,16 @@ use camdeck_core::frame::RepaintFn;
 use camdeck_core::ids::{AlarmId, DeviceId};
 use camdeck_core::sync::lock;
 use camdeck_mcp_proto::{
-    AlarmInfo, AlarmPicture, AppStatus, Call, CameraInfo, ErrorCode, Failure, MAX_PTZ_MS, PROTOCOL,
-    Reply, Request, Response, UpdateInfo, camera_id, read_frame, write_frame,
+    AlarmInfo, AlarmPicture, AppStatus, Call, CameraInfo, ErrorCode, Failure, IDLE_SECS,
+    MAX_PTZ_MS, MAX_REQUEST_LINE, PROTOCOL, Reply, Request, Response, UpdateInfo, camera_id,
+    read_frame, write_frame,
 };
 use camdeck_media::session::StateKind;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::oneshot;
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::app::CamDeckApp;
 use crate::state::{AppState, Msg, PtzCmd, UpdateStatus};
@@ -42,14 +45,25 @@ use crate::ui::TileSource;
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// Most agents connected at once; one more is turned away.
 const MAX_AGENTS: usize = 8;
-/// Alarm pictures attached to one answer, and the largest one attached.
+/// Alarm pictures attached to one answer, and the largest one attached. With base64 the six of
+/// them stay under `camdeck_mcp_proto::MAX_REPLY_LINE`.
 const MAX_PICTURES: usize = 6;
-const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PICTURE_BYTES: usize = 768 * 1024;
+/// The largest snapshot handed to an agent (also under `MAX_REPLY_LINE` once base64 encoded).
+const MAX_SNAPSHOT_BYTES: usize = 5 * 1024 * 1024;
 
 /// One tool call on its way to the UI thread, and where its answer goes.
 pub struct Job {
     pub call: Call,
     pub reply: oneshot::Sender<Result<Reply, Failure>>,
+}
+
+impl Job {
+    /// The agent stopped waiting (it timed out or hung up). Running the call now would do
+    /// something nobody asked for any more, so the UI thread drops such a job.
+    pub fn is_stale(&self) -> bool {
+        self.reply.is_closed()
+    }
 }
 
 /// What the endpoint and the UI thread share: the two switches and the agent count.
@@ -107,11 +121,31 @@ pub struct Ctx {
     pub repaint: RepaintFn,
 }
 
-/// The app's end of the link: the shared switches, and the calls waiting for the UI thread.
+/// Answers "is my command still the newest one for this camera?".
+pub type StillLatest = Box<dyn FnOnce() -> bool + Send>;
+
+/// Where and how the pipe server runs, once the window can wake the UI.
+struct Setup {
+    handle: tokio::runtime::Handle,
+    pipe: String,
+    repaint: RepaintFn,
+}
+
+#[derive(Default)]
+struct Listener {
+    setup: Option<Setup>,
+    task: Option<JoinHandle<()>>,
+}
+
+/// The app's end of the link: the shared switches, the calls waiting for the UI thread, and the
+/// pipe server, which exists only while "Allow AI agents" is on.
 pub struct Mcp {
     pub shared: Arc<Shared>,
     tx: Sender<Job>,
     rx: Mutex<Receiver<Job>>,
+    listener: Mutex<Listener>,
+    /// Per camera, how many timed PTZ moves an agent has started.
+    moves: Mutex<HashMap<DeviceId, Arc<AtomicU64>>>,
 }
 
 impl Default for Mcp {
@@ -121,32 +155,73 @@ impl Default for Mcp {
             shared: Arc::default(),
             tx,
             rx: Mutex::new(rx),
+            listener: Mutex::default(),
+            moves: Mutex::default(),
         }
     }
 }
 
 impl Mcp {
-    /// Starts the pipe server on `handle`.
-    pub fn start(&self, handle: &tokio::runtime::Handle, pipe: String, repaint: RepaintFn) {
-        let ctx = Arc::new(Ctx {
-            shared: self.shared.clone(),
-            jobs: self.tx.clone(),
+    /// Remembers where the pipe server runs and brings it in line with the switch. Nothing
+    /// listens until "Allow AI agents" is on.
+    pub fn configure(&self, handle: &tokio::runtime::Handle, pipe: String, repaint: RepaintFn) {
+        lock(&self.listener).setup = Some(Setup {
+            handle: handle.clone(),
+            pipe,
             repaint,
         });
-        handle.spawn(serve(pipe, ctx));
+        self.sync();
     }
 
-    /// The calls that arrived since the last frame.
+    /// Starts the pipe server when access is on and it is not running; stops it, with every
+    /// connection it owns, when access is off. Cheap: the app calls it after every message.
+    pub fn sync(&self) {
+        let (allow, _) = self.shared.gates();
+        let mut l = lock(&self.listener);
+        if allow {
+            if l.task.is_none()
+                && let Some(s) = &l.setup
+            {
+                let ctx = Arc::new(Ctx {
+                    shared: self.shared.clone(),
+                    jobs: self.tx.clone(),
+                    repaint: s.repaint.clone(),
+                });
+                let task = s.handle.spawn(serve(s.pipe.clone(), ctx));
+                l.task = Some(task);
+            }
+        } else if let Some(task) = l.task.take() {
+            // Dropping the server task drops its connections too, so no agent stays attached.
+            task.abort();
+            tracing::info!("AI agent access is off; the pipe is closed");
+        }
+    }
+
+    /// Marks a new PTZ command of an agent for `id`. The returned check is true only while no
+    /// newer command for that camera has started, so the scheduled stop of an older move cannot
+    /// cut a newer move short or interrupt a preset, and a newer move is never left running by
+    /// an older one.
+    pub fn begin_ptz(&self, id: &DeviceId) -> StillLatest {
+        let cell = lock(&self.moves).entry(id.clone()).or_default().clone();
+        let mine = cell.fetch_add(1, Ordering::SeqCst) + 1;
+        Box::new(move || cell.load(Ordering::SeqCst) == mine)
+    }
+
+    /// The calls that arrived since the last frame, without those nobody waits for any more.
     pub fn take_jobs(&self) -> Vec<Job> {
-        lock(&self.rx).try_iter().collect()
+        lock(&self.rx)
+            .try_iter()
+            .filter(|job| !job.is_stale())
+            .collect()
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // The endpoint
 
-/// Accepts connections on `pipe` for as long as the runtime lives.
+/// Accepts connections on `pipe` until the task is aborted; aborting also ends the connections.
 pub async fn serve(pipe: String, ctx: Arc<Ctx>) {
+    let mut connections = JoinSet::new();
     let mut server = match crate::mcp_pipe::new_server(&pipe, true) {
         Ok(s) => s,
         Err(e) => {
@@ -160,7 +235,8 @@ pub async fn serve(pipe: String, ctx: Arc<Ctx>) {
                 Some(guard) => {
                     let conn = ctx.clone();
                     tracing::info!("AI agent connected");
-                    tokio::spawn(async move {
+                    while connections.try_join_next().is_some() {}
+                    connections.spawn(async move {
                         connection(server, &conn).await;
                         drop(guard);
                         tracing::info!("AI agent disconnected");
@@ -183,18 +259,32 @@ pub async fn serve(pipe: String, ctx: Arc<Ctx>) {
     }
 }
 
-/// Serves one connection until the agent hangs up.
+/// Serves one connection until the agent hangs up or sends nothing for [`IDLE_SECS`].
 pub async fn connection<S>(io: S, ctx: &Ctx)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    connection_idle(io, ctx, Duration::from_secs(IDLE_SECS)).await;
+}
+
+/// [`connection`] with its own idle limit (tests).
+async fn connection_idle<S>(io: S, ctx: &Ctx, idle: Duration)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let (r, mut w) = tokio::io::split(io);
     let mut r = BufReader::new(r);
     loop {
-        let req: Request = match read_frame(&mut r).await {
-            Ok(Some(req)) => req,
-            Ok(None) => return,
-            Err(e) => {
+        // The clock runs only while we wait for the next request, not while one is answered.
+        let next = tokio::time::timeout(idle, read_frame(&mut r, MAX_REQUEST_LINE)).await;
+        let req: Request = match next {
+            Err(_) => {
+                tracing::info!("an idle AI agent connection was closed");
+                return;
+            }
+            Ok(Ok(Some(req))) => req,
+            Ok(Ok(None)) => return,
+            Ok(Err(e)) => {
                 tracing::debug!(kind = ?e.kind(), "AI agent sent a bad frame");
                 return;
             }
@@ -305,10 +395,18 @@ pub fn handle(app: &mut CamDeckApp, job: Job) {
             reply: answer,
             later,
         } => {
+            // Every PTZ command takes a new generation for its camera before it is sent.
+            let latest = msgs.iter().find_map(|m| match m {
+                Msg::Ptz(id, _) => Some(app.mcp.begin_ptz(id)),
+                _ => None,
+            });
             app.dispatch(msgs);
             if let Some(after) = later {
                 let (delay, msg) = *after;
-                app.rt.post_after(delay, msg);
+                match latest {
+                    Some(still) => app.rt.post_after_if(delay, msg, still),
+                    None => app.rt.post_after(delay, msg),
+                }
             }
             let _ = reply.send(Ok(answer));
         }
@@ -325,6 +423,10 @@ pub fn handle(app: &mut CamDeckApp, job: Job) {
             Some(tile) => {
                 app.rt.handle.spawn(async move {
                     let result = match tile.snapshot_jpeg().await {
+                        Ok(jpeg) if jpeg.len() > MAX_SNAPSHOT_BYTES => Err(Failure::new(
+                            ErrorCode::Unavailable,
+                            "The picture is too large to send.",
+                        )),
                         Ok(jpeg) => Ok(Reply::Image {
                             mime: "image/jpeg".to_owned(),
                             base64: B64.encode(jpeg),
@@ -417,7 +519,10 @@ fn plan(state: &AppState, tiles: &dyn TileSource, call: Call) -> Plan {
                 .collect(),
         })),
         Call::Snapshot { camera } => match resolve(state, &camera) {
-            Ok(id) => Plan::Snapshot(id),
+            Ok(id) => match stopped_by_eco(state, &id) {
+                Some(f) => Plan::Now(Err(f)),
+                None => Plan::Snapshot(id),
+            },
             Err(f) => Plan::Now(Err(f)),
         },
         Call::RecentAlarms { limit, pictures } => alarms(state, limit, pictures),
@@ -470,6 +575,9 @@ fn plan(state: &AppState, tiles: &dyn TileSource, call: Call) -> Plan {
                 return Plan::Now(Ok(done(said)));
             }
             if on && !is_live(state, &id) {
+                if let Some(f) = stopped_by_eco(state, &id) {
+                    return Plan::Now(Err(f));
+                }
                 return fail(
                     ErrorCode::Unavailable,
                     "That camera is not live, so it cannot record now.",
@@ -597,7 +705,7 @@ fn resolve(state: &AppState, wanted: &str) -> Result<DeviceId, Failure> {
     let mut named = state
         .cameras
         .iter()
-        .filter(|c| state.display_name(&c.id).eq_ignore_ascii_case(wanted));
+        .filter(|c| agent_name(state, &c.id).eq_ignore_ascii_case(wanted));
     match (named.next(), named.next()) {
         (Some(c), None) => Ok(c.id.clone()),
         (Some(_), Some(_)) => Err(Failure::new(
@@ -609,6 +717,37 @@ fn resolve(state: &AppState, wanted: &str) -> Result<DeviceId, Failure> {
             "No camera has that id or name. list_cameras shows the ids.",
         )),
     }
+}
+
+/// The name an agent sees: the one the user gave the camera or its vendor reports. A camera
+/// without one is "Camera N" (its place in the list), never the model or the serial suffix the
+/// window shows (ADR-0035).
+fn agent_name(state: &AppState, id: &DeviceId) -> String {
+    let alias = state.camera(id).map(|c| c.name.as_str());
+    crate::names::given_name(id, alias, &state.names).unwrap_or_else(|| {
+        let place = state
+            .cameras
+            .iter()
+            .position(|c| &c.id == id)
+            .map_or(0, |i| i + 1);
+        format!("Camera {place}")
+    })
+}
+
+/// Eco mode stops the stream of a camera nobody watches. When that is why `id` has no picture,
+/// the agent is told so, in the language of the app, because turning Eco off is the way out.
+fn stopped_by_eco(state: &AppState, id: &DeviceId) -> Option<Failure> {
+    let stopped = !is_live(state, id)
+        && matches!(
+            state.tiles.get(id).map(|v| v.state),
+            Some(StateKind::Paused)
+        );
+    (state.settings.eco && stopped).then(|| {
+        Failure::new(
+            ErrorCode::Unavailable,
+            crate::i18n::t(crate::i18n::Key::McpEcoStopped),
+        )
+    })
 }
 
 fn is_live(state: &AppState, id: &DeviceId) -> bool {
@@ -643,7 +782,7 @@ fn camera_info(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> Camer
     let ptz = tiles.capabilities(id).and_then(|c| c.ptz);
     CameraInfo {
         id: camera_id(id.as_str()),
-        name: state.display_name(id),
+        name: agent_name(state, id),
         state: match tile {
             Some(StateKind::Live | StateKind::Refreshing) => "live",
             Some(StateKind::Opening) => "connecting",
@@ -683,7 +822,7 @@ fn alarms(state: &AppState, limit: u32, pictures: bool) -> Plan {
     for (index, a) in state.notifications.alarms.iter().take(limit).enumerate() {
         infos.push(AlarmInfo {
             camera_id: state.camera(&a.device_id).map(|c| camera_id(c.id.as_str())),
-            camera: state.display_name(&a.device_id),
+            camera: agent_name(state, &a.device_id),
             kind: a.kind.as_str().to_owned(),
             at: rfc3339(a.at),
             has_picture: a.has_picture,
@@ -1068,7 +1207,10 @@ mod tests {
         R: AsyncRead + Unpin,
     {
         write_frame(w, &Request { id, call }).await.unwrap();
-        read_frame(r).await.unwrap().unwrap()
+        read_frame(r, camdeck_mcp_proto::MAX_REPLY_LINE)
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     fn pair() -> (
@@ -1188,6 +1330,205 @@ mod tests {
         r.read_to_end(&mut rest).await.unwrap();
         assert!(rest.is_empty());
         task.await.unwrap();
+    }
+
+    /// Replaces `st` with one that has a second camera, without a name, whose vendor info knows its
+    /// serial and model.
+    fn unnamed(st: &mut AppState, serial: &str) -> DeviceId {
+        let id = DeviceId::lan(serial);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut cfg = Config::default();
+        cfg.camera.push(camdeck_config::model::CameraConfig::new(
+            dev(),
+            "Gate",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        cfg.camera.push(camdeck_config::model::CameraConfig::new(
+            id.clone(),
+            "",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.11",
+        ));
+        let mut fresh = AppState::new(&dir, &cfg, Default::default());
+        fresh.settings.mcp_allow = true;
+        fresh.settings.mcp_control = true;
+        fresh.names.insert(
+            id.clone(),
+            crate::names::VendorInfo {
+                name: None,
+                model: Some("H8c".into()),
+                serial: Some(serial.into()),
+            },
+        );
+        *st = fresh;
+        id
+    }
+
+    #[test]
+    fn a_camera_without_a_name_is_camera_n_and_never_shows_its_serial() {
+        let mut st = state();
+        let id = unnamed(&mut st, "BD1234567");
+        // The window would show "H8c ·4567"; an agent must not get any part of the serial.
+        assert!(st.display_name(&id).contains("4567"), "premise");
+        let Plan::Now(Ok(Reply::Cameras { cameras })) = plan(&st, &no_ptz(), Call::ListCameras)
+        else {
+            panic!("cameras");
+        };
+        let c = cameras
+            .iter()
+            .find(|c| c.id == camera_id(id.as_str()))
+            .unwrap();
+        assert_eq!(c.name, "Camera 2");
+        let json = serde_json::to_string(&cameras).unwrap();
+        for part in ["BD1234567", "4567", "H8c"] {
+            assert!(!json.contains(part), "{part} in {json}");
+        }
+        // The neutral name works as a name too, and a user-given one is kept.
+        assert_eq!(resolve(&st, "camera 2").unwrap(), id);
+        assert_eq!(resolve(&st, "gate").unwrap(), dev());
+        // Alarms name it the same way.
+        st.notifications.alarms.push(crate::state::AlarmView {
+            id: AlarmId::new("a"),
+            device_id: id.clone(),
+            camera_name: "H8c 4567".into(),
+            kind: camdeck_core::caps::EventKind::Person,
+            at: SystemTime::UNIX_EPOCH,
+            has_picture: false,
+            read: false,
+            detail: None,
+        });
+        let Plan::Alarms { alarms, .. } = alarms(&st, 5, false) else {
+            panic!("alarms");
+        };
+        assert_eq!(alarms[0].camera, "Camera 2");
+    }
+
+    #[test]
+    fn eco_mode_is_named_when_it_stopped_the_stream_of_a_snapshot() {
+        use crate::i18n::{Key, Lang, tr};
+        let mut st = state();
+        let snap = |st: &AppState| plan(st, &no_ptz(), Call::Snapshot { camera: id() });
+        st.settings.eco = true;
+        st.tiles.insert(
+            dev(),
+            TileView {
+                state: StateKind::Paused,
+                path: None,
+                hint: None,
+                stream: camdeck_core::caps::StreamId::Main,
+            },
+        );
+        let Plan::Now(Err(f)) = snap(&st) else {
+            panic!("a paused camera under Eco has no picture");
+        };
+        assert_eq!(f.code, ErrorCode::Unavailable);
+        assert_eq!(f.message, tr(crate::i18n::current(), Key::McpEcoStopped));
+        for lang in [Lang::En, Lang::Vi] {
+            let text = tr(lang, Key::McpEcoStopped);
+            assert!(text.contains("Eco"), "{lang:?}: {text}");
+        }
+        assert!(
+            tr(Lang::Vi, Key::McpEcoStopped).contains("ế"),
+            "Vietnamese has diacritics"
+        );
+        // Without Eco, or for a live camera, the snapshot goes ahead.
+        st.settings.eco = false;
+        assert!(matches!(snap(&st), Plan::Snapshot(_)));
+        st.settings.eco = true;
+        live(&mut st);
+        assert!(matches!(snap(&st), Plan::Snapshot(_)));
+    }
+
+    #[test]
+    fn a_job_nobody_waits_for_is_dropped_before_it_runs() {
+        let mcp = Mcp::default();
+        let (waiting, _keep) = oneshot::channel();
+        let (gone, gone_rx) = oneshot::channel();
+        for reply in [waiting, gone] {
+            mcp.tx
+                .send(Job {
+                    call: Call::SetEco { on: true },
+                    reply,
+                })
+                .unwrap();
+        }
+        drop(gone_rx);
+        let jobs = mcp.take_jobs();
+        assert_eq!(jobs.len(), 1, "only the job with a waiting agent is left");
+    }
+
+    #[test]
+    fn only_the_newest_ptz_command_of_a_camera_may_stop_it() {
+        let mcp = Mcp::default();
+        let first = mcp.begin_ptz(&dev());
+        let second = mcp.begin_ptz(&dev());
+        let other = mcp.begin_ptz(&DeviceId::lan("OTHER"));
+        assert!(!first(), "the older move's stop is cancelled");
+        assert!(second(), "the newest move's stop applies");
+        assert!(other(), "another camera is not affected");
+        let third = mcp.begin_ptz(&dev());
+        assert!(third());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_sends_nothing_is_closed_after_the_idle_limit() {
+        let (ctx, _rx) = ctx(true, true);
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let c = ctx.clone();
+        let task = tokio::spawn(async move {
+            connection_idle(server, &c, Duration::from_secs(IDLE_SECS)).await;
+        });
+        tokio::time::sleep(Duration::from_secs(IDLE_SECS - 1)).await;
+        assert!(!task.is_finished(), "still open just before the limit");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        task.await.unwrap();
+        drop(client);
+        assert_eq!(IDLE_SECS, 300, "five minutes");
+    }
+
+    #[tokio::test]
+    async fn the_pipe_exists_only_while_access_is_on() {
+        let name = format!(
+            r"\\.\pipe\peeper-mcp-test-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let mcp = Mcp::default();
+        mcp.shared.set_gates(false, false);
+        mcp.configure(
+            &tokio::runtime::Handle::current(),
+            name.clone(),
+            Arc::new(|| {}),
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            ClientOptions::new().open(&name).is_err(),
+            "no pipe while off"
+        );
+
+        mcp.shared.set_gates(true, false);
+        mcp.sync();
+        let client = loop {
+            match ClientOptions::new().open(&name) {
+                Ok(c) => break c,
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        };
+        drop(client);
+
+        mcp.shared.set_gates(false, false);
+        mcp.sync();
+        let mut gone = false;
+        for _ in 0..100 {
+            if ClientOptions::new().open(&name).is_err() {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone, "the pipe closes when access is turned off");
     }
 
     #[test]

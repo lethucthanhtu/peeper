@@ -52,7 +52,7 @@ pub struct CamDeckApp {
     exe_dir: PathBuf,
     phase: Phase,
     /// The AI agent link (ADR-0035): idle until [`Self::start_mcp`].
-    mcp: crate::mcp::Mcp,
+    pub(crate) mcp: crate::mcp::Mcp,
 }
 
 impl CamDeckApp {
@@ -87,18 +87,21 @@ impl CamDeckApp {
         self
     }
 
+    /// Mirrors the two switches to the AI agent link, which opens or closes its pipe to match.
     fn sync_mcp_gates(&self) {
         self.mcp.shared.set_gates(
             self.state.settings.mcp_allow,
             self.state.settings.mcp_control,
         );
+        self.mcp.sync();
     }
 
-    /// Opens the pipe AI agents connect to. Call once, after the window's repaint hook is set.
+    /// Tells the AI agent link where its pipe lives. The pipe itself exists only while
+    /// "Allow AI agents" is on. Call once, after the window's repaint hook is set.
     pub fn start_mcp(&self) {
         let pipe = crate::mcp::pipe_name(self.rt.config.data_dir());
         self.mcp
-            .start(&self.rt.handle, pipe, self.rt.repaint.clone());
+            .configure(&self.rt.handle, pipe, self.rt.repaint.clone());
     }
 
     /// Runs the tool calls AI agents sent since the last frame.

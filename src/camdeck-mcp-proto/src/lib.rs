@@ -28,8 +28,18 @@ use tokio::io::{
 /// Version of this protocol. `hello` carries it; a newer peer is refused.
 pub const PROTOCOL: u32 = 1;
 
-/// The longest line either side accepts. A snapshot is a base64 JPEG, so this is generous.
-pub const MAX_LINE: usize = 24 * 1024 * 1024;
+/// The longest request line Peeper accepts. A request is a tool name and a few short arguments, so
+/// 1 MiB is far more than any real one; it only bounds what a misbehaving local program can make
+/// Peeper buffer.
+pub const MAX_REQUEST_LINE: usize = 1024 * 1024;
+
+/// The longest reply line `peeper-mcp` accepts from Peeper. Two tools need more than a request:
+/// `snapshot` (one base64 JPEG, at most 5 MiB of JPEG) and `recent_alarms` (up to 6 pictures of at
+/// most 768 KiB each). Both stay under this, and Peeper refuses to build a bigger reply.
+pub const MAX_REPLY_LINE: usize = 8 * 1024 * 1024;
+
+/// How long Peeper keeps a connection that sends nothing before it closes it.
+pub const IDLE_SECS: u64 = 300;
 
 /// The longest pan/tilt/zoom move an agent may ask for in one call.
 pub const MAX_PTZ_MS: u32 = 5_000;
@@ -154,6 +164,12 @@ impl Call {
                 | Call::PtzMove { .. }
                 | Call::PtzGoto { .. }
         )
+    }
+
+    /// Tools that only read. A read-only call is safe to send again when a connection turns out to
+    /// be dead; one that changes something never is.
+    pub fn is_read_only(&self) -> bool {
+        !self.needs_control()
     }
 
     /// `hello` is the only call answered while agent access is off.
@@ -359,15 +375,15 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Reads one frame. `Ok(None)` is a clean end of the stream. A line longer than [`MAX_LINE`] or a
-/// document that does not parse is `InvalidData`.
-pub async fn read_frame<R, T>(reader: &mut R) -> io::Result<Option<T>>
+/// Reads one frame. `Ok(None)` is a clean end of the stream. A line longer than `max` bytes (use
+/// [`MAX_REQUEST_LINE`] or [`MAX_REPLY_LINE`]) or a document that does not parse is `InvalidData`.
+pub async fn read_frame<R, T>(reader: &mut R, max: usize) -> io::Result<Option<T>>
 where
     R: AsyncBufRead + Unpin,
     T: DeserializeOwned,
 {
     let mut line = Vec::new();
-    let limit = MAX_LINE as u64 + 1;
+    let limit = max as u64 + 1;
     let n = (&mut *reader)
         .take(limit)
         .read_until(b'\n', &mut line)
@@ -377,7 +393,7 @@ where
     }
     if line.last() != Some(&b'\n') {
         // Either the peer closed in the middle of a frame or the line is too long.
-        let kind = if line.len() > MAX_LINE {
+        let kind = if line.len() > max {
             "frame too long"
         } else {
             "frame cut short"
@@ -570,20 +586,67 @@ mod tests {
         .unwrap();
         drop(a);
         let mut b = BufReader::new(b);
-        let got: Option<Request> = read_frame(&mut b).await.unwrap();
+        let got: Option<Request> = read_frame(&mut b, MAX_REQUEST_LINE).await.unwrap();
         assert_eq!(got.unwrap().id, 1);
-        let end: Option<Request> = read_frame(&mut b).await.unwrap();
+        let end: Option<Request> = read_frame(&mut b, MAX_REQUEST_LINE).await.unwrap();
         assert!(end.is_none());
     }
 
     #[tokio::test]
     async fn garbage_and_cut_frames_are_invalid_data() {
         let mut r = BufReader::new(&b"not json\n"[..]);
-        let e = read_frame::<_, Request>(&mut r).await.unwrap_err();
+        let e = read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE)
+            .await
+            .unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidData);
         let mut r = BufReader::new(&br#"{"id":1"#[..]);
-        let e = read_frame::<_, Request>(&mut r).await.unwrap_err();
+        let e = read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE)
+            .await
+            .unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn a_request_line_over_one_mebibyte_is_refused_but_a_reply_may_be_bigger() {
+        let big = format!("{{\"pad\":\"{}\"}}\n", "a".repeat(MAX_REQUEST_LINE));
+        let mut r = BufReader::new(big.as_bytes());
+        let e = read_frame::<_, serde_json::Value>(&mut r, MAX_REQUEST_LINE)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        let mut r = BufReader::new(big.as_bytes());
+        let v = read_frame::<_, serde_json::Value>(&mut r, MAX_REPLY_LINE)
+            .await
+            .unwrap();
+        assert!(v.is_some());
+        const { assert!(MAX_REQUEST_LINE == 1024 * 1024) };
+    }
+
+    #[test]
+    fn only_tools_that_change_something_are_not_read_only() {
+        assert!(Call::ListCameras.is_read_only());
+        assert!(Call::GetEco.is_read_only());
+        assert!(Call::Snapshot { camera: "c".into() }.is_read_only());
+        for call in [
+            Call::SetEco { on: true },
+            Call::Recording {
+                camera: "c".into(),
+                on: true,
+            },
+            Call::PtzMove {
+                camera: "c".into(),
+                pan: 1.0,
+                tilt: 0.0,
+                zoom: 0.0,
+                duration_ms: 100,
+            },
+            Call::PtzGoto {
+                camera: "c".into(),
+                preset: "p".into(),
+            },
+        ] {
+            assert!(!call.is_read_only(), "{}", call.name());
+        }
     }
 
     #[tokio::test]
@@ -601,7 +664,9 @@ mod tests {
             }
         }
         let mut r = BufReader::new(Endless);
-        let e = read_frame::<_, Request>(&mut r).await.unwrap_err();
+        let e = read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE)
+            .await
+            .unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidData);
     }
 }

@@ -8,10 +8,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use camdeck_mcp_proto::{
-    AlarmInfo, AlarmPicture, AppStatus, Call, CameraInfo, Duplex, ErrorCode, Failure, Reply,
-    Request, Response, read_frame, write_frame,
+    AlarmInfo, AlarmPicture, AppStatus, Call, CameraInfo, Duplex, ErrorCode, Failure,
+    MAX_REQUEST_LINE, Reply, Request, Response, read_frame, write_frame,
 };
-use peeper_mcp::{Connector, Link, PeeperMcp};
+use peeper_mcp::{Connector, Link, PeeperMcp, Peer, check_peer};
 use rmcp::ServiceExt as _;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use tokio::io::BufReader;
@@ -118,7 +118,9 @@ impl Fake {
                 tokio::spawn(async move {
                     let (r, mut w) = tokio::io::split(theirs);
                     let mut r = BufReader::new(r);
-                    while let Ok(Some(req)) = read_frame::<_, Request>(&mut r).await {
+                    while let Ok(Some(req)) =
+                        read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE).await
+                    {
                         fake.seen.lock().unwrap().push(req.call.name());
                         let out = match fake.answer(&req.call) {
                             Ok(reply) => Response::ok(req.id, reply),
@@ -364,7 +366,7 @@ async fn ptz_arguments_are_bounded_before_they_leave_the_process() {
             tokio::spawn(async move {
                 let (r, mut w) = tokio::io::split(theirs);
                 let mut r = BufReader::new(r);
-                while let Ok(Some(req)) = read_frame::<_, Request>(&mut r).await {
+                while let Ok(Some(req)) = read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE).await {
                     seen.lock().unwrap().push(req.call.clone());
                     let reply = match req.call {
                         Call::Hello { .. } => Reply::Hello {
@@ -439,7 +441,9 @@ async fn a_broken_connection_is_replaced_on_the_next_call() {
                     let (r, mut w) = tokio::io::split(theirs);
                     let mut r = BufReader::new(r);
                     for _ in 0..2 {
-                        let Ok(Some(req)) = read_frame::<_, Request>(&mut r).await else {
+                        let Ok(Some(req)) =
+                            read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE).await
+                        else {
                             return;
                         };
                         let reply = match req.call {
@@ -481,7 +485,7 @@ async fn a_newer_protocol_than_this_server_knows_is_refused() {
             tokio::spawn(async move {
                 let (r, mut w) = tokio::io::split(theirs);
                 let mut r = BufReader::new(r);
-                while let Ok(Some(req)) = read_frame::<_, Request>(&mut r).await {
+                while let Ok(Some(req)) = read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE).await {
                     let _ = write_frame(
                         &mut w,
                         &Response::ok(
@@ -503,4 +507,176 @@ async fn a_newer_protocol_than_this_server_knows_is_refused() {
     let link = Link::new(connector, "test");
     let e = link.call(Call::AppStatus).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Unavailable);
+}
+
+/// A connector whose first connection greets, then hangs up at the first real call without
+/// answering (Peeper restarted); later connections are served by `inner`.
+fn dead_then(inner: Connector, calls_seen: Arc<Mutex<Vec<&'static str>>>) -> Connector {
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    Arc::new(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            let calls_seen = calls_seen.clone();
+            Box::pin(async move {
+                let (ours, theirs) = tokio::io::duplex(1 << 16);
+                tokio::spawn(async move {
+                    let (r, mut w) = tokio::io::split(theirs);
+                    let mut r = BufReader::new(r);
+                    // hello, one answered call, then the real one that is dropped.
+                    for n in 0..3 {
+                        let Ok(Some(req)) =
+                            read_frame::<_, Request>(&mut r, MAX_REQUEST_LINE).await
+                        else {
+                            return;
+                        };
+                        calls_seen.lock().unwrap().push(req.call.name());
+                        if n == 2 {
+                            return;
+                        }
+                        let reply = match req.call {
+                            Call::Hello { .. } => Reply::Hello {
+                                app_version: "x".into(),
+                                protocol: 1,
+                                allowed: true,
+                                control: true,
+                            },
+                            _ => Reply::Eco { on: false },
+                        };
+                        let _ = write_frame(&mut w, &Response::ok(req.id, reply)).await;
+                    }
+                });
+                Ok(Box::new(ours) as Box<dyn Duplex>)
+            })
+        } else {
+            inner()
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_dead_connection_is_retried_for_a_read_only_tool() {
+    let fake = Fake::new(true, true);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::new(dead_then(fake.connector(), sent.clone()), "test");
+    assert!(link.call(Call::GetEco).await.is_ok());
+    let r = link.call(Call::ListCameras).await;
+    assert!(
+        r.is_ok(),
+        "a read is sent again on a fresh connection: {r:?}"
+    );
+    assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_dead_connection_is_never_retried_for_an_action() {
+    for call in [
+        Call::PtzMove {
+            camera: "c".into(),
+            pan: 1.0,
+            tilt: 0.0,
+            zoom: 0.0,
+            duration_ms: 100,
+        },
+        Call::Recording {
+            camera: "c".into(),
+            on: true,
+        },
+        Call::SetEco { on: true },
+        Call::PtzGoto {
+            camera: "c".into(),
+            preset: "p".into(),
+        },
+    ] {
+        let name = call.name();
+        let fake = Fake::new(true, true);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let link = Link::new(dead_then(fake.connector(), sent.clone()), "test");
+        assert!(link.call(Call::GetEco).await.is_ok());
+        let e = link.call(call).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Timeout, "{name}");
+        assert!(
+            e.message.contains("not known whether"),
+            "{name}: {}",
+            e.message
+        );
+        assert_eq!(
+            fake.connections.load(Ordering::SeqCst),
+            0,
+            "{name}: no second connection was opened for it"
+        );
+        assert_eq!(
+            sent.lock().unwrap().iter().filter(|n| **n == name).count(),
+            1,
+            "{name}: sent once"
+        );
+        // The next call still works: the dead connection was dropped.
+        assert!(link.call(Call::GetEco).await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn a_connection_idle_for_too_long_is_replaced_before_an_action_is_sent() {
+    let fake = Fake::new(true, true);
+    let link = Link::new(fake.connector(), "test").with_reuse_limit(std::time::Duration::ZERO);
+    assert!(link.call(Call::GetEco).await.is_ok());
+    assert!(link.call(Call::SetEco { on: true }).await.is_ok());
+    assert_eq!(
+        fake.connections.load(Ordering::SeqCst),
+        2,
+        "a fresh link each time"
+    );
+}
+
+struct FakePeer(std::io::Result<std::path::PathBuf>);
+
+impl Peer for FakePeer {
+    fn image_path(&self) -> std::io::Result<std::path::PathBuf> {
+        match &self.0 {
+            Ok(p) => Ok(p.clone()),
+            Err(e) => Err(std::io::Error::new(e.kind(), "x")),
+        }
+    }
+}
+
+#[test]
+fn only_the_peeper_exe_next_to_this_program_owns_the_pipe() {
+    let dir = std::env::temp_dir().join(format!("peeper-owner-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("peeper.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    let ok = |p: std::path::PathBuf| check_peer(&FakePeer(Ok(p)), &exe);
+    assert!(ok(exe.clone()).is_ok());
+    let upper = std::path::PathBuf::from(exe.to_string_lossy().to_uppercase());
+    assert!(ok(upper).is_ok(), "case does not matter");
+    let dotted = dir.join(".").join("peeper.exe");
+    assert!(ok(dotted).is_ok(), "the same file spelled another way");
+    assert!(ok(dir.join("evil.exe")).is_err());
+    assert!(ok(std::path::PathBuf::from(r"C:\Users\Public\peeper.exe")).is_err());
+    let unreadable = check_peer(
+        &FakePeer(Err(std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied,
+        ))),
+        &exe,
+    );
+    assert!(
+        unreadable.is_err(),
+        "an owner that cannot be read is not trusted"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_pipe_owned_by_another_program_is_refused_with_a_clear_message() {
+    let connector: Connector = Arc::new(|| {
+        Box::pin(async {
+            check_peer(
+                &FakePeer(Ok(r"C:\Temp\other.exe".into())),
+                std::path::Path::new(r"C:\Peeper\peeper.exe"),
+            )?;
+            Err(std::io::Error::other("unreachable"))
+        })
+    });
+    let link = Link::new(connector, "test");
+    let e = link.call(Call::AppStatus).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Unavailable);
+    assert!(e.message.contains("not the peeper.exe"), "{}", e.message);
 }

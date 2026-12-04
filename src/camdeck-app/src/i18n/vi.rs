@@ -417,6 +417,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Cho phép thêm việc mở camera, đổi bố cục, bắt đầu hoặc dừng ghi hình, bật tắt chế độ tiết kiệm và nhận diện, và xoay camera PTZ. Cần bật mục ở trên."
         }
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
+        Key::McpEcoStopped => {
+            "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
+        }
         Key::SettingsDecode => "Giải mã",
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",

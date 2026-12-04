@@ -55,7 +55,9 @@ Add the same `mcpServers` block to `%USERPROFILE%\.cursor\mcp.json`.
 ## Tools
 
 Cameras are named by their display name and an opaque id such as `cam-0123456789`. Agents never
-see serial numbers, IP addresses, account names or picture links.
+see serial numbers, IP addresses, account names or picture links. A camera that has no name of its
+own is shown as "Camera 1", "Camera 2" and so on (its place in the list), never as the model and
+the last digits of the serial that the Peeper window uses.
 
 | Tool | Needs | What it does |
 |------|-------|--------------|
@@ -76,17 +78,32 @@ see serial numbers, IP addresses, account names or picture links.
 ## How it stays private
 
 - The server and Peeper talk over a Windows named pipe, `\\.\pipe\peeper-mcp-<hash>`. Only your
-  Windows user can open it, remote machines are refused, and there is no network port.
-- If Peeper is not running, the tools answer "Peeper is not running. Start Peeper, then try
-  again."
+  Windows user can open it, remote machines are refused, and there is no network port. The pipe
+  exists only while **Allow AI agents** is on; turning it off closes the pipe and every connection
+  at once, and an idle connection is closed after 5 minutes.
+- Before it sends anything, `peeper-mcp.exe` checks that the pipe belongs to the `peeper.exe` in
+  its own folder. Another program on that pipe is refused.
+- If Peeper is not running, or **Allow AI agents** is off, the tools answer "Peeper is not
+  running, or its AI agent access is off. Start Peeper and turn on Settings > Advanced > "Allow AI
+  agents (MCP)", then try again."
 - Anything an agent reads goes to the AI app you connected, and from there to its provider. Camera
   pictures and alarm pictures included. Switch **Allow AI agents** off when you do not want that.
 
 ## Troubleshooting
 
-- **"Peeper is not running"**: start Peeper. The server reconnects by itself.
-- **"AI agents are switched off" / "control is switched off"**: turn on the matching switch in
-  **Settings > Advanced**.
+- **"Peeper is not running, or its AI agent access is off"**: start Peeper and turn on **Allow AI
+  agents (MCP)**. The server reconnects by itself.
+- **"AI agent access is off. In Peeper, open Settings > Advanced and turn on "Allow AI agents
+  (MCP)"."** (Peeper switched it off while the AI app was connected): turn the switch back on.
+- **"This tool changes something and control is off. ..."**: turn on **Let AI agents control
+  Peeper** in **Settings > Advanced**.
+- **"The program on Peeper's pipe is not the peeper.exe installed next to peeper-mcp.exe"**: the
+  pipe belongs to another program, so nothing was sent. Make sure `peeper-mcp.exe` and `peeper.exe`
+  are from the same install, and close any other program using the pipe.
+- **"Peeper did not answer, so it is not known whether the action ran"**: an action such as a PTZ
+  move is never sent twice. Check with `list_cameras` or `app_status`, then try again.
+- **"Eco mode has stopped this camera's stream ..."**: Eco stops cameras while the Peeper window
+  is hidden or not in focus. Turn Eco mode off (`set_eco_mode`) or bring the window back.
 - **A snapshot fails**: the camera must be live or reachable. See **Tile status** in the
   [user guide](user-guide.md#tile-status).
 - **Two Peeper copies**: each data folder has its own pipe. `peeper-mcp.exe` picks the folder the

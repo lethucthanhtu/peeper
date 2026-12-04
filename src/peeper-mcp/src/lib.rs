@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use camdeck_mcp_proto::{
-    Call, Duplex, ErrorCode, Failure, PROTOCOL, Reply, Request, Response, read_frame, write_frame,
+    Call, Duplex, ErrorCode, Failure, MAX_REPLY_LINE, PROTOCOL, Reply, Request, Response,
+    read_frame, write_frame,
 };
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -47,9 +48,53 @@ pub type Connector = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>> + Send>> + Send + Sync,
 >;
 
+/// Who is on the other end of the pipe, as far as the operating system says.
+pub trait Peer {
+    /// The full path of the program that created the pipe.
+    fn image_path(&self) -> io::Result<PathBuf>;
+}
+
+/// The error a connector returns when the program on the pipe is not the installed Peeper.
+#[derive(Debug)]
+pub struct WrongServer(pub String);
+
+impl std::fmt::Display for WrongServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for WrongServer {}
+
+/// A path with every spelling difference removed: real (canonical) form when the file exists,
+/// no `\\?\` prefix, lower case.
+fn normal(path: &Path) -> String {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = real.to_string_lossy();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_lowercase()
+}
+
+/// Trusts the pipe only when its owner is `expected_exe` (the `peeper.exe` next to this program).
+/// Anything else, or an owner that cannot be read, is refused: a look-alike server must not get
+/// tool calls, camera names or pictures.
+pub fn check_peer(peer: &dyn Peer, expected_exe: &Path) -> io::Result<()> {
+    let wrong = |why: &str| io::Error::other(WrongServer(why.to_owned()));
+    let image = peer.image_path().map_err(|_| {
+        wrong("Could not tell which program owns Peeper's pipe, so it was not trusted.")
+    })?;
+    if normal(&image) == normal(expected_exe) {
+        Ok(())
+    } else {
+        Err(wrong(
+            "The program on Peeper's pipe is not the peeper.exe installed next to peeper-mcp.exe, so it was not trusted.",
+        ))
+    }
+}
+
 struct Conn {
     reader: BufReader<ReadHalf<Box<dyn Duplex>>>,
     writer: WriteHalf<Box<dyn Duplex>>,
+    last_used: Instant,
 }
 
 /// The connection to Peeper. Calls go one at a time; a dead connection is replaced on the next call.
@@ -58,6 +103,8 @@ pub struct Link {
     client: String,
     conn: Mutex<Option<Conn>>,
     next_id: AtomicU64,
+    /// A connection idle for longer than this is replaced before use: Peeper closes idle ones.
+    reuse_limit: Duration,
 }
 
 impl Link {
@@ -67,12 +114,32 @@ impl Link {
             client: client.into(),
             conn: Mutex::new(None),
             next_id: AtomicU64::new(1),
+            // Peeper closes a connection after `IDLE_SECS`; leave it a minute of margin.
+            reuse_limit: Duration::from_secs(camdeck_mcp_proto::IDLE_SECS - 60),
         }
     }
 
+    /// Replaces the idle limit (tests).
+    #[must_use]
+    pub fn with_reuse_limit(mut self, limit: Duration) -> Link {
+        self.reuse_limit = limit;
+        self
+    }
+
     /// Sends one call and waits for the answer.
+    ///
+    /// A connection that turns out to be dead (Peeper restarted) is replaced and the call sent
+    /// again, but only for tools that read. A tool that changes something, such as a PTZ move, may
+    /// already have run, so it is never sent twice: the agent gets an error and decides.
     pub async fn call(&self, call: Call) -> Result<Reply, Failure> {
         let mut slot = self.conn.lock().await;
+        if slot
+            .as_ref()
+            .is_some_and(|c| c.last_used.elapsed() >= self.reuse_limit)
+        {
+            // Nothing has been sent on it yet, so replacing it is not a retry.
+            *slot = None;
+        }
         for attempt in 0..2 {
             let reused = slot.is_some();
             if slot.is_none() {
@@ -82,15 +149,22 @@ impl Link {
                 return Err(down());
             };
             match tokio::time::timeout(CALL_TIMEOUT, self.exchange(conn, call.clone())).await {
-                Ok(Ok(response)) => return response.into_result(),
+                Ok(Ok(response)) => {
+                    conn.last_used = Instant::now();
+                    return response.into_result();
+                }
                 Ok(Err(_)) | Err(_) => {
                     *slot = None;
                     // A connection left over from before Peeper restarted fails at once: try a
-                    // fresh one. A fresh one that fails is a real failure.
-                    if !reused || attempt == 1 {
+                    // fresh one, for a read-only call. A fresh one that fails is a real failure.
+                    if !reused || attempt == 1 || !call.is_read_only() {
                         return Err(Failure::new(
                             ErrorCode::Timeout,
-                            "Peeper did not answer. It may have been closed or is busy; try again.",
+                            if call.is_read_only() {
+                                "Peeper did not answer. It may have been closed or is busy; try again."
+                            } else {
+                                "Peeper did not answer, so it is not known whether the action ran. Check with list_cameras or app_status before trying again."
+                            },
                         ));
                     }
                 }
@@ -101,7 +175,9 @@ impl Link {
 
     async fn open(&self) -> Result<Conn, Failure> {
         let stream = (self.connect)().await.map_err(|e| {
-            if e.kind() == io::ErrorKind::PermissionDenied {
+            if let Some(wrong) = e.get_ref().and_then(|i| i.downcast_ref::<WrongServer>()) {
+                Failure::new(ErrorCode::Unavailable, wrong.0.clone())
+            } else if e.kind() == io::ErrorKind::PermissionDenied {
                 Failure::new(
                     ErrorCode::Unavailable,
                     "Peeper is running under a different Windows user, so it cannot be reached.",
@@ -114,6 +190,7 @@ impl Link {
         let mut conn = Conn {
             reader: BufReader::new(r),
             writer: w,
+            last_used: Instant::now(),
         };
         let hello = Call::Hello {
             client: self.client.clone(),
@@ -136,7 +213,7 @@ impl Link {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         write_frame(&mut conn.writer, &Request { id, call }).await?;
         loop {
-            let response: Response = read_frame(&mut conn.reader)
+            let response: Response = read_frame(&mut conn.reader, MAX_REPLY_LINE)
                 .await?
                 .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
             // Anything not for this call is a late answer to an abandoned one.
@@ -150,7 +227,7 @@ impl Link {
 fn down() -> Failure {
     Failure::new(
         ErrorCode::Unavailable,
-        "Peeper is not running. Start Peeper, then try again.",
+        "Peeper is not running, or its AI agent access is off. Start Peeper and turn on Settings > Advanced > \"Allow AI agents (MCP)\", then try again.",
     )
 }
 
