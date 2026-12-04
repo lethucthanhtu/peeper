@@ -38,7 +38,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use camdeck_bridge::proto::codes::{INTERNAL, TIMEOUT, VENDOR};
+use camdeck_bridge::proto::codes::{INTERNAL, NOT_SUPPORTED, TIMEOUT, VENDOR};
 use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
     self as m, KeepaliveResult, SecretValue, SessionParams, StreamEnded, StreamKind,
@@ -206,6 +206,10 @@ fn request_bytes(session: &Session, spec: &Spec) -> Vec<u8> {
 fn lock<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// The answer to `stream.open` and `playback.*` when this bridge has no media helper (the
+/// helper only runs on Windows, so mobile hosts the bridge without one).
+const NO_HELPER: &str = "live video and playback are not available on this platform";
 
 fn helper_error(what: &str) -> RpcError {
     RpcError::new(INTERNAL, what.to_string())
@@ -875,6 +879,9 @@ impl StreamManager {
     /// `stream.open` (`prefer` must hold `pipe`; the descriptor is `kind: "pipe"`).
     pub async fn open(&self, params: Value) -> Result<Value, RpcError> {
         let p: StreamOpenParams = parse(m::STREAM_OPEN, params)?;
+        if self.helper.is_none() {
+            return Err(RpcError::new(NOT_SUPPORTED, NO_HELPER));
+        }
         if !p.prefer.contains(&StreamKind::Pipe) {
             return Err(not_supported("stream kinds other than pipe"));
         }
@@ -911,7 +918,7 @@ impl StreamManager {
         let helper = self
             .helper
             .clone()
-            .ok_or_else(|| helper_error("media helper not available"))?;
+            .ok_or_else(|| RpcError::new(NOT_SUPPORTED, NO_HELPER))?;
         let device = self.accounts.device(device_id).await?;
         let serial = serial_of(&device.id)
             .map(str::to_owned)
