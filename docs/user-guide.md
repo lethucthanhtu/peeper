@@ -519,6 +519,7 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 |---------|---------|-------|
 | **Appearance** | **Language** | **System**, **Tiếng Việt** or **English**. |
 | | **Theme** | **System**, **Light** or **Dark**. |
+| | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | **Storage** | **Snapshots** | Full path outside drive C:, then **Apply**. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |

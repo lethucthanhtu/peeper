@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Accent colour (ADR-0031): **Settings** -> **Appearance** -> **Accent colour** offers Blue
+  (default), Teal, Green, Amber, Rose, Violet, Graphite and **Follow Windows accent** (blue when
+  Windows reports none). The choice is saved, applies at once without a restart and tints focus
+  rings, selected tiles, primary buttons, toggles and links in both light and dark themes. Every
+  preset keeps text on the accent at WCAG AA (4.5:1) and the accent itself at 3:1 against the
+  surfaces. Error, warning, success and info colours stay fixed. The swatches have names for
+  screen readers and are reachable by keyboard.
 - Scheduled PTZ presets per camera (ADR-0029): configure timed preset moves (24-hour local
   `HH:MM`, days of the week, preset number, per-row and per-camera enable switches) from the
   tile **More** menu -> **Preset schedule** for cameras with PTZ preset support. Runs while

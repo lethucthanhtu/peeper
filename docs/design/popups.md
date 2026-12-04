@@ -175,7 +175,7 @@ border width across states (no hover jump), and a `2 px` `accent` keyboard focus
 | `Primary` (filled) | `accent_fill` | None | `on_accent` (semibold) | `accent_fill_hover` |
 | `Secondary` (subtle) | `bg_hover` | `1 px` `border_strong` | `text` | `bg_active` |
 | `Ghost` (quiet) | `transparent` | None | `text_muted` | `bg_hover` / `text` |
-| `Danger` (destructive) | `danger_fill` | None | `on_accent` (semibold) | `danger_fill_hover` |
+| `Danger` (destructive) | `danger_fill` | None | `on_danger` (semibold, fixed white) | `danger_fill_hover` |
 
 ### Toggle Switch (`theme::toggle_switch`)
 
@@ -216,7 +216,7 @@ components).
 | `text` | `#E6E8EB` | `#14181F` | Primary text |
 | `text_muted` | `#A3AAB3` | `#424A57` | Secondary text, row descriptions |
 | `text_faint` | `#8A929C` | `#596270` | Group headings, hints, placeholders |
-| `accent` / `accent_fill` | `#5B9BFF` / `#2868D6` | `#1A5FCC` / `#2060CE` | Focus ring, active icon / Primary fill, active toggle |
+| `accent` / `accent_fill` | `#5B9BFF` / `#2868D6` | `#1A5FCC` / `#2060CE` | Focus ring, active icon / Primary fill, active toggle. Values shown are the default Blue; see ADR-0031 for the other presets |
 | `danger` / `danger_fill` | `#F06A6A` / `#B82A2E` | `#BA2428` / `#B8262A` | Error text / Destructive button fill |
 | `toggle_off` | `#3A424E` | `#C5CDD8` | Unchecked toggle switch track |
 | `toggle_knob` | `#FFFFFF` | `#FFFFFF` | Toggle switch thumb |
