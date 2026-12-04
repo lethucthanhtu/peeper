@@ -1,0 +1,4 @@
+/* Info.plist strings, Vietnamese (default). */
+"CFBundleDisplayName" = "Peeper";
+"NSLocalNetworkUsageDescription" = "Peeper cần truy cập mạng nội bộ để tìm và xem camera trong nhà bạn.";
+"NSPhotoLibraryAddUsageDescription" = "Peeper lưu ảnh chụp từ camera vào thư viện ảnh của bạn.";

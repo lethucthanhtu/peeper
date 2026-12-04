@@ -1,0 +1,153 @@
+/* Vietnamese is the default catalogue (development region vi). Keep the key set identical to
+   en.lproj/Localizable.strings; PeeperKitTests/CatalogParityTests enforces it, and also that every
+   key PeeperKit asks for exists. Templates use {n} (see RelativeTime) or the %@ / %d specifiers. */
+
+/* Tabs */
+"tab.cameras" = "Camera";
+"tab.notifications" = "Thông báo";
+"tab.settings" = "Cài đặt";
+"tab.unreadBadge" = "%d thông báo chưa đọc";
+
+/* Common */
+"action.back" = "Quay lại";
+"action.cancel" = "Hủy";
+"action.remove" = "Xóa";
+"action.add" = "Thêm";
+"action.addCamera" = "Thêm camera";
+"action.done" = "Xong";
+"action.retry" = "Thử lại";
+"action.close" = "Đóng";
+"chip.withCount" = "%@ %d";
+
+/* Source filters */
+"filter.source.all" = "Tất cả";
+"filter.source.lan" = "LAN";
+"filter.source.ezviz" = "EZVIZ";
+"filter.source.imou" = "Imou";
+
+/* Tile states */
+"tile.state.live" = "Trực tiếp";
+"tile.state.connecting" = "Đang kết nối";
+"tile.state.waking" = "Đang đánh thức";
+"tile.state.failed" = "Lỗi";
+"tile.state.alarm" = "Báo động";
+"tile.state.offline" = "Ngoại tuyến";
+"tile.state.paused" = "Tạm dừng";
+
+/* Relative time */
+"time.justNow" = "Vừa xong";
+"time.minutes" = "{n} phút trước";
+"time.hours" = "{n} giờ trước";
+"time.yesterday" = "Hôm qua";
+"time.days" = "{n} ngày trước";
+
+/* Notification kinds and filters */
+"notice.kind.person" = "Có người";
+"notice.kind.motion" = "Chuyển động";
+"notice.kind.sound" = "Âm thanh";
+"notice.kind.lowBattery" = "Pin yếu";
+"notice.kind.offline" = "Mất kết nối";
+"notice.kind.other" = "Sự kiện khác";
+"filter.notice.all" = "Tất cả";
+"filter.notice.person" = "Có người";
+"filter.notice.motion" = "Chuyển động";
+"filter.notice.other" = "Khác";
+
+/* Camera grid */
+"cameras.title" = "Camera";
+"cameras.empty.title" = "Chưa có camera";
+"cameras.empty.body" = "Thêm camera trong mạng nhà bạn hoặc đăng nhập tài khoản EZVIZ hay Imou.";
+"camera.tile.accessibility" = "%@, %@";
+
+/* Single camera */
+"camera.noLive" = "Camera này không có luồng trực tiếp.";
+"camera.snapshot" = "Chụp ảnh";
+"camera.snapshot.saved" = "Đã lưu ảnh vào thư viện";
+"camera.snapshot.failed" = "Không lưu được ảnh";
+"camera.ptz.up" = "Xoay lên";
+"camera.ptz.down" = "Xoay xuống";
+"camera.ptz.left" = "Xoay trái";
+"camera.ptz.right" = "Xoay phải";
+"camera.zoom.in" = "Phóng to";
+"camera.zoom.out" = "Thu nhỏ";
+"camera.video.accessibility" = "Video trực tiếp của %@";
+
+/* Why a stream ended (StreamEndKind.messageKey) */
+"stream.end.stopped" = "Đã dừng.";
+"stream.end.offline" = "Camera đang ngoại tuyến.";
+"stream.end.authFailed" = "Sai tên đăng nhập hoặc mật khẩu.";
+"stream.end.unsupported" = "Định dạng video này chưa được hỗ trợ.";
+"stream.end.error" = "Không phát được video.";
+
+/* Add camera */
+"add.title" = "Thêm camera";
+"add.mode.lan" = "Trong mạng";
+"add.mode.cloud" = "Đám mây";
+"add.lan.name" = "Tên camera";
+"add.lan.host" = "Địa chỉ IP hoặc tên máy";
+"add.lan.rtspPort" = "Cổng RTSP";
+"add.lan.onvifPort" = "Cổng ONVIF";
+"add.lan.username" = "Tên đăng nhập";
+"add.lan.password" = "Mật khẩu";
+"add.lan.mainPath" = "Đường dẫn luồng chính";
+"add.lan.subPath" = "Đường dẫn luồng phụ";
+"add.lan.optional" = "Không bắt buộc";
+"add.lan.portDefault" = "Mặc định %d";
+"add.lan.error.nameRequired" = "Không được để trống";
+"add.lan.error.hostRequired" = "Không được để trống";
+"add.lan.error.hostInvalid" = "Địa chỉ không hợp lệ";
+"add.lan.error.rtspPortInvalid" = "Cổng từ 1 đến 65535";
+"add.lan.error.onvifPortInvalid" = "Cổng từ 1 đến 65535";
+"add.discover.action" = "Tìm trong mạng";
+"add.discover.searching" = "Đang tìm trong mạng…";
+"add.discover.empty" = "Không thấy camera nào trong mạng.";
+"add.discover.item" = "%@, cổng ONVIF %d";
+"add.discover.unnamed" = "Camera chưa đặt tên";
+
+/* Cloud sign-in */
+"cloud.title" = "Đăng nhập tài khoản đám mây";
+"cloud.brand" = "Hãng";
+"cloud.account.ezviz" = "Tài khoản EZVIZ";
+"cloud.secret.ezviz" = "Mật khẩu";
+"cloud.account.imou" = "App ID";
+"cloud.secret.imou" = "App Secret";
+"cloud.region" = "Máy chủ";
+"cloud.region.hint" = "Để trống để tự chọn";
+"cloud.signIn" = "Đăng nhập";
+"cloud.code.title" = "Nhập mã xác minh";
+"cloud.code.hint" = "Mã đã được gửi đến email hoặc số điện thoại của tài khoản.";
+"cloud.code.field" = "Mã xác minh";
+"cloud.code.verify" = "Xác nhận";
+"cloud.added" = "Đã thêm %d camera";
+
+/* Engine errors (EngineError) */
+"error.invalidInput" = "Thông tin chưa hợp lệ.";
+"error.notFound" = "Không tìm thấy.";
+"error.authFailed" = "Sai tài khoản hoặc mật khẩu.";
+"error.unreachable" = "Không kết nối được. Kiểm tra mạng rồi thử lại.";
+"error.unsupported" = "Chưa hỗ trợ.";
+"error.internal" = "Có lỗi xảy ra. Thử lại sau.";
+"error.engineStart" = "Không khởi động được lõi ứng dụng.";
+
+/* Notifications */
+"notifications.title" = "Thông báo";
+"notifications.markRead" = "Đánh dấu đã đọc";
+"notifications.empty" = "Chưa có thông báo";
+"notifications.unread" = "Chưa đọc";
+"notifications.picture" = "Ảnh chụp lúc có sự kiện";
+"notifications.item.accessibility" = "%@, %@, %@";
+
+/* Settings */
+"settings.title" = "Cài đặt";
+"settings.accounts" = "Tài khoản đám mây";
+"settings.accounts.empty" = "Chưa đăng nhập tài khoản nào.";
+"settings.accounts.row" = "%@ · %d camera";
+"settings.accounts.remove" = "Xóa tài khoản";
+"settings.accounts.remove.title" = "Xóa tài khoản này?";
+"settings.accounts.remove.body" = "Các camera của tài khoản sẽ biến mất khỏi danh sách. Camera trong mạng không bị ảnh hưởng.";
+"settings.about" = "Giới thiệu";
+"settings.version" = "Phiên bản ứng dụng %@";
+"settings.engineVersion" = "Lõi %@";
+"settings.licences" = "Giấy phép";
+"settings.licences.body" = "Peeper: MIT hoặc Apache-2.0.\nUniFFI: MPL-2.0.\nDanh sách đầy đủ nằm trong THIRD_PARTY_NOTICES.md của mã nguồn.";
+"settings.sideload" = "Bản cài thủ công: chữ ký hết hạn sau 7 ngày với Apple ID miễn phí. Cảnh báo chỉ đến khi ứng dụng đang mở.";
