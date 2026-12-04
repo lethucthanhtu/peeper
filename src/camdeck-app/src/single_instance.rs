@@ -286,8 +286,31 @@ pub fn system_ui_language_is_vietnamese() -> bool {
 /// Reads Windows' `AppsUseLightTheme` registry value (`Some(true)` = light, `Some(false)` = dark,
 /// `None` if unreadable).
 pub fn system_uses_light_theme() -> Option<bool> {
-    let subkey = wide_null(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let value_name = wide_null("AppsUseLightTheme");
+    read_hkcu_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme",
+    )
+    .map(|v| v != 0)
+}
+
+/// Reads the Windows accent colour the user picked in Settings, as `[r, g, b]`, or `None` when
+/// neither registry value can be read. `AccentColorMenu` holds `0xAABBGGRR`; the DWM
+/// `ColorizationColor` is the fallback and holds `0xAARRGGBB`.
+pub fn system_accent_colour() -> Option<[u8; 3]> {
+    if let Some(abgr) = read_hkcu_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+        "AccentColorMenu",
+    ) {
+        return Some([abgr as u8, (abgr >> 8) as u8, (abgr >> 16) as u8]);
+    }
+    read_hkcu_dword(r"Software\Microsoft\Windows\DWM", "ColorizationColor")
+        .map(|argb| [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8])
+}
+
+/// Reads one `REG_DWORD` under `HKEY_CURRENT_USER`; `None` when the key or value is missing.
+fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
+    let subkey = wide_null(subkey);
+    let value_name = wide_null(value_name);
     let mut data: u32 = 0;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
     // SAFETY: `subkey` and `value_name` are valid null-terminated UTF-16 strings; `data` is
@@ -303,7 +326,7 @@ pub fn system_uses_light_theme() -> Option<bool> {
             Some(&mut size),
         )
     };
-    (err == ERROR_SUCCESS).then_some(data != 0)
+    (err == ERROR_SUCCESS).then_some(data)
 }
 
 fn wide_null(s: &str) -> Vec<u16> {

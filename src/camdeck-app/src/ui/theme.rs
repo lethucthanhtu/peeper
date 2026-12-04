@@ -3,9 +3,11 @@
 //! Every colour, spacing step, radius and text size of the UI comes from here, so the
 //! screens never pick their own. See `docs/design/ui-redesign.md` and ADR-0014.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
-use camdeck_config::model::ThemePref;
+use camdeck_config::model::{AccentPref, ThemePref};
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Shadow, Stroke,
 };
@@ -242,16 +244,238 @@ pub fn set_mode(mode: ThemeMode) {
     ACTIVE_MODE.store(mode as u8, Ordering::Relaxed);
 }
 
+/// The palette of `mode` with the user's accent colour. Blue is the built-in [`DARK`] / [`LIGHT`]
+/// token set; every other accent is derived once from its seed (see [`derive_accent`]) and cached.
 pub fn palette_for(mode: ThemeMode) -> &'static Palette {
-    match mode {
+    let base = match mode {
         ThemeMode::Dark => &DARK,
         ThemeMode::Light => &LIGHT,
+    };
+    match effective_seed() {
+        None => base,
+        Some(seed) => derived_palette(mode, seed, base),
     }
 }
 
 /// The active palette for chrome, dialogs, sidebar, toolbar and empty slots.
 pub fn palette() -> &'static Palette {
     palette_for(current_mode())
+}
+
+/// The dark palette, for surfaces that stay dark in both modes (video overlays, tile chrome).
+pub fn dark() -> &'static Palette {
+    palette_for(ThemeMode::Dark)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Accent colour
+// ---------------------------------------------------------------------------------------------
+
+/// Text drawn on a light accent fill (amber, green): near-black, never pure black.
+const ACCENT_INK: Color32 = Color32::from_rgb(15, 18, 24);
+
+/// The four accent tokens of one theme mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccentTokens {
+    /// Strokes, focus rings, links, selected tile border.
+    pub accent: Color32,
+    /// Fill behind `on_accent` text (primary buttons, toggle track, selection).
+    pub accent_fill: Color32,
+    pub accent_fill_hover: Color32,
+    /// Text on `accent_fill`: white or near-black, whichever contrasts more.
+    pub on_accent: Color32,
+}
+
+static ACTIVE_ACCENT: AtomicU8 = AtomicU8::new(0);
+/// `0` = unknown; otherwise `0x0100_0000 | 0xRRGGBB`.
+static WINDOWS_ACCENT: AtomicU32 = AtomicU32::new(0);
+/// Accent seed last applied to egui's styles; `u32::MAX` = never applied.
+static APPLIED_ACCENT: AtomicU32 = AtomicU32::new(u32::MAX);
+type DerivedKey = (ThemeMode, [u8; 3]);
+static DERIVED: Mutex<Vec<(DerivedKey, &'static Palette)>> = Mutex::new(Vec::new());
+static WINDOWS_ACCENT_READ: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How often the Windows accent colour is re-read while "Follow Windows accent" is selected.
+const WINDOWS_ACCENT_REFRESH: Duration = Duration::from_secs(2);
+
+pub fn current_accent() -> AccentPref {
+    AccentPref::ALL
+        .get(usize::from(ACTIVE_ACCENT.load(Ordering::Relaxed)))
+        .copied()
+        .unwrap_or_default()
+}
+
+pub fn set_accent(pref: AccentPref) {
+    let index = AccentPref::ALL.iter().position(|p| *p == pref).unwrap_or(0);
+    ACTIVE_ACCENT.store(index as u8, Ordering::Relaxed);
+}
+
+/// Records the Windows accent colour (`None` = unreadable, which falls back to blue).
+pub fn set_windows_accent(rgb: Option<[u8; 3]>) {
+    let packed = rgb.map_or(0, |[r, g, b]| {
+        0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+    });
+    WINDOWS_ACCENT.store(packed, Ordering::Relaxed);
+}
+
+fn windows_accent() -> Option<[u8; 3]> {
+    let v = WINDOWS_ACCENT.load(Ordering::Relaxed);
+    (v != 0).then(|| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+/// The seed colour of an accent choice; `None` means the built-in blue tokens.
+pub fn accent_seed(pref: AccentPref, windows: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    match pref {
+        AccentPref::Blue => None,
+        AccentPref::Teal => Some([13, 148, 136]),
+        AccentPref::Green => Some([22, 163, 74]),
+        AccentPref::Amber => Some([245, 158, 11]),
+        AccentPref::Rose => Some([225, 29, 72]),
+        AccentPref::Violet => Some([124, 58, 237]),
+        AccentPref::Graphite => Some([100, 110, 125]),
+        AccentPref::Windows => windows,
+    }
+}
+
+fn effective_seed() -> Option<[u8; 3]> {
+    accent_seed(current_accent(), windows_accent())
+}
+
+fn derived_palette(mode: ThemeMode, seed: [u8; 3], base: &Palette) -> &'static Palette {
+    let mut cache = DERIVED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, p)) = cache.iter().find(|(k, _)| *k == (mode, seed)) {
+        return p;
+    }
+    let t = derive_accent(seed, mode);
+    // Bounded by the presets plus the few colours Windows reports in one session.
+    let p: &'static Palette = Box::leak(Box::new(Palette {
+        accent: t.accent,
+        accent_fill: t.accent_fill,
+        accent_fill_hover: t.accent_fill_hover,
+        on_accent: t.on_accent,
+        ..*base
+    }));
+    cache.push(((mode, seed), p));
+    p
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color32::from_rgb(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()))
+}
+
+/// Derives the accent tokens of `mode` from one seed colour so that
+/// - `accent` is >= 4.5:1 on every surface text sits on and >= 3:1 on hover / selected rows,
+/// - `on_accent` is >= 4.5:1 on `accent_fill` and on `accent_fill_hover`.
+///
+/// The seed is moved toward white (dark mode) or black (light mode) only as far as needed, so a
+/// seed that already passes is kept as is.
+pub fn derive_accent(seed: [u8; 3], mode: ThemeMode) -> AccentTokens {
+    let seed = Color32::from_rgb(seed[0], seed[1], seed[2]);
+    let (base, toward) = match mode {
+        ThemeMode::Dark => (&DARK, Color32::WHITE),
+        ThemeMode::Light => (&LIGHT, Color32::BLACK),
+    };
+    let text_surfaces = [
+        base.bg_app,
+        base.bg_panel,
+        base.bg_raised,
+        base.bg_card,
+        base.bg_input,
+    ];
+    let row_surfaces = [base.bg_hover, base.bg_active];
+    let min_contrast = |c: Color32, surfaces: &[Color32]| {
+        surfaces
+            .iter()
+            .map(|s| contrast(c, *s))
+            .fold(f32::MAX, f32::min)
+    };
+    let accent = (0..=50)
+        .map(|i| mix(seed, toward, i as f32 * 0.02))
+        .find(|c| min_contrast(*c, &text_surfaces) >= 4.5 && min_contrast(*c, &row_surfaces) >= 3.0)
+        .unwrap_or(toward);
+
+    let text_on = |fill: Color32| {
+        if contrast(Color32::WHITE, fill) >= contrast(ACCENT_INK, fill) {
+            Color32::WHITE
+        } else {
+            ACCENT_INK
+        }
+    };
+    // The fill must carry its text at 4.5:1 and still stand out from the dialog surface, so a
+    // near-white seed in light mode or a near-black seed in dark mode cannot vanish. Darker
+    // steps come first, then lighter ones; if no step does both, text contrast wins.
+    let text_ok = |f: &Color32| contrast(text_on(*f), *f) >= 4.5;
+    let steps: Vec<Color32> = (0..=50)
+        .map(|i| mix(seed, Color32::BLACK, i as f32 * 0.02))
+        .chain((1..=50).map(|i| mix(seed, Color32::WHITE, i as f32 * 0.02)))
+        .collect();
+    let accent_fill = steps
+        .iter()
+        .copied()
+        .find(|f| text_ok(f) && contrast(*f, base.bg_raised) >= 1.8)
+        .or_else(|| steps.iter().copied().find(text_ok))
+        .unwrap_or(Color32::BLACK);
+    let on_accent = text_on(accent_fill);
+    // Hover moves away from the text colour, so the text contrast only grows.
+    let away = if on_accent == Color32::WHITE {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    AccentTokens {
+        accent,
+        accent_fill,
+        accent_fill_hover: mix(accent_fill, away, 0.12),
+        on_accent,
+    }
+}
+
+/// The primary-fill colour of `pref` in `mode`, for the Settings swatches.
+pub fn accent_preview(pref: AccentPref, mode: ThemeMode) -> Color32 {
+    let base = match mode {
+        ThemeMode::Dark => &DARK,
+        ThemeMode::Light => &LIGHT,
+    };
+    match accent_seed(pref, windows_accent()) {
+        None => base.accent_fill,
+        Some(seed) => derive_accent(seed, mode).accent_fill,
+    }
+}
+
+/// Re-reads the Windows accent at most every [`WINDOWS_ACCENT_REFRESH`].
+fn refresh_windows_accent() {
+    let mut last = WINDOWS_ACCENT_READ.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed() < WINDOWS_ACCENT_REFRESH) {
+        return;
+    }
+    *last = Some(Instant::now());
+    set_windows_accent(crate::single_instance::system_accent_colour());
+}
+
+fn applied_accent_key() -> u32 {
+    effective_seed().map_or(0, |[r, g, b]| {
+        0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+    })
+}
+
+/// Syncs the active accent with the user's [`AccentPref`] and, when the effective colour changed,
+/// rewrites egui's dark and light styles so it shows on the next frame. Cheap when nothing changed.
+pub fn sync_accent(ctx: &egui::Context, pref: AccentPref) {
+    if pref == AccentPref::Windows {
+        refresh_windows_accent();
+    }
+    set_accent(pref);
+    let key = applied_accent_key();
+    if APPLIED_ACCENT.swap(key, Ordering::Relaxed) != key {
+        apply_styles(ctx);
+        ctx.request_repaint();
+    }
+}
+
+fn apply_styles(ctx: &egui::Context) {
+    ctx.style_mut_of(egui::Theme::Dark, |s| apply_palette(s, ThemeMode::Dark));
+    ctx.style_mut_of(egui::Theme::Light, |s| apply_palette(s, ThemeMode::Light));
 }
 
 /// Resolves a theme preference against egui's live system theme and Windows `AppsUseLightTheme`.
@@ -861,8 +1085,8 @@ pub fn font(size: f32) -> FontId {
 
 /// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.
 pub fn install(ctx: &egui::Context) {
-    ctx.style_mut_of(egui::Theme::Dark, |s| apply_palette(s, ThemeMode::Dark));
-    ctx.style_mut_of(egui::Theme::Light, |s| apply_palette(s, ThemeMode::Light));
+    apply_styles(ctx);
+    APPLIED_ACCENT.store(applied_accent_key(), Ordering::Relaxed);
     ctx.set_theme(egui::Theme::Dark);
     set_mode(ThemeMode::Dark);
 }
@@ -1543,5 +1767,159 @@ mod tests {
             );
         }
         assert!(checked, "clicking toggle_switch must flip checked");
+    }
+
+    /// Resets the process-wide accent when a test ends, also on panic.
+    struct RestoreBlue;
+    impl Drop for RestoreBlue {
+        fn drop(&mut self) {
+            set_windows_accent(None);
+            set_accent(AccentPref::Blue);
+        }
+    }
+
+    /// Colours Windows might report, on top of the presets: extremes and mid tones.
+    const WINDOWS_SEEDS: [[u8; 3]; 8] = [
+        [0, 120, 215],
+        [0, 0, 0],
+        [255, 255, 255],
+        [128, 128, 128],
+        [255, 0, 0],
+        [255, 255, 0],
+        [0, 255, 255],
+        [70, 70, 80],
+    ];
+
+    fn assert_accent_tokens_pass_wcag(name: &str, base: &Palette, t: AccentTokens) {
+        let stand_out = contrast(t.accent_fill, base.bg_raised);
+        assert!(
+            stand_out >= 1.8,
+            "{name}: fill vs dialog surface is {stand_out:.2}:1, needs 1.8:1"
+        );
+        for (what, fill) in [("fill", t.accent_fill), ("hover", t.accent_fill_hover)] {
+            let c = contrast(t.on_accent, fill);
+            assert!(c >= 4.5, "{name}: text on {what} is {c:.2}:1, needs 4.5:1");
+        }
+        for (surface, bg) in [
+            ("app", base.bg_app),
+            ("panel", base.bg_panel),
+            ("raised", base.bg_raised),
+            ("card", base.bg_card),
+            ("input", base.bg_input),
+        ] {
+            let c = contrast(t.accent, bg);
+            assert!(
+                c >= 4.5,
+                "{name}: accent on {surface} is {c:.2}:1, needs 4.5:1"
+            );
+        }
+        for (surface, bg) in [("hover", base.bg_hover), ("active", base.bg_active)] {
+            let c = contrast(t.accent, bg);
+            assert!(
+                c >= 3.0,
+                "{name}: accent on {surface} is {c:.2}:1, needs 3:1"
+            );
+        }
+    }
+
+    #[test]
+    fn every_accent_meets_wcag_aa_in_both_themes() {
+        for (mode_name, mode, base) in ALL_PALETTES {
+            // The built-in blue tokens.
+            assert_accent_tokens_pass_wcag(
+                &format!("blue {mode_name}"),
+                base,
+                AccentTokens {
+                    accent: base.accent,
+                    accent_fill: base.accent_fill,
+                    accent_fill_hover: base.accent_fill_hover,
+                    on_accent: base.on_accent,
+                },
+            );
+            // Every preset, plus Windows with a spread of reported colours.
+            for pref in AccentPref::ALL {
+                let seeds: Vec<[u8; 3]> = if pref == AccentPref::Windows {
+                    WINDOWS_SEEDS.to_vec()
+                } else {
+                    accent_seed(pref, None).into_iter().collect()
+                };
+                for seed in seeds {
+                    assert_accent_tokens_pass_wcag(
+                        &format!("{pref:?} {seed:?} {mode_name}"),
+                        base,
+                        derive_accent(seed, mode),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn windows_accent_without_a_reading_falls_back_to_blue() {
+        let _restore = RestoreBlue;
+        set_windows_accent(None);
+        set_accent(AccentPref::Windows);
+        assert_eq!(palette_for(ThemeMode::Dark), &DARK);
+        assert_eq!(palette_for(ThemeMode::Light), &LIGHT);
+        set_windows_accent(Some([200, 40, 90]));
+        assert_ne!(palette_for(ThemeMode::Dark).accent_fill, DARK.accent_fill);
+    }
+
+    #[test]
+    fn accent_only_changes_accent_tokens_and_never_semantic_colours() {
+        let _restore = RestoreBlue;
+        for pref in AccentPref::ALL {
+            set_windows_accent(Some([200, 40, 90]));
+            set_accent(pref);
+            for (name, mode, base) in ALL_PALETTES {
+                let p = palette_for(mode);
+                let same_but_accent = Palette {
+                    accent: base.accent,
+                    accent_fill: base.accent_fill,
+                    accent_fill_hover: base.accent_fill_hover,
+                    on_accent: base.on_accent,
+                    ..*p
+                };
+                assert_eq!(&same_but_accent, base, "{pref:?} {name}");
+                assert_eq!(p.danger, base.danger);
+                assert_eq!(p.warning, base.warning);
+                assert_eq!(p.success, base.success);
+                assert_eq!(p.info_bg, base.info_bg);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_the_accent_updates_the_live_egui_visuals_without_reinstalling() {
+        let _restore = RestoreBlue;
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let fill_of =
+            |ctx: &egui::Context, theme: egui::Theme| ctx.style_of(theme).visuals.selection.bg_fill;
+        assert_eq!(fill_of(&ctx, egui::Theme::Dark), DARK.accent_fill);
+
+        sync_accent(&ctx, AccentPref::Teal);
+        let seed = accent_seed(AccentPref::Teal, None).expect("teal seed");
+        let dark = derive_accent(seed, ThemeMode::Dark);
+        let light = derive_accent(seed, ThemeMode::Light);
+        assert_eq!(fill_of(&ctx, egui::Theme::Dark), dark.accent_fill);
+        assert_eq!(fill_of(&ctx, egui::Theme::Light), light.accent_fill);
+        assert_ne!(dark.accent_fill, DARK.accent_fill);
+        let dark_style = ctx.style_of(egui::Theme::Dark);
+        assert_eq!(dark_style.visuals.hyperlink_color, dark.accent);
+        assert_eq!(
+            dark_style.visuals.widgets.active.bg_stroke.color,
+            dark.accent
+        );
+
+        // The widgets of the next frame use the new colour.
+        run_headless(&ctx, egui::RawInput::default(), |ui| {
+            assert_eq!(ui.visuals().selection.bg_fill, dark.accent_fill);
+            assert_eq!(palette().accent, dark.accent);
+        });
+
+        sync_accent(&ctx, AccentPref::Blue);
+        assert_eq!(fill_of(&ctx, egui::Theme::Dark), DARK.accent_fill);
+        assert_eq!(fill_of(&ctx, egui::Theme::Light), LIGHT.accent_fill);
     }
 }
