@@ -623,6 +623,31 @@ mod tests {
     }
 
     #[test]
+    fn old_config_without_performance_loads_unchanged_with_eco_off() {
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1
+
+[ui]
+language = \"en\"
+",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert!(old.backup.is_none());
+        assert!(!old.value.performance.eco);
+
+        let mut c = old.value;
+        c.performance.eco = true;
+        s.save_config(&c).unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(loaded.value.performance.eco);
+    }
+
+    #[test]
     fn ui_accent_defaults_to_blue_roundtrips_and_unknown_value_falls_back() {
         use crate::model::{AccentPref, UiConfig};
 

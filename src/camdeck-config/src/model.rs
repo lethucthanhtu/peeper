@@ -31,6 +31,7 @@ pub struct Config {
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
     pub updates: UpdatesConfig,
+    pub performance: PerformanceConfig,
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
@@ -61,6 +62,7 @@ impl Default for Config {
             notifications: NotificationConfig::default(),
             gamepad: GamepadConfig::default(),
             updates: UpdatesConfig::default(),
+            performance: PerformanceConfig::default(),
             detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
@@ -88,6 +90,15 @@ impl Default for UpdatesConfig {
             last_check: None,
         }
     }
+}
+
+/// `[performance]`: how much of the machine Peeper may use (ADR-0034).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceConfig {
+    /// Eco mode: sub streams for Auto quality, capped redraws, the Saver detection preset and
+    /// no decoding for cameras nobody is watching while the window is hidden. Alarms keep working.
+    pub eco: bool,
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -907,6 +918,21 @@ mod tests {
         c.gamepad.bindings.insert("snapshot".into(), "north".into());
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.gamepad, c.gamepad);
+    }
+
+    #[test]
+    fn performance_defaults_to_eco_off_and_round_trips() {
+        // A config written before `[performance]` existed loads with eco off.
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert_eq!(c.performance, PerformanceConfig::default());
+        assert!(!c.performance.eco);
+
+        let mut c = Config::default();
+        c.performance.eco = true;
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("[performance]"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.performance.eco);
     }
 
     #[test]
