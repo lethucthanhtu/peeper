@@ -127,6 +127,10 @@ egui feasibility:
 
 ---
 
+## Decision (2026-12-04)
+
+The owner approved the recommendation below. A. Hearth is the base. It borrows C's sentence-style status and big-card add flow, and B's status bar, which comes later as an option. Default accent: blue. The 5-minute manual-override rule for preset schedules is still an open question.
+
 ## Recommendation
 
 Pick A as the base, with two ideas borrowed from the others.
