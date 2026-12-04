@@ -454,8 +454,18 @@ Settings under **Local detection**:
 - **Add detections to notifications**: off by default. When on, detections appear in the
   notification centre, at most one per camera and class per minute.
 
-The panel also shows the model status. "The model file is missing; reinstall Peeper." means
-the `models\yolox_nano.onnx` file next to `peeper.exe` is gone; motion still works.
+The panel also shows a status line, in a warning colour when something stops detection:
+
+- "On, but no camera is set to Motion or Objects" is the usual reason nothing is drawn: the
+  switch alone does nothing, each camera needs a mode. **Turn on Objects for all cameras**
+  fixes it in one click.
+- "No picture has been analysed yet" means the cameras set to a mode are off screen or
+  minimized, or not showing video.
+- "The model file is missing; reinstall Peeper." means the `models\yolox_nano.onnx` file next
+  to `peeper.exe` is gone; motion still works. A tile set to **Objects** then shows
+  "Detection: model unavailable".
+
+Each of these is also written once to the log at warning level.
 
 When a camera's detection is **Off**, events the camera itself reports (see
 [Notifications](#notifications)) still highlight its tile with a coloured border and a badge

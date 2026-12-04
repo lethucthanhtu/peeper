@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A camera that is waking up at launch connects without manual retries: a tile that never
   showed a frame and gets "camera offline or asleep" (VTM 5404) shows "Waking the camera" and
   retries every few seconds for up to 45 s before it says "Can't connect" (ADR-0028).
+- Local detection showed nothing and said nothing when the master switch was on but no
+  camera had a mode. Settings now has a status line (no camera set, no picture analysed,
+  model missing or failed, worker not started) with a one-click **Turn on Objects for all
+  cameras**, an Objects tile shows a badge when the model is unavailable, and each stuck
+  state is logged once at warning level.
 
 ## [0.2.0] - 2026-12-04
 
