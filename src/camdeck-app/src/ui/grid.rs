@@ -780,10 +780,8 @@ pub(crate) mod tests {
     fn eco_state() -> (AppState, DeviceId, DeviceId) {
         use camdeck_config::model::{CameraDetection, DetectMode};
         let (watched, plain) = (dev(0), dev(1));
-        let mut st = super::super::shell::tests::state_with(
-            &[(&watched, "Gate"), (&plain, "Shed")],
-            false,
-        );
+        let mut st =
+            super::super::shell::tests::state_with(&[(&watched, "Gate"), (&plain, "Shed")], false);
         st.settings.eco = true;
         st.settings.detection.enabled = true;
         st.settings.detection.set_camera(

@@ -27,6 +27,7 @@ switch to English under [Settings](#settings).
 - [Notifications](#notifications)
 - [Gamepad](#gamepad)
 - [Local detection](#local-detection)
+- [Eco mode](#eco-mode)
 - [Settings](#settings)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
@@ -520,6 +521,23 @@ each picture takes a few milliseconds and the CPU stays mostly free. If Peeper f
 check that **Detection device** is not set to **CPU**, lower **Cameras at once** or switch
 some cameras to **Motion**.
 
+## Eco mode
+
+Eco mode uses as little CPU, graphics and network as Peeper can while alarms keep arriving.
+Turn it on in **Settings > Advanced > Eco mode**. While it is on, a small **Eco** badge shows
+in the title bar; click it to turn Eco mode off again. It applies at once, with no restart.
+
+| What changes | Notes |
+|--------------|-------|
+| Picture quality | Cameras set to **Auto** play the sub stream, even in a big tile. A quality you picked for a camera is kept. |
+| Redraws | Video redraws at most about 10 times a second. |
+| Local detection | Runs at the **Saver** speed. Your saved **Speed** setting is not changed and comes back when Eco mode is off. Boxes move a little less smoothly. |
+| Window hidden or not in focus | Cameras without local detection stop their video after about 10 seconds and start again when you come back. Cameras with local detection keep analysing in the background, even when the window is minimised. |
+
+Cloud alarms from EZVIZ and Imou are not affected, and Windows notifications keep arriving.
+If you keep Peeper on a second screen as a wall display, turn Eco mode off: a window you are
+not typing in counts as not in focus.
+
 ## Settings
 
 Open **Settings** from the toolbar. Sections are listed in the left sidebar (**Appearance**,
@@ -540,7 +558,8 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | **Start-up and updates** | **Start Peeper when I sign in to Windows** | Off by default. Starts Peeper when you sign in. It shows what Windows really has, so it changes back if something else removed the entry. |
 | | **Check for updates once a day** | On by default. See [About and updates](#about-and-updates). |
 | | **About Peeper...** | Opens the About dialog. |
-| **Advanced** | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
+| **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
+| | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Data folder** | Shows where Peeper keeps its data. |
 

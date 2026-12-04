@@ -404,7 +404,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDirTooltip => "Nhập đường dẫn đầy đủ ngoài ổ C: rồi bấm Áp dụng.",
         Key::SettingsEco => "Chế độ tiết kiệm",
         Key::SettingsEcoHint => {
-            "Dùng ít CPU và điện nhất có thể. Cảnh báo vẫn đến. Chất lượng Tự động phát luồng phụ, số lần vẽ lại bị giới hạn, nhận diện cục bộ chạy ở tốc độ Tiết kiệm, và camera không có nhận diện sẽ dừng khi cửa sổ bị ẩn."
+            "Dùng ít CPU và điện nhất có thể. Cảnh báo vẫn đến. Chất lượng Tự động phát luồng phụ, số lần vẽ lại bị giới hạn, nhận diện cục bộ chạy ở tốc độ Tiết kiệm, và camera không có nhận diện sẽ dừng khi cửa sổ bị ẩn hoặc không được chọn."
         }
         Key::EcoBadge => "Tiết kiệm",
         Key::EcoBadgeTip => "Chế độ tiết kiệm đang bật. Bấm để tắt.",
