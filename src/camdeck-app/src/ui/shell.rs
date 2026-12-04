@@ -919,7 +919,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn playback_of(device: &DeviceId) -> PlaybackState {
+    pub(crate) fn playback_of(device: &DeviceId) -> PlaybackState {
         PlaybackState {
             device: device.clone(),
             day: (2026, 1, 2),

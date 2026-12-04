@@ -18,6 +18,7 @@ use camdeck_config::paths::DataDir;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Discovery;
 
+use crate::eco;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::ui::{self, DialogContext, UiState, bridges, import};
@@ -173,10 +174,19 @@ impl eframe::App for CamDeckApp {
     /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (for
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
     /// 5 s, so scheduled presets keep firing with the window hidden.
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
             let incoming = self.incoming();
             self.dispatch(incoming);
+            // Eco with the window hidden: `ui` does not run, so the streams and the detector
+            // feed are managed here.
+            let msgs = ui::grid::background(
+                &self.state,
+                &self.rt.tiles,
+                &mut self.ui.grid,
+                eco::Window::read(ctx),
+            );
+            self.dispatch(msgs);
         }
     }
 

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use camdeck_core::frame::RepaintFn;
+use eframe::egui;
 
 /// The shortest gap between two video-driven repaints in Eco mode (about 10 fps).
 pub const REPAINT_INTERVAL: Duration = Duration::from_millis(100);
@@ -35,12 +36,122 @@ pub fn throttled(
     })
 }
 
+/// How the window looks to the app. The default is a window the user is looking at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    /// Minimised or fully covered: eframe does not call `App::ui`, only `App::logic`.
+    pub hidden: bool,
+    /// Visible but another window has the keyboard focus.
+    pub unfocused: bool,
+}
+
+impl Window {
+    /// What the OS last told egui. A value the platform never reported counts as "fine".
+    pub fn read(ctx: &egui::Context) -> Self {
+        ctx.input(|i| {
+            let v = i.viewport();
+            Self {
+                hidden: v.minimized == Some(true) || v.occluded == Some(true),
+                unfocused: v.focused == Some(false),
+            }
+        })
+    }
+
+    /// Nobody is watching the video.
+    pub fn away(self) -> bool {
+        self.hidden || self.unfocused
+    }
+}
+
+/// Eco stops a camera's stream while the window is away, unless local detection needs its
+/// frames.
+pub fn idle(eco: bool, window: Window, detecting: bool) -> bool {
+    eco && window.away() && !detecting
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+
+    const HIDDEN: Window = Window {
+        hidden: true,
+        unfocused: true,
+    };
+    const BLURRED: Window = Window {
+        hidden: false,
+        unfocused: true,
+    };
+
+    #[test]
+    fn a_watched_window_is_never_away_and_never_idles_a_camera() {
+        let w = Window::default();
+        assert!(!w.away());
+        assert!(!idle(true, w, false));
+    }
+
+    #[test]
+    fn a_hidden_or_unfocused_window_is_away() {
+        assert!(HIDDEN.away());
+        assert!(BLURRED.away());
+        let covered = Window {
+            hidden: true,
+            unfocused: false,
+        };
+        assert!(covered.away());
+    }
+
+    #[test]
+    fn eco_idles_only_cameras_without_local_detection_while_away() {
+        for w in [HIDDEN, BLURRED] {
+            assert!(idle(true, w, false), "no detection: stop the stream");
+            assert!(!idle(true, w, true), "detection keeps its stream");
+        }
+    }
+
+    #[test]
+    fn with_eco_off_no_camera_idles() {
+        for w in [Window::default(), HIDDEN, BLURRED] {
+            assert!(!idle(false, w, false));
+            assert!(!idle(false, w, true));
+        }
+    }
+
+    #[test]
+    fn the_window_is_read_from_the_viewport_state() {
+        let read = |vp: egui::ViewportInfo| {
+            let ctx = egui::Context::default();
+            let mut raw = egui::RawInput::default();
+            raw.viewports.insert(egui::ViewportId::ROOT, vp);
+            let mut seen = Window::default();
+            crate::ui::theme::run_headless(&ctx, raw, |ui| seen = Window::read(ui.ctx()));
+            seen
+        };
+        assert_eq!(read(egui::ViewportInfo::default()), Window::default());
+        let minimized = egui::ViewportInfo {
+            minimized: Some(true),
+            ..Default::default()
+        };
+        assert!(read(minimized).hidden);
+        let occluded = egui::ViewportInfo {
+            occluded: Some(true),
+            ..Default::default()
+        };
+        assert!(read(occluded).hidden);
+        let blurred = egui::ViewportInfo {
+            focused: Some(false),
+            ..Default::default()
+        };
+        let w = read(blurred);
+        assert!(w.unfocused && !w.hidden);
+        let focused = egui::ViewportInfo {
+            focused: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(read(focused), Window::default());
+    }
 
     /// A callback with a counter for the immediate path and a log of the delayed one.
     fn callback(

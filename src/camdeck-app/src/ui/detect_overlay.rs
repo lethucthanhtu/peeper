@@ -183,6 +183,11 @@ pub fn mode_of(cfg: &DetectionConfig, id: &DeviceId) -> DetectMode {
     }
 }
 
+/// Local detection is on for this camera, so it needs frames even with nobody watching.
+pub fn detecting(cfg: &DetectionConfig, id: &DeviceId) -> bool {
+    active(cfg) && mode_of(cfg, id) != DetectMode::Off
+}
+
 /// The theme colour of a class.
 pub fn class_color(p: &Palette, c: Class) -> egui::Color32 {
     match c {

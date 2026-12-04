@@ -18,6 +18,7 @@ use camdeck_media::select::{LayoutKind, STABLE_FOR, StreamChooser, choose_stream
 use super::theme::{self, color, radius, size, space, text};
 use super::zoom::{TileZoom, ZoomState};
 use super::{GAP, TileSource, tile};
+use crate::eco;
 use crate::gl_upload::TileTextures;
 use crate::i18n;
 use crate::state::{AppState, CameraView, Msg};
@@ -191,6 +192,43 @@ impl GridMemory {
     pub fn shown(&self, id: &DeviceId) -> bool {
         self.visible.get(id).copied().unwrap_or(false)
     }
+
+    /// Tells the tile its visibility, only when it changed since the last call.
+    fn set_visible(&mut self, tiles: &dyn TileSource, id: &DeviceId, visible: bool) {
+        if self.visible.get(id) != Some(&visible) {
+            tiles.set_visible(id, visible);
+            self.visible.insert(id.clone(), visible);
+        }
+    }
+}
+
+/// Eco mode with the window hidden (ADR-0034). eframe skips `App::ui` then, so this runs from
+/// `App::logic`: cameras with local detection keep a headless stream and their frames go to the
+/// detector without a texture upload; every other camera is stopped. Returns what the
+/// detector's poll wants dispatched, so alerts keep flowing. Does nothing while the window is
+/// shown, Eco is off or playback owns the tiles; `show_with` handles those.
+pub(crate) fn background(
+    state: &AppState,
+    tiles: &dyn TileSource,
+    mem: &mut GridMemory,
+    window: eco::Window,
+) -> Vec<Msg> {
+    if !state.settings.eco || !window.hidden || state.playback.is_some() {
+        return Vec::new();
+    }
+    let vis = visibility(&state.layout, state.page, state.fullscreen, false);
+    let hidden = hidden_bridge_cameras(state, tiles);
+    let cfg = &state.settings.detection;
+    for cam in &state.cameras {
+        let keep = super::detect_overlay::detecting(cfg, &cam.id)
+            && vis.get(&cam.id).copied().unwrap_or(false)
+            && !hidden.contains(&cam.id);
+        mem.set_visible(tiles, &cam.id, keep);
+        if keep && let Some(f) = tiles.take_frame(&cam.id) {
+            mem.detect.offer(cfg, &cam.id, f);
+        }
+    }
+    mem.detect.poll(state)
 }
 
 pub fn show(
@@ -268,12 +306,16 @@ pub fn show_with(
 
     let vis = visibility(&state.layout, state.page, state.fullscreen, minimized);
     let hidden = hidden_bridge_cameras(state, tiles);
+    let window = eco::Window::read(&ctx);
     for cam in &state.cameras {
-        let v = vis.get(&cam.id).copied().unwrap_or(false) && !hidden.contains(&cam.id);
-        if mem.visible.get(&cam.id) != Some(&v) {
-            tiles.set_visible(&cam.id, v);
-            mem.visible.insert(cam.id.clone(), v);
-        }
+        // Eco stops the stream of a camera nobody watches and local detection does not need.
+        let idle = eco::idle(
+            state.settings.eco,
+            window,
+            super::detect_overlay::detecting(&state.settings.detection, &cam.id),
+        );
+        let v = vis.get(&cam.id).copied().unwrap_or(false) && !hidden.contains(&cam.id) && !idle;
+        mem.set_visible(tiles, &cam.id, v);
     }
 
     let area = ui.available_rect_before_wrap();
@@ -699,6 +741,126 @@ pub(crate) mod tests {
     fn minimised_hides_all() {
         let map = visibility(&two_pages(), 0, None, true);
         assert!(visible(&map).is_empty());
+    }
+
+    /// A tile source that records what the grid tells it.
+    #[derive(Default)]
+    struct Rec {
+        visible: std::sync::Mutex<Vec<(DeviceId, bool)>>,
+        taken: std::sync::Mutex<Vec<DeviceId>>,
+    }
+
+    impl Rec {
+        fn visible(&self) -> Vec<(DeviceId, bool)> {
+            self.visible.lock().unwrap().clone()
+        }
+        fn taken(&self) -> Vec<DeviceId> {
+            self.taken.lock().unwrap().clone()
+        }
+    }
+
+    impl TileSource for Rec {
+        fn view(&self, _id: &DeviceId) -> Option<TileView> {
+            None
+        }
+        fn take_frame(&self, id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+            self.taken.lock().unwrap().push(id.clone());
+            None
+        }
+        fn set_visible(&self, id: &DeviceId, visible: bool) {
+            self.visible.lock().unwrap().push((id.clone(), visible));
+        }
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+            None
+        }
+    }
+
+    /// Two cameras on one page, Eco on, local detection on cam-0 only.
+    fn eco_state() -> (AppState, DeviceId, DeviceId) {
+        use camdeck_config::model::{CameraDetection, DetectMode};
+        let (watched, plain) = (dev(0), dev(1));
+        let mut st = super::super::shell::tests::state_with(
+            &[(&watched, "Gate"), (&plain, "Shed")],
+            false,
+        );
+        st.settings.eco = true;
+        st.settings.detection.enabled = true;
+        st.settings.detection.set_camera(
+            &watched,
+            CameraDetection {
+                mode: DetectMode::Objects,
+                ..CameraDetection::default()
+            },
+        );
+        (st, watched, plain)
+    }
+
+    const HIDDEN: eco::Window = eco::Window {
+        hidden: true,
+        unfocused: true,
+    };
+
+    #[test]
+    fn a_hidden_eco_window_keeps_only_the_detection_camera_streaming() {
+        let (st, watched, plain) = eco_state();
+        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
+        let msgs = background(&st, &tiles, &mut mem, HIDDEN);
+        assert!(msgs.is_empty(), "nothing to report yet: {msgs:?}");
+        let mut seen = tiles.visible();
+        seen.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        assert_eq!(seen, vec![(watched.clone(), true), (plain.clone(), false)]);
+        assert!(mem.shown(&watched) && !mem.shown(&plain));
+        assert_eq!(
+            tiles.taken(),
+            vec![watched],
+            "only the detection camera's frames are taken, and they are not uploaded"
+        );
+        // A second pass changes nothing: the tiles are told only on change.
+        background(&st, &tiles, &mut mem, HIDDEN);
+        assert_eq!(tiles.visible().len(), 2);
+    }
+
+    #[test]
+    fn eco_off_a_shown_window_or_playback_leave_the_tiles_alone() {
+        let (mut st, watched, _) = eco_state();
+        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
+        // A window the user is looking at: `show_with` owns the visibility.
+        background(&st, &tiles, &mut mem, eco::Window::default());
+        // A blurred but visible window runs `ui`, so `show_with` handles it as well.
+        let blurred = eco::Window {
+            hidden: false,
+            unfocused: true,
+        };
+        background(&st, &tiles, &mut mem, blurred);
+        // Playback sets every tile invisible itself.
+        st.playback = Some(super::super::shell::tests::playback_of(&watched));
+        background(&st, &tiles, &mut mem, HIDDEN);
+        // Eco off: hiding the window changes nothing (the behaviour before Eco existed).
+        st.playback = None;
+        st.settings.eco = false;
+        background(&st, &tiles, &mut mem, HIDDEN);
+        assert!(tiles.visible().is_empty() && tiles.taken().is_empty());
+    }
+
+    #[test]
+    fn detection_off_stops_every_stream_of_a_hidden_eco_window() {
+        let (mut st, watched, plain) = eco_state();
+        st.settings.detection.enabled = false;
+        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
+        background(&st, &tiles, &mut mem, HIDDEN);
+        assert!(!mem.shown(&watched) && !mem.shown(&plain));
+        assert!(tiles.taken().is_empty());
+    }
+
+    #[test]
+    fn a_detection_camera_off_the_current_page_is_not_kept_awake() {
+        let (mut st, watched, _) = eco_state();
+        st.layout.pages = vec![Vec::new(), vec![Some(watched.clone())]];
+        st.page = 0;
+        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
+        background(&st, &tiles, &mut mem, HIDDEN);
+        assert!(!mem.shown(&watched), "it is not on the visible page");
     }
 
     #[test]
