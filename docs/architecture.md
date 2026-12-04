@@ -506,7 +506,8 @@ on DX12, about 90 MB on Vulkan; [stack "UI"]) breaks G1 (ADR-0005).
 - **Hidden tiles.** A tile hidden for more than 10 s (another page, behind a fullscreen
   tile, or the window minimised) moves to `Paused` and closes its stream (§4.9). It
   reopens on `Visible`. While hidden for less than 10 s it keeps decoding but skips
-  steps 4–7.
+  steps 4–7. eframe does not call `App::ui` for a minimised or covered window, so the grid
+  never marks tiles hidden then; only Eco mode does, from `App::logic` (ADR-0034).
 - **Listen is supported, talk is not.** Camera audio plays through the audio path of
   ADR-0015 (`docs/adr/0015-audio-playback.md`); push-to-talk is not shipped. Video
   presentation is still "as decoded" and is not delayed to match audio; audio follows the

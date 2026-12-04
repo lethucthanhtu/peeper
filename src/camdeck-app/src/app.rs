@@ -18,6 +18,7 @@ use camdeck_config::paths::DataDir;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Discovery;
 
+use crate::eco;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::ui::{self, DialogContext, UiState, bridges, import};
@@ -62,6 +63,8 @@ impl CamDeckApp {
         exe_dir: PathBuf,
     ) -> CamDeckApp {
         let bridge_states = rt.bridge_states();
+        rt.eco
+            .store(state.settings.eco, std::sync::atomic::Ordering::Relaxed);
         CamDeckApp {
             state,
             rt,
@@ -160,6 +163,10 @@ impl CamDeckApp {
         }
         self.rt
             .set_schedules_active(self.state.has_enabled_preset_schedule());
+        self.rt.eco.store(
+            self.state.settings.eco,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 }
 
@@ -167,10 +174,19 @@ impl eframe::App for CamDeckApp {
     /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (for
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
     /// 5 s, so scheduled presets keep firing with the window hidden.
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
             let incoming = self.incoming();
             self.dispatch(incoming);
+            // Eco with the window hidden: `ui` does not run, so the streams and the detector
+            // feed are managed here.
+            let msgs = ui::grid::background(
+                &self.state,
+                &self.rt.tiles,
+                &mut self.ui.grid,
+                eco::Window::read(ctx),
+            );
+            self.dispatch(msgs);
         }
     }
 
@@ -265,6 +281,19 @@ mod tests {
         let rt = runtime(tokio, home);
         let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
         CamDeckApp::new(state, rt, None, None, None, home.to_path_buf())
+    }
+
+    #[test]
+    fn the_shared_eco_flag_follows_the_setting_live() {
+        use std::sync::atomic::Ordering;
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app(&tokio, home.path());
+        assert!(!app.rt.eco.load(Ordering::Relaxed));
+        app.dispatch(vec![Msg::SetEco(true)]);
+        assert!(app.rt.eco.load(Ordering::Relaxed));
+        app.dispatch(vec![Msg::SetEco(false)]);
+        assert!(!app.rt.eco.load(Ordering::Relaxed));
     }
 
     #[test]

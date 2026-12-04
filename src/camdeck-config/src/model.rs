@@ -31,6 +31,7 @@ pub struct Config {
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
     pub updates: UpdatesConfig,
+    pub performance: PerformanceConfig,
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
@@ -61,6 +62,7 @@ impl Default for Config {
             notifications: NotificationConfig::default(),
             gamepad: GamepadConfig::default(),
             updates: UpdatesConfig::default(),
+            performance: PerformanceConfig::default(),
             detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
@@ -88,6 +90,15 @@ impl Default for UpdatesConfig {
             last_check: None,
         }
     }
+}
+
+/// `[performance]`: how much of the machine Peeper may use (ADR-0034).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceConfig {
+    /// Eco mode: sub streams for Auto quality, capped redraws, the Saver detection preset and
+    /// no decoding for cameras nobody is watching while the window is hidden. Alarms keep working.
+    pub eco: bool,
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -179,6 +190,21 @@ impl DetectionConfig {
     pub fn set_speed(&mut self, speed: DetectSpeed) {
         self.fps = speed.fps();
         self.budget_fps = speed.budget_fps();
+    }
+
+    /// The settings detection really runs with. With `eco` on the speed is capped at the
+    /// [`DetectSpeed::Saver`] pair (a slower hand-edited value stays), so detection keeps
+    /// running at the least cost. The saved config is never changed: turning Eco off brings
+    /// the chosen speed back.
+    pub fn effective(&self, eco: bool) -> std::borrow::Cow<'_, DetectionConfig> {
+        let (fps, budget) = (DetectSpeed::Saver.fps(), DetectSpeed::Saver.budget_fps());
+        if !eco || (self.fps <= fps && self.budget_fps <= budget) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut capped = self.clone();
+        capped.fps = capped.fps.min(fps);
+        capped.budget_fps = capped.budget_fps.min(budget);
+        std::borrow::Cow::Owned(capped)
     }
 
     /// The settings for one camera; off when none are saved.
@@ -907,6 +933,46 @@ mod tests {
         c.gamepad.bindings.insert("snapshot".into(), "north".into());
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.gamepad, c.gamepad);
+    }
+
+    #[test]
+    fn performance_defaults_to_eco_off_and_round_trips() {
+        // A config written before `[performance]` existed loads with eco off.
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert_eq!(c.performance, PerformanceConfig::default());
+        assert!(!c.performance.eco);
+
+        let mut c = Config::default();
+        c.performance.eco = true;
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("[performance]"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.performance.eco);
+    }
+
+    #[test]
+    fn eco_caps_the_detection_speed_at_saver_without_changing_the_saved_one() {
+        let mut d = DetectionConfig::default();
+        d.set_speed(DetectSpeed::Realtime);
+        // Off: the very same config is used.
+        assert!(matches!(d.effective(false), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(d.effective(false).speed(), Some(DetectSpeed::Realtime));
+        // On: Saver, whatever was chosen; everything else is kept.
+        d.max_cameras = 6;
+        d.motion_sensitivity = 0.8;
+        let e = d.effective(true);
+        assert_eq!(e.speed(), Some(DetectSpeed::Saver));
+        assert_eq!((e.max_cameras, e.motion_sensitivity), (6, 0.8));
+        assert_eq!(d.speed(), Some(DetectSpeed::Realtime), "saved value kept");
+        d.set_speed(DetectSpeed::Balanced);
+        assert_eq!(d.effective(true).speed(), Some(DetectSpeed::Saver));
+        // A slower custom value is never raised, per field.
+        d.fps = 1.0;
+        d.budget_fps = 20.0;
+        let e = d.effective(true);
+        assert_eq!((e.fps, e.budget_fps), (1.0, 8.0));
+        d.budget_fps = 4.0;
+        assert!(matches!(d.effective(true), std::borrow::Cow::Borrowed(_)));
     }
 
     #[test]

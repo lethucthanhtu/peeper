@@ -105,6 +105,8 @@ pub struct Runtime {
     pub ffmpeg_ok: bool,
     pub env_cpu: bool,
     pub repaint: RepaintFn,
+    /// Eco mode, kept equal to `Settings::eco` by the app. The repaint callback reads it.
+    pub eco: crate::eco::EcoFlag,
     /// Brings the window to the front.
     pub activate: Option<Box<dyn Fn()>>,
     /// Extra arguments for every bridge process (tests use `--fake`).
@@ -192,6 +194,7 @@ impl Runtime {
             ffmpeg_ok: true,
             env_cpu: camdeck_media::path::env_forces_cpu(),
             repaint: Arc::new(|| {}),
+            eco: Default::default(),
             activate: None,
             bridge_args: Vec::new(),
             run_key: Arc::new(MemoryRunKey::default()),

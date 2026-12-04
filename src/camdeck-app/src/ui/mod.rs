@@ -671,6 +671,28 @@ const BAR_ACTIONS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
 /// The space the divider before the window buttons takes.
 const BAR_DIVIDER_W: f32 = 9.0;
 
+/// The "Eco" pill beside the app name while Eco mode is on. A click turns the mode off, so the
+/// state is visible and one step away from anywhere. The word says it; colour only supports it.
+fn eco_badge(ui: &mut egui::Ui) -> egui::Response {
+    let p = theme::palette();
+    let tip = i18n::t(Key::EcoBadgeTip);
+    let resp = ui.add(
+        egui::Button::new(
+            RichText::new(i18n::t(Key::EcoBadge))
+                .font(theme::font(text::CAPTION))
+                .color(p.text)
+                .strong(),
+        )
+        .fill(p.accent_soft)
+        .stroke(Stroke::new(1.0, p.accent))
+        .corner_radius(radius::PILL)
+        .min_size(egui::vec2(0.0, size::ICON_BUTTON - 8.0)),
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    theme::paint_focus_ring(ui, &resp, radius::PILL);
+    resp.on_hover_text(tip)
+}
+
 /// The title bar: the list toggle and the app name at the left; at the right the snapshot,
 /// record and playback buttons of the selected camera and, when frameless, the window buttons.
 /// Everything is laid out left to right (the right-hand groups in rects of known width), so the
@@ -715,14 +737,25 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
                     ui_state.sidebar_open = !ui_state.sidebar_open;
                 }
                 ui.add_space(space::XS);
-                ui.label(
-                    RichText::new(crate::brand::APP_NAME)
-                        .font(theme::font(text::TITLE))
-                        .color(p.text)
-                        .strong(),
-                )
-                .rect
-                .right()
+                let name_right = ui
+                    .label(
+                        RichText::new(crate::brand::APP_NAME)
+                            .font(theme::font(text::TITLE))
+                            .color(p.text)
+                            .strong(),
+                    )
+                    .rect
+                    .right();
+                if state.settings.eco {
+                    ui.add_space(space::XS);
+                    let badge = eco_badge(ui);
+                    if badge.clicked() {
+                        msgs.push(Msg::SetEco(false));
+                    }
+                    badge.rect.right()
+                } else {
+                    name_right
+                }
             },
         )
         .inner;
@@ -2044,6 +2077,51 @@ mod tests {
                 .collect();
             assert!(ys.windows(2).all(|w| w[0] < w[1]), "region {r}: {ys:?}");
         }
+    }
+
+    /// The Tab stops in the title bar, left to right.
+    fn title_bar_stops(st: &AppState) -> Vec<egui::Rect> {
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        d.tab_walk(&mut run, 60)
+            .into_iter()
+            .filter(|r| r.center().y < size::TOOLBAR_H)
+            .collect()
+    }
+
+    #[test]
+    fn the_title_bar_shows_the_eco_badge_only_while_eco_is_on() {
+        let mut st = shell_state();
+        let off = title_bar_stops(&st);
+        st.settings.eco = true;
+        let on = title_bar_stops(&st);
+        assert_eq!(on.len(), off.len() + 1, "one more Tab stop: the badge");
+        // The badge sits right after the list toggle and the app name, at the left of the bar.
+        assert!(on[1].center().x > on[0].center().x);
+        assert!(on[1].center().x < 300.0);
+    }
+
+    #[test]
+    fn clicking_the_eco_badge_turns_eco_off() {
+        let mut st = shell_state();
+        st.settings.eco = true;
+        let badge = title_bar_stops(&st)[1];
+        let mut ui_state = UiState::default();
+        let mut msgs = Vec::new();
+        let mut run = |ui: &mut egui::Ui| {
+            msgs.extend(shell_frame(ui, &st, &mut ui_state));
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        d.click(badge.center(), &mut run);
+        assert!(
+            msgs.iter().any(|m| matches!(m, Msg::SetEco(false))),
+            "the click must ask to turn Eco off"
+        );
     }
 
     #[test]

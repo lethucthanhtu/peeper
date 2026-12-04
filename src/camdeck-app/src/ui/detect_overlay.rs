@@ -183,6 +183,11 @@ pub fn mode_of(cfg: &DetectionConfig, id: &DeviceId) -> DetectMode {
     }
 }
 
+/// Local detection is on for this camera, so it needs frames even with nobody watching.
+pub fn detecting(cfg: &DetectionConfig, id: &DeviceId) -> bool {
+    active(cfg) && mode_of(cfg, id) != DetectMode::Off
+}
+
 /// The theme colour of a class.
 pub fn class_color(p: &Palette, c: Class) -> egui::Color32 {
     match c {
@@ -308,6 +313,9 @@ pub struct DetectUi {
     seen_device: Option<DetectDevice>,
     tracks: HashMap<DeviceId, Tracks>,
     throttle: Throttle,
+    /// Eco mode as of the last `poll` (ADR-0034): analysis runs at the Saver speed and boxes
+    /// are redrawn less often.
+    eco: bool,
     /// Seconds on a monotonic clock; replaceable so the time rules can be tested.
     clock: Box<dyn Fn() -> f64 + Send + Sync>,
     /// Unix time of the run's start, for alarm ids.
@@ -355,6 +363,7 @@ impl DetectUi {
             seen_device: None,
             tracks: HashMap::new(),
             throttle: Throttle::default(),
+            eco: false,
             clock,
             started_unix_ms,
             seq: 0,
@@ -367,6 +376,11 @@ impl DetectUi {
 
     fn now(&self) -> f64 {
         (self.clock)()
+    }
+
+    /// The speed limits in force: the saved ones, or the Saver pair while Eco is on.
+    fn limits(&self, cfg: &DetectionConfig) -> Limits {
+        Limits::from(&*cfg.effective(self.eco))
     }
 
     fn analysed(&self) -> u64 {
@@ -493,20 +507,14 @@ impl DetectUi {
             }
         }
         let now = self.now();
+        let limits = self.limits(cfg);
         if self.progress.is_none() && self.detector.is_some() {
             // The wait for a first analysed frame starts when the first frame is offered, not
             // when detection was switched on: a stream that is slow to open is not a stall.
             self.progress = Some((self.analysed(), now));
         }
         if let Some(d) = &mut self.detector {
-            d.offer(
-                id,
-                frame,
-                mode,
-                cfg.motion_sensitivity,
-                &Limits::from(cfg),
-                now,
-            );
+            d.offer(id, frame, mode, cfg.motion_sensitivity, &limits, now);
         }
     }
 
@@ -516,6 +524,7 @@ impl DetectUi {
         let cfg = &state.settings.detection;
         let cameras = state.cameras.len();
         let now = self.now();
+        self.eco = state.settings.eco;
         self.note_settings(state);
         if !active(cfg) {
             // The worker stops by itself (it is not joined) and frees the model when it ends.
@@ -553,7 +562,7 @@ impl DetectUi {
             .iter()
             .filter(|c| mode_of(cfg, &c.id) != DetectMode::Off)
             .count();
-        let interval = Limits::from(cfg).sample_interval(on);
+        let interval = self.limits(cfg).sample_interval(on);
         let mut msgs = Vec::new();
         for o in outcomes {
             let cam = cfg.camera(&o.id);
@@ -667,7 +676,12 @@ impl DetectUi {
         // A glide or a fade is drawn every frame; held still boxes and an empty tile cost no
         // repaint of their own (the grid keeps its slower tick while boxes exist).
         if tracks.moving(now) {
-            painter.ctx().request_repaint_after(REPAINT_WHILE_MOVING);
+            let step = if self.eco {
+                crate::eco::REPAINT_INTERVAL
+            } else {
+                REPAINT_WHILE_MOVING
+            };
+            painter.ctx().request_repaint_after(step);
         }
         for (d, alpha) in tracks.visible(now) {
             if strongest.is_none_or(|(_, a)| alpha > a) {
@@ -1971,6 +1985,49 @@ mod tests {
         }
         d.tracks.retain(|_, t| !t.is_empty());
         assert!(!d.animating());
+    }
+
+    #[test]
+    fn eco_drops_the_analysis_to_saver_and_the_box_redraw_to_the_eco_interval() {
+        let (mut st, id) = state_with(objects(), true);
+        st.settings.detection.set_speed(DetectSpeed::Realtime);
+        let clock = Clock::default();
+        let mut d = clock.ui();
+        let cfg = &st.settings.detection;
+        // Eco off: the saved Real-time pair.
+        assert_eq!(d.limits(cfg), Limits::from(cfg));
+        assert_eq!(d.limits(cfg).fps, 10.0);
+        // Eco on (learned from the state at the next `poll`): the Saver pair.
+        st.settings.eco = true;
+        d.poll(&st);
+        let l = d.limits(&st.settings.detection);
+        assert_eq!((l.fps, l.budget_fps), (2.0, 8.0));
+        assert_eq!(st.settings.detection.fps, 10.0, "the saved speed is kept");
+        // A gliding box asks for the next frame after the Eco interval, not 16 ms.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        clock.set(0.0);
+        for _ in 0..6 {
+            repaint_delay(&ctx, &d, &st, &id);
+        }
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.1)], 0.0, 0.5);
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.22)], 0.3, 0.5);
+        clock.set(0.4);
+        let wait = repaint_delay(&ctx, &d, &st, &id);
+        assert!(
+            wait > REPAINT_WHILE_MOVING && wait <= crate::eco::REPAINT_INTERVAL,
+            "{wait:?}"
+        );
+        // Eco off again: back to a redraw every frame.
+        st.settings.eco = false;
+        d.poll(&st);
+        assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING);
     }
 
     /// Every text galley painted this frame, with its on-screen rectangle.

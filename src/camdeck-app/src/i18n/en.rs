@@ -408,6 +408,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AccentWindows => "Follow Windows accent",
         Key::SettingsSnapshotsDir => "Snapshots",
         Key::SettingsDirTooltip => "Enter a full path outside drive C:, then click Apply.",
+        Key::SettingsEco => "Eco mode",
+        Key::SettingsEcoHint => {
+            "Uses as little CPU and power as possible. Alarms still arrive. Auto quality plays the sub stream, redraws are capped, local detection runs at the Saver speed, and cameras without detection stop while the window is hidden or not in focus."
+        }
+        Key::EcoBadge => "Eco",
+        Key::EcoBadgeTip => "Eco mode is on. Click to turn it off.",
         Key::SettingsDecode => "Decoding",
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",

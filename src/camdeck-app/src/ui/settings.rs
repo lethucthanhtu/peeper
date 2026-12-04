@@ -715,6 +715,18 @@ fn advanced_section(
 ) {
     let pal = theme::palette();
     theme::settings_group(ui, |ui| {
+        let mut eco = state.settings.eco;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsEco),
+            Some(i18n::t(Key::SettingsEcoHint)),
+            &mut eco,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetEco(eco));
+        }
+        theme::settings_divider(ui);
         theme::settings_row(ui, i18n::t(Key::SettingsDecode), None, |ui| {
             decode_controls(ui, state.settings.decode, msgs);
         });
@@ -1185,6 +1197,27 @@ mod tests {
         frame(&state, press(true));
         let (msgs, _, _) = frame(&state, press(false));
         assert!(!msgs.iter().any(|m| matches!(m, Msg::SetAccent(_))));
+    }
+
+    #[test]
+    fn the_advanced_section_offers_the_eco_toggle_with_its_hint() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        let label = text_rect(&painted, i18n::t(Key::SettingsEco));
+        let decode = text_rect(&painted, i18n::t(Key::SettingsDecode));
+        assert!(
+            label.top() < decode.top(),
+            "the Eco row leads the Advanced section"
+        );
+        assert!(
+            painted
+                .texts
+                .iter()
+                .any(|(t, _)| t.starts_with("Uses as little CPU")),
+            "the hint explains what Eco does"
+        );
     }
 
     #[test]

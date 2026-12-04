@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Eco mode (ADR-0034): **Settings** -> **Advanced** -> **Eco mode**, off by default, with an
+  **Eco** badge in the title bar that turns it off with a click. It applies at once and uses as
+  little CPU and power as possible while alarms keep arriving: Auto quality plays the sub stream,
+  video redraws at most about 10 times a second, local detection runs at the Saver speed (the
+  saved speed is kept) and, while the window is minimised, covered or not in focus, cameras
+  without local detection stop their stream after the usual 10 s. Cameras with local detection
+  keep a stream decoding in the background and feed the detector without drawing, so alerts keep
+  flowing. Cloud alarms from EZVIZ and Imou are not affected. With Eco mode off nothing changes.
 - Accent colour (ADR-0031): **Settings** -> **Appearance** -> **Accent colour** offers Blue
   (default), Teal, Green, Amber, Rose, Violet, Graphite and **Follow Windows accent** (blue when
   Windows reports none). The choice is saved, applies at once without a restart and tints focus
