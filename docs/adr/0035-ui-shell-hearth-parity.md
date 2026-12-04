@@ -37,12 +37,15 @@ the mockup" for the rest.
    That button is the mockup's cream secondary button (`.btn.sec`), not the accent.
 4. **Camera groups.** Each camera has an optional `group` in `config.toml` (an empty value is
    not written). The list shows ungrouped cameras first, then one header per group in name
-   order, in capitals with a count, as in the mockup's "TRONG NHÀ 4". A
+   order, in capitals with the count right after the name, as in the mockup's "TRONG NHÀ 4". A
    header is one Tab stop that folds and opens with a click, Enter or Space and announces
    "Group {name}, {n} cameras, expanded/collapsed". A search opens every group and counts only
    the matches. A row's right-click menu, or Shift+F10 on a focused row, offers **Set group…**:
    a small dialog with a text field, the existing groups to pick from, and a note that an empty
    name removes the group. With no groups at all the list stays flat, as before.
+   Rows carry no LAN/Cloud chip, as in the mockup; the source is in the row's tooltip. A row's
+   state comes from the same place as its tile (the live session first, then the last known
+   view), so the list never says offline while the tile says connecting.
 5. **Icon and label buttons.** `theme::icon_label_button` draws an icon before a label in two
    tones: **Cream** (the panel's raised fill, a hairline, body text; hover darkens) and
    **OnDark** (white on dark glass, for buttons over video). It is a new function beside
@@ -58,13 +61,16 @@ the mockup" for the rest.
    with the tile's radius 12 as in the mockup. When a selected tile also has an alarm, the 2 px
    selection ring moves 3 px inward so both stay visible. A selected tile alone keeps its 3 px
    ring.
-8. **Fullscreen view** (mockup `#screen=full`). A fullscreen tile splits the content area in
-   three: a 52 px top bar (Back to grid, the camera's name, state and REC chips, a clock and the
+8. **Fullscreen view** (mockup `#screen=full`). Fullscreen hides the rail, the camera list and
+   the page header and drops the content margin, so the view fills the window under the title
+   bar. It splits that area in three: a 52 px top bar (Back to grid, the camera's name, state and REC chips, a clock and the
    exit button), the tile, and a bottom strip with a tool bar (snapshot, record, talk, speaker,
    playback, preset schedule, each only when the camera supports it) on the left and a
-   filmstrip of the page's other cameras (128×72, name and state dot) on the right. A thumbnail
+   filmstrip of the page's other cameras (128×72, name and state dot) on the right, centred in
+   the strip like the tool bar. A thumbnail
    click switches the fullscreen camera. The bars fade out after 3 s without pointer movement
-   or key presses and come back with them; they keep their space while hidden, so the picture
+   or key presses and come back with them; Esc, Back to grid and the exit button return to the
+   grid; they keep their space while hidden, so the picture
    does not change size and the stream choice stays put. `layout.toml` remembers the open
    fullscreen slot as `fullscreen = [page, tile]`.
 

@@ -377,7 +377,7 @@ pub fn list(
         .collect();
     let live = cams
         .iter()
-        .filter(|c| TileState::of(state.tiles.get(&c.id), false) == TileState::Live)
+        .filter(|c| row_state(state, tiles, &c.id) == TileState::Live)
         .count();
 
     ui.label(
@@ -464,7 +464,7 @@ pub fn list(
                     Some(pb) => pb.device == cam.id,
                     None => selected.as_ref() == Some(&cam.id),
                 };
-                let tile_state = TileState::of(state.tiles.get(&cam.id), false);
+                let tile_state = row_state(state, tiles, &cam.id);
                 let row = camera_row(
                     ui,
                     &name,
@@ -584,6 +584,12 @@ fn add_button(ui: &mut egui::Ui) -> egui::Response {
     )
 }
 
+/// The state a list row shows: the same one the camera's tile shows (see [`tile::view_now`]).
+/// An alarm is left to the tile's outline; the row keeps the connection state.
+pub(crate) fn row_state(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> TileState {
+    TileState::of(tile::view_now(state, tiles, id).as_ref(), false)
+}
+
 /// A group header in the camera list: a chevron, the group name in capitals and its count. It is
 /// one Tab stop; a click, Enter or Space folds or opens the group.
 fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui::Response {
@@ -614,18 +620,16 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
         },
         pal.text_muted,
     );
+    // The count follows the name, as in the mockup's "TRONG NHÀ 4"; a long name is cut so the
+    // count always shows.
     let count_galley = p.layout_no_wrap(
         count.to_string(),
         theme::font(text::CAPTION),
         pal.text_muted,
     );
-    let count_x = rect.right() - 8.0 - count_galley.size().x;
-    p.galley(
-        egui::pos2(count_x, cy - count_galley.size().y / 2.0),
-        count_galley,
-        pal.text_muted,
-    );
     let name_left = rect.left() + 24.0;
+    let gap = 6.0;
+    let name_max = (rect.right() - 8.0 - count_galley.size().x - gap - name_left).max(0.0);
     let mut job = egui::text::LayoutJob::single_section(
         name.to_uppercase(),
         egui::TextFormat {
@@ -635,19 +639,45 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
             ..Default::default()
         },
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width((count_x - 8.0 - name_left).max(0.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
     let galley = p.layout_job(job);
+    let count_x = group_count_x(name_left, galley.size().x, gap);
     p.galley(
         egui::pos2(name_left, cy - galley.size().y / 2.0),
         galley,
+        pal.text_muted,
+    );
+    p.galley(
+        egui::pos2(count_x, cy - count_galley.size().y / 2.0),
+        count_galley,
         pal.text_muted,
     );
     theme::paint_focus_ring(ui, &resp, radius::CONTROL);
     resp
 }
 
-/// One camera in the list: status dot and name on top, the status icon and word below, the
-/// LAN/Cloud badge at the right. The selected row is tinted `accent_soft` and carries a bar.
+/// Where a group header's count starts: right after the name and a small gap.
+pub(crate) fn group_count_x(name_left: f32, name_w: f32, gap: f32) -> f32 {
+    name_left + name_w + gap
+}
+
+/// The hover text of a list row: the source (LAN or Cloud), and a note when the camera is on
+/// no grid page.
+pub(crate) fn row_tooltip(source: tile::Source, in_grid: bool) -> String {
+    if in_grid {
+        source.label().to_owned()
+    } else {
+        format!(
+            "{}
+{}",
+            source.label(),
+            i18n::not_in_grid()
+        )
+    }
+}
+
+/// One camera in the list: status dot and name on top, the status icon and word below. The
+/// selected row is tinted `accent_soft` and carries a bar.
 fn camera_row(
     ui: &mut egui::Ui,
     name: &str,
@@ -667,11 +697,8 @@ fn camera_row(
             format!("{name}, {status}"),
         )
     });
-    let resp = if in_grid {
-        resp
-    } else {
-        resp.on_hover_text(i18n::not_in_grid())
-    };
+    // The mockup's rows carry no LAN/Cloud chip; the source is in the hover text instead.
+    let resp = resp.on_hover_text(row_tooltip(source, in_grid));
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -700,26 +727,6 @@ fn camera_row(
     let top_y = rect.top() + 16.0;
     p.circle_filled(egui::pos2(rect.left() + 16.0, top_y), 4.0, tone);
 
-    let badge_text = p.layout_no_wrap(source.label().to_owned(), theme::font(10.5), pal.text_muted);
-    let badge = egui::Rect::from_center_size(
-        egui::pos2(
-            rect.right() - 8.0 - (badge_text.size().x + 10.0) / 2.0,
-            top_y,
-        ),
-        badge_text.size() + egui::vec2(10.0, 4.0),
-    );
-    p.rect_stroke(
-        badge,
-        radius::SM,
-        Stroke::new(1.0, pal.border_strong),
-        egui::StrokeKind::Inside,
-    );
-    p.galley(
-        badge.center() - badge_text.size() / 2.0,
-        badge_text,
-        pal.text_muted,
-    );
-
     let name_left = rect.left() + 30.0;
     let mut job = egui::text::LayoutJob::single_section(
         name.to_owned(),
@@ -729,7 +736,7 @@ fn camera_row(
         ),
     );
     job.wrap =
-        egui::text::TextWrapping::truncate_at_width((badge.left() - 8.0 - name_left).max(0.0));
+        egui::text::TextWrapping::truncate_at_width((rect.right() - 8.0 - name_left).max(0.0));
     let galley = p.layout_job(job);
     p.galley(
         egui::pos2(name_left, top_y - galley.size().y / 2.0),
@@ -1189,6 +1196,28 @@ pub(crate) mod tests {
             out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
         }
 
+        /// One empty frame; returns every painted text with the rect it covers.
+        pub(crate) fn texts(
+            &self,
+            run: &mut dyn FnMut(&mut egui::Ui),
+        ) -> Vec<(String, egui::Rect)> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                ..egui::RawInput::default()
+            };
+            let out = self.ctx.run_ui(input, run);
+            let mut v = Vec::new();
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    v.push((
+                        t.galley.job.text.clone(),
+                        egui::Rect::from_min_size(t.pos, t.galley.size()),
+                    ));
+                }
+            }
+            v
+        }
+
         /// Six empty frames: sizes, the hit-test of the previous frame and first-use animations
         /// settle. Returns the repaint delay of the last one.
         pub(crate) fn settle(&self, run: &mut dyn FnMut(&mut egui::Ui)) -> Duration {
@@ -1554,6 +1583,124 @@ pub(crate) mod tests {
         assert!(add.bottom() <= list_rect().bottom(), "inside the list");
         let msgs = enter_on(6, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
+    }
+
+    #[test]
+    fn a_group_header_puts_its_count_right_after_the_name() {
+        let (st, _) = grouped_state();
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let texts = d.texts(&mut run);
+        let find = |want: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == want)
+                .map(|(_, r)| *r)
+                .unwrap_or_else(|| panic!("no {want:?} in {texts:?}"))
+        };
+        let name = find("TRONG NHÀ");
+        let count = texts
+            .iter()
+            .find(|(t, r)| t == "2" && (r.center().y - name.center().y).abs() < 2.0)
+            .map(|(_, r)| *r)
+            .expect("the count sits on the header's line");
+        let gap = count.left() - name.right();
+        assert!(
+            (0.0..=10.0).contains(&gap),
+            "count follows the name: gap {gap}"
+        );
+        assert!(
+            count.right() < list_rect().right() - 40.0,
+            "not pushed to the right edge: {count:?}"
+        );
+    }
+
+    #[test]
+    fn list_rows_show_no_lan_chip_and_name_the_source_on_hover() {
+        let (st, _) = grouped_state();
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let texts = d.texts(&mut run);
+        assert!(
+            !texts.iter().any(|(t, _)| t == "LAN" || t == "Cloud"),
+            "no source chip on the rows: {texts:?}"
+        );
+        assert_eq!(row_tooltip(tile::Source::Lan, true), "LAN");
+        let off = row_tooltip(tile::Source::Lan, false);
+        assert!(
+            off.starts_with(
+                "LAN
+"
+            ) && off.ends_with(i18n::not_in_grid()),
+            "{off}"
+        );
+    }
+
+    /// A tile source whose live sessions say every camera is opening.
+    struct OpeningTiles;
+
+    impl TileSource for OpeningTiles {
+        fn view(&self, _id: &DeviceId) -> Option<TileView> {
+            Some(TileView {
+                state: StateKind::Opening,
+                path: None,
+                hint: None,
+                stream: StreamId::Main,
+            })
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_list_row_shows_the_same_state_as_its_tile() {
+        // The app state has no view yet (offline), but the live session is opening: the tile
+        // reads the session, so the row must too.
+        let (st, [a, ..]) = grouped_state();
+        assert_eq!(row_state(&st, &NoTiles, &a), TileState::Offline);
+        assert_eq!(row_state(&st, &OpeningTiles, &a), TileState::Connecting);
+        let grid_view = tile::view_now(&st, &OpeningTiles, &a);
+        assert_eq!(
+            row_state(&st, &OpeningTiles, &a),
+            TileState::of(grid_view.as_ref(), false),
+            "row and tile read one source"
+        );
+        let mut sel = None;
+        let mut ls = ListState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            in_rect(ui, list_rect(), |ui| {
+                list(ui, &st, &OpeningTiles, &HashSet::new(), &mut sel, &mut ls)
+            });
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        let texts = d.texts(&mut run);
+        let connecting = TileState::Connecting.label();
+        let offline = TileState::Offline.label();
+        assert_eq!(
+            texts.iter().filter(|(t, _)| t == connecting).count(),
+            4,
+            "every row says connecting: {texts:?}"
+        );
+        assert!(!texts.iter().any(|(t, _)| t == offline), "{texts:?}");
     }
 
     /// Cameras Alpha (no group), Bep and Khach (Trong nha) and San (Ngoai troi), all fake.

@@ -214,7 +214,8 @@ The main window shows your cameras as tiles.
 - **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
   **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
   leave it empty to remove the group. The list shows cameras without a group first, then each
-  group under a header with its count. Click a header (or press `Enter` or `Space` on it) to
+  group under a header with its count after the name. Point at a camera to see whether it is
+  a LAN or cloud camera. Click a header (or press `Enter` or `Space` on it) to
   fold or open it. A search opens every group and shows only the matches.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
@@ -224,7 +225,8 @@ The main window shows your cameras as tiles.
   - **Fullscreen** shows the selected camera full screen (or the first one if none is
     selected); click it again to leave.
 - **Fullscreen.** Double-click a tile (**Fullscreen (double-click)**). Press `Esc` to leave
-  (**Exit fullscreen (Esc)**), or click **Back to grid**. The fullscreen view has a top bar with
+  (**Exit fullscreen (Esc)**), or click **Back to grid**. The camera fills the window: the
+  rail, the camera list and the page header are hidden until you leave. The fullscreen view has a top bar with
   the camera's name, state and a clock, and a bottom strip with snapshot, record, talk, speaker,
   playback and preset schedule buttons (those the camera supports) and a filmstrip of the
   page's other cameras. Click a thumbnail to switch camera. The thumbnails show each camera's

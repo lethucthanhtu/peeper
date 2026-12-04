@@ -500,16 +500,23 @@ fn filmstrip(ui: &mut egui::Ui, area: Rect, thumbs: &[Thumb]) -> Vec<Msg> {
     if thumbs.is_empty() || area.width() < THUMB_W {
         return msgs;
     }
+    // Right-align the strip by hand: a right-to-left layout around the scroll area centres
+    // the row on a short line and pushes the thumbnails below the window edge.
+    let n = thumbs.len() as f32;
+    let content_w = n * THUMB_W + (n - 1.0) * space::SM;
+    let w = content_w.min(area.width());
+    let top = area.center().y - THUMB_H / 2.0;
+    let strip = Rect::from_min_size(egui::pos2(area.max.x - w, top), egui::vec2(w, THUMB_H));
     ui.scope_builder(
         egui::UiBuilder::new()
-            .max_rect(area)
-            .layout(Layout::right_to_left(Align::Center)),
+            .max_rect(strip)
+            .layout(Layout::left_to_right(Align::Min)),
         |ui| {
             egui::ScrollArea::horizontal()
                 .id_salt("camdeck.fullscreen.filmstrip")
-                .max_width(area.width())
+                .max_width(w)
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = space::SM;
                         for t in thumbs {
                             if thumb(ui, t).clicked() {
@@ -720,6 +727,17 @@ mod tests {
         click: Option<egui::Pos2>,
         thumbs: &[Thumb],
     ) -> (Vec<Msg>, Vec<String>) {
+        let (msgs, nodes) = render_nodes(state, id, click, thumbs);
+        (msgs, nodes.into_iter().map(|(l, _)| l).collect())
+    }
+
+    /// Like [`render`], with each labelled node's bounds.
+    fn render_nodes(
+        state: &AppState,
+        id: &DeviceId,
+        click: Option<egui::Pos2>,
+        thumbs: &[Thumb],
+    ) -> (Vec<Msg>, Vec<(String, Option<Rect>)>) {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         ctx.enable_accesskit();
@@ -775,7 +793,15 @@ mod tests {
                 .map(|u| {
                     u.nodes
                         .iter()
-                        .filter_map(|(_, n)| n.label().map(str::to_owned))
+                        .filter_map(|(_, n)| {
+                            let b = n.bounds().map(|b| {
+                                Rect::from_min_max(
+                                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                                )
+                            });
+                            n.label().map(|l| (l.to_owned(), b))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -805,6 +831,39 @@ mod tests {
         }
         let film = format!("{}: Shed", i18n::t(Key::FsOthers));
         assert!(labels.contains(&film), "{labels:?}");
+    }
+
+    #[test]
+    fn filmstrip_thumbnails_sit_inside_the_bottom_strip() {
+        let (a, b) = (dev(0), dev(1));
+        let state = super::super::shell::tests::state_with(&[(&a, "Gate"), (&b, "Shed")], false);
+        let thumbs = vec![Thumb {
+            slot: 0,
+            id: b.clone(),
+            name: "Shed".into(),
+            tone: tile::Tone::Offline,
+            texture: None,
+        }];
+        let (_, nodes) = render_nodes(&state, &a, None, &thumbs);
+        let film = format!("{}: Shed", i18n::t(Key::FsOthers));
+        let r = nodes
+            .iter()
+            .find(|(l, _)| *l == film)
+            .and_then(|(_, r)| *r)
+            .expect("the thumbnail has bounds");
+        let bottom = parts(Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 720.0),
+        ))
+        .bottom;
+        assert!(
+            bottom.contains_rect(r),
+            "thumbnail {r:?} must fit the strip {bottom:?}"
+        );
+        assert!(
+            (r.center().y - bottom.center().y).abs() < 1.0,
+            "centred like the tool bar: {r:?} in {bottom:?}"
+        );
     }
 
     #[test]

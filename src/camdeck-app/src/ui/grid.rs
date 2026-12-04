@@ -424,7 +424,7 @@ pub fn show_with(
             tiles.set_target(&id, size);
             mem.targets.insert(id.clone(), size);
         }
-        let view = tiles.view(&id).or_else(|| state.tiles.get(&id).cloned());
+        let view = tile::view_now(state, tiles, &id);
         let caps = tiles.capabilities(&id);
         let camera = state.camera(&id);
         let display_name = state.display_name(&id);
@@ -641,9 +641,7 @@ fn fullscreen_bars(
     let thumbs: Vec<fs::Thumb> = fs::others(slots, slot, |d| hidden.contains(d))
         .into_iter()
         .map(|(slot, other)| {
-            let view = tiles
-                .view(&other)
-                .or_else(|| state.tiles.get(&other).cloned());
+            let view = tile::view_now(state, tiles, &other);
             fs::Thumb {
                 slot,
                 name: state.display_name(&other),

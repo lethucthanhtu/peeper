@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The list shows cameras without a group first, then each group under a foldable header with
   its count; a search opens every group. The group is saved per camera in `config.toml`.
 - Fullscreen view: a top bar (Back to grid, name, state, clock), a tool bar and a filmstrip of
-  the page's other cameras (last picture, click to switch). The bars hide after 3 seconds
+  the page's other cameras (last picture, click to switch). Fullscreen hides the rail, the
+  camera list and the page header so the camera fills the window. The bars hide after 3 seconds
   without mouse movement and come back with it. Peeper remembers the open fullscreen camera.
 
 ### Changed
@@ -27,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a state circle on failed and offline tiles, and a moon with a moving bar while a battery
   camera wakes up. The alarm border follows the tile's rounded corners. When a selected tile
   also shows an alarm border, the selection ring moves inside it so both stay visible.
+- Camera list rows no longer show a LAN/Cloud chip (the source is in the tooltip), and a group
+  header shows its count right after the name.
+
+### Fixed
+- A camera in the list showed "Offline" while its tile said "Connecting"; the list now reads the
+  same live state as the tile.
 
 ## [0.3.0] - 2026-12-04
 

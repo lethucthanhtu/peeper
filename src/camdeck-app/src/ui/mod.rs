@@ -303,6 +303,29 @@ const GRIDS: [(Grid, u8); 4] = [(Grid::G1, 1), (Grid::G4, 4), (Grid::G9, 9), (Gr
 
 const TILE_ACTION: f32 = 26.0;
 
+/// Which parts of the main window frame the content. Fullscreen (mockup `#screen=full`) fills
+/// the window under the title bar: no rail, no camera list, no content header and no margin.
+/// Playback keeps the frame, since it has no fullscreen view of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Chrome {
+    pub rail: bool,
+    pub list: bool,
+    pub header: bool,
+    pub margin: f32,
+}
+
+impl Chrome {
+    pub(crate) fn of(state: &AppState, sidebar_open: bool) -> Self {
+        let full = state.fullscreen.is_some() && state.playback.is_none();
+        Self {
+            rail: !full,
+            list: sidebar_open && !full,
+            header: !full,
+            margin: if full { 0.0 } else { GAP },
+        }
+    }
+}
+
 /// Draws one frame of the UI and returns the user's messages.
 pub fn draw(
     ui: &mut egui::Ui,
@@ -348,20 +371,23 @@ pub fn draw(
         )
         .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
 
-    egui::Panel::left("camdeck.rail")
-        .exact_size(size::RAIL_W)
-        .resizable(false)
-        .frame(
-            egui::Frame::new()
-                .fill(p.bg_rail)
-                .stroke(Stroke::new(1.0, p.border))
-                .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
-        )
-        .show(ui, |ui| {
-            msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
-        });
+    let chrome = Chrome::of(state, ui_state.sidebar_open);
+    if chrome.rail {
+        egui::Panel::left("camdeck.rail")
+            .exact_size(size::RAIL_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_rail)
+                    .stroke(Stroke::new(1.0, p.border))
+                    .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
+            )
+            .show(ui, |ui| {
+                msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+            });
+    }
 
-    if ui_state.sidebar_open {
+    if chrome.list {
         egui::Panel::left("camdeck.list")
             .exact_size(size::LIST_W)
             .resizable(false)
@@ -432,7 +458,7 @@ pub fn draw(
         .frame(
             egui::Frame::new()
                 .fill(p.bg_app)
-                .inner_margin(egui::Margin::same(GAP as i8)),
+                .inner_margin(egui::Margin::same(chrome.margin as i8)),
         )
         .show(ui, |ui| {
             if let Some(pb) = &state.playback {
@@ -464,12 +490,14 @@ pub fn draw(
                 msgs.extend(empty_state(ui, &mut ui_state.empty_row_width, &sign_in));
                 return;
             }
-            msgs.extend(shell::content_header(
-                ui,
-                state,
-                ui_state.grid.selected.as_ref(),
-            ));
-            ui.add_space(GAP);
+            if chrome.header {
+                msgs.extend(shell::content_header(
+                    ui,
+                    state,
+                    ui_state.grid.selected.as_ref(),
+                ));
+                ui.add_space(GAP);
+            }
             ui_state.ptz.retain(|id| state.camera(id).is_some());
             ui_state.tile_menus.retain(|id| state.camera(id).is_some());
             let ptz_state = &mut ui_state.ptz;
@@ -2173,6 +2201,7 @@ mod tests {
     fn shell_frame(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
         let p = theme::palette();
         let mut msgs = Vec::new();
+        let chrome = Chrome::of(state, true);
         egui::Panel::top("camdeck.toolbar")
             .exact_size(size::TOOLBAR_H)
             .resizable(false)
@@ -2182,41 +2211,47 @@ mod tests {
                     .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
             )
             .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
-        egui::Panel::left("camdeck.rail")
-            .exact_size(size::RAIL_W)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.bg_rail)
-                    .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
-            )
-            .show(ui, |ui| {
-                msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
-            });
-        egui::Panel::left("camdeck.list")
-            .exact_size(size::LIST_W)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.bg_panel)
-                    .inner_margin(egui::Margin::same(space::MD as i8)),
-            )
-            .show(ui, |ui| {
-                msgs.extend(shell::list(
+        if chrome.rail {
+            egui::Panel::left("camdeck.rail")
+                .exact_size(size::RAIL_W)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.bg_rail)
+                        .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
+                )
+                .show(ui, |ui| {
+                    msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+                });
+        }
+        if chrome.list {
+            egui::Panel::left("camdeck.list")
+                .exact_size(size::LIST_W)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.bg_panel)
+                        .inner_margin(egui::Margin::same(space::MD as i8)),
+                )
+                .show(ui, |ui| {
+                    msgs.extend(shell::list(
+                        ui,
+                        state,
+                        &shell::tests::NoTiles,
+                        &HashSet::new(),
+                        &mut ui_state.grid.selected,
+                        &mut ui_state.list,
+                    ));
+                });
+        }
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if chrome.header {
+                msgs.extend(shell::content_header(
                     ui,
                     state,
-                    &shell::tests::NoTiles,
-                    &HashSet::new(),
-                    &mut ui_state.grid.selected,
-                    &mut ui_state.list,
+                    ui_state.grid.selected.as_ref(),
                 ));
-            });
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            msgs.extend(shell::content_header(
-                ui,
-                state,
-                ui_state.grid.selected.as_ref(),
-            ));
+            }
         });
         msgs
     }
@@ -2226,6 +2261,50 @@ mod tests {
         let mut st = shell::tests::state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
         st.settings.system_title_bar = true;
         st
+    }
+
+    #[test]
+    fn fullscreen_drops_the_rail_the_list_the_header_and_the_margin() {
+        let mut st = shell_state();
+        let open = Chrome::of(&st, true);
+        assert_eq!(
+            open,
+            Chrome {
+                rail: true,
+                list: true,
+                header: true,
+                margin: GAP
+            }
+        );
+        assert!(!Chrome::of(&st, false).list, "a closed list stays closed");
+        st.fullscreen = Some(0);
+        assert_eq!(
+            Chrome::of(&st, true),
+            Chrome {
+                rail: false,
+                list: false,
+                header: false,
+                margin: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn in_fullscreen_only_the_title_bar_takes_tab_stops_outside_the_view() {
+        let mut st = shell_state();
+        st.fullscreen = Some(0);
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 60);
+        assert!(!stops.is_empty(), "the title bar keeps its stops");
+        assert!(
+            stops.iter().all(|r| r.center().y < size::TOOLBAR_H),
+            "no rail, list or header stop may remain in fullscreen: {stops:?}"
+        );
     }
 
     #[test]

@@ -119,6 +119,17 @@ impl Tone {
 }
 
 /// The status dot of a tile or a sidebar row.
+/// The freshest view of a camera: the live session's own view, else the last one the app
+/// state holds. The grid, the fullscreen bars and the camera list all read it, so they always
+/// show the same state.
+pub fn view_now(
+    state: &crate::state::AppState,
+    tiles: &dyn super::TileSource,
+    id: &DeviceId,
+) -> Option<TileView> {
+    tiles.view(id).or_else(|| state.tiles.get(id).cloned())
+}
+
 pub fn status_tone(view: Option<&TileView>) -> Tone {
     let Some(v) = view else {
         return Tone::Offline;
