@@ -282,6 +282,7 @@ pub fn draw(
     let ctx = ui.ctx().clone();
     i18n::sync_lang(state.settings.language);
     theme::sync_theme(&ctx, state.settings.theme);
+    theme::sync_accent(&ctx, state.settings.accent);
     titlebar::sync_decorations(
         &ctx,
         state.settings.system_title_bar,
@@ -748,7 +749,7 @@ fn toolbar(
                     Align2::CENTER_CENTER,
                     count_str,
                     egui::FontId::proportional(9.0),
-                    pal.on_accent,
+                    pal.on_danger,
                 );
             }
             divider(ui);
@@ -1179,7 +1180,7 @@ fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
 fn toast_colors(kind: BannerKind) -> (Color32, Color32) {
     let p = theme::palette();
     match kind {
-        BannerKind::Info => (p.info_bg, p.accent),
+        BannerKind::Info => (p.info_bg, p.info),
         BannerKind::Warning => (p.warning_bg, p.warning),
         BannerKind::Error => (p.danger_bg, p.danger),
     }
@@ -1624,12 +1625,12 @@ mod tests {
         theme::set_mode(theme::ThemeMode::Dark);
         assert_eq!(toast_colors(BannerKind::Error).1, theme::DARK.danger);
         assert_eq!(toast_colors(BannerKind::Warning).1, theme::DARK.warning);
-        assert_eq!(toast_colors(BannerKind::Info).1, theme::DARK.accent);
+        assert_eq!(toast_colors(BannerKind::Info).1, theme::DARK.info);
 
         theme::set_mode(theme::ThemeMode::Light);
         assert_eq!(toast_colors(BannerKind::Error).1, theme::LIGHT.danger);
         assert_eq!(toast_colors(BannerKind::Warning).1, theme::LIGHT.warning);
-        assert_eq!(toast_colors(BannerKind::Info).1, theme::LIGHT.accent);
+        assert_eq!(toast_colors(BannerKind::Info).1, theme::LIGHT.info);
         theme::set_mode(theme::ThemeMode::Dark);
     }
 

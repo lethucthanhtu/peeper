@@ -719,7 +719,7 @@ pub fn button_on_dark(
     selected: bool,
     side: f32,
 ) -> egui::Response {
-    button_with_palette(ui, &theme::DARK, icon, tip, enabled, selected, side)
+    button_with_palette(ui, theme::dark(), icon, tip, enabled, selected, side)
 }
 
 fn button_with_palette(

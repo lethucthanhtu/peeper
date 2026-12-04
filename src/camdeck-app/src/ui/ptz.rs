@@ -483,7 +483,7 @@ fn pad(
     painter.circle_filled(centre, r, color::SCRIM);
     painter.circle_stroke(centre, r, Stroke::new(1.0, color::PAD_STROKE));
     if resp.has_focus() {
-        painter.circle_stroke(centre, r, Stroke::new(2.0, color::ACCENT));
+        painter.circle_stroke(centre, r, Stroke::new(2.0, theme::dark().accent));
     }
     // Light the arrows under the pointer, or being pressed.
     let lit = if pressed || resp.hovered() {
@@ -498,7 +498,7 @@ fn pad(
         (egui::vec2(-1.0, 0.0), Icon::ChevronLeft, lit.left),
         (egui::vec2(1.0, 0.0), Icon::ChevronRight, lit.right),
     ] {
-        let fg = if on { color::ACCENT } else { color::TEXT };
+        let fg = if on { theme::dark().accent } else { color::TEXT };
         let c = centre + dir * (r * 0.62);
         icons::paint(
             &painter,
@@ -569,7 +569,7 @@ fn pad(
         painter.rect_stroke(
             pill,
             rr,
-            Stroke::new(2.0, color::ACCENT),
+            Stroke::new(2.0, theme::dark().accent),
             egui::StrokeKind::Inside,
         );
     }
@@ -594,7 +594,7 @@ fn point_mode_pill(
 ) {
     let painter = ui.painter_at(tile);
     let label = i18n::ptz_point_mode();
-    let fg = if *on { color::ON_ACCENT } else { color::TEXT };
+    let fg = if *on { theme::dark().on_accent } else { color::TEXT };
     let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), fg);
     let pad_xy = egui::vec2(14.0, 6.0);
     let pill = Rect::from_min_size(
@@ -615,8 +615,8 @@ fn point_mode_pill(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *on, label));
     let bg = match (*on, resp.hovered()) {
-        (true, true) => color::ACCENT_FILL_HOVER,
-        (true, false) => color::ACCENT_FILL,
+        (true, true) => theme::dark().accent_fill_hover,
+        (true, false) => theme::dark().accent_fill,
         (false, true) => color::BG_ACTIVE,
         (false, false) => color::SCRIM,
     };
@@ -626,7 +626,7 @@ fn point_mode_pill(
         painter.rect_stroke(
             pill,
             rr,
-            Stroke::new(2.0, color::ACCENT),
+            Stroke::new(2.0, theme::dark().accent),
             egui::StrokeKind::Inside,
         );
     }
@@ -638,7 +638,7 @@ fn point_mode_pill(
 
 /// Fading ring and crosshair painted where the user clicked in tap-to-point mode.
 fn paint_point_marker(painter: &egui::Painter, at: egui::Pos2, alpha: f32) {
-    let c = color::ACCENT.gamma_multiply(alpha);
+    let c = theme::dark().accent.gamma_multiply(alpha);
     let r = 8.0 + (1.0 - alpha) * 14.0;
     let stroke = Stroke::new(2.0, c);
     painter.circle_stroke(at, r, stroke);

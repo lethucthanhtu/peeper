@@ -93,14 +93,14 @@ pub enum Tone {
 
 impl Tone {
     pub fn color(self) -> Color32 {
-        self.color_for(&theme::DARK)
+        self.color_for(theme::dark())
     }
 
     pub fn color_for(self, p: &Palette) -> Color32 {
         match self {
             Tone::Online => p.online,
             Tone::Busy => p.warning,
-            Tone::Info => p.accent,
+            Tone::Info => p.info,
             Tone::Danger => p.danger,
             Tone::Offline => p.offline,
         }
@@ -399,7 +399,7 @@ pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
 /// The tile outline: accent when selected, lighter when hovered.
 pub fn outline(selected: bool, hovered: bool) -> Option<Stroke> {
     if selected {
-        Some(Stroke::new(2.0, color::ACCENT))
+        Some(Stroke::new(2.0, theme::dark().accent))
     } else if hovered {
         Some(Stroke::new(1.0, color::BORDER_STRONG))
     } else {
@@ -597,7 +597,7 @@ fn layout_badges(widths: &[f32], origin: egui::Pos2, max_x: f32) -> (Vec<Rect>, 
 fn badge_colors(kind: BadgeKind) -> (Color32, Color32) {
     match kind {
         BadgeKind::Record | BadgeKind::Siren => (color::DANGER, color::DANGER_BG),
-        BadgeKind::Talk => (color::ACCENT, color::SCRIM),
+        BadgeKind::Talk => (theme::dark().accent, color::SCRIM),
         BadgeKind::Speaker => (color::TEXT, color::SCRIM),
         BadgeKind::SpeakerFailed => (color::WARNING, color::SCRIM),
     }
@@ -906,7 +906,7 @@ fn card(
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui
                         .add(theme::button_with_palette(
-                            &theme::DARK,
+                            theme::dark(),
                             theme::ButtonKind::Secondary,
                             i18n::tile_submit(),
                         ))
@@ -925,7 +925,7 @@ fn card(
                         } else {
                             theme::ButtonKind::Secondary
                         };
-                        let b = theme::button_with_palette(&theme::DARK, kind, a.label());
+                        let b = theme::button_with_palette(theme::dark(), kind, a.label());
                         if theme::add_kind(ui, kind, b, true).clicked() {
                             msgs.push(a.msg(input.id));
                         }
@@ -1388,7 +1388,7 @@ mod tests {
             outline(false, true).map(|s| s.color),
             Some(color::BORDER_STRONG)
         );
-        assert_eq!(outline(true, true).map(|s| s.color), Some(color::ACCENT));
+        assert_eq!(outline(true, true).map(|s| s.color), Some(theme::dark().accent));
     }
 
     #[test]

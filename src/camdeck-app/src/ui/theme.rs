@@ -72,11 +72,15 @@ pub struct Palette {
     pub danger: Color32,
     pub error: Color32,
     pub recording: Color32,
-    /// Danger fill behind `on_accent` text (destructive buttons): >= 4.5:1.
+    /// Danger fill behind `on_danger` text (destructive buttons): >= 4.5:1.
     pub danger_fill: Color32,
     pub danger_fill_hover: Color32,
+    /// Text on `danger_fill`. Fixed white, so it never follows the accent.
+    pub on_danger: Color32,
     pub offline: Color32,
 
+    /// Informational blue (info toasts, cloud-source marks). Semantic: never follows the accent.
+    pub info: Color32,
     /// Tinted banner/toast backgrounds carrying `text` at >= 4.5:1.
     pub info_bg: Color32,
     pub warning_bg: Color32,
@@ -142,8 +146,10 @@ pub const DARK: Palette = Palette {
     recording: Color32::from_rgb(240, 106, 106),
     danger_fill: Color32::from_rgb(184, 42, 46),
     danger_fill_hover: Color32::from_rgb(160, 34, 38),
+    on_danger: Color32::WHITE,
     offline: Color32::from_rgb(107, 114, 128),
 
+    info: Color32::from_rgb(91, 155, 255),
     info_bg: Color32::from_rgb(22, 44, 78),
     warning_bg: Color32::from_rgb(66, 48, 12),
     danger_bg: Color32::from_rgb(74, 24, 26),
@@ -204,8 +210,10 @@ pub const LIGHT: Palette = Palette {
     recording: Color32::from_rgb(186, 36, 40),
     danger_fill: Color32::from_rgb(184, 38, 42),
     danger_fill_hover: Color32::from_rgb(156, 30, 34),
+    on_danger: Color32::WHITE,
     offline: Color32::from_rgb(100, 108, 120),
 
+    info: Color32::from_rgb(26, 95, 204),
     info_bg: Color32::from_rgb(226, 238, 255),
     warning_bg: Color32::from_rgb(254, 243, 214),
     danger_bg: Color32::from_rgb(253, 232, 233),
@@ -517,10 +525,6 @@ pub mod color {
     pub const TEXT_MUTED: Color32 = DARK.text_muted;
     pub const TEXT_FAINT: Color32 = DARK.text_faint;
 
-    pub const ACCENT: Color32 = DARK.accent;
-    pub const ACCENT_FILL: Color32 = DARK.accent_fill;
-    pub const ACCENT_FILL_HOVER: Color32 = DARK.accent_fill_hover;
-    pub const ON_ACCENT: Color32 = DARK.on_accent;
 
     pub const ONLINE: Color32 = DARK.online;
     pub const SUCCESS: Color32 = DARK.success;
@@ -594,6 +598,8 @@ pub mod size {
     pub const SETTINGS_NAV_W: f32 = 184.0;
     pub const TOGGLE_W: f32 = 36.0;
     pub const TOGGLE_H: f32 = 20.0;
+    /// Round accent swatch in Settings; above the 24 px minimum target.
+    pub const ACCENT_SWATCH: f32 = 26.0;
     pub const TILE_BAR_H: f32 = 30.0;
     pub const TILE_GAP: f32 = 4.0;
     /// Minimum width of a popup menu (tile assignment, tile overflow).
@@ -674,7 +680,7 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.on_accent).strong())
+        ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.on_danger).strong())
             .fill(p.danger_fill)
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
@@ -692,6 +698,49 @@ pub fn paint_focus_ring(ui: &egui::Ui, resp: &egui::Response, r: u8) {
             egui::StrokeKind::Inside,
         );
     }
+}
+
+/// One round accent swatch of the Settings accent row. It is a radio-style control: focusable with
+/// the keyboard, announced as `name` (selected or not), and marked by a ring plus a check so the
+/// selection never relies on colour alone. "Follow Windows" carries an inner ring.
+pub fn accent_swatch(
+    ui: &mut egui::Ui,
+    pref: AccentPref,
+    selected: bool,
+    name: &str,
+) -> egui::Response {
+    let p = palette();
+    let side = size::ACCENT_SWATCH;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name));
+    let resp = resp.on_hover_text(name);
+    if ui.is_rect_visible(rect) {
+        let fill = accent_preview(pref, current_mode());
+        let c = rect.center();
+        let r = side / 2.0 - 4.0;
+        let painter = ui.painter();
+        painter.circle_filled(c, if resp.hovered() { r + 1.0 } else { r }, fill);
+        painter.circle_stroke(c, r, Stroke::new(1.0, p.border_strong));
+        let mark = if contrast(Color32::WHITE, fill) >= contrast(Color32::BLACK, fill) {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        if pref == AccentPref::Windows {
+            painter.circle_stroke(c, r * 0.5, Stroke::new(1.5, mark));
+        }
+        if selected {
+            painter.circle_stroke(c, side / 2.0 - 1.0, Stroke::new(2.0, p.text));
+            let tick = [
+                c + egui::vec2(-r * 0.45, 0.0),
+                c + egui::vec2(-r * 0.1, r * 0.4),
+                c + egui::vec2(r * 0.5, -r * 0.35),
+            ];
+            painter.line(tick.to_vec(), Stroke::new(2.0, mark));
+        }
+    }
+    paint_focus_ring(ui, &resp, size::ACCENT_SWATCH as u8 / 2);
+    resp
 }
 
 /// Adds a themed button (`Primary`, `Secondary`, `Ghost` or `Danger`) with a visible focus ring.
@@ -1342,6 +1391,7 @@ mod tests {
                     contrast(p.text_faint, bg)
                 );
             }
+            assert!(contrast(p.info, p.info_bg) >= 4.5, "{name}: info on info_bg");
             for bg in [p.info_bg, p.warning_bg, p.danger_bg] {
                 assert!(
                     contrast(p.text, bg) >= 4.5,
@@ -1364,11 +1414,11 @@ mod tests {
                 "{name} accent_fill_hover"
             );
             assert!(
-                contrast(p.on_accent, p.danger_fill) >= 4.5,
+                contrast(p.on_danger, p.danger_fill) >= 4.5,
                 "{name} danger_fill"
             );
             assert!(
-                contrast(p.on_accent, p.danger_fill_hover) >= 4.5,
+                contrast(p.on_danger, p.danger_fill_hover) >= 4.5,
                 "{name} danger_fill_hover"
             );
         }
@@ -1884,6 +1934,7 @@ mod tests {
                 assert_eq!(p.danger, base.danger);
                 assert_eq!(p.warning, base.warning);
                 assert_eq!(p.success, base.success);
+                assert_eq!(p.info, base.info);
                 assert_eq!(p.info_bg, base.info_bg);
             }
         }
@@ -1921,5 +1972,61 @@ mod tests {
         sync_accent(&ctx, AccentPref::Blue);
         assert_eq!(fill_of(&ctx, egui::Theme::Dark), DARK.accent_fill);
         assert_eq!(fill_of(&ctx, egui::Theme::Light), LIGHT.accent_fill);
+    }
+
+    #[test]
+    fn accent_swatch_is_named_focusable_and_keyboard_activatable() {
+        use egui::output::OutputEvent;
+
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 60.0));
+        let events = std::cell::RefCell::new(Vec::new());
+        let clicked = std::cell::Cell::new(false);
+        let frame = |input_events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: input_events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.horizontal(|ui| {
+                        accent_swatch(ui, AccentPref::Blue, true, "Blue");
+                        clicked.set(clicked.get() | accent_swatch(ui, AccentPref::Teal, false, "Teal").clicked());
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            events.borrow_mut().extend(out.platform_output.events);
+        };
+        frame(Vec::new());
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Tab twice: the first swatch, then the second one.
+        for _ in 0..2 {
+            frame(vec![key(egui::Key::Tab, true), key(egui::Key::Tab, false)]);
+            frame(Vec::new());
+        }
+        let focused: Vec<_> = events.borrow()
+            .iter()
+            .filter_map(|e| match e {
+                OutputEvent::FocusGained(info) => Some((info.role, info.label.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            focused.contains(&(egui::Role::RadioButton, Some("Teal".to_owned()))),
+            "the Teal swatch never took keyboard focus: {focused:?}"
+        );
+        assert!(!clicked.get());
+        frame(vec![key(egui::Key::Enter, true), key(egui::Key::Enter, false)]);
+        frame(Vec::new());
+        assert!(clicked.get(), "Enter on the focused swatch did not activate it");
     }
 }

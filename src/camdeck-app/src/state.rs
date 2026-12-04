@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config, DetectionConfig,
+    AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config, DetectionConfig,
     GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect, ScheduleTime,
     ThemePref, UpdatesConfig,
 };
@@ -184,6 +184,7 @@ pub struct PlaybackState {
 pub struct SettingsView {
     pub language: LanguagePref,
     pub theme: ThemePref,
+    pub accent: AccentPref,
     pub system_title_bar: bool,
     pub decode: DecodeMode,
     pub snapshot_dir: Option<PathBuf>,
@@ -436,6 +437,7 @@ pub enum Msg {
     CloseDialog,
     SetLanguage(LanguagePref),
     SetTheme(ThemePref),
+    SetAccent(AccentPref),
     SetSystemTitleBar(bool),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
@@ -768,6 +770,7 @@ impl AppState {
             settings: SettingsView {
                 language: config.ui.language,
                 theme: config.ui.theme,
+                accent: config.ui.accent,
                 system_title_bar: config.ui.system_title_bar,
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
@@ -824,6 +827,7 @@ impl AppState {
         };
         c.ui.language = self.settings.language;
         c.ui.theme = self.settings.theme;
+        c.ui.accent = self.settings.accent;
         c.ui.system_title_bar = self.settings.system_title_bar;
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
@@ -1476,6 +1480,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetTheme(theme) => {
             state.settings.theme = theme;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetAccent(accent) => {
+            state.settings.accent = accent;
             vec![Effect::SaveConfig]
         }
         Msg::SetSystemTitleBar(use_system) => {
@@ -3783,6 +3791,16 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(st.settings.system_title_bar);
         assert!(st.to_config().ui.system_title_bar);
+    }
+
+    #[test]
+    fn accent_setting_defaults_to_blue_saves_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.accent, AccentPref::Blue);
+        let fx = update(&mut st, Msg::SetAccent(AccentPref::Rose));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.settings.accent, AccentPref::Rose);
+        assert_eq!(st.to_config().ui.accent, AccentPref::Rose);
     }
 
     #[test]

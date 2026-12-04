@@ -361,6 +361,8 @@ define_keys! {
     SettingsAppearance,
     SettingsLanguage,
     SettingsTheme,
+    SettingsAccent,
+    SettingsAccentHint,
     SettingsSystemTitleBar,
     SettingsStorage,
     SettingsAdvanced,
@@ -434,6 +436,14 @@ define_keys! {
     ThemeSystem,
     ThemeLight,
     ThemeDark,
+    AccentBlue,
+    AccentTeal,
+    AccentGreen,
+    AccentAmber,
+    AccentRose,
+    AccentViolet,
+    AccentGraphite,
+    AccentWindows,
     SettingsSnapshotsDir,
     SettingsDirTooltip,
     SettingsDecode,
@@ -1782,6 +1792,20 @@ pub fn theme_pref_label(pref: camdeck_config::model::ThemePref) -> &'static str 
         ThemePref::System => t(Key::ThemeSystem),
         ThemePref::Light => t(Key::ThemeLight),
         ThemePref::Dark => t(Key::ThemeDark),
+    }
+}
+
+pub fn accent_pref_label(pref: camdeck_config::model::AccentPref) -> &'static str {
+    use camdeck_config::model::AccentPref;
+    match pref {
+        AccentPref::Blue => t(Key::AccentBlue),
+        AccentPref::Teal => t(Key::AccentTeal),
+        AccentPref::Green => t(Key::AccentGreen),
+        AccentPref::Amber => t(Key::AccentAmber),
+        AccentPref::Rose => t(Key::AccentRose),
+        AccentPref::Violet => t(Key::AccentViolet),
+        AccentPref::Graphite => t(Key::AccentGraphite),
+        AccentPref::Windows => t(Key::AccentWindows),
     }
 }
 

@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
-use camdeck_config::model::{LanguagePref, ThemePref};
+use camdeck_config::model::{AccentPref, LanguagePref, ThemePref};
 use camdeck_core::caps::DecodeMode;
 
 use super::icons::{self, Icon};
@@ -380,6 +380,20 @@ pub fn show_body(
     msgs
 }
 
+/// The accent swatches, in the order of [`AccentPref::ALL`]. The settings control cell lays out
+/// right to left, so the widgets are added in reverse to read left to right.
+fn accent_swatches(ui: &mut egui::Ui, current: AccentPref) -> Option<AccentPref> {
+    let mut picked = None;
+    ui.spacing_mut().item_spacing.x = space::XS;
+    for pref in AccentPref::ALL.into_iter().rev() {
+        let name = i18n::accent_pref_label(pref);
+        if theme::accent_swatch(ui, pref, pref == current, name).clicked() && pref != current {
+            picked = Some(pref);
+        }
+    }
+    picked
+}
+
 fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     theme::settings_group(ui, |ui| {
         if let Some(pref) = theme::settings_row(ui, i18n::t(Key::SettingsLanguage), None, |ui| {
@@ -404,6 +418,15 @@ fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) 
             )
         }) {
             msgs.push(Msg::SetTheme(pref));
+        }
+        theme::settings_divider(ui);
+        if let Some(pref) = theme::settings_row(
+            ui,
+            i18n::t(Key::SettingsAccent),
+            Some(i18n::t(Key::SettingsAccentHint)),
+            |ui| accent_swatches(ui, state.settings.accent),
+        ) {
+            msgs.push(Msg::SetAccent(pref));
         }
         theme::settings_divider(ui);
         let mut system_title_bar = state.settings.system_title_bar;
@@ -880,6 +903,8 @@ mod tests {
     struct Painted {
         texts: Vec<(String, egui::Rect)>,
         rects: Vec<(egui::Color32, egui::Rect)>,
+        /// Filled circles as (fill, centre, radius).
+        circles: Vec<(egui::Color32, egui::Pos2, f32)>,
     }
 
     fn collect_painted(shape: &egui::Shape, out: &mut Painted) {
@@ -889,6 +914,7 @@ mod tests {
                 t.galley.rect.translate(t.pos.to_vec2()),
             )),
             egui::Shape::Rect(r) => out.rects.push((r.fill, r.rect)),
+            egui::Shape::Circle(c) => out.circles.push((c.fill, c.center, c.radius)),
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_painted(s, out)),
             _ => {}
         }
@@ -972,6 +998,105 @@ mod tests {
             AppState::new(&data_dir, &Config::default(), Layout::default()),
             home,
         )
+    }
+
+    /// Centres of the accent swatches (the 9 px circles), sorted left to right, with their fills.
+    fn swatch_circles(painted: &Painted) -> Vec<(egui::Color32, egui::Pos2)> {
+        let r = (theme::size::ACCENT_SWATCH / 2.0 - 4.0 - 9.0).abs();
+        assert!(r < 0.01, "the swatch radius moved; update this test");
+        let mut v: Vec<_> = painted
+            .circles
+            .iter()
+            .filter(|(fill, _, radius)| *radius == 9.0 && fill.a() > 0)
+            .map(|(fill, centre, _)| (*fill, *centre))
+            .collect();
+        v.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        v
+    }
+
+    #[test]
+    fn the_accent_row_lists_every_swatch_left_to_right_at_the_right_edge() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Appearance);
+        text_rect(&painted, i18n::t(Key::SettingsAccent));
+        let swatches = swatch_circles(&painted);
+        assert_eq!(swatches.len(), AccentPref::ALL.len());
+        for (i, pref) in AccentPref::ALL.iter().enumerate() {
+            assert_eq!(
+                swatches[i].0,
+                theme::accent_preview(*pref, theme::current_mode()),
+                "swatch {i} is not {pref:?}"
+            );
+        }
+        let right = card_content_right(&painted);
+        let last = swatches.last().expect("swatches").1.x + theme::size::ACCENT_SWATCH / 2.0;
+        assert!(
+            right - last < 14.0,
+            "the swatches end {} px short of the row's right edge",
+            right - last
+        );
+    }
+
+    #[test]
+    fn clicking_a_swatch_sets_the_accent_and_the_swatch_is_named_for_screen_readers() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |state: &AppState, input: egui::RawInput| {
+            let mut msgs = Vec::new();
+            let mut painted = Painted::default();
+            let mut out = ctx.run_ui(input, |ui| appearance_section(ui, state, &mut msgs));
+            out.shapes
+                .iter()
+                .for_each(|c| collect_painted(&c.shape, &mut painted));
+            out.textures_delta.clear();
+            (msgs, painted, out.platform_output)
+        };
+        let mut painted = Painted::default();
+        for _ in 0..2 {
+            painted = frame(&state, egui::RawInput::default()).1;
+        }
+        let violet = AccentPref::ALL
+            .iter()
+            .position(|p| *p == AccentPref::Violet)
+            .expect("violet");
+        let at = swatch_circles(&painted)[violet].1;
+        let press = |pressed| egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        frame(&state, press(true));
+        let (msgs, _, platform) = frame(&state, press(false));
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::SetAccent(AccentPref::Violet))),
+            "no SetAccent(Violet) in {msgs:?}"
+        );
+        let named = platform.events.iter().any(|e| match e {
+            egui::output::OutputEvent::Clicked(info) => {
+                info.label.as_deref() == Some(i18n::t(Key::AccentViolet))
+            }
+            _ => false,
+        });
+        assert!(named, "the clicked swatch carries no accessible name");
+
+        // Selecting the current accent again does nothing.
+        state.settings.accent = AccentPref::Violet;
+        frame(&state, press(true));
+        let (msgs, _, _) = frame(&state, press(false));
+        assert!(!msgs.iter().any(|m| matches!(m, Msg::SetAccent(_))));
     }
 
     #[test]

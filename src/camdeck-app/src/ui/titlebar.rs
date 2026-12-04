@@ -165,9 +165,9 @@ pub fn caption_button_colors(
 ) -> (Color32, Color32) {
     if close {
         if pressed {
-            (p.danger_fill_hover, p.on_accent)
+            (p.danger_fill_hover, p.on_danger)
         } else if hovered {
-            (p.danger_fill, p.on_accent)
+            (p.danger_fill, p.on_danger)
         } else {
             (p.transparent, p.text_muted)
         }
@@ -276,7 +276,7 @@ mod tests {
         for p in [&theme::DARK, &theme::LIGHT] {
             let (close_bg, close_fg) = caption_button_colors(p, true, true, false);
             assert_eq!(close_bg, p.danger_fill);
-            assert_eq!(close_fg, p.on_accent);
+            assert_eq!(close_fg, p.on_danger);
             assert!(theme::contrast(close_fg, close_bg) >= 4.5);
 
             let (min_bg, min_fg) = caption_button_colors(p, false, true, false);

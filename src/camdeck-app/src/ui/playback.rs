@@ -369,7 +369,7 @@ fn top_bar(
                                     ui,
                                     badge,
                                     if via_cloud { p.info_bg } else { p.bg_active },
-                                    if via_cloud { p.accent } else { p.text_muted },
+                                    if via_cloud { p.info } else { p.text_muted },
                                 );
                             }
                         },
@@ -641,7 +641,7 @@ fn video_area(
                 ui,
                 rect,
                 CardSpec {
-                    icon: Some((Icon::CloudOff, color::ACCENT)),
+                    icon: Some((Icon::CloudOff, theme::dark().accent)),
                     busy: None,
                     title: i18n::playback_unsupported_title(),
                     detail: Some(i18n::playback_unsupported_detail()),
@@ -714,7 +714,7 @@ fn video_area(
                 ui,
                 rect,
                 CardSpec {
-                    icon: Some((Icon::Playback, color::ACCENT)),
+                    icon: Some((Icon::Playback, theme::dark().accent)),
                     busy: None,
                     title: i18n::playback_pick_segment(),
                     detail: None,
@@ -840,7 +840,7 @@ fn state_card(
                         } else {
                             theme::ButtonKind::Secondary
                         };
-                        let btn = theme::button_with_palette(&theme::DARK, kind, label);
+                        let btn = theme::button_with_palette(theme::dark(), kind, label);
                         let resp = theme::add_kind(ui, kind, btn, true);
                         theme::paint_focus_ring(ui, &resp, radius::MD);
                         if resp.clicked() {

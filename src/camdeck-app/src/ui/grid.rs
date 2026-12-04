@@ -527,7 +527,7 @@ fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom:
         painter.rect_stroke(
             pill,
             rr,
-            egui::Stroke::new(2.0, color::ACCENT),
+            egui::Stroke::new(2.0, theme::dark().accent),
             egui::StrokeKind::Inside,
         );
     }
