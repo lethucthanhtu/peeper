@@ -1,7 +1,14 @@
 //! Owner: T23. UI: add_camera.
 //!
-//! The "Thêm camera" dialog: a WS-Discovery scan list, the manual form, a connection test,
-//! and the list of existing LAN cameras with edit, delete and "change password".
+//! Hearth 3-step "Add camera" wizard:
+//! 1. Choose method (2×2 big cards: Scan local network [recommended], Manual IP/RTSP,
+//!    Vendor bridge, Import from file) + collapsible manager for saved LAN cameras.
+//! 2. Connect (WS-Discovery found-camera picker or manual 2-column form, password eye
+//!    toggle, preset hints, and inline connection test).
+//! 3. Finish (connection summary banner + camera name + Add camera).
+//!
+//! Existing LAN cameras can still be edited or deleted in place, including changing or
+//! clearing their stored password.
 //!
 //! The secret is optional (a LAN camera may have no password). It lives only in the form
 //! buffer. [`submit_new`] moves it into the `SecretStore` and clears the buffer; `AppState`
@@ -11,7 +18,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eframe::egui;
+use eframe::egui::{self, CornerRadius, FontFamily, FontId, Margin, RichText, Sense, Stroke};
 
 use camdeck_config::model::CameraConfig;
 use camdeck_core::caps::Capabilities;
@@ -22,6 +29,7 @@ use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice};
 use camdeck_lan::device::LanDevice;
 use camdeck_lan::presets::{preset, presets, suggest_preset};
 
+use super::icons::{self, Icon};
 use super::theme::{self, ButtonKind, DialogAction};
 use super::{DialogContext, modal};
 use crate::i18n::{self, Key};
@@ -30,6 +38,35 @@ use crate::state::{AppState, CameraView, Msg};
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 
 const GENERIC: &str = "generic";
+
+/// Wizard step for adding a new camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AddStep {
+    #[default]
+    Choose,
+    Connect,
+    Finish,
+}
+
+impl AddStep {
+    fn number(self) -> usize {
+        match self {
+            AddStep::Choose => 1,
+            AddStep::Connect => 2,
+            AddStep::Finish => 3,
+        }
+    }
+}
+
+/// Method card selected on Step 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AddMethod {
+    #[default]
+    Scan,
+    Manual,
+    Bridge,
+    Import,
+}
 
 // ---------------------------------------------------------------------------------------
 // Pure form logic
@@ -382,6 +419,7 @@ fn start_scan(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut AddCam
     };
     let slot: Slot<ScanState> = Arc::new(Mutex::new(ScanState::Running));
     mem.scan = slot.clone();
+    mem.selected_scan = None;
     let ctx = ctx.clone();
     let task = dialogs.runtime_handle.spawn(async move {
         let result = discovery
@@ -473,11 +511,15 @@ impl Status {
 
 #[derive(Default)]
 pub struct AddCameraState {
+    pub step: AddStep,
+    pub method: AddMethod,
     scan_started: bool,
     scan: Slot<ScanState>,
+    selected_scan: Option<usize>,
     test: Slot<TestState>,
-    form: CameraForm,
+    pub form: CameraForm,
     prev_preset: String,
+    show_secret: bool,
     /// The camera being edited; `None` adds a new one.
     editing: Option<DeviceId>,
     /// Buffer of the "new password" field in the collapsed password section.
@@ -490,6 +532,8 @@ pub struct AddCameraState {
 impl std::fmt::Debug for AddCameraState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AddCameraState")
+            .field("step", &self.step)
+            .field("method", &self.method)
             .field("scan_started", &self.scan_started)
             .field("form", &self.form)
             .field("editing", &self.editing)
@@ -518,10 +562,14 @@ impl AddCameraState {
     }
 }
 
-/// Back to an empty "add" form. The scan result stays.
+/// Back to an empty wizard. The scan result stays.
 fn reset_form(mem: &mut AddCameraState) {
+    mem.step = AddStep::Choose;
+    mem.method = AddMethod::Scan;
     mem.form = CameraForm::default();
     mem.prev_preset.clear();
+    mem.show_secret = false;
+    mem.selected_scan = None;
     mem.editing = None;
     mem.new_secret.clear();
     mem.confirm_delete = None;
@@ -541,6 +589,7 @@ fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
 pub struct AddCameraBody {
     msgs: Vec<Msg>,
     field_enter: bool,
+    advance_now: bool,
     popup_was_open: bool,
 }
 
@@ -568,11 +617,9 @@ pub fn show_body(
     let ctx = ui.ctx().clone();
     let popup_was_open = egui::Popup::is_any_open(&ctx);
     let mut msgs = Vec::new();
+    let mut field_enter = false;
+    let mut advance_now = false;
 
-    if !mem.scan_started && dialogs.discovery.is_some() {
-        mem.scan_started = true;
-        start_scan(&ctx, dialogs, mem);
-    }
     if mem
         .editing
         .as_ref()
@@ -581,17 +628,44 @@ pub fn show_body(
         reset_form(mem);
     }
 
-    camera_list(ui, state, mem, &mut msgs);
     if mem.editing.is_none() {
-        scan_section(ui, &ctx, dialogs, mem);
+        stepper_bar(ui, mem);
     }
-    let field_enter = form_section(ui, mem);
-    if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
-        secret_section(ui, dialogs, original, mem, &mut msgs);
-    }
+
+    egui::Frame::new()
+        .inner_margin(Margin::symmetric(24, 18))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if let Some(original) = mem.editing.as_ref().and_then(|id| state.camera(id)) {
+                field_enter |= edit_section(ui, dialogs, original, mem, &mut msgs);
+            } else {
+                match mem.step {
+                    AddStep::Choose => {
+                        advance_now = step_choose(ui, state, mem, &mut msgs);
+                    }
+                    AddStep::Connect => {
+                        if mem.method == AddMethod::Scan
+                            && !mem.scan_started
+                            && dialogs.discovery.is_some()
+                        {
+                            mem.scan_started = true;
+                            start_scan(&ctx, dialogs, mem);
+                        }
+                        field_enter |= step_connect(ui, &ctx, dialogs, mem);
+                    }
+                    AddStep::Finish => {
+                        field_enter |= step_finish(ui, &ctx, dialogs, mem);
+                    }
+                }
+            }
+        });
+
+    sync_preset_user(&mut mem.form, &mut mem.prev_preset);
+
     AddCameraBody {
         msgs,
         field_enter,
+        advance_now,
         popup_was_open,
     }
 }
@@ -603,335 +677,1256 @@ pub fn show_footer(
     mem: &mut AddCameraState,
     mut body: AddCameraBody,
 ) -> Vec<Msg> {
-    result_lines(ui, mem);
-    actions(
-        ui,
-        state,
-        dialogs,
-        mem,
-        body.field_enter,
-        body.popup_was_open,
-        &mut body.msgs,
-    );
+    if let Some(s) = &mem.status {
+        ui.label(
+            RichText::new(&s.text)
+                .font(theme::font(theme::text::BODY_SM))
+                .color(if s.ok {
+                    theme::palette().online
+                } else {
+                    theme::palette().danger
+                }),
+        );
+        ui.add_space(theme::space::XS);
+    }
+
+    let original = mem.editing.as_ref().and_then(|id| state.camera(id));
+    let testing = matches!(*lock(&mem.test), TestState::Running);
+    let enter = theme::dialog_enter(ui, body.field_enter, body.popup_was_open);
+    let p = theme::palette();
+
+    match original {
+        Some(original) => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(i18n::t(Key::AddCamEditHeading))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.text_muted),
+                );
+                let clicked = theme::dialog_actions(
+                    ui,
+                    &[
+                        DialogAction::secondary(i18n::t(Key::AddCamTest)).enabled(!testing),
+                        DialogAction::secondary(i18n::t(Key::Cancel)),
+                        DialogAction::primary(i18n::t(Key::Save)),
+                    ],
+                );
+                if clicked == Some(0) {
+                    trigger_test(ui.ctx(), dialogs, mem);
+                } else if clicked == Some(1) {
+                    reset_form(mem);
+                } else if clicked == Some(2) || enter {
+                    match submit_edit(&mem.form, original) {
+                        Ok(msg) => {
+                            body.msgs.push(msg);
+                            body.msgs.push(Msg::CloseDialog);
+                            reset_form(mem);
+                        }
+                        Err(e) => mem.status = Some(Status::err(&e)),
+                    }
+                }
+            });
+        }
+        None => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(i18n::add_cam_step_of(mem.step.number()))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.text_muted),
+                );
+                match mem.step {
+                    AddStep::Choose => {
+                        let clicked = theme::dialog_actions(
+                            ui,
+                            &[
+                                DialogAction::secondary(i18n::t(Key::Cancel)),
+                                DialogAction::primary(i18n::t(Key::AddCamContinue)),
+                            ],
+                        );
+                        if clicked == Some(0) {
+                            reset_form(mem);
+                            body.msgs.push(Msg::CloseDialog);
+                        } else if clicked == Some(1) || body.advance_now || enter {
+                            advance_from_choose(ui.ctx(), dialogs, mem, &mut body.msgs);
+                        }
+                    }
+                    AddStep::Connect => {
+                        let clicked = theme::dialog_actions(
+                            ui,
+                            &[
+                                DialogAction::secondary(i18n::t(Key::AddCamBack)),
+                                DialogAction::primary(i18n::t(Key::AddCamContinue)),
+                            ],
+                        );
+                        if clicked == Some(0) {
+                            mem.step = AddStep::Choose;
+                            mem.status = None;
+                        } else if clicked == Some(1) || enter {
+                            match build_config(&mem.form, DeviceId::lan("check"), false) {
+                                Ok(_) => {
+                                    mem.step = AddStep::Finish;
+                                    mem.status = None;
+                                    mem.focus_first = true;
+                                }
+                                Err(e) => mem.status = Some(Status::err(&e)),
+                            }
+                        }
+                    }
+                    AddStep::Finish => {
+                        let clicked = theme::dialog_actions(
+                            ui,
+                            &[
+                                DialogAction::secondary(i18n::t(Key::AddCamBack)),
+                                DialogAction::primary(i18n::t(Key::AddCamFinishAdd)),
+                            ],
+                        );
+                        if clicked == Some(0) {
+                            mem.step = AddStep::Connect;
+                            mem.status = None;
+                            mem.focus_first = true;
+                        } else if clicked == Some(1) || enter {
+                            match submit_new(&mut mem.form, dialogs.store.as_ref()) {
+                                Ok(msg) => {
+                                    body.msgs.push(msg);
+                                    body.msgs.push(Msg::CloseDialog);
+                                    reset_form(mem);
+                                }
+                                Err(e) => mem.status = Some(Status::err(&e)),
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     body.msgs
 }
 
-/// Existing LAN cameras with "Edit" and "Delete" (the second click confirms).
-fn camera_list(ui: &mut egui::Ui, state: &AppState, mem: &mut AddCameraState, msgs: &mut Vec<Msg>) {
-    let cams: Vec<&CameraView> = state
+fn advance_from_choose(
+    ctx: &egui::Context,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+    msgs: &mut Vec<Msg>,
+) {
+    mem.status = None;
+    match mem.method {
+        AddMethod::Scan => {
+            mem.step = AddStep::Connect;
+            mem.focus_first = true;
+            if !mem.scan_started && dialogs.discovery.is_some() {
+                mem.scan_started = true;
+                start_scan(ctx, dialogs, mem);
+            }
+        }
+        AddMethod::Manual => {
+            mem.step = AddStep::Connect;
+            mem.focus_first = true;
+        }
+        AddMethod::Bridge => {
+            reset_form(mem);
+            msgs.push(Msg::OpenBridges);
+        }
+        AddMethod::Import => {
+            reset_form(mem);
+            msgs.push(Msg::OpenImport);
+        }
+    }
+}
+
+fn trigger_test(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut AddCameraState) {
+    match start_test(ctx, dialogs, &mem.form, mem.editing.as_ref()) {
+        Ok(slot) => {
+            mem.test = slot;
+            mem.status = None;
+        }
+        Err(e) => mem.status = Some(Status::err(&e)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Stepper bar
+// ---------------------------------------------------------------------------------------
+
+fn stepper_bar(ui: &mut egui::Ui, mem: &mut AddCameraState) {
+    let p = theme::palette();
+    let cur = mem.step.number();
+    let steps = [
+        (AddStep::Choose, 1, i18n::t(Key::AddCamStepChoose)),
+        (AddStep::Connect, 2, i18n::t(Key::AddCamStepConnect)),
+        (AddStep::Finish, 3, i18n::t(Key::AddCamStepFinish)),
+    ];
+
+    egui::Frame::new()
+        .fill(p.bg_panel)
+        .inner_margin(Margin::symmetric(24, 14))
+        .show(ui, |ui| {
+            let avail_w = ui.available_width();
+            ui.set_width(avail_w);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for (idx, (step, num, label)) in steps.iter().enumerate() {
+                    if idx > 0 {
+                        // Subtle horizontal connecting line.
+                        let line_w = ((avail_w - 420.0) / 2.0).clamp(18.0, 56.0);
+                        let (lrect, _) =
+                            ui.allocate_exact_size(egui::vec2(line_w, 24.0), Sense::hover());
+                        let line_col = if cur > idx { p.accent } else { p.border_strong };
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(lrect.left(), lrect.center().y),
+                                egui::pos2(lrect.right(), lrect.center().y),
+                            ],
+                            Stroke::new(1.0, line_col),
+                        );
+                    }
+                    let done = cur > *num;
+                    let active = cur == *num;
+                    let resp = step_pill(ui, *num, label, active, done);
+                    if done && resp.clicked() {
+                        mem.step = *step;
+                        mem.status = None;
+                        mem.focus_first = true;
+                    }
+                }
+            });
+        });
+
+    let (sep_rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [sep_rect.left_center(), sep_rect.right_center()],
+        Stroke::new(1.0, p.border),
+    );
+}
+
+fn step_pill(
+    ui: &mut egui::Ui,
+    num: usize,
+    label: &str,
+    active: bool,
+    done: bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let label_fg = if active || done { p.text } else { p.text_muted };
+    let font_id = theme::font(theme::text::BODY_SM);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font_id, label_fg);
+    let circle_d = 24.0;
+    let w = circle_d + 8.0 + galley.size().x + 4.0;
+    let sense = if done { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, circle_d), sense);
+    if ui.is_rect_visible(rect) {
+        let c = egui::pos2(rect.left() + circle_d * 0.5, rect.center().y);
+        let r = circle_d * 0.5;
+        let painter = ui.painter();
+        if active {
+            painter.circle_filled(c, r, p.accent_fill);
+            let ng = painter.layout_no_wrap(
+                num.to_string(),
+                theme::font(theme::text::CAPTION),
+                p.on_accent,
+            );
+            painter.galley(c - ng.size() * 0.5, ng, p.on_accent);
+        } else if done {
+            painter.circle_filled(c, r, p.accent_soft);
+            painter.circle_stroke(c, r, Stroke::new(1.0, p.accent));
+            let ic_rect = egui::Rect::from_center_size(c, egui::vec2(12.0, 12.0));
+            icons::paint(painter, ic_rect, Icon::Check, p.accent);
+        } else {
+            painter.circle_filled(c, r, p.bg_panel);
+            painter.circle_stroke(c, r, Stroke::new(1.0, p.border_strong));
+            let ng = painter.layout_no_wrap(
+                num.to_string(),
+                theme::font(theme::text::CAPTION),
+                p.text_muted,
+            );
+            painter.galley(c - ng.size() * 0.5, ng, p.text_muted);
+        }
+        let text_pos = egui::pos2(
+            rect.left() + circle_d + 8.0,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, galley, label_fg);
+        if done {
+            theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
+        }
+    }
+    if done {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Step 1: Choose method (2×2 big cards) + collapsible saved LAN cameras
+// ---------------------------------------------------------------------------------------
+
+fn step_choose(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    mem: &mut AddCameraState,
+    msgs: &mut Vec<Msg>,
+) -> bool {
+    let p = theme::palette();
+    let focus_first = std::mem::take(&mut mem.focus_first);
+    let mut advance_now = false;
+
+    ui.label(
+        RichText::new(i18n::t(Key::AddCamLead))
+            .font(theme::font(theme::text::BODY))
+            .color(p.text_muted),
+    );
+    ui.add_space(theme::space::MD);
+
+    let gap = 12.0;
+    let card_w = ((ui.available_width() - gap) * 0.5).max(170.0);
+    let card_h = 104.0;
+
+    let cards = [
+        (
+            AddMethod::Scan,
+            Icon::Search,
+            i18n::t(Key::AddCamMethodScan),
+            i18n::t(Key::AddCamMethodScanDesc),
+            Some(i18n::t(Key::AddCamRecommended)),
+        ),
+        (
+            AddMethod::Manual,
+            Icon::Keyboard,
+            i18n::t(Key::AddCamMethodManual),
+            i18n::t(Key::AddCamMethodManualDesc),
+            None,
+        ),
+        (
+            AddMethod::Bridge,
+            Icon::Link,
+            i18n::t(Key::AddCamMethodBridge),
+            i18n::t(Key::AddCamMethodBridgeDesc),
+            None,
+        ),
+        (
+            AddMethod::Import,
+            Icon::Import,
+            i18n::t(Key::AddCamMethodImport),
+            i18n::t(Key::AddCamMethodImportDesc),
+            None,
+        ),
+    ];
+
+    for (row_idx, pair) in cards.chunks(2).enumerate() {
+        if row_idx > 0 {
+            ui.add_space(gap);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (col_idx, (method, icon, title, desc, badge)) in pair.iter().enumerate() {
+                let selected = mem.method == *method;
+                let resp = method_card(
+                    ui,
+                    egui::vec2(card_w, card_h),
+                    *icon,
+                    title,
+                    desc,
+                    *badge,
+                    selected,
+                );
+                if row_idx == 0 && col_idx == 0 {
+                    theme::focus_if(ui, &resp, focus_first);
+                }
+                if resp.clicked() {
+                    mem.method = *method;
+                    mem.status = None;
+                }
+                if resp.double_clicked() {
+                    mem.method = *method;
+                    mem.status = None;
+                    advance_now = true;
+                }
+            }
+        });
+    }
+
+    // Existing saved LAN cameras remain reachable inside a collapsed section so Step 1
+    // stays focused on adding a camera while edit/delete stay one click away.
+    let lan_cams: Vec<&CameraView> = state
         .cameras
         .iter()
         .filter(|c| c.provider.is_lan())
         .collect();
-    if cams.is_empty() {
-        return;
-    }
-    ui.strong(i18n::t(Key::AddCamSavedHeading));
-    egui::ScrollArea::vertical()
-        .id_salt("camdeck.add_camera.list")
-        .max_height(120.0)
+    if !lan_cams.is_empty() {
+        ui.add_space(theme::space::LG);
+        egui::CollapsingHeader::new(
+            RichText::new(i18n::add_cam_manage_existing(lan_cams.len()))
+                .font(theme::font(theme::text::BODY_SM))
+                .color(p.text_muted),
+        )
+        .id_salt("camdeck.add_camera.manage_existing")
+        .default_open(false)
         .show(ui, |ui| {
-            for cam in cams {
-                ui.horizontal(|ui| {
-                    ui.label(state.display_name(&cam.id));
-                    ui.weak(&cam.host);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);
-                        let (kind, label) = if confirming {
-                            (ButtonKind::Danger, i18n::t(Key::Confirm))
-                        } else {
-                            (ButtonKind::Secondary, i18n::t(Key::Delete))
-                        };
-                        if theme::add_button(ui, kind, label, true).clicked() {
-                            if confirming {
-                                msgs.push(Msg::RemoveCamera(cam.id.clone()));
-                                if mem.editing.as_ref() == Some(&cam.id) {
-                                    reset_form(mem);
-                                }
-                                mem.confirm_delete = None;
-                            } else {
-                                mem.confirm_delete = Some(cam.id.clone());
-                            }
-                        }
-                        if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Edit), true)
-                            .clicked()
-                        {
-                            begin_edit(mem, cam);
-                        }
-                    });
-                });
-            }
+            ui.add_space(theme::space::XS);
+            saved_camera_list(ui, state, &lan_cams, mem, msgs);
         });
-    ui.separator();
+    }
+
+    advance_now
 }
 
-fn scan_section(
+fn method_card(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    icon: Icon,
+    title: &str,
+    desc: &str,
+    badge: Option<&str>,
+    selected: bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, title));
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let cr = CornerRadius::same(theme::radius::MODAL);
+        let fill = if selected {
+            p.accent_soft
+        } else if resp.hovered() {
+            p.bg_hover
+        } else {
+            p.bg_rail
+        };
+        let stroke = if selected {
+            Stroke::new(1.5, p.accent)
+        } else if resp.hovered() {
+            Stroke::new(1.0, p.border_strong)
+        } else {
+            Stroke::new(1.0, p.border)
+        };
+        painter.rect(rect, cr, fill, stroke, egui::StrokeKind::Inside);
+
+        let inner = rect.shrink(14.0);
+        let ic_rect = egui::Rect::from_min_size(inner.min, egui::vec2(18.0, 18.0));
+        icons::paint(painter, ic_rect, icon, p.accent);
+
+        if let Some(badge) = badge {
+            let bg_galley = painter.layout_no_wrap(
+                badge.to_owned(),
+                theme::font(theme::text::CAPTION),
+                p.text_muted,
+            );
+            let bw = bg_galley.size().x + 14.0;
+            let bh = 20.0;
+            let brect = egui::Rect::from_min_size(
+                egui::pos2(inner.right() - bw, inner.top() - 1.0),
+                egui::vec2(bw, bh),
+            );
+            painter.rect(
+                brect,
+                CornerRadius::same(theme::radius::PILL),
+                p.bg_panel,
+                Stroke::new(1.0, p.border),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(
+                brect.center() - bg_galley.size() * 0.5,
+                bg_galley,
+                p.text_muted,
+            );
+        }
+
+        let title_galley = painter.layout(
+            title.to_owned(),
+            theme::font(theme::text::BODY),
+            p.text,
+            inner.width(),
+        );
+        let title_pos = egui::pos2(inner.left(), inner.top() + 28.0);
+        painter.galley(title_pos, title_galley.clone(), p.text);
+
+        let desc_galley = painter.layout(
+            desc.to_owned(),
+            theme::font(theme::text::BODY_SM),
+            p.text_muted,
+            inner.width(),
+        );
+        let desc_pos = egui::pos2(inner.left(), title_pos.y + title_galley.size().y + 4.0);
+        painter.galley(desc_pos, desc_galley, p.text_muted);
+
+        theme::paint_focus_ring(ui, &resp, theme::radius::MODAL);
+    }
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn saved_camera_list(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    cams: &[&CameraView],
+    mem: &mut AddCameraState,
+    msgs: &mut Vec<Msg>,
+) {
+    let p = theme::palette();
+    theme::settings_group(ui, |ui| {
+        for (i, cam) in cams.iter().enumerate() {
+            if i > 0 {
+                theme::settings_divider(ui);
+            }
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(state.display_name(&cam.id))
+                        .font(theme::font(theme::text::BODY))
+                        .strong()
+                        .color(p.text),
+                );
+                ui.label(
+                    RichText::new(&cam.host)
+                        .font(FontId::new(theme::text::CAPTION, FontFamily::Monospace))
+                        .color(p.text_muted),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);
+                    let (kind, label) = if confirming {
+                        (ButtonKind::Danger, i18n::t(Key::Confirm))
+                    } else {
+                        (ButtonKind::Secondary, i18n::t(Key::Delete))
+                    };
+                    if theme::add_button(ui, kind, label, true).clicked() {
+                        if confirming {
+                            msgs.push(Msg::RemoveCamera(cam.id.clone()));
+                            if mem.editing.as_ref() == Some(&cam.id) {
+                                reset_form(mem);
+                            }
+                            mem.confirm_delete = None;
+                        } else {
+                            mem.confirm_delete = Some(cam.id.clone());
+                        }
+                    }
+                    if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Edit), true)
+                        .clicked()
+                    {
+                        begin_edit(mem, cam);
+                    }
+                });
+            });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------
+// Step 2: Connect (Scan picker or Manual details + Test)
+// ---------------------------------------------------------------------------------------
+
+fn step_connect(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+) -> bool {
+    let mut field_enter = false;
+    if mem.method == AddMethod::Scan {
+        scan_card(ui, ctx, dialogs, mem);
+        ui.add_space(theme::space::MD);
+    }
+    field_enter |= connection_fields_card(ui, ctx, dialogs, mem, false);
+    field_enter
+}
+
+fn scan_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     dialogs: &DialogContext<'_>,
     mem: &mut AddCameraState,
 ) {
-    if dialogs.discovery.is_none() {
-        return;
-    }
+    let p = theme::palette();
     let scan = lock(&mem.scan).clone();
     let running = matches!(scan, ScanState::Running);
-    ui.horizontal(|ui| {
-        ui.strong(i18n::t(Key::AddCamScanHeading));
-        if theme::add_button(
-            ui,
-            ButtonKind::Secondary,
-            i18n::t(Key::AddCamRescan),
-            !running,
-        )
-        .clicked()
-        {
-            start_scan(ctx, dialogs, mem);
+    let mut picked = None;
+    let mut switch_manual = false;
+
+    theme::settings_group(ui, |ui| {
+        ui.horizontal(|ui| {
+            let heading = match &scan {
+                ScanState::Done(Ok(list)) if !list.is_empty() => {
+                    i18n::add_cam_found_count(list.len())
+                }
+                _ => i18n::t(Key::AddCamScanHeading).to_owned(),
+            };
+            ui.label(
+                RichText::new(heading)
+                    .font(theme::font(theme::text::BODY))
+                    .strong()
+                    .color(p.text),
+            );
+            if dialogs.discovery.is_some() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::icon_text_button(
+                        ui,
+                        ButtonKind::Secondary,
+                        Some(Icon::Refresh),
+                        i18n::t(Key::AddCamRescan),
+                        true,
+                        !running,
+                    )
+                    .clicked()
+                    {
+                        start_scan(ctx, dialogs, mem);
+                    }
+                });
+            }
+        });
+        ui.add_space(theme::space::XS);
+
+        match &scan {
+            ScanState::Idle => {
+                ui.label(
+                    RichText::new(i18n::t(Key::AddCamScanEmpty))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.text_muted),
+                );
+            }
+            ScanState::Running => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new(i18n::t(Key::AddCamScanning))
+                            .font(theme::font(theme::text::BODY_SM))
+                            .color(p.text_muted),
+                    );
+                });
+            }
+            ScanState::Done(Err(e)) => {
+                ui.label(
+                    RichText::new(i18n::add_cam_scan_failed(e))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.danger),
+                );
+            }
+            ScanState::Done(Ok(list)) if list.is_empty() => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(i18n::t(Key::AddCamScanEmpty))
+                            .font(theme::font(theme::text::BODY_SM))
+                            .color(p.text_muted),
+                    );
+                    if ui
+                        .link(
+                            RichText::new(i18n::t(Key::AddCamMethodManual))
+                                .font(theme::font(theme::text::BODY_SM))
+                                .color(p.accent),
+                        )
+                        .clicked()
+                    {
+                        switch_manual = true;
+                    }
+                });
+            }
+            ScanState::Done(Ok(list)) => {
+                ui.label(
+                    RichText::new(i18n::t(Key::AddCamFoundPickHint))
+                        .font(theme::font(theme::text::CAPTION))
+                        .color(p.text_muted),
+                );
+                ui.add_space(theme::space::XS);
+                // Auto-select the first discovered device if nothing has been entered yet.
+                if mem.selected_scan.is_none() && mem.form.host.trim().is_empty() {
+                    picked = Some(0);
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("camdeck.add_camera.scan")
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        for (i, d) in list.iter().enumerate() {
+                            let selected = mem.selected_scan == Some(i);
+                            if discovered_row(ui, d, selected).clicked() {
+                                picked = Some(i);
+                            }
+                            ui.add_space(4.0);
+                        }
+                    });
+            }
         }
     });
-    let mut picked = None;
-    match &scan {
-        ScanState::Idle => {}
-        ScanState::Running => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(i18n::t(Key::AddCamScanning));
-            });
-        }
-        ScanState::Done(Err(e)) => {
-            ui.colored_label(theme::palette().danger, i18n::add_cam_scan_failed(e));
-        }
-        ScanState::Done(Ok(list)) if list.is_empty() => {
-            ui.weak(i18n::t(Key::AddCamScanEmpty));
-        }
-        ScanState::Done(Ok(list)) => {
-            egui::ScrollArea::vertical()
-                .id_salt("camdeck.add_camera.scan")
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    egui::Grid::new("camdeck.add_camera.scan_grid")
-                        .num_columns(5)
-                        .spacing([10.0, 4.0])
-                        .show(ui, |ui| {
-                            for (i, d) in list.iter().enumerate() {
-                                ui.label(d.manufacturer.as_deref().unwrap_or("?"));
-                                ui.label(d.model.as_deref().unwrap_or("?"));
-                                ui.label(d.endpoint.host_str().unwrap_or("?"));
-                                match suggested(d) {
-                                    Some(k) => ui.label(k.as_str()),
-                                    None => ui.weak("-"),
-                                };
-                                if theme::add_button(
-                                    ui,
-                                    ButtonKind::Secondary,
-                                    i18n::t(Key::AddCamUse),
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    picked = Some(i);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                });
-        }
+
+    if switch_manual {
+        mem.method = AddMethod::Manual;
+        mem.focus_first = true;
     }
     if let (Some(i), ScanState::Done(Ok(list))) = (picked, &scan)
         && let Some(d) = list.get(i)
     {
+        mem.selected_scan = Some(i);
         apply_discovered(&mut mem.form, d);
     }
-    ui.separator();
 }
 
-/// One labelled single-line field in a two-column grid. The label is tied to the field for
-/// screen readers.
-fn text_row(ui: &mut egui::Ui, label: &str, buf: &mut String, width: f32) -> egui::Response {
-    let label = ui.label(label);
-    let resp = ui
-        .add(egui::TextEdit::singleline(buf).desired_width(width))
-        .labelled_by(label.id);
-    ui.end_row();
-    resp
+fn discovered_row(ui: &mut egui::Ui, d: &DiscoveredDevice, selected: bool) -> egui::Response {
+    let p = theme::palette();
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 46.0), Sense::click());
+    let title = d
+        .name
+        .as_deref()
+        .or(d.model.as_deref())
+        .or(d.manufacturer.as_deref())
+        .unwrap_or("Camera");
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, title));
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let cr = CornerRadius::same(theme::radius::CONTROL);
+        let fill = if selected {
+            p.accent_soft
+        } else if resp.hovered() {
+            p.bg_hover
+        } else {
+            p.bg_panel
+        };
+        let stroke = if selected {
+            Stroke::new(1.5, p.accent)
+        } else {
+            Stroke::new(1.0, p.border)
+        };
+        painter.rect(rect, cr, fill, stroke, egui::StrokeKind::Inside);
+
+        // Radio indicator circle.
+        let rc = egui::pos2(rect.left() + 18.0, rect.center().y);
+        painter.circle_stroke(
+            rc,
+            7.0,
+            Stroke::new(1.5, if selected { p.accent } else { p.border_strong }),
+        );
+        if selected {
+            painter.circle_filled(rc, 3.5, p.accent);
+        }
+
+        // Right-aligned monospace IP.
+        let ip = d.endpoint.host_str().unwrap_or("?");
+        let ip_galley = painter.layout_no_wrap(
+            ip.to_owned(),
+            FontId::new(theme::text::CAPTION, FontFamily::Monospace),
+            p.text_muted,
+        );
+        let ip_pos = egui::pos2(
+            rect.right() - 12.0 - ip_galley.size().x,
+            rect.center().y - ip_galley.size().y * 0.5,
+        );
+        painter.galley(ip_pos, ip_galley.clone(), p.text_muted);
+
+        // Title + subtitle on the left.
+        let text_left = rect.left() + 34.0;
+        let max_text_w = (ip_pos.x - text_left - 10.0).max(60.0);
+        let title_galley = painter.layout(
+            title.to_owned(),
+            theme::font(theme::text::BODY_SM),
+            p.text,
+            max_text_w,
+        );
+        let sub = match (d.manufacturer.as_deref(), suggested(d)) {
+            (Some(m), Some(k)) => format!("{m} · {}", k.as_str()),
+            (Some(m), None) => m.to_owned(),
+            (None, Some(k)) => k.as_str().to_owned(),
+            (None, None) => String::new(),
+        };
+        if sub.is_empty() {
+            painter.galley(
+                egui::pos2(text_left, rect.center().y - title_galley.size().y * 0.5),
+                title_galley,
+                p.text,
+            );
+        } else {
+            let sub_galley = painter.layout(
+                sub,
+                theme::font(theme::text::CAPTION),
+                p.text_muted,
+                max_text_w,
+            );
+            let total_h = title_galley.size().y + 1.0 + sub_galley.size().y;
+            let top = rect.center().y - total_h * 0.5;
+            painter.galley(egui::pos2(text_left, top), title_galley.clone(), p.text);
+            painter.galley(
+                egui::pos2(text_left, top + title_galley.size().y + 1.0),
+                sub_galley,
+                p.text_muted,
+            );
+        }
+        theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
+    }
+
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn form_section(ui: &mut egui::Ui, mem: &mut AddCameraState) -> bool {
-    let editing = mem.editing.is_some();
+fn connection_fields_card(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+    editing: bool,
+) -> bool {
+    let p = theme::palette();
     let focus_first = std::mem::take(&mut mem.focus_first);
-    ui.strong(if editing {
-        i18n::t(Key::AddCamEditHeading)
-    } else {
-        i18n::t(Key::AddCamDetailsHeading)
-    });
-    let form = &mut mem.form;
     let mut field_enter = false;
-    // How to find the password for this brand lives in a tooltip, not in a paragraph.
-    let brand_hint = i18n::preset_hint(&form.preset);
-    egui::Grid::new("camdeck.add_camera.form")
-        .num_columns(2)
-        .spacing([10.0, 6.0])
-        .show(ui, |ui| {
-            let name_resp = text_row(ui, i18n::t(Key::AddCamName), &mut form.name, 240.0);
+    let brand_hint = i18n::preset_hint(&mem.form.preset);
+
+    theme::settings_group(ui, |ui| {
+        let gap = 14.0;
+        let col_w = ((ui.available_width() - gap) * 0.5).max(150.0);
+
+        if editing {
+            ui.label(
+                RichText::new(i18n::t(Key::AddCamName))
+                    .font(theme::font(theme::text::CAPTION))
+                    .color(p.text_muted),
+            );
+            let name_resp = ui.add(
+                egui::TextEdit::singleline(&mut mem.form.name).desired_width(ui.available_width()),
+            );
             theme::focus_if(ui, &name_resp, focus_first);
             field_enter |= theme::text_edit_enter(ui, &name_resp);
-            let resp = text_row(ui, i18n::t(Key::AddCamIp), &mut form.host, 240.0);
-            field_enter |= theme::text_edit_enter(ui, &resp);
-            let brand_label = ui.label(i18n::t(Key::AddCamBrand));
-            let combo = egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
-                .selected_text(form.preset.as_str())
-                .show_ui(ui, |ui| {
-                    for p in presets() {
-                        ui.selectable_value(
-                            &mut form.preset,
-                            p.key.as_str().to_owned(),
-                            p.key.as_str(),
-                        );
+            ui.add_space(theme::space::SM);
+        }
+
+        // Row 1: IP / Host + Brand preset.
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let lbl = ui.label(
+                        RichText::new(i18n::t(Key::AddCamIp))
+                            .font(theme::font(theme::text::CAPTION))
+                            .color(p.text_muted),
+                    );
+                    let resp = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut mem.form.host)
+                                .hint_text("192.168.1.50")
+                                .desired_width(col_w),
+                        )
+                        .labelled_by(lbl.id);
+                    if !editing {
+                        theme::focus_if(ui, &resp, focus_first);
                     }
-                });
-            let combo = combo.response.labelled_by(brand_label.id);
-            if let Some(hint) = brand_hint {
-                combo.on_hover_text(hint);
-            }
-            ui.end_row();
+                    field_enter |= theme::text_edit_enter(ui, &resp);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let lbl = ui.label(
+                        RichText::new(i18n::t(Key::AddCamBrand))
+                            .font(theme::font(theme::text::CAPTION))
+                            .color(p.text_muted),
+                    );
+                    let combo = egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
+                        .width(col_w)
+                        .selected_text(mem.form.preset.as_str())
+                        .show_ui(ui, |ui| {
+                            for preset_item in presets() {
+                                ui.selectable_value(
+                                    &mut mem.form.preset,
+                                    preset_item.key.as_str().to_owned(),
+                                    preset_item.key.as_str(),
+                                );
+                            }
+                        });
+                    let combo = combo.response.labelled_by(lbl.id);
+                    if let Some(hint) = brand_hint {
+                        combo.on_hover_text(hint);
+                    }
+                },
+            );
+        });
+
+        ui.add_space(theme::space::SM);
+
+        // Row 2: Username + Password (with eye toggle when adding).
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let lbl = ui.label(
+                        RichText::new(i18n::t(Key::AddCamUsername))
+                            .font(theme::font(theme::text::CAPTION))
+                            .color(p.text_muted),
+                    );
+                    let resp = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut mem.form.username)
+                                .hint_text("admin")
+                                .desired_width(col_w),
+                        )
+                        .labelled_by(lbl.id);
+                    field_enter |= theme::text_edit_enter(ui, &resp);
+                },
+            );
             if !editing {
-                let label = ui.label(i18n::t(Key::AddCamPassword));
-                let secret_resp = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut form.secret)
-                            .password(true)
-                            .hint_text(i18n::t(Key::AddCamPasswordOptional))
-                            .desired_width(240.0),
-                    )
-                    .labelled_by(label.id);
-                field_enter |= theme::text_edit_enter(ui, &secret_resp);
-                if let Some(hint) = brand_hint {
-                    secret_resp.on_hover_text(hint);
-                }
-                ui.end_row();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(col_w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let lbl = ui.label(
+                            RichText::new(i18n::t(Key::AddCamPassword))
+                                .font(theme::font(theme::text::CAPTION))
+                                .color(p.text_muted),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let edit_w = (col_w - 34.0).max(90.0);
+                            let secret_resp = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut mem.form.secret)
+                                        .password(!mem.show_secret)
+                                        .hint_text(i18n::t(Key::AddCamPasswordOptional))
+                                        .desired_width(edit_w),
+                                )
+                                .labelled_by(lbl.id);
+                            field_enter |= theme::text_edit_enter(ui, &secret_resp);
+                            if let Some(hint) = brand_hint {
+                                secret_resp.on_hover_text(hint);
+                            }
+                            if eye_toggle_button(ui, mem.show_secret).clicked() {
+                                mem.show_secret = !mem.show_secret;
+                            }
+                        });
+                    },
+                );
             }
         });
-    // Rarely used fields. Open by default only for the generic preset, which needs the RTSP
-    // paths; the salt differs per case so each keeps its own open state.
-    let generic = form.preset == GENERIC;
-    let advanced_salt = if generic {
-        "camdeck.add_camera.advanced_generic"
-    } else {
-        "camdeck.add_camera.advanced"
-    };
-    let advanced = egui::CollapsingHeader::new(i18n::t(Key::AddCamAdvanced))
+
+        ui.add_space(theme::space::SM);
+
+        // Collapsible advanced ports & generic RTSP paths.
+        let generic = mem.form.preset == GENERIC;
+        let advanced_salt = if generic {
+            "camdeck.add_camera.advanced_generic"
+        } else {
+            "camdeck.add_camera.advanced"
+        };
+        let adv = egui::CollapsingHeader::new(
+            RichText::new(i18n::t(Key::AddCamAdvanced))
+                .font(theme::font(theme::text::BODY_SM))
+                .color(p.text_muted),
+        )
         .id_salt(advanced_salt)
         .default_open(generic)
         .show(ui, |ui| {
             let mut enter = false;
-            egui::Grid::new("camdeck.add_camera.advanced_grid")
-                .num_columns(2)
-                .spacing([10.0, 6.0])
-                .show(ui, |ui| {
-                    let resp =
-                        text_row(ui, i18n::t(Key::AddCamUsername), &mut form.username, 160.0);
-                    enter |= theme::text_edit_enter(ui, &resp);
-                    let resp =
-                        text_row(ui, i18n::t(Key::AddCamRtspPort), &mut form.rtsp_port, 80.0);
-                    enter |= theme::text_edit_enter(ui, &resp);
-                    let resp = text_row(
-                        ui,
-                        i18n::t(Key::AddCamOnvifPort),
-                        &mut form.onvif_port,
-                        80.0,
+            ui.add_space(theme::space::XS);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(col_w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let lbl = ui.label(
+                            RichText::new(i18n::t(Key::AddCamRtspPort))
+                                .font(theme::font(theme::text::CAPTION))
+                                .color(p.text_muted),
+                        );
+                        let r = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut mem.form.rtsp_port)
+                                    .hint_text("554")
+                                    .desired_width(col_w),
+                            )
+                            .labelled_by(lbl.id);
+                        enter |= theme::text_edit_enter(ui, &r);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(col_w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let lbl = ui.label(
+                            RichText::new(i18n::t(Key::AddCamOnvifPort))
+                                .font(theme::font(theme::text::CAPTION))
+                                .color(p.text_muted),
+                        );
+                        let r = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut mem.form.onvif_port)
+                                    .hint_text("80")
+                                    .desired_width(col_w),
+                            )
+                            .labelled_by(lbl.id);
+                        enter |= theme::text_edit_enter(ui, &r);
+                    },
+                );
+            });
+            if generic {
+                ui.add_space(theme::space::XS);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(col_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let lbl = ui.label(
+                                RichText::new(i18n::t(Key::AddCamMainPath))
+                                    .font(theme::font(theme::text::CAPTION))
+                                    .color(p.text_muted),
+                            );
+                            let r = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut mem.form.main_path)
+                                        .desired_width(col_w),
+                                )
+                                .labelled_by(lbl.id);
+                            enter |= theme::text_edit_enter(ui, &r);
+                        },
                     );
-                    enter |= theme::text_edit_enter(ui, &resp);
-                    if generic {
-                        let resp =
-                            text_row(ui, i18n::t(Key::AddCamMainPath), &mut form.main_path, 240.0);
-                        enter |= theme::text_edit_enter(ui, &resp);
-                        let resp =
-                            text_row(ui, i18n::t(Key::AddCamSubPath), &mut form.sub_path, 240.0);
-                        enter |= theme::text_edit_enter(ui, &resp);
-                    }
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(col_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let lbl = ui.label(
+                                RichText::new(i18n::t(Key::AddCamSubPath))
+                                    .font(theme::font(theme::text::CAPTION))
+                                    .color(p.text_muted),
+                            );
+                            let r = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut mem.form.sub_path)
+                                        .desired_width(col_w),
+                                )
+                                .labelled_by(lbl.id);
+                            enter |= theme::text_edit_enter(ui, &r);
+                        },
+                    );
                 });
+            }
             enter
         });
-    field_enter |= advanced.body_returned.unwrap_or(false);
-    sync_preset_user(&mut mem.form, &mut mem.prev_preset);
+        field_enter |= adv.body_returned.unwrap_or(false);
+
+        if !editing {
+            ui.add_space(theme::space::SM);
+            test_connection_row(ui, ctx, dialogs, mem);
+        }
+    });
+
     field_enter
 }
 
-fn actions(
+fn eye_toggle_button(ui: &mut egui::Ui, revealed: bool) -> egui::Response {
+    let p = theme::palette();
+    let tip = i18n::t(Key::AddCamShowPassword);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), Sense::click());
+    let resp = resp.on_hover_text(tip);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, revealed, tip));
+    if ui.is_rect_visible(rect) {
+        let cr = CornerRadius::same(theme::radius::CONTROL);
+        let fill = if revealed {
+            p.accent_soft
+        } else if resp.hovered() {
+            p.bg_hover
+        } else {
+            p.bg_rail
+        };
+        let stroke = Stroke::new(1.0, if revealed { p.accent } else { p.border });
+        ui.painter()
+            .rect(rect, cr, fill, stroke, egui::StrokeKind::Inside);
+        let ic_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0));
+        icons::paint(
+            ui.painter(),
+            ic_rect,
+            Icon::Eye,
+            if revealed { p.accent } else { p.text_muted },
+        );
+        theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn test_connection_row(
     ui: &mut egui::Ui,
-    state: &AppState,
+    ctx: &egui::Context,
     dialogs: &DialogContext<'_>,
     mem: &mut AddCameraState,
-    field_enter: bool,
-    popup_was_open: bool,
-    msgs: &mut Vec<Msg>,
 ) {
-    let original = mem.editing.as_ref().and_then(|id| state.camera(id));
-    let testing = matches!(*lock(&mem.test), TestState::Running);
-    ui.add_space(theme::space::XS);
-    match original {
-        Some(original) => {
-            let clicked = theme::dialog_actions(
-                ui,
-                &[
-                    DialogAction::secondary(i18n::t(Key::AddCamTest)).enabled(!testing),
-                    DialogAction::secondary(i18n::t(Key::Cancel)),
-                    DialogAction::primary(i18n::t(Key::Save)),
-                ],
-            );
-            if clicked == Some(0) {
-                match start_test(ui.ctx(), dialogs, &mem.form, mem.editing.as_ref()) {
-                    Ok(slot) => {
-                        mem.test = slot;
-                        mem.status = None;
-                    }
-                    Err(e) => mem.status = Some(Status::err(&e)),
-                }
-            } else if clicked == Some(1) {
-                reset_form(mem);
-            } else if clicked == Some(2) || theme::dialog_enter(ui, field_enter, popup_was_open) {
-                match submit_edit(&mem.form, original) {
-                    Ok(msg) => {
-                        msgs.push(msg);
-                        msgs.push(Msg::CloseDialog);
-                        reset_form(mem);
-                    }
-                    Err(e) => mem.status = Some(Status::err(&e)),
-                }
+    let p = theme::palette();
+    let state = lock(&mem.test).clone();
+    let running = matches!(state, TestState::Running);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::space::SM;
+        if theme::add_button(
+            ui,
+            ButtonKind::Secondary,
+            i18n::t(Key::AddCamTest),
+            !running,
+        )
+        .clicked()
+        {
+            trigger_test(ctx, dialogs, mem);
+        }
+        match state {
+            TestState::Idle => {}
+            TestState::Running => {
+                ui.spinner();
+                ui.label(
+                    RichText::new(i18n::t(Key::AddCamTesting))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.text_muted),
+                );
+            }
+            TestState::Done(Ok(summary)) => {
+                ui.label(
+                    RichText::new(i18n::add_cam_test_ok(&summary))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.online),
+                );
+            }
+            TestState::Done(Err(e)) => {
+                ui.label(
+                    RichText::new(i18n::add_cam_test_failed(&e))
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.danger),
+                );
             }
         }
-        None => {
-            let clicked = theme::dialog_actions(
-                ui,
-                &[
-                    DialogAction::secondary(i18n::t(Key::AddCamTest)).enabled(!testing),
-                    DialogAction::secondary(i18n::t(Key::Cancel)),
-                    DialogAction::primary(i18n::t(Key::AddCamAdd)),
-                ],
+    });
+}
+
+// ---------------------------------------------------------------------------------------
+// Step 3: Finish (status banner + Camera Name + summary)
+// ---------------------------------------------------------------------------------------
+
+fn step_finish(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    dialogs: &DialogContext<'_>,
+    mem: &mut AddCameraState,
+) -> bool {
+    let p = theme::palette();
+    let focus_first = std::mem::take(&mut mem.focus_first);
+    let test_state = lock(&mem.test).clone();
+    let mut field_enter = false;
+
+    // Top status banner (green connected or accent ready).
+    let (connected, title, detail) = match &test_state {
+        TestState::Done(Ok(summary)) => (true, i18n::t(Key::AddCamConnectedTitle), summary.clone()),
+        _ => (
+            false,
+            i18n::t(Key::AddCamReadyTitle),
+            i18n::t(Key::AddCamReadyDesc).to_owned(),
+        ),
+    };
+    egui::Frame::new()
+        .fill(if connected { p.info_bg } else { p.accent_soft })
+        .stroke(Stroke::new(
+            1.0,
+            if connected { p.online } else { p.accent },
+        ))
+        .corner_radius(theme::radius::MODAL)
+        .inner_margin(Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (ic_rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                icons::paint(
+                    ui.painter(),
+                    ic_rect.shrink(2.0),
+                    Icon::Check,
+                    if connected { p.online } else { p.accent },
+                );
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(title)
+                            .font(theme::font(theme::text::BODY))
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.label(
+                        RichText::new(detail)
+                            .font(theme::font(theme::text::BODY_SM))
+                            .color(p.text_muted),
+                    );
+                });
+            });
+        });
+
+    ui.add_space(theme::space::MD);
+
+    // Camera Name field.
+    theme::settings_group(ui, |ui| {
+        let lbl = ui.label(
+            RichText::new(i18n::t(Key::AddCamName))
+                .font(theme::font(theme::text::BODY_SM))
+                .strong()
+                .color(p.text),
+        );
+        ui.add_space(4.0);
+        let name_resp = ui
+            .add(egui::TextEdit::singleline(&mut mem.form.name).desired_width(ui.available_width()))
+            .labelled_by(lbl.id);
+        theme::focus_if(ui, &name_resp, focus_first);
+        field_enter |= theme::text_edit_enter(ui, &name_resp);
+    });
+
+    ui.add_space(theme::space::MD);
+
+    // Compact read-only connection summary (never displays secret).
+    theme::settings_group(ui, |ui| {
+        theme::settings_row(ui, i18n::t(Key::AddCamIp), None, |ui| {
+            ui.label(
+                RichText::new(mem.form.host.trim())
+                    .font(FontId::new(theme::text::BODY_SM, FontFamily::Monospace))
+                    .color(p.text),
             );
-            if clicked == Some(0) {
-                match start_test(ui.ctx(), dialogs, &mem.form, mem.editing.as_ref()) {
-                    Ok(slot) => {
-                        mem.test = slot;
-                        mem.status = None;
-                    }
-                    Err(e) => mem.status = Some(Status::err(&e)),
-                }
-            } else if clicked == Some(1) {
-                reset_form(mem);
-                msgs.push(Msg::CloseDialog);
-            } else if clicked == Some(2) || theme::dialog_enter(ui, field_enter, popup_was_open) {
-                match submit_new(&mut mem.form, dialogs.store.as_ref()) {
-                    Ok(msg) => {
-                        msgs.push(msg);
-                        msgs.push(Msg::CloseDialog);
-                        reset_form(mem);
-                    }
-                    Err(e) => mem.status = Some(Status::err(&e)),
-                }
-            }
+        });
+        theme::settings_divider(ui);
+        theme::settings_row(ui, i18n::t(Key::AddCamBrand), None, |ui| {
+            ui.label(
+                RichText::new(mem.form.preset.as_str())
+                    .font(theme::font(theme::text::BODY_SM))
+                    .color(p.text),
+            );
+        });
+        if !mem.form.username.trim().is_empty() {
+            theme::settings_divider(ui);
+            theme::settings_row(ui, i18n::t(Key::AddCamUsername), None, |ui| {
+                ui.label(
+                    RichText::new(mem.form.username.trim())
+                        .font(FontId::new(theme::text::BODY_SM, FontFamily::Monospace))
+                        .color(p.text),
+                );
+            });
         }
-    }
+        if !connected {
+            theme::settings_divider(ui);
+            test_connection_row(ui, ctx, dialogs, mem);
+        }
+    });
+
+    field_enter
+}
+
+// ---------------------------------------------------------------------------------------
+// Edit mode (saved LAN camera)
+// ---------------------------------------------------------------------------------------
+
+fn edit_section(
+    ui: &mut egui::Ui,
+    dialogs: &DialogContext<'_>,
+    original: &CameraView,
+    mem: &mut AddCameraState,
+    msgs: &mut Vec<Msg>,
+) -> bool {
+    let ctx = ui.ctx().clone();
+    let enter = connection_fields_card(ui, &ctx, dialogs, mem, true);
+    ui.add_space(theme::space::MD);
+    test_connection_row(ui, &ctx, dialogs, mem);
+    ui.add_space(theme::space::MD);
+    secret_section(ui, dialogs, original, mem, msgs);
+    enter
 }
 
 fn secret_section(
@@ -941,78 +1936,55 @@ fn secret_section(
     mem: &mut AddCameraState,
     msgs: &mut Vec<Msg>,
 ) {
-    ui.separator();
-    egui::CollapsingHeader::new(i18n::t(Key::AddCamPasswordSection))
-        .id_salt("camdeck.add_camera.password")
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let edit = ui.add(
-                    egui::TextEdit::singleline(&mut mem.new_secret)
-                        .password(true)
-                        .hint_text(i18n::t(Key::AddCamNewPasswordHint))
-                        .desired_width(200.0),
-                );
-                let secret_enter = theme::text_edit_enter(ui, &edit);
-                let can_change = !mem.new_secret.is_empty();
-                if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Save), can_change)
+    theme::settings_group(ui, |ui| {
+        egui::CollapsingHeader::new(i18n::t(Key::AddCamPasswordSection))
+            .id_salt("camdeck.add_camera.password")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut mem.new_secret)
+                            .password(true)
+                            .hint_text(i18n::t(Key::AddCamNewPasswordHint))
+                            .desired_width(200.0),
+                    );
+                    let secret_enter = theme::text_edit_enter(ui, &edit);
+                    let can_change = !mem.new_secret.is_empty();
+                    if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Save), can_change)
+                        .clicked()
+                        || (secret_enter && can_change)
+                    {
+                        match change_secret(
+                            &original.id,
+                            &mut mem.new_secret,
+                            dialogs.store.as_ref(),
+                        ) {
+                            Ok(()) => {
+                                msgs.extend(secret_changed_msgs(original));
+                                mem.status = Some(Status::ok(i18n::t(Key::AddCamPasswordSaved)));
+                            }
+                            Err(e) => mem.status = Some(Status::err(&e)),
+                        }
+                    }
+                    if theme::add_button(
+                        ui,
+                        ButtonKind::Danger,
+                        i18n::t(Key::AddCamClearPassword),
+                        true,
+                    )
                     .clicked()
-                    || (secret_enter && can_change)
-                {
-                    match change_secret(&original.id, &mut mem.new_secret, dialogs.store.as_ref()) {
-                        Ok(()) => {
-                            msgs.extend(secret_changed_msgs(original));
-                            mem.status = Some(Status::ok(i18n::t(Key::AddCamPasswordSaved)));
+                    {
+                        match clear_secret(&original.id, dialogs.store.as_ref()) {
+                            Ok(()) => {
+                                msgs.extend(secret_changed_msgs(original));
+                                mem.status = Some(Status::ok(i18n::t(Key::AddCamPasswordCleared)));
+                            }
+                            Err(e) => mem.status = Some(Status::err(&e)),
                         }
-                        Err(e) => mem.status = Some(Status::err(&e)),
                     }
-                }
-                if theme::add_button(
-                    ui,
-                    ButtonKind::Danger,
-                    i18n::t(Key::AddCamClearPassword),
-                    true,
-                )
-                .clicked()
-                {
-                    match clear_secret(&original.id, dialogs.store.as_ref()) {
-                        Ok(()) => {
-                            msgs.extend(secret_changed_msgs(original));
-                            mem.status = Some(Status::ok(i18n::t(Key::AddCamPasswordCleared)));
-                        }
-                        Err(e) => mem.status = Some(Status::err(&e)),
-                    }
-                }
+                });
             });
-        });
-}
-
-fn result_lines(ui: &mut egui::Ui, mem: &AddCameraState) {
-    match lock(&mem.test).clone() {
-        TestState::Idle => {}
-        TestState::Running => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(i18n::t(Key::AddCamTesting));
-            });
-        }
-        TestState::Done(Ok(summary)) => {
-            ui.colored_label(theme::palette().online, i18n::add_cam_test_ok(&summary));
-        }
-        TestState::Done(Err(e)) => {
-            ui.colored_label(theme::palette().danger, i18n::add_cam_test_failed(&e));
-        }
-    }
-    if let Some(s) = &mem.status {
-        ui.colored_label(
-            if s.ok {
-                theme::palette().online
-            } else {
-                theme::palette().danger
-            },
-            &s.text,
-        );
-    }
+    });
 }
 
 #[cfg(test)]
@@ -1333,6 +2305,8 @@ mod tests {
     #[test]
     fn add_camera_state_redacts_secrets_and_resets() {
         let mut st = AddCameraState {
+            step: AddStep::Finish,
+            method: AddMethod::Manual,
             form: form(FAKE),
             new_secret: "FAKE-NEW-PASS".into(),
             editing: Some(DeviceId::lan("cam-1")),
@@ -1343,6 +2317,8 @@ mod tests {
         assert!(!dbg.contains("FAKE-NEW-PASS"));
 
         st.reset();
+        assert_eq!(st.step, AddStep::Choose);
+        assert_eq!(st.method, AddMethod::Scan);
         assert!(st.form.secret.is_empty());
         assert!(st.new_secret.is_empty());
         assert!(st.editing.is_none());
@@ -1373,6 +2349,8 @@ mod tests {
         };
 
         let mut mem = AddCameraState {
+            step: AddStep::Finish,
+            method: AddMethod::Manual,
             form: form(FAKE),
             ..AddCameraState::default()
         };
@@ -1381,14 +2359,14 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
 
-        // Frame 1: dialog requests focus on the first form field ("Tên").
+        // Frame 1: Step 3 requests focus on the camera Name field.
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
             let msgs = show(ui, &state, &dialogs, &mut mem);
             assert!(msgs.is_empty());
         });
         assert!(!mem.focus_first, "focus request should be consumed");
 
-        // Frame 2: focus takes effect on the first form TextEdit.
+        // Frame 2: focus takes effect on the Name TextEdit.
         let mut focused_after_open = false;
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
             let msgs = show(ui, &state, &dialogs, &mut mem);
@@ -1397,10 +2375,10 @@ mod tests {
         });
         assert!(
             focused_after_open,
-            "first form field should gain focus after request_focus()"
+            "name field should gain focus after request_focus()"
         );
 
-        // Frame 3: pressing Enter in the focused form field submits AddCamera + CloseDialog.
+        // Frame 3: pressing Enter in the focused Name field submits AddCamera + CloseDialog.
         let enter_input = egui::RawInput {
             events: vec![egui::Event::Key {
                 key: egui::Key::Enter,
@@ -1426,5 +2404,54 @@ mod tests {
         ));
         assert!(matches!(&sent[1], Msg::CloseDialog));
         assert!(mem.form.secret.is_empty());
+    }
+
+    #[test]
+    fn choose_step_routes_bridge_and_import_and_advances_lan_methods() {
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: crate::ui::bridges::StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+        let ctx = egui::Context::default();
+
+        // Scan advances to Connect.
+        let mut mem = AddCameraState::default();
+        let mut msgs = Vec::new();
+        advance_from_choose(&ctx, &dialogs, &mut mem, &mut msgs);
+        assert_eq!(mem.step, AddStep::Connect);
+        assert!(msgs.is_empty());
+
+        // Bridge opens the Bridges dialog.
+        let mut mem = AddCameraState {
+            method: AddMethod::Bridge,
+            ..AddCameraState::default()
+        };
+        let mut msgs = Vec::new();
+        advance_from_choose(&ctx, &dialogs, &mut mem, &mut msgs);
+        assert!(matches!(msgs.as_slice(), [Msg::OpenBridges]));
+
+        // Import opens the Import dialog.
+        let mut mem = AddCameraState {
+            method: AddMethod::Import,
+            ..AddCameraState::default()
+        };
+        let mut msgs = Vec::new();
+        advance_from_choose(&ctx, &dialogs, &mut mem, &mut msgs);
+        assert!(matches!(msgs.as_slice(), [Msg::OpenImport]));
     }
 }

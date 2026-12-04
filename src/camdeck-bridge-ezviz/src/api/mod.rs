@@ -315,8 +315,6 @@ pub struct CloudArea {
     pub height: u8,
     /// One mask per row, top row first.
     pub rows: Vec<u32>,
-    /// The `area` string exactly as the cloud sent it, used to restore a failed write.
-    pub raw: String,
 }
 
 /// A PTZ direction the cloud understands.

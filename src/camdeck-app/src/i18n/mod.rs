@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui;
 
+use camdeck_bridge::proto::codes::AreaReadIssue;
 use camdeck_config::model::LanguagePref;
 use camdeck_core::error::Error;
 use camdeck_media::path::TileView;
@@ -668,6 +669,7 @@ define_keys! {
     SettingsRunOnStartup,
     SettingsRunOnStartupFailed,
     SettingsAutoUpdates,
+    SettingsAutoDownload,
     SettingsAbout,
     AboutTitle,
     AboutVersion,
@@ -700,6 +702,25 @@ define_keys! {
     UpdateErrSize,
     UpdateErrHash,
     UpdateErrIo,
+    UpdateErrWrongPackage,
+    UpdateTitle,
+    UpdateReady,
+    UpdateVerified,
+    UpdateInstallRestart,
+    UpdateLater,
+    UpdateSkip,
+    UpdateSubtitle,
+    UpdateDevBuild,
+    UpdateDownloadPage,
+    UpdateView,
+    UpdateProgress,
+    UpdateInstalled,
+    UpdateInstallFailed,
+    UpdateInstallNotStarted,
+    UpdateInstallStillRunning,
+    UpdateInstalledRestart,
+    UpdateInstallFolderBusy,
+    UpdateInstallUnverified,
 
     // Detection area
     AreaGroup,
@@ -717,6 +738,11 @@ define_keys! {
     AreaSaved,
     AreaReadFailed,
     AreaSaveFailed,
+    AreaIssueNoGrid,
+    AreaIssueGridSize,
+    AreaIssueNotMasks,
+    AreaIssueMaskCount,
+    AreaIssueMaskTooWide,
     AreaEmptyWarn,
     AreaNoPicture,
 
@@ -761,6 +787,68 @@ define_keys! {
     StateFailed,
     ContentTitle,
     ContentGridSummary,
+    // Hearth panels & dialogs (notifications, lightbox, settings, add camera, about)
+    NotifFilterAll,
+    NotifFilterPeople,
+    NotifFilterMotion,
+    NotifFilterSystem,
+    NotifDayToday,
+    NotifDayYesterday,
+    NotifSavePicture,
+    NotifOpenSchedule,
+    NotifReconnect,
+    NotifCloseLightbox,
+    SettingsThemeHint,
+    SettingsAccentPreviewSelected,
+    SettingsAccentPreviewNote,
+    SettingsAccentShortBlue,
+    SettingsAccentShortWindows,
+    SettingsDetectPrivacy,
+    SettingsStartupRunHint,
+    SettingsStartupGroup,
+    SettingsUpdatesGroup,
+    SettingsCurrentVersion,
+    SettingsNotificationsEnabledHint,
+    SettingsNotificationsDndHint,
+    SettingsGamepadConnected,
+    SettingsGamepadMapLeftStick,
+    SettingsGamepadMapPanTilt,
+    SettingsGamepadMapTriggers,
+    SettingsGamepadMapZoom,
+    SettingsGamepadMapDpad,
+    SettingsGamepadMapSelectCam,
+    SettingsAdvancedBridges,
+    SettingsAdvancedBridgesHint,
+    SettingsAdvancedManage,
+    AddCamStepChoose,
+    AddCamStepConnect,
+    AddCamStepFinish,
+    AddCamStepOf,
+    AddCamLead,
+    AddCamMethodScan,
+    AddCamMethodScanDesc,
+    AddCamMethodManual,
+    AddCamMethodManualDesc,
+    AddCamMethodBridge,
+    AddCamMethodBridgeDesc,
+    AddCamMethodImport,
+    AddCamMethodImportDesc,
+    AddCamRecommended,
+    AddCamFoundCount,
+    AddCamFoundPickHint,
+    AddCamContinue,
+    AddCamBack,
+    AddCamFinishAdd,
+    AddCamConnectedTitle,
+    AddCamReadyTitle,
+    AddCamReadyDesc,
+    AddCamManageExisting,
+    AddCamShowPassword,
+    AboutTagline,
+    AboutUpToDateChip,
+    AboutBuiltWith,
+    AboutFooterPrivacy,
+    AboutLicenseShort,
 }
 
 /// Looks up `key` in a specific language.
@@ -902,14 +990,36 @@ pub fn detect_limit_note(on: usize, limit: usize) -> String {
     detect_limit_note_in(current(), on, limit)
 }
 
-/// Why the detection area could not be read; the error kind only, never its details.
-pub fn area_read_failed(e: &Error) -> String {
-    fmt1(current(), Key::AreaReadFailed, "{error}", error_kind(e))
+/// What went wrong with a detection area call: the reason the bridge could not read the
+/// camera's area (an `area:<issue>` vendor code, bridge protocol §8.1) or else the error
+/// kind; never the error details.
+fn area_error_in(lang: Lang, e: &Error) -> &'static str {
+    let issue = match e {
+        Error::Vendor { code, .. } => AreaReadIssue::from_vendor_code(code),
+        _ => None,
+    };
+    match issue {
+        Some(AreaReadIssue::NoGrid) => tr(lang, Key::AreaIssueNoGrid),
+        Some(AreaReadIssue::GridSize) => tr(lang, Key::AreaIssueGridSize),
+        Some(AreaReadIssue::NotMasks) => tr(lang, Key::AreaIssueNotMasks),
+        Some(AreaReadIssue::MaskCount) => tr(lang, Key::AreaIssueMaskCount),
+        Some(AreaReadIssue::MaskTooWide) => tr(lang, Key::AreaIssueMaskTooWide),
+        None => error_kind_in(lang, e),
+    }
 }
 
-/// Why the detection area could not be saved; the error kind only, never its details.
+/// Why the detection area could not be read.
+pub fn area_read_failed_in(lang: Lang, e: &Error) -> String {
+    fmt1(lang, Key::AreaReadFailed, "{error}", area_error_in(lang, e))
+}
+
+pub fn area_read_failed(e: &Error) -> String {
+    area_read_failed_in(current(), e)
+}
+
+/// Why the detection area could not be saved (a save reads the area first).
 pub fn area_save_failed_in(lang: Lang, e: &Error) -> String {
-    fmt1(lang, Key::AreaSaveFailed, "{error}", error_kind_in(lang, e))
+    fmt1(lang, Key::AreaSaveFailed, "{error}", area_error_in(lang, e))
 }
 
 pub fn area_save_failed(e: &Error) -> String {
@@ -1264,6 +1374,113 @@ pub fn update_banner(version: &str) -> String {
     fmt1(current(), Key::UpdateBanner, "{version}", version)
 }
 
+/// "Peeper <version> is ready to install" (the banner and the toast).
+pub fn update_ready(version: &str) -> String {
+    fmt1(current(), Key::UpdateReady, "{version}", version)
+}
+
+/// "You are on <current>. Installer <size> MB." under the update dialog's title.
+pub fn update_subtitle(running: &str, size: u64) -> String {
+    fmt2(
+        current(),
+        Key::UpdateSubtitle,
+        "{current}",
+        running,
+        "{size}",
+        &megabytes(size),
+    )
+}
+
+/// Whole megabytes, with one decimal below 10 MB so a small file does not read "0".
+fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb < 10.0 {
+        format!("{mb:.1}")
+    } else {
+        format!("{mb:.0}")
+    }
+}
+
+/// "<done> of <total> MB" for the download progress.
+pub fn update_progress(done: u64, total: u64) -> String {
+    let mb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0));
+    fmt2(
+        current(),
+        Key::UpdateProgress,
+        "{done}",
+        &mb(done),
+        "{total}",
+        &mb(total),
+    )
+}
+
+/// The banner for what the update helper reported from the last install. `running` is the
+/// running version: a report of an install to it means the update worked.
+pub fn update_installed(
+    report: &crate::update::InstallReport,
+    running: crate::update::Version,
+) -> (crate::state::BannerKind, String) {
+    use crate::state::BannerKind;
+    use crate::update::InstallResult as R;
+    let log = report.log.display().to_string();
+    let version = report.version.to_string();
+    match report.result {
+        R::Installed if report.version == running => (
+            BannerKind::Info,
+            fmt1(current(), Key::UpdateInstalled, "{version}", &version),
+        ),
+        // msiexec said yes but the old version still runs: treat it as a failure.
+        R::Installed => (
+            BannerKind::Error,
+            fmt2(
+                current(),
+                Key::UpdateInstallFailed,
+                "{code}",
+                "0",
+                "{log}",
+                &log,
+            ),
+        ),
+        R::Failed(code) => (
+            BannerKind::Error,
+            fmt2(
+                current(),
+                Key::UpdateInstallFailed,
+                "{code}",
+                &code.to_string(),
+                "{log}",
+                &log,
+            ),
+        ),
+        R::NotStarted => (
+            BannerKind::Error,
+            fmt1(current(), Key::UpdateInstallNotStarted, "{log}", &log),
+        ),
+        R::StillRunning => (
+            BannerKind::Warning,
+            t(Key::UpdateInstallStillRunning).to_owned(),
+        ),
+        // Files in use may be replaced only at the restart, so the old version may still run.
+        R::RestartNeeded => (
+            BannerKind::Warning,
+            fmt1(
+                current(),
+                Key::UpdateInstalledRestart,
+                "{version}",
+                &version,
+            ),
+        ),
+        R::FolderBusy => (
+            BannerKind::Warning,
+            t(Key::UpdateInstallFolderBusy).to_owned(),
+        ),
+        R::Unverified => (
+            BannerKind::Error,
+            fmt1(current(), Key::UpdateInstallUnverified, "{log}", &log),
+        ),
+    }
+}
+
 /// Why an update check or download failed, in the active language.
 pub fn update_failed(e: &crate::update::UpdateError) -> String {
     use crate::update::UpdateError as E;
@@ -1277,6 +1494,7 @@ pub fn update_failed(e: &crate::update::UpdateError) -> String {
         E::Untrusted => t(Key::UpdateErrUntrusted).to_owned(),
         E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
         E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
+        E::WrongPackage => t(Key::UpdateErrWrongPackage).to_owned(),
         E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
     };
     fmt1(current(), Key::UpdateFailed, "{reason}", &reason)
@@ -1802,6 +2020,59 @@ pub fn content_grid_summary(n: u8) -> String {
     fmt1(current(), Key::ContentGridSummary, "{n}", &n.to_string())
 }
 
+pub fn add_cam_step_of(step: usize) -> String {
+    fmt1(current(), Key::AddCamStepOf, "{step}", &step.to_string())
+}
+
+pub fn add_cam_found_count(n: usize) -> String {
+    fmt1(current(), Key::AddCamFoundCount, "{n}", &n.to_string())
+}
+
+pub fn add_cam_manage_existing(n: usize) -> String {
+    fmt1(current(), Key::AddCamManageExisting, "{n}", &n.to_string())
+}
+
+pub fn settings_current_version(version: &str) -> String {
+    fmt1(current(), Key::SettingsCurrentVersion, "{version}", version)
+}
+
+/// Short label displayed directly beneath each round accent swatch in Settings > Appearance.
+pub fn accent_short_label(pref: camdeck_config::model::AccentPref) -> &'static str {
+    use camdeck_config::model::AccentPref as A;
+    t(match pref {
+        A::Blue => Key::SettingsAccentShortBlue,
+        A::Teal => Key::AccentTeal,
+        A::Green => Key::AccentGreen,
+        A::Amber => Key::AccentAmber,
+        A::Rose => Key::AccentRose,
+        A::Violet => Key::AccentViolet,
+        A::Graphite => Key::AccentGraphite,
+        A::Windows => Key::SettingsAccentShortWindows,
+    })
+}
+
+/// Formats a `SystemTime` as local 24-hour `HH:MM` for picture timestamps and lightbox captions.
+pub fn format_clock_hhmm(at: std::time::SystemTime) -> String {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let dt = time::OffsetDateTime::from(at).to_offset(offset);
+    format!("{:02}:{:02}", dt.hour(), dt.minute())
+}
+
+/// Formats the day group heading for an alarm: `TODAY` / `HÔM NAY`, `YESTERDAY` / `HÔM QUA`,
+/// or `DD/MM/YYYY` for older dates.
+pub fn alarm_day_heading(at: std::time::SystemTime, now: std::time::SystemTime) -> String {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let dt = time::OffsetDateTime::from(at).to_offset(offset).date();
+    let today = time::OffsetDateTime::from(now).to_offset(offset).date();
+    if dt == today {
+        t(Key::NotifDayToday).to_uppercase()
+    } else if Some(dt) == today.previous_day() {
+        t(Key::NotifDayYesterday).to_uppercase()
+    } else {
+        format!("{:02}/{:02}/{}", dt.day(), dt.month() as u8, dt.year())
+    }
+}
+
 pub fn cameras() -> &'static str {
     t(Key::Cameras)
 }
@@ -2183,6 +2454,19 @@ mod tests {
     }
 
     #[test]
+    fn the_update_subtitle_shows_the_package_size_in_megabytes() {
+        assert_eq!(megabytes(69_206_016), "66");
+        assert_eq!(megabytes(2 * 1024 * 1024 + 512 * 1024), "2.5");
+        let text = |lang| {
+            tr(lang, Key::UpdateSubtitle)
+                .replace("{current}", "0.3.0")
+                .replace("{size}", &megabytes(69_206_016))
+        };
+        assert_eq!(text(Lang::Vi), "Bạn đang dùng 0.3.0. Gói cài đặt 66 MB.");
+        assert_eq!(text(Lang::En), "You are on 0.3.0. Installer 66 MB.");
+    }
+
+    #[test]
     fn every_key_has_non_empty_translation_and_matching_placeholders_in_all_languages() {
         assert!(!Key::ALL.is_empty());
         for &key in Key::ALL {
@@ -2246,6 +2530,45 @@ mod tests {
             area_save_failed_in(Lang::Vi, &Error::Timeout),
             "Không lưu được: hết thời gian chờ. Camera giữ vùng cũ."
         );
+    }
+
+    #[test]
+    fn area_errors_name_the_reason_the_bridge_reports() {
+        let vendor = |code: &str| Error::Vendor {
+            code: code.into(),
+            message: "SENTINEL-DETAIL".into(),
+        };
+        assert_eq!(
+            area_read_failed_in(Lang::En, &vendor("area:maskTooWide")),
+            "Couldn't read the detection area: an area row is wider than the grid"
+        );
+        assert_eq!(
+            area_read_failed_in(Lang::Vi, &vendor("area:maskCount")),
+            "Không đọc được vùng phát hiện: số hàng của vùng không khớp với chiều cao lưới"
+        );
+        for lang in [Lang::En, Lang::Vi] {
+            let mut seen = std::collections::HashSet::new();
+            for issue in AreaReadIssue::ALL {
+                let text = area_read_failed_in(lang, &vendor(issue.vendor_code()));
+                assert!(
+                    !text.contains("SENTINEL") && !text.contains(issue.vendor_code()),
+                    "{text}"
+                );
+                assert!(seen.insert(text), "{issue:?} shares its text");
+                let saved = area_save_failed_in(lang, &vendor(issue.vendor_code()));
+                assert!(saved.contains(area_error_in(lang, &vendor(issue.vendor_code()))));
+            }
+            // Any other vendor code stays the plain error kind.
+            assert_eq!(
+                area_read_failed_in(lang, &vendor("2003")),
+                fmt1(
+                    lang,
+                    Key::AreaReadFailed,
+                    "{error}",
+                    tr(lang, Key::ErrVendor)
+                )
+            );
+        }
     }
 
     #[test]

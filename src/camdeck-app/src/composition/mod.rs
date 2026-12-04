@@ -296,6 +296,62 @@ async fn run_scheduled_goto(
     }
 }
 
+/// Downloads `release` into `dir` with retries, sends [`Msg::UpdateProgress`] about every
+/// percent, and checks that the file is a Peeper MSI (ADR-0039). A wrong package is deleted.
+fn download_update(
+    http: &dyn crate::update::Http,
+    msi_api: &dyn crate::update::install::MsiApi,
+    release: &crate::update::Release,
+    dir: &Path,
+    send: &dyn Fn(Msg),
+    pause: &dyn Fn(std::time::Duration),
+) -> Result<crate::update::VerifiedMsi, crate::update::UpdateError> {
+    let step = (release.msi.size / 100).max(1);
+    let mut last: Option<u64> = None;
+    let mut progress = |done: u64| {
+        if last.is_none_or(|l| done < l || done - l >= step || done == release.msi.size) {
+            last = Some(done);
+            send(Msg::UpdateProgress(done));
+        }
+    };
+    let msi = crate::update::download_with_retry(http, release, dir, &mut progress, pause)?;
+    if let Err(e) = crate::update::install::verify_package(msi_api, &msi.path) {
+        let _ = std::fs::remove_file(&msi.path);
+        return Err(e);
+    }
+    Ok(msi)
+}
+
+/// Checks the staged MSI again and starts the update helper: it waits for this process to
+/// end, upgrades the install folder `peeper.exe` runs from and starts Peeper again.
+fn start_install(
+    rt: &Runtime,
+    msi: &crate::update::VerifiedMsi,
+) -> Result<(), crate::update::UpdateError> {
+    use crate::update::{UpdateError, helper, install};
+    crate::update::reverify(msi)?;
+    install::verify_package(&*rt.msi, &msi.path)?;
+    let registered = rt.msi.registered_folder();
+    let (folder, disagree) = install::install_folder(&rt.exe_path, registered.as_deref());
+    if disagree {
+        tracing::warn!(
+            "Peeper runs from another folder than Windows Installer registered; updating the running one"
+        );
+    }
+    let version = crate::update::staged_version(&msi.path).ok_or(UpdateError::WrongPackage)?;
+    let updates = crate::update::updates_dir(rt.data_dir().root());
+    let plan = helper::Plan {
+        msi: msi.path.clone(),
+        folder,
+        wait_pid: std::process::id(),
+        log: rt.data_dir().logs().join(format!("update-{version}.log")),
+        report: updates.join(helper::REPORT_FILE),
+        version,
+        sha256: msi.sha256.clone(),
+    };
+    (rt.start_helper)(&plan).map_err(|e| UpdateError::Io(e.to_string()))
+}
+
 /// Unix time now, in seconds.
 fn unix_now() -> i64 {
     SystemTime::now()
@@ -545,39 +601,58 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::CheckUpdate(manual) => {
             let http = rt.http.clone();
+            let metered = rt.metered.clone();
             rt.handle.spawn_blocking(move || {
                 let result = crate::update::check(&*http, crate::update::Version::current());
                 n.send(Msg::UpdateChecked {
                     manual,
                     now: unix_now(),
+                    metered: metered(),
                     result,
                 });
             });
         }
         Effect::DownloadUpdate(release) => {
             let http = rt.http.clone();
+            let msi_api = rt.msi.clone();
             let dir = crate::update::updates_dir(rt.data_dir().root());
             rt.handle.spawn_blocking(move || {
-                n.send(Msg::UpdateDownloaded(crate::update::download(
-                    &*http, &release, &dir,
+                n.send(Msg::UpdateDownloaded(download_update(
+                    &*http,
+                    &*msi_api,
+                    &release,
+                    &dir,
+                    &|m| n.send(m),
+                    &|d| std::thread::sleep(d),
                 )));
             });
         }
-        Effect::InstallUpdate(msi) => match crate::update::reverify(&msi).and_then(|()| {
-            (rt.launch_installer)(&msi.path)
-                .map_err(|e| crate::update::UpdateError::Io(e.to_string()))
-        }) {
+        Effect::InstallUpdate(msi) => match start_install(rt, &msi) {
             Ok(()) => {
-                tracing::info!("update installer started, closing");
+                tracing::info!("update helper started, closing");
                 if let Some(quit) = &rt.quit {
                     quit();
                 }
             }
             Err(e) => {
-                tracing::warn!(error = ?e, "the update installer was not started");
+                tracing::warn!(error = ?e, "the update helper was not started");
                 n.send(Msg::UpdateInstallFailed(e));
             }
         },
+        Effect::UpdateReadyToast(version) => {
+            let xml = crate::notify_toast::toast_xml_with_launch(
+                &i18n::update_ready(&version),
+                i18n::t(i18n::Key::UpdateVerified),
+                "",
+                None,
+                crate::update::UPDATE_TOAST_LAUNCH,
+            );
+            if let Err(e) =
+                crate::notify_toast::show_toast(&xml, Some(crate::update::UPDATE_TOAST_LAUNCH))
+            {
+                tracing::warn!(error = %e, "showing the update toast failed");
+            }
+        }
         Effect::OpenNotices => {
             let path = rt.exe_path.with_file_name("THIRD_PARTY_NOTICES.md");
             let started = path.is_file()
@@ -1502,6 +1577,7 @@ mod startup_update_tests {
             &self,
             _: &str,
             _: u64,
+            _: u64,
             _: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
         ) -> Result<u16, HttpError> {
             Err(HttpError::Offline)
@@ -1535,26 +1611,71 @@ mod startup_update_tests {
         }
     }
 
-    #[test]
-    fn the_installer_starts_and_then_the_window_closes() {
-        let mut f = fixture();
-        let dir = tempfile::tempdir().unwrap();
+    /// An [`MsiApi`](crate::update::install::MsiApi) that names every package `name` and has
+    /// Peeper registered in `registered`.
+    struct FakeMsi {
+        name: &'static str,
+        registered: Option<PathBuf>,
+    }
+
+    impl crate::update::install::MsiApi for FakeMsi {
+        fn identity(&self, _msi: &Path) -> Result<crate::update::install::MsiIdentity, String> {
+            Ok(crate::update::install::MsiIdentity {
+                upgrade_code: crate::update::install::UPGRADE_CODE.into(),
+                product_name: self.name.into(),
+            })
+        }
+
+        fn registered_folder(&self) -> Option<PathBuf> {
+            self.registered.clone()
+        }
+    }
+
+    fn peeper_msi(registered: Option<&str>) -> Arc<FakeMsi> {
+        Arc::new(FakeMsi {
+            name: crate::update::install::PRODUCT_NAME,
+            registered: registered.map(PathBuf::from),
+        })
+    }
+
+    fn counting_helper(f: &mut Fixture) -> Arc<AtomicUsize> {
         let launched = Arc::new(AtomicUsize::new(0));
-        let quit = Arc::new(AtomicBool::new(false));
         let l = launched.clone();
-        f.rt.launch_installer = Arc::new(move |p| {
-            assert!(p.ends_with("Peeper-9.9.9-x64.msi"));
+        f.rt.start_helper = Arc::new(move |_| {
             l.fetch_add(1, Ordering::SeqCst);
             Ok(())
         });
+        launched
+    }
+
+    #[test]
+    fn the_helper_gets_the_plan_and_then_the_window_closes() {
+        let mut f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let quit = Arc::new(AtomicBool::new(false));
+        let p = plans.clone();
+        f.rt.start_helper = Arc::new(move |plan| {
+            p.lock().unwrap().push(plan.clone());
+            Ok(())
+        });
+        f.rt.msi = peeper_msi(Some(r"C:\Elsewhere\Peeper"));
+        f.rt.exe_path = PathBuf::from(r"D:\Apps\Peeper\peeper.exe");
         let q = quit.clone();
         f.rt.quit = Some(Box::new(move || q.store(true, Ordering::SeqCst)));
-        apply(
-            Effect::InstallUpdate(msi_on_disk(dir.path(), b"msi")),
-            &f.state,
-            &mut f.rt,
-        );
-        assert_eq!(launched.load(Ordering::SeqCst), 1);
+        let msi = msi_on_disk(dir.path(), b"msi");
+        apply(Effect::InstallUpdate(msi.clone()), &f.state, &mut f.rt);
+
+        let plans = plans.lock().unwrap();
+        assert_eq!(plans.len(), 1);
+        let plan = &plans[0];
+        assert_eq!(plan.msi, msi.path);
+        // The folder of the running exe wins over the registered one.
+        assert_eq!(plan.folder, PathBuf::from(r"D:\Apps\Peeper"));
+        assert_eq!(plan.wait_pid, std::process::id());
+        assert_eq!(plan.version.to_string(), "9.9.9");
+        assert!(plan.log.ends_with("update-9.9.9.log"));
+        assert!(plan.report.ends_with(r"updates\install-result.txt"));
         assert!(quit.load(Ordering::SeqCst));
     }
 
@@ -1562,12 +1683,8 @@ mod startup_update_tests {
     fn a_changed_installer_is_deleted_and_never_started() {
         let mut f = fixture();
         let dir = tempfile::tempdir().unwrap();
-        let launched = Arc::new(AtomicUsize::new(0));
-        let l = launched.clone();
-        f.rt.launch_installer = Arc::new(move |_| {
-            l.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        });
+        let launched = counting_helper(&mut f);
+        f.rt.msi = peeper_msi(None);
         let msi = msi_on_disk(dir.path(), b"msi");
         std::fs::write(&msi.path, b"MSI").unwrap();
         apply(Effect::InstallUpdate(msi.clone()), &f.state, &mut f.rt);
@@ -1580,12 +1697,34 @@ mod startup_update_tests {
     }
 
     #[test]
-    fn a_failed_installer_keeps_the_window_open_and_reports() {
+    fn another_product_is_never_installed() {
+        let mut f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let launched = counting_helper(&mut f);
+        f.rt.msi = Arc::new(FakeMsi {
+            name: "Other",
+            registered: None,
+        });
+        apply(
+            Effect::InstallUpdate(msi_on_disk(dir.path(), b"msi")),
+            &f.state,
+            &mut f.rt,
+        );
+        assert_eq!(launched.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            next_msg(&f),
+            Msg::UpdateInstallFailed(crate::update::UpdateError::WrongPackage)
+        ));
+    }
+
+    #[test]
+    fn a_helper_that_does_not_start_keeps_the_window_open_and_reports() {
         let mut f = fixture();
         let quit = Arc::new(AtomicBool::new(false));
         let q = quit.clone();
         f.rt.quit = Some(Box::new(move || q.store(true, Ordering::SeqCst)));
-        // The default launcher refuses.
+        f.rt.msi = peeper_msi(None);
+        // The default starter refuses.
         let dir = tempfile::tempdir().unwrap();
         apply(
             Effect::InstallUpdate(msi_on_disk(dir.path(), b"msi")),
@@ -1594,6 +1733,81 @@ mod startup_update_tests {
         );
         assert!(!quit.load(Ordering::SeqCst));
         assert!(matches!(next_msg(&f), Msg::UpdateInstallFailed(_)));
+    }
+
+    fn release(body: &[u8]) -> crate::update::Release {
+        let asset = |name: &str, size: u64| crate::update::Asset {
+            name: name.into(),
+            url: format!("https://example.invalid/{name}"),
+            size,
+        };
+        crate::update::Release {
+            version: crate::update::Version::parse("9.9.9").unwrap().0,
+            notes: String::new(),
+            page_url: String::new(),
+            msi: asset("Peeper-9.9.9-x64.msi", body.len() as u64),
+            sha256: asset("Peeper-9.9.9-x64.msi.sha256", 0),
+        }
+    }
+
+    fn served(r: &crate::update::Release, body: &[u8]) -> crate::update::fake::FakeHttp {
+        use sha2::Digest as _;
+        let sha = hex::encode(sha2::Sha256::digest(body));
+        crate::update::fake::FakeHttp::default()
+            .on(&r.msi.url, 200, body)
+            .on(&r.sha256.url, 200, sha.as_bytes())
+    }
+
+    #[test]
+    fn a_download_reports_progress_and_checks_the_package() {
+        let body = vec![7u8; 1000];
+        let r = release(&body);
+        let dir = tempfile::tempdir().unwrap();
+        let sent = std::sync::Mutex::new(Vec::new());
+        let got = download_update(
+            &served(&r, &body),
+            &*peeper_msi(None),
+            &r,
+            dir.path(),
+            &|m| sent.lock().unwrap().push(m),
+            &|_| {},
+        )
+        .unwrap();
+        assert!(got.path.ends_with("Peeper-9.9.9-x64.msi"));
+        let sent = sent.into_inner().unwrap();
+        // About one message per percent, ending with the full size.
+        assert!(!sent.is_empty() && sent.len() <= 101, "{}", sent.len());
+        assert!(matches!(sent.last(), Some(Msg::UpdateProgress(1000))));
+    }
+
+    #[test]
+    fn a_downloaded_package_of_another_product_is_deleted() {
+        let body = vec![7u8; 100];
+        let r = release(&body);
+        let dir = tempfile::tempdir().unwrap();
+        let other = FakeMsi {
+            name: "Other",
+            registered: None,
+        };
+        let got = download_update(&served(&r, &body), &other, &r, dir.path(), &|_| {}, &|_| {});
+        assert_eq!(got, Err(crate::update::UpdateError::WrongPackage));
+        assert!(!dir.path().join("Peeper-9.9.9-x64.msi").exists());
+    }
+
+    #[test]
+    fn the_check_reports_a_metered_connection() {
+        let mut f = fixture();
+        f.rt.http = Arc::new(Offline);
+        f.rt.metered = Arc::new(|| true);
+        apply(Effect::CheckUpdate(false), &f.state, &mut f.rt);
+        assert!(matches!(
+            next_msg(&f),
+            Msg::UpdateChecked {
+                manual: false,
+                metered: true,
+                ..
+            }
+        ));
     }
 }
 

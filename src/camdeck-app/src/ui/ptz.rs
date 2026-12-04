@@ -380,7 +380,7 @@ pub fn show(
         return msgs;
     }
 
-    let keys = if tile.keyboard && !ctx.egui_wants_keyboard_input() {
+    let keys = if tile.keyboard && !keyboard_blocked(state) && !ctx.egui_wants_keyboard_input() {
         keyboard(&ctx)
     } else {
         HeldKeys::default()
@@ -433,6 +433,12 @@ pub fn show(
     }
     ptz_state.speed = next_speed;
     msgs
+}
+
+/// Suppresses keyboard PTZ while a modal dialog or the alarm picture lightbox is open so arrow
+/// keys (for example lightbox previous/next) never pan a camera underneath.
+fn keyboard_blocked(state: &AppState) -> bool {
+    state.dialogs.open.is_some() || state.notifications.viewing_picture.is_some()
 }
 
 fn keyboard(ctx: &egui::Context) -> HeldKeys {
@@ -1347,5 +1353,93 @@ mod tests {
         );
         assert!(!ptz_state.tiles[&id].point_mode);
         assert!(ptz_state.tiles[&id].marker.is_none());
+    }
+
+    #[test]
+    fn keyboard_ptz_is_ignored_while_lightbox_or_modal_dialog_is_open() {
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::ids::AlarmId;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let id = DeviceId::bridge("ezviz", "FAKE0000001");
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let tile = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: true,
+            focused: false,
+            reveal: 1.0,
+            keyboard: true,
+            video_rect: None,
+            zoom: TileZoom::default(),
+            video_click: None,
+        };
+        let arrow_left = || egui::RawInput {
+            time: Some(1.0),
+            screen_rect: Some(tile_rect),
+            events: vec![egui::Event::Key {
+                key: egui::Key::ArrowLeft,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+
+        // 1. With lightbox open, ArrowLeft must not pan the camera.
+        state.notifications.viewing_picture = Some((id.clone(), AlarmId::new("a1"), None, Some(0)));
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ptz_state = PtzState::default();
+        let mut sent = Vec::new();
+        theme::run_headless(&ctx, arrow_left(), |ui| {
+            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+        });
+        assert!(
+            sent.is_empty(),
+            "PTZ keyboard must be suppressed while lightbox is open: {sent:?}"
+        );
+
+        // 2. With any modal dialog open, ArrowLeft must not pan the camera.
+        state.notifications.viewing_picture = None;
+        state.dialogs.open = Some(crate::state::Dialog::Settings);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ptz_state = PtzState::default();
+        sent.clear();
+        theme::run_headless(&ctx, arrow_left(), |ui| {
+            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+        });
+        assert!(
+            sent.is_empty(),
+            "PTZ keyboard must be suppressed while a modal dialog is open: {sent:?}"
+        );
+
+        // 3. With neither open, ArrowLeft pans as expected.
+        state.dialogs.open = None;
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ptz_state = PtzState::default();
+        sent.clear();
+        theme::run_headless(&ctx, arrow_left(), |ui| {
+            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+        });
+        assert!(
+            sent.iter()
+                .any(|m| matches!(m, Msg::Ptz(d, PtzCmd::Move(_)) if *d == id)),
+            "PTZ keyboard should pan when no lightbox or modal is open: {sent:?}"
+        );
     }
 }

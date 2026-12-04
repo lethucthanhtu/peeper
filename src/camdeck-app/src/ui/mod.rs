@@ -32,6 +32,7 @@ pub mod talk;
 pub mod theme;
 pub mod tile;
 pub mod titlebar;
+pub mod update_dialog;
 pub mod zoom;
 
 use std::collections::{HashMap, HashSet};
@@ -115,6 +116,7 @@ pub struct DialogsState {
     last_open: Option<Dialog>,
     pub settings: settings::SettingsState,
     pub about: about::AboutState,
+    pub update: update_dialog::UpdateDialogState,
     pub add_camera: add_camera::AddCameraState,
     pub bridges: bridges::BridgesState,
     pub import: import::ImportState,
@@ -142,6 +144,7 @@ impl DialogsState {
             match d {
                 Dialog::Settings => self.settings.request_focus(),
                 Dialog::About => self.about.request_focus(),
+                Dialog::Update => self.update.request_focus(),
                 Dialog::AddCamera => self.add_camera.request_focus(),
                 Dialog::Bridges => self.bridges.request_focus(),
                 Dialog::Import => self.import.request_focus(),
@@ -1138,29 +1141,44 @@ fn dialog(
             "settings",
             i18n::settings(),
         )
-        .widths(540.0, 720.0)
-        .default_size(720.0, 540.0)
+        .icon(Icon::Sliders)
+        .widths(540.0, 880.0)
+        .default_size(880.0, 640.0)
         .min_size(540.0, 400.0)
         .resizable(true)
-        .body_padding(false),
+        .body_padding(false)
+        .show_footer(false),
         Dialog::About => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "about")),
             "about",
             i18n::t(Key::AboutTitle),
         )
-        .widths(380.0, 520.0)
-        .default_size(460.0, 520.0)
-        .min_size(380.0, 360.0)
+        .icon(Icon::Info)
+        .widths(380.0, 460.0)
+        .default_size(440.0, 560.0)
+        .min_size(380.0, 420.0)
+        .resizable(true)
+        .show_footer(false),
+        Dialog::Update => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "update")),
+            "update",
+            i18n::t(Key::UpdateTitle),
+        )
+        .widths(420.0, 560.0)
+        .default_size(500.0, 430.0)
+        .min_size(420.0, 320.0)
         .resizable(true),
         Dialog::AddCamera => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "add_camera")),
             "add_camera",
             i18n::add_camera(),
         )
-        .widths(440.0, 560.0)
-        .default_size(560.0, 560.0)
-        .min_size(440.0, 380.0)
-        .resizable(true),
+        .icon(Icon::Plus)
+        .widths(500.0, 660.0)
+        .default_size(660.0, 612.0)
+        .min_size(500.0, 460.0)
+        .resizable(true)
+        .body_padding(false),
         Dialog::Import => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "import")),
             "import",
@@ -1225,10 +1243,7 @@ fn dialog(
                 spec,
                 &mut dialogs_state.settings,
                 |ui, mem| settings::show_body(ui, state, dialogs, mem),
-                |ui, _mem, mut body_msgs| {
-                    body_msgs.extend(settings::show_footer(ui));
-                    body_msgs
-                },
+                |_ui, _mem, body_msgs| body_msgs,
             );
             if let Some(m) = out.value {
                 msgs.extend(m);
@@ -1237,6 +1252,12 @@ fn dialog(
         }
         Dialog::About => {
             let (m, closed) = about::show(ctx, popups, spec, state, &mut dialogs_state.about);
+            msgs.extend(m);
+            closed
+        }
+        Dialog::Update => {
+            let (m, closed) =
+                update_dialog::show(ctx, popups, spec, state, &mut dialogs_state.update);
             msgs.extend(m);
             closed
         }

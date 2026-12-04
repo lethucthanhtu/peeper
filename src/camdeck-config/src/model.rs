@@ -75,21 +75,29 @@ impl Default for Config {
 }
 
 /// `[updates]`: the check for a newer Peeper (ADR-0024).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdatesConfig {
-    /// Check once a day after start-up.
+    /// Check at start-up and every six hours (ADR-0039).
     pub auto_check: bool,
+    /// Download a found update in the background so it is ready to install (ADR-0039).
+    pub auto_download: bool,
     /// Unix time of the last check that reached GitHub. Absent until one did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_check: Option<i64>,
+    /// The release the user chose to skip. Automatic checks stay quiet about it and older
+    /// ones; a newer release is offered again (ADR-0039).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
 }
 
 impl Default for UpdatesConfig {
     fn default() -> Self {
         UpdatesConfig {
             auto_check: true,
+            auto_download: true,
             last_check: None,
+            skipped: None,
         }
     }
 }
@@ -1008,11 +1016,14 @@ mod tests {
         let c: Config = toml::from_str("version = 1\n").unwrap();
         assert_eq!(c.updates, UpdatesConfig::default());
         assert!(c.updates.auto_check);
+        assert!(c.updates.auto_download);
         assert_eq!(c.updates.last_check, None);
 
         let mut c = Config::default();
         c.updates.auto_check = false;
+        c.updates.auto_download = false;
         c.updates.last_check = Some(1_796_000_000);
+        c.updates.skipped = Some("0.4.0".into());
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.updates, c.updates);
 
@@ -1020,6 +1031,7 @@ mod tests {
         let c: Config = toml::from_str("[updates]\nlast_check = 5\n").unwrap();
         assert!(c.updates.auto_check);
         assert_eq!(c.updates.last_check, Some(5));
+        assert_eq!(c.updates.skipped, None);
     }
 
     #[test]

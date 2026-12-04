@@ -56,23 +56,21 @@ notification bell.
 Use this for any camera that serves RTSP video on your network, including EZVIZ, Imou and
 Dahua cameras with LAN RTSP enabled.
 
-1. Click **Add camera**.
-2. Under **On network**, Peeper scans for cameras (WS-Discovery). The text **Scanning…**
-   shows while it works. Click **Rescan** to scan again. If nothing is found, you see **No
-   cameras found. Enter details below.**
-3. Click **Use** next to a camera you found to fill in the form, or fill it in by hand under
-   **Camera details**:
-
-   | Field | What to enter |
-   |-------|---------------|
-   | **Name** | A label for the tile, for example "Front door". |
-   | **IP address** | The camera's IP address or host name. Enter the address only, without `rtsp://` or a port. |
-   | **Brand** | **EZVIZ**, **Imou/Dahua** or a generic camera. The brand picks default RTSP paths and the user name. |
-   | **Password** (Optional) | See the table below. |
-
-4. Click **Test**. You see **Testing connection…**, then either **Connected.** with a short
-   summary, or **Connection failed:** with the reason.
-5. Click **Add**.
+1. Click **Add camera**. The 3-step wizard opens on **Choose method**:
+   - **Scan my network** (recommended default) discovers ONVIF/WS-Discovery cameras on your Wi-Fi/LAN.
+   - **Enter manually** lets you type an IP address or RTSP details directly.
+   - **Through a vendor bridge** opens **Accounts & bridges** for cloud-only cameras.
+   - **Import from file** opens the EZVIZ Studio profile importer.
+2. Click **Continue** to move to **Connect**:
+   - With **Scan my network**, Peeper scans automatically (**Rescan** runs it again) and lists
+     discovered cameras as selectable rows. Pick one to pre-fill the host, ONVIF port, brand and
+     name.
+   - Check or enter **IP address**, **Brand** (**EZVIZ**, **Imou/Dahua** or **Generic**),
+     **Username**, and **Password** (optional; use the eye button to show or hide what you type).
+   - Click **Test** to check the connection (**Testing connection…**, then **Connected.** with a
+     short summary or **Connection failed:** with the reason).
+3. Click **Continue** to move to **Finish**, review the summary, enter a clear **Name** for the
+   tile (for example "Front door"), and click **Add camera**.
 
 ### Which password does the camera need?
 
@@ -102,9 +100,9 @@ smaller tiles of larger grids.
 
 ### Edit or remove a camera
 
-Select a saved camera under **LAN cameras** in the Add camera dialog to open **Edit
-camera**. Use **Clear password** to delete the saved password. To take a camera off the grid
-without deleting it, use **Remove from grid** on its tile.
+Open **Manage saved LAN cameras** at the bottom of Step 1 in the Add camera wizard to edit or
+delete an existing LAN camera. Use **Clear password** inside **Edit camera** to delete its saved
+password. To take a camera off the grid without deleting it, use **Remove from grid** on its tile.
 
 ### Form errors
 
@@ -414,6 +412,10 @@ menu appears only when the camera reports an area.
   changes stay in the editor so that you can try again. **Cancel** closes the editor without
   saving.
 
+If Peeper cannot read the area, **Couldn't read the detection area** says why, for
+example "an area row is wider than the grid". The reason is also in `logs/bridge-ezviz.log`
+(the `motion area reply` line, with counts only); share that line when you report it.
+
 EZVIZ and Imou cameras can be edited. A LAN camera can only show its area ("This camera only
 lets Peeper read its area."), unless the same camera is also in a signed-in EZVIZ or Imou
 account; Peeper then edits it through that account.
@@ -434,11 +436,19 @@ Choose **Device** in the **More** menu to open the device sheet. It shows:
 Cameras that report events (motion, people, vehicles and so on) feed the notification
 centre.
 
-- Click the bell (**Notifications**) to open **Notification Center**. It lists events with a
-  picture where one exists. Use **Mark all as read** to clear the badge.
-- Filter by camera (**All cameras**) and by kind (**All kinds**).
-- Click **View picture** to see the event image. Click **Playback** to jump to the
-  recording around the event.
+- Click the bell (**Notifications**) to open the **Notifications** panel. Events are grouped by
+  day (**Today**, **Yesterday**, earlier dates) as rounded picture cards (with `HH:MM` timestamps
+  and an unread accent dot) or icon cards for pictureless events. Use **Mark all read** in the
+  header to clear the badge.
+- Filter quickly with the **All**, **People**, **Motion** and **System** chips, narrow to one
+  camera with the **Camera** menu, or pick a single event type (such as Doorbell or Offline) from
+  the **Kind** menu.
+- Click a card's picture or **View picture** to open the full-viewport **Picture Lightbox**.
+  Press `Esc` (or click the backdrop) to close, use `Left`/`Right` arrow keys or the side buttons
+  to step through pictures, click **Save picture** to save a copy to your snapshot folder, or
+  click **Play back** to jump to the recording.
+- Click the rest of a card or **Playback** to jump directly to the recording around the event.
+  Offline events offer **Reconnect**, and preset-schedule failures offer **Open schedule**.
 
 Events include **Motion detected**, **Person detected**, **Vehicle detected**, **Pet
 detected**, **Face detected**, **Line crossing**, **Area intrusion**, **PIR alarm**, **Sound
@@ -610,7 +620,8 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | **Gamepad** | See [Gamepad](#gamepad). | |
 | **Local detection** | See [Local detection](#local-detection). | |
 | **Start-up and updates** | **Start Peeper when I sign in to Windows** | Off by default. Starts Peeper when you sign in. It shows what Windows really has, so it changes back if something else removed the entry. |
-| | **Check for updates once a day** | On by default. See [About and updates](#about-and-updates). |
+| | **Check for updates automatically** | On by default. Checks at start and every 6 hours. See [About and updates](#about-and-updates). |
+| | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Allow AI agents (MCP)** | Off by default. Lets a connected AI app read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). |
@@ -629,20 +640,45 @@ with email, website and GitHub links that open in your browser), the licence
 (MIT OR Apache-2.0) and the third-party notices (`THIRD_PARTY_NOTICES.md`, next to
 `peeper.exe`).
 
-**Check for updates** asks GitHub for the newest release of Peeper. Peeper also does this
-once a day after it starts when **Check for updates once a day** is on; that automatic check
-says nothing unless a newer version exists, and then shows a notice.
+**Check for updates** asks GitHub for the newest release of Peeper. When **Check for updates
+automatically** is on, Peeper also checks when it starts and every 6 hours; that automatic check
+says nothing unless a newer version exists.
+
+When an automatic check finds a newer version and **Download updates in the background** is on,
+Peeper downloads the installer into `<data folder>\updates` without asking. It does not do this
+in [Eco mode](#eco-mode) or on a metered connection (a phone hotspot or a data plan); then it
+shows a notice and you download it from the update dialog. An interrupted download carries on
+where it stopped. Before Peeper keeps the file it checks the SHA-256 published with the release
+and that the file is a Peeper installer; anything else is deleted.
+
+When the download is ready, a notice, a dot on the **About** button and a Windows notification
+say **Peeper X.Y.Z is ready to install**. Click any of them to open the update dialog: it shows
+your current version, the installer size, what's new, the download progress and these
+choices.
+
+- **Install and restart** closes Peeper (cameras and cloud connections stop cleanly), installs
+  the update silently into the folder Peeper runs from and starts Peeper again. Your data and
+  settings stay. If the install fails, Windows puts the old version back, Peeper starts again
+  and tells you the error code and where the install log is (`<data folder>\logs`).
+- **Later** closes the dialog. The update waits until you install it.
+- **Skip this version** closes the dialog and forgets this update. Peeper does not remind you
+  about it again and tells you only when a newer version comes out. **Check for updates** in
+  **About** still shows it if you change your mind.
+
+A developer build (one built from the source code) never installs updates by itself. Its update
+dialog says so and has a **Download** link to the release page instead.
+
+The results of a manual check:
 
 - **Peeper is up to date.** You have the newest version.
 - **Peeper X.Y.Z is available.** Read **What's new**, then press **Download and install**.
-  Peeper downloads the installer into `<data folder>\updates`, checks its size and SHA-256,
-  starts it and closes so the installer can replace the program. Your data stays.
-  If the checksum does not match, Peeper deletes the file and tells you.
+  Peeper downloads and checks the installer, then installs it as above.
 - **Cannot reach GitHub / GitHub is limiting requests / No release has been published yet.**
   Nothing changed. Try again later.
 
 Peeper only talks to the GitHub releases of its own project, over HTTPS. Prereleases and drafts
-are ignored. Nothing installs unless you press the button.
+are ignored. Nothing installs unless you press the button. A copy of Peeper you copied by hand
+(without the installer) is updated in its own folder the same way.
 
 ## Where Peeper keeps your data
 All state lives in one data folder:

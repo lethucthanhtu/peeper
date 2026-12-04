@@ -102,6 +102,17 @@ pub struct Palette {
     pub scrim_soft: Color32,
     /// Translucent main-window backdrop while a modal popup is open.
     pub scrim_modal: Color32,
+    /// Full-viewport dark backdrop behind the picture lightbox.
+    pub scrim_lightbox: Color32,
+    /// Translucent button fills inside the dark picture lightbox.
+    pub lightbox_btn_bg: Color32,
+    pub lightbox_btn_hover: Color32,
+    /// Muted caption text inside the dark picture lightbox.
+    pub lightbox_sub: Color32,
+    /// Placeholder living-room scene colours for the mini tile in Settings > Appearance.
+    pub preview_wall: Color32,
+    pub preview_floor: Color32,
+    pub preview_sofa: Color32,
     /// Toggle switch off-state track and circular thumb.
     pub toggle_off: Color32,
     pub toggle_knob: Color32,
@@ -169,7 +180,14 @@ pub const DARK: Palette = Palette {
 
     scrim: Color32::from_black_alpha(176),
     scrim_soft: Color32::from_black_alpha(140),
-    scrim_modal: Color32::from_black_alpha(112),
+    scrim_modal: Color32::from_black_alpha(140),
+    scrim_lightbox: Color32::from_rgba_premultiplied(2, 2, 3, 236),
+    lightbox_btn_bg: Color32::from_rgba_premultiplied(36, 36, 36, 36),
+    lightbox_btn_hover: Color32::from_rgba_premultiplied(62, 62, 62, 62),
+    lightbox_sub: Color32::from_rgb(215, 219, 225),
+    preview_wall: Color32::from_rgb(186, 168, 140),
+    preview_floor: Color32::from_rgb(138, 118, 92),
+    preview_sofa: Color32::from_rgb(92, 108, 128),
     toggle_off: Color32::from_rgb(58, 66, 78),
     toggle_knob: Color32::WHITE,
     pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
@@ -235,7 +253,14 @@ pub const LIGHT: Palette = Palette {
 
     scrim: Color32::from_black_alpha(176),
     scrim_soft: Color32::from_black_alpha(140),
-    scrim_modal: Color32::from_rgba_premultiplied(4, 6, 10, 62),
+    scrim_modal: Color32::from_black_alpha(120),
+    scrim_lightbox: Color32::from_rgba_premultiplied(2, 2, 3, 236),
+    lightbox_btn_bg: Color32::from_rgba_premultiplied(36, 36, 36, 36),
+    lightbox_btn_hover: Color32::from_rgba_premultiplied(62, 62, 62, 62),
+    lightbox_sub: Color32::from_rgb(215, 219, 225),
+    preview_wall: Color32::from_rgb(186, 168, 140),
+    preview_floor: Color32::from_rgb(138, 118, 92),
+    preview_sofa: Color32::from_rgb(92, 108, 128),
     toggle_off: Color32::from_rgb(197, 205, 216),
     toggle_knob: Color32::WHITE,
     pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
@@ -686,8 +711,8 @@ pub mod size {
     pub const ICON_BUTTON: f32 = 30.0;
     pub const DIALOG_BUTTON_H: f32 = 32.0;
     pub const DIALOG_BUTTON_MIN_W: f32 = 76.0;
-    pub const POPUP_HEADER_H: f32 = 44.0;
-    pub const SETTINGS_NAV_W: f32 = 184.0;
+    pub const POPUP_HEADER_H: f32 = 48.0;
+    pub const SETTINGS_NAV_W: f32 = 216.0;
     pub const TOGGLE_W: f32 = 36.0;
     pub const TOGGLE_H: f32 = 20.0;
     /// Round accent swatch in Settings; above the 24 px minimum target.
@@ -908,7 +933,7 @@ pub fn settings_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R
     egui::Frame::new()
         .fill(p.bg_card)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(radius::CARD)
+        .corner_radius(radius::MODAL)
         .inner_margin(Margin::symmetric(14, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1039,7 +1064,7 @@ pub fn toggle_row(
     settings_row(ui, label, subtitle, |ui| toggle_switch(ui, checked, label))
 }
 
-/// One pill navigation item in the left rail of the Settings dialog.
+/// One pill navigation item in the left rail of the Settings dialog (Hearth style).
 pub fn nav_item(
     ui: &mut egui::Ui,
     icon: Option<super::icons::Icon>,
@@ -1047,15 +1072,15 @@ pub fn nav_item(
     selected: bool,
 ) -> egui::Response {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 38.0), egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
     if ui.is_rect_visible(rect) {
         let p = palette();
         let r = CornerRadius::same(radius::CONTROL);
         if selected {
-            ui.painter().rect_filled(rect, r, p.bg_active);
+            ui.painter().rect_filled(rect, r, p.accent_soft);
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, r, p.bg_hover);
+            ui.painter().rect_filled(rect, r, p.bg_active);
         }
         paint_focus_ring(ui, &resp, radius::CONTROL);
 
@@ -1068,15 +1093,17 @@ pub fn nav_item(
                 p.text_muted
             };
             let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.left() + 18.0, rect.center().y),
-                egui::vec2(15.0, 15.0),
+                egui::pos2(rect.left() + 20.0, rect.center().y),
+                egui::vec2(16.0, 16.0),
             );
             super::icons::paint(ui.painter(), icon_rect, ic, icon_fg);
-            rect.left() + 34.0
+            rect.left() + 38.0
         } else {
             rect.left() + 12.0
         };
-        let label_fg = if selected || resp.hovered() {
+        let label_fg = if selected {
+            p.accent
+        } else if resp.hovered() {
             p.text
         } else {
             p.text_muted
@@ -1094,6 +1121,501 @@ pub fn nav_item(
         if truncated {
             return resp.on_hover_text(label);
         }
+    }
+    resp
+}
+
+/// Interactive Hearth pill chip (filter bars, selectable tags).
+pub fn chip(
+    ui: &mut egui::Ui,
+    icon: Option<super::icons::Icon>,
+    label: &str,
+    active: bool,
+) -> egui::Response {
+    let p = palette();
+    let fg = if active { p.accent } else { p.text };
+    let font_id = font(text::BODY_SM);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font_id, fg);
+    let icon_w = if icon.is_some() { 14.0 + 5.0 } else { 0.0 };
+    let pad_x = 11.0;
+    let w = (pad_x * 2.0 + icon_w + galley.size().x).ceil();
+    let h = 28.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+    if ui.is_rect_visible(rect) {
+        let r = CornerRadius::same(radius::PILL);
+        let bg = if active {
+            p.accent_soft
+        } else if resp.hovered() {
+            p.bg_active
+        } else {
+            p.bg_rail
+        };
+        ui.painter().rect_filled(rect, r, bg);
+        if !active {
+            ui.painter().rect_stroke(
+                rect,
+                r,
+                Stroke::new(1.0, p.border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let mut x = rect.left() + pad_x;
+        if let Some(ic) = icon {
+            let ic_rect = egui::Rect::from_center_size(
+                egui::pos2(x + 7.0, rect.center().y),
+                egui::vec2(14.0, 14.0),
+            );
+            super::icons::paint(ui.painter(), ic_rect, ic, fg);
+            x += 19.0;
+        }
+        let text_pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text_pos, galley, fg);
+        paint_focus_ring(ui, &resp, radius::PILL);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Non-interactive Hearth pill badge (About status / credits, Recommended chip, preview chip).
+pub fn static_chip(
+    ui: &mut egui::Ui,
+    icon: Option<super::icons::Icon>,
+    label: &str,
+    accent: bool,
+) -> egui::Response {
+    let p = palette();
+    let fg = if accent { p.accent } else { p.text };
+    let font_id = font(text::BODY_SM);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font_id, fg);
+    let icon_w = if icon.is_some() { 13.0 + 5.0 } else { 0.0 };
+    let pad_x = 10.0;
+    let w = (pad_x * 2.0 + icon_w + galley.size().x).ceil();
+    let h = 26.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let r = CornerRadius::same(radius::PILL);
+        let bg = if accent { p.accent_soft } else { p.bg_rail };
+        ui.painter().rect_filled(rect, r, bg);
+        if !accent {
+            ui.painter().rect_stroke(
+                rect,
+                r,
+                Stroke::new(1.0, p.border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let mut x = rect.left() + pad_x;
+        if let Some(ic) = icon {
+            let ic_rect = egui::Rect::from_center_size(
+                egui::pos2(x + 6.5, rect.center().y),
+                egui::vec2(13.0, 13.0),
+            );
+            super::icons::paint(ui.painter(), ic_rect, ic, fg);
+            x += 18.0;
+        }
+        let text_pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text_pos, galley, fg);
+    }
+    resp
+}
+
+/// Hearth button with an optional leading vector icon and consistent styling across Primary,
+/// Secondary, Ghost (accent text + soft hover) and Danger variants.
+pub fn icon_text_button(
+    ui: &mut egui::Ui,
+    kind: ButtonKind,
+    icon: Option<super::icons::Icon>,
+    label: &str,
+    small: bool,
+    enabled: bool,
+) -> egui::Response {
+    let p = palette();
+    let font_id = font(if small { text::BODY_SM } else { text::BODY });
+    let h = if small { 28.0 } else { 34.0 };
+    let pad_x = if small { 10.0 } else { 14.0 };
+    let ic_side = if small { 14.0 } else { 15.0 };
+    let fg_base = match kind {
+        ButtonKind::Primary => p.on_accent,
+        ButtonKind::Secondary => p.text,
+        ButtonKind::Ghost => p.accent,
+        ButtonKind::Danger => p.danger,
+    };
+    let fg = if enabled { fg_base } else { p.text_faint };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font_id, fg);
+    let icon_w = if icon.is_some() { ic_side + 6.0 } else { 0.0 };
+    let w = (pad_x * 2.0 + icon_w + galley.size().x).ceil();
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if ui.is_rect_visible(rect) {
+        let r = CornerRadius::same(radius::CONTROL);
+        let (bg, stroke) = match kind {
+            ButtonKind::Primary => {
+                let fill = if !enabled {
+                    p.bg_hover
+                } else if resp.hovered() {
+                    p.accent_fill_hover
+                } else {
+                    p.accent_fill
+                };
+                (fill, Stroke::NONE)
+            }
+            ButtonKind::Secondary => {
+                let fill = if !enabled {
+                    p.bg_rail
+                } else if resp.is_pointer_button_down_on() {
+                    p.bg_active
+                } else if resp.hovered() {
+                    p.bg_rail
+                } else {
+                    p.bg_active
+                };
+                (fill, Stroke::new(1.0, p.border))
+            }
+            ButtonKind::Ghost => {
+                let fill = if enabled && resp.hovered() {
+                    p.accent_soft
+                } else {
+                    p.transparent
+                };
+                (fill, Stroke::NONE)
+            }
+            ButtonKind::Danger => {
+                let fill = if enabled && resp.hovered() {
+                    p.danger_bg
+                } else {
+                    p.transparent
+                };
+                let edge = if enabled { p.danger } else { p.border };
+                (fill, Stroke::new(1.0, edge))
+            }
+        };
+        ui.painter().rect_filled(rect, r, bg);
+        if stroke != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(rect, r, stroke, egui::StrokeKind::Inside);
+        }
+        let mut x = rect.left() + pad_x;
+        if let Some(ic) = icon {
+            let ic_rect = egui::Rect::from_center_size(
+                egui::pos2(x + ic_side / 2.0, rect.center().y),
+                egui::vec2(ic_side, ic_side),
+            );
+            super::icons::paint(ui.painter(), ic_rect, ic, fg);
+            x += ic_side + 6.0;
+        }
+        let text_pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text_pos, galley, fg);
+        paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Measures the total width of a Hearth [`segmented_control`] for layout-fit decisions.
+pub fn segmented_width(ui: &egui::Ui, options: &[(Option<super::icons::Icon>, &str)]) -> f32 {
+    let font_id = font(text::BODY_SM);
+    let inner: f32 = options
+        .iter()
+        .map(|(ic, lbl)| {
+            let g = ui
+                .painter()
+                .layout_no_wrap((*lbl).to_owned(), font_id.clone(), Color32::WHITE);
+            let ic_w = if ic.is_some() { 13.0 + 5.0 } else { 0.0 };
+            (22.0 + ic_w + g.size().x).ceil()
+        })
+        .sum();
+    let gaps = 2.0 * options.len().saturating_sub(1) as f32;
+    inner + gaps + 6.0
+}
+
+/// Hearth segmented radio control: rounded `bg_rail` pill container with a raised `bg_panel`
+/// active segment. Always lays segments left-to-right so Tab order equals reading order.
+pub fn segmented_control<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    current: Option<T>,
+    options: &[(T, Option<super::icons::Icon>, &str)],
+) -> Option<T> {
+    let p = palette();
+    let mut picked = None;
+    let total_w = segmented_width(
+        ui,
+        &options
+            .iter()
+            .map(|(_, ic, lbl)| (*ic, *lbl))
+            .collect::<Vec<_>>(),
+    );
+    ui.push_id(id, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(total_w, 34.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                egui::Frame::new()
+                    .fill(p.bg_rail)
+                    .stroke(Stroke::new(1.0, p.border))
+                    .corner_radius(radius::CONTROL)
+                    .inner_margin(Margin::same(2))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let font_id = font(text::BODY_SM);
+                        for &(val, icon, label) in options {
+                            let active = current == Some(val);
+                            let fg = if active { p.text } else { p.text_muted };
+                            let galley =
+                                ui.painter()
+                                    .layout_no_wrap(label.to_owned(), font_id.clone(), fg);
+                            let ic_w = if icon.is_some() { 13.0 + 5.0 } else { 0.0 };
+                            let w = (22.0 + ic_w + galley.size().x).ceil();
+                            let (rect, resp) =
+                                ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::RadioButton,
+                                    ui.is_enabled(),
+                                    active,
+                                    label,
+                                )
+                            });
+                            if ui.is_rect_visible(rect) {
+                                let seg_r = CornerRadius::same(radius::CONTROL.saturating_sub(2));
+                                if active {
+                                    ui.painter().rect_filled(rect, seg_r, p.bg_panel);
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        seg_r,
+                                        Stroke::new(1.0, p.border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                } else if resp.hovered() && ui.is_enabled() {
+                                    ui.painter().rect_filled(rect, seg_r, p.bg_active);
+                                }
+                                let mut x = rect.left() + 11.0;
+                                if let Some(ic) = icon {
+                                    let ic_rect = egui::Rect::from_center_size(
+                                        egui::pos2(x + 6.5, rect.center().y),
+                                        egui::vec2(13.0, 13.0),
+                                    );
+                                    super::icons::paint(ui.painter(), ic_rect, ic, fg);
+                                    x += 18.0;
+                                }
+                                let text_pos =
+                                    egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+                                ui.painter().galley(text_pos, galley, fg);
+                                paint_focus_ring(ui, &resp, radius::CONTROL.saturating_sub(2));
+                            }
+                            if resp.clicked() && !active {
+                                picked = Some(val);
+                            }
+                        }
+                    });
+            },
+        );
+    });
+    picked
+}
+
+/// Hearth labelled accent swatch (30 px circle + outer selection ring + short caption below).
+/// Keyboard-focusable and named for screen readers; selection uses both an outer ring and a check
+/// mark so it never relies on colour alone.
+pub fn accent_swatch_labeled(
+    ui: &mut egui::Ui,
+    pref: AccentPref,
+    selected: bool,
+    short_label: &str,
+    full_name: &str,
+) -> egui::Response {
+    let p = palette();
+    let font_id = font(text::CAPTION);
+    let label_fg = if selected { p.text } else { p.text_muted };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(short_label.to_owned(), font_id, label_fg);
+    let circle_box = 36.0;
+    let w = galley.size().x.max(circle_box).ceil();
+    let h = circle_box + 4.0 + galley.size().y;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, full_name)
+    });
+    let resp = resp.on_hover_text(full_name);
+    if ui.is_rect_visible(rect) {
+        let fill = accent_preview(pref, current_mode());
+        let c = egui::pos2(rect.center().x, rect.top() + circle_box / 2.0);
+        let r = 14.0;
+        let painter = ui.painter();
+        if selected {
+            painter.circle_stroke(c, r + 3.0, Stroke::new(2.0, fill));
+            painter.circle_stroke(c, r + 1.0, Stroke::new(2.0, p.bg_panel));
+        }
+        painter.circle_filled(c, if resp.hovered() { r + 0.8 } else { r }, fill);
+        painter.circle_stroke(c, r, Stroke::new(1.0, p.border_strong));
+        let mark = if contrast(Color32::WHITE, fill) >= contrast(Color32::BLACK, fill) {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        if pref == AccentPref::Windows {
+            painter.circle_stroke(c, r * 0.48, Stroke::new(1.5, mark));
+        }
+        if selected {
+            let tick = [
+                c + egui::vec2(-r * 0.36, 0.0),
+                c + egui::vec2(-r * 0.08, r * 0.30),
+                c + egui::vec2(r * 0.40, -r * 0.28),
+            ];
+            painter.line(tick.to_vec(), Stroke::new(2.0, mark));
+        }
+        let text_pos = egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.top() + circle_box + 3.0,
+        );
+        painter.galley(text_pos, galley, label_fg);
+        paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Live Hearth accent preview box shown beneath the swatches in Settings > Appearance:
+/// mini living-room tile with a 3 px accent ring, primary Save button, secondary Cancel button,
+/// Selected chip, active toggle switch, and muted caption.
+pub fn accent_preview_box(
+    ui: &mut egui::Ui,
+    save_label: &str,
+    cancel_label: &str,
+    selected_label: &str,
+    note: &str,
+) {
+    let p = palette();
+    egui::Frame::new()
+        .fill(p.bg_rail)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+                // Mini tile with 3 px accent selection ring.
+                let (tile_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(88.0, 50.0), egui::Sense::hover());
+                let painter = ui.painter();
+                let tr = CornerRadius::same(radius::TILE);
+                painter.rect_filled(tile_rect, tr, p.preview_wall);
+                let floor = egui::Rect::from_min_max(
+                    egui::pos2(
+                        tile_rect.left(),
+                        tile_rect.top() + tile_rect.height() * 0.66,
+                    ),
+                    tile_rect.max,
+                );
+                painter.rect_filled(
+                    floor,
+                    CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: radius::TILE,
+                        se: radius::TILE,
+                    },
+                    p.preview_floor,
+                );
+                let sofa = egui::Rect::from_min_max(
+                    egui::pos2(tile_rect.left() + 14.0, tile_rect.top() + 20.0),
+                    egui::pos2(tile_rect.right() - 22.0, tile_rect.top() + 38.0),
+                );
+                painter.rect_filled(sofa, 4.0, p.preview_sofa);
+                painter.rect_stroke(
+                    tile_rect,
+                    tr,
+                    Stroke::new(3.0, p.accent),
+                    egui::StrokeKind::Inside,
+                );
+
+                // Preview Save (primary), Cancel (secondary), Selected chip, ON switch.
+                let _ = preview_pill_button(ui, true, save_label);
+                let _ = preview_pill_button(ui, false, cancel_label);
+                static_chip(ui, Some(super::icons::Icon::Check), selected_label, true);
+                let (sw_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(size::TOGGLE_W, size::TOGGLE_H),
+                    egui::Sense::hover(),
+                );
+                let sw_r = sw_rect.height() * 0.5;
+                ui.painter().rect_filled(sw_rect, sw_r, p.accent_fill);
+                let knob_r = (sw_rect.height() - 6.0) * 0.5;
+                ui.painter().circle_filled(
+                    egui::pos2(sw_rect.right() - 3.0 - knob_r, sw_rect.center().y),
+                    knob_r,
+                    p.on_accent,
+                );
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(note)
+                    .font(font(text::CAPTION))
+                    .color(p.text_muted),
+            );
+        });
+}
+
+fn preview_pill_button(ui: &mut egui::Ui, primary: bool, label: &str) -> egui::Response {
+    let p = palette();
+    let fg = if primary { p.on_accent } else { p.text };
+    let bg = if primary { p.accent_fill } else { p.bg_active };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font(text::BODY_SM), fg);
+    let w = (galley.size().x + 22.0).ceil();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let r = CornerRadius::same(radius::CONTROL);
+        ui.painter().rect_filled(rect, r, bg);
+        if !primary {
+            ui.painter().rect_stroke(
+                rect,
+                r,
+                Stroke::new(1.0, p.border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let pos = egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(pos, galley, fg);
+    }
+    resp
+}
+
+/// Monospace keycap badge (used in Settings > Gamepad mapping grid).
+pub fn kbd_cap(ui: &mut egui::Ui, text: &str, min_w: f32) -> egui::Response {
+    let p = palette();
+    let font_id = FontId::new(text::CAPTION, FontFamily::Monospace);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font_id, p.text);
+    let w = (galley.size().x + 14.0).max(min_w).ceil();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let r = CornerRadius::same(radius::SM);
+        ui.painter().rect_filled(rect, r, p.bg_active);
+        ui.painter().rect_stroke(
+            rect,
+            r,
+            Stroke::new(1.0, p.border),
+            egui::StrokeKind::Inside,
+        );
+        let pos = egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(pos, galley, p.text);
     }
     resp
 }

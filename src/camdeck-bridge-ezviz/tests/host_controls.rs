@@ -430,9 +430,15 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
         })
         .collect();
     assert_eq!(restores.len(), before + 2);
+    let canonical = stored
+        .rows
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     assert_eq!(
         restores.last().unwrap(),
-        &stored.raw,
+        &canonical,
         "the last write restores the original area"
     );
 
@@ -448,8 +454,8 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
     );
     assert_eq!(writes(&api), before + 2, "the restore was attempted");
     assert_eq!(
-        api.motion_area_state("FAKE0000001").unwrap().raw,
-        stored.raw
+        api.motion_area_state("FAKE0000001").unwrap().rows,
+        stored.rows
     );
 
     // A failing read means no write at all.
@@ -457,4 +463,53 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
     api.fail_controls("2003");
     assert!(areas.set(want).await.is_err());
     assert_eq!(writes(&api), before);
+
+    // An unreadable area reaches the app with its reason as the vendor code (§8.1).
+    api.fail_controls("area:maskTooWide");
+    assert!(matches!(
+        areas.get().await,
+        Err(Error::Vendor { code, .. }) if code == "area:maskTooWide"
+    ));
+}
+
+#[tokio::test]
+async fn a_failed_re_read_after_an_area_write_restores_the_old_area() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, _fixed) = signed_in(&api, root.path()).await;
+    let areas = ptz.detection_area().expect("the PTZ camera has an area");
+    let stored = api.motion_area_state("FAKE0000001").unwrap();
+    let canonical = stored
+        .rows
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut want = areas.get().await.unwrap();
+    want.fill(false);
+
+    // An unreadable re-read and a failing one both end with the old area written back.
+    for code in ["area:maskCount", "2009"] {
+        api.fail_area_reads_after(1, code);
+        let err = areas.set(want.clone()).await.unwrap_err();
+        assert!(err.to_string().contains("could not be read back"), "{err}");
+        let last_write = api
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                FakeCall::SetMotionArea { area, .. } => Some(area.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            last_write, canonical,
+            "{code}: the old area was written back"
+        );
+        assert_eq!(
+            api.motion_area_state("FAKE0000001").unwrap().rows,
+            stored.rows,
+            "{code}"
+        );
+    }
 }

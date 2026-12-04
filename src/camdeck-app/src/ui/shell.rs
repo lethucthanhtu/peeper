@@ -127,19 +127,44 @@ pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) ->
         if gear.clicked() {
             msgs.push(Msg::OpenSettings);
         }
+        // A found or downloaded update badges the about button, which then opens it.
+        let pending = update_pending(state);
         let about = rail_button(
             ui,
             Icon::Info,
-            i18n::t(Key::AboutTitle),
-            matches!(open, Some(Dialog::About)),
-            0,
+            if pending {
+                i18n::t(Key::UpdateView)
+            } else {
+                i18n::t(Key::AboutTitle)
+            },
+            matches!(open, Some(Dialog::About | Dialog::Update)),
+            usize::from(pending),
             true,
         );
         if about.clicked() {
-            msgs.push(Msg::OpenAbout);
+            msgs.push(about_button_msg(state));
         }
     });
     msgs
+}
+
+/// Whether an update waits for the user: found, downloading in the background or ready.
+pub fn update_pending(state: &AppState) -> bool {
+    matches!(
+        state.update,
+        crate::state::UpdateStatus::Available(_)
+            | crate::state::UpdateStatus::Ready(..)
+            | crate::state::UpdateStatus::Downloading { install: false, .. }
+    )
+}
+
+/// The about button opens the update dialog while an update waits, About otherwise.
+pub fn about_button_msg(state: &AppState) -> Msg {
+    if update_pending(state) {
+        Msg::OpenUpdate
+    } else {
+        Msg::OpenAbout
+    }
 }
 
 /// One rail button: icon on a rounded square; the active one is tinted and carries a mark, so it
@@ -732,6 +757,36 @@ pub(crate) mod tests {
             ..GridLayout::default()
         };
         AppState::new(&dir, &cfg, layout)
+    }
+
+    #[test]
+    fn the_about_button_opens_a_waiting_update() {
+        use crate::state::UpdateStatus;
+        use crate::update::{Asset, Release, Version};
+        let asset = |name: &str| Asset {
+            name: name.into(),
+            url: format!("https://example.invalid/{name}"),
+            size: 1,
+        };
+        let release = Release {
+            version: Version::parse("9.9.9").unwrap().0,
+            notes: String::new(),
+            page_url: String::new(),
+            msi: asset("Peeper-9.9.9-x64.msi"),
+            sha256: asset("Peeper-9.9.9-x64.msi.sha256"),
+        };
+        let mut st = state_with(&[], false);
+        assert!(!update_pending(&st));
+        assert!(matches!(about_button_msg(&st), Msg::OpenAbout));
+        st.update = UpdateStatus::Available(release.clone());
+        assert!(matches!(about_button_msg(&st), Msg::OpenUpdate));
+        st.update = UpdateStatus::Downloading {
+            release,
+            done: 0,
+            install: true,
+        };
+        // An install the user started shows in the dialog, not as a badge.
+        assert!(!update_pending(&st));
     }
 
     /// Runs `f` in a child of `ui` that is confined to `rect`, like a panel of `draw`.

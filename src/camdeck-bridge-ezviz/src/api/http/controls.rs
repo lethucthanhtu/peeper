@@ -7,8 +7,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::super::wire::{
-    SwitchList, decode_json_object, feature_video_section, parse_motion_area, parse_sensitivity,
-    status_optionals, support_ext_has, value_as_bool, value_as_i64,
+    SwitchList, decode_json_object, describe_shape, feature_video_section, meta_code,
+    motion_area_stats, parse_motion_area, parse_sensitivity, status_optionals, support_ext_has,
+    value_as_bool, value_as_i64,
 };
 use super::{HttpApi, MAX_PAGES, Reply, unreadable, valid_serial};
 use crate::api::http::map_code;
@@ -324,7 +325,36 @@ impl HttpApi {
             }
             Err(e) => return Err(e),
         };
-        parse_motion_area(&reply.body).ok_or_else(|| unreadable("motion area", &reply))
+        // Counts only (grid size, mask count and width, character classes), never the
+        // area itself: enough to tell which check refuses a reply (ADR-0027).
+        let shape = describe_shape(&reply.body);
+        let code = meta_code(&reply.body);
+        crate::log::log(
+            "info",
+            "motion area reply",
+            json!({
+                "httpStatus": reply.status.as_u16(),
+                "code": code,
+                "shape": shape,
+                "stats": motion_area_stats(&reply.body),
+            }),
+        );
+        parse_motion_area(&reply.body).map_err(|issue| {
+            crate::log::log(
+                "warn",
+                "unreadable cloud response",
+                json!({
+                    "call": "motion area",
+                    "httpStatus": reply.status.as_u16(),
+                    "code": code,
+                    "shape": shape,
+                    "issue": issue.vendor_code(),
+                }),
+            );
+            ApiError::Vendor {
+                code: issue.vendor_code().into(),
+            }
+        })
     }
 
     /// `POST /api/device/configMotionDetectArea` (form `subSerial`, `channelNo`, `area`).
