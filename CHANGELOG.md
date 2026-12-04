@@ -66,6 +66,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spilling out of it.
 - `scripts\package.ps1` now copies the FFmpeg DLLs next to `peeper.exe`, so a packaged build
   starts instead of failing with "avcodec-63.dll was not found". A missing DLL stops the script.
+- EZVIZ detection area and sensitivity reads. The bridge answered `unreadable motion area
+  response` and `unreadable sensitivity response`, so the area overlay and the quick controls
+  could not read the camera. The parsers now accept the reply shapes seen in the wild (body or
+  wrapper such as `data` or `result`, alternative key names, numbers sent as strings, the area
+  as a string or a list of masks). They still refuse an area that does not fit its grid. This
+  is best-effort: the real reply shape could not be proven offline. When a read still fails,
+  the bridge log has a warn line with the HTTP status, the vendor code and the key names and
+  JSON types of the reply (never a value), so the next fix needs no guessing.
+- EZVIZ notification pictures that always failed with "vendor error". The picture fetch now
+  follows redirects (plain, over https, never with the session header), upgrades an `http` picture
+  URL to `https`, opens a framed multi-image envelope, ignores bytes after the image and no
+  longer blames the wrong key for a damaged picture. Best-effort: the real cause could not be
+  proven offline. A failed picture now logs a warn `alarm picture failed` with the stage, HTTP
+  status, content type, size and body kind (never the URL, the key or the bytes).
+- The EZVIZ bridge log stayed empty after an in-place upgrade. The cause could not be proven
+  from code (the writer is unchanged since 0.2.1). The most likely one is the daily 10 MB cap
+  of the log file, which the per-request debug lines used up while the writer went silent, or
+  one write error that stopped the writer for good. Fixed on every side: bridges now honour the
+  `logLevel` the app sends (default info), so the per-request lines no longer fill the cap; the
+  app writes a warn line in `camdeck.<date>.log` when a bridge log reaches its daily limit or
+  cannot be written; the writer tries again every 30 s after a write error instead of giving
+  up; and each bridge writes one `bridge started` line per start.
 
 ## [0.2.1] - 2026-12-04
 

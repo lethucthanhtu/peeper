@@ -92,6 +92,13 @@ fn main() -> ExitCode {
     };
 
     rt.block_on(async {
+        // One line per start, so a missing line in the bridge log means the log is not being
+        // written (the host warns in the app log when that happens), not that nothing ran.
+        log(
+            "info",
+            "bridge started",
+            json!({ "version": env!("CARGO_PKG_VERSION"), "fake": args.fake }),
+        );
         let api = match build_api(&args) {
             Ok(api) => api,
             Err(e) => {

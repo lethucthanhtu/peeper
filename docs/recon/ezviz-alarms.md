@@ -272,6 +272,14 @@ the real response will confirm or correct this on the owner's first live run).
   key = verification code zero-padded or truncated to 16 bytes), per pyEzvizApi. The bridge
   checks the hash first, so a wrong code is reported as `EncryptionKeyWrong` without guessing.
   Verified with fake codes only; the real cloud has not been exercised.
+- The first release failed every real picture with "vendor error", so the fetch is now more
+  tolerant (best-effort, the real cause is not proven): it follows a few redirects (each hop
+  is fetched plainly, without the session header, over `https` to a public host only),
+  upgrades an `http` URL to `https`, opens a `mutichhikpic` framed multi-image body (first
+  image) and ignores bytes after the image. A failure logs a warn `alarm picture failed` with
+  the stage (`url`, `fetch`, `status`, `body` or `decrypt`), the HTTP status, the content
+  type, the size, the redirect count and the body kind. It never logs the URL (signed token),
+  the key or any bytes.
 
 ## 5. Explicitly out of scope here
 

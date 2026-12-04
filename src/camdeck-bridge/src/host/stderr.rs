@@ -26,6 +26,8 @@ const DAILY_DATA_LIMIT: u64 = DAILY_CAP - CAP_NOTICE.len() as u64;
 const READ_LINE_CAP: usize = 64 * 1024;
 /// Lines queued between the async reader and the blocking file writer.
 const WRITE_QUEUE: usize = 256;
+/// Wait before the log file is tried again after a failed open or write.
+const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(30);
 
 const MASK: &str = "[REDACTED]";
 
@@ -220,6 +222,12 @@ pub struct StderrSink {
     day: u64,
     day_bytes: u64,
     day_capped: bool,
+    /// After a failed open or write: no new attempt before this instant.
+    blocked_until: Option<Instant>,
+    /// Bytes given up while blocked since the last failure.
+    lost_bytes: u64,
+    /// How long to wait before trying the file again after a failure.
+    retry_every: Duration,
 }
 
 impl StderrSink {
@@ -234,7 +242,26 @@ impl StderrSink {
             day: 0,
             day_bytes: 0,
             day_capped: false,
+            blocked_until: None,
+            lost_bytes: 0,
+            retry_every: RETRY_AFTER_FAILURE,
         }
+    }
+
+    /// The log file name, for a notice (the directory is the owner's data folder).
+    fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    }
+
+    /// Tells the owner, in the app log, that this bridge's own log has stopped or is cut. The
+    /// bridge cannot say so itself: its stderr is the thing that is not being kept.
+    fn notice(&self, what: &str, detail: &str) {
+        let file = self.file_name();
+        tracing::warn!(file = %file, detail = %detail, "{what}");
+        #[cfg(test)]
+        NOTICES.with(|n| n.borrow_mut().push(format!("{what}: {detail}")));
     }
 
     /// Bytes already in the log file if it was last written during UTC `day`, else 0.
@@ -263,14 +290,21 @@ impl StderrSink {
         let writer = tokio::task::spawn_blocking(move || {
             let mut res = Ok(());
             while let Some(line) = rx.blocking_recv() {
-                // After a write error keep draining so the reader (and the child) never block.
-                if res.is_ok() {
-                    res = sink.write_bytes(&line);
+                // A failed write is reported by the sink, which tries the file again after a
+                // pause; keep draining either way so the reader (and the child) never block.
+                if let Err(e) = sink.write_bytes(&line)
+                    && res.is_ok()
+                {
+                    res = Err(e);
                 }
             }
-            res.and_then(|()| sink.finish())
+            let finished = sink.finish();
+            res.and(finished)
         });
         let read = read_lines(&mut r, &tx, &redactor).await;
+        if let Err(e) = &read {
+            tracing::warn!(kind = ?e.kind(), "reading a bridge's stderr failed; its log ends here");
+        }
         drop(tx);
         let written = writer.await.map_err(io::Error::other)?;
         read.and(written)
@@ -334,21 +368,74 @@ impl StderrSink {
         if day != self.day {
             self.day = day;
             self.day_bytes = self.existing_bytes_for(day);
-            // Past the limit already (the notice, if any, is in the file): stay silent.
+            // Past the limit already (the cap notice, if any, is in the file): the file takes
+            // nothing more today. Say so in the app log, once, or the log just looks dead.
             self.day_capped = self.day_bytes > DAILY_DATA_LIMIT;
+            if self.day_capped {
+                self.notice(
+                    "bridge log is already at its daily limit and takes no more lines today",
+                    &format!("{} bytes on disk, limit {DAILY_CAP}", self.day_bytes),
+                );
+            }
         }
         if self.day_capped {
             return Ok(());
         }
         if self.day_bytes + text.len() as u64 > DAILY_DATA_LIMIT {
             self.day_capped = true;
+            self.notice(
+                "bridge log reached its daily limit and takes no more lines today",
+                &format!("limit {DAILY_CAP} bytes"),
+            );
             return self.raw_write(CAP_NOTICE);
         }
         self.day_bytes += text.len() as u64;
         self.raw_write(text)
     }
 
+    /// Writes `text` to the log file. A failed open or write drops the handle, tells the app
+    /// log once, and lets lines go (counted) for [`RETRY_AFTER_FAILURE`] before the file is
+    /// opened again, so a locked or briefly missing file does not end the log for good.
     fn raw_write(&mut self, text: &str) -> io::Result<()> {
+        if let Some(until) = self.blocked_until {
+            if Instant::now() < until {
+                self.lost_bytes += text.len() as u64;
+                return Ok(());
+            }
+            self.blocked_until = None;
+        }
+        match self.try_write(text) {
+            Ok(()) => {
+                if self.lost_bytes > 0 {
+                    let lost = std::mem::take(&mut self.lost_bytes);
+                    self.notice(
+                        "bridge log is being written again",
+                        &format!("{lost} bytes were lost meanwhile"),
+                    );
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.file = None;
+                self.blocked_until = Some(Instant::now() + self.retry_every);
+                self.lost_bytes += text.len() as u64;
+                // Only the error kind and OS code: a message can carry the path.
+                self.notice(
+                    "writing the bridge log failed; it will be tried again",
+                    &format!(
+                        "kind {:?}, os error {}, retry in {} s",
+                        e.kind(),
+                        e.raw_os_error()
+                            .map_or_else(|| "none".into(), |c| c.to_string()),
+                        self.retry_every.as_secs()
+                    ),
+                );
+                Err(e)
+            }
+        }
+    }
+
+    fn try_write(&mut self, text: &str) -> io::Result<()> {
         if self.file.is_none() {
             if let Some(parent) = self.path.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -416,6 +503,8 @@ async fn read_lines<R: AsyncBufRead + Unpin>(
 thread_local! {
     /// File writes made on the current thread, so a test can see where writes run.
     static WRITES_HERE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The notices sent to the app log on the current thread.
+    static NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -504,6 +593,10 @@ mod tests {
         assert!(size <= DAILY_CAP + 100, "{size}");
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.matches("daily stderr limit reached").count(), 1);
+        // The app log hears of it too, once.
+        let said = notices();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("bridge log reached its daily limit"));
         // A new day starts a fresh budget.
         sink.write_line_at(
             "tomorrow",
@@ -516,6 +609,85 @@ mod tests {
                 .unwrap()
                 .ends_with("tomorrow\n")
         );
+    }
+
+    fn notices() -> Vec<String> {
+        NOTICES.with(|n| n.borrow().clone())
+    }
+
+    #[test]
+    fn stderr_log_already_over_the_cap_at_start_is_reported_not_silent() {
+        // The state that made a bridge's log go quiet after an in-place upgrade: today's file
+        // is already at the daily limit when the new process starts. It must say so.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("b.log");
+        let full = vec![b'x'; usize::try_from(DAILY_DATA_LIMIT).unwrap() + 1];
+        std::fs::write(&path, &full).unwrap();
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        let t0 = Instant::now();
+        let wall = SystemTime::now();
+        sink.write_line_at("first", t0, wall).unwrap();
+        sink.write_line_at("second", t0, wall).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            full.len() as u64,
+            "nothing is added"
+        );
+        let said = notices();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("bridge log is already at its daily limit"));
+        assert!(!said[0].contains("first"), "no log content in a notice");
+    }
+
+    #[test]
+    fn stderr_write_failure_is_reported_then_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        // The parent of the log is a file, so the log cannot be opened.
+        let path = blocker.join("b.log");
+        let mut sink = StderrSink::new(path.clone(), Redactor::default());
+        sink.retry_every = Duration::from_secs(3600);
+        let t0 = Instant::now();
+        let wall = SystemTime::now();
+
+        assert!(sink.write_line_at("one", t0, wall).is_err());
+        // During the pause a line is given up (counted), without a new error or notice.
+        sink.write_line_at("two", t0, wall).unwrap();
+        let said = notices();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("writing the bridge log failed"));
+        assert!(
+            !said[0].contains("blocker") && !said[0].contains("b.log"),
+            "a notice carries no path: {}",
+            said[0]
+        );
+        assert_eq!(sink.lost_bytes, 8, "one and two with their newlines");
+
+        // The file becomes usable again; once the pause is over it is opened again.
+        std::fs::remove_file(&blocker).unwrap();
+        sink.blocked_until = Some(Instant::now());
+        sink.write_line_at("three", t0, wall).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "three\n");
+        let said = notices();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[1].starts_with("bridge log is being written again"));
+        assert!(said[1].contains("8 bytes"));
+        assert_eq!(sink.lost_bytes, 0);
+    }
+
+    #[tokio::test]
+    async fn stderr_run_drains_to_eof_when_the_file_cannot_be_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        let input: Vec<u8> = (0..2000)
+            .flat_map(|i| format!("line {i}\n").into_bytes())
+            .collect();
+        let res = StderrSink::new(blocker.join("b.log"), Redactor::default())
+            .run(input.as_slice())
+            .await;
+        assert!(res.is_err(), "the first error is still returned");
     }
 
     #[test]

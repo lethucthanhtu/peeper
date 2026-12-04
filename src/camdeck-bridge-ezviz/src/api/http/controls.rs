@@ -10,7 +10,7 @@ use super::super::wire::{
     SwitchList, decode_json_object, feature_video_section, parse_motion_area, parse_sensitivity,
     status_optionals, support_ext_has, value_as_bool, value_as_i64,
 };
-use super::{HttpApi, MAX_PAGES, Reply, valid_serial};
+use super::{HttpApi, MAX_PAGES, Reply, unreadable, valid_serial};
 use crate::api::http::map_code;
 use crate::api::{
     ApiError, CloudArea, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, Session,
@@ -266,15 +266,14 @@ impl HttpApi {
             &session.feature_code,
             Some(&session.session_id),
         )?;
-        let body = match self.authorised(rb).await {
+        let reply = match self.read_reply(rb, "sensitivity").await {
             Ok(v) => v,
             Err(ApiError::Vendor { code }) if code == "2009" => {
                 return Err(ApiError::DeviceOffline);
             }
             Err(e) => return Err(e),
         };
-        parse_sensitivity(&body)
-            .ok_or_else(|| ApiError::Protocol("unreadable sensitivity response".into()))
+        parse_sensitivity(&reply.body).ok_or_else(|| unreadable("sensitivity", &reply))
     }
 
     /// `PUT /v3/devconfig/v1/sensitivity/{serial}/1/0/{val}` — sets motion sensitivity (1..=6).
@@ -318,15 +317,14 @@ impl HttpApi {
                 Some(&session.session_id),
             )?
             .form(&[("subSerial", serial), ("channelNo", "1")]);
-        let body = match self.authorised(rb).await {
+        let reply = match self.read_reply(rb, "motion area").await {
             Ok(v) => v,
             Err(ApiError::Vendor { code }) if code == "2009" => {
                 return Err(ApiError::DeviceOffline);
             }
             Err(e) => return Err(e),
         };
-        parse_motion_area(&body)
-            .ok_or_else(|| ApiError::Protocol("unreadable motion area response".into()))
+        parse_motion_area(&reply.body).ok_or_else(|| unreadable("motion area", &reply))
     }
 
     /// `POST /api/device/configMotionDetectArea` (form `subSerial`, `channelNo`, `area`).
