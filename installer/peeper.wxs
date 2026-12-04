@@ -36,6 +36,18 @@
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="Peeper" />
     </StandardDirectory>
+    <!-- Remember the install folder across upgrades (ADR-0035). The folder is saved under
+         HKCU\Software\Peeper\InstallFolder; a later package reads it back before costing, so a
+         major upgrade without INSTALLFOLDER on the command line goes to the same folder instead of
+         the default. An INSTALLFOLDER given on the command line (the update helper passes it) wins.
+         ARPINSTALLLOCATION makes Windows record the folder as the product's InstallLocation, which
+         the in-app updater uses when the exe path is not an install. -->
+    <Property Id="SAVEDINSTALLFOLDER">
+      <RegistrySearch Id="SavedInstallFolder" Root="HKCU" Key="Software\Peeper" Name="InstallFolder" Type="raw" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[SAVEDINSTALLFOLDER]" After="AppSearch" Sequence="both"
+                 Condition="SAVEDINSTALLFOLDER AND NOT INSTALLFOLDER" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <StandardDirectory Id="ProgramMenuFolder" />
     <StandardDirectory Id="DesktopFolder" />
 
@@ -43,6 +55,7 @@
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="InstallFolderValue" />
     </Feature>
 
     <!-- Desktop shortcut is off by default; msiexec ... INSTALLDESKTOPSHORTCUT=1 turns it on. -->
@@ -91,6 +104,11 @@
         <Exclude Files="!(bindpath.Stage)\peeper.exe" />
       </Files>
     </ComponentGroup>
+
+    <!-- Saves the install folder for the next upgrade (see SAVEDINSTALLFOLDER). -->
+    <Component Id="InstallFolderValue" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKCU" Key="Software\Peeper" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+    </Component>
 
     <!-- Shortcuts in a per-user package need an HKCU key path (ICE38/ICE43). -->
     <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">

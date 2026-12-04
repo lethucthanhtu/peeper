@@ -10,6 +10,12 @@
 //! (WinHTTP, the TLS stack of the OS), so `peeper.exe` carries no TLS library of its own
 //! (ADR-0012). Tests use a fake and never touch the network.
 
+pub mod helper;
+#[allow(unsafe_code)]
+mod helper_win;
+pub mod install;
+#[allow(unsafe_code)]
+mod msi;
 mod url;
 #[allow(unsafe_code)]
 mod winhttp;
@@ -19,15 +25,21 @@ use std::fmt;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+pub use helper::{InstallReport, InstallResult};
+pub use helper_win::{WinHelperOs, metered_connection, spawn_helper};
+pub use msi::WinMsi;
 pub use url::{allowed_host, parse_https};
 pub use winhttp::WinHttpClient;
 
 /// The GitHub repository releases come from.
+/// The launch argument of the "ready to install" toast; activating it opens the update dialog.
+pub const UPDATE_TOAST_LAUNCH: &str = "peeper:update";
+
 pub const REPO: &str = "lethucthanhtu/peeper";
 /// The newest MSI size Peeper will download (the real one is a fraction of this).
 pub const MAX_MSI_BYTES: u64 = 400 * 1024 * 1024;
@@ -118,12 +130,35 @@ pub trait Http: Send + Sync {
     /// the body of any other status is dropped. Redirects are followed only to HTTPS URLs on
     /// allowed hosts ([`allowed_host`]). At most `max_bytes` of body are accepted, else
     /// [`HttpError::TooLarge`]. Returns the final status code.
+    ///
+    /// An `offset` above 0 asks for the body from that byte on (`Range: bytes=<offset>-`). A
+    /// server that honours it answers 206 with the rest only; one that does not answers 200
+    /// with the whole body, whose first `offset` bytes are then skipped, so `sink` always gets
+    /// the body from `offset` on. 416 means the offset is past the end.
     fn get(
         &self,
         url: &str,
+        offset: u64,
         max_bytes: u64,
         sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
     ) -> Result<u16, HttpError>;
+}
+
+/// Wraps `sink` so the first `skip` bytes are dropped: a server that ignored a range request
+/// sends the whole body with 200.
+pub(crate) fn skipping<'a>(
+    mut skip: u64,
+    sink: &'a mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+) -> impl FnMut(&[u8]) -> std::io::Result<()> + 'a {
+    move |chunk: &[u8]| {
+        let drop = usize::try_from(skip.min(chunk.len() as u64)).unwrap_or(chunk.len());
+        skip -= drop as u64;
+        if drop < chunk.len() {
+            sink(&chunk[drop..])
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// The default [Http]: no network. Tests and a Runtime that was not wired up use it.
@@ -133,6 +168,7 @@ impl Http for OfflineHttp {
     fn get(
         &self,
         _url: &str,
+        _offset: u64,
         _max_bytes: u64,
         _sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
     ) -> Result<u16, HttpError> {
@@ -161,8 +197,21 @@ pub enum UpdateError {
     SizeMismatch,
     /// The MSI's SHA-256 is not the published one.
     HashMismatch,
+    /// The MSI is not a Peeper package (another UpgradeCode or product name).
+    WrongPackage,
     /// Saving the file or starting the installer failed.
     Io(String),
+}
+
+impl UpdateError {
+    /// Whether trying again later may work: the network, a server error, the disk.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            UpdateError::Offline | UpdateError::Tls | UpdateError::Io(_) => true,
+            UpdateError::Http(s) => *s >= 500,
+            _ => false,
+        }
+    }
 }
 
 impl From<HttpError> for UpdateError {
@@ -235,7 +284,7 @@ fn download_url(tag: &str, name: &str) -> String {
 /// Asks GitHub for the latest release and compares it with `current`.
 pub fn check(http: &dyn Http, current: Version) -> Result<CheckOutcome, UpdateError> {
     let mut body = Vec::new();
-    let status = http.get(&latest_url(), MAX_RELEASE_JSON_BYTES, &mut |chunk| {
+    let status = http.get(&latest_url(), 0, MAX_RELEASE_JSON_BYTES, &mut |chunk| {
         body.extend_from_slice(chunk);
         Ok(())
     })?;
@@ -319,16 +368,23 @@ pub struct VerifiedMsi {
     pub sha256: String,
 }
 
-/// Downloads the MSI of `release` into `dir` and returns it once its size and SHA-256 match
-/// the release. A mismatch deletes the file. Older files in `dir` are removed first.
+/// Downloads the MSI of `release` into `dir` (the staging folder) and returns it once its size
+/// and SHA-256 match the release. `progress` gets the bytes on disk so far.
+///
+/// The download is resumable: bytes arrive in `<name>.part`, and a later call continues from
+/// where the last one stopped (an HTTP range request). A finished, still-valid MSI in `dir` is
+/// returned without a download. A size or hash mismatch deletes the file; a network failure
+/// keeps the part for the next try. Files of other releases are removed, but never the helper
+/// copy or the install report.
 pub fn download(
     http: &dyn Http,
     release: &Release,
     dir: &Path,
+    progress: &mut dyn FnMut(u64),
 ) -> Result<VerifiedMsi, UpdateError> {
     let io = |e: std::io::Error| UpdateError::Io(e.to_string());
     let mut sha_text = Vec::new();
-    let status = http.get(&release.sha256.url, MAX_SHA_BYTES, &mut |chunk| {
+    let status = http.get(&release.sha256.url, 0, MAX_SHA_BYTES, &mut |chunk| {
         sha_text.extend_from_slice(chunk);
         Ok(())
     })?;
@@ -338,21 +394,69 @@ pub fn download(
     let expected = parse_sha256(&String::from_utf8_lossy(&sha_text), &release.msi.name)
         .ok_or(UpdateError::Malformed)?;
 
-    clear_dir(dir).map_err(io)?;
+    let done_name = release.msi.name.clone();
+    let part_name = format!("{done_name}.part");
+    // The helper copy may still be running and the report is waiting for the next start.
+    clear_dir_except(
+        dir,
+        &[
+            &done_name,
+            &part_name,
+            helper::HELPER_EXE,
+            helper::REPORT_FILE,
+        ],
+    )
+    .map_err(io)?;
     fs::create_dir_all(dir).map_err(io)?;
-    let part = dir.join(format!("{}.part", release.msi.name));
-    let result = download_to(http, release, &part, &expected);
-    if let Err(e) = result {
-        let _ = fs::remove_file(&part);
-        return Err(e);
-    }
-    let done = dir.join(&release.msi.name);
-    fs::rename(&part, &done).map_err(io)?;
-    Ok(VerifiedMsi {
-        path: done,
+    let msi = VerifiedMsi {
+        path: dir.join(&done_name),
         size: release.msi.size,
         sha256: expected,
-    })
+    };
+    if msi.path.exists() && reverify(&msi).is_ok() {
+        progress(msi.size);
+        return Ok(msi);
+    }
+    let part = dir.join(&part_name);
+    if let Err(e) = download_to(http, release, &part, &msi.sha256, progress) {
+        if !e.is_transient() {
+            let _ = fs::remove_file(&part);
+        }
+        return Err(e);
+    }
+    fs::rename(&part, &msi.path).map_err(io)?;
+    Ok(msi)
+}
+
+/// The waits between tries of [`download_with_retry`].
+pub const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
+/// [`download`], tried again after each of [`RETRY_DELAYS`] while the failure is transient
+/// (offline, a server error, a broken connection). Each try resumes the last one.
+pub fn download_with_retry(
+    http: &dyn Http,
+    release: &Release,
+    dir: &Path,
+    progress: &mut dyn FnMut(u64),
+    pause: &dyn Fn(Duration),
+) -> Result<VerifiedMsi, UpdateError> {
+    let mut delays = RETRY_DELAYS.iter();
+    loop {
+        match download(http, release, dir, progress) {
+            Err(e) if e.is_transient() => match delays.next() {
+                Some(d) => {
+                    tracing::info!(error = ?e, wait_s = d.as_secs(), "update download failed, retrying");
+                    pause(*d);
+                }
+                None => return Err(e),
+            },
+            other => return other,
+        }
+    }
 }
 
 /// Checks `msi` again right before it is run: the file sits in the data folder and could have
@@ -376,57 +480,87 @@ pub fn reverify(msi: &VerifiedMsi) -> Result<(), UpdateError> {
 /// The size and lowercase hex SHA-256 of the file at `path`.
 fn hash_file(path: &Path) -> Result<(u64, String), UpdateError> {
     let io = |e: std::io::Error| UpdateError::Io(e.to_string());
-    let mut file = fs::File::open(path).map_err(io)?;
+    let size = fs::metadata(path).map_err(io)?.len();
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut size: u64 = 0;
-    loop {
-        let n = std::io::Read::read(&mut file, &mut buf).map_err(io)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        size += n as u64;
-    }
+    hash_into(path, &mut hasher).map_err(io)?;
     Ok((size, hex::encode(hasher.finalize())))
 }
 
+/// Fetches the MSI into `part`, continuing a part that is already there.
 fn download_to(
     http: &dyn Http,
     release: &Release,
     part: &Path,
     expected: &str,
+    progress: &mut dyn FnMut(u64),
 ) -> Result<(), UpdateError> {
-    let mut file = fs::File::create(part).map_err(|e| UpdateError::Io(e.to_string()))?;
-    let mut hasher = Sha256::new();
-    let mut written: u64 = 0;
-    let status = http.get(&release.msi.url, release.msi.size, &mut |chunk| {
-        hasher.update(chunk);
-        written += chunk.len() as u64;
-        file.write_all(chunk)
-    })?;
-    if status != 200 {
-        return Err(UpdateError::Http(status));
+    let io = |e: std::io::Error| UpdateError::Io(e.to_string());
+    let size = release.msi.size;
+    let mut have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    if have >= size {
+        have = 0;
     }
-    file.flush().map_err(|e| UpdateError::Io(e.to_string()))?;
-    drop(file);
-    if written != release.msi.size {
-        return Err(UpdateError::SizeMismatch);
+    loop {
+        let mut hasher = Sha256::new();
+        let mut file = if have > 0 {
+            hash_into(part, &mut hasher).map_err(io)?;
+            fs::OpenOptions::new().append(true).open(part).map_err(io)?
+        } else {
+            fs::File::create(part).map_err(io)?
+        };
+        let mut written = have;
+        progress(written);
+        let status = http.get(&release.msi.url, have, size - have, &mut |chunk| {
+            hasher.update(chunk);
+            written += chunk.len() as u64;
+            file.write_all(chunk)?;
+            progress(written);
+            Ok(())
+        })?;
+        if status == 416 && have > 0 {
+            // The server says the part is already past the end: start again.
+            have = 0;
+            continue;
+        }
+        if status != 200 && status != 206 {
+            return Err(UpdateError::Http(status));
+        }
+        file.flush().map_err(io)?;
+        drop(file);
+        if written != size {
+            return Err(UpdateError::SizeMismatch);
+        }
+        if hex::encode(hasher.finalize()) != expected {
+            return Err(UpdateError::HashMismatch);
+        }
+        return Ok(());
     }
-    if hex::encode(hasher.finalize()) != expected {
-        return Err(UpdateError::HashMismatch);
-    }
-    Ok(())
 }
 
-/// Removes everything inside `dir` (old downloads). A missing `dir` is fine.
-fn clear_dir(dir: &Path) -> std::io::Result<()> {
+/// Feeds the whole file at `path` into `hasher`.
+fn hash_into(path: &Path, hasher: &mut Sha256) -> std::io::Result<()> {
+    let mut file = fs::File::open(path)?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+/// Removes everything inside `dir` except the files named in `keep`. A missing `dir` is fine.
+fn clear_dir_except(dir: &Path, keep: &[&str]) -> std::io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
     for entry in entries.flatten() {
+        if keep.iter().any(|k| entry.file_name() == **k) {
+            continue;
+        }
         let path = entry.path();
         if path.is_dir() {
             let _ = fs::remove_dir_all(&path);
@@ -437,20 +571,26 @@ fn clear_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Empties the staging folder (at start-up, when no update is pending any more). Files that
+/// are still in use are left alone.
+pub fn clear_staging(dir: &Path) {
+    let _ = clear_dir_except(dir, &[]);
+}
+
 /// The folder downloads go to: `<data dir>\updates`.
 pub fn updates_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("updates")
 }
 
-/// The command that installs `msi`: `msiexec /i <msi>`.
-pub fn install_command(msi: &Path) -> Command {
-    let mut cmd = Command::new("msiexec");
-    cmd.arg("/i").arg(msi);
-    cmd
+/// The version of a staged MSI, from its file name `Peeper-<version>-x64.msi`.
+pub fn staged_version(msi: &Path) -> Option<Version> {
+    let name = msi.file_name()?.to_str()?;
+    let core = name.strip_prefix("Peeper-")?.strip_suffix("-x64.msi")?;
+    Version::parse(core).map(|(v, _)| v)
 }
 
 /// How long to wait between automatic checks.
-pub const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
+pub const CHECK_INTERVAL_SECS: i64 = 6 * 60 * 60;
 
 /// Whether an automatic check is due at `now` (unix seconds). A clock that moved back counts
 /// as due.

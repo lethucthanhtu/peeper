@@ -12,7 +12,7 @@ use camdeck_app::single_instance::{self, Instance};
 use camdeck_app::state::AppState;
 use camdeck_app::ui::import;
 use camdeck_app::wiring::Runtime;
-use camdeck_app::{i18n, logging, paths, perf};
+use camdeck_app::{i18n, logging, paths, perf, update};
 use camdeck_config::keyring_store::KeyringSecretStore;
 use camdeck_config::store::ConfigStore;
 use camdeck_core::secret::SecretStore;
@@ -35,6 +35,21 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    // The update helper (ADR-0035): a copy of this exe that installs an update and starts
+    // Peeper again. It runs before anything else and never opens a window.
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if raw
+        .first()
+        .is_some_and(|a| a == update::helper::APPLY_UPDATE_ARG)
+    {
+        return match update::helper::Plan::parse(&raw) {
+            Some(plan) => {
+                update::helper::run(&plan, &update::WinHelperOs);
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::from(2),
+        };
+    }
     let args = Args::parse();
     // Follow Windows UI language for pre-config error boxes.
     i18n::sync_lang(camdeck_config::model::LanguagePref::System);
@@ -134,7 +149,7 @@ fn run(
         tracing::warn!(note = %w, "config.toml");
     }
     let layout = store.load_layout().value;
-    let state = AppState::new(&dir, &loaded.value, layout);
+    let mut state = AppState::new(&dir, &loaded.value, layout);
 
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -162,11 +177,20 @@ fn run(
     if let Ok(exe) = std::env::current_exe() {
         rt.exe_path = exe;
     }
-    rt.launch_installer = Arc::new(|msi| {
-        camdeck_app::update::install_command(msi)
-            .spawn()
-            .map(|_| ())
-    });
+    rt.metered = Arc::new(update::metered_connection);
+    rt.msi = Arc::new(update::WinMsi);
+    state.dev_build = update::install::is_dev_build(
+        &rt.exe_path,
+        env!("CARGO_PKG_VERSION"),
+        rt.msi.registered_folder().as_deref(),
+        &|p| p.is_file(),
+    );
+    if state.dev_build {
+        tracing::info!("developer build: updates are offered as a download, never installed");
+    }
+    let helper_exe = rt.exe_path.clone();
+    let updates = update::updates_dir(rt.data_dir().root());
+    rt.start_helper = Arc::new(move |plan| update::spawn_helper(&helper_exe, &updates, plan));
 
     // 5. Window.
     let mut viewport = egui::ViewportBuilder::default().with_title(camdeck_app::brand::APP_NAME);

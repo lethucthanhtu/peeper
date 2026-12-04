@@ -143,7 +143,7 @@ fn version_row(ui: &mut egui::Ui, state: &AppState) {
     let version = i18n::about_version(env!("CARGO_PKG_VERSION"));
     let busy = matches!(
         state.update,
-        UpdateStatus::Checking | UpdateStatus::Downloading(_) | UpdateStatus::Installing
+        UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing
     );
     let chip_text: Option<(Option<Icon>, String)> = match &state.update {
         UpdateStatus::UpToDate => Some((
@@ -152,11 +152,15 @@ fn version_row(ui: &mut egui::Ui, state: &AppState) {
         )),
         UpdateStatus::Checking => Some((None, i18n::t(Key::UpdateChecking).to_owned())),
         UpdateStatus::NoReleases => Some((None, i18n::t(Key::UpdateNoReleases).to_owned())),
-        UpdateStatus::Downloading(r) => {
-            Some((None, i18n::update_downloading(&r.version.to_string())))
-        }
+        UpdateStatus::Downloading { release, .. } => Some((
+            None,
+            i18n::update_downloading(&release.version.to_string()),
+        )),
         UpdateStatus::Installing => Some((None, i18n::t(Key::UpdateInstalling).to_owned())),
-        UpdateStatus::Idle | UpdateStatus::Available(_) | UpdateStatus::Failed(_) => None,
+        UpdateStatus::Idle
+        | UpdateStatus::Available(_)
+        | UpdateStatus::Ready(..)
+        | UpdateStatus::Failed(_) => None,
     };
 
     let ver_galley = ui.painter().layout_no_wrap(
@@ -198,7 +202,7 @@ fn action_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     let p = theme::palette();
     let busy = matches!(
         state.update,
-        UpdateStatus::Checking | UpdateStatus::Downloading(_) | UpdateStatus::Installing
+        UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing
     );
 
     // Measure first row: "Check for updates" button + "Third-party notices" link.
@@ -343,6 +347,34 @@ fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
                         ui.add_space(theme::space::SM);
                         ui.hyperlink_to(i18n::t(Key::UpdateReleasePage), &r.page_url);
                     });
+                });
+        }
+        UpdateStatus::Ready(r, _) => {
+            ui.add_space(theme::space::MD);
+            egui::Frame::new()
+                .fill(p.bg_rail)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(theme::radius::MODAL)
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(i18n::update_ready(&r.version.to_string()))
+                            .font(theme::font(theme::text::TITLE))
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.add_space(theme::space::SM);
+                    if theme::add_button(
+                        ui,
+                        theme::ButtonKind::Primary,
+                        i18n::t(Key::UpdateView),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        msgs.push(Msg::OpenUpdate);
+                    }
                 });
         }
         UpdateStatus::Failed(e) => {

@@ -642,6 +642,7 @@ define_keys! {
     SettingsRunOnStartup,
     SettingsRunOnStartupFailed,
     SettingsAutoUpdates,
+    SettingsAutoDownload,
     SettingsAbout,
     AboutTitle,
     AboutVersion,
@@ -674,6 +675,25 @@ define_keys! {
     UpdateErrSize,
     UpdateErrHash,
     UpdateErrIo,
+    UpdateErrWrongPackage,
+    UpdateTitle,
+    UpdateReady,
+    UpdateVerified,
+    UpdateInstallRestart,
+    UpdateLater,
+    UpdateSkip,
+    UpdateSubtitle,
+    UpdateDevBuild,
+    UpdateDownloadPage,
+    UpdateView,
+    UpdateProgress,
+    UpdateInstalled,
+    UpdateInstallFailed,
+    UpdateInstallNotStarted,
+    UpdateInstallStillRunning,
+    UpdateInstalledRestart,
+    UpdateInstallFolderBusy,
+    UpdateInstallUnverified,
 
     // Detection area
     AreaGroup,
@@ -1291,6 +1311,113 @@ pub fn update_banner(version: &str) -> String {
     fmt1(current(), Key::UpdateBanner, "{version}", version)
 }
 
+/// "Peeper <version> is ready to install" (the banner and the toast).
+pub fn update_ready(version: &str) -> String {
+    fmt1(current(), Key::UpdateReady, "{version}", version)
+}
+
+/// "You are on <current>. Installer <size> MB." under the update dialog's title.
+pub fn update_subtitle(running: &str, size: u64) -> String {
+    fmt2(
+        current(),
+        Key::UpdateSubtitle,
+        "{current}",
+        running,
+        "{size}",
+        &megabytes(size),
+    )
+}
+
+/// Whole megabytes, with one decimal below 10 MB so a small file does not read "0".
+fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb < 10.0 {
+        format!("{mb:.1}")
+    } else {
+        format!("{mb:.0}")
+    }
+}
+
+/// "<done> of <total> MB" for the download progress.
+pub fn update_progress(done: u64, total: u64) -> String {
+    let mb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0));
+    fmt2(
+        current(),
+        Key::UpdateProgress,
+        "{done}",
+        &mb(done),
+        "{total}",
+        &mb(total),
+    )
+}
+
+/// The banner for what the update helper reported from the last install. `running` is the
+/// running version: a report of an install to it means the update worked.
+pub fn update_installed(
+    report: &crate::update::InstallReport,
+    running: crate::update::Version,
+) -> (crate::state::BannerKind, String) {
+    use crate::state::BannerKind;
+    use crate::update::InstallResult as R;
+    let log = report.log.display().to_string();
+    let version = report.version.to_string();
+    match report.result {
+        R::Installed if report.version == running => (
+            BannerKind::Info,
+            fmt1(current(), Key::UpdateInstalled, "{version}", &version),
+        ),
+        // msiexec said yes but the old version still runs: treat it as a failure.
+        R::Installed => (
+            BannerKind::Error,
+            fmt2(
+                current(),
+                Key::UpdateInstallFailed,
+                "{code}",
+                "0",
+                "{log}",
+                &log,
+            ),
+        ),
+        R::Failed(code) => (
+            BannerKind::Error,
+            fmt2(
+                current(),
+                Key::UpdateInstallFailed,
+                "{code}",
+                &code.to_string(),
+                "{log}",
+                &log,
+            ),
+        ),
+        R::NotStarted => (
+            BannerKind::Error,
+            fmt1(current(), Key::UpdateInstallNotStarted, "{log}", &log),
+        ),
+        R::StillRunning => (
+            BannerKind::Warning,
+            t(Key::UpdateInstallStillRunning).to_owned(),
+        ),
+        // Files in use may be replaced only at the restart, so the old version may still run.
+        R::RestartNeeded => (
+            BannerKind::Warning,
+            fmt1(
+                current(),
+                Key::UpdateInstalledRestart,
+                "{version}",
+                &version,
+            ),
+        ),
+        R::FolderBusy => (
+            BannerKind::Warning,
+            t(Key::UpdateInstallFolderBusy).to_owned(),
+        ),
+        R::Unverified => (
+            BannerKind::Error,
+            fmt1(current(), Key::UpdateInstallUnverified, "{log}", &log),
+        ),
+    }
+}
+
 /// Why an update check or download failed, in the active language.
 pub fn update_failed(e: &crate::update::UpdateError) -> String {
     use crate::update::UpdateError as E;
@@ -1304,6 +1431,7 @@ pub fn update_failed(e: &crate::update::UpdateError) -> String {
         E::Untrusted => t(Key::UpdateErrUntrusted).to_owned(),
         E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
         E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
+        E::WrongPackage => t(Key::UpdateErrWrongPackage).to_owned(),
         E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
     };
     fmt1(current(), Key::UpdateFailed, "{reason}", &reason)
@@ -2199,6 +2327,19 @@ mod tests {
                 "{lang:?} weekday labels collide: {labels:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_update_subtitle_shows_the_package_size_in_megabytes() {
+        assert_eq!(megabytes(69_206_016), "66");
+        assert_eq!(megabytes(2 * 1024 * 1024 + 512 * 1024), "2.5");
+        let text = |lang| {
+            tr(lang, Key::UpdateSubtitle)
+                .replace("{current}", "0.3.0")
+                .replace("{size}", &megabytes(69_206_016))
+        };
+        assert_eq!(text(Lang::Vi), "Bạn đang dùng 0.3.0. Gói cài đặt 66 MB.");
+        assert_eq!(text(Lang::En), "You are on 0.3.0. Installer 66 MB.");
     }
 
     #[test]

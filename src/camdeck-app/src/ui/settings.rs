@@ -732,7 +732,7 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
 }
 
 /// The Start-up and updates section: start-up switches in their own group, and a clearly separated
-/// updates group (leaving room for lane `updater` auto-update switches) plus the About shortcut.
+/// updates group (automatic check and background download switches) plus the About shortcut.
 fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let mut msgs = Vec::new();
     theme::section_heading(ui, i18n::t(Key::SettingsStartupGroup));
@@ -765,6 +765,12 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         .changed()
         {
             msgs.push(Msg::SetAutoUpdates(auto));
+        }
+        theme::settings_divider(ui);
+        let mut download = state.settings.updates.auto_download;
+        if theme::toggle_row(ui, i18n::t(Key::SettingsAutoDownload), None, &mut download).changed()
+        {
+            msgs.push(Msg::SetAutoDownload(download));
         }
     });
 

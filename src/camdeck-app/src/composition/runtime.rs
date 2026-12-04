@@ -1,7 +1,7 @@
 //! The running providers, bridges and tiles that effects act on.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -86,8 +86,9 @@ pub(super) struct PendingLogin {
     pub(super) step: LoginStep,
 }
 
-/// Starts the installer of a downloaded update.
-pub type InstallerLauncher = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
+/// Starts the detached update helper with a plan (ADR-0035).
+pub type HelperStarter =
+    Arc<dyn Fn(&crate::update::helper::Plan) -> std::io::Result<()> + Send + Sync>;
 
 /// Everything effects act on, apart from [`AppState`].
 pub struct Runtime {
@@ -117,9 +118,14 @@ pub struct Runtime {
     pub exe_path: PathBuf,
     /// HTTPS for the update check. `main` installs WinHTTP; the default is always offline.
     pub http: Arc<dyn Http>,
-    /// Starts the installer of a downloaded update. The default refuses; `main` installs
-    /// `msiexec /i`.
-    pub launch_installer: InstallerLauncher,
+    /// Starts the update helper. The default refuses; `main` copies `peeper.exe` into the
+    /// staging folder and runs it in `--apply-update` mode.
+    pub start_helper: HelperStarter,
+    /// Reads MSI packages and the registered Peeper product. `main` installs `msi.dll`; the
+    /// default knows no package.
+    pub msi: Arc<dyn crate::update::install::MsiApi + Send + Sync>,
+    /// Whether the internet connection is metered. `main` asks Windows; the default says no.
+    pub metered: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Closes the window (the update installer replaces `peeper.exe`).
     pub quit: Option<Box<dyn Fn()>>,
     msgs_tx: Sender<Msg>,
@@ -137,6 +143,22 @@ pub struct Runtime {
     schedule_task: Option<tokio::task::AbortHandle>,
     /// Whether any camera has an enabled schedule; the ticker is idle while this is false.
     schedules_active: Arc<AtomicBool>,
+    /// Periodic task that sends [`Msg::AutoUpdateTick`].
+    update_task: Option<tokio::task::AbortHandle>,
+}
+
+/// How often the update ticker asks whether a check is due (the check itself runs every
+/// [`crate::update::CHECK_INTERVAL_SECS`]).
+const UPDATE_TICK: Duration = Duration::from_secs(30 * 60);
+
+/// Sends [`Msg::AutoUpdateTick`] with the unix time at once and then every `period`.
+async fn run_update_ticker(notifier: Notifier, period: Duration) {
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        interval.tick().await;
+        notifier.send(Msg::AutoUpdateTick(super::unix_now()));
+    }
 }
 
 /// How often the preset-schedule ticker runs.
@@ -200,9 +222,9 @@ impl Runtime {
             run_key: Arc::new(MemoryRunKey::default()),
             exe_path: PathBuf::from(crate::brand::EXE_NAME),
             http: Arc::new(OfflineHttp),
-            launch_installer: Arc::new(|_| {
-                Err(std::io::Error::other("no installer launcher configured"))
-            }),
+            start_helper: Arc::new(|_| Err(std::io::Error::other("no update helper configured"))),
+            msi: Arc::new(crate::update::install::NoMsi),
+            metered: Arc::new(|| false),
             quit: None,
             msgs_tx,
             msgs_rx,
@@ -213,7 +235,20 @@ impl Runtime {
             clock: Arc::new(crate::preset_schedule::SystemClock),
             schedule_task: None,
             schedules_active: Arc::new(AtomicBool::new(false)),
+            update_task: None,
         }
+    }
+
+    /// Starts the update ticker: a [`Msg::AutoUpdateTick`] now and every 30 minutes. The
+    /// reducer decides whether a check is due.
+    pub fn start_update_ticker(&mut self) {
+        if self.update_task.is_some() {
+            return;
+        }
+        let handle = self
+            .handle
+            .spawn(run_update_ticker(self.notifier(), UPDATE_TICK));
+        self.update_task = Some(handle.abort_handle());
     }
 
     /// Starts the periodic preset-schedule ticker (every 5 s, plus an immediate anchor tick).
@@ -387,6 +422,9 @@ impl Runtime {
     /// Stops every tile and bridge.
     pub fn shutdown(&mut self) {
         if let Some(task) = self.schedule_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.update_task.take() {
             task.abort();
         }
         self.tiles.finish_recordings(RECORDING_CLOSE_TIMEOUT);
