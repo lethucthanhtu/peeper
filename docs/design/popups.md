@@ -35,6 +35,12 @@ onto another monitor.
   - Modal dialogs cover the main window with a translucent scrim (`scrim_modal`) that blocks main
     window interaction without pausing live video; clicking the scrim focuses the modal window.
   - Non-modal floating panels (Notification Centre) leave the main window interactive.
+  - The Alarm Picture Viewer is a resizable lightbox that fits the window. It opens from the picture
+    in a Notification Centre card (a keyboard-focusable button: `Tab` to it, `Enter` to open;
+    clicking elsewhere on the card still opens playback at that event). It closes on `Esc`, on the
+    close button, or on a click outside it (`ModalSpec::dismiss_on_outside_click`: the main-window
+    scrim click in native mode, a click outside the window in the embedded fallback). Other modals
+    keep ignoring outside clicks so a stray click never discards a form.
   - `Esc` closes the active popup (when no inner combo/menu is open); `Enter` triggers the primary
     action; clicking the OS close button or closing the main window closes popups cleanly.
 - **Fallback**: when multi-viewport is unavailable (`ctx.embed_viewports()`, headless tests, or a

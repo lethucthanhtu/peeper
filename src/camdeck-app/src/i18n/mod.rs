@@ -471,6 +471,8 @@ define_keys! {
     NotificationsPrevPicture,
     NotificationsNextPicture,
     NotificationsPlaybackAt,
+    NotificationsEnlargePicture,
+    NotificationsPreviewUnavailable,
     ErrorEventsNotSupported,
     ErrorDeviceNotFound,
     EventKindMotion,

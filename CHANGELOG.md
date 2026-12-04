@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "no picture analysed" state clears when pictures flow again instead of staying stuck.
 - The real-model test says `SKIPPED` when the model file is absent; set
   `CAMDECK_REQUIRE_MODEL=1` to make that a failure.
+### Added
+- Notification Centre: clicking the picture in an alarm card opens it larger in the picture viewer (also by keyboard); clicking elsewhere on the card still opens playback. The viewer closes on `Esc` or a click outside it.
+
+### Fixed
+- Settings: the Decoding and Do Not Disturb controls now sit at the right edge like every other row.
+- Notification Centre: a preview that could not load now shows a warning marker instead of an empty box, and the failure is logged (kind only) at warn level.
 
 ## [0.2.0] - 2026-12-04
 

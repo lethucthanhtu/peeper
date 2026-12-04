@@ -407,6 +407,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotificationsPrevPicture => "Ảnh trước",
         Key::NotificationsNextPicture => "Ảnh sau",
         Key::NotificationsPlaybackAt => "Xem lại lúc này",
+        Key::NotificationsEnlargePicture => "Phóng to ảnh",
+        Key::NotificationsPreviewUnavailable => "Không có ảnh xem trước. Bấm để thử mở ảnh.",
         Key::ErrorEventsNotSupported => "Thiết bị không hỗ trợ xem ảnh sự kiện.",
         Key::ErrorDeviceNotFound => "Không tìm thấy thiết bị.",
         Key::EventKindMotion => "Phát hiện chuyển động",

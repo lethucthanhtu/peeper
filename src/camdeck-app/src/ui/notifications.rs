@@ -153,8 +153,43 @@ fn paint_row_thumb(ui: &egui::Ui, rect: egui::Rect, thumb: &RowThumb) {
             let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
             icons::paint(ui.painter(), icon_rect, Icon::Lock, pal.text_faint);
         }
-        RowThumb::Pending | RowThumb::Missing => {}
+        RowThumb::Missing => {
+            let side = 20.0;
+            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
+            icons::paint(ui.painter(), icon_rect, Icon::Warning, pal.text_faint);
+        }
+        RowThumb::Pending => {}
     }
+}
+
+/// Makes the preview box a keyboard-focusable button that opens the larger picture. Registered
+/// after the row-wide click target so it wins where the two overlap.
+fn preview_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    alarm: &AlarmView,
+    thumb: &RowThumb,
+) -> egui::Response {
+    let resp = ui.interact(
+        rect,
+        egui::Id::unique(("alarm_thumb", alarm.id.as_str())),
+        Sense::click(),
+    );
+    let label = i18n::t(match thumb {
+        RowThumb::Missing => Key::NotificationsPreviewUnavailable,
+        _ => Key::NotificationsEnlargePicture,
+    });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            radius::SM,
+            egui::Stroke::new(2.0, theme::palette().accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 #[derive(Default)]
@@ -194,34 +229,38 @@ fn open_alarm_msgs(
     alarm: &crate::state::AlarmView,
     has_playback: bool,
 ) -> Vec<Msg> {
-    let mut msgs = vec![Msg::MarkAlarmRead(alarm.id.clone())];
     if has_playback {
         let at = alarm
             .at
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        msgs.push(Msg::OpenPlaybackAt(
-            alarm.device_id.clone(),
-            alarm.id.clone(),
-            at,
-        ));
+        vec![
+            Msg::MarkAlarmRead(alarm.id.clone()),
+            Msg::OpenPlaybackAt(alarm.device_id.clone(), alarm.id.clone(), at),
+        ]
     } else if alarm.has_picture {
-        // Index among this device's picture-bearing alarms, matching the order the composition
-        // root uses for prev/next.
-        let index = state
-            .notifications
-            .alarms
-            .iter()
-            .filter(|a| a.device_id == alarm.device_id && a.has_picture)
-            .position(|a| a.id == alarm.id);
-        msgs.push(Msg::FetchAlarmPicture(
-            alarm.device_id.clone(),
-            alarm.id.clone(),
-            index,
-        ));
+        open_picture_msgs(state, alarm)
+    } else {
+        vec![Msg::MarkAlarmRead(alarm.id.clone())]
     }
-    msgs
+}
+
+/// What a click on the preview inside an alarm row does: mark it read and open the larger
+/// picture, even when the camera also has playback (a click elsewhere on the row opens that).
+fn open_picture_msgs(state: &AppState, alarm: &crate::state::AlarmView) -> Vec<Msg> {
+    // Index among this device's picture-bearing alarms, matching the order the composition root
+    // uses for prev/next.
+    let index = state
+        .notifications
+        .alarms
+        .iter()
+        .filter(|a| a.device_id == alarm.device_id && a.has_picture)
+        .position(|a| a.id == alarm.id);
+    vec![
+        Msg::MarkAlarmRead(alarm.id.clone()),
+        Msg::FetchAlarmPicture(alarm.device_id.clone(), alarm.id.clone(), index),
+    ]
 }
 
 /// Renders the notification centre floating panel and alarm picture viewer.
@@ -253,7 +292,8 @@ pub fn show_panel(
             .widths(380.0, 680.0)
             .default_size(680.0, 540.0)
             .min_size(380.0, 320.0)
-            .resizable(true),
+            .resizable(true)
+            .dismiss_on_outside_click(true),
             ui_state,
             |ui, ui_state| {
                 ui.add_space(space::XS);
@@ -558,6 +598,7 @@ pub fn show_panel(
                         .and_then(|c| c.playback)
                         .is_some();
 
+                    let mut preview: Option<(egui::Rect, RowThumb)> = None;
                     let resp = egui::Frame::new()
                         .fill(if is_unread {
                             pal.bg_active
@@ -586,6 +627,7 @@ pub fn show_panel(
                                         msgs,
                                     );
                                     paint_row_thumb(ui, rect, &thumb);
+                                    preview = Some((rect, thumb));
                                 }
 
                                 // Camera name, then kind and time. The column keeps room for the
@@ -639,7 +681,13 @@ pub fn show_panel(
                         egui::Id::unique(("alarm_row", alarm.id.as_str())),
                         Sense::click(),
                     );
-                    if row_sense.clicked() {
+                    let mut picture_clicked = false;
+                    if let Some((rect, thumb)) = &preview {
+                        picture_clicked = preview_button(ui, *rect, alarm, thumb).clicked();
+                    }
+                    if picture_clicked {
+                        msgs.extend(open_picture_msgs(state, alarm));
+                    } else if row_sense.clicked() {
                         msgs.extend(open_alarm_msgs(state, alarm, has_pb));
                     }
                 }
@@ -1084,5 +1132,201 @@ mod tests {
             i18n::t(Key::EventKindOther)
         );
         assert!(i18n::event_kind_raw_code("10099").contains("10099"));
+    }
+
+    #[test]
+    fn clicking_the_preview_opens_the_picture_even_when_the_camera_has_playback() {
+        let (mut state, _tiles, _home) = linked_state();
+        let mut a = state.notifications.alarms[0].clone();
+        a.has_picture = true;
+        state.notifications.alarms[0] = a.clone();
+        let msgs = open_picture_msgs(&state, &a);
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::MarkAlarmRead(m), Msg::FetchAlarmPicture(d, p, Some(0))]
+                if m == &a.id && d == &a.device_id && p == &a.id
+        ));
+    }
+
+    /// A tile source whose cameras all have SD playback.
+    struct PlaybackTiles;
+    impl TileSource for PlaybackTiles {
+        fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: camdeck_core::frame::TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
+            Some(camdeck_core::caps::Capabilities {
+                playback: Some(camdeck_core::caps::PlaybackCaps {
+                    sd: true,
+                    cloud: false,
+                }),
+                ..camdeck_core::caps::Capabilities::default()
+            })
+        }
+    }
+
+    /// Drives the panel with one picture alarm on a camera that has playback.
+    struct PanelHarness {
+        ctx: egui::Context,
+        state: AppState,
+        ui_state: NotificationsUiState,
+        popups: modal::PopupManager,
+        _home: tempfile::TempDir,
+    }
+
+    impl PanelHarness {
+        fn new(thumb: ThumbState) -> Self {
+            let (mut state, home) = empty_state();
+            state.notifications.open = true;
+            let alarm = picture_alarm("p0");
+            state
+                .notifications
+                .thumbs
+                .insert((alarm.device_id.clone(), alarm.id.clone()), thumb);
+            state.notifications.alarms.push(alarm);
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut h = Self {
+                ctx,
+                state,
+                ui_state: NotificationsUiState::default(),
+                popups: modal::PopupManager::default(),
+                _home: home,
+            };
+            // Let the panel's sizing pass and its first placement settle.
+            for _ in 0..6 {
+                h.frame(Vec::new());
+            }
+            h
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<Msg> {
+            let mut out = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..egui::RawInput::default()
+            };
+            theme::run_headless(&self.ctx, input, |ui| {
+                out = show_panel(
+                    ui.ctx(),
+                    &self.state,
+                    &PlaybackTiles,
+                    &mut self.ui_state,
+                    &mut self.popups,
+                );
+            });
+            out
+        }
+
+        fn rect_of(&self, id: egui::Id) -> egui::Rect {
+            self.ctx
+                .read_response(id)
+                .unwrap_or_else(|| panic!("widget {id:?} was not shown"))
+                .rect
+        }
+
+        fn thumb_id() -> egui::Id {
+            egui::Id::unique(("alarm_thumb", "p0"))
+        }
+
+        fn row_id() -> egui::Id {
+            egui::Id::unique(("alarm_row", "p0"))
+        }
+
+        /// A primary click at `pos`: press in one frame, release in the next.
+        fn click(&mut self, pos: egui::Pos2) -> Vec<Msg> {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut msgs = self.frame(vec![egui::Event::PointerMoved(pos)]);
+            msgs.extend(self.frame(vec![button(true)]));
+            msgs.extend(self.frame(vec![button(false)]));
+            msgs.extend(self.frame(Vec::new()));
+            msgs
+        }
+    }
+
+    #[test]
+    fn clicking_the_preview_picture_routes_to_the_larger_picture() {
+        let mut h = PanelHarness::new(ThumbState::Locked);
+        let pos = h.rect_of(PanelHarness::thumb_id()).center();
+        let msgs = h.click(pos);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::MarkAlarmRead(_), Msg::FetchAlarmPicture(_, _, Some(0))]
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn clicking_elsewhere_on_the_card_still_opens_playback() {
+        let mut h = PanelHarness::new(ThumbState::Locked);
+        let row = h.rect_of(PanelHarness::row_id());
+        let thumb = h.rect_of(PanelHarness::thumb_id());
+        let pos = egui::pos2(thumb.right() + 40.0, row.center().y);
+        assert!(row.contains(pos) && !thumb.contains(pos));
+        let msgs = h.click(pos);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::MarkAlarmRead(_), Msg::OpenPlaybackAt(_, _, _)]
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn the_preview_is_a_keyboard_button_that_opens_the_picture() {
+        let mut h = PanelHarness::new(ThumbState::Locked);
+        h.ctx
+            .memory_mut(|m| m.request_focus(PanelHarness::thumb_id()));
+        h.frame(Vec::new());
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut msgs = h.frame(vec![key(true)]);
+        msgs.extend(h.frame(vec![key(false)]));
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::MarkAlarmRead(_), Msg::FetchAlarmPicture(_, _, Some(0))]
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_preview_shows_a_marker_that_a_pending_one_does_not() {
+        // The empty box used to be identical for "still loading" and "failed".
+        let shapes = |thumb: RowThumb| {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect =
+                    egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(120.0, 90.0));
+                paint_row_thumb(ui, rect, &thumb);
+            });
+            out.textures_delta.clear();
+            out.shapes.len()
+        };
+        assert!(shapes(RowThumb::Missing) > shapes(RowThumb::Pending));
     }
 }

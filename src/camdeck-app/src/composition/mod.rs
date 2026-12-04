@@ -861,12 +861,16 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await
                         .ok()
                         .flatten();
-                        decoded.ok_or(crate::state::ThumbFailure::Failed)
+                        decoded.ok_or_else(|| {
+                            tracing::warn!("alarm preview could not be decoded");
+                            crate::state::ThumbFailure::Failed
+                        })
                     }
                     Err(Error::Auth { .. }) => Err(crate::state::ThumbFailure::Locked),
                     Err(e) => {
-                        // Kind only: the error text could carry request details.
-                        tracing::debug!(kind = crate::i18n::error_kind(&e), "alarm preview failed");
+                        // Kind only: the error text could carry request details. Warn level so a
+                        // preview that never shows leaves a trace in the default log.
+                        tracing::warn!(kind = crate::i18n::error_kind(&e), "alarm preview failed");
                         Err(crate::state::ThumbFailure::Failed)
                     }
                 };

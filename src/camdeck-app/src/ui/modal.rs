@@ -214,6 +214,10 @@ pub struct PopupManager {
     system_title_bar: bool,
     embed_fallback: bool,
     modal_open_this_frame: Option<egui::ViewportId>,
+    /// Whether the open native modal closes when the main-window scrim is clicked.
+    modal_dismiss_on_scrim: bool,
+    /// The scrim was clicked last frame while the open modal asked to be dismissed that way.
+    scrim_dismissed: bool,
 }
 
 impl PopupManager {
@@ -265,8 +269,10 @@ impl PopupManager {
             }
         }
 
+        self.scrim_dismissed = false;
         if let Some(modal_vp_id) = self.modal_open_this_frame {
-            paint_modal_scrim(ctx, modal_vp_id);
+            let clicked = paint_modal_scrim(ctx, modal_vp_id);
+            self.scrim_dismissed = clicked && self.modal_dismiss_on_scrim;
         }
 
         self.pending_saves
@@ -327,13 +333,15 @@ impl PopupManager {
 }
 
 /// Paints a translucent scrim over the main window while a modal OS popup is open, blocking input
-/// to the grid without pausing live video and focusing the modal when clicked.
-fn paint_modal_scrim(ctx: &egui::Context, modal_vp_id: egui::ViewportId) {
+/// to the grid without pausing live video and focusing the modal when clicked. Returns whether
+/// the scrim was clicked this frame.
+fn paint_modal_scrim(ctx: &egui::Context, modal_vp_id: egui::ViewportId) -> bool {
     let rect = ctx.content_rect();
     if !rect.is_positive() {
-        return;
+        return false;
     }
     let pal = theme::palette();
+    let mut clicked = false;
     egui::Area::new(egui::Id::unique("camdeck.modal.scrim"))
         .fixed_pos(rect.min)
         .order(egui::Order::Foreground)
@@ -344,7 +352,9 @@ fn paint_modal_scrim(ctx: &egui::Context, modal_vp_id: egui::ViewportId) {
             if resp.clicked() || resp.drag_started() {
                 ctx.send_viewport_cmd_to(modal_vp_id, egui::ViewportCommand::Focus);
             }
+            clicked = resp.clicked();
         });
+    clicked
 }
 
 /// Configuration for a popup window rendered by [`show_window`].
@@ -360,6 +370,9 @@ pub struct ModalSpec<'a> {
     pub min_size: Vec2,
     pub resizable: bool,
     pub modal: bool,
+    /// Close the popup when the user clicks outside it (the main-window scrim, or anywhere
+    /// outside the embedded window). Meant for read-only viewers such as the picture lightbox.
+    pub dismiss_on_outside_click: bool,
     /// When `false`, the body fills the popup edge-to-edge without outer padding or outer scroll
     /// (used by the two-column Settings dialog).
     pub body_padding: bool,
@@ -378,6 +391,7 @@ impl<'a> ModalSpec<'a> {
             min_size: egui::vec2(340.0, 220.0),
             resizable: true,
             modal: true,
+            dismiss_on_outside_click: false,
             body_padding: true,
             anchor: InitialAnchor::CenterParent,
         }
@@ -410,6 +424,11 @@ impl<'a> ModalSpec<'a> {
 
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
+        self
+    }
+
+    pub fn dismiss_on_outside_click(mut self, dismiss: bool) -> Self {
+        self.dismiss_on_outside_click = dismiss;
         self
     }
 
@@ -727,10 +746,14 @@ pub fn show_window<S, B, F>(
         }));
 
         match result {
-            Ok(outcome) => {
+            Ok(mut outcome) => {
+                if spec.dismiss_on_outside_click && popups.scrim_dismissed {
+                    outcome.closed = true;
+                }
                 popups.record_live(spec.kind, live_rect, outcome.closed);
                 if !outcome.closed && spec.modal {
                     popups.modal_open_this_frame = Some(viewport_id);
+                    popups.modal_dismiss_on_scrim = spec.dismiss_on_outside_click;
                 }
                 return outcome;
             }
@@ -775,7 +798,7 @@ fn show_embedded_window<S, B, F>(
 
     let mut open = true;
     let mut value = None;
-    egui::Window::new(spec.title)
+    let shown = egui::Window::new(spec.title)
         .id(spec.id)
         .title_bar(false)
         .collapsible(false)
@@ -813,6 +836,19 @@ fn show_embedded_window<S, B, F>(
                 footer,
             ));
         });
+
+    if spec.dismiss_on_outside_click
+        && !popup_was_open
+        && let Some(shown) = &shown
+        && ctx.input(|i| {
+            i.pointer.primary_clicked()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !shown.response.rect.contains(p))
+        })
+    {
+        open = false;
+    }
 
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         && !popup_was_open
@@ -1372,5 +1408,107 @@ mod tests {
             body_clip.bottom() <= small_viewport.bottom(),
             "anchored panel scroll body ({body_clip:?}) must stay inside small viewport ({small_viewport:?})"
         );
+    }
+
+    /// Runs one headless frame of an embedded test modal and returns whether it asked to close.
+    fn embedded_modal_frame(
+        ctx: &egui::Context,
+        popups: &mut PopupManager,
+        dismiss: bool,
+        events: Vec<egui::Event>,
+    ) -> bool {
+        let mut closed = false;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+            events,
+            ..egui::RawInput::default()
+        };
+        theme::run_headless(ctx, input, |ui| {
+            let spec = ModalSpec::new(
+                egui::Id::unique("test.lightbox"),
+                "test_lightbox",
+                "Picture",
+            )
+            .dismiss_on_outside_click(dismiss);
+            closed = show_window(
+                ui.ctx(),
+                popups,
+                spec,
+                &mut (),
+                |ui, ()| {
+                    ui.label("body");
+                },
+                |_, (), ()| {},
+            )
+            .closed;
+        });
+        closed
+    }
+
+    fn click_events(pos: Pos2) -> [Vec<egui::Event>; 2] {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        [vec![button(true)], vec![button(false)]]
+    }
+
+    #[test]
+    fn an_embedded_viewer_closes_on_an_outside_click_only_when_it_asks_to() {
+        for (dismiss, outside, expect_closed) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut popups = PopupManager::default();
+            for _ in 0..4 {
+                embedded_modal_frame(&ctx, &mut popups, dismiss, Vec::new());
+            }
+            let win = ctx
+                .memory(|m| m.area_rect(egui::Id::unique("test.lightbox")))
+                .expect("window shown");
+            let pos = if outside {
+                Pos2::new(win.left() - 20.0, win.top() - 20.0).max(Pos2::new(1.0, 1.0))
+            } else {
+                win.center()
+            };
+            assert_eq!(win.contains(pos), !outside);
+            let [press, release] = click_events(pos);
+            let closed = embedded_modal_frame(&ctx, &mut popups, dismiss, press)
+                | embedded_modal_frame(&ctx, &mut popups, dismiss, release);
+            assert_eq!(closed, expect_closed, "dismiss={dismiss} outside={outside}");
+        }
+    }
+
+    #[test]
+    fn a_scrim_click_dismisses_a_native_viewer_only_when_it_asked_to() {
+        for (dismiss, expect) in [(true, true), (false, false)] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut popups = PopupManager::default();
+            let pos = Pos2::new(500.0, 350.0);
+            let [press, release] = click_events(pos);
+            for events in [Vec::new(), Vec::new(), press, release] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                    events,
+                    ..egui::RawInput::default()
+                };
+                theme::run_headless(&ctx, input, |ui| {
+                    popups.begin_frame(&BTreeMap::new(), false);
+                    popups.modal_open_this_frame = Some(egui::ViewportId::from_hash_of("vp"));
+                    popups.modal_dismiss_on_scrim = dismiss;
+                    let _ = popups.end_frame(ui.ctx());
+                });
+                if popups.scrim_dismissed {
+                    break;
+                }
+            }
+            assert_eq!(popups.scrim_dismissed, expect, "dismiss={dismiss}");
+        }
     }
 }

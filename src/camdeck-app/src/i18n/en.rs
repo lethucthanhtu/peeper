@@ -413,6 +413,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotificationsPrevPicture => "Previous picture",
         Key::NotificationsNextPicture => "Next picture",
         Key::NotificationsPlaybackAt => "Playback at this time",
+        Key::NotificationsEnlargePicture => "Enlarge picture",
+        Key::NotificationsPreviewUnavailable => {
+            "Preview unavailable. Click to try opening the picture."
+        }
         Key::ErrorEventsNotSupported => "Device does not support event pictures.",
         Key::ErrorDeviceNotFound => "Device not found.",
         Key::EventKindMotion => "Motion detected",
