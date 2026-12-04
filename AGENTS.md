@@ -20,8 +20,8 @@ Decision policy: agents decide technical details themselves and record them
 (ADR in `docs/adr/`). Escalate to the owner only for: product scope/vision,
 money, legal/ToS risk, irreversible or outward-facing actions.
 
-Status: pre-1.0, under active development. The repository is public (ADR-0037);
-the mobile apps are a sideload-only preview (ADR-0035).
+Status: pre-1.0, under active development. The repository is public (ADR-0044);
+the mobile apps are a sideload-only preview (ADR-0042).
 
 ## Hard rules
 - Work only inside your assigned worktree/folder. Never merge, push, or touch
@@ -39,7 +39,7 @@ the mobile apps are a sideload-only preview (ADR-0035).
 - Never print, log, commit or copy secrets: camera verification codes, cloud
   passwords, tokens, appKeys. Tests use fake credentials only. Real credentials
   come from the user secret store at runtime (Windows Credential Manager / DPAPI).
-- The source is public (ADR-0037). The owner allows (2026-11-23/24) unofficial
+- The source is public (ADR-0044). The owner allows (2026-11-23/24) unofficial
   vendor cloud APIs and reverse engineering of vendor protocols and of the DLLs
   installed in `E:\Applications\Ezviz Studio`, for interoperability with the
   owner's own devices; a separate bridge process may load those DLLs in place.
