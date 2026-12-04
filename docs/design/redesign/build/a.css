@@ -1,0 +1,35 @@
+/* Direction A: Hearth. Rail + sidebar + calm canvas. Warm neutrals, one accent, centred modals, notifications as a right-side window. */
+.a-win{display:flex;--snavw:216px;--ncpic:176px;--rowh:46px;background:var(--bg)}
+.a-win .rail{width:64px;flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--s2);border-right:1px solid var(--line)}
+.a-win .rail .rl{margin-bottom:10px;display:grid;place-items:center}
+.a-win .rail button{position:relative;width:44px;height:44px;border-radius:var(--r3);display:grid;place-items:center;color:var(--text2)}
+.a-win .rail button:hover{background:var(--s3);color:var(--text)}
+.a-win .rail button.on{background:var(--acc-soft);color:var(--acc-t)}
+.a-win .rail .badge{position:absolute;top:1px;right:1px;border:2px solid var(--s2);box-sizing:content-box;min-width:14px;height:14px;line-height:14px;font-size:10px;padding:0 2px}
+.a-win .side{width:260px;flex:none;display:flex;flex-direction:column;background:var(--s1);border-right:1px solid var(--line);min-height:0}
+.a-win .side .sh{padding:16px 16px 8px;display:flex;flex-direction:column;gap:2px}
+.a-win .side .sh h2{font-size:var(--fs4);font-weight:800;letter-spacing:-.01em}
+.a-win .side .search{margin:6px 12px 8px}
+.a-win .side .search kbd{margin-left:auto}
+.a-win .side .cl{flex:1;min-height:0;overflow:auto;padding:0 8px}
+.a-win .side .sf{padding:12px;border-top:1px solid var(--line)}
+.a-win .side .sf .btn{width:100%}
+.a-win .content{flex:1;min-width:0;display:flex;flex-direction:column;padding:0 14px 14px 14px;position:relative}
+.a-win .top{height:56px;flex:none;display:flex;align-items:center;gap:8px}
+.a-win .crumb{display:flex;align-items:baseline;gap:10px}
+.a-win .crumb b{font-size:var(--fs4);font-weight:800;letter-spacing:-.01em}
+.a-win .grid{gap:6px}
+.a-win .tile{border-radius:var(--rt)}
+.a-win .ptzov.tile-anchored{left:calc(14px + 6px + 8px);top:calc(56px + 8px + 40px)}
+/* hover screen: 2x2, first tile is the hovered one, panel sits on it */
+.a-win .grid.g2~.ptzov.tile-anchored{left:26px;top:112px}
+/* popups */
+.a-win .pop{border-radius:var(--r3)}
+.a-win .pop.p-notif{border-radius:var(--r3) 0 0 var(--r3)}
+.a-win .pop .ph{height:52px}
+/* fullscreen A */
+.a-fs .fs-top{padding-left:20px}
+.a-fs .fsb{border-radius:99px}
+/* board + mobile */
+.a-ph .phone .scr{background:var(--bg)}
+.a-ph .phone .mnav{background:var(--s1)}

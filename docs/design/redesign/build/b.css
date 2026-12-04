@@ -1,0 +1,51 @@
+/* Direction B: Control Room. Dense toolbar, device tree, 2 px gaps, inspector, status bar. Square-ish radii, mono telemetry. */
+.b-win{display:flex;flex-direction:column;--snavw:206px;--ncpic:140px;--rowh:36px;font-size:var(--fs2);background:var(--bg)}
+.b-win .tbar{height:44px;flex:none;display:flex;align-items:center;gap:12px;padding:0 10px 0 14px;background:var(--s1);border-bottom:1px solid var(--line)}
+.b-win .bl{display:flex;align-items:center;gap:8px;letter-spacing:.14em;font-size:var(--fs2)}
+.b-win .tn{display:flex;gap:2px;margin-left:6px}
+.b-win .tn button{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;color:var(--text2);font-weight:600;font-size:var(--fs1);border-bottom:2px solid transparent}
+.b-win .tn button:hover{color:var(--text);background:var(--s2)}
+.b-win .tn button.on{color:var(--text);border-bottom-color:var(--acc)}
+.b-win .tbar .seg button{height:24px;padding:0 9px}
+.b-win .tbar .search{width:210px;height:30px}
+.b-win .tbar .clock{font-size:var(--fs1);color:var(--text2);padding:0 4px}
+.b-win .tbar .ib{position:relative}
+.b-win .tbar .badge{position:absolute;top:-2px;right:-3px;min-width:15px;height:15px;line-height:15px;font-size:9.5px;padding:0 3px}
+.b-win .bmid{flex:1;min-height:0;display:flex}
+.b-win .side{width:236px;flex:none;display:flex;flex-direction:column;background:var(--s1);border-right:1px solid var(--line);min-height:0}
+.b-win .flt{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.b-win .flt .chip{height:24px;border-radius:var(--r1);padding:0 8px}
+.b-win .cl{flex:1;min-height:0;overflow:auto}
+.b-win .cl-grp{padding:8px 10px 3px;background:var(--s2)}
+.b-win .cl-it{border-radius:0;padding:0 10px;min-height:38px;border-left:3px solid transparent}
+.b-win .cl-it.sel{border-left-color:var(--acc);background:var(--acc-soft)}
+.b-win .cl-it .cn b{font-size:var(--fs1)}
+.b-win .content{flex:1;min-width:0;display:flex;padding:2px;background:var(--bg)}
+.b-win .grid{gap:2px}
+.b-win .tile{border-radius:var(--rt)}
+.b-win .tile .hd{padding:5px 8px;font-size:var(--fs0)}
+.b-win .insp{width:264px;flex:none;display:flex;flex-direction:column;gap:12px;padding:12px;background:var(--s1);border-left:1px solid var(--line);overflow:hidden;min-height:0}
+.b-win .ih{display:flex;align-items:center;gap:8px}
+.b-win .ih b{font-size:var(--fs3)}
+.b-win .ithumb .pic{border-radius:var(--r1)}
+.b-win .insp .ptz{gap:8px}
+.b-win .insp .pad{width:112px;height:112px}
+.b-win .insp .pb.u{left:38px}.b-win .insp .pb.d{left:38px}.b-win .insp .pb.l{top:38px}.b-win .insp .pb.r{top:38px}.b-win .insp .pb.c{left:38px;top:38px}
+.b-win .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;border-top:1px solid var(--line);padding-top:10px}
+.b-win .stats dt{font-size:var(--fs0);color:var(--text3);text-transform:uppercase;letter-spacing:.06em}
+.b-win .stats dd{font-size:var(--fs1);font-weight:600;margin:0}
+.b-win .ihb{display:flex;gap:6px;margin-top:auto}
+.b-win .ihb .btn{flex:1}
+.b-win .sbar{height:26px;flex:none;display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--s2);border-top:1px solid var(--line);font-size:var(--fs0);color:var(--text2)}
+.b-win .sbar>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.b-win .btn,.b-win .seg,.b-win .fi,.b-win .chip{border-radius:var(--r1)}
+.b-win .btn{height:30px;font-size:var(--fs1)}
+.b-win .pop{border-radius:var(--r3)}
+.b-win .pop .ph{height:38px}
+.b-win .ptzov{display:none}
+.b-fs .fs-top .fsn b{letter-spacing:.04em}
+.b-fs .fsb{border-radius:var(--r2)}
+.b-fs .fsb .ib{border-radius:var(--r1)}
+.b-fs .fth{border-radius:var(--r1)}
+.b-ph .phone .tile{border-radius:var(--r1)}
+.b-win .snav button{height:auto;min-height:34px;padding:6px 10px;white-space:normal;line-height:1.25}
