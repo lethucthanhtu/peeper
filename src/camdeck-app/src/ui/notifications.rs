@@ -87,7 +87,6 @@ impl NotifCategory {
 
 /// The kinds the filter offers: those present in the list, named kinds in
 /// their fixed order first, then each unknown vendor code once.
-#[cfg_attr(not(test), allow(dead_code))]
 fn filter_kinds(alarms: &[AlarmView]) -> Vec<EventKind> {
     let mut out: Vec<EventKind> = EventKind::KNOWN
         .iter()
@@ -348,12 +347,16 @@ pub fn decode_alarm_image(image: &Image) -> Option<egui::ColorImage> {
     ))
 }
 
-/// Saves an alarm picture to `dir` with a safe timestamped filename and returns the written path.
+/// Saves an alarm picture to `dir` with an atomically allocated timestamped filename and returns
+/// the written path. Uses `OpenOptions::create_new(true)` so concurrent saves never race or
+/// overwrite an existing file.
 fn save_alarm_picture(
     dir: &std::path::Path,
     alarm: Option<&AlarmView>,
     img: &Image,
 ) -> Result<PathBuf, camdeck_core::error::Error> {
+    use std::io::Write;
+
     std::fs::create_dir_all(dir).map_err(|e| camdeck_core::error::Error::Io(e.to_string()))?;
     let ext = match img.mime {
         "image/png" => "png",
@@ -367,14 +370,29 @@ fn save_alarm_picture(
         .unwrap_or_default()
         .as_secs();
     let stem = format!("alarm-{ts}");
-    let mut path = dir.join(format!("{stem}.{ext}"));
-    let mut suffix = 1u32;
-    while path.exists() {
-        path = dir.join(format!("{stem}-{suffix}.{ext}"));
-        suffix += 1;
+    for suffix in 0u32..10_000 {
+        let path = if suffix == 0 {
+            dir.join(format!("{stem}.{ext}"))
+        } else {
+            dir.join(format!("{stem}-{suffix}.{ext}"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(&img.bytes)
+                    .map_err(|e| camdeck_core::error::Error::Io(e.to_string()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(camdeck_core::error::Error::Io(e.to_string())),
+        }
     }
-    std::fs::write(&path, &img.bytes).map_err(|e| camdeck_core::error::Error::Io(e.to_string()))?;
-    Ok(path)
+    Err(camdeck_core::error::Error::Io(
+        "could not allocate unique snapshot filename".into(),
+    ))
 }
 
 /// What a click on an alarm card does: mark it read, then open its recording at the alarm time
@@ -519,9 +537,14 @@ fn lightbox_secondary_button(
 }
 
 /// Renders the Hearth full-viewport dark picture lightbox (`#screen=lightbox`).
+///
+/// Uses [`modal::show_lightbox_viewport`] so in production (native OS viewports) the lightbox
+/// opens in its own frameless, raised, focused viewport above the Notification Center window,
+/// while headless/embedded mode draws a full-viewport `Order::Foreground` overlay.
 #[allow(clippy::too_many_arguments)]
 fn show_lightbox(
     ctx: &egui::Context,
+    popups: &mut modal::PopupManager,
     state: &AppState,
     tiles: &dyn TileSource,
     ui_state: &mut NotificationsUiState,
@@ -546,24 +569,48 @@ fn show_lightbox(
         .iter()
         .find(|a| &a.id == alarm_id);
 
-    let mut close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    let mut go_prev = prev_alarm.is_some()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft));
-    let mut go_next = next_alarm.is_some()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight));
+    let spec = modal::ModalSpec::new(
+        egui::Id::unique("camdeck.alarm_picture_viewer"),
+        "alarm_picture_viewer",
+        i18n::t(Key::NotificationsViewPicture),
+    )
+    .default_size(1040.0, 680.0)
+    .min_size(520.0, 360.0)
+    .resizable(true)
+    .modal(true)
+    .dismiss_on_outside_click(true);
 
-    let viewport = ctx.content_rect();
-    if !viewport.is_positive() {
-        return;
-    }
-    let pal = theme::palette();
-    let dark = theme::dark();
+    let mut go_prev = false;
+    let mut go_next = false;
+    let mut state_bundle = (&mut *msgs, &mut *ui_state);
 
-    let area = egui::Area::new(egui::Id::unique("camdeck.alarm_picture_viewer"))
-        .fixed_pos(viewport.min)
-        .order(egui::Order::Foreground)
-        .interactable(true)
-        .show(ctx, |ui| {
+    let close = modal::show_lightbox_viewport(
+        ctx,
+        popups,
+        spec,
+        &mut state_bundle,
+        |ui, (msgs, ui_state), is_native| {
+            let vp_ctx = ui.ctx().clone();
+            let mut close =
+                vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            if prev_alarm.is_some()
+                && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft))
+            {
+                go_prev = true;
+            }
+            if next_alarm.is_some()
+                && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight))
+            {
+                go_next = true;
+            }
+
+            let viewport = ui.max_rect();
+            if !viewport.is_positive() {
+                return close;
+            }
+            let pal = theme::palette();
+            let dark = theme::dark();
+
             let (bg_rect, bg_resp) =
                 ui.allocate_exact_size(viewport.size(), Sense::click_and_drag());
             ui.painter().rect_filled(bg_rect, 0.0, pal.scrim_lightbox);
@@ -767,19 +814,32 @@ fn show_lightbox(
                 go_next = true;
             }
 
-            // Clicking the dark backdrop outside the stage closes the lightbox.
-            if bg_resp.clicked()
-                && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
-                && !pic_rect.contains(pos)
-                && !caption_rect.contains(pos)
-                && !close_rect.contains(pos)
-                && !prev_rect.contains(pos)
-                && !next_rect.contains(pos)
+            let on_stage = |pos: egui::Pos2| {
+                pic_rect.contains(pos)
+                    || caption_rect.contains(pos)
+                    || close_rect.contains(pos)
+                    || prev_rect.contains(pos)
+                    || next_rect.contains(pos)
+            };
+            // Clicking the dark backdrop outside the stage closes the lightbox; in native mode,
+            // dragging the backdrop moves the frameless viewport.
+            if is_native
+                && bg_resp.drag_started_by(egui::PointerButton::Primary)
+                && vp_ctx
+                    .input(|i| i.pointer.press_origin())
+                    .is_some_and(|pos| !on_stage(pos))
+            {
+                vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            } else if bg_resp.clicked()
+                && vp_ctx
+                    .input(|i| i.pointer.interact_pos())
+                    .is_some_and(|pos| !on_stage(pos))
             {
                 close = true;
             }
-        });
-    ctx.move_to_top(area.response.layer_id);
+            close
+        },
+    );
 
     if go_prev && let Some(target) = prev_alarm {
         let target_idx = cur_pos.map(|i| i.saturating_sub(1));
@@ -1065,12 +1125,14 @@ pub fn show_panel(
     popups: &mut modal::PopupManager,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
+    let lightbox_open = state.notifications.viewing_picture.is_some();
+    let mut overlay_closed_from_panel = false;
 
     // 1. Notification Center Panel (drawn first so the full-viewport lightbox sits on top of it)
     if state.notifications.open {
         let pal = theme::palette();
         let mut panel_state = (&mut msgs, &mut *ui_state);
-        let panel_closed = modal::show_hearth_panel(
+        let panel_event = modal::show_hearth_panel(
             ctx,
             popups,
             PanelSpec {
@@ -1083,6 +1145,7 @@ pub fn show_panel(
                 default_height: 690.0,
             },
             Some(Icon::Bell),
+            lightbox_open,
             &mut panel_state,
             |ui, (msgs, _)| {
                 if state.notifications.unread > 0
@@ -1100,7 +1163,7 @@ pub fn show_panel(
                 }
             },
             |ui, (msgs, ui_state)| {
-                // Hearth filter chip strip (`.nfil`)
+                // Hearth filter chip strip (`.nfil`) + compact camera and single-kind selectors
                 let total_in_cam = filtered_alarms(state, tiles).len();
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(14, 10))
@@ -1119,6 +1182,7 @@ pub fn show_panel(
                                     }
                                 }
                             }
+                            let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
                             let cams = camera_choices(state, tiles);
                             if cams.len() > 1 || state.notifications.filter_camera.is_some() {
                                 let current_cam = state.notifications.filter_camera.as_ref();
@@ -1126,8 +1190,6 @@ pub fn show_panel(
                                     Some(id) => state.display_name(id),
                                     None => i18n::t(Key::NotificationsFilterCamera).to_owned(),
                                 };
-                                let popup_h =
-                                    modal::max_popup_height(ui.ctx().content_rect().height());
                                 let combo_w = 112.0;
                                 ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
                                     ui.set_max_width(combo_w);
@@ -1154,6 +1216,44 @@ pub fn show_panel(
                                                     && !is_sel
                                                 {
                                                     msgs.push(Msg::FilterAlarmsCamera(Some(id)));
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                            let kinds = filter_kinds(&state.notifications.alarms);
+                            if !kinds.is_empty() || state.notifications.filter_kind.is_some() {
+                                let current_kind = state.notifications.filter_kind.as_ref();
+                                let kind_label = match current_kind {
+                                    Some(k) => i18n::event_kind_label(k).to_owned(),
+                                    None => i18n::t(Key::NotificationsFilterKind).to_owned(),
+                                };
+                                let combo_w = 118.0;
+                                ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
+                                    ui.set_max_width(combo_w);
+                                    egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
+                                        .selected_text(kind_label)
+                                        .width(combo_w)
+                                        .truncate()
+                                        .height(popup_h)
+                                        .show_ui(ui, |ui| {
+                                            if ui
+                                                .selectable_label(
+                                                    current_kind.is_none(),
+                                                    i18n::t(Key::NotificationsFilterAllKinds),
+                                                )
+                                                .clicked()
+                                                && current_kind.is_some()
+                                            {
+                                                msgs.push(Msg::FilterAlarmsKind(None));
+                                            }
+                                            for k in kinds {
+                                                let is_sel = current_kind == Some(&k);
+                                                let label = i18n::event_kind_label(&k);
+                                                if ui.selectable_label(is_sel, label).clicked()
+                                                    && !is_sel
+                                                {
+                                                    msgs.push(Msg::FilterAlarmsKind(Some(k)));
                                                 }
                                             }
                                         });
@@ -1213,15 +1313,26 @@ pub fn show_panel(
             },
         );
 
-        if panel_closed {
-            msgs.push(Msg::CloseNotificationCenter);
+        match panel_event {
+            modal::PanelEvent::ClosePanel => msgs.push(Msg::CloseNotificationCenter),
+            modal::PanelEvent::CloseOverlay => {
+                ui_state.picture_texture = None;
+                ui_state.current_view_index = None;
+                ui_state.current_view_device = None;
+                msgs.push(Msg::CloseAlarmPicture);
+                overlay_closed_from_panel = true;
+            }
+            modal::PanelEvent::Open => {}
         }
     }
 
-    // 2. Full-viewport Picture Lightbox (drawn after the panel so it always covers it)
-    if let Some((dev_id, alarm_id, maybe_img, maybe_idx)) = &state.notifications.viewing_picture {
+    // 2. Full-viewport Picture Lightbox (native viewport above the panel, or foreground overlay)
+    if !overlay_closed_from_panel
+        && let Some((dev_id, alarm_id, maybe_img, maybe_idx)) = &state.notifications.viewing_picture
+    {
         show_lightbox(
             ctx,
+            popups,
             state,
             tiles,
             ui_state,
@@ -1947,5 +2058,305 @@ mod tests {
             out.shapes.len()
         };
         assert!(shapes(RowThumb::Missing) > shapes(RowThumb::Pending));
+    }
+
+    #[test]
+    fn escape_closes_only_the_lightbox_when_notification_center_is_also_open() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data = camdeck_config::paths::DataDir::resolve(
+            Some(dir.path().as_os_str().to_owned()),
+            dir.path(),
+        );
+        let mut state = AppState::new(
+            &data,
+            &camdeck_config::model::Config::default(),
+            camdeck_config::model::Layout::default(),
+        );
+        let a = AlarmView {
+            id: AlarmId::new("a1"),
+            device_id: DeviceId::new("ezviz:cam"),
+            camera_name: "Gate".into(),
+            kind: EventKind::Person,
+            at: UNIX_EPOCH + std::time::Duration::from_secs(600),
+            has_picture: true,
+            read: false,
+            detail: None,
+        };
+        state.notifications.open = true;
+        state.notifications.alarms = vec![a.clone()];
+        state.notifications.viewing_picture =
+            Some((a.device_id.clone(), a.id.clone(), None, Some(0)));
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ui_state = NotificationsUiState::default();
+        let mut popups = modal::PopupManager::default();
+        popups.set_embed_fallback(true);
+
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 760.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut msgs = Vec::new();
+        theme::run_headless(&ctx, input, |ui| {
+            msgs = show_panel(
+                ui.ctx(),
+                &state,
+                &SerialTiles(Vec::new()),
+                &mut ui_state,
+                &mut popups,
+            );
+        });
+        assert!(
+            msgs.iter().any(|m| matches!(m, Msg::CloseAlarmPicture)),
+            "Escape should close the lightbox: {msgs:?}"
+        );
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| matches!(m, Msg::CloseNotificationCenter)),
+            "Escape while lightbox is open must not close Notification Center: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn per_kind_filter_combo_emits_single_kind_and_filters_list() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data = camdeck_config::paths::DataDir::resolve(
+            Some(dir.path().as_os_str().to_owned()),
+            dir.path(),
+        );
+        let mut state = AppState::new(
+            &data,
+            &camdeck_config::model::Config::default(),
+            camdeck_config::model::Layout::default(),
+        );
+        state.notifications.open = true;
+        state.notifications.alarms = vec![
+            AlarmView {
+                id: AlarmId::new("a1"),
+                device_id: DeviceId::new("ezviz:cam"),
+                camera_name: "Gate".into(),
+                kind: EventKind::Doorbell,
+                at: UNIX_EPOCH + std::time::Duration::from_secs(600),
+                has_picture: false,
+                read: false,
+                detail: None,
+            },
+            AlarmView {
+                id: AlarmId::new("a2"),
+                device_id: DeviceId::new("ezviz:cam"),
+                camera_name: "Gate".into(),
+                kind: EventKind::Offline,
+                at: UNIX_EPOCH + std::time::Duration::from_secs(500),
+                has_picture: false,
+                read: false,
+                detail: None,
+            },
+        ];
+
+        // Open the kind ComboBox and verify clicking "Doorbell" emits FilterAlarmsKind(Some(Doorbell)).
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ui_state = NotificationsUiState::default();
+        let mut popups = modal::PopupManager::default();
+        popups.set_embed_fallback(true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0));
+
+        fn collect_texts(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(t) => {
+                    out.push((
+                        t.galley.text().to_owned(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    ));
+                }
+                egui::epaint::Shape::Vec(v) => {
+                    for s in v {
+                        collect_texts(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Settle layout over 2 frames, then locate the kind ComboBox button by its label.
+        let mut kind_btn_center = None;
+        let kind_label = i18n::t(Key::NotificationsFilterKind);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    let _ = show_panel(
+                        ui.ctx(),
+                        &state,
+                        &SerialTiles(Vec::new()),
+                        &mut ui_state,
+                        &mut popups,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            let mut texts = Vec::new();
+            for clipped in &out.shapes {
+                collect_texts(&clipped.shape, &mut texts);
+            }
+            for (text, r) in texts {
+                if text == kind_label {
+                    kind_btn_center = Some(r.center());
+                }
+            }
+        }
+        let btn_pos = kind_btn_center.expect("per-kind filter ComboBox should render");
+
+        // Click to open the dropdown.
+        for pressed in [true, false] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(btn_pos),
+                        egui::Event::PointerButton {
+                            pos: btn_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    let _ = show_panel(
+                        ui.ctx(),
+                        &state,
+                        &SerialTiles(Vec::new()),
+                        &mut ui_state,
+                        &mut popups,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+        }
+
+        // Find the Doorbell item inside the open dropdown popup.
+        let doorbell_label = i18n::event_kind_label(&EventKind::Doorbell);
+        let mut item_pos = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                let _ = show_panel(
+                    ui.ctx(),
+                    &state,
+                    &SerialTiles(Vec::new()),
+                    &mut ui_state,
+                    &mut popups,
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        for (text, r) in texts {
+            if text == doorbell_label && r.center().y > btn_pos.y {
+                item_pos = Some(r.center());
+            }
+        }
+        let item_pos = item_pos.expect("Doorbell option should appear in per-kind dropdown");
+
+        // Click Doorbell option.
+        let mut msgs = Vec::new();
+        for pressed in [true, false] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(item_pos),
+                        egui::Event::PointerButton {
+                            pos: item_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    msgs.extend(show_panel(
+                        ui.ctx(),
+                        &state,
+                        &SerialTiles(Vec::new()),
+                        &mut ui_state,
+                        &mut popups,
+                    ));
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::FilterAlarmsKind(Some(EventKind::Doorbell)))),
+            "clicking Doorbell in kind combo must emit FilterAlarmsKind(Some(Doorbell)): {msgs:?}"
+        );
+
+        // With filter_kind = Some(Doorbell), visible_alarms returns only Doorbell even under System chip.
+        state.notifications.filter_kind = Some(EventKind::Doorbell);
+        let filtered = visible_alarms(&state, &SerialTiles(Vec::new()), NotifCategory::System);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].kind, EventKind::Doorbell);
+    }
+
+    #[test]
+    fn save_alarm_picture_allocates_unique_filenames_without_overwriting() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let alarm = AlarmView {
+            id: AlarmId::new("a1"),
+            device_id: DeviceId::new("ezviz:cam"),
+            camera_name: "Gate".into(),
+            kind: EventKind::Person,
+            at: UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+            has_picture: true,
+            read: false,
+            detail: None,
+        };
+        let img1 = Image {
+            mime: "image/png",
+            bytes: b"first-image".to_vec(),
+        };
+        let img2 = Image {
+            mime: "image/png",
+            bytes: b"second-image".to_vec(),
+        };
+
+        let p1 = save_alarm_picture(dir.path(), Some(&alarm), &img1).expect("first save");
+        let p2 = save_alarm_picture(dir.path(), Some(&alarm), &img2).expect("second save");
+        assert_ne!(p1, p2);
+        assert_eq!(
+            p1.file_name().and_then(|n| n.to_str()),
+            Some("alarm-1700000000.png")
+        );
+        assert_eq!(
+            p2.file_name().and_then(|n| n.to_str()),
+            Some("alarm-1700000000-1.png")
+        );
+        assert_eq!(std::fs::read(&p1).expect("read p1"), b"first-image");
+        assert_eq!(std::fs::read(&p2).expect("read p2"), b"second-image");
     }
 }

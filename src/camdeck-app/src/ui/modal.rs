@@ -1159,21 +1159,37 @@ fn show_embedded_anchored_panel<S, H>(
         });
 }
 
+/// Outcome of [`show_hearth_panel`] for one frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelEvent {
+    /// Keep both the panel and any overlay open.
+    Open,
+    /// Close the panel itself (header close button, OS window close, or Esc with no overlay).
+    ClosePanel,
+    /// Esc was pressed in the panel while an overlay (e.g. Picture Lightbox) was open; close
+    /// only the overlay and leave the panel open.
+    CloseOverlay,
+}
+
 /// Hearth-styled floating side panel (used by the Notification Center): full-bleed header bar
 /// with leading icon, title, optional right-side extra control and close button, followed by a
 /// flush top bar (filters) and scrollable content area.
+///
+/// When `overlay_open` is `true`, pressing `Escape` inside the panel closes the overlay rather
+/// than the panel itself.
 #[allow(clippy::too_many_arguments)]
 pub fn show_hearth_panel<S, H>(
     ctx: &egui::Context,
     popups: &mut PopupManager,
     spec: PanelSpec<'_>,
     icon: Option<Icon>,
+    overlay_open: bool,
     state: &mut S,
     header_extra: impl FnOnce(&mut egui::Ui, &mut S),
     subheader: impl FnOnce(&mut egui::Ui, &mut S) -> H,
     body: impl FnOnce(&mut egui::Ui, &mut S, H),
-) -> bool {
-    let use_native = !ctx.embed_viewports() && !popups.embed_fallback;
+) -> PanelEvent {
+    let use_native = popups.uses_native_viewport(ctx);
     if use_native {
         let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
@@ -1216,7 +1232,11 @@ pub fn show_hearth_panel<S, H>(
                 let vp_ctx = ui.ctx().clone();
                 let popup_was_open = egui::Popup::is_any_open(&vp_ctx);
                 live_rect = vp_ctx.input(|i| capture_popup_rect(i.viewport()));
-                let mut closed = vp_ctx.input(|i| i.viewport().close_requested());
+                let mut event = if vp_ctx.input(|i| i.viewport().close_requested()) {
+                    PanelEvent::ClosePanel
+                } else {
+                    PanelEvent::Open
+                };
                 let pal = theme::palette();
 
                 egui::CentralPanel::no_frame()
@@ -1236,7 +1256,7 @@ pub fn show_hearth_panel<S, H>(
                                     |ui| ex(ui, state),
                                 )
                             {
-                                closed = true;
+                                event = PanelEvent::ClosePanel;
                             }
                         } else if let Some(ex) = extra_opt.take() {
                             egui::Frame::new()
@@ -1271,20 +1291,25 @@ pub fn show_hearth_panel<S, H>(
                     handle_popup_frameless_chrome(&vp_ctx, spec.id, true);
                 }
 
-                if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                if event == PanelEvent::Open
+                    && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                     && !popup_was_open
                     && !egui::Popup::is_any_open(&vp_ctx)
                 {
-                    closed = true;
+                    event = if overlay_open {
+                        PanelEvent::CloseOverlay
+                    } else {
+                        PanelEvent::ClosePanel
+                    };
                 }
-                closed
+                event
             })
         }));
 
         match result {
-            Ok(closed) => {
-                popups.record_live(spec.kind, live_rect, closed);
-                return closed;
+            Ok(event) => {
+                popups.record_live(spec.kind, live_rect, event == PanelEvent::ClosePanel);
+                return event;
             }
             Err(payload) => {
                 if entered {
@@ -1298,14 +1323,32 @@ pub fn show_hearth_panel<S, H>(
                 if let (Some(ex), Some(sub), Some(b)) =
                     (extra_opt.take(), sub_opt.take(), body_opt.take())
                 {
-                    return show_embedded_hearth_panel(ctx, spec, icon, state, ex, sub, b);
+                    return show_embedded_hearth_panel(
+                        ctx,
+                        spec,
+                        icon,
+                        overlay_open,
+                        state,
+                        ex,
+                        sub,
+                        b,
+                    );
                 }
-                return false;
+                return PanelEvent::Open;
             }
         }
     }
 
-    show_embedded_hearth_panel(ctx, spec, icon, state, header_extra, subheader, body)
+    show_embedded_hearth_panel(
+        ctx,
+        spec,
+        icon,
+        overlay_open,
+        state,
+        header_extra,
+        subheader,
+        body,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1313,12 +1356,14 @@ fn show_embedded_hearth_panel<S, H>(
     ctx: &egui::Context,
     spec: PanelSpec<'_>,
     icon: Option<Icon>,
+    overlay_open: bool,
     state: &mut S,
     header_extra: impl FnOnce(&mut egui::Ui, &mut S),
     subheader: impl FnOnce(&mut egui::Ui, &mut S) -> H,
     body: impl FnOnce(&mut egui::Ui, &mut S, H),
-) -> bool {
+) -> PanelEvent {
     let pal = theme::palette();
+    let popup_was_open = egui::Popup::is_any_open(ctx);
     let viewport = ctx.content_rect();
     let width = max_window_width(viewport.width(), spec.preferred_width);
     let max_h = (viewport.height() - spec.offset.y.abs() - space::LG)
@@ -1363,6 +1408,146 @@ fn show_embedded_hearth_panel<S, H>(
                         });
                 });
         });
+
+    if closed {
+        return PanelEvent::ClosePanel;
+    }
+    // When an overlay (e.g. Picture Lightbox) is open on the same root context, leave Escape
+    // untouched so the overlay consumes it and closes only itself.
+    if !overlay_open
+        && !popup_was_open
+        && !egui::Popup::is_any_open(ctx)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        return PanelEvent::ClosePanel;
+    }
+    PanelEvent::Open
+}
+
+/// Builds the OS `ViewportBuilder` for a full-bleed frameless lightbox viewport.
+fn build_lightbox_viewport_builder(
+    spec: &ModalSpec<'_>,
+    initial_pos: Option<Pos2>,
+    initial_size: Vec2,
+    level: egui::WindowLevel,
+) -> egui::ViewportBuilder {
+    build_viewport_builder(spec, initial_pos, initial_size, false, level)
+}
+
+/// Renders a full-bleed dark overlay (the Picture Lightbox).
+///
+/// When native OS viewports are active (`popups.uses_native_viewport(ctx)`), opens a dedicated
+/// frameless native OS viewport centred over the parent window, raises and focuses it on arrival,
+/// and routes its keyboard input (`Esc`, `Left`, `Right`) to `body`. When embedded fallback is
+/// active, draws a full-viewport `Order::Foreground` area moved to the top of the root context.
+///
+/// `body` receives `(ui, state, is_native)` and returns `true` when the lightbox requests close.
+/// Returns `true` when the lightbox should close (from `body`, OS close button, or outside scrim
+/// click).
+pub fn show_lightbox_viewport<S>(
+    ctx: &egui::Context,
+    popups: &mut PopupManager,
+    spec: ModalSpec<'_>,
+    state: &mut S,
+    body: impl FnOnce(&mut egui::Ui, &mut S, bool) -> bool,
+) -> bool {
+    if popups.uses_native_viewport(ctx) {
+        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let arriving = !popups.active.contains_key(spec.kind);
+        let parent_outer = ctx.input(|i| i.viewport().outer_rect);
+        let (initial_pos, initial_size) = popups.ensure_active(
+            spec.kind,
+            parent_outer,
+            spec.default_size,
+            spec.min_size,
+            spec.anchor,
+        );
+        let level = popups.window_level(ctx, spec.kind);
+        let builder = build_lightbox_viewport_builder(&spec, initial_pos, initial_size, level);
+
+        let mut entered = false;
+        let mut live_rect = None;
+        let mut body_opt = Some(body);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                entered = true;
+                let vp_ctx = ui.ctx().clone();
+                live_rect = vp_ctx.input(|i| capture_popup_rect(i.viewport()));
+                let mut closed = vp_ctx.input(|i| i.viewport().close_requested());
+                let pal = theme::palette();
+
+                egui::CentralPanel::no_frame()
+                    .frame(egui::Frame::new().fill(pal.scrim_lightbox))
+                    .show(ui, |ui| {
+                        if let Some(b) = body_opt.take() {
+                            closed |= b(ui, state, true);
+                        }
+                    });
+
+                handle_popup_frameless_chrome(&vp_ctx, spec.id, spec.resizable);
+                closed
+            })
+        }));
+
+        match result {
+            Ok(mut closed) => {
+                if spec.dismiss_on_outside_click && popups.scrim_dismissed {
+                    closed = true;
+                }
+                popups.record_live(spec.kind, live_rect, closed);
+                if !closed {
+                    if arriving {
+                        ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Focus);
+                    }
+                    if spec.modal {
+                        popups.modal_open_this_frame = Some(viewport_id);
+                        popups.modal_dismiss_on_scrim = spec.dismiss_on_outside_click;
+                    }
+                }
+                return closed;
+            }
+            Err(payload) => {
+                if entered {
+                    std::panic::resume_unwind(payload);
+                }
+                tracing::warn!(
+                    kind = spec.kind,
+                    "native lightbox viewport could not be created; falling back to embedded overlay"
+                );
+                popups.embed_fallback = true;
+                if let Some(b) = body_opt.take() {
+                    return show_embedded_lightbox(ctx, spec.id, state, b);
+                }
+                return false;
+            }
+        }
+    }
+
+    show_embedded_lightbox(ctx, spec.id, state, body)
+}
+
+fn show_embedded_lightbox<S>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    state: &mut S,
+    body: impl FnOnce(&mut egui::Ui, &mut S, bool) -> bool,
+) -> bool {
+    let viewport = ctx.content_rect();
+    if !viewport.is_positive() {
+        return false;
+    }
+    let mut closed = false;
+    let area = egui::Area::new(id)
+        .fixed_pos(viewport.min)
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.set_min_size(viewport.size());
+            ui.set_max_size(viewport.size());
+            closed = body(ui, state, false);
+        });
+    ctx.move_to_top(area.response.layer_id);
     closed
 }
 
@@ -1892,5 +2077,120 @@ mod tests {
             }
             assert_eq!(popups.scrim_dismissed, expect, "dismiss={dismiss}");
         }
+    }
+
+    #[test]
+    fn lightbox_viewport_routes_to_native_and_builds_frameless_viewport() {
+        let ctx = egui::Context::default();
+        let mut popups = PopupManager::default();
+        // Headless egui Context starts with embed_viewports() == true; desktop eframe sets false.
+        assert!(!popups.uses_native_viewport(&ctx));
+        ctx.set_embed_viewports(false);
+        assert!(popups.uses_native_viewport(&ctx));
+        popups.set_embed_fallback(true);
+        assert!(!popups.uses_native_viewport(&ctx));
+        popups.set_embed_fallback(false);
+        assert!(popups.uses_native_viewport(&ctx));
+
+        let spec = ModalSpec::new(
+            egui::Id::unique("camdeck.test.lightbox"),
+            "alarm_picture_viewer",
+            "View picture",
+        )
+        .default_size(1040.0, 680.0)
+        .min_size(520.0, 360.0)
+        .resizable(true)
+        .modal(true)
+        .dismiss_on_outside_click(true);
+        let builder = build_lightbox_viewport_builder(
+            &spec,
+            Some(Pos2::new(120.0, 60.0)),
+            Vec2::new(1040.0, 680.0),
+            egui::WindowLevel::AlwaysOnTop,
+        );
+        assert_eq!(builder.decorations, Some(false));
+        assert_eq!(builder.inner_size, Some(Vec2::new(1040.0, 680.0)));
+        assert_eq!(builder.min_inner_size, Some(Vec2::new(520.0, 360.0)));
+        assert_eq!(builder.window_level, Some(egui::WindowLevel::AlwaysOnTop));
+        assert_eq!(builder.title.as_deref(), Some("View picture"));
+
+        // Exercise show_lightbox_viewport on the native branch: when running headless without a
+        // desktop viewport callback, it routes through show_viewport_immediate (entering the
+        // native branch) and falls back cleanly without panicking.
+        theme::install(&ctx);
+        let mut entered_body = false;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 760.0))),
+            ..egui::RawInput::default()
+        };
+        theme::run_headless(&ctx, input, |ui| {
+            let mut flag = false;
+            let _ = show_lightbox_viewport(ui.ctx(), &mut popups, spec, &mut flag, |_, f, _| {
+                *f = true;
+                false
+            });
+            entered_body = flag;
+        });
+        assert!(
+            entered_body,
+            "lightbox body must execute via native or fallback"
+        );
+    }
+
+    #[test]
+    fn embedded_hearth_panel_defers_escape_when_overlay_is_open() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut popups = PopupManager::default();
+        popups.set_embed_fallback(true);
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut run = |overlay_open: bool| {
+            let mut ev = PanelEvent::Open;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 760.0))),
+                events: vec![esc.clone()],
+                ..egui::RawInput::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                let mut dummy = ();
+                ev = show_hearth_panel(
+                    ui.ctx(),
+                    &mut popups,
+                    PanelSpec {
+                        id: egui::Id::unique("camdeck.test.hearth_panel"),
+                        kind: "test_panel",
+                        title: "Notifications",
+                        anchor: Align2::RIGHT_TOP,
+                        offset: Vec2::new(-16.0, 48.0),
+                        preferred_width: 460.0,
+                        default_height: 690.0,
+                    },
+                    None,
+                    overlay_open,
+                    &mut dummy,
+                    |_, _| {},
+                    |_, _| {},
+                    |_, _, ()| {},
+                );
+            });
+            ev
+        };
+
+        assert_eq!(
+            run(true),
+            PanelEvent::Open,
+            "panel must leave Escape untouched while lightbox overlay is open"
+        );
+        assert_eq!(
+            run(false),
+            PanelEvent::ClosePanel,
+            "panel closes on Escape when no overlay is open"
+        );
     }
 }

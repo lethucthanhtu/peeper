@@ -36,13 +36,17 @@ Several functional and visual gaps also existed on those surfaces:
 
 2. **Notification Center + Full-Viewport Lightbox (`ui/notifications.rs`)**
    - Rendered Notification Center as a 460 px Hearth panel with quick category chips (`All`,
-     `People`, `Motion`, `System`) plus a compact camera selector, day-grouped headers, 16:9
-     picture cards (`HH:MM` badge + hover ring), 54×54 icon tiles for pictureless events, and
-     explicit **View picture** / **Playback** buttons for keyboard and gamepad accessibility.
-   - Rendered the Picture Lightbox as a full-viewport dark overlay on `Order::Foreground` with
-     `ctx.move_to_top(...)` so it always paints above Notification Center, with floating circular
-     `X`/`<`/`>` controls, `Esc`/`ArrowLeft`/`ArrowRight` shortcuts, backdrop click close,
-     **Save picture** (writes to `state.snapshot_dir()`), and primary **Play back**.
+     `People`, `Motion`, `System`), a compact camera selector, and a compact single-kind selector
+     (`filter_kinds`), day-grouped headers, 16:9 picture cards (`HH:MM` badge + hover ring),
+     54×54 icon tiles for pictureless events, and explicit **View picture** / **Playback** buttons
+     for keyboard and gamepad accessibility.
+   - Rendered the Picture Lightbox via `modal::show_lightbox_viewport`: in production (native OS
+     viewports) it opens in its own frameless, raised, focused viewport centred over the parent
+     window (`1040×680`, min `520×360`) above the Notification Center window; in embedded fallback
+     it draws an `Order::Foreground` full-viewport overlay moved to the top. `Esc` closes only the
+     lightbox (even if focus is on Notification Center), `Left`/`Right` step through pictures while
+     keyboard PTZ is suppressed (`ui/ptz.rs`), **Save picture** writes atomically with
+     `OpenOptions::create_new(true)` on the UI thread, and **Play back** opens playback.
 
 3. **Settings (`ui/settings.rs`, `ui/pad_settings.rs`, `ui/detect_overlay.rs`)**
    - Widened default Settings to 880×640 with a 216 px `bg_rail` sidebar while preserving

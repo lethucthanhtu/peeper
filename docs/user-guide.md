@@ -400,8 +400,9 @@ centre.
   day (**Today**, **Yesterday**, earlier dates) as rounded picture cards (with `HH:MM` timestamps
   and an unread accent dot) or icon cards for pictureless events. Use **Mark all read** in the
   header to clear the badge.
-- Filter quickly with the **All**, **People**, **Motion** and **System** chips, or narrow to one
-  camera with the **Camera** menu.
+- Filter quickly with the **All**, **People**, **Motion** and **System** chips, narrow to one
+  camera with the **Camera** menu, or pick a single event type (such as Doorbell or Offline) from
+  the **Kind** menu.
 - Click a card's picture or **View picture** to open the full-viewport **Picture Lightbox**.
   Press `Esc` (or click the backdrop) to close, use `Left`/`Right` arrow keys or the side buttons
   to step through pictures, click **Save picture** to save a copy to your snapshot folder, or
