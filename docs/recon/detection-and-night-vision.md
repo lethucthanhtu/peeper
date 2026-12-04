@@ -14,6 +14,8 @@ Batch B adds motion detection sensitivity, human / vehicle detection switches, n
 | `imageFlip` (IoT read-back) | `FEATURE_INFO.*.Video.VideoAdjustment.ImageFlip` | `enabled` (falls back to legacy toggle latch when absent) | `PUT /v3/iot-feature/feature/{SERIAL}/Video/1/VideoAdjustment/ImageFlip` JSON `{"value":{"enabled":bool}}` |
 | `siren` auto-stop | `supportExt` `7`/`214` | Expires back to `false` after 60 s | `PUT /v3/devices/{serial}/0/sendAlarm` (`enable=2`/`1`) |
 
+The sensitivity `GET` reply shape is not documented upstream and the first release could not read it on a real account (`unreadable sensitivity response`). The parser now accepts the value as a number or numeric string, directly or inside a wrapper (`data`, `result`, ...) or a list entry, under a few key names. It is best-effort until a real reply is seen. When a read fails, the bridge log has a warn `unreadable cloud response` (call `sensitivity`) with the HTTP status, the vendor code and the key names and JSON types of the reply, never a value.
+
 Pagelist filter is `"CONNECTION,STATUS,SWITCH,WIFI,FEATURE_INFO"`.
 
 ## Imou (Open Platform)

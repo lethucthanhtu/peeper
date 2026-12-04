@@ -84,6 +84,11 @@ hides the sign-in button; only `captcha_sms` shows captcha images in the login f
 - **stderr carries logs**, one JSON object per line:
   `{"ts":"<RFC3339>","level":"error|warn|info|debug|trace","msg":"...","fields":{...}}`.
   Lines longer than 8 KiB are truncated by the core. Non-JSON lines are kept as plain text.
+  A bridge SHOULD honour the `logLevel` of `initialize` and write nothing below it (the SDK
+  does, and defaults to `info`), because the core keeps at most 10 MB of bridge log per UTC
+  day. When that cap is reached, or the log file cannot be written, the core warns once in
+  the app log (`camdeck.<date>.log`) and keeps reading stderr so the bridge never blocks. After
+  a write error it tries the file again every 30 s.
 - **Limits.** A message MUST NOT exceed 4 MiB. A side MUST NOT have more than 64
   outstanding requests to the other.
 - **Ids.** Request ids are integers or strings, unique per sender per process lifetime.
