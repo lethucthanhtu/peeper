@@ -97,8 +97,8 @@ There are two ways to publish. Both produce the same two assets and the same kin
 2. Create the tag on the merge commit and push it:
 
    ```powershell
-   git tag -a v0.3.0 -m "Peeper 0.3.0"
-   git push origin v0.3.0
+   git tag -a v0.4.0 -m "Peeper 0.4.0"
+   git push origin v0.4.0
    ```
 
 3. The **Release** workflow (`.github/workflows/release.yml`) starts on the tag. Job `build`
@@ -114,7 +114,7 @@ There are two ways to publish. Both produce the same two assets and the same kin
    what Peeper shows under "What's new"), and check that both assets are attached.
 
 A failed run leaves no release behind. Fix the cause, delete the tag
-(`git push origin :refs/tags/v0.3.0`) and tag again; do not move a tag that has a release.
+(`git push origin :refs/tags/v0.4.0`) and tag again; do not move a tag that has a release.
 The MSI is not code-signed (see below), so the run only proves that the build and the smoke test
 pass on a clean runner.
 
@@ -154,8 +154,8 @@ Double-click the MSI and follow Welcome, install folder, Install. The last page 
 Silent install:
 
 ```powershell
-msiexec /i Peeper-0.3.0-x64.msi /qn
-msiexec /i Peeper-0.3.0-x64.msi /qn INSTALLFOLDER="E:\Applications\Peeper\" INSTALLDESKTOPSHORTCUT=1
+msiexec /i Peeper-0.4.0-x64.msi /qn
+msiexec /i Peeper-0.4.0-x64.msi /qn INSTALLFOLDER="E:\Applications\Peeper\" INSTALLDESKTOPSHORTCUT=1
 ```
 
 | Property | Default | Meaning |
@@ -185,7 +185,7 @@ starts Peeper again (ADR-0039).
 Use **Settings > Apps > Installed apps > Peeper > Uninstall**, or:
 
 ```powershell
-msiexec /x Peeper-0.3.0-x64.msi /qn
+msiexec /x Peeper-0.4.0-x64.msi /qn
 ```
 
 Close Peeper first. Uninstall removes the program files, shortcuts, the registry key and the

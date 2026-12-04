@@ -7,42 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
 ### Added
-- Grid header buttons (ADR-0041): an **Eco** leaf that turns Eco mode on or off in one click
-  (outlined when off, filled when on, announced as a check box), **Refresh** to reconnect the
-  cameras on the page that are not live, and **Fullscreen** for the selected camera.
-- Shortcuts: `Ctrl+E` turns Eco mode on or off and `Ctrl+K` opens the camera list with the focus
-  in its search.
-- The camera list has a **Your home** title, a `Ctrl K` key cap in the search box and a
-  full-width cream **Add camera** button at the bottom.
-- Camera groups: right-click a camera in the list (or `Shift+F10`) and choose **Set group…**.
-  The list shows cameras without a group first, then each group under a foldable header with
-  its count; a search opens every group. The group is saved per camera in `config.toml`.
-- Fullscreen view: a top bar (Back to grid, name, state, clock), a tool bar and a filmstrip of
-  the page's other cameras (last picture, click to switch). Fullscreen hides the rail, the
-  camera list and the page header so the camera fills the window. The bars hide after 3 seconds
-  without mouse movement and come back with it. Peeper remembers the open fullscreen camera.
-- Playback header (ADR-0041), ready for the playback screen: back, **Playback · camera name**,
-  previous day, the date, next day and **Today** (both stop at today), **SD card** / **Cloud**
-  source chips (a source with no recordings is disabled) and **Close (Esc)**, on one 52-point
-  row in English and Vietnamese. It is not on screen yet; the playback screen adopts it when
-  the playback work lands.
-- The Playback timeline also shows the camera's own alarm list for the day (ADR-0037),
-  so alarms from before Peeper started appear as markers and under **Jump to event**. The EZVIZ
-  bridge reads it with the same sign-in and rate-limit handling as alarm notifications (an
-  optional `after` on `events.list`, protocol still 1.x), at most 12 pages per day. It is read
-  once when you open a day, cached per camera and day, and skipped while Eco mode is on and the
-  window is away. If it can't be read, the markers come from the in-app history, with no error.
 - Automatic retry for failed tiles (ADR-0035): a tile that cannot connect tries again after 2,
   5, 15 and 30 seconds, then every minute for as long as it is on screen, and its card shows
   **Retrying in N s** with a **Retry now** button. Hidden tiles (Playback, minimised window,
   Eco mode) pause and retry as soon as they are shown again; a network change or wake from
   sleep retries at once. A wrong password, a missing verification code or an account that must
   sign in again still waits for you instead of looping.
-- The Playback timeline shows the day's alarms for the camera as markers (red for a person,
-  amber for motion and other kinds) and lists them under **Jump to event**: click one to play
-  the recording at that time. Markers come from the in-app notification history and the
-  camera's own alarm list (see above).
 - A play bar under the Playback picture (ADR-0036): **Pause** / **Resume** (Space), **Back 10
   seconds** / **Forward 10 seconds** (Left / Right; holding an arrow jumps once) and the
   current time. The speed chips are shown greyed with a tooltip because SD card recordings play
@@ -50,125 +23,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
   start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
   clears the selection.
-- AI agents (MCP, ADR-0038): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude Code,
-  Claude Desktop, Cursor and other MCP apps use the running Peeper. Off by default: **Settings** ->
-  **Advanced** -> **Allow AI agents (MCP)** turns on read-only tools (status, cameras, snapshot,
-  recent alarms with pictures, Eco mode, update status) and **Let AI agents control Peeper** adds
-  actions (open a camera, layout and page, recording, Eco mode, local detection, PTZ move and
-  presets). Only your Windows user can connect, over a local named pipe; there is no network
-  port. Peeper shows when an agent is connected and logs the tool name of every call, nothing
-  else. Setup for each app is in `docs/mcp.md`.
-- Mobile preview (ADR-0042, ADR-0043, ADR-0044): Android debug APK and iOS unsigned IPA built by
-  CI (`.github/workflows/mobile.yml` and `.github/workflows/ios.yml`), sideload only. The mobile
-  engine `src/camdeck-mobile` is a UniFFI library with in-process EZVIZ and Imou bridges. Native
-  decoding via MediaCodec (Android) and VideoToolbox (iOS); no FFmpeg on mobile.
-- Seamless updates (ADR-0039). Peeper checks for updates at start and every 6 hours and
-  downloads a new version in the background (not in Eco mode or on a metered connection). The
-  download resumes after an interruption, retries, and must match the release's SHA-256 and be a
-  Peeper installer. A notice, a dot on **About** and a Windows notification say "Peeper X.Y.Z is
-  ready to install" and open the new update dialog: what's new, progress, **Install and
-  restart**, **Later** and **Skip this version**, with the current version and the installer
-  size. Install and restart closes Peeper cleanly, installs silently into the
-  folder Peeper runs from and starts it again; a failed install keeps the old version and shows
-  the error at the next start.
-- **Settings** -> **Start-up and updates** -> **Download updates in the background**, on by
-  default.
-- **Skip this version** in the update dialog: automatic checks stay quiet until a newer version
-  is released. A developer build never downloads or installs an update; its dialog links to the
-  release page instead.
-- CI builds the MSI and runs the installer smoke test (install into a custom folder, upgrade,
-  uninstall) on every pull request, not only on a release tag.
+- The Playback timeline shows the day's alarms for the camera as markers (red for a person,
+  amber for motion and other kinds) and lists them under **Jump to event**: click one to play
+  the recording at that time. Markers combine the in-app notification history with the camera's
+  own cloud alarm list for the day (ADR-0037), so alarms from before Peeper started appear too.
+  The EZVIZ bridge reads up to 12 pages per day using the same sign-in and rate-limit handling
+  as alarm notifications (an optional `after` on `events.list`, protocol still 1.x), caches the
+  result per camera and day, skips fetches while Eco mode is on and the window is away, and
+  falls back silently to the in-app history if the cloud list cannot be read.
+- AI agents via MCP (ADR-0038): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude
+  Code, Claude Desktop, Cursor and other MCP apps use the running Peeper. Off by default:
+  **Settings** -> **Advanced** -> **Allow AI agents (MCP)** turns on read-only tools (status,
+  cameras, snapshot, recent alarms with pictures, Eco mode, update status) and **Let AI agents
+  control Peeper** adds actions (open a camera, layout and page, recording, Eco mode, local
+  detection, PTZ move and presets). Only your Windows user can connect, over a local named pipe
+  verified to belong to the sibling `peeper.exe`, with no network port. Peeper shows when an
+  agent is connected and logs only the tool name of each call. Setup is in `docs/mcp.md`.
+- Seamless updates (ADR-0039): Peeper checks for updates at start and every 6 hours and
+  downloads a new version in the background (paused in Eco mode or on a metered connection),
+  with resume, retries, SHA-256 verification and installer checks. A notice, a dot on **About**
+  and a Windows notification announce when a release is ready and open the update dialog with
+  release notes, progress, version and installer size, **Install and restart**, **Later** and
+  **Skip this version**. **Install and restart** closes Peeper cleanly, installs silently into
+  the running install folder and restarts it; a failed install keeps the old version and
+  reports the error on next start. A developer build links to the release page instead of
+  downloading or installing.
+- **Settings** -> **Start-up and updates** -> **Download updates in the background** (on by
+  default), and **Skip this version** in the update dialog so automatic checks stay quiet until
+  a newer release arrives. CI now builds the MSI and runs the installer smoke test (custom
+  folder install, upgrade, uninstall) on every pull request.
+- Grid header buttons and shortcuts (ADR-0041): an **Eco** leaf toggle (`Ctrl+E`), **Refresh**
+  to reconnect cameras on the page that are not live, **Fullscreen** for the selected camera,
+  and `Ctrl+K` to open the camera list focused on search. The camera list adds a **Your home**
+  title, a `Ctrl K` key cap in search, and a full-width **Add camera** button at the bottom.
+- Camera groups (ADR-0041): right-click a camera in the list (or `Shift+F10`) and choose **Set
+  group…**. Ungrouped cameras appear first, followed by collapsible groups with camera counts
+  (search expands all groups), saved per camera in `config.toml`.
+- Fullscreen view (ADR-0041): hides the rail, camera list and page header so the camera fills
+  the window, with an auto-hiding top bar (Back to grid, name, state, clock), toolbar and
+  filmstrip of the page's other cameras that hide after 3 seconds without mouse movement and
+  reappear on movement. Peeper remembers the open fullscreen camera.
+- Mobile preview (ADR-0042, ADR-0043, ADR-0044): Android debug APK and iOS unsigned IPA built
+  by CI (`.github/workflows/mobile.yml` and `.github/workflows/ios.yml`), sideload only. The
+  mobile engine `src/camdeck-mobile` is a UniFFI library with in-process EZVIZ and Imou
+  bridges, native MediaCodec (Android) and VideoToolbox (iOS) decoding, and no FFmpeg.
 
 ### Changed
-- The main window follows the Hearth mockup more closely: a house mark at the top of the rail,
-  a state circle on failed and offline tiles, and a moon with a moving bar while a battery
-  camera wakes up. The alarm border follows the tile's rounded corners. When a selected tile
-  also shows an alarm border, the selection ring moves inside it so both stay visible.
-- Playback opens under the Hearth header: back, the camera name, the day picker with Today,
-  SD card and Cloud source chips, and Close. Save picture, Save clip and Refresh moved to the
-  right end of the play bar. Cloud recordings still can't play, so the Cloud chip says so.
-- Camera list rows no longer show a LAN/Cloud chip (the source is in the tooltip), and a group
-  header shows its count right after the name.
-- The Playback timeline follows the new design: one taller strip with the hour labels inside,
+- Playback opens under the Hearth header (ADR-0041): back, the camera name, the day picker
+  with **Today**, **SD card** and **Cloud** source chips, and **Close (Esc)**. **Save picture**,
+  **Save clip** and **Refresh** moved to the right end of the play bar. Playback still plays
+  SD card recordings only, so the **Cloud** chip says cloud recordings can't play yet.
+- The Playback timeline follows the new design: one taller strip with hour labels inside,
   recordings as a band, the playing range shaded with a playhead grip, and a legend for
   recordings, people, other alarms and cloud-only recordings.
-- A crashed cloud bridge restarts on the same schedule (2, 5, 15, 30 s, then every minute)
-  instead of doubling up to 5 minutes. Five crashes within 10 minutes still disable it until
-  you click **Connect**.
-- Mobile builds (ADR-0042): `camdeck-media` splits its platform-neutral RTSP demux, record format
-  and a pull-style live seam (`live`) from the Windows-only FFmpeg, D3D11, WASAPI and named-pipe
-  code, and the Job Object spawner in `camdeck-bridge` is Windows-only. Desktop behaviour is
-  unchanged. `scripts/check-mobile.ps1` checks every non-UI crate for Android and iOS.
-- Public source and licence (ADR-0044): repository is public, first-party code stays `MIT OR
-  Apache-2.0`, UniFFI is MPL-2.0.
-- Panels and dialogs now match the "A. Hearth" redesign (ADR-0033, ADR-0040) across light and dark
-  themes in Vietnamese and English:
-  - **Notification Center**: 460 px panel with Bell header icon, right-aligned **Mark all read**,
-    quick category filter chips (**All**, **People**, **Motion**, **System**) alongside the camera
-    filter, day-grouped headers (**Today**, **Yesterday**, earlier dates), rounded 16:9 picture
-    cards with `HH:MM` timestamp pills, 54×54 icon tiles for pictureless events, unread accent
-    dots, and explicit **View picture** / **Playback** buttons for keyboard and gamepad users.
-  - **Picture Lightbox**: full-viewport dark scrim painted above the Notification Center, large
-    rounded 16:9 picture with `HH:MM` pill, floating circular close/previous/next controls,
-    `Esc` and `Left`/`Right` keyboard navigation, caption bar with **Save picture** (writes to
-    the snapshot folder) and **Play back** actions.
-  - **Settings**: 880×640 footerless layout with a 216 px warm-surface left sidebar, active
-    `accent_soft` pill, Hearth segmented controls (Theme with Sun/Moon icons, Language, Detection
-    device, Detection speed, Decoding), labelled accent swatches with a live preview box,
-    zero-padded Do Not Disturb time range, Gamepad status dot and 2-column keycap summary, Local
-    detection privacy subtitle, separated **Start-up** and **Updates** cards, and a **Bridges**
-    shortcut in **Advanced** while keeping **Eco mode** first.
-  - **Add camera**: 3-step Hearth wizard (**Choose method** → **Connect** → **Finish**) with 2×2
-    choice cards (Scan recommended default, Manual, Vendor bridge, Import from file), radio-style
-    discovery picker, 2-column form with password show/hide toggle, inline connection test, and
-    collapsible saved LAN camera management.
-  - **About**: centred Hearth layout with the 72 px mark, bold wordmark, version and live update
-    status chip, tagline, centred update/notices/licence actions, **Built with** technology chips,
-    local-privacy footer, and author links.
+- A crashed cloud bridge restarts on the same schedule as tiles (2, 5, 15, 30 s, then every
+  minute) instead of doubling up to 5 minutes; five crashes within 10 minutes still disable it
+  until you click **Connect**.
 - **Check for updates once a day** is now **Check for updates automatically** and checks every
-  6 hours.
+  6 hours (ADR-0039).
+- Panels and dialogs match the "A. Hearth" redesign (ADR-0033, ADR-0040) across light and dark
+  themes in Vietnamese and English:
+  - **Notification Center**: 460 px panel with Bell header icon, right-aligned **Mark all
+    read**, category filter chips (**All**, **People**, **Motion**, **System**) alongside
+    camera and per-kind filters, day headers (**Today**, **Yesterday**, earlier dates), rounded
+    16:9 picture cards with `HH:MM` pills, 54×54 icon tiles for pictureless events, unread dots
+    and explicit **View picture** / **Playback** buttons.
+  - **Picture Lightbox**: full-viewport dark scrim shown in a native overlay viewport above the
+    Notification Center, large rounded 16:9 picture with `HH:MM` pill, floating close/previous/
+    next controls, `Esc` and `Left`/`Right` navigation, and **Save picture** / **Play back**
+    actions.
+  - **Settings**: 880×640 footerless layout with warm-surface left sidebar, Hearth segmented
+    controls (Theme, Language, Detection device, Detection speed, Decoding), labelled accent
+    swatches with live preview, zero-padded Do Not Disturb times, Gamepad status and keycap
+    summary, Local detection privacy subtitle, separated **Start-up** and **Updates** cards,
+    and a **Bridges** shortcut in **Advanced** with **Eco mode** first.
+  - **Add camera**: 3-step Hearth wizard (**Choose method** -> **Connect** -> **Finish**) with
+    2×2 choice cards (Scan default, Manual, Vendor bridge, Import from file), radio-style
+    discovery picker, 2-column form with password toggle, inline connection test and collapsible
+    saved LAN camera management.
+  - **About**: centred Hearth layout with 72 px mark, wordmark, version and live update status
+    chip, tagline, update/notices/licence actions, **Built with** chips, local-privacy footer
+    and author links.
+- Main window shell polish (ADR-0041): house mark at the top of the rail, state circle on
+  failed and offline tiles, moon with animated bar while a battery camera wakes up, rounded
+  alarm borders with an inset selection ring when both are active, camera list source moved to
+  tooltips, and group counts shown inline after group names.
+- Mobile build split (ADR-0042): `camdeck-media` separates platform-neutral RTSP demux, record
+  format and pull-style live seam (`live`) from Windows-only FFmpeg, D3D11, WASAPI and
+  named-pipe code; the Job Object spawner in `camdeck-bridge` is Windows-only. Desktop
+  behaviour is unchanged, and `scripts/check-mobile.ps1` verifies non-UI crates for Android and
+  iOS.
+- Public source and licence (ADR-0044): repository is public, first-party code stays `MIT OR
+  Apache-2.0`, UniFFI is `MPL-2.0`, and `AGENTS.md` replaces the private-app clause with a
+  public-source clause keeping reverse-engineering permission, enforcing sideload-only builds,
+  and requiring owner approval after legal review before any store release with the
+  reverse-engineered EZVIZ path.
 
 ### Fixed
-- Fullscreen no longer repaints every frame while idle: it asks for one repaint when the bars
-  are due to hide, and none while the pointer or focus holds them (the clock still ticks).
-- The "Waking up" bar on a sleeping camera repaints ten times a second instead of every frame.
-- Ctrl+E and Ctrl+K do nothing while a text field has the keyboard, so typing "e" or "k" with
-  Ctrl in the camera search no longer flips Eco or moves the focus.
-- A group of one camera reads "1 camera" instead of "1 cameras".
-- Group names that differ only in case now join into one group when the config loads, spelled
-  the way they first appear.
-- The Eco leaf outline is worked out once and reused instead of on every frame.
-- A camera in the list showed "Offline" while its tile said "Connecting"; the list now reads the
-  same live state as the tile.
-- A tile that failed while Playback was open (or failed before it) showed "Can't connect" after
-  Playback closed until its slow retry came due; it now reconnects at once. Closing Playback
-  while the window was hidden in Eco mode no longer leaves the detection camera stopped.
-- Mobile LAN cameras: a camera that answers RTSP but not ONVIF no longer shows **Offline** when
-  it has an RTSP path; the live stream decides, as on the desktop. A LAN camera saved without a
-  password connects without credentials (ADR-0007) instead of failing with an auth error.
-- Mobile LAN cameras: a camera that is really off no longer flaps between **Connecting** and
-  **Offline** every probe. After a failed stream it stays offline for 30 s, doubling to at most
-  300 s, and a refused login is not retried (it can lock the camera out) until the camera is
-  renamed or added again. Snapshot and PTZ now treat an RTSP-only camera the same way as live.
-- Alarm picture viewer no longer opens behind the Notification Center panel, and Previous/Next
-  navigation now steps cleanly across picture-bearing alarms in list order.
-- The installer remembers a custom install folder, so an upgrade without `INSTALLFOLDER` no
-  longer installs a second copy in the default folder.
-- Seamless updates are safer: the update helper runs `msiexec` from the Windows system folder by
-  its full path, hashes the installer again just before installing, waits for Peeper's own
-  helper programs in the install folder to close (it never closes them, nor anything outside
-  that folder), and treats an unclear wait as "Peeper still running". An install that needs a
-  Windows restart (code 3010) now says so instead of "Updated", and every helper failure is
-  written to the install report.
-- A new download no longer deletes the update helper or the install report.
-- A build run from a source folder counts as installed only when Windows Installer registered
-  that same folder, not when Peeper is installed anywhere else on the machine.
-- A staged update is checked again every 6 hours, and a newer release replaces it.
-- EZVIZ detection area: when Peeper cannot read a camera's area, it now says why ("an area
-  row is wider than the grid", "the number of area rows doesn't match the grid height", ...)
-  instead of "vendor error". The bridge log gets a `motion area reply` line with counts only
-  (grid size, number and width of the rows), so the cause can be confirmed without exposing
-  the area. A failed save now restores the old area in the form the camera accepts.
+- Tiles that failed before or during Playback now reconnect immediately when Playback closes
+  instead of waiting for a slow retry, and closing Playback while hidden in Eco mode no longer
+  leaves the detection camera stopped.
+- EZVIZ detection area: unreadable camera replies now explain why (such as row width or row
+  count mismatch) instead of showing a generic vendor error, the bridge logs a `motion area
+  reply` line with grid and row counts only (never exposing the area), and a failed save
+  restores the previous area in the format the camera accepts.
+- Seamless update safety and upgrades: the MSI remembers a custom install folder across
+  upgrades, the update helper invokes `msiexec` from the Windows system folder by full path,
+  re-hashes the installer right before install, waits safely for sibling helper processes,
+  distinguishes reboot-required exit code `3010`, records helper failures in the install
+  report, preserves the helper and report across new downloads, matches installed state only
+  for the running folder, and rechecks staged updates every 6 hours for newer releases.
+- Alarm picture lightbox no longer opens behind the Notification Center, Previous/Next steps
+  cleanly across picture-bearing alarms, `Esc` closes only the lightbox, keyboard PTZ ignores
+  input while a lightbox or modal is open, and saving a snapshot allocates filenames atomically.
+- Main shell idle and input fixes: Fullscreen and the sleeping-camera "Waking up" indicator no
+  longer repaint every frame while idle, the Eco leaf outline is cached, `Ctrl+E` and `Ctrl+K`
+  are ignored while typing in a text field, singular group labels read "1 camera", group names
+  differing only by case merge on config load, and the camera list reflects the same live
+  connecting state as tiles.
+- Mobile LAN cameras: RTSP-only cameras without ONVIF no longer show **Offline** (live,
+  snapshot and PTZ follow RTSP), passwordless LAN cameras connect without credentials
+  (ADR-0007), truly offline cameras back off from 30 s up to 300 s instead of flapping, and
+  refused logins stop retrying until the camera is edited or re-added.
 
 ## [0.3.0] - 2026-12-04
 
