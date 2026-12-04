@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use self::decode::AudioDecoder;
 use self::resample::{Resampler, map_channels};
 pub use self::sink::{AudioSink, FakeSink, SinkFactory};
+pub use crate::audio_types::{AudioCodec, AudioPacket};
 
 /// Audio later than this behind the video clock is dropped; early audio waits at most this.
 pub const MAX_LATE: Duration = Duration::from_millis(300);
@@ -38,38 +39,6 @@ const QUEUE_DEPTH: usize = 40;
 const MAX_PENDING: Duration = Duration::from_millis(500);
 /// How often the player tops up the sink when no packet arrives.
 const POLL: Duration = Duration::from_millis(5);
-
-/// A camera audio codec.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum AudioCodec {
-    /// AAC in ADTS frames.
-    Aac = 1,
-    /// G.711 µ-law, 8 kHz mono.
-    Mulaw = 2,
-    /// G.711 A-law, 8 kHz mono.
-    Alaw = 3,
-}
-
-impl AudioCodec {
-    fn from_u8(v: u8) -> Option<AudioCodec> {
-        match v {
-            1 => Some(AudioCodec::Aac),
-            2 => Some(AudioCodec::Mulaw),
-            3 => Some(AudioCodec::Alaw),
-            _ => None,
-        }
-    }
-}
-
-/// One compressed audio frame (an ADTS frame or a run of G.711 bytes).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AudioPacket {
-    pub codec: AudioCodec,
-    pub data: Vec<u8>,
-    /// Stream PTS in microseconds on the video clock, when known.
-    pub pts_us: Option<i64>,
-}
 
 /// What to do with an audio packet now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

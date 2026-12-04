@@ -49,6 +49,9 @@ getrandom = { workspace = true, optional = true }
 secrecy = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
+
+# The Job Object spawner is the only Windows code; mobile uses the in-process spawner.
+[target.'cfg(windows)'.dependencies]
 windows = { workspace = true, optional = true, features = [
     "Win32_Foundation",
     "Win32_Security",

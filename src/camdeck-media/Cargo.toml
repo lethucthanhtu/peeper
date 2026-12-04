@@ -27,7 +27,6 @@ fault-injection = []
 camdeck-core.workspace = true
 bytes.workspace = true
 fastrand.workspace = true
-ffmpeg-sys-next.workspace = true
 futures.workspace = true
 retina.workspace = true
 secrecy.workspace = true
@@ -36,6 +35,11 @@ time.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
 url.workspace = true
+
+# Decode, D3D11VA, WASAPI and the named-pipe source exist on Windows only. Mobile uses the
+# platform decoders and takes access units from `live` (ADR-0035).
+[target.'cfg(windows)'.dependencies]
+ffmpeg-sys-next.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
