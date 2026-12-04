@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Peeper redesign - three directions</title>
+<style>
+*{box-sizing:border-box;margin:0}body{font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:#0E1013;color:#E9EBEF;padding:32px 24px 56px}
+h1{font-size:28px;letter-spacing:-.01em}.lead{color:#B9BEC8;max-width:70ch;margin:8px 0 28px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px;max-width:1500px}
+.card{background:#171A1F;border:1px solid #262A31;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.shot{display:block;position:relative;width:100%;aspect-ratio:1280/760;border-radius:10px;overflow:hidden;background:#000;container-type:inline-size}
+.shot iframe{position:absolute;left:0;top:0;width:1280px;height:760px;border:0;transform-origin:0 0;transform:scale(calc(100cqw/1280px));pointer-events:none}
+.card h2{font-size:20px;margin-top:6px}.sub{color:#D4D8DF;font-weight:600}.card ul{color:#B9BEC8;padding-left:18px;font-size:14px}
+.links{display:flex;gap:14px;flex-wrap:wrap;margin-top:auto;padding-top:8px}a{color:#9FC0FF}
+.rec{margin-top:28px;max-width:70ch;color:#B9BEC8}
+</style></head><body>
+<h1>Peeper redesign: three directions</h1>
+<p class="lead">Standalone mockups. Every file has light and dark, Vietnamese and English, six accent colours, and 13 screens including mobile. Pick one direction; nothing is implemented yet. Screens are switched with the tab bar at the top of each file.</p>
+<div class="cards">
+<article class="card"><a class="shot" href="a-hearth.html#screen=grid" aria-label="A Hearth"><iframe src="a-hearth.html#screen=grid&embed=1" title="A Hearth" tabindex="-1" loading="lazy"></iframe></a>
+  <h2>A Hearth</h2><p class="sub">Calm, Beeper-like neutral with one accent</p><ul><li>Icon rail plus camera list, warm cream canvas</li><li>Notifications as a right-side window of picture cards</li><li>Lowest risk to build in egui</li></ul>
+  <p class="links"><a href="a-hearth.html#screen=grid">Open</a> <a href="a-hearth.html#screen=notif&theme=dark">Notifications, dark</a> <a href="a-hearth.html#screen=mobile">Mobile</a></p></article>
+<article class="card"><a class="shot" href="b-control-room.html#screen=grid" aria-label="B Control Room"><iframe src="b-control-room.html#screen=grid&embed=1" title="B Control Room" tabindex="-1" loading="lazy"></iframe></a>
+  <h2>B Control Room</h2><p class="sub">Dark-first control room</p><ul><li>Toolbar, device tree, inspector, status bar</li><li>PTZ and stats always visible for the selected camera</li><li>Densest; most layout work in egui</li></ul>
+  <p class="links"><a href="b-control-room.html#screen=grid">Open</a> <a href="b-control-room.html#screen=notif&theme=dark">Notifications, dark</a> <a href="b-control-room.html#screen=mobile">Mobile</a></p></article>
+<article class="card"><a class="shot" href="c-porch.html#screen=grid" aria-label="C Porch"><iframe src="c-porch.html#screen=grid&embed=1" title="C Porch" tabindex="-1" loading="lazy"></iframe></a>
+  <h2>C Porch</h2><p class="sub">Bold: grid first, no sidebar</p><ul><li>Floating dock and camera drawer, big radii</li><li>Notifications as a photo feed in two columns</li><li>Needs custom dock painting; friendliest for non-technical users</li></ul>
+  <p class="links"><a href="c-porch.html#screen=grid">Open</a> <a href="c-porch.html#screen=notif&theme=dark">Notifications, dark</a> <a href="c-porch.html#screen=mobile">Mobile</a></p></article>
+</div>
+<p class="rec">Design details, tokens and egui feasibility notes are in README.md next to this file.</p>
+</body></html>

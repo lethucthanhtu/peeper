@@ -1,0 +1,68 @@
+/* Direction C: Porch. No sidebar: the grid owns the window. Floating dock, drawer for the list, big radii, photo-feed notifications. */
+.c-win{display:flex;flex-direction:column;--snavw:230px;--ncpic:100%;--rowh:54px;--gp:var(--s2);background:var(--bg)}
+.c-win .ctop{height:72px;flex:none;display:flex;align-items:center;gap:20px;padding:0 24px}
+.c-win .cb{display:flex;align-items:center;gap:10px;font-weight:800;font-size:var(--fs4);letter-spacing:-.01em}
+.c-win .cgreet{display:flex;flex-direction:column;border-left:2px solid var(--line);padding-left:20px}
+.c-win .cgreet h1{font-size:var(--fs4);font-weight:800;letter-spacing:-.015em;line-height:1.15}
+.c-win .cgreet span{font-size:var(--fs1);color:var(--text2)}
+.c-win .bell{position:relative;width:48px;height:48px;border-radius:50%;background:var(--s1);border:1px solid var(--line);display:grid;place-items:center;color:var(--text)}
+.c-win .bell:hover{background:var(--s3)}
+.c-win .bell .badge{position:absolute;top:-3px;right:-3px;border:2px solid var(--bg);box-sizing:content-box}
+.c-win .cmid{flex:1;min-height:0;display:flex;gap:14px;padding:0 20px 0 20px}
+.c-win .drawer{width:280px;flex:none;display:flex;flex-direction:column;gap:10px;padding:14px;margin-bottom:96px;border-radius:var(--r3);background:var(--s1);border:1px solid var(--line);min-height:0}
+.c-win .dh{display:flex;align-items:center;justify-content:space-between}
+.c-win .dh b{font-size:var(--fs3)}
+.c-win .drawer .search{height:40px;border-radius:99px}
+.c-win .drawer .cl{flex:1;min-height:0;overflow:auto}
+.c-win .drawer .cl-it{border-radius:var(--r2)}
+.c-win .drawer .cl-it .cth{width:52px;height:32px;border-radius:8px}
+.c-win .drawer .btn{height:44px;border-radius:99px}
+.c-win .content{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;padding-bottom:96px}
+.c-win .grid{gap:10px}
+.c-win .tile{border-radius:var(--rt)}
+.c-win .tile .hd{padding:12px 14px;font-size:var(--fs1)}
+.c-win .dock{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:8px 10px;border-radius:99px;background:var(--s1);border:1px solid var(--line);box-shadow:var(--pop);z-index:8;white-space:nowrap}
+.c-win .dock>button{display:flex;align-items:center;gap:8px;height:48px;padding:0 18px;border-radius:99px;color:var(--text);font-weight:600}
+.c-win .dock>button:hover{background:var(--s3)}
+.c-win .dock>button.on{background:var(--acc);color:var(--acc-on)}
+.c-win .dock .seg{border-radius:99px;padding:3px}
+.c-win .dock .seg button{height:40px;min-width:40px;border-radius:99px;padding:0 10px;font-size:var(--fs2)}
+.c-win .dock .vr{height:28px;margin:0 6px}
+.c-win .ptzov{border-radius:var(--r3)}
+.c-win .ptzov.tile-anchored{left:44px;top:140px}
+.c-win .pop{border-radius:var(--r3)}
+.c-win .pop .ph{height:60px;padding-left:22px}
+.c-win .pop .ph .x{width:40px;height:40px;border-radius:50%;background:var(--s2)}
+.c-win .btn{height:42px;border-radius:99px;padding:0 20px}
+.c-win .btn.sm{height:34px;padding:0 14px}
+.c-win .btn.sec{background:var(--s2)}
+.c-win .chip{height:32px;padding:0 14px}
+.c-win .seg{border-radius:99px}.c-win .seg button{border-radius:99px}
+.c-win .pop .pf{padding:14px 22px}
+.c-win .fi{height:44px;border-radius:var(--r2)}
+.c-win .scrim{background:rgba(30,22,14,.5)}
+/* notifications as a photo feed */
+.c-win .p-notif .nscroll{padding-bottom:16px}
+.c-win .p-notif .nlist{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:6px 20px 20px;align-items:start}
+.c-win .p-notif .nday{grid-column:1/-1}
+.c-win .p-notif .nfil{padding:12px 20px}
+.c-win .nc{flex-direction:column;gap:10px;padding:10px 10px 12px;border-radius:var(--r3)}
+.c-win .nc .pic{width:100%}
+.c-win .nc:not(:has(.pic)){flex-direction:row;align-items:center}
+.c-win .nc .nbody{padding:0 4px}
+.c-fs .fs-top .btn{border-radius:99px}
+.c-fs .fsb{padding:8px 10px}
+.c-fs .fsb .ib{width:50px;height:50px}
+.c-fs .fth{border-radius:var(--rt);width:136px;height:80px}
+.c-fs .fs-ptz{border-radius:var(--r3)}
+.c-ph .phone .scr .mnav{margin:0 10px 6px;border:1px solid var(--line);border-radius:99px;background:var(--s1);box-shadow:var(--pop);padding:4px 6px}
+.c-ph .phone .tile{border-radius:var(--r3)}
+.c-ph .phone .mgrid{gap:8px}
+.c-ph .phone .mbody{gap:6px}
+.c-ph .phone .ptz{gap:6px}
+.c-ph .phone .ptz .presets{gap:4px}
+.c-ph .phone .ptz .chip{height:30px;padding:0 10px}
+.c-ph .phone .scr .mnav{margin-bottom:2px}
+.c-ph .phone .mnav button{min-height:42px}
+.c-win .lb .btn.sec{background:rgba(255,255,255,.16);color:#fff;border-color:transparent}
+.c-win .lb .btn{height:42px}
