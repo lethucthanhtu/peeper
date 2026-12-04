@@ -15,7 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Rect, Stroke, StrokeKind};
 
-use camdeck_config::model::{CameraDetection, DetectDevice, DetectMode, DetectionConfig};
+use camdeck_config::model::{
+    CameraDetection, DetectDevice, DetectMode, DetectSpeed, DetectionConfig,
+};
 use camdeck_core::caps::EventKind;
 use camdeck_core::frame::DecodedFrame;
 use camdeck_core::ids::{AlarmId, DeviceId};
@@ -796,6 +798,13 @@ pub fn settings_section(
                 |ui| device_controls(ui, &mut cfg.device),
             );
             theme::settings_divider(ui);
+            theme::settings_row(
+                ui,
+                i18n::t(Key::DetectSpeed),
+                Some(i18n::t(Key::DetectSpeedNote)),
+                |ui| speed_controls(ui, &mut cfg),
+            );
+            theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
                 let r = ui.add(egui::Slider::new(&mut cfg.max_cameras, 1..=16));
                 theme::paint_focus_ring(ui, &r, theme::radius::SM);
@@ -864,6 +873,22 @@ fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice) {
     ] {
         if ui.radio(*device == d, i18n::t(key)).clicked() {
             *device = d;
+        }
+    }
+}
+
+/// The Detection speed radios, in the same right-to-left slot: `Saver  Balanced  Real-time` from
+/// the left. A radio is selected only when the saved fps and budget match a preset exactly, so a
+/// hand-edited value shows none and keeps working until the owner picks one.
+fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig) {
+    let current = cfg.speed();
+    for (s, key) in [
+        (DetectSpeed::Realtime, Key::DetectSpeedRealtime),
+        (DetectSpeed::Balanced, Key::DetectSpeedBalanced),
+        (DetectSpeed::Saver, Key::DetectSpeedSaver),
+    ] {
+        if ui.radio(current == Some(s), i18n::t(key)).clicked() {
+            cfg.set_speed(s);
         }
     }
 }
@@ -1805,5 +1830,102 @@ mod tests {
             changed(&id, before, after),
             Some(Msg::SetCameraDetection(m, c)) if m == id && c == after
         ));
+    }
+
+    /// Every text galley painted this frame, with its on-screen rectangle.
+    fn painted_texts(out: &egui::FullOutput) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::Shape, v: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => v.push((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    /// Clicks the radio with this label in the real Settings section, after a few frames so the
+    /// layout has settled, and returns the messages the click produced.
+    fn click_speed(st: &AppState, label: &str) -> Vec<Msg> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |input: egui::RawInput| {
+            let mut msgs = Vec::new();
+            let mut out = ctx.run_ui(input, |ui| {
+                msgs = settings_section(ui, st, &Status::Running, None);
+            });
+            out.textures_delta.clear();
+            (msgs, painted_texts(&out))
+        };
+        let mut texts = Vec::new();
+        for _ in 0..6 {
+            texts = frame(egui::RawInput::default()).1;
+        }
+        let at = texts
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label:?} not painted"))
+            .1
+            .center();
+        let press = |pressed| egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        frame(press(true));
+        frame(press(false)).0
+    }
+
+    #[test]
+    fn picking_real_time_in_settings_saves_ten_fps_and_a_budget_of_thirty() {
+        let _restore = RestoreVi;
+        i18n::set_lang(i18n::Lang::En);
+        let (st, _) = state_with_cameras(1);
+        assert_eq!(st.settings.detection.speed(), Some(DetectSpeed::Balanced));
+        let msgs = click_speed(&st, i18n::t(Key::DetectSpeedRealtime));
+        let sent: Vec<_> = msgs
+            .iter()
+            .filter_map(|m| match m {
+                Msg::SetDetectionConfig(c) => Some((c.fps, c.budget_fps)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, vec![(10.0, 30.0)], "{msgs:?}");
+    }
+
+    #[test]
+    fn a_custom_speed_selects_no_preset_and_clicking_the_current_preset_changes_nothing() {
+        let _restore = RestoreVi;
+        i18n::set_lang(i18n::Lang::En);
+        let (mut st, _) = state_with_cameras(1);
+        // A hand-edited 3 fps / 9 budget matches no preset.
+        st.settings.detection.fps = 3.0;
+        st.settings.detection.budget_fps = 9.0;
+        assert_eq!(st.settings.detection.speed(), None);
+        // Picking Saver from there is a change to the preset values.
+        let msgs = click_speed(&st, i18n::t(Key::DetectSpeedSaver));
+        assert!(
+            msgs.iter().any(|m| matches!(
+                m,
+                Msg::SetDetectionConfig(c) if c.fps == 2.0 && c.budget_fps == 8.0
+            )),
+            "{msgs:?}"
+        );
+        // Clicking the preset that is already stored changes nothing.
+        st.settings.detection.set_speed(DetectSpeed::Saver);
+        let msgs = click_speed(&st, i18n::t(Key::DetectSpeedSaver));
+        assert!(msgs.is_empty(), "{msgs:?}");
     }
 }
