@@ -98,6 +98,78 @@ jobs:
           .\scripts\check.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+  # Builds the MSI and runs scripts\installer-smoke.ps1 on a clean runner: install into a custom
+  # folder under TEMP, plant data\, major upgrade without INSTALLFOLDER (it must stay in the
+  # custom folder and keep data\, ADR-0035), uninstall. release.yml runs the same smoke test, but
+  # only on a tag; this job catches a broken installer before it reaches main. Tools come from the
+  # same verified cache as the windows job; WiX is downloaded and SHA-256 checked each time.
+  installer:
+    name: installer (build MSI, smoke-test upgrade)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CAMDECK_TOOLS: ${{ github.workspace }}\tools
+      CAMDECK_WIX: ${{ github.workspace }}\.wix
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup show
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Restore pinned tools
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/fetch-tools.ps1') }}
+
+      - name: Download pinned tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          .\scripts\fetch-tools.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Download WiX
+        shell: pwsh
+        run: |
+          .\scripts\fetch-wix.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Git for Windows' usr\bin is dropped from PATH so GNU link.exe cannot shadow MSVC's.
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notlike '*\Git\usr\bin*' }) -join ';'
+          .\scripts\installer.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Smoke-test install, upgrade into the custom folder, uninstall
+        shell: pwsh
+        run: |
+          .\scripts\installer-smoke.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The verbose msiexec logs stay on disk only when a check failed.
+      - name: Upload the msiexec logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-smoke-logs
+          path: target/dist/installer-smoke*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The crates below have no Windows-only dependency. Peeper itself (camdeck-app, camdeck-media,
   # the bridge host and the two bridge crates) needs Windows APIs and FFmpeg, so it is not built
   # here; adding it is a porting task, not a CI task. This job is advisory (continue-on-error)

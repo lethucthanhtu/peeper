@@ -13,11 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   download resumes after an interruption, retries, and must match the release's SHA-256 and be a
   Peeper installer. A notice, a dot on **About** and a Windows notification say "Peeper X.Y.Z is
   ready to install" and open the new update dialog: what's new, progress, **Install and
-  restart** and **Later**. Install and restart closes Peeper cleanly, installs silently into the
+  restart**, **Later** and **Skip this version**, with the current version and the installer
+  size. Install and restart closes Peeper cleanly, installs silently into the
   folder Peeper runs from and starts it again; a failed install keeps the old version and shows
   the error at the next start.
 - **Settings** -> **Start-up and updates** -> **Download updates in the background**, on by
   default.
+- **Skip this version** in the update dialog: automatic checks stay quiet until a newer version
+  is released. A developer build never downloads or installs an update; its dialog links to the
+  release page instead.
+- CI builds the MSI and runs the installer smoke test (install into a custom folder, upgrade,
+  uninstall) on every pull request, not only on a release tag.
 
 ### Changed
 - **Check for updates once a day** is now **Check for updates automatically** and checks every

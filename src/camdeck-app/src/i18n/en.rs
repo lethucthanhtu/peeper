@@ -643,6 +643,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateVerified => "The installer is checked with SHA-256 before it runs.",
         Key::UpdateInstallRestart => "Install and restart",
         Key::UpdateLater => "Later",
+        Key::UpdateSkip => "Skip this version",
+        Key::UpdateSubtitle => "You are on {current}. Installer {size} MB.",
+        Key::UpdateDevBuild => {
+            "This is a developer build, so it does not update itself. Download the installer instead."
+        }
+        Key::UpdateDownloadPage => "Download",
         Key::UpdateView => "View update",
         Key::UpdateProgress => "{done} of {total} MB",
         Key::UpdateInstalled => "Updated to Peeper {version}.",

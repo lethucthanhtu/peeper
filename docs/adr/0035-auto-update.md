@@ -39,9 +39,21 @@ banner, a badge on the **About** rail button and a Windows toast all say "Peeper
 to install" and open the update dialog.
 
 **Update dialog.** A Hearth-style dialog (mockup `docs/design/redesign/screenshots/a-update.png`)
-shows the version, the release notes first, a notice that the installer is checked with
-SHA-256, the download progress, **Install and restart** (primary) and **Later**. Pressing
-install before the download ends installs as soon as it ends.
+shows the version, the running version and the installer size, the release notes first, a
+notice that the installer is checked with SHA-256, the download progress, **Install and
+restart** (primary), **Later** and a **Skip this version** link. Pressing install before the
+download ends installs as soon as it ends.
+
+**Skip this version.** Saves the version in `config.toml` (`[updates] skipped`), drops the
+download in progress and closes the dialog. Automatic checks then stay quiet for that version
+and anything older, and offer (and download) only a newer one. A manual check still shows the
+skipped version, so the user can change their mind.
+
+**Developer builds.** A build never upgrades itself when the exe sits under a cargo target
+folder (a `target` folder, or one holding `CACHEDIR.TAG` or `.rustc_info.json`), when its version
+is not a plain release (`1.2.3`), or when no Peeper MSI is registered and a `Cargo.toml` sits in
+the exe's folder or above it. Such a build checks and shows the dialog, but never downloads in
+the background or installs; the dialog says why and links to the release page instead.
 
 **Install.** Peeper checks the staged MSI again (size, SHA-256, UpgradeCode, product name),
 picks the install folder, copies its own exe to `<data>\updates\peeper-update-helper.exe`,
@@ -66,7 +78,8 @@ into its folder and registers it from then on.
 and reads it back with an `AppSearch` into `INSTALLFOLDER` when the property is not given, and
 sets `ARPINSTALLLOCATION`. A plain `msiexec /i` upgrade without `INSTALLFOLDER` therefore stays
 in the custom folder. `scripts/installer-smoke.ps1` checks this with a second MSI built from the
-first (new ProductCode and PackageCode).
+first (new ProductCode and PackageCode). CI runs that smoke test on a clean Windows runner for
+every pull request and push to main (`ci.yml`, job `installer`), not only on a release tag.
 
 ## Consequences
 

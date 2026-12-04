@@ -149,7 +149,7 @@ fn run(
         tracing::warn!(note = %w, "config.toml");
     }
     let layout = store.load_layout().value;
-    let state = AppState::new(&dir, &loaded.value, layout);
+    let mut state = AppState::new(&dir, &loaded.value, layout);
 
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -179,6 +179,15 @@ fn run(
     }
     rt.metered = Arc::new(update::metered_connection);
     rt.msi = Arc::new(update::WinMsi);
+    state.dev_build = update::install::is_dev_build(
+        &rt.exe_path,
+        env!("CARGO_PKG_VERSION"),
+        rt.msi.registered_folder().is_some(),
+        &|p| p.is_file(),
+    );
+    if state.dev_build {
+        tracing::info!("developer build: updates are offered as a download, never installed");
+    }
     let helper_exe = rt.exe_path.clone();
     let updates = update::updates_dir(rt.data_dir().root());
     rt.start_helper = Arc::new(move |plan| update::spawn_helper(&helper_exe, &updates, plan));

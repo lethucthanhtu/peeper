@@ -681,6 +681,10 @@ define_keys! {
     UpdateVerified,
     UpdateInstallRestart,
     UpdateLater,
+    UpdateSkip,
+    UpdateSubtitle,
+    UpdateDevBuild,
+    UpdateDownloadPage,
     UpdateView,
     UpdateProgress,
     UpdateInstalled,
@@ -1245,6 +1249,28 @@ pub fn update_banner(version: &str) -> String {
 /// "Peeper <version> is ready to install" (the banner and the toast).
 pub fn update_ready(version: &str) -> String {
     fmt1(current(), Key::UpdateReady, "{version}", version)
+}
+
+/// "You are on <current>. Installer <size> MB." under the update dialog's title.
+pub fn update_subtitle(running: &str, size: u64) -> String {
+    fmt2(
+        current(),
+        Key::UpdateSubtitle,
+        "{current}",
+        running,
+        "{size}",
+        &megabytes(size),
+    )
+}
+
+/// Whole megabytes, with one decimal below 10 MB so a small file does not read "0".
+fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb < 10.0 {
+        format!("{mb:.1}")
+    } else {
+        format!("{mb:.0}")
+    }
 }
 
 /// "<done> of <total> MB" for the download progress.
@@ -2165,6 +2191,19 @@ mod tests {
                 "{lang:?} weekday labels collide: {labels:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_update_subtitle_shows_the_package_size_in_megabytes() {
+        assert_eq!(megabytes(69_206_016), "66");
+        assert_eq!(megabytes(2 * 1024 * 1024 + 512 * 1024), "2.5");
+        let text = |lang| {
+            tr(lang, Key::UpdateSubtitle)
+                .replace("{current}", "0.3.0")
+                .replace("{size}", &megabytes(69_206_016))
+        };
+        assert_eq!(text(Lang::Vi), "Bạn đang dùng 0.3.0. Gói cài đặt 66 MB.");
+        assert_eq!(text(Lang::En), "You are on 0.3.0. Installer 66 MB.");
     }
 
     #[test]

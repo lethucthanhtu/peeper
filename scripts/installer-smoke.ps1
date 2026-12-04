@@ -47,7 +47,10 @@ $startMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Peeper.lnk
 $desktopLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Peeper.lnk'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runBackup = (Get-ItemProperty -LiteralPath $runKey -Name 'Peeper' -ErrorAction SilentlyContinue).Peeper
+# One verbose msiexec log per step, so a failed upgrade is not overwritten by the uninstall.
 $log = Join-Path $env:CARGO_TARGET_DIR 'dist\installer-smoke.log'
+$upgradeLog = Join-Path $env:CARGO_TARGET_DIR 'dist\installer-smoke-upgrade.log'
+$uninstallLog = Join-Path $env:CARGO_TARGET_DIR 'dist\installer-smoke-uninstall.log'
 $failures = [System.Collections.Generic.List[string]]::new()
 function Check([bool]$Ok, [string]$What) {
     if ($Ok) { Write-Host "  ok    $What" } else { Write-Host "  FAIL  $What"; $failures.Add($What) }
@@ -127,8 +130,8 @@ try {
     $defaultDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Peeper'
     $defaultExisted = Test-Path -LiteralPath $defaultDir
     Write-Host "upgrade $upgradeMsi (no INSTALLFOLDER)"
-    $code = Invoke-Msiexec @('/i', "`"$upgradeMsi`"", '/qn', '/norestart', '/l*v', "`"$log`"")
-    Check ($code -eq 0) "upgrade exit code 0 (got $code, log $log)"
+    $code = Invoke-Msiexec @('/i', "`"$upgradeMsi`"", '/qn', '/norestart', '/l*v', "`"$upgradeLog`"")
+    Check ($code -eq 0) "upgrade exit code 0 (got $code, log $upgradeLog)"
     $after = @(Get-ArpEntry)
     Check ($after.Count -eq 1 -and $after[0].ProductCode -eq $newCode) "upgrade replaced the old product ($($after.ProductCode -join ', '))"
     Check (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper.exe') -PathType Leaf) 'upgrade kept the custom folder'
@@ -140,8 +143,8 @@ try {
     $arp = Get-ArpEntry
     if ($arp) {
         Write-Host 'uninstall'
-        $code = Invoke-Msiexec @('/x', $arp.ProductCode, '/qn', '/norestart', '/l*v', "`"$log`"")
-        Check ($code -eq 0) "msiexec /x exit code 0 (got $code, log $log)"
+        $code = Invoke-Msiexec @('/x', $arp.ProductCode, '/qn', '/norestart', '/l*v', "`"$uninstallLog`"")
+        Check ($code -eq 0) "msiexec /x exit code 0 (got $code, log $uninstallLog)"
     }
 }
 
@@ -158,8 +161,8 @@ Check ($left.Count -eq 0) "no installed files left ($($left.Count) found: $($lef
 Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Join-Path (Split-Path $log) 'installer-smoke-upgrade.msi') -Force -ErrorAction SilentlyContinue
 if ($failures.Count -gt 0) {
-    Write-Host "installer smoke: $($failures.Count) check(s) failed; log kept at $log"
+    Write-Host "installer smoke: $($failures.Count) check(s) failed; logs kept in $(Split-Path $log)"
     exit 1
 }
-Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $log, $upgradeLog, $uninstallLog -Force -ErrorAction SilentlyContinue
 Write-Host 'installer smoke: all checks passed'

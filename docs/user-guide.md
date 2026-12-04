@@ -587,13 +587,20 @@ and that the file is a Peeper installer; anything else is deleted.
 
 When the download is ready, a notice, a dot on the **About** button and a Windows notification
 say **Peeper X.Y.Z is ready to install**. Click any of them to open the update dialog: it shows
-what's new, the download progress and two buttons.
+your current version, the installer size, what's new, the download progress and these
+choices.
 
 - **Install and restart** closes Peeper (cameras and cloud connections stop cleanly), installs
   the update silently into the folder Peeper runs from and starts Peeper again. Your data and
   settings stay. If the install fails, Windows puts the old version back, Peeper starts again
   and tells you the error code and where the install log is (`<data folder>\logs`).
 - **Later** closes the dialog. The update waits until you install it.
+- **Skip this version** closes the dialog and forgets this update. Peeper does not remind you
+  about it again and tells you only when a newer version comes out. **Check for updates** in
+  **About** still shows it if you change your mind.
+
+A developer build (one built from the source code) never installs updates by itself. Its update
+dialog says so and has a **Download** link to the release page instead.
 
 The results of a manual check:
 

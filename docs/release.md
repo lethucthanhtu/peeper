@@ -70,7 +70,9 @@ its AppUserModelID, the Apps & features entry and the remembered install folder
 MSI that has a new ProductCode, without `INSTALLFOLDER`, and checks that the upgrade stays in the
 custom folder, replaces the old product and keeps `data\`. Then it uninstalls and checks that only a
 planted `data\` folder is left. It also plants a `HKCU\...\Run\Peeper` value and checks that uninstall removes it. It never starts Peeper and refuses to run when a Peeper
-MSI is already installed for the current user. Run it before you hand out an MSI.
+MSI is already installed for the current user. Run it before you hand out an MSI. CI runs it on
+every pull request and push to main (`ci.yml`, job `installer`); a failed run uploads the
+msiexec logs of the install, upgrade and uninstall steps.
 
 ## Publish a release
 

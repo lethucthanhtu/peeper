@@ -629,6 +629,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateVerified => "Gói cài đặt được kiểm tra SHA-256 trước khi chạy.",
         Key::UpdateInstallRestart => "Cài đặt và khởi động lại",
         Key::UpdateLater => "Để sau",
+        Key::UpdateSkip => "Bỏ qua phiên bản này",
+        Key::UpdateSubtitle => "Bạn đang dùng {current}. Gói cài đặt {size} MB.",
+        Key::UpdateDevBuild => {
+            "Đây là bản dành cho nhà phát triển nên không tự cập nhật. Hãy tải bộ cài về."
+        }
+        Key::UpdateDownloadPage => "Tải về",
         Key::UpdateView => "Xem bản cập nhật",
         Key::UpdateProgress => "{done} / {total} MB",
         Key::UpdateInstalled => "Đã cập nhật lên Peeper {version}.",

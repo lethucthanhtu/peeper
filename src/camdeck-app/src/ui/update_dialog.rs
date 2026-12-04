@@ -1,7 +1,8 @@
 //! UI: the update dialog (ADR-0035, Hearth `screen=update`).
 //!
 //! Release notes first, then the SHA-256 notice, a progress bar while the installer downloads, and
-//! one primary action, "Install and restart", next to "Later". The state lives in
+//! one primary action, "Install and restart", next to "Later" and a "Skip this version" link. A
+//! developer build gets a "Download" link to the release page instead. The state lives in
 //! [`AppState::update`]; this file only draws it and turns clicks into [`Msg`]s.
 
 use eframe::egui;
@@ -91,7 +92,10 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
                     .strong()
                     .color(p.text),
             );
-            muted(ui, &i18n::about_version(env!("CARGO_PKG_VERSION")));
+            muted(
+                ui,
+                &i18n::update_subtitle(env!("CARGO_PKG_VERSION"), r.msi.size),
+            );
         });
     });
     ui.add_space(theme::space::MD);
@@ -123,6 +127,11 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
         ui.add_space(theme::space::XS);
         muted(ui, i18n::t(Key::UpdateVerified));
     });
+    if state.dev_build {
+        ui.add_space(theme::space::SM);
+        muted(ui, i18n::t(Key::UpdateDevBuild));
+        ui.hyperlink_to(i18n::t(Key::UpdateDownloadPage), &r.page_url);
+    }
     match &state.update {
         UpdateStatus::Downloading { done, .. } => {
             ui.add_space(theme::space::SM);
@@ -165,25 +174,48 @@ fn check_mark(ui: &mut egui::Ui, color: egui::Color32) {
     );
 }
 
-/// "Later" and "Install and restart". The primary button stays off while an install the user
-/// asked for is already on its way.
-pub fn show_footer(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
-    let primary = match &state.update {
+/// What "Install and restart" sends: nothing while an install the user asked for is already on
+/// its way, or in a developer build, which never installs itself.
+fn primary(state: &AppState) -> Option<Msg> {
+    if state.dev_build {
+        return None;
+    }
+    match &state.update {
         UpdateStatus::Ready(..) => Some(Msg::InstallUpdate),
         UpdateStatus::Available(_) | UpdateStatus::Downloading { install: false, .. } => {
             Some(Msg::DownloadUpdate)
         }
         _ => None,
-    };
-    let actions = [
-        theme::DialogAction::secondary(i18n::t(Key::UpdateLater)),
-        theme::DialogAction::primary(i18n::t(Key::UpdateInstallRestart)).enabled(primary.is_some()),
-    ];
-    match theme::dialog_actions(ui, &actions) {
-        Some(0) => vec![Msg::CloseDialog],
-        Some(1) => primary.into_iter().collect(),
-        _ => Vec::new(),
     }
+}
+
+/// "Skip this version" on the left; "Later" and "Install and restart" on the right. A
+/// developer build shows only "Later".
+pub fn show_footer(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+    let primary = primary(state);
+    let mut msgs = Vec::new();
+    ui.horizontal(|ui| {
+        let installing = matches!(
+            state.update,
+            UpdateStatus::Downloading { install: true, .. }
+        );
+        if release(state).is_some() && !installing && ui.link(i18n::t(Key::UpdateSkip)).clicked() {
+            msgs.push(Msg::SkipUpdate);
+        }
+        let mut actions = vec![theme::DialogAction::secondary(i18n::t(Key::UpdateLater))];
+        if !state.dev_build {
+            actions.push(
+                theme::DialogAction::primary(i18n::t(Key::UpdateInstallRestart))
+                    .enabled(primary.is_some()),
+            );
+        }
+        match theme::dialog_actions(ui, &actions) {
+            Some(0) => msgs.push(Msg::CloseDialog),
+            Some(1) => msgs.extend(primary),
+            _ => {}
+        }
+    });
+    msgs
 }
 
 /// The update dialog as a modal window. `ModalSpec` comes from the caller.
@@ -237,7 +269,7 @@ mod tests {
         }
     }
 
-    fn render(status: UpdateStatus) -> Vec<Msg> {
+    fn app_state(status: UpdateStatus, dev_build: bool) -> AppState {
         use std::path::Path;
 
         use camdeck_config::model::{Config, Layout};
@@ -246,6 +278,16 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let mut state = AppState::new(&dir, &Config::default(), Layout::default());
         state.update = status;
+        state.dev_build = dev_build;
+        state
+    }
+
+    fn render(status: UpdateStatus) -> Vec<Msg> {
+        render_as(status, false)
+    }
+
+    fn render_as(status: UpdateStatus, dev_build: bool) -> Vec<Msg> {
+        let state = app_state(status, dev_build);
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut mem = UpdateDialogState::default();
@@ -278,7 +320,24 @@ mod tests {
             UpdateStatus::Installing,
             UpdateStatus::Failed(UpdateError::HashMismatch),
         ] {
-            assert!(render(status).is_empty());
+            assert!(render(status.clone()).is_empty());
+            assert!(render_as(status, true).is_empty());
         }
+    }
+
+    #[test]
+    fn a_dev_build_offers_no_install_button() {
+        let available = || UpdateStatus::Available(rel());
+        assert!(matches!(
+            primary(&app_state(available(), false)),
+            Some(Msg::DownloadUpdate)
+        ));
+        assert!(primary(&app_state(available(), true)).is_none());
+        let ready = UpdateStatus::Downloading {
+            release: rel(),
+            done: 0,
+            install: true,
+        };
+        assert!(primary(&app_state(ready, false)).is_none());
     }
 }
