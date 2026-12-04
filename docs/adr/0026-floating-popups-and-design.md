@@ -46,9 +46,8 @@ The owner requested:
      pointer/scroll input to the grid while keeping live video visible; clicking the scrim focuses
      the modal viewport. Non-modal floating panels (Notification Centre) leave the main window
      interactive.
-   - While any Peeper viewport is focused, open popups use `WindowLevel::AlwaysOnTop` so they stay
-     in front of the main window; when the user switches to another application, popups switch to
-     `WindowLevel::Normal` so they do not cover unrelated apps.
+   - ~~While any Peeper viewport is focused, open popups use `WindowLevel::AlwaysOnTop`.~~
+     Superseded on 2026-12-04, see the note at the end.
 
 4. **Per-dialog-kind position and size persistence in `layout.toml`.**
    - Each popup kind (`settings`, `add_camera`, `import`, `bridges`, `verify_code`, `save_preset`,
@@ -81,3 +80,23 @@ The owner requested:
   ever shows a heavy always-open floating viewer competing with video, that individual viewer can
   be promoted to `show_viewport_deferred` behind the same `PopupSpec` abstraction.
 - **No new dependencies:** Built purely on `eframe 0.37` / `egui` already in the workspace.
+
+## Update 2026-12-04: popups are no longer always on top
+
+The owner reported "the popup is always on top". The rule in decision 3 set
+`WindowLevel::AlwaysOnTop` on every frame while any Peeper window had focus, so a popup (Settings,
+Notification Centre and so on) stayed over the main window and over any other window the owner
+clicked into, as long as Peeper was active. That is the pinning the owner did not want.
+
+- A popup is built at `WindowLevel::AlwaysOnTop` on the frame that creates it, so it appears in
+  front of other windows on arrival, and is moved to `WindowLevel::Normal` from the next frame
+  (the manager asks for one extra repaint so that happens without input). After that it is an
+  ordinary window: clicking another window puts that window in front of it.
+- Winit applies the level with `SWP_NOACTIVATE`, so raising the level does not take focus. A
+  popup the owner opens by clicking still takes focus as before, so Esc and Tab work; the
+  popups are user-opened, so no window is created with `with_active(false)`.
+- **Settings -> Appearance -> Keep popups on top of other windows** (`[ui] popups_on_top`, off by
+  default) is the strict mode: every popup is `AlwaysOnTop` on every frame. Turning it off
+  releases open popups on the next frame.
+- The rule is `ui::modal::popup_window_level`; the per-popup arrival state lives in
+  `PopupManager`. `any_app_viewport_focused` was removed.

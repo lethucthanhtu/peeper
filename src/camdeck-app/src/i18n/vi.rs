@@ -288,6 +288,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccent => "Màu nhấn",
         Key::SettingsAccentHint => "Màu của phần được chọn, nổi bật và các nút.",
         Key::SettingsSystemTitleBar => "Dùng thanh tiêu đề hệ thống",
+        Key::SettingsPopupsOnTop => "Giữ cửa sổ bật lên trên các cửa sổ khác",
+        Key::SettingsPopupsOnTopHint => {
+            "Tắt: cửa sổ hiện lên phía trước khi mở, sau đó hoạt động như cửa sổ thường."
+        }
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
         Key::SettingsGamepad => "Tay cầm",

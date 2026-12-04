@@ -909,35 +909,107 @@ pub fn settings_divider(ui: &mut egui::Ui) {
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
 }
 
+/// The label column of a settings row: the title and the optional muted subtitle. Both wrap at the
+/// width of the column they are placed in.
+fn row_label(ui: &mut egui::Ui, label: &str, subtitle: Option<&str>) {
+    let p = palette();
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.label(RichText::new(label).font(font(text::BODY)).color(p.text));
+    if let Some(sub) = subtitle {
+        ui.label(
+            RichText::new(sub)
+                .font(font(text::CAPTION))
+                .color(p.text_muted),
+        );
+    }
+}
+
 /// One row inside a [`settings_group`]: label (+ optional subtitle) on the left, control on the right.
+///
+/// The control takes the width it needs on the right and the label column gets what is left, so
+/// the text wraps instead of running under the control. A control group that is itself too wide
+/// to leave the label a readable column (several radios) belongs in [`settings_row_stacked`].
 pub fn settings_row<R>(
     ui: &mut egui::Ui,
     label: &str,
     subtitle: Option<&str>,
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let p = palette();
     ui.add_space(space::XS);
     let out = ui
         .horizontal(|ui| {
             ui.set_min_height(30.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(label).font(font(text::BODY)).color(p.text));
-                if let Some(sub) = subtitle {
-                    ui.label(
-                        RichText::new(sub)
-                            .font(font(text::CAPTION))
-                            .color(p.text_muted),
-                    );
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
-                .inner
+            // Right to left: the control is placed first, the label column fills what remains.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let out = control(ui);
+                let width = ui.available_width().max(0.0);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(width);
+                    row_label(ui, label, subtitle);
+                });
+                out
+            })
+            .inner
         })
         .inner;
     ui.add_space(space::XS);
     out
+}
+
+/// A settings row for a group of controls too wide to sit beside the label (several radios):
+/// the label and subtitle on top, the controls below them, wrapping when the pane is narrow.
+/// Unlike [`settings_row`] the controls read left to right, so add them in reading order.
+pub fn settings_row_stacked<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    subtitle: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.add_space(space::XS);
+    ui.vertical(|ui| row_label(ui, label, subtitle));
+    ui.add_space(space::XS);
+    let out = ui.horizontal_wrapped(control).inner;
+    ui.add_space(space::XS);
+    out
+}
+
+/// Width the label column of a [`settings_row_fit`] row needs to stay readable beside its control.
+const ROW_LABEL_MIN_W: f32 = 150.0;
+
+/// Width of a row of radio buttons with these labels, as `ui.radio` lays them out.
+pub fn radios_width(ui: &egui::Ui, labels: &[&str]) -> f32 {
+    let style = ui.style();
+    let font = egui::TextStyle::Button.resolve(style);
+    let sp = &style.spacing;
+    let text: f32 = labels
+        .iter()
+        .map(|l| {
+            let g =
+                ui.painter()
+                    .layout_no_wrap((*l).to_owned(), font.clone(), egui::Color32::WHITE);
+            sp.icon_width + sp.icon_spacing + g.size().x
+        })
+        .sum();
+    text + sp.item_spacing.x * labels.len().saturating_sub(1) as f32
+}
+
+/// A row for a control that is wide but still fits beside its label on a roomy pane (radios):
+/// right-aligned like [`settings_row`] when the label keeps [`ROW_LABEL_MIN_W`], otherwise
+/// stacked like [`settings_row_stacked`]. `control_w` is the width the control needs and
+/// `control(ui, reversed)` adds it: `reversed` is true in the right-to-left slot, where widgets
+/// are added last-to-first.
+pub fn settings_row_fit<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    subtitle: Option<&str>,
+    control_w: f32,
+    control: impl FnOnce(&mut egui::Ui, bool) -> R,
+) -> R {
+    if ui.available_width() - control_w >= ROW_LABEL_MIN_W {
+        settings_row(ui, label, subtitle, |ui| control(ui, true))
+    } else {
+        settings_row_stacked(ui, label, subtitle, |ui| control(ui, false))
+    }
 }
 
 /// One grouped settings row with a pill [`toggle_switch`] on the right.
@@ -992,16 +1064,25 @@ pub fn nav_item(
         } else {
             p.text_muted
         };
-        ui.painter().text(
-            egui::pos2(text_x, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            font(text::BODY),
-            label_fg,
-        );
+        // One line that ends in an ellipsis instead of running out of the pill (the Vietnamese
+        // "Khởi động và cập nhật" is wider than the rail at the narrowest dialog).
+        let max_w = (rect.right() - NAV_LABEL_PAD - text_x).max(0.0);
+        let mut job =
+            egui::text::LayoutJob::simple(label.to_owned(), font(text::BODY), label_fg, max_w);
+        job.wrap.max_rows = 1;
+        let galley = ui.painter().layout_job(job);
+        let truncated = galley.rows.len() == 1 && galley.elided;
+        let pos = egui::pos2(text_x, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, label_fg);
+        if truncated {
+            return resp.on_hover_text(label);
+        }
     }
     resp
 }
+
+/// Space kept free between a rail label and the right edge of its pill.
+const NAV_LABEL_PAD: f32 = 8.0;
 
 /// Circular/rounded ghost close icon button used in popup headers.
 pub fn close_icon_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {

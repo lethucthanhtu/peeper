@@ -364,6 +364,8 @@ define_keys! {
     SettingsAccent,
     SettingsAccentHint,
     SettingsSystemTitleBar,
+    SettingsPopupsOnTop,
+    SettingsPopupsOnTopHint,
     SettingsStorage,
     SettingsAdvanced,
     SettingsGamepad,

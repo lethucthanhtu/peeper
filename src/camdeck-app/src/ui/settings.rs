@@ -457,6 +457,18 @@ fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) 
         {
             msgs.push(Msg::SetSystemTitleBar(system_title_bar));
         }
+        theme::settings_divider(ui);
+        let mut popups_on_top = state.settings.popups_on_top;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsPopupsOnTop),
+            Some(i18n::t(Key::SettingsPopupsOnTopHint)),
+            &mut popups_on_top,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetPopupsOnTop(popups_on_top));
+        }
     });
 }
 
@@ -734,7 +746,9 @@ fn advanced_section(
         });
         theme::settings_divider(ui);
 
-        theme::settings_row(ui, i18n::t(Key::SettingsDataDir), None, |ui| {
+        // A path has no fixed length, so it goes under its label and wraps instead of pushing the
+        // label out of the row.
+        theme::settings_row_stacked(ui, i18n::t(Key::SettingsDataDir), None, |ui| {
             ui.label(
                 RichText::new(dialogs.data_dir.root().display().to_string())
                     .font(theme::font(text::CAPTION))
@@ -743,6 +757,9 @@ fn advanced_section(
         });
     });
 }
+
+#[cfg(test)]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {

@@ -365,6 +365,9 @@ pub struct UiConfig {
     pub accent: AccentPref,
     /// When `true`, keep the native Windows title bar instead of CamDeck's frameless header bar.
     pub system_title_bar: bool,
+    /// Strict mode: floating popups stay above every window. Off by default, which raises a
+    /// popup above other windows only when it opens (ADR-0026).
+    pub popups_on_top: bool,
 }
 
 fn default_rtsp_port() -> u16 {
