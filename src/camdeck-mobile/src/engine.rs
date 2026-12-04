@@ -618,6 +618,7 @@ fn camera_config(c: &LanDeviceConfig) -> CameraConfig {
         main_path: c.spec.main_path.clone(),
         sub_path: c.spec.sub_path.clone(),
         needs_secret: c.needs_secret,
+        group: String::new(),
     }
 }
 
