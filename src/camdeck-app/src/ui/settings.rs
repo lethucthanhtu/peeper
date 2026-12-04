@@ -108,13 +108,13 @@ impl SettingsSection {
 
     pub fn icon(self) -> Icon {
         match self {
-            SettingsSection::Appearance => Icon::Bulb,
-            SettingsSection::Storage => Icon::SdCard,
+            SettingsSection::Appearance => Icon::Sun,
+            SettingsSection::Storage => Icon::Disk,
             SettingsSection::Notifications => Icon::Bell,
-            SettingsSection::Gamepad => Icon::Tracking,
-            SettingsSection::Detection => Icon::Motion,
-            SettingsSection::Startup => Icon::Refresh,
-            SettingsSection::Advanced => Icon::Gear,
+            SettingsSection::Gamepad => Icon::Gamepad,
+            SettingsSection::Detection => Icon::Cpu,
+            SettingsSection::Startup => Icon::Power,
+            SettingsSection::Advanced => Icon::Sliders,
         }
     }
 }
@@ -164,7 +164,11 @@ fn folder_field(
     );
     ui.add_space(space::XS);
     let edit = ui
-        .add(egui::TextEdit::singleline(input).desired_width(f32::INFINITY))
+        .add(
+            egui::TextEdit::singleline(input)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY),
+        )
         .labelled_by(label.id)
         .on_hover_text(i18n::t(Key::SettingsDirTooltip));
     theme::focus_if(ui, &edit, focus);
@@ -217,29 +221,6 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
         error_line(ui, field.error);
     });
     msg
-}
-
-/// A combo box over `options` placed on the right side of a settings row; returns the newly
-/// picked option, if any.
-fn pref_combo_control<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: &'static str,
-    current: T,
-    options: &[T],
-    text: fn(T) -> &'static str,
-) -> Option<T> {
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(text(current))
-        .width(150.0)
-        .show_ui(ui, |ui| {
-            for &opt in options {
-                if ui.selectable_label(current == opt, text(opt)).clicked() && current != opt {
-                    picked = Some(opt);
-                }
-            }
-        });
-    picked
 }
 
 impl SettingsState {
@@ -297,17 +278,23 @@ pub fn show_body(
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
 
-        // Left navigation rail (Beeper-style pill tabs)
+        // Left navigation rail (Hearth warm surface 2 with accent-soft active pill)
         let nav_size = egui::vec2(nav_w, avail_h);
         ui.allocate_ui_with_layout(nav_size, Layout::top_down(Align::Min), |ui| {
             ui.set_min_size(nav_size);
             ui.set_max_size(nav_size);
             egui::Frame::new()
-                .fill(pal.bg_panel)
-                .inner_margin(egui::Margin::same(10))
+                .fill(pal.bg_rail)
+                .corner_radius(egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: theme::radius::POPUP,
+                    se: 0,
+                })
+                .inner_margin(egui::Margin::symmetric(10, 12))
                 .show(ui, |ui| {
-                    ui.set_min_height((avail_h - 20.0).max(0.0));
-                    ui.spacing_mut().item_spacing.y = space::XS;
+                    ui.set_min_height((avail_h - 24.0).max(0.0));
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     for sec in SettingsSection::ALL {
                         if theme::nav_item(ui, Some(sec.icon()), sec.label(), mem.section == sec)
                             .clicked()
@@ -326,7 +313,8 @@ pub fn show_body(
             Stroke::new(1.0, pal.border),
         );
 
-        // Right scrollable content pane
+        // Right scrollable content pane (Hearth surface 1)
+        let pane_pad_x: i8 = if content_w >= 540.0 { 26 } else { 18 };
         let right_size = egui::vec2(content_w, avail_h);
         ui.allocate_ui_with_layout(right_size, Layout::top_down(Align::Min), |ui| {
             ui.set_min_size(right_size);
@@ -337,16 +325,30 @@ pub fn show_body(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::Frame::new()
-                        .fill(pal.bg_raised)
-                        .inner_margin(egui::Margin::symmetric(20, 16))
+                        .fill(pal.bg_panel)
+                        .inner_margin(egui::Margin::symmetric(pane_pad_x, 18))
                         .show(ui, |ui| {
-                            ui.set_width((content_w - 40.0).clamp(160.0, 560.0));
+                            let inner_w =
+                                (content_w - 2.0 * f32::from(pane_pad_x)).clamp(160.0, 620.0);
+                            ui.set_width(inner_w);
                             ui.label(
                                 RichText::new(mem.section.label())
                                     .font(theme::font(text::HEADING))
                                     .color(pal.text)
                                     .strong(),
                             );
+                            if mem.section == SettingsSection::Detection {
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    icons::glyph(ui, Icon::Lock, 14.0, pal.online);
+                                    ui.label(
+                                        RichText::new(i18n::t(Key::SettingsDetectPrivacy))
+                                            .font(theme::font(text::BODY_SM))
+                                            .color(pal.text_muted),
+                                    );
+                                });
+                            }
                             ui.add_space(space::MD);
                             match mem.section {
                                 SettingsSection::Appearance => {
@@ -383,69 +385,125 @@ pub fn show_body(
     msgs
 }
 
-/// The accent swatches, in the order of [`AccentPref::ALL`], which is also their Tab order.
-///
-/// The settings control cell lays out right to left, so the swatches go into one fixed-width block
-/// of their own that lays out left to right; the block sits flush right like every other control.
+/// The Hearth labelled accent swatches in `AccentPref::ALL` order (visual = Tab order).
 fn accent_swatches(ui: &mut egui::Ui, current: AccentPref) -> Option<AccentPref> {
-    let side = theme::size::ACCENT_SWATCH;
-    let count = AccentPref::ALL.len() as f32;
-    let width = count * side + (count - 1.0) * space::XS;
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, side),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            let mut picked = None;
-            ui.spacing_mut().item_spacing.x = space::XS;
-            for pref in AccentPref::ALL {
-                let name = i18n::accent_pref_label(pref);
-                if theme::accent_swatch(ui, pref, pref == current, name).clicked()
-                    && pref != current
-                {
-                    picked = Some(pref);
-                }
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+        for pref in AccentPref::ALL {
+            let short = i18n::accent_short_label(pref);
+            let full = i18n::accent_pref_label(pref);
+            if theme::accent_swatch_labeled(ui, pref, pref == current, short, full).clicked()
+                && pref != current
+            {
+                picked = Some(pref);
             }
-            picked
-        },
-    )
-    .inner
+        }
+    });
+    picked
 }
 
 fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     theme::settings_group(ui, |ui| {
-        if let Some(pref) = theme::settings_row(ui, i18n::t(Key::SettingsLanguage), None, |ui| {
-            pref_combo_control(
-                ui,
-                "camdeck.settings.language",
-                state.settings.language,
-                &[LanguagePref::System, LanguagePref::Vi, LanguagePref::En],
-                i18n::language_pref_label,
-            )
-        }) {
-            msgs.push(Msg::SetLanguage(pref));
-        }
-        theme::settings_divider(ui);
-        if let Some(pref) = theme::settings_row(ui, i18n::t(Key::SettingsTheme), None, |ui| {
-            pref_combo_control(
-                ui,
-                "camdeck.settings.theme",
-                state.settings.theme,
-                &[ThemePref::System, ThemePref::Light, ThemePref::Dark],
-                i18n::theme_pref_label,
-            )
-        }) {
+        // 1. Theme segmented control (Light / Dark / Auto)
+        let theme_opts = [
+            (ThemePref::Light, Some(Icon::Sun), i18n::t(Key::ThemeLight)),
+            (ThemePref::Dark, Some(Icon::Moon), i18n::t(Key::ThemeDark)),
+            (ThemePref::System, None, i18n::t(Key::ThemeSystem)),
+        ];
+        let theme_w = theme::segmented_width(
+            ui,
+            &[
+                (Some(Icon::Sun), i18n::t(Key::ThemeLight)),
+                (Some(Icon::Moon), i18n::t(Key::ThemeDark)),
+                (None, i18n::t(Key::ThemeSystem)),
+            ],
+        );
+        if let Some(pref) = theme::settings_row_fit(
+            ui,
+            i18n::t(Key::SettingsTheme),
+            Some(i18n::t(Key::SettingsThemeHint)),
+            theme_w,
+            |ui, _rev| {
+                theme::segmented_control(
+                    ui,
+                    "camdeck.settings.theme",
+                    Some(state.settings.theme),
+                    &theme_opts,
+                )
+            },
+        ) {
             msgs.push(Msg::SetTheme(pref));
         }
+
         theme::settings_divider(ui);
-        if let Some(pref) = theme::settings_row(
-            ui,
-            i18n::t(Key::SettingsAccent),
-            Some(i18n::t(Key::SettingsAccentHint)),
-            |ui| accent_swatches(ui, state.settings.accent),
-        ) {
+
+        // 2. Accent colour: stacked row with labelled swatches + live preview box
+        ui.add_space(space::XS);
+        ui.vertical(|ui| {
+            let p = theme::palette();
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(
+                RichText::new(i18n::t(Key::SettingsAccent))
+                    .font(theme::font(text::BODY))
+                    .color(p.text),
+            );
+            ui.label(
+                RichText::new(i18n::t(Key::SettingsAccentHint))
+                    .font(theme::font(text::CAPTION))
+                    .color(p.text_muted),
+            );
+        });
+        ui.add_space(space::SM);
+        if let Some(pref) = accent_swatches(ui, state.settings.accent) {
             msgs.push(Msg::SetAccent(pref));
         }
+        ui.add_space(space::SM);
+        theme::accent_preview_box(
+            ui,
+            i18n::t(Key::Save),
+            i18n::t(Key::Cancel),
+            i18n::t(Key::SettingsAccentPreviewSelected),
+            i18n::t(Key::SettingsAccentPreviewNote),
+        );
+        ui.add_space(space::XS);
+
         theme::settings_divider(ui);
+
+        // 3. Language segmented control (Vietnamese / English / System)
+        let lang_opts = [
+            (LanguagePref::Vi, None, i18n::t(Key::LangVi)),
+            (LanguagePref::En, None, i18n::t(Key::LangEn)),
+            (LanguagePref::System, None, i18n::t(Key::LangSystem)),
+        ];
+        let lang_w = theme::segmented_width(
+            ui,
+            &[
+                (None, i18n::t(Key::LangVi)),
+                (None, i18n::t(Key::LangEn)),
+                (None, i18n::t(Key::LangSystem)),
+            ],
+        );
+        if let Some(pref) = theme::settings_row_fit(
+            ui,
+            i18n::t(Key::SettingsLanguage),
+            None,
+            lang_w,
+            |ui, _rev| {
+                theme::segmented_control(
+                    ui,
+                    "camdeck.settings.language",
+                    Some(state.settings.language),
+                    &lang_opts,
+                )
+            },
+        ) {
+            msgs.push(Msg::SetLanguage(pref));
+        }
+
+        theme::settings_divider(ui);
+
+        // 4. Existing window chrome toggles
         let mut system_title_bar = state.settings.system_title_bar;
         if theme::toggle_row(
             ui,
@@ -507,45 +565,47 @@ fn storage_section(
             msgs.push(Msg::SetSnapshotDir(None));
         }
         error_line(ui, mem.error);
-    });
 
-    ui.add_space(space::MD);
-    theme::settings_group(ui, |ui| {
+        theme::settings_divider(ui);
         msgs.extend(record_dir_row(ui, state, &mut mem.record));
     });
 }
 
 /// The start and end time pickers of the Do Not Disturb row, inside the right-aligned control
 /// slot of [`theme::settings_row`]. Returns true when a value changed. The slot lays widgets out
-/// right to left, so they are added in reverse to read `HH:MM – HH:MM`.
+/// right to left, so they are added in reverse to read `HH:MM → HH:MM`.
 fn dnd_range_controls(ui: &mut egui::Ui, dnd: &mut camdeck_config::model::DndSchedule) -> bool {
     let mut changed = false;
-    let mut pick = |ui: &mut egui::Ui, v: &mut _, max: u8| {
-        changed |= ui.add(egui::DragValue::new(v).range(0..=max)).changed();
+    let p = theme::palette();
+    let mut pick = |ui: &mut egui::Ui, v: &mut u8, max: u8| {
+        changed |= ui
+            .add(
+                egui::DragValue::new(v)
+                    .range(0..=max)
+                    .custom_formatter(|n, _| format!("{:02}", n.round() as u8)),
+            )
+            .changed();
     };
     pick(ui, &mut dnd.end.1, 59);
     ui.label(":");
     pick(ui, &mut dnd.end.0, 23);
-    ui.label("–");
+    icons::glyph(ui, Icon::ArrowRight, 13.0, p.text_muted);
     pick(ui, &mut dnd.start.1, 59);
     ui.label(":");
     pick(ui, &mut dnd.start.0, 23);
     changed
 }
 
-/// The Decoding row's radios, inside the right-aligned control slot of [`theme::settings_row`]
-/// (added in reverse, so they read `Auto  CPU`).
+/// The Decoding row's segmented control (`Auto | CPU`).
 fn decode_controls(ui: &mut egui::Ui, current: DecodeMode, msgs: &mut Vec<Msg>) {
-    for (mode, label) in [
-        (DecodeMode::Cpu, i18n::t(Key::SettingsDecodeCpu)),
-        (DecodeMode::Auto, i18n::t(Key::SettingsDecodeAuto)),
-    ] {
-        let resp = ui
-            .radio(current == mode, label)
-            .on_hover_text(i18n::t(Key::SettingsDecodeTooltip));
-        if resp.clicked() && current != mode {
-            msgs.push(Msg::SetDecodeMode(mode));
-        }
+    let opts = [
+        (DecodeMode::Auto, None, i18n::t(Key::SettingsDecodeAuto)),
+        (DecodeMode::Cpu, None, i18n::t(Key::SettingsDecodeCpu)),
+    ];
+    if let Some(mode) =
+        theme::segmented_control(ui, "camdeck.settings.decode", Some(current), &opts)
+    {
+        msgs.push(Msg::SetDecodeMode(mode));
     }
 }
 
@@ -557,7 +617,7 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
         if theme::toggle_row(
             ui,
             i18n::t(Key::SettingsNotificationsEnabled),
-            None,
+            Some(i18n::t(Key::SettingsNotificationsEnabledHint)),
             &mut notif_cfg.enabled,
         )
         .changed()
@@ -571,7 +631,7 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
             if theme::toggle_row(
                 ui,
                 i18n::t(Key::SettingsNotificationsDnd),
-                None,
+                Some(i18n::t(Key::SettingsNotificationsDndHint)),
                 &mut dnd_enabled,
             )
             .changed()
@@ -671,32 +731,50 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
     }
 }
 
-/// The Start-up and updates section: start at sign-in, the daily update check and About.
+/// The Start-up and updates section: start-up switches in their own group, and a clearly separated
+/// updates group (leaving room for lane `updater` auto-update switches) plus the About shortcut.
 fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let mut msgs = Vec::new();
+    theme::section_heading(ui, i18n::t(Key::SettingsStartupGroup));
     theme::settings_group(ui, |ui| {
         let mut run_on_startup = state.settings.run_on_startup;
         if theme::toggle_row(
             ui,
             i18n::t(Key::SettingsRunOnStartup),
-            None,
+            Some(i18n::t(Key::SettingsStartupRunHint)),
             &mut run_on_startup,
         )
         .changed()
         {
             msgs.push(Msg::SetRunOnStartup(run_on_startup));
         }
-        theme::settings_divider(ui);
+    });
+
+    ui.add_space(space::MD);
+    // Dedicated Updates group — lane `updater` adds auto-update switches and Check now controls here.
+    theme::section_heading(ui, i18n::t(Key::SettingsUpdatesGroup));
+    theme::settings_group(ui, |ui| {
+        let ver_note = i18n::settings_current_version(env!("CARGO_PKG_VERSION"));
         let mut auto = state.settings.updates.auto_check;
-        if theme::toggle_row(ui, i18n::t(Key::SettingsAutoUpdates), None, &mut auto).changed() {
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsAutoUpdates),
+            Some(&ver_note),
+            &mut auto,
+        )
+        .changed()
+        {
             msgs.push(Msg::SetAutoUpdates(auto));
         }
     });
+
     ui.add_space(space::MD);
-    if theme::add_button(
+    if theme::icon_text_button(
         ui,
         theme::ButtonKind::Secondary,
+        Some(Icon::Info),
         i18n::t(Key::SettingsAbout),
+        false,
         true,
     )
     .clicked()
@@ -706,7 +784,7 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     msgs
 }
 
-/// The rows of the Advanced section: decode mode, log level and the data folder.
+/// The rows of the Advanced section: Eco mode (first), decode mode, log level, bridges and data folder.
 fn advanced_section(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -727,9 +805,22 @@ fn advanced_section(
             msgs.push(Msg::SetEco(eco));
         }
         theme::settings_divider(ui);
-        theme::settings_row(ui, i18n::t(Key::SettingsDecode), None, |ui| {
-            decode_controls(ui, state.settings.decode, msgs);
-        });
+        let decode_w = theme::segmented_width(
+            ui,
+            &[
+                (None, i18n::t(Key::SettingsDecodeAuto)),
+                (None, i18n::t(Key::SettingsDecodeCpu)),
+            ],
+        );
+        theme::settings_row_fit(
+            ui,
+            i18n::t(Key::SettingsDecode),
+            Some(i18n::t(Key::SettingsDecodeTooltip)),
+            decode_w,
+            |ui, _rev| {
+                decode_controls(ui, state.settings.decode, msgs);
+            },
+        );
         theme::settings_divider(ui);
 
         let current = state.settings.log_level.as_deref();
@@ -758,12 +849,36 @@ fn advanced_section(
         });
         theme::settings_divider(ui);
 
+        theme::settings_row(
+            ui,
+            i18n::t(Key::SettingsAdvancedBridges),
+            Some(i18n::t(Key::SettingsAdvancedBridgesHint)),
+            |ui| {
+                if theme::icon_text_button(
+                    ui,
+                    theme::ButtonKind::Secondary,
+                    Some(Icon::Link),
+                    i18n::t(Key::SettingsAdvancedManage),
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::OpenBridges);
+                }
+            },
+        );
+        theme::settings_divider(ui);
+
         // A path has no fixed length, so it goes under its label and wraps instead of pushing the
         // label out of the row.
         theme::settings_row_stacked(ui, i18n::t(Key::SettingsDataDir), None, |ui| {
             ui.label(
                 RichText::new(dialogs.data_dir.root().display().to_string())
-                    .font(theme::font(text::CAPTION))
+                    .font(egui::FontId::new(
+                        text::CAPTION,
+                        egui::FontFamily::Monospace,
+                    ))
                     .color(pal.text_muted),
             );
         });
@@ -1046,22 +1161,20 @@ mod tests {
         )
     }
 
-    /// Centres of the accent swatches (the 9 px circles), sorted left to right, with their fills.
+    /// Centres of the Hearth accent swatches (the 14 px circles), sorted left to right, with their fills.
     fn swatch_circles(painted: &Painted) -> Vec<(egui::Color32, egui::Pos2)> {
-        let r = (theme::size::ACCENT_SWATCH / 2.0 - 4.0 - 9.0).abs();
-        assert!(r < 0.01, "the swatch radius moved; update this test");
         let mut v: Vec<_> = painted
             .circles
             .iter()
-            .filter(|(fill, _, radius)| *radius == 9.0 && fill.a() > 0)
+            .filter(|(fill, _, radius)| (*radius - 14.0).abs() < 0.01 && fill.a() > 0)
             .map(|(fill, centre, _)| (*fill, *centre))
             .collect();
-        v.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        v.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
         v
     }
 
     #[test]
-    fn the_accent_row_lists_every_swatch_left_to_right_at_the_right_edge() {
+    fn the_accent_row_lists_every_swatch_left_to_right_with_live_preview() {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (state, _home) = empty_state();
@@ -1076,12 +1189,12 @@ mod tests {
                 "swatch {i} is not {pref:?}"
             );
         }
-        let right = card_content_right(&painted);
-        let last = swatches.last().expect("swatches").1.x + theme::size::ACCENT_SWATCH / 2.0;
         assert!(
-            right - last < 14.0,
-            "the swatches end {} px short of the row's right edge",
-            right - last
+            painted
+                .texts
+                .iter()
+                .any(|(t, _)| t == i18n::t(Key::SettingsAccentPreviewNote)),
+            "live accent preview note should be painted"
         );
     }
 
@@ -1120,8 +1233,8 @@ mod tests {
         };
         frame(Vec::new());
         frame(Vec::new());
-        // The language and theme combos come first; then Tab walks the swatches.
-        for _ in 0..2 + AccentPref::ALL.len() {
+        // Theme has 3 segmented controls first; then Tab walks the swatches.
+        for _ in 0..3 + AccentPref::ALL.len() {
             frame(vec![tab(true), tab(false)]);
             frame(Vec::new());
         }
@@ -1230,9 +1343,10 @@ mod tests {
         let label = text_rect(&painted, i18n::t(Key::SettingsDecode));
         let auto = text_rect(&painted, i18n::t(Key::SettingsDecodeAuto));
         let cpu = text_rect(&painted, i18n::t(Key::SettingsDecodeCpu));
+        // Segmented control adds 3 px track margin + 11 px segment right padding around the label.
         assert!(
-            right - cpu.right() < 10.0,
-            "the last radio ends {} px short of the row's right edge",
+            right - cpu.right() < 20.0,
+            "the last segment ends {} px short of the row's right edge",
             right - cpu.right()
         );
         assert!(
@@ -1257,9 +1371,10 @@ mod tests {
         let auto = text_rect(&painted, i18n::t(Key::DetectDeviceAuto));
         let gpu = text_rect(&painted, i18n::t(Key::DetectDeviceGpu));
         let cpu = text_rect(&painted, i18n::t(Key::DetectDeviceCpu));
+        // Segmented control adds 3 px track margin + 11 px segment right padding around the label.
         assert!(
-            right - cpu.right() < 10.0,
-            "the last radio ends {} px short of the row's right edge",
+            right - cpu.right() < 20.0,
+            "the last segment ends {} px short of the row's right edge",
             right - cpu.right()
         );
         assert!(

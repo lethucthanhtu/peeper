@@ -1151,29 +1151,35 @@ fn dialog(
             "settings",
             i18n::settings(),
         )
-        .widths(540.0, 720.0)
-        .default_size(720.0, 540.0)
+        .icon(Icon::Sliders)
+        .widths(540.0, 880.0)
+        .default_size(880.0, 640.0)
         .min_size(540.0, 400.0)
         .resizable(true)
-        .body_padding(false),
+        .body_padding(false)
+        .show_footer(false),
         Dialog::About => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "about")),
             "about",
             i18n::t(Key::AboutTitle),
         )
-        .widths(380.0, 520.0)
-        .default_size(460.0, 520.0)
-        .min_size(380.0, 360.0)
-        .resizable(true),
+        .icon(Icon::Info)
+        .widths(380.0, 460.0)
+        .default_size(440.0, 560.0)
+        .min_size(380.0, 420.0)
+        .resizable(true)
+        .show_footer(false),
         Dialog::AddCamera => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "add_camera")),
             "add_camera",
             i18n::add_camera(),
         )
-        .widths(440.0, 560.0)
-        .default_size(560.0, 560.0)
-        .min_size(440.0, 380.0)
-        .resizable(true),
+        .icon(Icon::Plus)
+        .widths(500.0, 660.0)
+        .default_size(660.0, 612.0)
+        .min_size(500.0, 460.0)
+        .resizable(true)
+        .body_padding(false),
         Dialog::Import => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "import")),
             "import",
@@ -1238,10 +1244,7 @@ fn dialog(
                 spec,
                 &mut dialogs_state.settings,
                 |ui, mem| settings::show_body(ui, state, dialogs, mem),
-                |ui, _mem, mut body_msgs| {
-                    body_msgs.extend(settings::show_footer(ui));
-                    body_msgs
-                },
+                |_ui, _mem, body_msgs| body_msgs,
             );
             if let Some(m) = out.value {
                 msgs.extend(m);

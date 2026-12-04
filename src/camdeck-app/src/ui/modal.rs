@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use camdeck_config::model::PopupRect;
 use eframe::egui::{self, Align, Align2, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
+use super::icons::{self, Icon};
 use super::theme::{self, radius, size, space, text};
 use super::titlebar;
 use crate::i18n;
@@ -406,6 +407,10 @@ pub struct ModalSpec<'a> {
     /// When `false`, the body fills the popup edge-to-edge without outer padding or outer scroll
     /// (used by the two-column Settings dialog).
     pub body_padding: bool,
+    /// Optional leading vector icon painted to the left of the header title (Hearth popups).
+    pub icon: Option<Icon>,
+    /// When `false`, the bottom divider and footer bar are omitted (used by Settings and About).
+    pub show_footer: bool,
     pub anchor: InitialAnchor,
 }
 
@@ -423,6 +428,8 @@ impl<'a> ModalSpec<'a> {
             modal: true,
             dismiss_on_outside_click: false,
             body_padding: true,
+            icon: None,
+            show_footer: true,
             anchor: InitialAnchor::CenterParent,
         }
     }
@@ -467,6 +474,16 @@ impl<'a> ModalSpec<'a> {
         self
     }
 
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn show_footer(mut self, show_footer: bool) -> Self {
+        self.show_footer = show_footer;
+        self
+    }
+
     pub fn anchor(mut self, anchor: InitialAnchor) -> Self {
         self.anchor = anchor;
         self
@@ -494,7 +511,7 @@ pub fn show_scrollable<S, B, F>(
     body: impl FnOnce(&mut egui::Ui, &mut S) -> B,
     footer: impl FnOnce(&mut egui::Ui, &mut S, B) -> F,
 ) -> F {
-    show_scrollable_styled(ui, id, max_inner_h, false, true, state, body, footer)
+    show_scrollable_styled(ui, id, max_inner_h, false, true, true, state, body, footer)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -504,16 +521,20 @@ fn show_scrollable_styled<S, B, F>(
     max_inner_h: f32,
     fill_height: bool,
     body_padding: bool,
+    show_footer: bool,
     state: &mut S,
     body: impl FnOnce(&mut egui::Ui, &mut S) -> B,
     footer: impl FnOnce(&mut egui::Ui, &mut S, B) -> F,
 ) -> F {
     let pal = theme::palette();
     let footer_key = id.with("footer_h");
-    let prev_footer_h = ui
-        .ctx()
-        .data(|d| d.get_temp::<f32>(footer_key))
-        .unwrap_or(DEFAULT_FOOTER_H);
+    let prev_footer_h = if show_footer {
+        ui.ctx()
+            .data(|d| d.get_temp::<f32>(footer_key))
+            .unwrap_or(DEFAULT_FOOTER_H)
+    } else {
+        0.0
+    };
     let body_cap = body_max_height(max_inner_h, 0.0, prev_footer_h);
 
     let body_out = if body_padding {
@@ -545,6 +566,10 @@ fn show_scrollable_styled<S, B, F>(
         .inner
     };
 
+    if !show_footer {
+        return footer(ui, state, body_out);
+    }
+
     let footer_start = ui.cursor().top();
     let sep_w = ui.available_width();
     let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(sep_w, 1.0), Sense::hover());
@@ -554,8 +579,8 @@ fn show_scrollable_styled<S, B, F>(
         Stroke::new(1.0, pal.border),
     );
     let footer_out = egui::Frame::new()
-        .fill(pal.bg_panel)
-        .inner_margin(egui::Margin::symmetric(space::LG as i8, 10))
+        .fill(pal.transparent)
+        .inner_margin(egui::Margin::symmetric(space::LG as i8, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             footer(ui, state, body_out)
@@ -592,31 +617,51 @@ pub fn show_inline<S, B, F>(
     )
 }
 
-/// Renders the Beeper-style popup header bar (title left, ghost close button right, hairline
-/// divider below). When `draggable` is `true`, dragging the header moves the OS window.
+/// Renders the Hearth popup header bar (optional leading icon, bold title left, optional right
+/// action + ghost close button right, hairline divider below). When `draggable` is `true`,
+/// dragging the header moves the OS window.
 fn popup_header(
     ui: &mut egui::Ui,
     id: egui::Id,
+    icon: Option<Icon>,
     title: &str,
     draggable: bool,
     resizable: bool,
+) -> bool {
+    popup_header_with_extra(ui, id, icon, title, draggable, resizable, |_| {})
+}
+
+fn popup_header_with_extra(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    icon: Option<Icon>,
+    title: &str,
+    draggable: bool,
+    resizable: bool,
+    extra: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let pal = theme::palette();
     let mut closed = false;
     let bar_w = ui.available_width();
     let (bar_rect, _) =
         ui.allocate_exact_size(egui::vec2(bar_w, size::POPUP_HEADER_H), Sense::hover());
-    ui.painter().rect_filled(bar_rect, 0.0, pal.bg_raised);
     ui.painter().hline(
         bar_rect.x_range(),
         bar_rect.bottom(),
         Stroke::new(1.0, pal.border),
     );
 
-    let inner = bar_rect.shrink2(egui::vec2(space::LG, 0.0));
-    let mut close_rect = Rect::NOTHING;
+    let inner = egui::Rect::from_min_max(
+        Pos2::new(bar_rect.left() + space::LG, bar_rect.top()),
+        Pos2::new(bar_rect.right() - space::SM, bar_rect.bottom()),
+    );
+    let mut right_edge_left = bar_rect.right();
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if let Some(ic) = icon {
+                icons::glyph(ui, ic, 16.0, pal.text_muted);
+            }
             ui.label(
                 RichText::new(title)
                     .font(theme::font(text::TITLE))
@@ -624,21 +669,24 @@ fn popup_header(
                     .strong(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::SM;
                 let resp = theme::close_icon_button(ui, i18n::close_dialog());
-                close_rect = resp.rect;
+                right_edge_left = resp.rect.left();
                 if resp.clicked() {
                     closed = true;
+                }
+                let before = ui.cursor().right();
+                extra(ui);
+                let after = ui.cursor().right();
+                if after < before {
+                    right_edge_left = after;
                 }
             });
         });
     });
 
     if draggable {
-        let drag_right = if close_rect.is_positive() {
-            close_rect.left() - space::SM
-        } else {
-            bar_rect.right()
-        };
+        let drag_right = right_edge_left - space::SM;
         if drag_right > bar_rect.left() {
             let drag_rect =
                 Rect::from_min_max(bar_rect.min, Pos2::new(drag_right, bar_rect.bottom()));
@@ -730,12 +778,19 @@ pub fn show_window<S, B, F>(
 
                 let mut value = None;
                 egui::CentralPanel::no_frame()
-                    .frame(egui::Frame::new().fill(pal.bg_raised))
+                    .frame(egui::Frame::new().fill(pal.bg_panel))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let content_top = ui.cursor().top();
                         if !system_title_bar
-                            && popup_header(ui, spec.id, spec.title, true, spec.resizable)
+                            && popup_header(
+                                ui,
+                                spec.id,
+                                spec.icon,
+                                spec.title,
+                                true,
+                                spec.resizable,
+                            )
                         {
                             closed = true;
                         }
@@ -748,6 +803,7 @@ pub fn show_window<S, B, F>(
                                 inner_h,
                                 true,
                                 spec.body_padding,
+                                spec.show_footer,
                                 state,
                                 b,
                                 f,
@@ -822,9 +878,23 @@ fn show_embedded_window<S, B, F>(
     let min_w = spec.min_width.min(max_w);
 
     let mut open = true;
+    let mut scrim_clicked = false;
+    if spec.modal && viewport.is_positive() {
+        egui::Area::new(spec.id.with("embedded.scrim"))
+            .fixed_pos(viewport.min)
+            .order(egui::Order::Middle)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(viewport.size(), Sense::click_and_drag());
+                ui.painter().rect_filled(rect, 0.0, pal.scrim_modal);
+                scrim_clicked = resp.clicked();
+            });
+    }
+
     let mut value = None;
     let shown = egui::Window::new(spec.title)
         .id(spec.id)
+        .order(egui::Order::Middle)
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
@@ -835,9 +905,9 @@ fn show_embedded_window<S, B, F>(
         .max_height(max_h)
         .frame(
             egui::Frame::window(&ctx.global_style())
-                .fill(pal.bg_raised)
-                .stroke(Stroke::new(1.0, pal.border_strong))
-                .corner_radius(radius::MODAL)
+                .fill(pal.bg_panel)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(radius::POPUP)
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ctx, |ui| {
@@ -845,32 +915,43 @@ fn show_embedded_window<S, B, F>(
             ui.set_max_width(max_w);
             ui.spacing_mut().item_spacing.y = 0.0;
             let content_top = ui.cursor().top();
-            if popup_header(ui, spec.id, spec.title, false, false) {
+            if popup_header(ui, spec.id, spec.icon, spec.title, false, false) {
                 open = false;
             }
             let header_h = (ui.cursor().top() - content_top).max(0.0);
-            let inner_max_h = (max_h - header_h).max(MIN_BODY_H);
+            let target_h = if !spec.show_footer {
+                spec.default_size.y.min(max_h)
+            } else {
+                max_h
+            };
+            let inner_max_h = (target_h - header_h).max(MIN_BODY_H);
             value = Some(show_scrollable_styled(
                 ui,
                 spec.id,
                 inner_max_h,
-                !spec.body_padding,
+                !spec.body_padding || !spec.show_footer,
                 spec.body_padding,
+                spec.show_footer,
                 state,
                 body,
                 footer,
             ));
         });
+    if let Some(shown) = &shown {
+        ctx.move_to_top(shown.response.layer_id);
+    }
 
     if spec.dismiss_on_outside_click
         && !popup_was_open
-        && let Some(shown) = &shown
-        && ctx.input(|i| {
-            i.pointer.primary_clicked()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !shown.response.rect.contains(p))
-        })
+        && (scrim_clicked
+            || shown.as_ref().is_some_and(|shown| {
+                ctx.input(|i| {
+                    i.pointer.primary_clicked()
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| !shown.response.rect.contains(p))
+                })
+            }))
     {
         open = false;
     }
@@ -961,10 +1042,12 @@ pub fn show_anchored_panel<S, H>(
                 let pal = theme::palette();
 
                 egui::CentralPanel::no_frame()
-                    .frame(egui::Frame::new().fill(pal.bg_raised))
+                    .frame(egui::Frame::new().fill(pal.bg_panel))
                     .show(ui, |ui| {
                         let content_top = ui.cursor().top();
-                        if !system_title_bar && popup_header(ui, spec.id, spec.title, true, true) {
+                        if !system_title_bar
+                            && popup_header(ui, spec.id, None, spec.title, true, true)
+                        {
                             closed = true;
                         }
                         let top_chrome_h = (ui.cursor().top() - content_top).max(0.0);
@@ -1052,9 +1135,9 @@ fn show_embedded_anchored_panel<S, H>(
         .interactable(true)
         .show(ctx, |ui| {
             egui::Frame::window(&ctx.global_style())
-                .fill(pal.bg_raised)
-                .stroke(Stroke::new(1.0, pal.border_strong))
-                .corner_radius(radius::MODAL)
+                .fill(pal.bg_panel)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(radius::POPUP)
                 .inner_margin(egui::Margin::same(margin as i8))
                 .show(ui, |ui| {
                     ui.set_width((width - 2.0 * margin).max(160.0));
@@ -1074,6 +1157,213 @@ fn show_embedded_anchored_panel<S, H>(
                         .show(ui, |ui| body(ui, state, header_out));
                 });
         });
+}
+
+/// Hearth-styled floating side panel (used by the Notification Center): full-bleed header bar
+/// with leading icon, title, optional right-side extra control and close button, followed by a
+/// flush top bar (filters) and scrollable content area.
+#[allow(clippy::too_many_arguments)]
+pub fn show_hearth_panel<S, H>(
+    ctx: &egui::Context,
+    popups: &mut PopupManager,
+    spec: PanelSpec<'_>,
+    icon: Option<Icon>,
+    state: &mut S,
+    header_extra: impl FnOnce(&mut egui::Ui, &mut S),
+    subheader: impl FnOnce(&mut egui::Ui, &mut S) -> H,
+    body: impl FnOnce(&mut egui::Ui, &mut S, H),
+) -> bool {
+    let use_native = !ctx.embed_viewports() && !popups.embed_fallback;
+    if use_native {
+        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let parent_outer = ctx.input(|i| i.viewport().outer_rect);
+        let default_size = egui::vec2(spec.preferred_width, spec.default_height);
+        let min_size = egui::vec2(340.0, 280.0);
+        let modal_spec = ModalSpec::new(spec.id, spec.kind, spec.title)
+            .default_size(default_size.x, default_size.y)
+            .min_size(min_size.x, min_size.y)
+            .resizable(true)
+            .modal(false)
+            .anchor(InitialAnchor::TopRightParent {
+                offset: spec.offset,
+            });
+        let (initial_pos, initial_size) = popups.ensure_active(
+            spec.kind,
+            parent_outer,
+            default_size,
+            min_size,
+            modal_spec.anchor,
+        );
+        let system_title_bar = popups.system_title_bar;
+        let level = popups.window_level(ctx, spec.kind);
+        let builder = build_viewport_builder(
+            &modal_spec,
+            initial_pos,
+            initial_size,
+            system_title_bar,
+            level,
+        );
+
+        let mut entered = false;
+        let mut live_rect = None;
+        let mut extra_opt = Some(header_extra);
+        let mut sub_opt = Some(subheader);
+        let mut body_opt = Some(body);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                entered = true;
+                let vp_ctx = ui.ctx().clone();
+                let popup_was_open = egui::Popup::is_any_open(&vp_ctx);
+                live_rect = vp_ctx.input(|i| capture_popup_rect(i.viewport()));
+                let mut closed = vp_ctx.input(|i| i.viewport().close_requested());
+                let pal = theme::palette();
+
+                egui::CentralPanel::no_frame()
+                    .frame(egui::Frame::new().fill(pal.bg_panel))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let content_top = ui.cursor().top();
+                        if !system_title_bar {
+                            if let Some(ex) = extra_opt.take()
+                                && popup_header_with_extra(
+                                    ui,
+                                    spec.id,
+                                    icon,
+                                    spec.title,
+                                    true,
+                                    true,
+                                    |ui| ex(ui, state),
+                                )
+                            {
+                                closed = true;
+                            }
+                        } else if let Some(ex) = extra_opt.take() {
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(space::MD as i8, 6))
+                                .show(ui, |ui| {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ex(ui, state);
+                                    });
+                                });
+                        }
+                        if let (Some(sub), Some(b)) = (sub_opt.take(), body_opt.take()) {
+                            let sub_out = sub(ui, state);
+                            let used_h = (ui.cursor().top() - content_top).max(0.0);
+                            let avail_h = (vp_ctx.content_rect().height() - used_h).max(MIN_BODY_H);
+                            egui::ScrollArea::vertical()
+                                .id_salt(spec.id.with("body"))
+                                .max_height(avail_h)
+                                .min_scrolled_height(avail_h)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin::symmetric(14, 8))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            b(ui, state, sub_out);
+                                        });
+                                });
+                        }
+                    });
+
+                if !system_title_bar {
+                    handle_popup_frameless_chrome(&vp_ctx, spec.id, true);
+                }
+
+                if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    && !popup_was_open
+                    && !egui::Popup::is_any_open(&vp_ctx)
+                {
+                    closed = true;
+                }
+                closed
+            })
+        }));
+
+        match result {
+            Ok(closed) => {
+                popups.record_live(spec.kind, live_rect, closed);
+                return closed;
+            }
+            Err(payload) => {
+                if entered {
+                    std::panic::resume_unwind(payload);
+                }
+                tracing::warn!(
+                    kind = spec.kind,
+                    "native panel viewport could not be created; falling back to embedded panel"
+                );
+                popups.embed_fallback = true;
+                if let (Some(ex), Some(sub), Some(b)) =
+                    (extra_opt.take(), sub_opt.take(), body_opt.take())
+                {
+                    return show_embedded_hearth_panel(ctx, spec, icon, state, ex, sub, b);
+                }
+                return false;
+            }
+        }
+    }
+
+    show_embedded_hearth_panel(ctx, spec, icon, state, header_extra, subheader, body)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_embedded_hearth_panel<S, H>(
+    ctx: &egui::Context,
+    spec: PanelSpec<'_>,
+    icon: Option<Icon>,
+    state: &mut S,
+    header_extra: impl FnOnce(&mut egui::Ui, &mut S),
+    subheader: impl FnOnce(&mut egui::Ui, &mut S) -> H,
+    body: impl FnOnce(&mut egui::Ui, &mut S, H),
+) -> bool {
+    let pal = theme::palette();
+    let viewport = ctx.content_rect();
+    let width = max_window_width(viewport.width(), spec.preferred_width);
+    let max_h = (viewport.height() - spec.offset.y.abs() - space::LG)
+        .min(spec.default_height)
+        .max(180.0_f32.min(viewport.height()));
+    let mut closed = false;
+
+    egui::Area::new(spec.id)
+        .anchor(spec.anchor, spec.offset)
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            egui::Frame::window(&ctx.global_style())
+                .fill(pal.bg_panel)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(radius::POPUP)
+                .inner_margin(egui::Margin::ZERO)
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let content_top = ui.cursor().top();
+                    if popup_header_with_extra(ui, spec.id, icon, spec.title, false, false, |ui| {
+                        header_extra(ui, state)
+                    }) {
+                        closed = true;
+                    }
+                    let sub_out = subheader(ui, state);
+                    let used_h = (ui.cursor().top() - content_top).max(0.0);
+                    let body_cap = body_max_height(max_h, used_h, 0.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(spec.id.with("body"))
+                        .max_height(body_cap)
+                        .min_scrolled_height(body_cap)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(14, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    body(ui, state, sub_out);
+                                });
+                        });
+                });
+        });
+    closed
 }
 
 #[cfg(test)]

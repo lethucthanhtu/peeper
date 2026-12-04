@@ -735,6 +735,68 @@ define_keys! {
     StateFailed,
     ContentTitle,
     ContentGridSummary,
+    // Hearth panels & dialogs (notifications, lightbox, settings, add camera, about)
+    NotifFilterAll,
+    NotifFilterPeople,
+    NotifFilterMotion,
+    NotifFilterSystem,
+    NotifDayToday,
+    NotifDayYesterday,
+    NotifSavePicture,
+    NotifOpenSchedule,
+    NotifReconnect,
+    NotifCloseLightbox,
+    SettingsThemeHint,
+    SettingsAccentPreviewSelected,
+    SettingsAccentPreviewNote,
+    SettingsAccentShortBlue,
+    SettingsAccentShortWindows,
+    SettingsDetectPrivacy,
+    SettingsStartupRunHint,
+    SettingsStartupGroup,
+    SettingsUpdatesGroup,
+    SettingsCurrentVersion,
+    SettingsNotificationsEnabledHint,
+    SettingsNotificationsDndHint,
+    SettingsGamepadConnected,
+    SettingsGamepadMapLeftStick,
+    SettingsGamepadMapPanTilt,
+    SettingsGamepadMapTriggers,
+    SettingsGamepadMapZoom,
+    SettingsGamepadMapDpad,
+    SettingsGamepadMapSelectCam,
+    SettingsAdvancedBridges,
+    SettingsAdvancedBridgesHint,
+    SettingsAdvancedManage,
+    AddCamStepChoose,
+    AddCamStepConnect,
+    AddCamStepFinish,
+    AddCamStepOf,
+    AddCamLead,
+    AddCamMethodScan,
+    AddCamMethodScanDesc,
+    AddCamMethodManual,
+    AddCamMethodManualDesc,
+    AddCamMethodBridge,
+    AddCamMethodBridgeDesc,
+    AddCamMethodImport,
+    AddCamMethodImportDesc,
+    AddCamRecommended,
+    AddCamFoundCount,
+    AddCamFoundPickHint,
+    AddCamContinue,
+    AddCamBack,
+    AddCamFinishAdd,
+    AddCamConnectedTitle,
+    AddCamReadyTitle,
+    AddCamReadyDesc,
+    AddCamManageExisting,
+    AddCamShowPassword,
+    AboutTagline,
+    AboutUpToDateChip,
+    AboutBuiltWith,
+    AboutFooterPrivacy,
+    AboutLicenseShort,
 }
 
 /// Looks up `key` in a specific language.
@@ -1704,6 +1766,59 @@ pub fn content_title() -> &'static str {
 
 pub fn content_grid_summary(n: u8) -> String {
     fmt1(current(), Key::ContentGridSummary, "{n}", &n.to_string())
+}
+
+pub fn add_cam_step_of(step: usize) -> String {
+    fmt1(current(), Key::AddCamStepOf, "{step}", &step.to_string())
+}
+
+pub fn add_cam_found_count(n: usize) -> String {
+    fmt1(current(), Key::AddCamFoundCount, "{n}", &n.to_string())
+}
+
+pub fn add_cam_manage_existing(n: usize) -> String {
+    fmt1(current(), Key::AddCamManageExisting, "{n}", &n.to_string())
+}
+
+pub fn settings_current_version(version: &str) -> String {
+    fmt1(current(), Key::SettingsCurrentVersion, "{version}", version)
+}
+
+/// Short label displayed directly beneath each round accent swatch in Settings > Appearance.
+pub fn accent_short_label(pref: camdeck_config::model::AccentPref) -> &'static str {
+    use camdeck_config::model::AccentPref as A;
+    t(match pref {
+        A::Blue => Key::SettingsAccentShortBlue,
+        A::Teal => Key::AccentTeal,
+        A::Green => Key::AccentGreen,
+        A::Amber => Key::AccentAmber,
+        A::Rose => Key::AccentRose,
+        A::Violet => Key::AccentViolet,
+        A::Graphite => Key::AccentGraphite,
+        A::Windows => Key::SettingsAccentShortWindows,
+    })
+}
+
+/// Formats a `SystemTime` as local 24-hour `HH:MM` for picture timestamps and lightbox captions.
+pub fn format_clock_hhmm(at: std::time::SystemTime) -> String {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let dt = time::OffsetDateTime::from(at).to_offset(offset);
+    format!("{:02}:{:02}", dt.hour(), dt.minute())
+}
+
+/// Formats the day group heading for an alarm: `TODAY` / `HÔM NAY`, `YESTERDAY` / `HÔM QUA`,
+/// or `DD/MM/YYYY` for older dates.
+pub fn alarm_day_heading(at: std::time::SystemTime, now: std::time::SystemTime) -> String {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let dt = time::OffsetDateTime::from(at).to_offset(offset).date();
+    let today = time::OffsetDateTime::from(now).to_offset(offset).date();
+    if dt == today {
+        t(Key::NotifDayToday).to_uppercase()
+    } else if Some(dt) == today.previous_day() {
+        t(Key::NotifDayYesterday).to_uppercase()
+    } else {
+        format!("{:02}/{:02}/{}", dt.day(), dt.month() as u8, dt.year())
+    }
 }
 
 pub fn cameras() -> &'static str {

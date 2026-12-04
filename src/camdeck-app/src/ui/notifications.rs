@@ -1,6 +1,11 @@
-//! Owner: V3 UI. Notification centre panel and alarm picture viewer.
+//! Owner: V3 UI. Hearth Notification Center (picture cards) and full-viewport picture lightbox.
 
-use eframe::egui::{self, Align, Align2, Layout, RichText, Sense};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{
+    self, Align, Align2, CornerRadius, FontFamily, FontId, Layout, RichText, Sense, Stroke,
+};
 
 use camdeck_core::caps::EventKind;
 use camdeck_core::ids::{AlarmId, DeviceId};
@@ -8,18 +13,82 @@ use camdeck_core::traits::Image;
 
 use super::TileSource;
 use super::icons::{self, Icon};
-use super::modal::{self, ModalSpec, PanelSpec};
-use super::theme::{self, DialogAction, radius, space, text};
+use super::modal::{self, PanelSpec};
+use super::theme::{self, ButtonKind, radius, space, text};
 use crate::i18n::{self, Key};
-use crate::picture_cache::{LIST_THUMB_MAX, PictureCache};
-use crate::state::{AlarmView, AppState, Msg, ThumbState};
+use crate::picture_cache::PictureCache;
+use crate::state::{AlarmView, AppState, Banner, BannerKind, Msg, ThumbState};
 
-/// Width kept free at the right of an alarm row for its action icon.
-const ROW_ACTION_W: f32 = 36.0;
+/// Width and 16:9 height of a notification card picture (Hearth).
+const CARD_PIC_W: f32 = 164.0;
+const CARD_PIC_H: f32 = 92.0;
+/// Square icon tile size for events without a picture (Hearth `.nic`).
+const CARD_ICON_BOX: f32 = 54.0;
+
+/// High-level Hearth quick filter category shown as pill chips at the top of Notifications.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NotifCategory {
+    #[default]
+    All,
+    People,
+    Motion,
+    System,
+}
+
+impl NotifCategory {
+    pub const ALL: [NotifCategory; 4] = [
+        NotifCategory::All,
+        NotifCategory::People,
+        NotifCategory::Motion,
+        NotifCategory::System,
+    ];
+
+    pub fn matches(self, kind: &EventKind) -> bool {
+        use EventKind as K;
+        match self {
+            NotifCategory::All => true,
+            NotifCategory::People => matches!(kind, K::Person | K::Face),
+            NotifCategory::Motion => matches!(
+                kind,
+                K::Motion | K::Pir | K::Intrusion | K::LineCrossing | K::Vehicle | K::Pet
+            ),
+            NotifCategory::System => !matches!(
+                kind,
+                K::Person
+                    | K::Face
+                    | K::Motion
+                    | K::Pir
+                    | K::Intrusion
+                    | K::LineCrossing
+                    | K::Vehicle
+                    | K::Pet
+            ),
+        }
+    }
+
+    fn icon(self) -> Option<Icon> {
+        match self {
+            NotifCategory::All => None,
+            NotifCategory::People => Some(Icon::Person),
+            NotifCategory::Motion => Some(Icon::Motion),
+            NotifCategory::System => Some(Icon::Warning),
+        }
+    }
+
+    fn label(self, all_count: usize) -> String {
+        match self {
+            NotifCategory::All => format!("{} {all_count}", i18n::t(Key::NotifFilterAll)),
+            NotifCategory::People => i18n::t(Key::NotifFilterPeople).to_owned(),
+            NotifCategory::Motion => i18n::t(Key::NotifFilterMotion).to_owned(),
+            NotifCategory::System => i18n::t(Key::NotifFilterSystem).to_owned(),
+        }
+    }
+}
 
 /// The kinds the filter offers: those present in the list, named kinds in
 /// their fixed order first, then each unknown vendor code once.
-fn filter_kinds(alarms: &[crate::state::AlarmView]) -> Vec<EventKind> {
+#[cfg_attr(not(test), allow(dead_code))]
+fn filter_kinds(alarms: &[AlarmView]) -> Vec<EventKind> {
     let mut out: Vec<EventKind> = EventKind::KNOWN
         .iter()
         .filter(|k| alarms.iter().any(|a| &a.kind == *k))
@@ -66,10 +135,7 @@ fn camera_choices(state: &AppState, tiles: &dyn TileSource) -> Vec<DeviceId> {
 }
 
 /// The alarms that pass the camera and kind filters; the camera filter covers linked devices.
-fn filtered_alarms<'a>(
-    state: &'a AppState,
-    tiles: &dyn TileSource,
-) -> Vec<&'a crate::state::AlarmView> {
+fn filtered_alarms<'a>(state: &'a AppState, tiles: &dyn TileSource) -> Vec<&'a AlarmView> {
     let n = &state.notifications;
     n.alarms
         .iter()
@@ -82,7 +148,37 @@ fn filtered_alarms<'a>(
         .collect()
 }
 
-/// What a list row's preview box shows.
+/// Applies the Hearth quick category chip on top of `filtered_alarms`.
+fn visible_alarms<'a>(
+    state: &'a AppState,
+    tiles: &dyn TileSource,
+    category: NotifCategory,
+) -> Vec<&'a AlarmView> {
+    filtered_alarms(state, tiles)
+        .into_iter()
+        .filter(|a| category.matches(&a.kind))
+        .collect()
+}
+
+/// Semantic heading colour for an event kind on a notification card (Hearth `.nk`).
+fn kind_heading_color(kind: &EventKind) -> egui::Color32 {
+    let p = theme::palette();
+    use EventKind as K;
+    match kind {
+        K::Person
+        | K::Face
+        | K::Intrusion
+        | K::LineCrossing
+        | K::Emergency
+        | K::Smoke
+        | K::Gas
+        | K::Tamper => p.danger,
+        K::LowBattery | K::Offline | K::Storage | K::WaterLeak | K::VideoLoss => p.warning,
+        _ => p.text,
+    }
+}
+
+/// What a list card's preview box shows.
 enum RowThumb {
     Texture(egui::TextureHandle),
     /// Requested or waiting for a free fetch slot.
@@ -93,9 +189,9 @@ enum RowThumb {
     Missing,
 }
 
-/// Resolves the preview of one alarm row without blocking: a cached texture, pixels that just
-/// arrived (uploaded here, then handed back with `AlarmThumbTaken`), or a request for a row that
-/// is on screen. Rows scrolled out of view never request anything.
+/// Resolves the preview of one alarm card without blocking: a cached texture, pixels that just
+/// arrived (uploaded here, then handed back with `AlarmThumbTaken`), or a request for a card that
+/// is on screen. Cards scrolled out of view never request anything.
 fn row_thumb(
     ctx: &egui::Context,
     state: &AppState,
@@ -132,38 +228,52 @@ fn row_thumb(
     }
 }
 
-/// Paints a preview into its fixed box: the picture fitted with its aspect ratio kept, a lock
-/// for an encrypted picture, or just the empty box while loading or when unavailable.
+/// Paints a rounded 16:9 preview with its bottom-right `HH:MM` timestamp badge.
 fn paint_row_thumb(ui: &egui::Ui, rect: egui::Rect, thumb: &RowThumb) {
-    let pal = theme::palette();
-    ui.painter().rect_filled(rect, radius::SM, pal.bg_input);
+    let dark = theme::dark();
+    let r = CornerRadius::same(radius::CONTROL);
+    ui.painter().rect_filled(rect, r, dark.bg_tile);
     match thumb {
         RowThumb::Texture(tex) => {
             let tex_size = tex.size_vec2();
             if tex_size.x > 0.0 && tex_size.y > 0.0 {
                 let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
                 let fitted = egui::Rect::from_center_size(rect.center(), tex_size * scale);
-                egui::Image::new(tex)
-                    .corner_radius(radius::SM)
-                    .paint_at(ui, fitted);
+                egui::Image::new(tex).corner_radius(r).paint_at(ui, fitted);
             }
         }
         RowThumb::Locked => {
-            let side = 20.0;
-            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
-            icons::paint(ui.painter(), icon_rect, Icon::Lock, pal.text_faint);
+            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
+            icons::paint(ui.painter(), icon_rect, Icon::Lock, dark.text_faint);
         }
         RowThumb::Missing => {
-            let side = 20.0;
-            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
-            icons::paint(ui.painter(), icon_rect, Icon::Warning, pal.text_faint);
+            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
+            icons::paint(ui.painter(), icon_rect, Icon::Warning, dark.text_faint);
         }
         RowThumb::Pending => {}
     }
 }
 
-/// Makes the preview box a keyboard-focusable button that opens the larger picture. Registered
-/// after the row-wide click target so it wins where the two overlap.
+/// Paints the dark monospace `HH:MM` pill in the bottom-right corner of a picture.
+fn paint_time_badge(painter: &egui::Painter, rect: egui::Rect, clock: &str) {
+    let dark = theme::dark();
+    let font_id = FontId::new(10.5, FontFamily::Monospace);
+    let galley = painter.layout_no_wrap(clock.to_owned(), font_id, dark.white);
+    let pad = egui::vec2(6.0, 2.0);
+    let badge_size = galley.size() + pad * 2.0;
+    let badge_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.right() - badge_size.x - 6.0,
+            rect.bottom() - badge_size.y - 6.0,
+        ),
+        badge_size,
+    );
+    painter.rect_filled(badge_rect, CornerRadius::same(radius::SM), dark.scrim);
+    painter.galley(badge_rect.min + pad, galley, dark.white);
+}
+
+/// Makes the preview box a keyboard-focusable button that opens the lightbox. Registered after
+/// the card-wide click target so it wins where the two overlap.
 fn preview_button(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -180,12 +290,26 @@ fn preview_button(
         _ => Key::NotificationsEnlargePicture,
     });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if resp.has_focus() {
+    let pal = theme::palette();
+    if resp.hovered() || resp.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            radius::SM,
-            egui::Stroke::new(2.0, theme::palette().accent),
-            egui::StrokeKind::Outside,
+            CornerRadius::same(radius::CONTROL),
+            Stroke::new(2.0, pal.accent),
+            egui::StrokeKind::Inside,
+        );
+        let hint_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 6.0, rect.top() + 6.0),
+            egui::vec2(22.0, 22.0),
+        );
+        let dark = theme::dark();
+        ui.painter()
+            .rect_filled(hint_rect, CornerRadius::same(radius::MD), dark.scrim);
+        icons::paint(
+            ui.painter(),
+            hint_rect.shrink(4.0),
+            Icon::Fullscreen,
+            dark.white,
         );
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -200,6 +324,8 @@ pub struct NotificationsUiState {
     pub current_view_device: Option<DeviceId>,
     // Picture cache for thumbnails (list + toast)
     pub picture_cache: PictureCache,
+    /// Active Hearth quick filter chip.
+    pub category: NotifCategory,
 }
 
 /// Decodes an alarm picture into an `egui::ColorImage` (full size).
@@ -222,20 +348,45 @@ pub fn decode_alarm_image(image: &Image) -> Option<egui::ColorImage> {
     ))
 }
 
-/// What a click on an alarm row does: mark it read, then open its recording at the alarm time
+/// Saves an alarm picture to `dir` with a safe timestamped filename and returns the written path.
+fn save_alarm_picture(
+    dir: &std::path::Path,
+    alarm: Option<&AlarmView>,
+    img: &Image,
+) -> Result<PathBuf, camdeck_core::error::Error> {
+    std::fs::create_dir_all(dir).map_err(|e| camdeck_core::error::Error::Io(e.to_string()))?;
+    let ext = match img.mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        _ => "bin",
+    };
+    let ts = alarm
+        .map(|a| a.at)
+        .unwrap_or_else(SystemTime::now)
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let stem = format!("alarm-{ts}");
+    let mut path = dir.join(format!("{stem}.{ext}"));
+    let mut suffix = 1u32;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{suffix}.{ext}"));
+        suffix += 1;
+    }
+    std::fs::write(&path, &img.bytes).map_err(|e| camdeck_core::error::Error::Io(e.to_string()))?;
+    Ok(path)
+}
+
+/// What a click on an alarm card does: mark it read, then open its recording at the alarm time
 /// (which starts playing on its own), or the picture when the camera has no playback.
-fn open_alarm_msgs(
-    state: &AppState,
-    alarm: &crate::state::AlarmView,
-    has_playback: bool,
-) -> Vec<Msg> {
+fn open_alarm_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> Vec<Msg> {
     if alarm.detail.is_some() {
         return vec![Msg::MarkAlarmRead(alarm.id.clone())];
     }
     if has_playback {
         let at = alarm
             .at
-            .duration_since(std::time::UNIX_EPOCH)
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
         vec![
@@ -249,11 +400,9 @@ fn open_alarm_msgs(
     }
 }
 
-/// What a click on the preview inside an alarm row does: mark it read and open the larger
-/// picture, even when the camera also has playback (a click elsewhere on the row opens that).
-fn open_picture_msgs(state: &AppState, alarm: &crate::state::AlarmView) -> Vec<Msg> {
-    // Index among this device's picture-bearing alarms, matching the order the composition root
-    // uses for prev/next.
+/// What a click on the preview inside an alarm card does: mark it read and open the lightbox,
+/// even when the camera also has playback (a click elsewhere on the card opens playback).
+fn open_picture_msgs(state: &AppState, alarm: &AlarmView) -> Vec<Msg> {
     let index = state
         .notifications
         .alarms
@@ -266,7 +415,648 @@ fn open_picture_msgs(state: &AppState, alarm: &crate::state::AlarmView) -> Vec<M
     ]
 }
 
-/// Renders the notification centre floating panel and alarm picture viewer.
+/// Picture-bearing alarms in display order (filtered list first, falling back to all alarms so
+/// prev/next always works even if the active filter changed while viewing).
+fn lightbox_sequence<'a>(
+    state: &'a AppState,
+    tiles: &dyn TileSource,
+    category: NotifCategory,
+    current_alarm: &AlarmId,
+) -> Vec<&'a AlarmView> {
+    let visible: Vec<&AlarmView> = visible_alarms(state, tiles, category)
+        .into_iter()
+        .filter(|a| a.has_picture)
+        .collect();
+    if visible.iter().any(|a| &a.id == current_alarm) {
+        return visible;
+    }
+    state
+        .notifications
+        .alarms
+        .iter()
+        .filter(|a| a.has_picture)
+        .collect()
+}
+
+/// Renders a translucent circular icon button inside the dark lightbox.
+fn lightbox_circle_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+) -> egui::Response {
+    let pal = theme::palette();
+    let dark = theme::dark();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(rect, id, sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
+    let bg = if !enabled {
+        pal.lightbox_btn_bg.gamma_multiply(0.35)
+    } else if resp.hovered() {
+        pal.lightbox_btn_hover
+    } else {
+        pal.lightbox_btn_bg
+    };
+    let fg = if enabled { dark.white } else { dark.text_faint };
+    ui.painter()
+        .circle_filled(rect.center(), rect.width() * 0.5, bg);
+    icons::paint(ui.painter(), rect.shrink(rect.width() * 0.28), icon, fg);
+    theme::paint_focus_ring(ui, &resp, radius::PILL);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tip)
+    } else {
+        resp
+    }
+}
+
+/// Renders a dark-translucent secondary button inside the lightbox caption bar (`Save picture`).
+fn lightbox_secondary_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let pal = theme::palette();
+    let dark = theme::dark();
+    let fg = if enabled { dark.white } else { dark.text_faint };
+    let font_id = theme::font(text::BODY);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font_id, fg);
+    let w = (28.0 + 15.0 + 6.0 + galley.size().x).ceil();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let bg = if enabled && resp.hovered() {
+        pal.lightbox_btn_hover
+    } else {
+        pal.lightbox_btn_bg
+    };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius::CONTROL), bg);
+    let ic_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0 + 7.5, rect.center().y),
+        egui::vec2(15.0, 15.0),
+    );
+    icons::paint(ui.painter(), ic_rect, icon, fg);
+    let text_pos = egui::pos2(rect.left() + 35.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(text_pos, galley, fg);
+    theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Renders the Hearth full-viewport dark picture lightbox (`#screen=lightbox`).
+#[allow(clippy::too_many_arguments)]
+fn show_lightbox(
+    ctx: &egui::Context,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    ui_state: &mut NotificationsUiState,
+    dev_id: &DeviceId,
+    alarm_id: &AlarmId,
+    maybe_img: Option<&Image>,
+    maybe_idx: Option<usize>,
+    msgs: &mut Vec<Msg>,
+) {
+    if ui_state.current_view_device.as_ref() != Some(dev_id) {
+        ui_state.current_view_device = Some(dev_id.clone());
+    }
+    ui_state.current_view_index = maybe_idx;
+
+    let seq = lightbox_sequence(state, tiles, ui_state.category, alarm_id);
+    let cur_pos = seq.iter().position(|a| &a.id == alarm_id);
+    let prev_alarm = cur_pos.and_then(|i| (i > 0).then(|| seq[i - 1]));
+    let next_alarm = cur_pos.and_then(|i| (i + 1 < seq.len()).then(|| seq[i + 1]));
+    let alarm_meta = state
+        .notifications
+        .alarms
+        .iter()
+        .find(|a| &a.id == alarm_id);
+
+    let mut close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let mut go_prev = prev_alarm.is_some()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft));
+    let mut go_next = next_alarm.is_some()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight));
+
+    let viewport = ctx.content_rect();
+    if !viewport.is_positive() {
+        return;
+    }
+    let pal = theme::palette();
+    let dark = theme::dark();
+
+    let area = egui::Area::new(egui::Id::unique("camdeck.alarm_picture_viewer"))
+        .fixed_pos(viewport.min)
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (bg_rect, bg_resp) =
+                ui.allocate_exact_size(viewport.size(), Sense::click_and_drag());
+            ui.painter().rect_filled(bg_rect, 0.0, pal.scrim_lightbox);
+
+            // Compute centred 16:9 image stage + caption footer inside the dark scrim.
+            let max_stage_w = (viewport.width() * 0.78).clamp(260.0, 980.0);
+            let caption_h = 52.0;
+            let max_stage_h = (viewport.height() - 96.0 - caption_h).max(160.0);
+            let pic_w = max_stage_w.min(max_stage_h * (16.0 / 9.0));
+            let pic_h = (pic_w * (9.0 / 16.0)).min(max_stage_h);
+            let total_h = pic_h + 12.0 + caption_h;
+            let top_y = (viewport.center().y - total_h * 0.5).max(viewport.top() + 24.0);
+            let left_x = viewport.center().x - pic_w * 0.5;
+            let pic_rect =
+                egui::Rect::from_min_size(egui::pos2(left_x, top_y), egui::vec2(pic_w, pic_h));
+            let caption_rect = egui::Rect::from_min_size(
+                egui::pos2(left_x, pic_rect.bottom() + 12.0),
+                egui::vec2(pic_w, caption_h),
+            );
+
+            // Picture surface (16 px radius)
+            let pic_r = CornerRadius::same(radius::POPUP);
+            ui.painter().rect_filled(pic_rect, pic_r, dark.bg_tile);
+
+            match maybe_img {
+                Some(img) => {
+                    if ui_state.picture_texture.as_ref().map(|(id, _)| id) != Some(alarm_id)
+                        && let Some(color_img) = decode_alarm_image(img)
+                    {
+                        let tex = ui.ctx().load_texture(
+                            format!("alarm-pic-{}", alarm_id.as_str()),
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        ui_state.picture_texture = Some((alarm_id.clone(), tex));
+                    }
+                    if let Some((_, tex)) = &ui_state.picture_texture {
+                        let tex_size = tex.size_vec2();
+                        if tex_size.x > 0.0 && tex_size.y > 0.0 {
+                            let scale =
+                                (pic_rect.width() / tex_size.x).min(pic_rect.height() / tex_size.y);
+                            let fitted =
+                                egui::Rect::from_center_size(pic_rect.center(), tex_size * scale);
+                            egui::Image::new(tex)
+                                .corner_radius(pic_r)
+                                .paint_at(ui, fitted);
+                        }
+                    } else {
+                        ui.painter().text(
+                            pic_rect.center(),
+                            Align2::CENTER_CENTER,
+                            i18n::t(Key::NotificationsPictureError),
+                            theme::font(text::BODY),
+                            dark.text_muted,
+                        );
+                    }
+                }
+                None => {
+                    ui.painter().text(
+                        pic_rect.center(),
+                        Align2::CENTER_CENTER,
+                        i18n::t(Key::NotificationsPictureLoading),
+                        theme::font(text::BODY),
+                        dark.text_muted,
+                    );
+                }
+            }
+
+            if let Some(alarm) = alarm_meta {
+                let clock = i18n::format_clock_hhmm(alarm.at);
+                paint_time_badge(ui.painter(), pic_rect, &clock);
+            }
+
+            // Caption + Save picture / Play back bar
+            ui.scope_builder(egui::UiBuilder::new().max_rect(caption_rect), |ui| {
+                ui.horizontal_centered(|ui| {
+                    let cam_name = state.display_name(dev_id);
+                    let title = match alarm_meta {
+                        Some(a) => format!("{cam_name} · {}", i18n::format_clock_hhmm(a.at)),
+                        None => cam_name,
+                    };
+                    let subtitle = alarm_meta
+                        .map(|a| i18n::event_kind_label(&a.kind))
+                        .unwrap_or("");
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(
+                            RichText::new(title)
+                                .font(theme::font(text::TITLE))
+                                .color(dark.white)
+                                .strong(),
+                        );
+                        if !subtitle.is_empty() {
+                            ui.label(
+                                RichText::new(subtitle)
+                                    .font(theme::font(text::BODY_SM))
+                                    .color(pal.lightbox_sub),
+                            );
+                        }
+                    });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = space::SM;
+                        let has_pb = tiles
+                            .capabilities(dev_id)
+                            .and_then(|c| c.playback)
+                            .is_some();
+                        if has_pb
+                            && let Some(alarm) = alarm_meta
+                            && theme::icon_text_button(
+                                ui,
+                                ButtonKind::Primary,
+                                Some(Icon::Play),
+                                i18n::t(Key::NotificationsViewPlayback),
+                                false,
+                                true,
+                            )
+                            .clicked()
+                        {
+                            let at = alarm
+                                .at
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs() as i64;
+                            msgs.push(Msg::OpenPlaybackAt(dev_id.clone(), alarm_id.clone(), at));
+                            close = true;
+                        }
+                        if lightbox_secondary_button(
+                            ui,
+                            Icon::Import,
+                            i18n::t(Key::NotifSavePicture),
+                            maybe_img.is_some(),
+                        )
+                        .clicked()
+                            && let Some(img) = maybe_img
+                        {
+                            match save_alarm_picture(&state.snapshot_dir(), alarm_meta, img) {
+                                Ok(path) => msgs.push(Msg::Banner(Banner {
+                                    kind: BannerKind::Info,
+                                    text: i18n::snapshot_saved(&path),
+                                })),
+                                Err(err) => msgs.push(Msg::Banner(Banner {
+                                    kind: BannerKind::Error,
+                                    text: i18n::snapshot_failed(&err),
+                                })),
+                            }
+                        }
+                    });
+                });
+            });
+
+            // Floating circular Close (top-right) and Prev / Next (left/right edges)
+            let close_rect = egui::Rect::from_min_size(
+                egui::pos2(viewport.right() - 16.0 - 40.0, viewport.top() + 16.0),
+                egui::vec2(40.0, 40.0),
+            );
+            if lightbox_circle_button(
+                ui,
+                close_rect,
+                egui::Id::unique("camdeck.lightbox.close"),
+                Icon::Close,
+                i18n::t(Key::NotifCloseLightbox),
+                true,
+            )
+            .clicked()
+            {
+                close = true;
+            }
+
+            let prev_rect = egui::Rect::from_min_size(
+                egui::pos2(viewport.left() + 20.0, viewport.center().y - 22.0),
+                egui::vec2(44.0, 44.0),
+            );
+            if lightbox_circle_button(
+                ui,
+                prev_rect,
+                egui::Id::unique("camdeck.lightbox.prev"),
+                Icon::ChevronLeft,
+                i18n::t(Key::NotificationsPrevPicture),
+                prev_alarm.is_some(),
+            )
+            .clicked()
+            {
+                go_prev = true;
+            }
+
+            let next_rect = egui::Rect::from_min_size(
+                egui::pos2(viewport.right() - 20.0 - 44.0, viewport.center().y - 22.0),
+                egui::vec2(44.0, 44.0),
+            );
+            if lightbox_circle_button(
+                ui,
+                next_rect,
+                egui::Id::unique("camdeck.lightbox.next"),
+                Icon::ChevronRight,
+                i18n::t(Key::NotificationsNextPicture),
+                next_alarm.is_some(),
+            )
+            .clicked()
+            {
+                go_next = true;
+            }
+
+            // Clicking the dark backdrop outside the stage closes the lightbox.
+            if bg_resp.clicked()
+                && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
+                && !pic_rect.contains(pos)
+                && !caption_rect.contains(pos)
+                && !close_rect.contains(pos)
+                && !prev_rect.contains(pos)
+                && !next_rect.contains(pos)
+            {
+                close = true;
+            }
+        });
+    ctx.move_to_top(area.response.layer_id);
+
+    if go_prev && let Some(target) = prev_alarm {
+        let target_idx = cur_pos.map(|i| i.saturating_sub(1));
+        msgs.push(Msg::FetchAlarmPicture(
+            target.device_id.clone(),
+            target.id.clone(),
+            target_idx,
+        ));
+    } else if go_next && let Some(target) = next_alarm {
+        let target_idx = cur_pos.map(|i| i + 1);
+        msgs.push(Msg::FetchAlarmPicture(
+            target.device_id.clone(),
+            target.id.clone(),
+            target_idx,
+        ));
+    }
+
+    if close {
+        ui_state.picture_texture = None;
+        ui_state.current_view_index = None;
+        ui_state.current_view_device = None;
+        msgs.push(Msg::CloseAlarmPicture);
+    }
+}
+
+/// Renders one Hearth notification card (either a picture card or a 54 px icon card).
+fn show_alarm_card(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    alarm: &AlarmView,
+    cache: &mut PictureCache,
+    msgs: &mut Vec<Msg>,
+) {
+    let pal = theme::palette();
+    let is_unread = !alarm.read;
+    let has_pb = tiles
+        .capabilities(&alarm.device_id)
+        .and_then(|c| c.playback)
+        .is_some();
+
+    let (fill, stroke) = if is_unread {
+        (pal.bg_panel, Stroke::new(1.0, pal.border_strong))
+    } else {
+        (pal.bg_rail, Stroke::new(1.0, pal.border))
+    };
+
+    let mut preview: Option<(egui::Rect, RowThumb)> = None;
+    let mut action_handled = false;
+
+    let frame_resp = egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(radius::MODAL)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+
+                // Left media: 16:9 picture or 54x54 icon box
+                if alarm.has_picture {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(CARD_PIC_W, CARD_PIC_H), Sense::hover());
+                    let thumb = row_thumb(ctx, state, cache, alarm, ui.is_rect_visible(rect), msgs);
+                    paint_row_thumb(ui, rect, &thumb);
+                    paint_time_badge(ui.painter(), rect, &i18n::format_clock_hhmm(alarm.at));
+                    preview = Some((rect, thumb));
+                } else {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(CARD_ICON_BOX, CARD_ICON_BOX),
+                        Sense::hover(),
+                    );
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::same(radius::CONTROL),
+                        pal.bg_active,
+                    );
+                    icons::paint(
+                        ui.painter(),
+                        rect.shrink(16.0),
+                        icons::event_kind_icon(&alarm.kind),
+                        pal.text_muted,
+                    );
+                }
+
+                // Right body: colored event kind + time + unread dot, camera name, action buttons
+                let body_w = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(
+                        body_w,
+                        if alarm.has_picture {
+                            CARD_PIC_H
+                        } else {
+                            CARD_ICON_BOX
+                        },
+                    ),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(body_w);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+
+                        // Top header row: kind icon+label left, relative time + unread dot right
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if is_unread {
+                                    let (dot_rect, _) = ui
+                                        .allocate_exact_size(egui::vec2(8.0, 14.0), Sense::hover());
+                                    ui.painter()
+                                        .circle_filled(dot_rect.center(), 4.0, pal.accent);
+                                }
+                                let rel_time = i18n::format_relative_time(alarm.at);
+                                ui.label(
+                                    RichText::new(rel_time)
+                                        .font(theme::font(text::CAPTION))
+                                        .color(pal.text_muted),
+                                );
+                                let kind_w = ui.available_width().max(40.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(kind_w, 18.0),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 5.0;
+                                        let kind_fg = kind_heading_color(&alarm.kind);
+                                        icons::glyph(
+                                            ui,
+                                            icons::event_kind_icon(&alarm.kind),
+                                            13.0,
+                                            kind_fg,
+                                        );
+                                        let lbl = ui.add(
+                                            egui::Label::new(
+                                                RichText::new(i18n::event_kind_label(&alarm.kind))
+                                                    .font(theme::font(text::BODY_SM))
+                                                    .color(kind_fg)
+                                                    .strong(),
+                                            )
+                                            .truncate(),
+                                        );
+                                        if let Some(code) = alarm.kind.raw()
+                                            && code != crate::preset_schedule::EVENT_KIND
+                                        {
+                                            lbl.on_hover_text(i18n::event_kind_raw_code(code));
+                                        }
+                                    },
+                                );
+                            });
+                        });
+
+                        // Camera name
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(state.display_name(&alarm.device_id))
+                                    .font(theme::font(text::BODY))
+                                    .color(pal.text),
+                            )
+                            .truncate(),
+                        );
+
+                        if let Some(detail) = &alarm.detail {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(detail)
+                                        .font(theme::font(text::CAPTION))
+                                        .color(pal.warning),
+                                )
+                                .wrap(),
+                            );
+                        }
+
+                        // Push action buttons toward the bottom on picture cards.
+                        let extra = (ui.available_height() - 32.0).max(4.0);
+                        ui.add_space(extra);
+
+                        // Explicit action buttons for keyboard & gamepad navigation.
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if alarm.has_picture {
+                                if theme::icon_text_button(
+                                    ui,
+                                    ButtonKind::Secondary,
+                                    Some(Icon::Eye),
+                                    i18n::t(Key::NotificationsViewPicture),
+                                    true,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    msgs.extend(open_picture_msgs(state, alarm));
+                                    action_handled = true;
+                                }
+                                if has_pb
+                                    && theme::icon_text_button(
+                                        ui,
+                                        ButtonKind::Ghost,
+                                        Some(Icon::Play),
+                                        i18n::t(Key::NotificationsViewPlayback),
+                                        true,
+                                        true,
+                                    )
+                                    .clicked()
+                                {
+                                    msgs.extend(open_alarm_msgs(state, alarm, true));
+                                    action_handled = true;
+                                }
+                            } else if alarm.kind.raw() == Some(crate::preset_schedule::EVENT_KIND) {
+                                if theme::icon_text_button(
+                                    ui,
+                                    ButtonKind::Ghost,
+                                    Some(Icon::Calendar),
+                                    i18n::t(Key::NotifOpenSchedule),
+                                    true,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    msgs.push(Msg::MarkAlarmRead(alarm.id.clone()));
+                                    msgs.push(Msg::OpenPresetSchedule(alarm.device_id.clone()));
+                                    action_handled = true;
+                                }
+                            } else if alarm.kind == EventKind::Offline {
+                                if theme::icon_text_button(
+                                    ui,
+                                    ButtonKind::Ghost,
+                                    Some(Icon::Refresh),
+                                    i18n::t(Key::NotifReconnect),
+                                    true,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    msgs.push(Msg::MarkAlarmRead(alarm.id.clone()));
+                                    msgs.push(Msg::Retry(alarm.device_id.clone()));
+                                    action_handled = true;
+                                }
+                            } else if has_pb
+                                && theme::icon_text_button(
+                                    ui,
+                                    ButtonKind::Ghost,
+                                    Some(Icon::Play),
+                                    i18n::t(Key::NotificationsViewPlayback),
+                                    true,
+                                    true,
+                                )
+                                .clicked()
+                            {
+                                msgs.extend(open_alarm_msgs(state, alarm, true));
+                                action_handled = true;
+                            }
+                        });
+                    },
+                );
+            });
+        });
+
+    // Card-wide click opens playback (registered first, then picture button wins on overlap).
+    let row_sense = ui.interact(
+        frame_resp.response.rect,
+        egui::Id::unique(("alarm_row", alarm.id.as_str())),
+        Sense::click(),
+    );
+    let mut picture_clicked = false;
+    if let Some((rect, thumb)) = &preview {
+        picture_clicked = preview_button(ui, *rect, alarm, thumb).clicked();
+    }
+    if action_handled {
+        // Already handled by an explicit card button.
+    } else if picture_clicked {
+        msgs.extend(open_picture_msgs(state, alarm));
+    } else if row_sense.clicked() {
+        msgs.extend(open_alarm_msgs(state, alarm, has_pb));
+    }
+}
+
+/// Renders the Hearth notification centre floating panel and full-viewport picture lightbox.
 pub fn show_panel(
     ctx: &egui::Context,
     state: &AppState,
@@ -276,444 +1066,171 @@ pub fn show_panel(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
 
-    // 1. Picture viewer window (if active)
-    if let Some((dev_id, alarm_id, maybe_img, maybe_idx)) = &state.notifications.viewing_picture {
-        // Keep the UI's prev/next bookkeeping in sync with the alarm currently shown.
-        if ui_state.current_view_device.as_ref() != Some(dev_id) {
-            ui_state.current_view_device = Some(dev_id.clone());
-        }
-        ui_state.current_view_index = *maybe_idx;
+    // 1. Notification Center Panel (drawn first so the full-viewport lightbox sits on top of it)
+    if state.notifications.open {
         let pal = theme::palette();
-        let outcome = modal::show_window(
+        let mut panel_state = (&mut msgs, &mut *ui_state);
+        let panel_closed = modal::show_hearth_panel(
             ctx,
             popups,
-            ModalSpec::new(
-                egui::Id::unique("camdeck.alarm_picture_viewer"),
-                "alarm_picture_viewer",
-                i18n::t(Key::NotificationsViewPicture),
-            )
-            .widths(380.0, 680.0)
-            .default_size(680.0, 540.0)
-            .min_size(380.0, 320.0)
-            .resizable(true)
-            .dismiss_on_outside_click(true),
-            ui_state,
-            |ui, ui_state| {
-                ui.add_space(space::XS);
-
-                // Toolbar: prev / next / playback-at
-                ui.horizontal(|ui| {
-                    let has_prev = ui_state.current_view_index.is_some_and(|i| i > 0);
-                    let has_next = {
-                        if let Some(idx) = ui_state.current_view_index {
-                            let filtered: Vec<_> = state
-                                .notifications
-                                .alarms
-                                .iter()
-                                .filter(|a| a.device_id == *dev_id && a.has_picture)
-                                .collect();
-                            idx + 1 < filtered.len()
-                        } else {
-                            false
-                        }
-                    };
-
-                    if has_prev {
-                        if icons::button(
-                            ui,
-                            Icon::ChevronLeft,
-                            i18n::t(Key::NotificationsPrevPicture),
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            msgs.push(Msg::FetchPrevPicture(dev_id.clone(), alarm_id.clone()));
-                        }
-                    } else {
-                        ui.add_space(32.0);
-                    }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let has_pb = tiles
-                            .capabilities(dev_id)
-                            .and_then(|c| c.playback)
-                            .is_some();
-                        if has_pb
-                            && icons::button(
-                                ui,
-                                Icon::Playback,
-                                i18n::t(Key::NotificationsPlaybackAt),
-                                true,
-                                false,
-                            )
-                            .clicked()
-                            && let Some(alarm) = state
-                                .notifications
-                                .alarms
-                                .iter()
-                                .find(|a| a.id == *alarm_id)
-                        {
-                            msgs.push(Msg::OpenPlaybackAt(
-                                dev_id.clone(),
-                                alarm_id.clone(),
-                                alarm
-                                    .at
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_secs() as i64,
-                            ));
-                        }
-                        if has_next
-                            && icons::button(
-                                ui,
-                                Icon::ChevronRight,
-                                i18n::t(Key::NotificationsNextPicture),
-                                true,
-                                false,
-                            )
-                            .clicked()
-                        {
-                            msgs.push(Msg::FetchNextPicture(dev_id.clone(), alarm_id.clone()));
-                        }
-                    });
-                });
-
-                ui.add_space(space::XS);
-
-                match maybe_img {
-                    Some(img) => {
-                        if ui_state.picture_texture.as_ref().map(|(id, _)| id) != Some(alarm_id)
-                            && let Some(color_img) = decode_alarm_image(img)
-                        {
-                            let tex = ui.ctx().load_texture(
-                                format!("alarm-pic-{}", alarm_id.as_str()),
-                                color_img,
-                                egui::TextureOptions::LINEAR,
-                            );
-                            ui_state.picture_texture = Some((alarm_id.clone(), tex));
-                        }
-                        if let Some((_, tex)) = &ui_state.picture_texture {
-                            let img_max_w = ui.available_width().max(160.0);
-                            let img_max_h = (ui.ctx().content_rect().height() - 160.0).max(160.0);
-                            let max_size = egui::vec2(img_max_w, img_max_h);
-                            ui.add(
-                                egui::Image::new(tex)
-                                    .max_size(max_size)
-                                    .corner_radius(radius::CONTROL),
-                            );
-                        } else {
-                            ui.label(
-                                RichText::new(i18n::t(Key::NotificationsPictureError))
-                                    .color(pal.text_muted),
-                            );
-                        }
-                    }
-                    None => {
-                        ui.label(
-                            RichText::new(i18n::t(Key::NotificationsPictureLoading))
-                                .color(pal.text_muted),
-                        );
-                    }
+            PanelSpec {
+                id: egui::Id::unique("camdeck.notifications_panel"),
+                kind: "notifications_panel",
+                title: i18n::t(Key::NotificationsTitle),
+                anchor: Align2::RIGHT_TOP,
+                offset: egui::vec2(-space::LG, theme::size::TOOLBAR_H + space::SM),
+                preferred_width: 460.0,
+                default_height: 690.0,
+            },
+            Some(Icon::Bell),
+            &mut panel_state,
+            |ui, (msgs, _)| {
+                if state.notifications.unread > 0
+                    && theme::icon_text_button(
+                        ui,
+                        ButtonKind::Ghost,
+                        None,
+                        i18n::t(Key::NotificationsMarkAllRead),
+                        true,
+                        true,
+                    )
+                    .clicked()
+                {
+                    msgs.push(Msg::MarkAllAlarmsRead);
                 }
             },
-            |ui, _ui_state, ()| {
-                theme::dialog_actions(ui, &[DialogAction::primary(i18n::t(Key::Close))]) == Some(0)
+            |ui, (msgs, ui_state)| {
+                // Hearth filter chip strip (`.nfil`)
+                let total_in_cam = filtered_alarms(state, tiles).len();
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                            for cat in NotifCategory::ALL {
+                                let active = state.notifications.filter_kind.is_none()
+                                    && ui_state.category == cat;
+                                let label = cat.label(total_in_cam);
+                                if theme::chip(ui, cat.icon(), &label, active).clicked() {
+                                    ui_state.category = cat;
+                                    if state.notifications.filter_kind.is_some() {
+                                        msgs.push(Msg::FilterAlarmsKind(None));
+                                    }
+                                }
+                            }
+                            let cams = camera_choices(state, tiles);
+                            if cams.len() > 1 || state.notifications.filter_camera.is_some() {
+                                let current_cam = state.notifications.filter_camera.as_ref();
+                                let cam_label = match current_cam {
+                                    Some(id) => state.display_name(id),
+                                    None => i18n::t(Key::NotificationsFilterCamera).to_owned(),
+                                };
+                                let popup_h =
+                                    modal::max_popup_height(ui.ctx().content_rect().height());
+                                let combo_w = 112.0;
+                                ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
+                                    ui.set_max_width(combo_w);
+                                    egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
+                                        .selected_text(cam_label)
+                                        .width(combo_w)
+                                        .truncate()
+                                        .height(popup_h)
+                                        .show_ui(ui, |ui| {
+                                            if ui
+                                                .selectable_label(
+                                                    current_cam.is_none(),
+                                                    i18n::t(Key::NotificationsFilterAllCameras),
+                                                )
+                                                .clicked()
+                                                && current_cam.is_some()
+                                            {
+                                                msgs.push(Msg::FilterAlarmsCamera(None));
+                                            }
+                                            for id in cams {
+                                                let is_sel = current_cam == Some(&id);
+                                                let name = state.display_name(&id);
+                                                if ui.selectable_label(is_sel, name).clicked()
+                                                    && !is_sel
+                                                {
+                                                    msgs.push(Msg::FilterAlarmsCamera(Some(id)));
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                        });
+                    });
+                let w = ui.available_width();
+                let (sep, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
+                ui.painter()
+                    .hline(sep.x_range(), sep.center().y, Stroke::new(1.0, pal.border));
+            },
+            |ui, (msgs, ui_state), ()| {
+                let list = visible_alarms(state, tiles, ui_state.category);
+                if list.is_empty() {
+                    ui.add_space(space::XL);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(i18n::t(Key::NotificationsEmpty))
+                                .font(theme::font(text::BODY))
+                                .color(pal.text_muted),
+                        );
+                    });
+                    ui.add_space(space::XL);
+                    return;
+                }
+
+                let now = SystemTime::now();
+                let mut current_day: Option<String> = None;
+                ui.spacing_mut().item_spacing.y = 8.0;
+
+                for alarm in list {
+                    let day_heading = i18n::alarm_day_heading(alarm.at, now);
+                    if current_day.as_deref() != Some(day_heading.as_str()) {
+                        if current_day.is_some() {
+                            ui.add_space(6.0);
+                        }
+                        ui.label(
+                            RichText::new(&day_heading)
+                                .font(theme::font(text::CAPTION))
+                                .color(pal.text_muted)
+                                .strong(),
+                        );
+                        current_day = Some(day_heading);
+                    }
+                    show_alarm_card(
+                        ui,
+                        ctx,
+                        state,
+                        tiles,
+                        alarm,
+                        &mut ui_state.picture_cache,
+                        msgs,
+                    );
+                }
+                ui.add_space(space::SM);
             },
         );
 
-        if outcome.closed || outcome.value == Some(true) {
-            ui_state.picture_texture = None;
-            ui_state.current_view_index = None;
-            ui_state.current_view_device = None;
-            msgs.push(Msg::CloseAlarmPicture);
+        if panel_closed {
+            msgs.push(Msg::CloseNotificationCenter);
         }
     }
 
-    // 2. Notification Center Panel
-    if !state.notifications.open {
-        return msgs;
-    }
-
-    let pal = theme::palette();
-    let in_native = popups.uses_native_viewport(ctx);
-    let panel_closed = modal::show_anchored_panel(
-        ctx,
-        popups,
-        PanelSpec {
-            id: egui::Id::unique("camdeck.notifications_panel"),
-            kind: "notifications_panel",
-            title: i18n::t(Key::NotificationsTitle),
-            anchor: Align2::RIGHT_TOP,
-            offset: egui::vec2(-space::LG, theme::size::TOOLBAR_H + space::XS),
-            preferred_width: 420.0,
-            default_height: 560.0,
-        },
-        &mut msgs,
-        |ui, msgs| {
-            // In native OS mode the frameless/system header already carries the title and close
-            // button; only render the inline header row in embedded fallback mode (plus the
-            // "Mark all read" link when unread > 0).
-            if !in_native {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(i18n::t(Key::NotificationsTitle))
-                            .font(theme::font(text::TITLE))
-                            .color(pal.text)
-                            .strong(),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if theme::close_icon_button(ui, i18n::close_dialog()).clicked() {
-                            msgs.push(Msg::CloseNotificationCenter);
-                        }
-                        if state.notifications.unread > 0 {
-                            let mark_all = ui.add(
-                                egui::Button::new(
-                                    RichText::new(i18n::t(Key::NotificationsMarkAllRead))
-                                        .font(theme::font(text::CAPTION))
-                                        .color(pal.accent),
-                                )
-                                .frame(false),
-                            );
-                            if mark_all.clicked() {
-                                msgs.push(Msg::MarkAllAlarmsRead);
-                            }
-                        }
-                    });
-                });
-                ui.add_space(space::XS);
-            } else if state.notifications.unread > 0 {
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let mark_all = ui.add(
-                            egui::Button::new(
-                                RichText::new(i18n::t(Key::NotificationsMarkAllRead))
-                                    .font(theme::font(text::CAPTION))
-                                    .color(pal.accent),
-                            )
-                            .frame(false),
-                        );
-                        if mark_all.clicked() {
-                            msgs.push(Msg::MarkAllAlarmsRead);
-                        }
-                    });
-                });
-                ui.add_space(space::XS);
-            }
-
-            // Filters row: Camera and EventKind
-            let combo_w = ((ui.available_width() - space::SM) / 2.0).clamp(110.0, 180.0);
-            let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
-            ui.horizontal(|ui| {
-                // Camera filter
-                let current_cam = state.notifications.filter_camera.as_ref();
-                let cam_label = match current_cam {
-                    Some(id) => state.display_name(id),
-                    None => i18n::t(Key::NotificationsFilterAllCameras).to_owned(),
-                };
-                // `width` is only a minimum; cap it so a long name truncates instead of
-                // widening the panel.
-                ui.allocate_ui(egui::vec2(combo_w, ui.spacing().interact_size.y), |ui| {
-                    ui.set_max_width(combo_w);
-                    egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
-                        .selected_text(cam_label)
-                        .width(combo_w)
-                        .truncate()
-                        .height(popup_h)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    current_cam.is_none(),
-                                    i18n::t(Key::NotificationsFilterAllCameras),
-                                )
-                                .clicked()
-                                && current_cam.is_some()
-                            {
-                                msgs.push(Msg::FilterAlarmsCamera(None));
-                            }
-                            for id in camera_choices(state, tiles) {
-                                let is_sel = current_cam == Some(&id);
-                                let name = state.display_name(&id);
-                                if ui.selectable_label(is_sel, name).clicked() && !is_sel {
-                                    msgs.push(Msg::FilterAlarmsCamera(Some(id)));
-                                }
-                            }
-                        });
-                });
-
-                // Kind filter
-                let current_kind = state.notifications.filter_kind.as_ref();
-                let kind_label = match current_kind {
-                    Some(k) => i18n::event_kind_label(k),
-                    None => i18n::t(Key::NotificationsFilterAllKinds),
-                };
-                // `width` is only a minimum; cap it so a long name truncates instead of
-                // widening the panel.
-                ui.allocate_ui(egui::vec2(combo_w, ui.spacing().interact_size.y), |ui| {
-                    ui.set_max_width(combo_w);
-                    egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
-                        .selected_text(kind_label)
-                        .width(combo_w)
-                        .truncate()
-                        .height(popup_h)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    current_kind.is_none(),
-                                    i18n::t(Key::NotificationsFilterAllKinds),
-                                )
-                                .clicked()
-                                && current_kind.is_some()
-                            {
-                                msgs.push(Msg::FilterAlarmsKind(None));
-                            }
-                            for k in filter_kinds(&state.notifications.alarms) {
-                                let is_sel = current_kind == Some(&k);
-                                let lbl = match k.raw() {
-                                    Some(code) if code != crate::preset_schedule::EVENT_KIND => {
-                                        format!("{} {code}", i18n::event_kind_label(&k))
-                                    }
-                                    _ => i18n::event_kind_label(&k).to_owned(),
-                                };
-                                if ui.selectable_label(is_sel, lbl).clicked() && !is_sel {
-                                    msgs.push(Msg::FilterAlarmsKind(Some(k)));
-                                }
-                            }
-                        });
-                });
-            });
-
-            ui.separator();
-        },
-        |ui, msgs, ()| {
-            // Alarms list (inside the shared vertical ScrollArea)
-            let filtered = filtered_alarms(state, tiles);
-
-            if filtered.is_empty() {
-                ui.add_space(space::MD);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(i18n::t(Key::NotificationsEmpty)).color(pal.text_faint));
-                });
-                ui.add_space(space::MD);
-            } else {
-                for alarm in filtered {
-                    let is_unread = !alarm.read;
-                    let has_pb = tiles
-                        .capabilities(&alarm.device_id)
-                        .and_then(|c| c.playback)
-                        .is_some();
-
-                    let mut preview: Option<(egui::Rect, RowThumb)> = None;
-                    let resp = egui::Frame::new()
-                        .fill(if is_unread {
-                            pal.bg_active
-                        } else {
-                            pal.transparent
-                        })
-                        .corner_radius(radius::MD)
-                        .inner_margin(egui::Margin::symmetric(space::SM as i8, space::XS as i8))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                // Preview, fetched lazily once the row is on screen.
-                                if alarm.has_picture {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(
-                                            LIST_THUMB_MAX as f32,
-                                            LIST_THUMB_MAX as f32 * 0.75,
-                                        ),
-                                        Sense::hover(),
-                                    );
-                                    let thumb = row_thumb(
-                                        ctx,
-                                        state,
-                                        &mut ui_state.picture_cache,
-                                        alarm,
-                                        ui.is_rect_visible(rect),
-                                        msgs,
-                                    );
-                                    paint_row_thumb(ui, rect, &thumb);
-                                    preview = Some((rect, thumb));
-                                }
-
-                                // Camera name, then kind and time. The column keeps room for the
-                                // action icon and truncates, so a long name never widens the panel.
-                                let text_w = (ui.available_width() - ROW_ACTION_W).max(60.0);
-                                ui.vertical(|ui| {
-                                    ui.set_max_width(text_w);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(state.display_name(&alarm.device_id))
-                                                .color(pal.text)
-                                                .strong(),
-                                        )
-                                        .truncate(),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        icons::event_kind_chip(
-                                            ui,
-                                            &alarm.kind,
-                                            theme::font(text::CAPTION),
-                                            pal.text_muted,
-                                        );
-                                        let rel_time = i18n::format_relative_time(alarm.at);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(rel_time)
-                                                    .font(theme::font(text::CAPTION))
-                                                    .color(pal.text_faint),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                    if let Some(detail) = &alarm.detail {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(detail)
-                                                    .font(theme::font(text::CAPTION))
-                                                    .color(pal.warning),
-                                            )
-                                            .wrap(),
-                                        );
-                                    }
-                                });
-
-                                // Right side action indicator / icon
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if alarm.detail.is_none() {
-                                        if has_pb {
-                                            let tip = i18n::t(Key::NotificationsViewPlayback);
-                                            icons::button(ui, Icon::Playback, tip, true, false);
-                                        } else if alarm.has_picture {
-                                            let tip = i18n::t(Key::NotificationsViewPicture);
-                                            icons::button(ui, Icon::Camera, tip, true, false);
-                                        }
-                                    }
-                                });
-                            });
-                        });
-
-                    // Make row clickable
-                    let row_sense = ui.interact(
-                        resp.response.rect,
-                        egui::Id::unique(("alarm_row", alarm.id.as_str())),
-                        Sense::click(),
-                    );
-                    let mut picture_clicked = false;
-                    if let Some((rect, thumb)) = &preview {
-                        picture_clicked = preview_button(ui, *rect, alarm, thumb).clicked();
-                    }
-                    if picture_clicked {
-                        msgs.extend(open_picture_msgs(state, alarm));
-                    } else if row_sense.clicked() {
-                        msgs.extend(open_alarm_msgs(state, alarm, has_pb));
-                    }
-                }
-            }
-        },
-    );
-
-    if panel_closed {
-        msgs.push(Msg::CloseNotificationCenter);
+    // 2. Full-viewport Picture Lightbox (drawn after the panel so it always covers it)
+    if let Some((dev_id, alarm_id, maybe_img, maybe_idx)) = &state.notifications.viewing_picture {
+        show_lightbox(
+            ctx,
+            state,
+            tiles,
+            ui_state,
+            dev_id,
+            alarm_id,
+            maybe_img.as_ref(),
+            *maybe_idx,
+            &mut msgs,
+        );
     }
 
     msgs
@@ -725,19 +1242,20 @@ mod tests {
 
     #[test]
     fn notification_strings_exist() {
-        // Just ensure the keys compile
         let _ = Key::NotificationsPrevPicture;
         let _ = Key::NotificationsNextPicture;
         let _ = Key::NotificationsPlaybackAt;
+        let _ = Key::NotifFilterAll;
+        let _ = Key::NotifSavePicture;
     }
 
-    fn view(kind: EventKind) -> crate::state::AlarmView {
-        crate::state::AlarmView {
+    fn view(kind: EventKind) -> AlarmView {
+        AlarmView {
             id: AlarmId::new("a"),
             device_id: DeviceId::new("ezviz:cam"),
             camera_name: "Gate".into(),
             kind,
-            at: std::time::SystemTime::UNIX_EPOCH,
+            at: UNIX_EPOCH,
             has_picture: false,
             read: false,
             detail: None,
@@ -757,6 +1275,21 @@ mod tests {
         fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
             None
         }
+    }
+
+    #[test]
+    fn category_chips_partition_event_kinds() {
+        assert!(NotifCategory::People.matches(&EventKind::Person));
+        assert!(NotifCategory::People.matches(&EventKind::Face));
+        assert!(!NotifCategory::People.matches(&EventKind::Motion));
+
+        assert!(NotifCategory::Motion.matches(&EventKind::Motion));
+        assert!(NotifCategory::Motion.matches(&EventKind::Vehicle));
+        assert!(!NotifCategory::Motion.matches(&EventKind::LowBattery));
+
+        assert!(NotifCategory::System.matches(&EventKind::LowBattery));
+        assert!(NotifCategory::System.matches(&EventKind::Offline));
+        assert!(!NotifCategory::System.matches(&EventKind::Person));
     }
 
     #[test]
@@ -834,7 +1367,6 @@ mod tests {
         );
     }
 
-    /// Tile source that only knows serials.
     struct SerialTiles(Vec<(DeviceId, &'static str)>);
     impl TileSource for SerialTiles {
         fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
@@ -914,7 +1446,7 @@ mod tests {
     fn clicking_an_alarm_opens_its_playback_at_the_alarm_time() {
         let (mut state, _tiles, _home) = linked_state();
         let mut a = state.notifications.alarms[0].clone();
-        a.at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_001_200);
+        a.at = UNIX_EPOCH + std::time::Duration::from_secs(1_700_001_200);
         a.has_picture = true;
         state.notifications.alarms[0] = a.clone();
         let msgs = open_alarm_msgs(&state, &a, true);
@@ -923,7 +1455,6 @@ mod tests {
             [Msg::MarkAlarmRead(_), Msg::OpenPlaybackAt(d, id, 1_700_001_200)]
                 if d == &a.device_id && id == &a.id
         ));
-        // No playback: falls back to the picture viewer.
         let msgs = open_alarm_msgs(&state, &a, false);
         assert!(matches!(
             msgs.as_slice(),
@@ -988,7 +1519,6 @@ mod tests {
         assert!(matches!(t, RowThumb::Texture(_)));
         assert!(matches!(msgs.as_slice(), [Msg::AlarmThumbTaken(_, _)]));
         assert_eq!(cache.len(), 1);
-        // Once cached, later frames neither upload again nor send anything.
         state.notifications.thumbs.clear();
         let mut later = Vec::new();
         let t = row_thumb(&ctx, &state, &mut cache, &alarm, true, &mut later);
@@ -1166,7 +1696,6 @@ mod tests {
         ));
     }
 
-    /// A tile source whose cameras all have SD playback.
     struct PlaybackTiles;
     impl TileSource for PlaybackTiles {
         fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
@@ -1188,7 +1717,6 @@ mod tests {
         }
     }
 
-    /// Drives the panel with one picture alarm on a camera that has playback.
     struct PanelHarness {
         ctx: egui::Context,
         state: AppState,
@@ -1216,7 +1744,6 @@ mod tests {
                 popups: modal::PopupManager::default(),
                 _home: home,
             };
-            // Let the panel's sizing pass and its first placement settle.
             for _ in 0..6 {
                 h.frame(Vec::new());
             }
@@ -1260,7 +1787,6 @@ mod tests {
             egui::Id::unique(("alarm_row", "p0"))
         }
 
-        /// A primary click at `pos`: press in one frame, release in the next.
         fn click(&mut self, pos: egui::Pos2) -> Vec<Msg> {
             let button = |pressed| egui::Event::PointerButton {
                 pos,
@@ -1295,7 +1821,7 @@ mod tests {
         let mut h = PanelHarness::new(ThumbState::Locked);
         let row = h.rect_of(PanelHarness::row_id());
         let thumb = h.rect_of(PanelHarness::thumb_id());
-        let pos = egui::pos2(thumb.right() + 40.0, row.center().y);
+        let pos = egui::pos2(thumb.right() + 40.0, row.top() + 18.0);
         assert!(row.contains(pos) && !thumb.contains(pos));
         let msgs = h.click(pos);
         assert!(
@@ -1332,8 +1858,83 @@ mod tests {
     }
 
     #[test]
+    fn lightbox_handles_escape_and_left_right_arrow_keys() {
+        let (mut state, _home) = empty_state();
+        let a0 = picture_alarm("p0");
+        let a1 = picture_alarm("p1");
+        let a2 = picture_alarm("p2");
+        state.notifications.alarms = vec![a0.clone(), a1.clone(), a2.clone()];
+        state.notifications.viewing_picture =
+            Some((a1.device_id.clone(), a1.id.clone(), None, Some(1)));
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ui_state = NotificationsUiState::default();
+        let mut popups = modal::PopupManager::default();
+        let key_evt = |key| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let run = |ctx: &egui::Context,
+                   state: &AppState,
+                   ui_state: &mut NotificationsUiState,
+                   popups: &mut modal::PopupManager,
+                   events: Vec<egui::Event>| {
+            let mut out = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..egui::RawInput::default()
+            };
+            theme::run_headless(ctx, input, |ui| {
+                out = show_panel(ui.ctx(), state, &PlaybackTiles, ui_state, popups);
+            });
+            out
+        };
+
+        let left = run(
+            &ctx,
+            &state,
+            &mut ui_state,
+            &mut popups,
+            vec![key_evt(egui::Key::ArrowLeft)],
+        );
+        assert!(
+            matches!(left.as_slice(), [Msg::FetchAlarmPicture(_, id, Some(0))] if id == &a0.id),
+            "ArrowLeft should step to previous picture: {left:?}"
+        );
+        let right = run(
+            &ctx,
+            &state,
+            &mut ui_state,
+            &mut popups,
+            vec![key_evt(egui::Key::ArrowRight)],
+        );
+        assert!(
+            matches!(right.as_slice(), [Msg::FetchAlarmPicture(_, id, Some(2))] if id == &a2.id),
+            "ArrowRight should step to next picture: {right:?}"
+        );
+        let esc = run(
+            &ctx,
+            &state,
+            &mut ui_state,
+            &mut popups,
+            vec![key_evt(egui::Key::Escape)],
+        );
+        assert!(
+            matches!(esc.as_slice(), [Msg::CloseAlarmPicture]),
+            "Escape should close the lightbox: {esc:?}"
+        );
+    }
+
+    #[test]
     fn a_failed_preview_shows_a_marker_that_a_pending_one_does_not() {
-        // The empty box used to be identical for "still loading" and "failed".
         let shapes = |thumb: RowThumb| {
             let ctx = egui::Context::default();
             theme::install(&ctx);

@@ -101,6 +101,28 @@ pub enum Icon {
     Search,
     /// Crescent moon: a battery camera that sleeps and is waking.
     Moon,
+    /// Sun: Appearance section and Light theme.
+    Sun,
+    /// Open eye: View picture / reveal password.
+    Eye,
+    /// Right-pointing triangle: Play back.
+    Play,
+    /// Checkmark: selected / done / up to date.
+    Check,
+    /// Game controller: Gamepad settings section.
+    Gamepad,
+    /// Power symbol: Start-up and updates section.
+    Power,
+    /// Horizontal sliders: Settings header and Advanced section.
+    Sliders,
+    /// Microchip: Local detection section.
+    Cpu,
+    /// Keyboard: manual camera entry card.
+    Keyboard,
+    /// Right arrow: time range separator.
+    ArrowRight,
+    /// Drive / storage icon: Storage settings section.
+    Disk,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -666,6 +688,107 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 p(11.0 + a.cos() * 5.0, 5.0 + a.sin() * 5.0)
             });
             painter.add(egui::Shape::line(outer.chain(inner).collect(), st));
+        }
+        Icon::Sun => {
+            painter.circle_stroke(p(8.0, 8.0), 3.0 * s, st);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = a.sin_cos();
+                line(&[
+                    (8.0 + cos * 4.8, 8.0 + sin * 4.8),
+                    (8.0 + cos * 6.8, 8.0 + sin * 6.8),
+                ]);
+            }
+        }
+        Icon::Eye => {
+            line(&[(1.5, 8.0), (4.5, 4.5), (8.0, 3.8), (11.5, 4.5), (14.5, 8.0)]);
+            line(&[
+                (1.5, 8.0),
+                (4.5, 11.5),
+                (8.0, 12.2),
+                (11.5, 11.5),
+                (14.5, 8.0),
+            ]);
+            painter.circle_stroke(p(8.0, 8.0), 2.1 * s, st);
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::closed_line(
+                vec![p(4.5, 2.8), p(13.2, 8.0), p(4.5, 13.2)],
+                st,
+            ));
+        }
+        Icon::Check => {
+            line(&[(3.0, 8.5), (6.5, 12.0), (13.0, 4.5)]);
+        }
+        Icon::Gamepad => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(1.5, 4.5), p(14.5, 12.5)),
+                3.0 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(4.5, 8.5), (7.5, 8.5)]);
+            line(&[(6.0, 7.0), (6.0, 10.0)]);
+            painter.circle_filled(p(10.5, 7.6), 0.9 * s, fg);
+            painter.circle_filled(p(12.2, 9.4), 0.9 * s, fg);
+        }
+        Icon::Power => {
+            line(&[(8.0, 2.0), (8.0, 7.5)]);
+            let pts: Vec<Pos2> = (0..=18)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + 0.55 + i as f32 / 18.0 * 5.18;
+                    p(8.0 + a.cos() * 5.2, 8.5 + a.sin() * 5.2)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, st));
+        }
+        Icon::Sliders => {
+            line(&[(2.0, 4.0), (14.0, 4.0)]);
+            line(&[(2.0, 8.0), (14.0, 8.0)]);
+            line(&[(2.0, 12.0), (14.0, 12.0)]);
+            painter.circle_filled(p(5.5, 4.0), 1.6 * s, fg);
+            painter.circle_filled(p(10.5, 8.0), 1.6 * s, fg);
+            painter.circle_filled(p(6.5, 12.0), 1.6 * s, fg);
+        }
+        Icon::Cpu => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(4.0, 4.0), p(12.0, 12.0)),
+                1.5 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            for offset in [6.0, 10.0] {
+                line(&[(offset, 1.5), (offset, 4.0)]);
+                line(&[(offset, 12.0), (offset, 14.5)]);
+                line(&[(1.5, offset), (4.0, offset)]);
+                line(&[(12.0, offset), (14.5, offset)]);
+            }
+        }
+        Icon::Keyboard => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(1.5, 3.5), p(14.5, 12.5)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            for x in [4.0, 7.0, 10.0, 12.0] {
+                painter.circle_filled(p(x, 6.5), 0.7 * s, fg);
+            }
+            line(&[(4.5, 9.8), (11.5, 9.8)]);
+        }
+        Icon::ArrowRight => {
+            line(&[(2.5, 8.0), (13.0, 8.0)]);
+            line(&[(9.5, 4.5), (13.0, 8.0), (9.5, 11.5)]);
+        }
+        Icon::Disk => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(2.0, 3.0), p(14.0, 13.0)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(2.0, 9.0), (14.0, 9.0)]);
+            painter.circle_filled(p(11.0, 11.0), 0.9 * s, fg);
         }
     }
 }
