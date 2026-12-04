@@ -380,18 +380,32 @@ pub fn show_body(
     msgs
 }
 
-/// The accent swatches, in the order of [`AccentPref::ALL`]. The settings control cell lays out
-/// right to left, so the widgets are added in reverse to read left to right.
+/// The accent swatches, in the order of [`AccentPref::ALL`], which is also their Tab order.
+///
+/// The settings control cell lays out right to left, so the swatches go into one fixed-width block
+/// of their own that lays out left to right; the block sits flush right like every other control.
 fn accent_swatches(ui: &mut egui::Ui, current: AccentPref) -> Option<AccentPref> {
-    let mut picked = None;
-    ui.spacing_mut().item_spacing.x = space::XS;
-    for pref in AccentPref::ALL.into_iter().rev() {
-        let name = i18n::accent_pref_label(pref);
-        if theme::accent_swatch(ui, pref, pref == current, name).clicked() && pref != current {
-            picked = Some(pref);
-        }
-    }
-    picked
+    let side = theme::size::ACCENT_SWATCH;
+    let count = AccentPref::ALL.len() as f32;
+    let width = count * side + (count - 1.0) * space::XS;
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, side),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            let mut picked = None;
+            ui.spacing_mut().item_spacing.x = space::XS;
+            for pref in AccentPref::ALL {
+                let name = i18n::accent_pref_label(pref);
+                if theme::accent_swatch(ui, pref, pref == current, name).clicked()
+                    && pref != current
+                {
+                    picked = Some(pref);
+                }
+            }
+            picked
+        },
+    )
+    .inner
 }
 
 fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
@@ -1036,6 +1050,60 @@ mod tests {
             right - last < 14.0,
             "the swatches end {} px short of the row's right edge",
             right - last
+        );
+    }
+
+    #[test]
+    fn the_accent_swatches_take_keyboard_focus_in_their_visual_order() {
+        use egui::output::OutputEvent;
+
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut focused = Vec::new();
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut msgs = Vec::new();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| appearance_section(ui, &state, &mut msgs),
+            );
+            out.textures_delta.clear();
+            for e in out.platform_output.events {
+                if let OutputEvent::FocusGained(info) = e {
+                    focused.push(info.label);
+                }
+            }
+        };
+        let tab = |pressed| egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: Some(egui::Key::Tab),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(Vec::new());
+        frame(Vec::new());
+        // The language and theme combos come first; then Tab walks the swatches.
+        for _ in 0..2 + AccentPref::ALL.len() {
+            frame(vec![tab(true), tab(false)]);
+            frame(Vec::new());
+        }
+        let swatch_names: Vec<Option<String>> = AccentPref::ALL
+            .iter()
+            .map(|p| Some(i18n::accent_pref_label(*p).to_owned()))
+            .collect();
+        let walked: Vec<Option<String>> = focused
+            .into_iter()
+            .filter(|label| swatch_names.contains(label))
+            .collect();
+        assert_eq!(
+            walked, swatch_names,
+            "Tab must visit the swatches left to right"
         );
     }
 
