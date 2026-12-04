@@ -152,10 +152,9 @@ fn version_row(ui: &mut egui::Ui, state: &AppState) {
         )),
         UpdateStatus::Checking => Some((None, i18n::t(Key::UpdateChecking).to_owned())),
         UpdateStatus::NoReleases => Some((None, i18n::t(Key::UpdateNoReleases).to_owned())),
-        UpdateStatus::Downloading { release, .. } => Some((
-            None,
-            i18n::update_downloading(&release.version.to_string()),
-        )),
+        UpdateStatus::Downloading { release, .. } => {
+            Some((None, i18n::update_downloading(&release.version.to_string())))
+        }
         UpdateStatus::Installing => Some((None, i18n::t(Key::UpdateInstalling).to_owned())),
         UpdateStatus::Idle
         | UpdateStatus::Available(_)
