@@ -126,8 +126,11 @@ impl Default for GamepadConfig {
 pub struct DetectionConfig {
     /// Master switch: no camera is analysed while this is off.
     pub enabled: bool,
-    /// Ask for a GPU runtime. The current runtime (tract) is CPU-only, so this is kept but unused.
+    /// Legacy switch from before `device` (ADR-0030). Never acted on; kept so that files which
+    /// hold the key still load without an "unknown key" notice.
     pub gpu: bool,
+    /// Where the object model runs (ADR-0030).
+    pub device: DetectDevice,
     /// How many cameras are analysed at once, `1..=16`.
     pub max_cameras: u8,
     /// Frames analysed per second per camera, `1.0..=5.0`.
@@ -150,6 +153,7 @@ impl Default for DetectionConfig {
         DetectionConfig {
             enabled: false,
             gpu: false,
+            device: DetectDevice::default(),
             max_cameras: 4,
             fps: 2.0,
             budget_fps: 8.0,
@@ -175,6 +179,19 @@ impl DetectionConfig {
             self.cameras.insert(id.as_str().to_owned(), cam);
         }
     }
+}
+
+/// Where the object model runs (ADR-0030).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DetectDevice {
+    /// The GPU when it loads the model and passes a self-check, otherwise the CPU.
+    #[default]
+    Auto,
+    /// The GPU whenever it loads the model, without the accuracy self-check; the CPU if not.
+    Gpu,
+    /// Always the CPU.
+    Cpu,
 }
 
 /// What to look for on one camera.
@@ -852,6 +869,32 @@ mod tests {
         let c: Config = toml::from_str("[updates]\nlast_check = 5\n").unwrap();
         assert!(c.updates.auto_check);
         assert_eq!(c.updates.last_check, Some(5));
+    }
+
+    #[test]
+    fn the_detection_device_defaults_to_auto_and_old_files_still_load() {
+        // A file from before `device` existed, with the legacy `gpu` key.
+        let c: Config =
+            toml::from_str("version = 1\n[detection]\nenabled = true\ngpu = false\n").unwrap();
+        assert_eq!(c.detection.device, DetectDevice::Auto);
+        assert!(c.detection.enabled);
+
+        for (text, device) in [
+            ("auto", DetectDevice::Auto),
+            ("gpu", DetectDevice::Gpu),
+            ("cpu", DetectDevice::Cpu),
+        ] {
+            let c: Config =
+                toml::from_str(&format!("version = 1\n[detection]\ndevice = \"{text}\"\n"))
+                    .unwrap();
+            assert_eq!(c.detection.device, device);
+            let mut c = Config::default();
+            c.detection.device = device;
+            let s = toml::to_string(&c).unwrap();
+            assert!(s.contains(&format!("device = \"{text}\"")), "{s}");
+            let back: Config = toml::from_str(&s).unwrap();
+            assert_eq!(back.detection.device, device);
+        }
     }
 
     #[test]
