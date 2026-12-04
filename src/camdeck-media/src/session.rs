@@ -39,6 +39,13 @@ pub const GIVE_UP_AFTER: u32 = 3;
 /// Background retry interval once the tile has given up on fast retries.
 pub const SLOW_RETRY: Duration = Duration::from_secs(60);
 
+/// How long a tile that has never shown a frame keeps treating "the camera is offline" from
+/// the provider as "waking up" (ADR-0028). Only after this window do the failures count
+/// towards [`GIVE_UP_AFTER`].
+pub const WAKE_GRACE: Duration = Duration::from_secs(45);
+/// Longest pause between two tries while the camera is waking up.
+pub const WAKE_RETRY: Duration = Duration::from_secs(5);
+
 /// The reconnect backoff every tile uses.
 pub fn default_backoff() -> Backoff {
     Backoff::new(BACKOFF_INITIAL, BACKOFF_MAX, BACKOFF_JITTER)
@@ -167,6 +174,10 @@ pub enum Hint {
     FfmpegMissing,
     /// A retryable failure; the tile keeps retrying fast and shows why.
     Retrying(Reason),
+    /// The provider said the camera is offline or asleep on a tile that never showed a frame:
+    /// it may be waking up, so the tile keeps connecting without a failure message for
+    /// [`WAKE_GRACE`] (ADR-0028).
+    Waking,
     /// [`GIVE_UP_AFTER`] identical failures in a row: fast retries stopped, a slow background
     /// retry runs every [`SLOW_RETRY`] and the user can retry now.
     Unreachable(Reason),
@@ -230,6 +241,11 @@ pub struct Machine {
     invalid_streak: u32,
     /// The reason of the last retryable failure and how often it repeated in a row.
     streak: Option<(Reason, u32)>,
+    /// A first frame was shown since the last user retry or resume, so an offline stream end
+    /// is a lost camera, not one that is still waking up.
+    lived: bool,
+    /// When the first "offline" end of the current streak arrived; the wake grace runs from it.
+    wake_since: Option<Instant>,
     hidden_since: Option<Instant>,
     /// `DeviceLost` was entered from `Live`, so `GpuRestored` resumes instead of reopening.
     lost_from_live: bool,
@@ -250,6 +266,8 @@ impl Machine {
             backoff,
             invalid_streak: 0,
             streak: None,
+            lived: false,
+            wake_since: None,
             hidden_since: None,
             lost_from_live: false,
             keep_stream: false,
@@ -277,6 +295,10 @@ impl Machine {
         now: Instant,
         rnd: f64,
     ) -> (State, Vec<Action>) {
+        // A tile in Live or Refreshing has shown a frame, however it got there.
+        if matches!(state, State::Live { .. } | State::Refreshing { .. }) {
+            self.lived = true;
+        }
         // Visibility is tracked in every state; only the pausable ones arm the pause timer.
         match ev {
             Event::Hidden => {
@@ -345,7 +367,8 @@ impl Machine {
                 Event::OpenErr(e) => self.fail(&e, false, now, rnd),
                 Event::FirstFrame => {
                     self.invalid_streak = 0;
-                    self.streak = None;
+                    self.clear_streak();
+                    self.lived = true;
                     (
                         State::Live {
                             since: now,
@@ -370,7 +393,8 @@ impl Machine {
                 }
                 Event::Resume => {
                     self.backoff.reset();
-                    self.streak = None;
+                    self.clear_streak();
+                    self.lived = false;
                     (state, vec![])
                 }
                 Event::Close => (State::Closed, vec![Action::CloseSession]),
@@ -420,7 +444,7 @@ impl Machine {
                 match ev {
                     Event::FirstFrame => {
                         self.invalid_streak = 0;
-                        self.streak = None;
+                        self.clear_streak();
                         (back_to_live, vec![Action::CommitRefresh])
                     }
                     Event::Tick if now >= deadline => (back_to_live, vec![Action::AbortRefresh]),
@@ -548,15 +572,23 @@ impl Machine {
     fn retry(&mut self, now: Instant) -> (State, Vec<Action>) {
         self.backoff.reset();
         self.invalid_streak = 0;
-        self.streak = None;
+        self.clear_streak();
+        self.lived = false;
         self.open(now)
+    }
+
+    fn clear_streak(&mut self) {
+        self.streak = None;
+        self.wake_since = None;
     }
 
     /// A stall or an ended stream: retried like a timeout, shown with the provider's reason
     /// or as a stream failure.
     fn stream_lost(&mut self, why: Option<Reason>, now: Instant, rnd: f64) -> (State, Vec<Action>) {
         let reason = why.unwrap_or(Reason::Stream);
-        self.fail_as(&Error::Timeout, Some(reason), true, now, rnd)
+        // A camera that never showed a frame and now reports offline may still be waking up.
+        let wake = reason == Reason::Offline && !self.lived;
+        self.fail_as(&Error::Timeout, Some(reason), wake, true, now, rnd)
     }
 
     /// Classify a failure. `had_session` adds `CloseSession` before the other actions.
@@ -567,15 +599,18 @@ impl Machine {
         now: Instant,
         rnd: f64,
     ) -> (State, Vec<Action>) {
-        self.fail_as(e, Reason::of(e), had_session, now, rnd)
+        self.fail_as(e, Reason::of(e), false, had_session, now, rnd)
     }
 
     /// [`Self::fail`] with the reason a retry is shown with. The same reason
-    /// [`GIVE_UP_AFTER`] times in a row slows retries to [`SLOW_RETRY`].
+    /// [`GIVE_UP_AFTER`] times in a row slows retries to [`SLOW_RETRY`]. `wake` marks an
+    /// offline end that may be a camera waking up: for [`WAKE_GRACE`] it retries every
+    /// [`WAKE_RETRY`] at most, shows [`Hint::Waking`] and does not give up.
     fn fail_as(
         &mut self,
         e: &Error,
         reason: Option<Reason>,
+        wake: bool,
         had_session: bool,
         now: Instant,
         rnd: f64,
@@ -642,7 +677,14 @@ impl Machine {
                 _ => 1,
             };
             self.streak = Some((reason, count));
-            if count >= GIVE_UP_AFTER {
+            if count == 1 {
+                self.wake_since = None;
+            }
+            let wake_start = *self.wake_since.get_or_insert(now);
+            if wake && now < wake_start + WAKE_GRACE {
+                delay = delay.min(WAKE_RETRY);
+                actions.push(Action::ShowHint(Hint::Waking));
+            } else if count >= GIVE_UP_AFTER {
                 delay = delay.max(SLOW_RETRY);
                 actions.push(Action::ShowHint(Hint::Unreachable(reason)));
             } else {
@@ -1891,8 +1933,8 @@ mod tests {
             // The bridge's stream.ended reason is what the tile shows.
             (
                 live(t),
-                Event::StreamEnded(Some(Reason::Offline)),
-                Reason::Offline,
+                Event::StreamEnded(Some(Reason::Kicked)),
+                Reason::Kicked,
             ),
             (
                 opening(),
@@ -2023,6 +2065,89 @@ mod tests {
         let (s, _) = mc.next(s, Event::Tick, next_at, 0.5);
         let (s, _) = mc.next(s, Event::Resume, next_at, 0.5);
         let (_, a) = mc.next(s, offline(), next_at, 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
+    }
+
+    /// An offline `stream.ended` for a stream opened from `Reconnecting` (the VTM 5404 case).
+    fn offline_end() -> Event {
+        Event::StreamEnded(Some(Reason::Offline))
+    }
+
+    #[test]
+    fn an_offline_end_before_any_frame_is_waking_not_a_failure() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (mut s, a) = mc.next(State::Opening { since: t0 }, offline_end(), t0, 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Waking));
+        let mut t = t0;
+        // Many more offline ends inside the grace window: still waking, retried every few
+        // seconds, never "can't connect".
+        for _ in 0..4 {
+            let State::Reconnecting { next_at, .. } = s else {
+                panic!("{s:?}")
+            };
+            assert!(next_at <= t + WAKE_RETRY, "{next_at:?} after {t:?}");
+            let (s2, a, t2) = fail_again(&mut mc, s, offline_end());
+            assert_eq!(hint_of(&a), Some(Hint::Waking));
+            (s, t) = (s2, t2);
+            assert!(t < t0 + WAKE_GRACE);
+        }
+        // Then the camera answers: the tile is live and the streak is gone.
+        let State::Reconnecting { next_at, .. } = s else {
+            panic!("{s:?}")
+        };
+        let (s, _) = mc.next(s, Event::Tick, next_at, 0.5);
+        let (s, _) = mc.next(s, Event::FirstFrame, next_at, 0.5);
+        assert_eq!(s.kind(), StateKind::Live);
+    }
+
+    #[test]
+    fn a_camera_that_stays_offline_gives_up_after_the_wake_grace() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (mut s, _) = mc.next(State::Opening { since: t0 }, offline_end(), t0, 0.5);
+        let mut t;
+        let mut waking = 1;
+        let hint = loop {
+            let (s2, a, t2) = fail_again(&mut mc, s, offline_end());
+            (s, t) = (s2, t2);
+            match hint_of(&a) {
+                Some(Hint::Waking) => waking += 1,
+                other => break other,
+            }
+            assert!(waking < 50, "never gave up");
+        };
+        assert_eq!(hint, Some(Hint::Unreachable(Reason::Offline)));
+        assert!(t >= t0 + WAKE_GRACE && t < t0 + WAKE_GRACE + secs(10), "{:?}", t - t0);
+        let want = State::Reconnecting {
+            attempt: mc.backoff.attempt(),
+            next_at: t + SLOW_RETRY,
+        };
+        assert_eq!(s, want);
+    }
+
+    #[test]
+    fn an_offline_end_after_a_frame_is_a_lost_camera() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, _) = mc.next(State::Opening { since: t0 }, Event::FirstFrame, t0, 0.5);
+        let (_, a) = mc.next(s, offline_end(), t0 + secs(30), 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
+        // A user retry starts over: the camera may be asleep again.
+        let (s, _) = mc.next(
+            State::Reconnecting { attempt: 1, next_at: t0 + secs(99) },
+            Event::UserRetry,
+            t0 + secs(40),
+            0.5,
+        );
+        let (_, a) = mc.next(s, offline_end(), t0 + secs(41), 0.5);
+        assert_eq!(hint_of(&a), Some(Hint::Waking));
+    }
+
+    #[test]
+    fn a_plain_offline_open_error_is_not_waking() {
+        let t0 = Instant::now();
+        let (_, a) = m().next(State::Opening { since: t0 }, offline(), t0, 0.5);
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
     }
 }

@@ -19,6 +19,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileStatePaused => "Paused",
         Key::TileStateClosed => "Offline",
         Key::TileReasonOffline => "Camera offline",
+        Key::TileWaking => "Waking the camera",
+        Key::TileWakingDetail => "This can take up to a minute",
         Key::TileReasonCloud => "Cloud error",
         Key::TileReasonStream => "Stream error",
         Key::TileReasonKicked => "Opened elsewhere",

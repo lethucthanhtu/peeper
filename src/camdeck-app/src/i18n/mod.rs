@@ -109,6 +109,8 @@ define_keys! {
     TileStatePaused,
     TileStateClosed,
     TileReasonOffline,
+    TileWaking,
+    TileWakingDetail,
     TileReasonCloud,
     TileReasonStream,
     TileReasonKicked,
@@ -690,7 +692,9 @@ pub fn tile_text_in(lang: Lang, view: &TileView) -> &'static str {
             return tr(lang, Key::TileCantConnect);
         }
         Some(Hint::Unreachable(r)) if trying(view.state) => return reason_in(lang, r),
-        Some(Hint::Retrying(_) | Hint::Unreachable(_)) | None => {}
+        // A camera that is still waking up is shown as connecting, not as a failure.
+        Some(Hint::Waking) if trying(view.state) => return tr(lang, Key::TileWaking),
+        Some(Hint::Retrying(_) | Hint::Unreachable(_) | Hint::Waking) | None => {}
     }
     match view.state {
         StateKind::Opening => tr(lang, Key::TileStateOpening),

@@ -280,6 +280,12 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
             o.detail = Some(i18n::reason(r));
             o.actions.push(TileAction::Retry);
         }
+        // The camera is waking up: connecting, no failure, no Retry (ADR-0028).
+        Some(Hint::Waking) if matches!(view.state, StateKind::Opening | StateKind::Reconnecting) => {
+            o.icon = Icon::CloudOff;
+            o.detail = Some(i18n::t(i18n::Key::TileWakingDetail));
+            o.busy = true;
+        }
         // Still trying: the title is why the last attempt failed.
         Some(Hint::Retrying(r) | Hint::Unreachable(r))
             if matches!(view.state, StateKind::Opening | StateKind::Reconnecting) =>
@@ -288,7 +294,7 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
             o.detail = Some(i18n::t(i18n::Key::TileStateReconnecting));
             o.busy = true;
         }
-        Some(Hint::Retrying(_) | Hint::Unreachable(_)) | None => match view.state {
+        Some(Hint::Retrying(_) | Hint::Unreachable(_) | Hint::Waking) | None => match view.state {
             StateKind::Opening | StateKind::Reconnecting | StateKind::DeviceLost => {
                 o.busy = true;
             }
@@ -1296,6 +1302,18 @@ mod tests {
         assert_eq!(o.title, i18n::reason(Reason::Cloud));
         assert!(o.busy);
         assert!(o.actions.is_empty());
+    }
+
+    #[test]
+    fn a_waking_camera_is_connecting_not_a_failure() {
+        for s in [StateKind::Opening, StateKind::Reconnecting] {
+            let o = overlay_for(&hinted(s, Hint::Waking)).expect("card");
+            assert_eq!(o.title, i18n::t(i18n::Key::TileWaking), "{s:?}");
+            assert_eq!(o.detail, Some(i18n::t(i18n::Key::TileWakingDetail)));
+            assert!(o.busy, "{s:?}");
+            assert!(o.actions.is_empty(), "{s:?}");
+            assert_ne!(o.title, i18n::t(i18n::Key::TileCantConnect));
+        }
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileStatePaused => "Tạm dừng",
         Key::TileStateClosed => "Ngoại tuyến",
         Key::TileReasonOffline => "Camera ngoại tuyến",
+        Key::TileWaking => "Đang đánh thức camera",
+        Key::TileWakingDetail => "Có thể mất tới một phút",
         Key::TileReasonCloud => "Lỗi đám mây",
         Key::TileReasonStream => "Lỗi luồng video",
         Key::TileReasonKicked => "Đang mở ở nơi khác",
