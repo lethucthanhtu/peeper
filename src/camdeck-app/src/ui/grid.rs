@@ -158,6 +158,8 @@ pub struct GridMemory {
     pub pad_nudge: Option<(DeviceId, f32, egui::Vec2)>,
     /// Local detection: worker, fading boxes and notification throttle (ADR-0025).
     pub detect: super::detect_overlay::DetectUi,
+    /// The fullscreen view's bars: hide timer and talk hold (ADR-0035).
+    pub fullscreen: super::fullscreen::FullscreenMemory,
 }
 
 /// Where a per-tile overlay draws and how the user is pointing at that tile.
@@ -319,11 +321,19 @@ pub fn show_with(
     }
 
     let area = ui.available_rect_before_wrap();
+    // Fullscreen: the tile sits between the top bar and the bottom strip on a dark backdrop.
+    mem.fullscreen
+        .track(state.fullscreen, ctx.input(|i| i.time));
+    let fs_parts = state.fullscreen.map(|_| super::fullscreen::parts(area));
+    if fs_parts.is_some() {
+        ui.painter().rect_filled(area, 0.0, color::FULLSCREEN_BG);
+    }
+    let tile_area = fs_parts.map_or(area, |p| p.tile);
     let ppp = ctx.pixels_per_point();
     let kind = layout_kind(state.layout.grid, state.fullscreen.is_some());
     let now = Instant::now();
     let slots = state.page_slots();
-    let rects = tile_rects(area, state.layout.grid, state.fullscreen);
+    let rects = tile_rects(tile_area, state.layout.grid, state.fullscreen);
     let sel = mem.selected.clone();
     let filled = |slot: usize| {
         slots
@@ -356,6 +366,8 @@ pub fn show_with(
         .filter(|c| !hidden.contains(&c.id))
         .collect();
     let mut any = false;
+    // The fullscreen camera's state and resolution, for the top bar.
+    let mut fs_top: Option<(tile::TileState, Option<String>)> = None;
     for (slot, rect) in rects {
         let Some(id) = filled(slot) else {
             let resp = tile::empty(
@@ -540,7 +552,12 @@ pub fn show_with(
             alarm,
             focused: ctx_tile.focused,
             reveal,
+            header: fs_parts.is_none(),
         };
+        if fs_parts.is_some() {
+            let res = texture.and_then(|(_, (w, h))| tile::resolution_label(w, h));
+            fs_top = Some((tile::TileState::of(view.as_ref(), alarm), res));
+        }
         let password = mem.passwords.entry(id.clone()).or_default();
         // Detection boxes go above the picture and below the name bar, badges and hover bar.
         let detect = &mem.detect;
@@ -569,6 +586,14 @@ pub fn show_with(
         }
         msgs.extend(overlay(ui, &id, &ctx_tile, caps.as_ref()));
     }
+    if let (Some(fs), Some(p), Some((tile_state, resolution))) =
+        (state.fullscreen, fs_parts, fs_top)
+        && let Some(id) = filled(fs)
+    {
+        msgs.extend(fullscreen_bars(
+            ui, state, tiles, mem, p, fs, &id, tile_state, resolution, slots, &hidden,
+        ));
+    }
     ui.allocate_rect(area, egui::Sense::hover());
     if mem.detect.animating() || mem.detect.running() {
         // Boxes fade and new results arrive without other input.
@@ -579,6 +604,56 @@ pub fn show_with(
         ctx.request_repaint_after(STABLE_FOR);
     }
     msgs
+}
+
+/// The bars of the fullscreen view around tile `slot` (camera `id`): top bar, tool bar and the
+/// filmstrip of the page's other cameras with their last picture.
+#[allow(clippy::too_many_arguments)]
+fn fullscreen_bars(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    mem: &mut GridMemory,
+    parts: super::fullscreen::Parts,
+    slot: usize,
+    id: &DeviceId,
+    tile_state: tile::TileState,
+    resolution: Option<String>,
+    slots: &[Option<DeviceId>],
+    hidden: &HashSet<DeviceId>,
+) -> Vec<Msg> {
+    use super::fullscreen as fs;
+    let name = state.display_name(id);
+    let caps = tiles.capabilities(id);
+    let top = fs::TopInfo {
+        slot,
+        name: &name,
+        state: tile_state,
+        resolution,
+        recording: state.recordings.get(id).map(|t| t.elapsed()),
+    };
+    let tool = fs::ToolInfo {
+        id,
+        can_talk: super::talk::can_talk(caps.as_ref()),
+        speaker: super::audio::speaker_button(state, id, tiles.audio(id)),
+        presets: caps.as_ref().and_then(|c| c.ptz).is_some_and(|p| p.presets),
+    };
+    let thumbs: Vec<fs::Thumb> = fs::others(slots, slot, |d| hidden.contains(d))
+        .into_iter()
+        .map(|(slot, other)| {
+            let view = tiles
+                .view(&other)
+                .or_else(|| state.tiles.get(&other).cloned());
+            fs::Thumb {
+                slot,
+                name: state.display_name(&other),
+                tone: tile::TileState::of(view.as_ref(), false).tone(),
+                texture: mem.textures.get(&other).map(|t| (t.texture_id(), t.size())),
+                id: other,
+            }
+        })
+        .collect();
+    fs::show(ui, state, parts, &top, &tool, &thumbs, &mut mem.fullscreen)
 }
 
 /// Compact digital-zoom indicator pill at top-right below the tile name bar.

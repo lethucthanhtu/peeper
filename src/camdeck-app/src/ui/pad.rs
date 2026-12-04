@@ -248,7 +248,6 @@ fn action(a: Action, v: &View<'_>, target: Option<&(usize, DeviceId)>, out: &mut
                 out.more = Some(id.clone());
             }
         }
-        Action::Eco => out.msgs.push(Msg::SetEco(!state.settings.eco)),
         Action::Layout => {
             let at = GRIDS.iter().position(|(g, _)| *g == state.layout.grid);
             let next = at.map_or(0, |i| (i + 1) % GRIDS.len());
@@ -458,23 +457,6 @@ mod tests {
         assert!(matches!(out.msgs[2], Msg::ToggleFullscreen(1)));
         assert!(matches!(out.msgs[3], Msg::SetGrid(Grid::G9)));
         assert_eq!(out.more, Some(b));
-    }
-
-    #[test]
-    fn the_eco_button_flips_the_saved_eco_setting() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = state(&dir, &["a"]);
-        let cfg = GamepadConfig::default();
-        assert_eq!(cfg.bindings.get("eco"), None, "Eco uses its default button");
-        for on in [false, true] {
-            st.settings.eco = on;
-            let out = apply(&[Command::Action(Action::Eco)], &view(&st, None, &cfg));
-            assert!(
-                matches!(out.msgs.as_slice(), [Msg::SetEco(next)] if *next == !on),
-                "{:?}",
-                out.msgs
-            );
-        }
     }
 
     #[test]

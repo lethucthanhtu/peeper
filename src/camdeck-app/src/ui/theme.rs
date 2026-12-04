@@ -620,6 +620,12 @@ pub mod color {
     pub const BADGE_GLASS: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
     /// The track of the waking progress bar on a tile (white at 22 %).
     pub const BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
+    /// The backdrop of the fullscreen view, in both themes (the mockup's `#06080A`).
+    pub const FULLSCREEN_BG: Color32 = Color32::from_rgb(6, 8, 10);
+    /// The glass pill behind the fullscreen tool bar (black at 55 %).
+    pub const FULLSCREEN_GLASS: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 140);
+    /// The line between the tool groups of the fullscreen tool bar (white at 18 %).
+    pub const FULLSCREEN_RULE: Color32 = Color32::from_rgba_premultiplied(46, 46, 46, 46);
 }
 
 /// Spacing steps, in points. Nothing in the UI uses another gap.
@@ -765,6 +771,85 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
     }
+}
+
+/// The look of an [`icon_label_button`]. It is a separate variant from [`ButtonKind`], so the
+/// text-only dialog buttons keep their look (ADR-0035).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconButtonTone {
+    /// The mockup's cream `.btn.sec`: a light raised fill, a hairline and body text. Hover darkens
+    /// the fill one step.
+    Cream,
+    /// Glass on dark video chrome (the fullscreen top bar): white text on a faint white fill.
+    OnDark,
+}
+
+/// The fill, hover fill, stroke and text colour of an [`icon_label_button`].
+pub fn icon_button_colors(
+    p: &Palette,
+    tone: IconButtonTone,
+) -> (Color32, Color32, Stroke, Color32) {
+    match tone {
+        IconButtonTone::Cream => (p.bg_active, p.bg_hover, Stroke::new(1.0, p.border), p.text),
+        IconButtonTone::OnDark => (
+            Color32::from_white_alpha(20),
+            Color32::from_white_alpha(36),
+            Stroke::new(1.0, Color32::from_white_alpha(30)),
+            Color32::WHITE,
+        ),
+    }
+}
+
+/// A button with a 14 px icon before its label, `width` wide (or as wide as its content when
+/// `None`) and [`size::DIALOG_BUTTON_H`] high. It is announced as a button named `label` and draws
+/// the focus ring.
+pub fn icon_label_button(
+    ui: &mut egui::Ui,
+    icon: super::icons::Icon,
+    label: &str,
+    width: Option<f32>,
+    tone: IconButtonTone,
+) -> egui::Response {
+    const ICON: f32 = 14.0;
+    let (fill, hover, stroke, fg) = icon_button_colors(palette(), tone);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font(text::BODY), fg);
+    let content = ICON + space::SM + galley.size().x;
+    let w = width.unwrap_or(content + 2.0 * space::MD);
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(w, size::DIALOG_BUTTON_H), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let r = CornerRadius::same(radius::CONTROL);
+        let bg = if resp.hovered() || resp.is_pointer_button_down_on() {
+            hover
+        } else {
+            fill
+        };
+        painter.rect(rect, r, bg, stroke, egui::StrokeKind::Inside);
+        let left = rect.center().x - content / 2.0;
+        super::icons::paint(
+            painter,
+            egui::Rect::from_center_size(
+                egui::pos2(left + ICON / 2.0, rect.center().y),
+                egui::vec2(ICON, ICON),
+            ),
+            icon,
+            fg,
+        );
+        painter.galley(
+            egui::pos2(
+                left + ICON + space::SM,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            fg,
+        );
+        paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    resp
 }
 
 /// Paints a 2 px accent focus ring around `resp` when it holds keyboard focus.
@@ -1462,6 +1547,21 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cream_icon_button_raises_on_the_panel_and_darkens_on_hover() {
+        for pal in [&LIGHT, &DARK] {
+            let (fill, hover, stroke, fg) = icon_button_colors(pal, IconButtonTone::Cream);
+            assert_eq!(fill, pal.bg_active);
+            assert_eq!(hover, pal.bg_hover);
+            assert_ne!(fill, hover, "hover shows");
+            assert_eq!(stroke.color, pal.border);
+            assert_eq!(fg, pal.text);
+            // On dark video the label stays white whatever the theme.
+            let (_, _, _, fg) = icon_button_colors(pal, IconButtonTone::OnDark);
+            assert_eq!(fg, Color32::WHITE);
+        }
+    }
 
     const ALL_PALETTES: [(&str, ThemeMode, &Palette); 2] = [
         ("dark", ThemeMode::Dark, &DARK),

@@ -425,6 +425,10 @@ pub struct CameraConfig {
     pub sub_path: Option<String>,
     #[serde(default)]
     pub needs_secret: bool,
+    /// The room or group the camera list files it under ("Trong nhà", "Ngoài trời"). Empty
+    /// means no group: the camera is listed without a header. Older files have no key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 impl CameraConfig {
@@ -448,6 +452,7 @@ impl CameraConfig {
             main_path: None,
             sub_path: None,
             needs_secret: false,
+            group: String::new(),
         }
     }
 }
@@ -919,6 +924,35 @@ mod tests {
             toml::Value::Array(a) => a.iter().for_each(|v| keys(v, out)),
             _ => {}
         }
+    }
+
+    #[test]
+    fn a_camera_from_before_groups_loads_ungrouped_and_a_group_round_trips() {
+        // A `[[camera]]` entry written before `group` existed.
+        let old = r#"
+version = 1
+
+[[camera]]
+id = "lan:cam-1"
+name = "Gate"
+provider = "lan"
+preset = "generic"
+host = "192.0.2.10"
+"#;
+        let c: Config = toml::from_str(old).unwrap();
+        assert_eq!(c.camera.len(), 1);
+        assert_eq!(c.camera[0].group, "");
+        // No group: no key is written, so the file stays as it was.
+        let text = toml::to_string(&c).unwrap();
+        assert!(!text.contains("group"), "{text}");
+
+        let mut c = c;
+        c.camera[0].group = "Ngoài trời".into();
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("group = \"Ngoài trời\""), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.camera[0].group, "Ngoài trời");
+        assert_eq!(back, c);
     }
 
     #[test]

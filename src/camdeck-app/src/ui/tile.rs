@@ -62,6 +62,9 @@ pub struct TileInput<'a> {
     /// 0..1, how far the hover actions have faded in. The header chips fade out by the same
     /// amount so the two never draw over each other.
     pub reveal: f32,
+    /// Draw the name bar (dot, name and chips). Off in the fullscreen view, whose top bar says
+    /// the same (ADR-0035).
+    pub header: bool,
 }
 
 /// Where a camera's video comes from.
@@ -263,6 +266,9 @@ pub struct TileOverlay {
     /// From [`i18n::tile_text`], so hint wording stays in one place.
     pub title: &'static str,
     pub detail: Option<&'static str>,
+    /// The reconnect attempt, shown under the detail as "Lần thử {n}". The slot is reserved: the
+    /// bridge does not report its attempt count yet, so every card has `None` (ADR-0035).
+    pub attempts: Option<u32>,
     /// The card spins instead of showing an icon.
     pub busy: bool,
     /// The camera is waking up: a moon and a progress bar instead of the spinner (ADR-0035).
@@ -280,6 +286,7 @@ pub fn privacy_overlay() -> TileOverlay {
         icon: Icon::EyeOff,
         title: i18n::privacy_on(),
         detail: None,
+        attempts: None,
         busy: false,
         waking: false,
         password: false,
@@ -294,6 +301,7 @@ pub fn restarting_overlay() -> TileOverlay {
         icon: Icon::EyeOff,
         title: i18n::t(i18n::Key::TileRestarting),
         detail: None,
+        attempts: None,
         busy: true,
         waking: false,
         password: false,
@@ -333,6 +341,7 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
         icon: Icon::Warning,
         title,
         detail: None,
+        attempts: None,
         busy: false,
         waking: false,
         password: needs_password(view),
@@ -1122,45 +1131,48 @@ pub fn show(
 
     // Header: status dot and name at the left, chips (state, REC, resolution, source) at the
     // right. It is always there: it is how you tell tiles apart and what they are doing.
-    let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H + 10.0));
-    top_scrim(&painter, bar, f32::from(radius::TILE), color::SCRIM_SOFT);
-    let mid = rect.min.y + size::TILE_BAR_H / 2.0;
-    let tone = TileState::of(input.view, input.alarm).tone();
-    let dot = egui::pos2(rect.min.x + space::MD, mid);
-    painter.circle_filled(dot, 4.0, tone.color());
-    let name_x = dot.x + space::SM + 2.0;
-    let chips_right = rect.max.x - space::MD;
-    let chip_painter = {
-        let mut p = painter.clone();
-        p.multiply_opacity(1.0 - input.reveal.clamp(0.0, 1.0));
-        p
-    };
-    let chips_left = if input.reveal < 1.0 {
-        paint_chips(
-            ui,
-            &chip_painter,
-            &header_chips(input),
-            chips_right,
-            name_x + NAME_MIN_W + space::SM,
-            mid,
-            ui.scope_id().with(("camdeck.tile.chips", input.id)),
-        )
-    } else {
-        chips_right
-    };
-    let name_max = (chips_left - space::SM - name_x).max(24.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        input.name.to_owned(),
-        theme_font(text::BODY),
-        color::TEXT,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
-    let name = painter.layout_job(job);
-    painter.galley(
-        egui::pos2(name_x, mid - name.size().y / 2.0),
-        name,
-        color::TEXT,
-    );
+    // The fullscreen view shows the name and chips in its own top bar instead.
+    if input.header {
+        let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H + 10.0));
+        top_scrim(&painter, bar, f32::from(radius::TILE), color::SCRIM_SOFT);
+        let mid = rect.min.y + size::TILE_BAR_H / 2.0;
+        let tone = TileState::of(input.view, input.alarm).tone();
+        let dot = egui::pos2(rect.min.x + space::MD, mid);
+        painter.circle_filled(dot, 4.0, tone.color());
+        let name_x = dot.x + space::SM + 2.0;
+        let chips_right = rect.max.x - space::MD;
+        let chip_painter = {
+            let mut p = painter.clone();
+            p.multiply_opacity(1.0 - input.reveal.clamp(0.0, 1.0));
+            p
+        };
+        let chips_left = if input.reveal < 1.0 {
+            paint_chips(
+                ui,
+                &chip_painter,
+                &header_chips(input),
+                chips_right,
+                name_x + NAME_MIN_W + space::SM,
+                mid,
+                ui.scope_id().with(("camdeck.tile.chips", input.id)),
+            )
+        } else {
+            chips_right
+        };
+        let name_max = (chips_left - space::SM - name_x).max(24.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            input.name.to_owned(),
+            theme_font(text::BODY),
+            color::TEXT,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
+        let name = painter.layout_job(job);
+        painter.galley(
+            egui::pos2(name_x, mid - name.size().y / 2.0),
+            name,
+            color::TEXT,
+        );
+    }
 
     if let Some(o) = overlay_of(input) {
         msgs.extend(card(ui, rect, input, &o, password, picture));
@@ -1329,6 +1341,13 @@ fn card(
                     .wrap(),
                 );
             }
+            if let Some(n) = o.attempts.filter(|_| !compact) {
+                ui.label(
+                    egui::RichText::new(i18n::state_attempt(n))
+                        .size(text::CAPTION)
+                        .color(color::TEXT_MUTED),
+                );
+            }
             if o.password {
                 ui.horizontal(|ui| {
                     let field_w = (width - 96.0).clamp(80.0, 190.0);
@@ -1458,6 +1477,7 @@ mod tests {
             alarm: false,
             focused: false,
             reveal: 0.0,
+            header: true,
         };
         assert_eq!(overlay_of(&input), None);
         input.privacy_on = true;
@@ -1509,7 +1529,99 @@ mod tests {
             alarm: false,
             focused: false,
             reveal: 0.0,
+            header: true,
         }
+    }
+
+    /// The texts `show` paints for `input` in one frame.
+    fn painted_texts(input: &TileInput<'_>) -> Vec<String> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::ui::theme::install(&ctx);
+        let mut password = String::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(640.0, 360.0));
+            let _ = show(ui, rect, input, &mut password, false, |_| {});
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for c in &out.shapes {
+            collect(&c.shape, &mut texts);
+        }
+        texts
+    }
+
+    #[test]
+    fn the_failed_card_has_a_slot_for_the_attempt_count() {
+        fn card_texts(o: &TileOverlay) -> Vec<String> {
+            fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                    _ => {}
+                }
+            }
+            let id = DeviceId::lan("cam-1");
+            let input = idle_input(&id);
+            let ctx = egui::Context::default();
+            crate::ui::theme::install(&ctx);
+            let mut password = String::new();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(640.0, 360.0));
+                let _ = card(ui, rect, &input, o, &mut password, false);
+            });
+            out.textures_delta.clear();
+            let mut texts = Vec::new();
+            for c in &out.shapes {
+                collect(&c.shape, &mut texts);
+            }
+            texts
+        }
+        let mut o = TileOverlay {
+            tone: Tone::Danger,
+            icon: Icon::Warning,
+            title: i18n::t(i18n::Key::StateFailed),
+            detail: Some(i18n::offline_detail()),
+            attempts: None,
+            busy: false,
+            waking: false,
+            password: false,
+            actions: vec![TileAction::Retry],
+        };
+        let line = i18n::state_attempt(3);
+        // The bridge does not report attempts yet, so today's cards leave the line out.
+        assert!(!card_texts(&o).contains(&line));
+        o.attempts = Some(3);
+        assert!(
+            card_texts(&o).contains(&line),
+            "the reserved line shows once filled"
+        );
+    }
+
+    #[test]
+    fn the_name_bar_is_left_out_in_the_fullscreen_view() {
+        let id = DeviceId::lan("cam-1");
+        let mut input = idle_input(&id);
+        input.name = "Fake Gate Name";
+        assert!(
+            painted_texts(&input)
+                .iter()
+                .any(|t| t.contains("Fake Gate Name")),
+            "the grid tile names itself"
+        );
+        input.header = false;
+        assert!(
+            !painted_texts(&input)
+                .iter()
+                .any(|t| t.contains("Fake Gate Name")),
+            "the fullscreen top bar names it instead"
+        );
     }
 
     #[test]

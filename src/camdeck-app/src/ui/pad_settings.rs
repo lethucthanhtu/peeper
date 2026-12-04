@@ -36,7 +36,6 @@ pub fn action_label(a: Action) -> &'static str {
         Action::Down => Key::PadActDown,
         Action::Left => Key::PadActLeft,
         Action::Right => Key::PadActRight,
-        Action::Eco => Key::PadActEco,
     })
 }
 

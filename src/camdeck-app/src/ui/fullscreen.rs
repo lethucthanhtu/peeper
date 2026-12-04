@@ -1,0 +1,826 @@
+//! Owner: W4 ui-shell. UI: the fullscreen view (ADR-0035, mockup `#screen=full`).
+//!
+//! When a tile is fullscreen the grid splits its area in three: a top bar ("Back to grid", the
+//! camera's name, its state, resolution and REC chips, a clock and the exit button), the tile
+//! itself, and a bottom strip with the tool bar (snapshot, record, talk, speaker, playback,
+//! preset schedule) at the left and a filmstrip of the page's other cameras at the right. The
+//! bars fade out after [`HIDE_AFTER_SECS`] without pointer movement and come back with it. The
+//! tile keeps its own hover actions and PTZ pad, untouched (ADR-0033).
+//!
+//! The strips keep their space when hidden, so the picture does not change size (and the stream
+//! choice stays put) each time the bars fade.
+
+use std::time::Duration;
+
+use eframe::egui::{self, Align, Layout, Rect};
+
+use camdeck_core::ids::DeviceId;
+
+use super::audio::SpeakerButton;
+use super::icons::{self, Icon};
+use super::theme::{self, color, radius, space, text};
+use super::tile::{self, TileState};
+use crate::i18n::{self, Key};
+use crate::state::{AppState, Msg};
+
+/// Height of the top bar.
+pub const TOP_H: f32 = 52.0;
+/// Height of the bottom strip: a thumbnail and its padding.
+pub const BOTTOM_H: f32 = THUMB_H + 2.0 * space::MD;
+/// Filmstrip thumbnail size (16:9).
+pub const THUMB_W: f32 = 128.0;
+pub const THUMB_H: f32 = 72.0;
+/// Side of a tool bar button.
+pub const TOOL: f32 = 40.0;
+/// The bars hide after this long without pointer movement.
+pub const HIDE_AFTER_SECS: f64 = 3.0;
+/// The bars fade in and out over this long.
+const FADE_SECS: f32 = 0.2;
+
+/// What the fullscreen view remembers between frames.
+#[derive(Debug, Default)]
+pub struct FullscreenMemory {
+    /// `ctx` time of the last pointer movement, press or key press.
+    last_activity: f64,
+    last_pos: Option<egui::Pos2>,
+    /// The slot that was fullscreen last frame, to start the hide timer when it changes.
+    open_slot: Option<usize>,
+    /// The fullscreen tool bar's talk button is held on this camera this frame. `ui/mod.rs`
+    /// takes it into the push-to-talk hold.
+    pub mic: Option<DeviceId>,
+}
+
+impl FullscreenMemory {
+    /// Notes the input of this frame at time `now`: a pointer that moved, a button or key that
+    /// went down counts as activity.
+    pub fn observe(&mut self, now: f64, pos: Option<egui::Pos2>, pressed: bool) {
+        let moved = pos.is_some() && pos != self.last_pos;
+        if moved || pressed {
+            self.last_activity = now;
+        }
+        self.last_pos = pos;
+    }
+
+    /// Starts the hide timer afresh, for example when fullscreen opens.
+    pub fn wake(&mut self, now: f64) {
+        self.last_activity = now;
+    }
+
+    /// Follows which slot is fullscreen. Opening or switching shows the bars afresh, and the
+    /// talk hold of the last frame is let go.
+    pub fn track(&mut self, slot: Option<usize>, now: f64) {
+        if slot != self.open_slot && slot.is_some() {
+            self.wake(now);
+        }
+        self.open_slot = slot;
+        self.mic = None;
+    }
+
+    /// Whether the bars show at `now`. `pinned`: the pointer is on a bar or the keyboard focus
+    /// is in one, so they must stay.
+    pub fn shown(&self, now: f64, pinned: bool) -> bool {
+        chrome_shown(self.last_activity, now, pinned)
+    }
+
+    /// Seconds until the bars hide, for a repaint at that moment.
+    pub fn hides_in(&self, now: f64) -> f64 {
+        (self.last_activity + HIDE_AFTER_SECS - now).max(0.0)
+    }
+}
+
+/// The bars show while the last activity is less than [`HIDE_AFTER_SECS`] old or they are
+/// pinned.
+pub fn chrome_shown(last_activity: f64, now: f64, pinned: bool) -> bool {
+    pinned || now - last_activity < HIDE_AFTER_SECS
+}
+
+/// The three parts of the fullscreen area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parts {
+    pub top: Rect,
+    pub tile: Rect,
+    pub bottom: Rect,
+}
+
+/// Splits `area` into the top bar, the tile and the bottom strip. On a window too short for
+/// both bars, the tile keeps at least half the height and the bars share the rest.
+pub fn parts(area: Rect) -> Parts {
+    let want = TOP_H + BOTTOM_H;
+    let room = (area.height() * 0.5).min(want).max(0.0);
+    let scale = if want > 0.0 { room / want } else { 0.0 };
+    let (top_h, bottom_h) = (TOP_H * scale, BOTTOM_H * scale);
+    let top = Rect::from_min_max(area.min, egui::pos2(area.max.x, area.min.y + top_h));
+    let bottom = Rect::from_min_max(egui::pos2(area.min.x, area.max.y - bottom_h), area.max);
+    let tile = Rect::from_min_max(
+        egui::pos2(area.min.x, top.max.y),
+        egui::pos2(area.max.x, bottom.min.y),
+    );
+    Parts { top, tile, bottom }
+}
+
+/// The filmstrip: the other filled slots of the page, in slot order, without hidden cameras.
+pub fn others(
+    slots: &[Option<DeviceId>],
+    current: usize,
+    hidden: impl Fn(&DeviceId) -> bool,
+) -> Vec<(usize, DeviceId)> {
+    slots
+        .iter()
+        .enumerate()
+        .filter(|(slot, _)| *slot != current)
+        .filter_map(|(slot, id)| id.clone().map(|id| (slot, id)))
+        .filter(|(_, id)| !hidden(id))
+        .collect()
+}
+
+/// `HH:MM:SS`, the top bar clock.
+pub fn clock_text(h: u8, m: u8, s: u8) -> String {
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+/// The local wall clock as `HH:MM:SS`.
+fn clock_now() -> String {
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    clock_text(now.hour(), now.minute(), now.second())
+}
+
+/// One button of the fullscreen tool bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Snapshot,
+    Record,
+    Mic,
+    Speaker,
+    Playback,
+    Schedule,
+}
+
+/// The tool bar's buttons, in order. Snapshot, record and playback are always there; talk only
+/// when the camera can talk back, the speaker only when it has audio, and the preset schedule
+/// only when it has presets. A line separates the live tools from playback and schedule.
+pub fn tools(can_talk: bool, speaker: SpeakerButton, presets: bool) -> Vec<Tool> {
+    let mut out = vec![Tool::Snapshot, Tool::Record];
+    if can_talk {
+        out.push(Tool::Mic);
+    }
+    if speaker != SpeakerButton::Hidden {
+        out.push(Tool::Speaker);
+    }
+    out.push(Tool::Playback);
+    if presets {
+        out.push(Tool::Schedule);
+    }
+    out
+}
+
+/// What the top bar shows about the camera.
+pub struct TopInfo<'a> {
+    pub slot: usize,
+    pub name: &'a str,
+    pub state: TileState,
+    pub resolution: Option<String>,
+    pub recording: Option<Duration>,
+}
+
+/// What the tool bar needs to know about the camera.
+pub struct ToolInfo<'a> {
+    pub id: &'a DeviceId,
+    pub can_talk: bool,
+    pub speaker: SpeakerButton,
+    pub presets: bool,
+}
+
+/// One filmstrip entry.
+pub struct Thumb {
+    pub slot: usize,
+    pub id: DeviceId,
+    pub name: String,
+    pub tone: tile::Tone,
+    pub texture: Option<(egui::TextureId, (u32, u32))>,
+}
+
+/// Draws the bars of the fullscreen view over `parts` and returns their messages. `opacity`
+/// fades them; at 0 nothing is drawn, so nothing hidden takes a click or a Tab stop.
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    parts: Parts,
+    top: &TopInfo<'_>,
+    tool: &ToolInfo<'_>,
+    thumbs: &[Thumb],
+    mem: &mut FullscreenMemory,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
+    let (pos, pressed) = ctx.input(|i| {
+        (
+            i.pointer.latest_pos(),
+            i.pointer.any_pressed() || i.events.iter().any(is_key_down),
+        )
+    });
+    mem.observe(now, pos, pressed);
+    let on_bar = pos.is_some_and(|p| parts.top.contains(p) || parts.bottom.contains(p));
+    let focus_in_bar = ctx
+        .memory(|m| m.focused())
+        .and_then(|f| ctx.read_response(f))
+        .is_some_and(|r| parts.top.intersects(r.rect) || parts.bottom.intersects(r.rect));
+    let shown = mem.shown(now, on_bar || focus_in_bar);
+    let opacity = ctx.animate_bool_with_time(
+        ui.scope_id().with("camdeck.fullscreen.chrome"),
+        shown,
+        FADE_SECS,
+    );
+    if shown {
+        ctx.request_repaint_after(Duration::from_secs_f64(mem.hides_in(now).max(0.05)));
+    }
+    if opacity <= 0.0 {
+        return msgs;
+    }
+    // The clock and the REC timer tick.
+    ctx.request_repaint_after(Duration::from_millis(500));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(parts.top), |ui| {
+        ui.set_opacity(opacity);
+        msgs.extend(top_bar(ui, parts.top, top));
+    });
+    ui.scope_builder(egui::UiBuilder::new().max_rect(parts.bottom), |ui| {
+        ui.set_opacity(opacity);
+        let inner = parts.bottom.shrink2(egui::vec2(space::MD, space::MD));
+        let tools_r = tool_bar(ui, state, inner, tool, &mut msgs, mem);
+        let strip = Rect::from_min_max(
+            egui::pos2(tools_r.max.x + space::LG, inner.min.y),
+            inner.max,
+        );
+        msgs.extend(filmstrip(ui, strip, thumbs));
+    });
+    msgs
+}
+
+fn is_key_down(e: &egui::Event) -> bool {
+    matches!(e, egui::Event::Key { pressed: true, .. })
+}
+
+/// The top bar: "Back to grid", the name and chips at the left; the clock and exit at the right.
+fn top_bar(ui: &mut egui::Ui, rect: Rect, top: &TopInfo<'_>) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let inner = rect.shrink2(egui::vec2(space::MD, 0.0));
+    let clock = clock_now();
+    let clock_galley =
+        ui.painter()
+            .layout_no_wrap(clock, egui::FontId::monospace(text::BODY), color::TEXT);
+    let exit_w = theme::size::ICON_BUTTON;
+    let right_w = clock_galley.size().x + space::MD + exit_w;
+    let right = Rect::from_min_max(egui::pos2(inner.max.x - right_w, inner.min.y), inner.max);
+    let left = Rect::from_min_max(inner.min, egui::pos2(right.min.x - space::MD, inner.max.y));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(left)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = space::SM;
+            let back = theme::icon_label_button(
+                ui,
+                Icon::ChevronLeft,
+                i18n::t(Key::FsBack),
+                None,
+                theme::IconButtonTone::OnDark,
+            );
+            if back.clicked() {
+                msgs.push(Msg::ToggleFullscreen(top.slot));
+            }
+            ui.add_space(space::SM);
+            let chips = chip_list(top);
+            let chips_w: f32 = chips
+                .iter()
+                .map(|c| chip_width(ui, &c.text) + space::SM)
+                .sum();
+            let name_w = (ui.available_width() - chips_w).max(48.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                top.name.to_owned(),
+                theme::font(text::HEADING),
+                color::TEXT,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(name_w);
+            let galley = ui.painter().layout_job(job);
+            let (r, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+            ui.painter().galley(r.min, galley, color::TEXT);
+            for c in &chips {
+                chip(ui, c);
+            }
+        },
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(right)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = space::MD;
+            let (r, _) = ui.allocate_exact_size(clock_galley.size(), egui::Sense::hover());
+            ui.painter().galley(r.min, clock_galley, color::TEXT);
+            let tip = i18n::t(Key::FsExit);
+            if icons::button_on_dark(ui, Icon::ExitFullscreen, tip, true, false, exit_w).clicked() {
+                msgs.push(Msg::ToggleFullscreen(top.slot));
+            }
+        },
+    );
+    msgs
+}
+
+/// A chip of the top bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TopChip {
+    pub text: String,
+    pub fg: egui::Color32,
+    pub bg: egui::Color32,
+    /// A status dot before the text.
+    pub dot: Option<egui::Color32>,
+}
+
+/// The chips after the name: the state with its dot, the resolution when a picture shows, and
+/// REC with its timer while recording. Each says it in words; colour only supports it.
+pub fn chip_list(top: &TopInfo<'_>) -> Vec<TopChip> {
+    let mut out = vec![TopChip {
+        text: top.state.label().to_owned(),
+        fg: color::TEXT,
+        bg: color::SCRIM,
+        dot: Some(top.state.tone().color()),
+    }];
+    if let Some(res) = &top.resolution {
+        out.push(TopChip {
+            text: res.clone(),
+            fg: color::TEXT,
+            bg: color::SCRIM,
+            dot: None,
+        });
+    }
+    if let Some(elapsed) = top.recording {
+        out.push(TopChip {
+            text: format!("REC {}", i18n::record_elapsed(elapsed)),
+            fg: color::TEXT,
+            bg: color::RECORDING,
+            dot: None,
+        });
+    }
+    out
+}
+
+const CHIP_H: f32 = 24.0;
+const CHIP_PAD: f32 = 9.0;
+const CHIP_DOT: f32 = 7.0;
+
+fn chip_width(ui: &egui::Ui, label: &str) -> f32 {
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), color::TEXT);
+    g.size().x + 2.0 * CHIP_PAD + CHIP_DOT + space::XS
+}
+
+fn chip(ui: &mut egui::Ui, c: &TopChip) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(c.text.clone(), theme::font(text::CAPTION), c.fg);
+    let dot_w = if c.dot.is_some() {
+        CHIP_DOT + space::XS
+    } else {
+        0.0
+    };
+    let size = egui::vec2(galley.size().x + 2.0 * CHIP_PAD + dot_w, CHIP_H);
+    let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, egui::CornerRadius::same(radius::PILL), c.bg);
+    let mut x = r.min.x + CHIP_PAD;
+    if let Some(dot) = c.dot {
+        p.circle_filled(
+            egui::pos2(x + CHIP_DOT / 2.0, r.center().y),
+            CHIP_DOT / 2.0,
+            dot,
+        );
+        x += dot_w;
+    }
+    p.galley(
+        egui::pos2(x, r.center().y - galley.size().y / 2.0),
+        galley,
+        c.fg,
+    );
+}
+
+/// The tool bar pill at the bottom left. Returns its rect.
+fn tool_bar(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    area: Rect,
+    info: &ToolInfo<'_>,
+    msgs: &mut Vec<Msg>,
+    mem: &mut FullscreenMemory,
+) -> Rect {
+    let set = tools(info.can_talk, info.speaker, info.presets);
+    let gap = space::XS;
+    let rule_w = space::MD;
+    let n = set.len() as f32;
+    let w = n * TOOL + (n - 1.0).max(0.0) * gap + rule_w + 2.0 * space::SM;
+    let h = TOOL + 2.0 * space::SM;
+    let bar = Rect::from_min_size(
+        egui::pos2(area.min.x, area.center().y - h / 2.0),
+        egui::vec2(w, h),
+    );
+    ui.painter().rect_filled(
+        bar,
+        egui::CornerRadius::same(radius::POPUP),
+        color::FULLSCREEN_GLASS,
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink(space::SM))
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let id = info.id;
+            for t in set {
+                if t == Tool::Playback {
+                    let (r, _) = ui
+                        .allocate_exact_size(egui::vec2(rule_w - gap, TOOL), egui::Sense::hover());
+                    ui.painter().vline(
+                        r.center().x,
+                        (r.top() + 8.0)..=(r.bottom() - 8.0),
+                        egui::Stroke::new(1.0, color::FULLSCREEN_RULE),
+                    );
+                }
+                match t {
+                    Tool::Snapshot => {
+                        msgs.extend(super::snapshot::show_on_dark(ui, state, id, TOOL))
+                    }
+                    Tool::Record => msgs.extend(super::record::show_on_dark(ui, state, id, TOOL)),
+                    Tool::Mic => {
+                        if super::talk::button(ui, state, id, TOOL) {
+                            mem.mic = Some(id.clone());
+                        }
+                    }
+                    Tool::Speaker => {
+                        let (icon, tip, on) = match info.speaker {
+                            SpeakerButton::Mute => (Icon::Speaker, i18n::audio_mute(), true),
+                            SpeakerButton::Failed => (Icon::Warning, i18n::audio_failed(), true),
+                            _ => (Icon::SpeakerMuted, i18n::audio_unmute(), false),
+                        };
+                        if icons::button_on_dark(ui, icon, tip, true, on, TOOL).clicked() {
+                            msgs.push(Msg::ToggleAudio(id.clone()));
+                        }
+                    }
+                    Tool::Playback => {
+                        let tip = i18n::playback();
+                        if icons::button_on_dark(ui, Icon::Playback, tip, true, false, TOOL)
+                            .clicked()
+                        {
+                            let (day, day_start_unix) = super::playback::today_local();
+                            msgs.push(Msg::OpenPlayback {
+                                device: id.clone(),
+                                day,
+                                day_start_unix,
+                            });
+                        }
+                    }
+                    Tool::Schedule => {
+                        let tip = i18n::t(Key::FsSchedule);
+                        if icons::button_on_dark(ui, Icon::Calendar, tip, true, false, TOOL)
+                            .clicked()
+                        {
+                            msgs.push(Msg::OpenPresetSchedule(id.clone()));
+                        }
+                    }
+                }
+            }
+        },
+    );
+    bar
+}
+
+/// The filmstrip of the page's other cameras: a thumbnail of the last picture, a status dot and
+/// the name. A click opens that camera fullscreen. It scrolls sideways when it does not fit.
+fn filmstrip(ui: &mut egui::Ui, area: Rect, thumbs: &[Thumb]) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    if thumbs.is_empty() || area.width() < THUMB_W {
+        return msgs;
+    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            egui::ScrollArea::horizontal()
+                .id_salt("camdeck.fullscreen.filmstrip")
+                .max_width(area.width())
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::SM;
+                        for t in thumbs {
+                            if thumb(ui, t).clicked() {
+                                msgs.push(Msg::ToggleFullscreen(t.slot));
+                            }
+                        }
+                    });
+                });
+        },
+    );
+    msgs
+}
+
+fn thumb(ui: &mut egui::Ui, t: &Thumb) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(THUMB_W, THUMB_H), egui::Sense::click());
+    let a11y = format!("{}: {}", i18n::t(Key::FsOthers), t.name);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, a11y.clone()));
+    if !ui.is_rect_visible(r) {
+        return resp;
+    }
+    let p = ui.painter();
+    let rr = egui::CornerRadius::same(radius::CONTROL);
+    p.rect_filled(r, rr, color::BG_TILE);
+    match t.texture.filter(|(_, (w, h))| *w > 1 && *h > 1) {
+        Some((tex, (w, h))) => {
+            let fitted = tile::fit(r, w, h);
+            p.add(
+                egui::epaint::RectShape::filled(fitted, rr, color::IMAGE_TINT).with_texture(
+                    tex,
+                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                ),
+            );
+        }
+        None => icons::paint(
+            p,
+            Rect::from_center_size(r.center() - egui::vec2(0.0, 6.0), egui::vec2(20.0, 20.0)),
+            Icon::Video,
+            color::TEXT_FAINT,
+        ),
+    }
+    // Name bar along the bottom edge.
+    let bar = Rect::from_min_max(egui::pos2(r.min.x, r.max.y - 22.0), r.max);
+    p.rect_filled(
+        bar,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: radius::CONTROL,
+            se: radius::CONTROL,
+        },
+        color::SCRIM,
+    );
+    let dot = egui::pos2(bar.min.x + space::SM + 3.0, bar.center().y);
+    p.circle_filled(dot, 3.5, t.tone.color());
+    let name_x = dot.x + 3.5 + space::XS + 2.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        t.name.clone(),
+        theme::font(text::CAPTION),
+        color::TEXT,
+    );
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width((bar.max.x - space::SM - name_x).max(0.0));
+    let g = p.layout_job(job);
+    p.galley(
+        egui::pos2(name_x, bar.center().y - g.size().y / 2.0),
+        g,
+        color::TEXT,
+    );
+    let stroke = if resp.hovered() {
+        color::TEXT
+    } else {
+        color::BORDER
+    };
+    p.rect_stroke(
+        r,
+        rr,
+        egui::Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    resp.clone().on_hover_text(&t.name);
+    theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dev(n: usize) -> DeviceId {
+        DeviceId::lan(&format!("cam-{n}"))
+    }
+
+    #[test]
+    fn bars_hide_three_seconds_after_the_last_movement() {
+        let mut m = FullscreenMemory::default();
+        m.observe(10.0, Some(egui::pos2(5.0, 5.0)), false);
+        assert!(m.shown(12.9, false));
+        assert!(!m.shown(13.0, false), "hidden at 3 s");
+        assert!(m.shown(20.0, true), "a pinned bar stays");
+        // The same position is not movement.
+        m.observe(14.0, Some(egui::pos2(5.0, 5.0)), false);
+        assert!(!m.shown(14.0, false));
+        // Movement, a click or a key brings the bars back.
+        m.observe(15.0, Some(egui::pos2(6.0, 5.0)), false);
+        assert!(m.shown(15.0, false));
+        m.observe(30.0, Some(egui::pos2(6.0, 5.0)), true);
+        assert!(m.shown(32.0, false));
+        assert!((m.hides_in(32.0) - 1.0).abs() < 1e-9);
+        m.wake(100.0);
+        assert!(m.shown(102.0, false));
+    }
+
+    #[test]
+    fn opening_or_switching_shows_the_bars_and_drops_the_talk_hold() {
+        let mut m = FullscreenMemory::default();
+        m.track(Some(2), 50.0);
+        assert!(m.shown(52.0, false), "shown on open");
+        assert!(!m.shown(53.5, false));
+        m.mic = Some(dev(2));
+        m.track(Some(2), 60.0);
+        assert!(m.mic.is_none(), "the hold is per frame");
+        assert!(!m.shown(60.0, false), "the same slot does not wake");
+        m.track(Some(3), 70.0);
+        assert!(m.shown(71.0, false), "switching wakes");
+        m.track(None, 80.0);
+        m.track(Some(3), 90.0);
+        assert!(m.shown(91.0, false), "reopening wakes");
+    }
+
+    #[test]
+    fn parts_stack_top_tile_bottom() {
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 700.0));
+        let p = parts(area);
+        assert_eq!(p.top.height(), TOP_H);
+        assert_eq!(p.bottom.height(), BOTTOM_H);
+        assert_eq!(p.tile.min.y, TOP_H);
+        assert_eq!(p.tile.max.y, 700.0 - BOTTOM_H);
+        assert_eq!(p.tile.width(), 1200.0);
+        // A short window keeps half its height for the picture.
+        let short = parts(Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(800.0, 200.0),
+        ));
+        assert!((short.tile.height() - 100.0).abs() < 1e-3);
+        assert!(short.top.height() > 0.0 && short.bottom.height() > 0.0);
+    }
+
+    #[test]
+    fn filmstrip_lists_the_other_filled_slots_in_order() {
+        let slots = vec![Some(dev(0)), None, Some(dev(2)), Some(dev(3))];
+        assert_eq!(others(&slots, 2, |_| false), vec![(0, dev(0)), (3, dev(3))]);
+        assert_eq!(others(&slots, 0, |id| *id == dev(3)), vec![(2, dev(2))]);
+        assert!(others(&[Some(dev(0))], 0, |_| false).is_empty());
+    }
+
+    #[test]
+    fn tools_follow_what_the_camera_can_do() {
+        assert_eq!(
+            tools(false, SpeakerButton::Hidden, false),
+            vec![Tool::Snapshot, Tool::Record, Tool::Playback]
+        );
+        assert_eq!(
+            tools(true, SpeakerButton::Unmute, true),
+            vec![
+                Tool::Snapshot,
+                Tool::Record,
+                Tool::Mic,
+                Tool::Speaker,
+                Tool::Playback,
+                Tool::Schedule
+            ]
+        );
+    }
+
+    #[test]
+    fn clock_pads_to_two_digits() {
+        assert_eq!(clock_text(7, 5, 9), "07:05:09");
+        assert_eq!(clock_text(23, 59, 0), "23:59:00");
+    }
+
+    #[test]
+    fn chips_say_state_resolution_and_rec_in_words() {
+        let top = TopInfo {
+            slot: 0,
+            name: "Gate",
+            state: TileState::Live,
+            resolution: Some("1080p".into()),
+            recording: Some(Duration::from_secs(75)),
+        };
+        let chips = chip_list(&top);
+        assert_eq!(chips.len(), 3);
+        assert_eq!(chips[0].text, TileState::Live.label());
+        assert!(chips[0].dot.is_some(), "the state has a dot and a word");
+        assert_eq!(chips[1].text, "1080p");
+        assert!(chips[2].text.starts_with("REC "));
+        let bare = TopInfo {
+            resolution: None,
+            recording: None,
+            ..top
+        };
+        assert_eq!(chip_list(&bare).len(), 1);
+    }
+
+    /// Renders the bars once with the given state and returns the messages and the a11y labels.
+    fn render(
+        state: &AppState,
+        id: &DeviceId,
+        click: Option<egui::Pos2>,
+        thumbs: &[Thumb],
+    ) -> (Vec<Msg>, Vec<String>) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        let p = parts(area);
+        let mut mem = FullscreenMemory::default();
+        let mut msgs = Vec::new();
+        let mut labels = Vec::new();
+        let frames: Vec<Vec<egui::Event>> = match click {
+            Some(pos) => vec![
+                vec![egui::Event::PointerMoved(pos)],
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ],
+            None => vec![vec![egui::Event::PointerMoved(egui::pos2(600.0, 300.0))]],
+        };
+        for events in frames {
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let top = TopInfo {
+                    slot: 1,
+                    name: "Gate",
+                    state: TileState::Live,
+                    resolution: Some("1080p".into()),
+                    recording: None,
+                };
+                let tool = ToolInfo {
+                    id,
+                    can_talk: false,
+                    speaker: SpeakerButton::Hidden,
+                    presets: true,
+                };
+                msgs.extend(show(ui, state, p, &top, &tool, thumbs, &mut mem));
+            });
+            out.textures_delta.clear();
+            labels = out
+                .platform_output
+                .accesskit_update
+                .map(|u| {
+                    u.nodes
+                        .iter()
+                        .filter_map(|(_, n)| n.label().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        (msgs, labels)
+    }
+
+    #[test]
+    fn bars_offer_back_exit_tools_and_the_filmstrip() {
+        let (a, b) = (dev(0), dev(1));
+        let state = super::super::shell::tests::state_with(&[(&a, "Gate"), (&b, "Shed")], false);
+        let thumbs = vec![Thumb {
+            slot: 0,
+            id: b.clone(),
+            name: "Shed".into(),
+            tone: tile::Tone::Offline,
+            texture: None,
+        }];
+        let (_, labels) = render(&state, &a, None, &thumbs);
+        for want in [
+            i18n::t(Key::FsBack),
+            i18n::t(Key::FsExit),
+            i18n::playback(),
+            i18n::t(Key::FsSchedule),
+        ] {
+            assert!(labels.iter().any(|l| l == want), "{want} in {labels:?}");
+        }
+        let film = format!("{}: Shed", i18n::t(Key::FsOthers));
+        assert!(labels.contains(&film), "{labels:?}");
+    }
+
+    #[test]
+    fn back_button_leaves_fullscreen() {
+        let a = dev(0);
+        let state = super::super::shell::tests::state_with(&[(&a, "Gate")], false);
+        let p = parts(Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 720.0),
+        ));
+        // The back button is the first thing in the top bar.
+        let at = egui::pos2(p.top.min.x + space::MD + 20.0, p.top.center().y);
+        let (msgs, _) = render(&state, &a, Some(at), &[]);
+        assert!(
+            msgs.iter().any(|m| matches!(m, Msg::ToggleFullscreen(1))),
+            "{msgs:?}"
+        );
+    }
+}

@@ -12,15 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (outlined when off, filled when on, announced as a check box), **Refresh** to reconnect the
   cameras on the page that are not live, and **Fullscreen** for the selected camera.
 - Shortcuts: `Ctrl+E` turns Eco mode on or off and `Ctrl+K` opens the camera list with the focus
-  in its search. Pressing the right stick on a gamepad turns Eco mode on or off (remappable).
+  in its search.
 - The camera list has a **Your home** title, a `Ctrl K` key cap in the search box and a
-  full-width **Add camera** button at the bottom.
+  full-width cream **Add camera** button at the bottom.
+- Camera groups: right-click a camera in the list (or `Shift+F10`) and choose **Set group…**.
+  The list shows cameras without a group first, then each group under a foldable header with
+  its count; a search opens every group. The group is saved per camera in `config.toml`.
+- Fullscreen view: a top bar (Back to grid, name, state, clock), a tool bar and a filmstrip of
+  the page's other cameras (last picture, click to switch). The bars hide after 3 seconds
+  without mouse movement and come back with it. Peeper remembers the open fullscreen camera.
 
 ### Changed
 - The main window follows the Hearth mockup more closely: a house mark at the top of the rail,
   a state circle on failed and offline tiles, and a moon with a moving bar while a battery
-  camera wakes up. When a selected tile also shows an alarm border, the selection ring moves
-  inside it so both stay visible.
+  camera wakes up. The alarm border follows the tile's rounded corners. When a selected tile
+  also shows an alarm border, the selection ring moves inside it so both stay visible.
 
 ## [0.3.0] - 2026-12-04
 

@@ -211,6 +211,11 @@ The main window shows your cameras as tiles.
   Drag a camera onto a tile, or use **Add** from the cloud list. The list is titled **Your
   home**; press `Ctrl+K` to open it and jump to its search (the `Ctrl K` key cap in the search
   box is the reminder). **Add camera** sits at the bottom of the list as well as in the rail.
+- **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
+  **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
+  leave it empty to remove the group. The list shows cameras without a group first, then each
+  group under a header with its count. Click a header (or press `Enter` or `Space` on it) to
+  fold or open it. A search opens every group and shows only the matches.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -219,7 +224,12 @@ The main window shows your cameras as tiles.
   - **Fullscreen** shows the selected camera full screen (or the first one if none is
     selected); click it again to leave.
 - **Fullscreen.** Double-click a tile (**Fullscreen (double-click)**). Press `Esc` to leave
-  (**Exit fullscreen (Esc)**).
+  (**Exit fullscreen (Esc)**), or click **Back to grid**. The fullscreen view has a top bar with
+  the camera's name, state and a clock, and a bottom strip with snapshot, record, talk, speaker,
+  playback and preset schedule buttons (those the camera supports) and a filmstrip of the
+  page's other cameras. Click a thumbnail to switch camera. The thumbnails show each camera's
+  last picture, not live video. The bars hide after 3 seconds without mouse movement or a key
+  press and come back when you move the mouse.
 - **Remove a camera from a tile:** **Remove from grid**.
 - **Window.** Peeper has its own title bar. Turn on **Use system title bar** in Settings to
   get the standard Windows one. Dialogs and the Notification Center open in their own floating
@@ -447,7 +457,6 @@ Default buttons (Xbox naming):
 | **Cycle grid** | Select |
 | **Previous** / **Next** | Left bumper / right bumper |
 | **Up**, **Down**, **Left**, **Right** | D-pad |
-| **Eco mode** | Press the right stick |
 
 The left stick pans and tilts, the right stick moves the zoom, and the triggers (LT/RT or
 L2/R2) zoom. Hold the preset button and press a D-pad direction to recall preset 1 to 4
@@ -536,7 +545,7 @@ some cameras to **Motion**.
 
 Eco mode uses as little CPU, graphics and network as Peeper can while alarms keep arriving.
 Turn it on in **Settings > Advanced > Eco mode**, with the leaf button in the grid header, with
-`Ctrl+E`, or by pressing the right stick on a gamepad. While it is on, a small **Eco** badge
+or with `Ctrl+E`. While it is on, a small **Eco** badge
 shows in the title bar; click it to turn Eco mode off again. It applies at once, with no restart.
 
 | What changes | Notes |

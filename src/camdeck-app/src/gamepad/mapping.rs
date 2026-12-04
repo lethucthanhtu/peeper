@@ -21,12 +21,10 @@ pub enum Action {
     Down,
     Left,
     Right,
-    /// Turns Eco mode on or off (ADR-0035), like the leaf in the content header.
-    Eco,
 }
 
 impl Action {
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 12] = [
         Action::Fullscreen,
         Action::Back,
         Action::Snapshot,
@@ -39,7 +37,6 @@ impl Action {
         Action::Down,
         Action::Left,
         Action::Right,
-        Action::Eco,
     ];
 
     /// The stable name saved in `config.toml`.
@@ -57,7 +54,6 @@ impl Action {
             Action::Down => "down",
             Action::Left => "left",
             Action::Right => "right",
-            Action::Eco => "eco",
         }
     }
 
@@ -79,7 +75,6 @@ impl Action {
             Action::Down => PadButton::DPadDown,
             Action::Left => PadButton::DPadLeft,
             Action::Right => PadButton::DPadRight,
-            Action::Eco => PadButton::RightStick,
         }
     }
 
@@ -177,7 +172,6 @@ mod tests {
         assert_eq!(b.action(PadButton::LeftBumper), Some(Action::Prev));
         assert_eq!(b.action(PadButton::RightBumper), Some(Action::Next));
         assert_eq!(b.action(PadButton::DPadLeft), Some(Action::Left));
-        assert_eq!(b.action(PadButton::RightStick), Some(Action::Eco));
         assert_eq!(b.action(PadButton::LeftStick), None);
         assert!(b.to_config().is_empty());
     }
@@ -188,9 +182,9 @@ mod tests {
         b.bind(Action::Snapshot, PadButton::South);
         assert_eq!(b.button(Action::Snapshot), PadButton::South);
         assert_eq!(b.button(Action::Fullscreen), PadButton::West);
-        b.bind(Action::More, PadButton::LeftStick);
+        b.bind(Action::More, PadButton::RightStick);
         assert_eq!(b.action(PadButton::Start), None);
-        assert_eq!(b.action(PadButton::LeftStick), Some(Action::More));
+        assert_eq!(b.action(PadButton::RightStick), Some(Action::More));
     }
 
     #[test]

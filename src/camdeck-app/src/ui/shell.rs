@@ -30,6 +30,64 @@ pub struct ListState {
     pub query: String,
     /// Set by Ctrl+K: the search box takes the focus on the next frame.
     pub focus_search: bool,
+    /// The groups folded shut, by lower-case name. Kept for the session only.
+    pub collapsed: HashSet<String>,
+}
+
+/// Height of a group header in the camera list.
+pub const GROUP_H: f32 = 28.0;
+
+/// One line of the camera list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListEntry {
+    /// A group header: its name as spelt, the cameras it shows and whether it is open.
+    Group {
+        name: String,
+        count: usize,
+        open: bool,
+    },
+    /// A camera row.
+    Camera(DeviceId),
+}
+
+/// The lines of the camera list (ADR-0035). Cameras without a group come first, under no header,
+/// then each group in name order under a foldable header with its count. While `query` is set,
+/// every group is open, a group shows only when one of its cameras matches, and its count is the
+/// number of matches. `cams` is the list order of the cameras that are not hidden.
+pub fn list_entries(
+    state: &AppState,
+    cams: &[DeviceId],
+    query: &str,
+    collapsed: &HashSet<String>,
+) -> Vec<ListEntry> {
+    let searching = !query.trim().is_empty();
+    let hit = |id: &&DeviceId| matches_query(&state.display_name(id), query);
+    let mut out: Vec<ListEntry> = cams
+        .iter()
+        .filter(|id| state.group(id).is_none())
+        .filter(hit)
+        .map(|id| ListEntry::Camera(id.clone()))
+        .collect();
+    for name in state.group_names() {
+        let members: Vec<&DeviceId> = cams
+            .iter()
+            .filter(|id| state.group(id) == Some(name.as_str()))
+            .filter(hit)
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let open = searching || !collapsed.contains(&name.to_lowercase());
+        out.push(ListEntry::Group {
+            name,
+            count: members.len(),
+            open,
+        });
+        if open {
+            out.extend(members.into_iter().map(|id| ListEntry::Camera(id.clone())));
+        }
+    }
+    out
 }
 
 /// Global shortcuts of the main window (ADR-0035): Ctrl+E turns Eco mode on or off, Ctrl+K opens
@@ -381,12 +439,25 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
+            let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
             let mut shown = 0;
-            for cam in &cams {
-                let name = state.display_name(&cam.id);
-                if !matches_query(&name, &ls.query) {
+            for entry in list_entries(state, &ids, &ls.query, &ls.collapsed) {
+                let id = match entry {
+                    ListEntry::Group { name, count, open } => {
+                        if group_header(ui, &name, count, open).clicked() {
+                            let low = name.to_lowercase();
+                            if !ls.collapsed.remove(&low) {
+                                ls.collapsed.insert(low);
+                            }
+                        }
+                        continue;
+                    }
+                    ListEntry::Camera(id) => id,
+                };
+                let Some(cam) = state.camera(&id) else {
                     continue;
-                }
+                };
+                let name = state.display_name(&cam.id);
                 shown += 1;
                 let page = page_of(&state.layout, &cam.id);
                 let is_selected = match &state.playback {
@@ -401,6 +472,22 @@ pub fn list(
                     tile_state,
                     is_selected,
                     page.is_some(),
+                );
+                // Right click, or Shift+F10 on a focused row, offers "Set group".
+                let keyboard_menu = row.has_focus()
+                    && ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
+                if keyboard_menu {
+                    msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
+                }
+                super::menu::list(
+                    egui::Popup::context_menu(&row),
+                    ui.ctx(),
+                    ("camdeck.list.row", &cam.id),
+                    |ui| {
+                        if ui.button(i18n::t(Key::ListSetGroup)).clicked() {
+                            msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
+                        }
+                    },
                 );
                 if row.clicked() {
                     *selected = Some(cam.id.clone());
@@ -443,7 +530,7 @@ pub fn list(
             CameraSettingValue::DefenceMode(next_defence_mode(mode)),
         )));
     }
-    // The mockup's `.sf` footer: a line, then the full-width primary Add camera button.
+    // The mockup's `.sf` footer: a line, then the full-width cream Add camera button.
     let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(line, 0.0, p.border);
     ui.add_space(space::MD - space::XS);
@@ -484,46 +571,78 @@ fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
         .galley(cap.center() - galley.size() / 2.0, galley, p.text_muted);
 }
 
-/// The full-width primary "+ Add camera" button at the foot of the list.
+/// The full-width cream (secondary) "+ Add camera" button at the foot of the list, as the mockup's
+/// `.btn.sec` (ADR-0035).
 fn add_button(ui: &mut egui::Ui) -> egui::Response {
-    let label = i18n::add_camera();
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::DIALOG_BUTTON_H), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if ui.is_rect_visible(rect) {
-        let pal = theme::palette();
-        let painter = ui.painter();
-        let r = egui::CornerRadius::same(radius::CONTROL);
-        let fill = if resp.hovered() {
-            pal.accent_fill_hover
-        } else {
-            pal.accent_fill
-        };
-        painter.rect_filled(rect, r, fill);
-        let galley =
-            painter.layout_no_wrap(label.to_owned(), theme::font(text::BODY), pal.on_accent);
-        let icon = 14.0;
-        let total = icon + space::SM + galley.size().x;
-        let left = rect.center().x - total / 2.0;
-        icons::paint(
-            painter,
-            egui::Rect::from_center_size(
-                egui::pos2(left + icon / 2.0, rect.center().y),
-                egui::vec2(icon, icon),
-            ),
-            Icon::Plus,
-            pal.on_accent,
-        );
-        painter.galley(
-            egui::pos2(
-                left + icon + space::SM,
-                rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            pal.on_accent,
-        );
-        theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    theme::icon_label_button(
+        ui,
+        Icon::Plus,
+        i18n::add_camera(),
+        Some(w),
+        theme::IconButtonTone::Cream,
+    )
+}
+
+/// A group header in the camera list: a chevron, the group name in capitals and its count. It is
+/// one Tab stop; a click, Enter or Space folds or opens the group.
+fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, GROUP_H), Sense::click());
+    let a11y = i18n::list_group_a11y(name, count, open);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, a11y.clone()));
+    if !ui.is_rect_visible(rect) {
+        return resp;
     }
+    let pal = theme::palette();
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(
+            rect,
+            egui::CornerRadius::same(radius::CONTROL),
+            pal.bg_hover,
+        );
+    }
+    let cy = rect.center().y;
+    icons::paint(
+        p,
+        egui::Rect::from_center_size(egui::pos2(rect.left() + 12.0, cy), egui::vec2(12.0, 12.0)),
+        if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        pal.text_muted,
+    );
+    let count_galley = p.layout_no_wrap(
+        count.to_string(),
+        theme::font(text::CAPTION),
+        pal.text_muted,
+    );
+    let count_x = rect.right() - 8.0 - count_galley.size().x;
+    p.galley(
+        egui::pos2(count_x, cy - count_galley.size().y / 2.0),
+        count_galley,
+        pal.text_muted,
+    );
+    let name_left = rect.left() + 24.0;
+    let mut job = egui::text::LayoutJob::single_section(
+        name.to_uppercase(),
+        egui::TextFormat {
+            font_id: theme::font(text::CAPTION),
+            color: pal.text_muted,
+            extra_letter_spacing: 0.6,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((count_x - 8.0 - name_left).max(0.0));
+    let galley = p.layout_job(job);
+    p.galley(
+        egui::pos2(name_left, cy - galley.size().y / 2.0),
+        galley,
+        pal.text_muted,
+    );
+    theme::paint_focus_ring(ui, &resp, radius::CONTROL);
     resp
 }
 
@@ -1435,6 +1554,93 @@ pub(crate) mod tests {
         assert!(add.bottom() <= list_rect().bottom(), "inside the list");
         let msgs = enter_on(6, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
+    }
+
+    /// Cameras Alpha (no group), Bep and Khach (Trong nha) and San (Ngoai troi), all fake.
+    fn grouped_state() -> (AppState, [DeviceId; 4]) {
+        let ids = [1, 2, 3, 4].map(|n| DeviceId::lan(&format!("cam-{n}")));
+        let mut st = state_with(
+            &[
+                (&ids[0], "Alpha"),
+                (&ids[1], "Bep"),
+                (&ids[2], "Khach"),
+                (&ids[3], "San"),
+            ],
+            false,
+        );
+        st.groups.insert(ids[1].clone(), "Trong nhà".into());
+        st.groups.insert(ids[2].clone(), "Trong nhà".into());
+        st.groups.insert(ids[3].clone(), "Ngoài trời".into());
+        (st, ids)
+    }
+
+    #[test]
+    fn the_list_puts_ungrouped_cameras_first_then_each_group_with_its_count() {
+        let (st, [a, b, c, d]) = grouped_state();
+        let cams = vec![a.clone(), b.clone(), c.clone(), d.clone()];
+        let group = |name: &str, count, open| ListEntry::Group {
+            name: name.into(),
+            count,
+            open,
+        };
+        assert_eq!(
+            list_entries(&st, &cams, "", &HashSet::new()),
+            vec![
+                ListEntry::Camera(a.clone()),
+                group("Ngoài trời", 1, true),
+                ListEntry::Camera(d.clone()),
+                group("Trong nhà", 2, true),
+                ListEntry::Camera(b.clone()),
+                ListEntry::Camera(c.clone()),
+            ]
+        );
+        // A folded group keeps its header and count but hides its cameras.
+        let folded: HashSet<String> = ["trong nhà".to_owned()].into();
+        assert_eq!(
+            list_entries(&st, &cams, "", &folded),
+            vec![
+                ListEntry::Camera(a.clone()),
+                group("Ngoài trời", 1, true),
+                ListEntry::Camera(d.clone()),
+                group("Trong nhà", 2, false),
+            ]
+        );
+        // A search opens every group, counts the matches and drops groups without one.
+        assert_eq!(
+            list_entries(&st, &cams, "khach", &folded),
+            vec![group("Trong nhà", 1, true), ListEntry::Camera(c.clone())]
+        );
+        // Without groups there are no headers at all.
+        let plain = state_with(&[(&a, "Alpha"), (&b, "Bep")], false);
+        assert_eq!(
+            list_entries(&plain, &[a.clone(), b.clone()], "", &HashSet::new()),
+            vec![ListEntry::Camera(a), ListEntry::Camera(b)]
+        );
+    }
+
+    #[test]
+    fn a_group_header_is_one_tab_stop_that_folds_and_opens_by_keyboard() {
+        let (st, _) = grouped_state();
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let open = d.tab_walk(&mut run, 20).len();
+        // Stops: search, Alpha, the "Ngoài trời" header, San, then the "Trong nhà" header.
+        let _ = enter_on(5, &mut run, &got);
+        assert!(ls.borrow().collapsed.contains("trong nhà"), "folded");
+        d.settle(&mut run);
+        assert_eq!(
+            d.tab_walk(&mut run, 20).len(),
+            open - 2,
+            "its two rows are gone"
+        );
+        let _ = enter_on(5, &mut run, &got);
+        assert!(ls.borrow().collapsed.is_empty(), "opened again");
     }
 
     #[test]

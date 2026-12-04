@@ -11,6 +11,7 @@ pub mod clip_export;
 pub mod detect_overlay;
 pub mod detection_area;
 pub mod device_sheet;
+pub mod fullscreen;
 pub mod grid;
 pub mod icons;
 pub mod import;
@@ -109,6 +110,32 @@ impl PresetNameState {
     }
 }
 
+/// The camera group dialog: which camera it was loaded for and the typed group name.
+#[derive(Default, Debug)]
+pub struct CameraGroupState {
+    device: Option<DeviceId>,
+    pub buf: String,
+    focus_first: bool,
+}
+
+impl CameraGroupState {
+    /// Fills the field with the camera's current group the first time the dialog shows it.
+    pub fn load(&mut self, device: &DeviceId, current: Option<&str>) {
+        if self.device.as_ref() == Some(device) {
+            return;
+        }
+        self.device = Some(device.clone());
+        self.buf = current.unwrap_or_default().to_owned();
+        self.focus_first = true;
+    }
+
+    pub fn clear(&mut self) {
+        self.device = None;
+        self.buf.clear();
+        self.focus_first = false;
+    }
+}
+
 /// Typed transient state for all dialogs, owned by the app.
 #[derive(Default)]
 pub struct DialogsState {
@@ -120,6 +147,7 @@ pub struct DialogsState {
     pub import: import::ImportState,
     pub verify_code: VerifyCodeState,
     pub preset_name: PresetNameState,
+    pub camera_group: CameraGroupState,
     pub preset_schedule: crate::preset_schedule::ScheduleEditorState,
 }
 
@@ -136,6 +164,7 @@ impl DialogsState {
         match self.last_open.take() {
             Some(Dialog::VerifyCode(_)) => self.verify_code.clear(),
             Some(Dialog::PresetSchedule(_)) => self.preset_schedule.clear(),
+            Some(Dialog::CameraGroup(_)) => self.camera_group.clear(),
             _ => {}
         }
         if let Some(d) = current {
@@ -149,6 +178,7 @@ impl DialogsState {
                 Dialog::SavePreset { .. } => self.preset_name.reset(""),
                 Dialog::RenamePreset { initial, .. } => self.preset_name.reset(initial),
                 Dialog::PresetSchedule(_) => self.preset_schedule.clear(),
+                Dialog::CameraGroup(_) => self.camera_group.clear(),
             }
         }
         self.last_open = current.cloned();
@@ -507,6 +537,10 @@ pub fn draw(
                 &mut overlay,
             ));
         });
+    // The fullscreen tool bar's talk button holds the mic like the tile's own.
+    if let Some(id) = ui_state.grid.fullscreen.mic.take() {
+        talk_held = Some(id);
+    }
     let held = talk::effective(talk_held, focused, state.playback.is_some());
     msgs.extend(talk::hold_msg(state, held));
     let grid = &ui_state.grid;
@@ -1136,6 +1170,80 @@ fn preset_name_footer(
     msgs
 }
 
+/// The camera group dialog body: the camera's name, the group field and a pick list of the groups
+/// already in use (hidden when there are none). Returns `(field_enter, popup_was_open)`.
+fn camera_group_body(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    device: &DeviceId,
+    names: &[String],
+    mem: &mut CameraGroupState,
+) -> (bool, bool) {
+    let pal = theme::palette();
+    let popup_was_open = egui::Popup::is_any_open(ui.ctx());
+    ui.label(
+        RichText::new(state.display_name(device))
+            .font(theme::font(text::BODY))
+            .color(pal.text)
+            .strong(),
+    );
+    ui.add_space(space::SM);
+    let edit = ui.add(
+        egui::TextEdit::singleline(&mut mem.buf)
+            .hint_text(i18n::t(Key::GroupHint))
+            .char_limit(crate::state::GROUP_MAX_CHARS)
+            .desired_width(f32::INFINITY),
+    );
+    theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
+    let field_enter = theme::text_edit_enter(ui, &edit);
+    if !names.is_empty() {
+        ui.add_space(space::SM);
+        egui::ComboBox::from_id_salt("camdeck.camera_group.pick")
+            .selected_text(i18n::t(Key::GroupPick))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for name in names {
+                    let current = mem.buf.trim().to_lowercase() == name.to_lowercase();
+                    if ui.selectable_label(current, name).clicked() {
+                        mem.buf.clone_from(name);
+                    }
+                }
+            });
+    }
+    ui.add_space(space::SM);
+    ui.label(
+        RichText::new(i18n::t(Key::GroupNote))
+            .font(theme::font(text::CAPTION))
+            .color(pal.text_muted),
+    );
+    (field_enter, popup_was_open)
+}
+
+fn camera_group_footer(
+    ui: &mut egui::Ui,
+    device: &DeviceId,
+    mem: &mut CameraGroupState,
+    field_enter: bool,
+    popup_was_open: bool,
+) -> Vec<Msg> {
+    let actions = [
+        theme::DialogAction::ghost(i18n::cancel()),
+        theme::DialogAction::primary(i18n::t(Key::Save)),
+    ];
+    let clicked = theme::dialog_actions(ui, &actions);
+    let enter = theme::dialog_enter(ui, field_enter, popup_was_open);
+    if clicked == Some(0) {
+        mem.clear();
+        vec![Msg::CloseDialog]
+    } else if clicked == Some(1) || enter {
+        let group = std::mem::take(&mut mem.buf);
+        mem.clear();
+        vec![Msg::SetCameraGroup(device.clone(), group)]
+    } else {
+        Vec::new()
+    }
+}
+
 fn dialog(
     ctx: &egui::Context,
     state: &AppState,
@@ -1232,6 +1340,15 @@ fn dialog(
         .default_size(500.0, 440.0)
         .min_size(400.0, 320.0)
         .resizable(true),
+        Dialog::CameraGroup(_) => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "camera_group")),
+            "camera_group",
+            i18n::t(Key::GroupDialogTitle),
+        )
+        .widths(320.0, 400.0)
+        .default_size(380.0, 240.0)
+        .min_size(320.0, 200.0)
+        .resizable(false),
     };
 
     let closed = match &which {
@@ -1386,6 +1503,24 @@ fn dialog(
             }
             out.closed
         }
+        Dialog::CameraGroup(device) => {
+            dialogs_state.camera_group.load(device, state.group(device));
+            let names = state.group_names();
+            let out = modal::show_window(
+                ctx,
+                popups,
+                spec,
+                &mut dialogs_state.camera_group,
+                |ui, mem| camera_group_body(ui, state, device, &names, mem),
+                |ui, mem, (field_enter, popup_was_open)| {
+                    camera_group_footer(ui, device, mem, field_enter, popup_was_open)
+                },
+            );
+            if let Some(m) = out.value {
+                msgs.extend(m);
+            }
+            out.closed
+        }
     };
     if closed {
         if matches!(which, Dialog::VerifyCode(_)) {
@@ -1399,6 +1534,65 @@ fn dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn group_dialog_texts(names: &[String]) -> Vec<String> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let id = DeviceId::lan("cam-1");
+        let st = shell::tests::state_with(&[(&id, "Gate")], false);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = CameraGroupState::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = camera_group_body(ui, &st, &id, names, &mut mem);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for c in &out.shapes {
+            collect(&c.shape, &mut texts);
+        }
+        texts
+    }
+
+    #[test]
+    fn the_group_dialog_offers_existing_groups_only_when_there_are_some() {
+        let pick = i18n::t(Key::GroupPick).to_owned();
+        assert!(
+            !group_dialog_texts(&[]).contains(&pick),
+            "no groups: no picker"
+        );
+        assert!(
+            group_dialog_texts(&["Trong nhà".into()]).contains(&pick),
+            "the picker shows with a group"
+        );
+    }
+
+    #[test]
+    fn saving_the_group_dialog_sends_the_typed_group_and_clears_it() {
+        let id = DeviceId::lan("cam-1");
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = CameraGroupState {
+            buf: "Ngoài trời".into(),
+            ..Default::default()
+        };
+        let mut msgs = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // Enter in the field saves, like the Save button.
+            msgs = camera_group_footer(ui, &id, &mut mem, true, false);
+        });
+        out.textures_delta.clear();
+        assert!(
+            matches!(msgs.as_slice(), [Msg::SetCameraGroup(d, g)] if *d == id && g == "Ngoài trời"),
+            "{msgs:?}"
+        );
+        assert!(mem.buf.is_empty(), "the buffer is cleared");
+    }
 
     #[test]
     fn page_steps_walk_to_the_target() {

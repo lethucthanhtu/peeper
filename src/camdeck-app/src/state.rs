@@ -50,6 +50,23 @@ pub struct CameraView {
     pub needs_secret: bool,
 }
 
+/// Longest group name kept, in characters.
+pub const GROUP_MAX_CHARS: usize = 32;
+
+/// A group name as saved: inner runs of blanks folded to one space, trimmed, at most
+/// [`GROUP_MAX_CHARS`] characters. `None` when nothing is left (no group).
+pub fn clean_group(raw: &str) -> Option<String> {
+    let g: String = raw
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(GROUP_MAX_CHARS)
+        .collect();
+    let g = g.trim_end().to_owned();
+    (!g.is_empty()).then_some(g)
+}
+
 impl From<CameraConfig> for CameraView {
     fn from(c: CameraConfig) -> Self {
         CameraView {
@@ -82,6 +99,8 @@ impl From<&CameraView> for CameraConfig {
             main_path: v.main_path.clone(),
             sub_path: v.sub_path.clone(),
             needs_secret: v.needs_secret,
+            // A view does not carry the group; `AppState::to_config` fills it in.
+            group: String::new(),
         }
     }
 }
@@ -118,6 +137,8 @@ pub enum Dialog {
         initial: String,
     },
     PresetSchedule(DeviceId),
+    /// The list group (room) of one camera.
+    CameraGroup(DeviceId),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -373,6 +394,11 @@ pub enum Msg {
     AddCamera(CameraConfig),
     EditCamera(CameraConfig),
     RemoveCamera(DeviceId),
+    /// Opens the small dialog that files a camera under a list group.
+    OpenCameraGroup(DeviceId),
+    /// Files a camera under a list group; a blank name takes it out of every group. Closes the
+    /// group dialog.
+    SetCameraGroup(DeviceId, String),
     ImportCameras(Vec<CameraConfig>, ImportDone),
     SetGrid(Grid),
     AssignTile {
@@ -724,6 +750,9 @@ pub enum UpdateStatus {
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub cameras: Vec<CameraView>,
+    /// The list group (room) of each camera that has one; saved as `[[camera]] group`. Kept
+    /// apart from [`CameraView`] so editing a camera's connection never loses it.
+    pub groups: HashMap<DeviceId, String>,
     pub layout: Layout,
     /// Current page of `layout.pages`.
     pub page: usize,
@@ -769,6 +798,11 @@ impl AppState {
                 .iter()
                 .cloned()
                 .map(CameraView::from)
+                .collect(),
+            groups: config
+                .camera
+                .iter()
+                .filter_map(|c| clean_group(&c.group).map(|g| (c.id.clone(), g)))
                 .collect(),
             layout,
             page: 0,
@@ -829,11 +863,32 @@ impl AppState {
         s
     }
 
+    /// The list group of a camera, if it has one.
+    pub fn group(&self, id: &DeviceId) -> Option<&str> {
+        self.groups.get(id).map(String::as_str)
+    }
+
+    /// Every group in use, each once, sorted for the group picker.
+    pub fn group_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.groups.values().cloned().collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup();
+        names
+    }
+
     /// The config to save for `Effect::SaveConfig`.
     pub fn to_config(&self) -> Config {
         let mut c = Config {
             log_level: self.settings.log_level.clone(),
-            camera: self.cameras.iter().map(CameraConfig::from).collect(),
+            camera: self
+                .cameras
+                .iter()
+                .map(|v| {
+                    let mut c = CameraConfig::from(v);
+                    c.group = self.group(&v.id).unwrap_or_default().to_owned();
+                    c
+                })
+                .collect(),
             bridges: self.settings.bridges.clone(),
             ..Config::default()
         };
@@ -1146,6 +1201,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::AddCamera(cam) => {
             let id = cam.id.clone();
             let existed = state.camera(&id).is_some();
+            if let Some(g) = clean_group(&cam.group) {
+                state.groups.insert(id.clone(), g);
+            }
             state.cameras.retain(|c| c.id != id);
             state.cameras.push(cam.into());
             state.place(id.clone());
@@ -1180,11 +1238,44 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Effect::StartTile(id),
             ]
         }
+        Msg::OpenCameraGroup(id) => {
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            state.notifications.open = false;
+            open(state, Dialog::CameraGroup(id))
+        }
+        Msg::SetCameraGroup(id, group) => {
+            if matches!(state.dialogs.open, Some(Dialog::CameraGroup(_))) {
+                state.dialogs.open = None;
+            }
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            // A group already in use under another case is joined as it is spelt.
+            let group = clean_group(&group).map(|g| {
+                let low = g.to_lowercase();
+                state
+                    .groups
+                    .iter()
+                    .find(|(other, name)| **other != id && name.to_lowercase() == low)
+                    .map_or(g, |(_, name)| name.clone())
+            });
+            if state.groups.get(&id) == group.as_ref() {
+                return Vec::new();
+            }
+            match group {
+                Some(g) => state.groups.insert(id, g),
+                None => state.groups.remove(&id),
+            };
+            vec![Effect::SaveConfig]
+        }
         Msg::RemoveCamera(id) => {
             if state.camera(&id).is_none() {
                 return Vec::new();
             }
             state.cameras.retain(|c| c.id != id);
+            state.groups.remove(&id);
             for slot in state.layout.pages.iter_mut().flatten() {
                 if slot.as_ref() == Some(&id) {
                     *slot = None;
@@ -1203,7 +1294,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.live_quality.remove(id.as_str());
             state.settings.preset_schedules.remove(id.as_str());
             state.preset_scheduler.forget(&id);
-            if matches!(&state.dialogs.open, Some(Dialog::PresetSchedule(d)) if d == &id) {
+            if matches!(
+                &state.dialogs.open,
+                Some(Dialog::PresetSchedule(d) | Dialog::CameraGroup(d)) if d == &id
+            ) {
                 state.dialogs.open = None;
             }
             state.recordings.remove(&id);
@@ -1234,6 +1328,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     continue;
                 }
                 let id = cam.id.clone();
+                if let Some(g) = clean_group(&cam.group) {
+                    state.groups.insert(id.clone(), g);
+                }
                 state.cameras.push(cam.into());
                 state.place(id.clone());
                 fx.push(Effect::StartTile(id));
@@ -3047,6 +3144,105 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::PlaybackStop]));
         assert!(st.playback.is_none());
         assert!(update(&mut st, Msg::ClosePlayback).is_empty());
+    }
+
+    #[test]
+    fn a_group_name_is_trimmed_folded_and_capped_and_blank_means_none() {
+        assert_eq!(clean_group("  Trong   nhà 	"), Some("Trong nhà".into()));
+        assert_eq!(clean_group(" 	 "), None);
+        assert_eq!(clean_group(""), None);
+        let long = "x".repeat(GROUP_MAX_CHARS + 5);
+        assert_eq!(clean_group(&long).unwrap().chars().count(), GROUP_MAX_CHARS);
+    }
+
+    #[test]
+    fn set_camera_group_saves_survives_edit_and_is_dropped_with_the_camera() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        assert_eq!(st.group(&id), None);
+
+        let fx = update(
+            &mut st,
+            Msg::SetCameraGroup(id.clone(), " Ngoài trời ".into()),
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.group(&id), Some("Ngoài trời"));
+        // The same group again changes nothing and saves nothing.
+        assert!(
+            update(
+                &mut st,
+                Msg::SetCameraGroup(id.clone(), "Ngoài trời".into())
+            )
+            .is_empty()
+        );
+        // An unknown camera is ignored.
+        assert!(
+            update(
+                &mut st,
+                Msg::SetCameraGroup(DeviceId::lan("zz"), "X".into())
+            )
+            .is_empty()
+        );
+
+        // Saved with the camera, and read back.
+        let cfg = st.to_config();
+        assert_eq!(cfg.camera[0].group, "Ngoài trời");
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let back = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(back.group(&id), Some("Ngoài trời"));
+
+        // Editing the connection (the form has no group) keeps the group.
+        let mut edited = CameraConfig::from(st.camera(&id).unwrap());
+        edited.host = "192.0.2.11".into();
+        update(&mut st, Msg::EditCamera(edited));
+        assert_eq!(st.group(&id), Some("Ngoài trời"));
+
+        // A blank name takes the camera out of its group.
+        let fx = update(&mut st, Msg::SetCameraGroup(id.clone(), "  ".into()));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.group(&id), None);
+        assert_eq!(st.to_config().camera[0].group, "");
+
+        update(&mut st, Msg::SetCameraGroup(id.clone(), "Sân".into()));
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.groups.is_empty());
+    }
+
+    #[test]
+    fn group_names_lists_each_group_once_in_order() {
+        let (a, b, c) = (DeviceId::lan("a"), DeviceId::lan("b"), DeviceId::lan("c"));
+        let mut st = state_with(&a);
+        for id in [&b, &c] {
+            st.cameras.push(st.cameras[0].clone());
+            st.cameras.last_mut().unwrap().id = id.clone();
+        }
+        update(&mut st, Msg::SetCameraGroup(a, "Trong nhà".into()));
+        update(&mut st, Msg::SetCameraGroup(b, "Ngoài trời".into()));
+        // Another case of a group in use joins that group, spelt as it already is.
+        update(&mut st, Msg::SetCameraGroup(c.clone(), "trong NHÀ".into()));
+        assert_eq!(st.group(&c), Some("Trong nhà"));
+        assert_eq!(
+            st.group_names(),
+            vec!["Ngoài trời".to_owned(), "Trong nhà".to_owned()]
+        );
+    }
+
+    #[test]
+    fn the_group_dialog_opens_for_a_known_camera_and_closes_on_save_or_removal() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        update(&mut st, Msg::OpenCameraGroup(DeviceId::lan("zz")));
+        assert_eq!(st.dialogs.open, None);
+
+        update(&mut st, Msg::OpenCameraGroup(id.clone()));
+        assert_eq!(st.dialogs.open, Some(Dialog::CameraGroup(id.clone())));
+        // Saving the same (empty) group still closes the dialog, with nothing to save.
+        assert!(update(&mut st, Msg::SetCameraGroup(id.clone(), String::new())).is_empty());
+        assert_eq!(st.dialogs.open, None);
+
+        update(&mut st, Msg::OpenCameraGroup(id.clone()));
+        update(&mut st, Msg::RemoveCamera(id));
+        assert_eq!(st.dialogs.open, None);
     }
 
     #[test]

@@ -743,7 +743,20 @@ define_keys! {
     HeaderRefresh,
     HeaderRefreshNone,
     HeaderFullscreen,
-    PadActEco,
+    GroupDialogTitle,
+    GroupHint,
+    GroupPick,
+    GroupNote,
+    ListSetGroup,
+    ListGroupA11y,
+    ListGroupOpen,
+    ListGroupClosed,
+    FsBack,
+    FsExit,
+    FsTalk,
+    FsSchedule,
+    FsOthers,
+    StateAttempt,
 }
 
 /// Looks up `key` in a specific language.
@@ -1297,6 +1310,25 @@ pub fn record_needs_live() -> &'static str {
 
 pub fn record_select_tile() -> &'static str {
     t(Key::RecordSelectTile)
+}
+
+/// The screen reader name of a camera group header in the list: its name, how many cameras it
+/// holds and whether it is open.
+pub fn list_group_a11y(name: &str, count: usize, open: bool) -> String {
+    let state = t(if open {
+        Key::ListGroupOpen
+    } else {
+        Key::ListGroupClosed
+    });
+    t(Key::ListGroupA11y)
+        .replace("{name}", name)
+        .replace("{n}", &count.to_string())
+        .replace("{state}", state)
+}
+
+/// "Attempt {n}", the reconnect attempt shown under a connecting or failed tile.
+pub fn state_attempt(n: u32) -> String {
+    fmt1(current(), Key::StateAttempt, "{n}", &n.to_string())
 }
 
 /// Elapsed recording time on a tile: `mm:ss`, or `h:mm:ss` from one hour.

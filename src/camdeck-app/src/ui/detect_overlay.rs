@@ -737,7 +737,12 @@ pub fn paint_alarm(
     };
     let p = theme::palette();
     let color = alarm_color(p, kind).gamma_multiply(alpha);
-    painter.rect_stroke(tile, 4.0, Stroke::new(3.0, color), StrokeKind::Inside);
+    painter.rect_stroke(
+        tile,
+        theme::radius::TILE,
+        Stroke::new(3.0, color),
+        StrokeKind::Inside,
+    );
     paint_badge(
         painter,
         tile,
