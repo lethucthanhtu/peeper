@@ -179,17 +179,10 @@ impl PresetScheduler {
         let now_offset = i64::from(now.offset().whole_seconds());
         let utc_delta = now_utc - prev_utc;
         let offset_delta = now_offset - prev_offset;
-        // Standard DST spring-forward transitions land on a 30-minute boundary (e.g. 02:00 -> 03:00).
-        // When `prev` was before the jump and `now` just crossed it, `[gap_start, gap_end)` is the
-        // exact nonexistent local wall-clock interval even if the tick stalled for > 60 s.
-        let dst_gap = if offset_delta > 0 {
-            let gap_end = now_local.div_euclid(1800) * 1800;
-            let gap_start = gap_end - offset_delta;
-            (gap_start >= prev_local && now_local - gap_end <= utc_delta.max(0))
-                .then_some((gap_start, gap_end))
-        } else {
-            None
-        };
+        // The offset grew (DST spring-forward or a zone change east): `gap` is the local wall-clock
+        // interval that never existed, derived from the actual offsets.
+        let gap =
+            (offset_delta > 0).then(|| spring_forward_gap(prev_local, utc_delta, offset_delta));
         let dates = candidate_dates(prev.date(), now.date());
 
         let mut outcome = TickOutcome::default();
@@ -219,8 +212,8 @@ impl PresetScheduler {
                 if boundary <= prev_local || boundary > now_local {
                     continue;
                 }
-                let late_secs = if offset_delta > 0 {
-                    if let Some((gap_start, gap_end)) = dst_gap {
+                let late_secs = match gap {
+                    Some((gap_start, gap_end)) => {
                         if boundary >= gap_start && boundary < gap_end {
                             outcome.skipped.push(SkippedPreset {
                                 device: device.clone(),
@@ -231,28 +224,15 @@ impl PresetScheduler {
                             });
                             continue;
                         }
-                        let real_utc = if boundary < gap_start {
-                            boundary - prev_offset
+                        // A real minute: measure its age on the real (UTC) timeline.
+                        let offset = if boundary < gap_start {
+                            prev_offset
                         } else {
-                            boundary - now_offset
+                            now_offset
                         };
-                        now_utc - real_utc
-                    } else {
-                        let real_utc = boundary - now_offset;
-                        if real_utc <= prev_utc {
-                            outcome.skipped.push(SkippedPreset {
-                                device: device.clone(),
-                                time,
-                                preset,
-                                late_secs: now_local - boundary,
-                                reason: SkipReason::DstSkipped,
-                            });
-                            continue;
-                        }
-                        now_utc - real_utc
+                        now_utc - (boundary - offset)
                     }
-                } else {
-                    now_local - boundary
+                    None => now_local - boundary,
                 };
                 if late_secs > MAX_LATENESS_SECS {
                     outcome.skipped.push(SkippedPreset {
@@ -301,6 +281,31 @@ impl PresetScheduler {
         self.fired
             .retain(|(_, d, _)| *d >= min_keep && *d <= max_keep);
     }
+}
+
+/// The nonexistent local interval `[start, end)` after the UTC offset grew by `offset_delta`
+/// seconds somewhere inside a tick that ran from `prev_local` for `utc_delta` real seconds.
+///
+/// The exact transition instant is unknown, only that it fell inside the tick. Transitions land
+/// on whole minutes, so among the whole local minutes the tick covers the roundest one (whole
+/// hour, then half hour, quarter hour, 5 minutes, minute; the earliest on a tie) is taken as the
+/// jump start. A normal 5 s tick has exactly one candidate, so the gap is exact for any gap
+/// length (30, 45, 60 minutes...). After a long stall the choice can only mislabel a skipped
+/// minute; a minute is never fired more than [`MAX_LATENESS_SECS`] after it really happened.
+fn spring_forward_gap(prev_local: i64, utc_delta: i64, offset_delta: i64) -> (i64, i64) {
+    let roundness = |m: i64| {
+        [3600, 1800, 900, 300, 60]
+            .into_iter()
+            .position(|unit| m % unit == 0)
+            .map_or(0, |i| 5 - i)
+    };
+    let first = (prev_local + 1 + 59).div_euclid(60) * 60;
+    let start = (first..=prev_local + utc_delta)
+        .step_by(60)
+        .max_by_key(|&m| (roundness(m), std::cmp::Reverse(m)))
+        // Not minute aligned: assume the jump happened at the end of the tick.
+        .unwrap_or(prev_local + utc_delta);
+    (start, start + offset_delta)
 }
 
 /// Resolves a 1-based preset number to a provider [`PresetId`]:
@@ -785,6 +790,95 @@ mod tests {
         assert_eq!(out2.skipped.len(), 1);
         assert_eq!(out2.skipped[0].preset, 2);
         assert_eq!(out2.skipped[0].reason, SkipReason::DstSkipped);
+    }
+
+    #[test]
+    fn dst_gap_of_60_minutes_with_regular_ticks() {
+        // 01:59:57 -05:00 -> 03:00:02 -04:00 in one 5 s tick (the jump is at 02:00 local).
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(2, 0, 1), entry(2, 30, 2), entry(3, 0, 3)],
+        );
+        let clock = FakeClock::new(datetime!(2026-03-08 01:59:57 -05:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+        clock.advance_with_offset(
+            Duration::from_secs(5),
+            UtcOffset::from_hms(-4, 0, 0).unwrap(),
+        );
+        assert_eq!(clock.now_local(), datetime!(2026-03-08 03:00:02 -04:00));
+
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 3);
+        let mut skipped: Vec<_> = out.skipped.iter().map(|s| (s.preset, s.reason)).collect();
+        skipped.sort_by_key(|(p, _)| *p);
+        assert_eq!(
+            skipped,
+            vec![(1, SkipReason::DstSkipped), (2, SkipReason::DstSkipped)]
+        );
+    }
+
+    #[test]
+    fn dst_gap_of_45_minutes_is_computed_from_the_offsets() {
+        // A 45-minute jump (02:00 -> 02:45) whose end is not on a 30-minute boundary.
+        // 01:58:00 +05:00 stalls until 02:46:30 +05:45 (210 s later, the jump was at 02:00).
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(1, 59, 1), entry(2, 30, 2), entry(2, 45, 3)],
+        );
+        let clock = FakeClock::new(datetime!(2026-06-01 01:58:00 +05:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+        clock.advance_with_offset(
+            Duration::from_secs(210),
+            UtcOffset::from_hms(5, 45, 0).unwrap(),
+        );
+        assert_eq!(clock.now_local(), datetime!(2026-06-01 02:46:30 +05:45));
+
+        let out = sched.tick_clock(&clock, &cfg);
+        // 02:45 is real and 90 s old: it fires. 01:59 was real (150 s old) but is superseded.
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 3);
+        let reason = |preset| {
+            out.skipped
+                .iter()
+                .find(|s| s.preset == preset)
+                .unwrap()
+                .reason
+        };
+        assert_eq!(reason(1), SkipReason::Superseded);
+        // 02:30 never existed.
+        assert_eq!(reason(2), SkipReason::DstSkipped);
+    }
+
+    #[test]
+    fn sleeping_across_a_dst_jump_never_bursts() {
+        // Slept from 22:00 -05:00 to 08:30 -04:00 across the spring-forward night.
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(2, 30, 1), entry(7, 0, 2), entry(8, 0, 3)],
+        );
+        let clock = FakeClock::new(datetime!(2026-03-07 22:00:00 -05:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+        clock.advance_with_offset(
+            Duration::from_secs(9 * 3600 + 30 * 60),
+            UtcOffset::from_hms(-4, 0, 0).unwrap(),
+        );
+        assert_eq!(clock.now_local(), datetime!(2026-03-08 08:30:00 -04:00));
+
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "no burst after sleep: {out:?}");
+        assert_eq!(out.skipped.len(), 3);
+        assert!(
+            out.skipped
+                .iter()
+                .all(|s| s.reason != SkipReason::Superseded)
+        );
     }
 
     #[test]
