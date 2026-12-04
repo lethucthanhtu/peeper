@@ -56,6 +56,8 @@ pub struct Gate {
     admitted: Vec<(DeviceId, f64)>,
     /// Time of the last analysed frame per camera.
     last: HashMap<DeviceId, f64>,
+    /// Cameras turned away because every slot was taken, with the time of the last refusal.
+    limited: HashMap<DeviceId, f64>,
     tokens: f64,
     refilled: Option<f64>,
 }
@@ -64,14 +66,17 @@ impl Gate {
     /// Whether to analyse a frame of `id` offered at `now`. A `true` answer spends the budget.
     pub fn admit(&mut self, id: &DeviceId, now: f64, lim: &Limits) -> bool {
         self.admitted.retain(|(_, seen)| now - seen < EVICT_AFTER);
+        self.limited.retain(|_, seen| now - *seen < EVICT_AFTER);
         self.admitted.truncate(lim.max_cameras.max(1));
         if let Some(slot) = self.admitted.iter_mut().find(|(a, _)| a == id) {
             slot.1 = now;
         } else if self.admitted.len() < lim.max_cameras.max(1) {
             self.admitted.push((id.clone(), now));
         } else {
+            self.limited.insert(id.clone(), now);
             return false;
         }
+        self.limited.remove(id);
         if let Some(&l) = self.last.get(id)
             && now - l < 1.0 / lim.fps.max(0.01) - 1e-6
         {
@@ -111,6 +116,11 @@ impl Gate {
     /// Cameras currently holding a slot.
     pub fn admitted(&self) -> impl Iterator<Item = &DeviceId> {
         self.admitted.iter().map(|(id, _)| id)
+    }
+
+    /// Whether `id` was recently turned away because `max_cameras` slots were all taken.
+    pub fn is_limited(&self, id: &DeviceId, now: f64) -> bool {
+        self.limited.get(id).is_some_and(|t| now - t < EVICT_AFTER)
     }
 }
 
@@ -242,6 +252,11 @@ impl Detector {
                 false
             }
         }
+    }
+
+    /// Whether camera `id` was recently refused an analysis slot by the `max_cameras` limit.
+    pub fn is_limited(&self, id: &DeviceId, now: f64) -> bool {
+        self.gate.is_limited(id, now)
     }
 
     /// Results finished since the last call, oldest first.
@@ -434,6 +449,28 @@ mod tests {
         assert_eq!(g.admitted().cloned().collect::<Vec<_>>(), vec![a, c]);
     }
 
+    /// Nine cameras on a limit of four: five of them get nothing, and the tile can say so.
+    #[test]
+    fn a_camera_turned_away_by_the_limit_is_reported_until_it_gets_a_slot() {
+        let mut g = Gate::default();
+        let l = lim(2, 5.0, 100.0);
+        let (a, b, c) = (DeviceId::new("a"), DeviceId::new("b"), DeviceId::new("c"));
+        assert!(g.admit(&a, 0.0, &l));
+        assert!(g.admit(&b, 0.0, &l));
+        assert!(!g.is_limited(&c, 0.0), "not offered yet");
+        assert!(!g.admit(&c, 0.1, &l));
+        assert!(g.is_limited(&c, 0.1));
+        assert!(!g.is_limited(&a, 0.1), "a holds a slot");
+        // Slow cameras and the budget are not the limit.
+        assert!(!g.admit(&a, 0.11, &l));
+        assert!(!g.is_limited(&a, 0.11));
+        // The note ages out once the camera stops offering frames (hidden, removed).
+        assert!(!g.is_limited(&c, 0.1 + EVICT_AFTER + 0.1));
+        // A raised limit admits it and clears the note.
+        assert!(g.admit(&c, 1.0, &lim(3, 5.0, 100.0)));
+        assert!(!g.is_limited(&c, 1.0));
+    }
+
     #[test]
     fn gate_shares_a_global_frame_budget() {
         let mut g = Gate::default();
@@ -618,6 +655,32 @@ mod tests {
     }
 
     #[test]
+    fn the_detector_reports_which_cameras_the_limit_turned_away() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(fake(0)).unwrap();
+        let (a, b) = (DeviceId::new("a"), DeviceId::new("b"));
+        let l = lim(1, 5.0, 20.0);
+        assert!(d.offer(
+            &a,
+            frame(&pool, [5, 5, 5]),
+            DetectMode::Motion,
+            0.5,
+            &l,
+            0.0
+        ));
+        assert!(!d.offer(
+            &b,
+            frame(&pool, [5, 5, 5]),
+            DetectMode::Motion,
+            0.5,
+            &l,
+            0.0
+        ));
+        assert!(d.is_limited(&b, 0.0));
+        assert!(!d.is_limited(&a, 0.0));
+    }
+
+    #[test]
     fn a_missing_model_is_reported_and_objects_yield_nothing() {
         let pool = BufPool::new(4);
         let mut d = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
@@ -636,11 +699,11 @@ mod tests {
     }
 
     /// The path the app takes: `file_loader` finds the shipped file, the worker loads it and
-    /// analyses a frame. Skips when no model file is installed, so a bare checkout still passes.
+    /// analyses a frame. Prints `SKIPPED` when no model file is installed, so a bare checkout
+    /// still passes; `CAMDECK_REQUIRE_MODEL=1` turns that into a failure.
     #[test]
     fn the_shipped_model_loads_and_analyses_on_the_worker_when_present() {
-        if model::find().is_none() {
-            eprintln!("skipped: no model file");
+        if model::find_or_skip().is_none() {
             return;
         }
         let pool = BufPool::new(2);

@@ -40,6 +40,22 @@ pub fn find() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// For the tests that need the shipped model: its path, or `None` after printing
+/// `SKIPPED: model not found`. A bare checkout and CI have no model, so that is not a failure
+/// unless `CAMDECK_REQUIRE_MODEL` is set (the same convention as `CAMDECK_REQUIRE_HELPER`).
+#[cfg(test)]
+pub(crate) fn find_or_skip() -> Option<PathBuf> {
+    let found = find();
+    if found.is_none() {
+        assert!(
+            std::env::var_os("CAMDECK_REQUIRE_MODEL").is_none(),
+            "CAMDECK_REQUIRE_MODEL is set but {MODEL_FILE} was not found"
+        );
+        println!("SKIPPED: model not found ({MODEL_FILE})");
+    }
+    found
+}
+
 /// YOLOX run by tract on the CPU, single-threaded.
 pub struct TractModel {
     plan: Arc<TypedRunnableModel>,
@@ -99,11 +115,11 @@ mod tests {
     }
 
     /// Runs the shipped model when it is present (`fetch-tools.ps1` puts it in
-    /// `%CAMDECK_TOOLS%\models`); skips otherwise so a bare checkout still passes.
+    /// `%CAMDECK_TOOLS%\models`); prints `SKIPPED` otherwise so a bare checkout still passes.
+    /// Run with `--no-capture` to see the skip; `CAMDECK_REQUIRE_MODEL=1` turns it into a failure.
     #[test]
     fn the_real_model_runs_on_a_synthetic_frame_when_present() {
-        let Some(path) = find() else {
-            eprintln!("skipped: {MODEL_FILE} not found");
+        let Some(path) = find_or_skip() else {
             return;
         };
         let mut m = TractModel::load(&path).unwrap();
