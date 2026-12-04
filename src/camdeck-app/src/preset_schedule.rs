@@ -488,22 +488,15 @@ fn spring_forward_gap(prev_local: i64, utc_delta: i64, offset_delta: i64) -> (i6
 }
 
 /// Resolves a 1-based preset number to a provider [`PresetId`] from the camera's real preset
-/// list, or `None` when the camera has no such preset (a scheduled move never guesses):
-/// 1. Exact token match (e.g. `"3"` even when `"2"` was deleted).
-/// 2. 1-based positional index only when the camera uses non-numeric/opaque tokens (so a
-///    deleted numeric preset `"2"` never silently aliases onto `"3"`).
+/// list, or `None` when the camera has no preset with that number as its token. A scheduled move
+/// never infers: a missing numeric preset `"2"` does not alias onto `"3"`, and a camera whose
+/// tokens are all opaque (no number in them) resolves nothing rather than by list position.
 pub fn resolve_preset_id(known: &[Preset], number: u16) -> Option<PresetId> {
     let decimal = number.to_string();
-    if let Some(p) = known.iter().find(|p| p.id.as_str() == decimal) {
-        return Some(p.id.clone());
-    }
-    let all_opaque =
-        !known.is_empty() && known.iter().all(|p| p.id.as_str().parse::<u16>().is_err());
-    if all_opaque {
-        let idx = usize::from(number).checked_sub(1)?;
-        return known.get(idx).map(|p| p.id.clone());
-    }
-    None
+    known
+        .iter()
+        .find(|p| p.id.as_str() == decimal)
+        .map(|p| p.id.clone())
 }
 
 fn local_naive_secs(dt: OffsetDateTime) -> i64 {
@@ -1475,7 +1468,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_preset_id_prefers_exact_token_then_index_and_never_guesses() {
+    fn resolve_preset_id_matches_only_an_exact_token_and_never_infers() {
         let numeric = vec![
             Preset {
                 id: PresetId::new("1"),
@@ -1501,11 +1494,23 @@ mod tests {
                 name: "Driveway".into(),
             },
         ];
-        assert_eq!(
-            resolve_preset_id(&opaque, 2),
-            Some(PresetId::new("drive-tok"))
-        );
+        // Opaque tokens carry no number: a list position is inference, so nothing resolves.
+        assert_eq!(resolve_preset_id(&opaque, 1), None);
+        assert_eq!(resolve_preset_id(&opaque, 2), None);
         assert_eq!(resolve_preset_id(&opaque, 3), None);
+        // A token that is exactly the number still matches, mixed with opaque ones.
+        let mixed = vec![
+            Preset {
+                id: PresetId::new("home-tok"),
+                name: "Home".into(),
+            },
+            Preset {
+                id: PresetId::new("2"),
+                name: "Two".into(),
+            },
+        ];
+        assert_eq!(resolve_preset_id(&mixed, 2), Some(PresetId::new("2")));
+        assert_eq!(resolve_preset_id(&mixed, 1), None);
 
         assert_eq!(resolve_preset_id(&[], 5), None);
     }

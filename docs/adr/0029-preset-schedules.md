@@ -50,10 +50,11 @@ and without requiring a background service or new workspace dependencies.
 - **Preset resolution & capability gating.** Cameras without `capabilities.ptz.presets` are
   never offered the schedule editor in the More menu, and runtime dispatch also refuses to
   call `goto_preset` if the capability is absent. A 1-based preset number resolves to a
-  provider `PresetId` by: (1) exact token match in the camera's fetched presets (handles
-  sparse numeric tokens such as `"1"` and `"3"`), or (2) 1-based positional index only when the
-  camera's presets use non-numeric/opaque tokens (so a deleted numeric preset `"2"` never
-  silently aliases onto `"3"`). There is no guessed fallback: a `PresetId` is never invented.
+  provider `PresetId` by an exact token match in the camera's fetched presets (handles sparse
+  numeric tokens such as `"1"` and `"3"`). There is no inference: a deleted numeric preset `"2"`
+  never aliases onto `"3"`, a list position is never used, and a camera whose tokens are all
+  opaque (no number in them) resolves nothing, so scheduled moves for it fail visibly instead of
+  moving to a guessed preset. A `PresetId` is never invented.
   If the preset list is not cached yet, the runtime fetches the camera's real list first and
   verifies the number against it. A number that cannot be resolved, or a list that cannot be
   fetched, ends in `Msg::PresetScheduleFailed` and the camera is not moved.
