@@ -19,7 +19,7 @@ use windows::Win32::Networking::WinHttp::{
 use windows::core::PCWSTR;
 
 use super::url::{parse_https, resolve_redirect};
-use super::{Http, HttpError};
+use super::{Http, HttpError, skipping};
 
 const AGENT: &str = concat!("Peeper/", env!("CARGO_PKG_VERSION"));
 const HEADERS: &str = "Accept: application/vnd.github+json, application/octet-stream\r\n";
@@ -130,6 +130,7 @@ impl WinHttpClient {
     fn request(
         &self,
         url: &str,
+        offset: u64,
         max_bytes: u64,
         sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
     ) -> Result<(u16, Option<String>), HttpError> {
@@ -141,7 +142,11 @@ impl WinHttpClient {
         let host = wide_null(&parsed.host);
         let path = wide_null(&parsed.path);
         let verb = wide_null("GET");
-        let headers: Vec<u16> = HEADERS.encode_utf16().collect();
+        let mut header_text = HEADERS.to_owned();
+        if offset > 0 {
+            header_text.push_str(&format!("Range: bytes={offset}-\r\n"));
+        }
+        let headers: Vec<u16> = header_text.encode_utf16().collect();
 
         // SAFETY: `session.0` is open; `host` is NUL-terminated UTF-16 that outlives the call.
         let connect = Handle::new(unsafe {
@@ -194,6 +199,19 @@ impl WinHttpClient {
             return Ok((status, None));
         }
 
+        // A 200 to a range request is the whole body: skip what the caller already has.
+        let mut skip_sink;
+        let sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()> = if status == 200 && offset > 0 {
+            skip_sink = skipping(offset, sink);
+            &mut skip_sink
+        } else {
+            sink
+        };
+        let max_bytes = if status == 200 {
+            max_bytes.saturating_add(offset)
+        } else {
+            max_bytes
+        };
         let mut buf = vec![0u8; 64 * 1024];
         let mut total: u64 = 0;
         loop {
@@ -255,13 +273,14 @@ impl Http for WinHttpClient {
     fn get(
         &self,
         url: &str,
+        offset: u64,
         max_bytes: u64,
         sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
     ) -> Result<u16, HttpError> {
         let mut current = url.to_owned();
         for _ in 0..=MAX_REDIRECTS {
             let base = parse_https(&current).ok_or(HttpError::BadUrl(current.clone()))?;
-            let (status, location) = self.request(&current, max_bytes, sink)?;
+            let (status, location) = self.request(&current, offset, max_bytes, sink)?;
             let Some(location) = location else {
                 return Ok(status);
             };
@@ -295,7 +314,7 @@ mod tests {
         let mut sink = |_: &[u8]| Ok(());
         for bad in ["http://github.com/x", "https://evil.example/x"] {
             assert!(matches!(
-                c.get(bad, 10, &mut sink),
+                c.get(bad, 0, 10, &mut sink),
                 Err(HttpError::BadUrl(_))
             ));
         }

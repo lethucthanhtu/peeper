@@ -463,10 +463,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsKinds => "Event kinds",
 
         // Notification centre & events
-        Key::NotificationsTitle => "Notification Center",
+        Key::NotificationsTitle => "Notifications",
         Key::NotificationsBellTooltip => "Notifications",
         Key::NotificationsEmpty => "No notifications.",
-        Key::NotificationsMarkAllRead => "Mark all as read",
+        Key::NotificationsMarkAllRead => "Mark all read",
         Key::NotificationsFilterAllCameras => "All cameras",
         Key::NotificationsFilterAllKinds => "All kinds",
         Key::NotificationsFilterCamera => "Camera",
@@ -626,7 +626,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStartup => "Start-up and updates",
         Key::SettingsRunOnStartup => "Start Peeper when I sign in to Windows",
         Key::SettingsRunOnStartupFailed => "Could not change the Windows start-up setting.",
-        Key::SettingsAutoUpdates => "Check for updates once a day",
+        Key::SettingsAutoUpdates => "Check for updates automatically",
+        Key::SettingsAutoDownload => "Download updates in the background",
         Key::SettingsAbout => "About Peeper...",
         Key::AboutTitle => "About Peeper",
         Key::AboutVersion => "Version {version}",
@@ -645,7 +646,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateNotes => "What's new",
         Key::UpdateDownload => "Download and install",
         Key::UpdateDownloading => "Downloading Peeper {version}...",
-        Key::UpdateInstalling => "Starting the installer. Peeper closes now.",
+        Key::UpdateInstalling => "Installing the update. Peeper restarts by itself.",
         Key::UpdateReleasePage => "Release page",
         Key::UpdateBanner => {
             "Peeper {version} is available. Open Settings > About Peeper to install it."
@@ -663,6 +664,39 @@ pub fn lookup(key: Key) -> &'static str {
             "The downloaded installer does not match its checksum and was deleted."
         }
         Key::UpdateErrIo => "Could not save or start the installer: {detail}",
+        Key::UpdateErrWrongPackage => {
+            "The downloaded file is not a Peeper installer and was deleted."
+        }
+        Key::UpdateTitle => "Update Peeper",
+        Key::UpdateReady => "Peeper {version} is ready to install",
+        Key::UpdateVerified => "The installer is checked with SHA-256 before it runs.",
+        Key::UpdateInstallRestart => "Install and restart",
+        Key::UpdateLater => "Later",
+        Key::UpdateSkip => "Skip this version",
+        Key::UpdateSubtitle => "You are on {current}. Installer {size} MB.",
+        Key::UpdateDevBuild => {
+            "This is a developer build, so it does not update itself. Download the installer instead."
+        }
+        Key::UpdateDownloadPage => "Download",
+        Key::UpdateView => "View update",
+        Key::UpdateProgress => "{done} of {total} MB",
+        Key::UpdateInstalled => "Updated to Peeper {version}.",
+        Key::UpdateInstallFailed => {
+            "The update could not be installed (code {code}). Peeper kept the old version. Log: {log}"
+        }
+        Key::UpdateInstallNotStarted => "The update installer did not start. Log: {log}",
+        Key::UpdateInstallStillRunning => {
+            "Peeper took too long to close, so the update was not installed. Try again."
+        }
+        Key::UpdateInstalledRestart => {
+            "Updated to Peeper {version}. Restart Windows to finish the update."
+        }
+        Key::UpdateInstallFolderBusy => {
+            "A Peeper helper program did not close, so the update was not installed. Try again."
+        }
+        Key::UpdateInstallUnverified => {
+            "The update file changed after the download, so it was not installed. Log: {log}"
+        }
 
         // Detection area
         Key::AreaGroup => "Detection area",
@@ -682,6 +716,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaSaved => "Saved to the camera.",
         Key::AreaReadFailed => "Couldn't read the detection area: {error}",
         Key::AreaSaveFailed => "Couldn't save: {error}. The camera keeps its previous area.",
+        Key::AreaIssueNoGrid => "the cloud reply has no area grid",
+        Key::AreaIssueGridSize => "the cloud reported an invalid grid size",
+        Key::AreaIssueNotMasks => "the area data is in a format Peeper doesn't understand",
+        Key::AreaIssueMaskCount => "the number of area rows doesn't match the grid height",
+        Key::AreaIssueMaskTooWide => "an area row is wider than the grid",
         Key::AreaEmptyWarn => "No cells marked: the camera won't alert on motion.",
         Key::AreaNoPicture => "No picture yet: the grid is shown on a blank frame.",
 
@@ -753,5 +792,73 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PbSourceSd => "SD card",
         Key::PbSourceCloud => "Cloud",
         Key::PbSourceMissing => "No recordings from this source",
+        // Hearth panels & dialogs
+        Key::NotifFilterAll => "All",
+        Key::NotifFilterPeople => "People",
+        Key::NotifFilterMotion => "Motion",
+        Key::NotifFilterSystem => "System",
+        Key::NotifDayToday => "Today",
+        Key::NotifDayYesterday => "Yesterday",
+        Key::NotifSavePicture => "Save picture",
+        Key::NotifOpenSchedule => "Open schedule",
+        Key::NotifReconnect => "Reconnect",
+        Key::NotifCloseLightbox => "Close (Esc)",
+        Key::SettingsThemeHint => "Follows the system when set to automatic.",
+        Key::SettingsAccentPreviewSelected => "Selected",
+        Key::SettingsAccentPreviewNote => "Preview: primary button, selected tile, switch",
+        Key::SettingsAccentShortBlue => "Peeper blue",
+        Key::SettingsAccentShortWindows => "Windows",
+        Key::SettingsDetectPrivacy => "Frames are processed on this computer and never leave it.",
+        Key::SettingsStartupRunHint => "Starts automatically when you sign in.",
+        Key::SettingsStartupGroup => "Start-up",
+        Key::SettingsUpdatesGroup => "Updates",
+        Key::SettingsCurrentVersion => "Current version {version}.",
+        Key::SettingsNotificationsEnabledHint => "Shown with a snapshot when an event happens.",
+        Key::SettingsNotificationsDndHint => "Events are recorded, no notification is shown.",
+        Key::SettingsGamepadConnected => "Connected",
+        Key::SettingsGamepadMapLeftStick => "Left stick",
+        Key::SettingsGamepadMapPanTilt => "Pan and tilt",
+        Key::SettingsGamepadMapTriggers => "LT / RT",
+        Key::SettingsGamepadMapZoom => "Zoom out / in",
+        Key::SettingsGamepadMapDpad => "D-pad",
+        Key::SettingsGamepadMapSelectCam => "Select camera",
+        Key::SettingsAdvancedBridges => "Bridges",
+        Key::SettingsAdvancedBridgesHint => "Manage EZVIZ, Imou cloud accounts and vendor bridges.",
+        Key::SettingsAdvancedManage => "Manage",
+        Key::AddCamStepChoose => "Choose method",
+        Key::AddCamStepConnect => "Connect",
+        Key::AddCamStepFinish => "Finish",
+        Key::AddCamStepOf => "Step {step} of 3",
+        Key::AddCamLead => {
+            "Choose how to add a camera. Peeper needs no account and sends nothing outside your home network."
+        }
+        Key::AddCamMethodScan => "Scan my network",
+        Key::AddCamMethodScanDesc => "Finds cameras on the same Wi-Fi.",
+        Key::AddCamMethodManual => "Enter manually",
+        Key::AddCamMethodManualDesc => "Type the IP address or RTSP URL.",
+        Key::AddCamMethodBridge => "Through a vendor bridge",
+        Key::AddCamMethodBridgeDesc => "EZVIZ, Imou and cloud-only cameras.",
+        Key::AddCamMethodImport => "Import from file",
+        Key::AddCamMethodImportDesc => "From an EZVIZ Studio profile on this computer.",
+        Key::AddCamRecommended => "Recommended",
+        Key::AddCamFoundCount => "Found {n} cameras",
+        Key::AddCamFoundPickHint => "Pick the camera you want to add",
+        Key::AddCamContinue => "Continue",
+        Key::AddCamBack => "Back",
+        Key::AddCamFinishAdd => "Add camera",
+        Key::AddCamConnectedTitle => "Connected successfully",
+        Key::AddCamReadyTitle => "Ready to add camera",
+        Key::AddCamReadyDesc => {
+            "Give this camera a name, then click Add camera to place it on your grid."
+        }
+        Key::AddCamManageExisting => "Manage saved LAN cameras ({n})",
+        Key::AddCamShowPassword => "Show password",
+        Key::AboutTagline => {
+            "Watch the cameras in your home. Light, private, runs on your computer."
+        }
+        Key::AboutUpToDateChip => "Up to date",
+        Key::AboutBuiltWith => "Built with",
+        Key::AboutFooterPrivacy => "© 2026 Peeper. Every picture stays on your computer.",
+        Key::AboutLicenseShort => "Licences",
     }
 }

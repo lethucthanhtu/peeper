@@ -826,12 +826,12 @@ pub fn settings_section(
     ui.add_space(theme::space::MD);
     ui.add_enabled_ui(cfg.enabled, |ui| {
         theme::settings_group(ui, |ui| {
-            let device_w = theme::radios_width(
+            let device_w = theme::segmented_width(
                 ui,
                 &[
-                    i18n::t(Key::DetectDeviceAuto),
-                    i18n::t(Key::DetectDeviceGpu),
-                    i18n::t(Key::DetectDeviceCpu),
+                    (None, i18n::t(Key::DetectDeviceAuto)),
+                    (None, i18n::t(Key::DetectDeviceGpu)),
+                    (None, i18n::t(Key::DetectDeviceCpu)),
                 ],
             );
             theme::settings_row_fit(
@@ -839,15 +839,15 @@ pub fn settings_section(
                 i18n::t(Key::DetectDevice),
                 Some(i18n::t(Key::DetectDeviceNote)),
                 device_w,
-                |ui, reversed| device_controls(ui, &mut cfg.device, reversed),
+                |ui, _reversed| device_controls(ui, &mut cfg.device),
             );
             theme::settings_divider(ui);
-            let speed_w = theme::radios_width(
+            let speed_w = theme::segmented_width(
                 ui,
                 &[
-                    i18n::t(Key::DetectSpeedSaver),
-                    i18n::t(Key::DetectSpeedBalanced),
-                    i18n::t(Key::DetectSpeedRealtime),
+                    (None, i18n::t(Key::DetectSpeedSaver)),
+                    (None, i18n::t(Key::DetectSpeedBalanced)),
+                    (None, i18n::t(Key::DetectSpeedRealtime)),
                 ],
             );
             theme::settings_row_fit(
@@ -855,7 +855,7 @@ pub fn settings_section(
                 i18n::t(Key::DetectSpeed),
                 Some(i18n::t(Key::DetectSpeedNote)),
                 speed_w,
-                |ui, reversed| speed_controls(ui, &mut cfg, reversed),
+                |ui, _reversed| speed_controls(ui, &mut cfg),
             );
             theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
@@ -916,60 +916,41 @@ pub fn settings_section(
     msgs
 }
 
-/// Adds `items` as radios. In the right-to-left slot of a side-by-side row (`reversed`) they are
-/// added last to first so they still read in order from the left; stacked, they are added in
-/// reading order, which is also the Tab order.
-fn radios<T: Copy>(
-    ui: &mut egui::Ui,
-    items: &[(T, Key)],
-    reversed: bool,
-    selected: impl Fn(T) -> bool,
-    mut pick: impl FnMut(T),
-) {
-    let mut add = |ui: &mut egui::Ui, &(value, key): &(T, Key)| {
-        if ui.radio(selected(value), i18n::t(key)).clicked() {
-            pick(value);
-        }
-    };
-    if reversed {
-        items.iter().rev().for_each(|i| add(ui, i));
-    } else {
-        items.iter().for_each(|i| add(ui, i));
+/// The Detection device segmented control: `Auto | GPU | CPU`.
+fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice) {
+    let opts = [
+        (DetectDevice::Auto, None, i18n::t(Key::DetectDeviceAuto)),
+        (DetectDevice::Gpu, None, i18n::t(Key::DetectDeviceGpu)),
+        (DetectDevice::Cpu, None, i18n::t(Key::DetectDeviceCpu)),
+    ];
+    if let Some(d) =
+        theme::segmented_control(ui, "camdeck.settings.detect_device", Some(*device), &opts)
+    {
+        *device = d;
     }
 }
 
-/// The Detection device radios: `Auto  GPU  CPU` from the left.
-fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice, reversed: bool) {
-    let current = *device;
-    radios(
-        ui,
-        &[
-            (DetectDevice::Auto, Key::DetectDeviceAuto),
-            (DetectDevice::Gpu, Key::DetectDeviceGpu),
-            (DetectDevice::Cpu, Key::DetectDeviceCpu),
-        ],
-        reversed,
-        |d| d == current,
-        |d| *device = d,
-    );
-}
-
-/// The Detection speed radios: `Saver  Balanced  Real-time` from the left. A radio is selected
-/// only when the saved fps and budget match a preset exactly, so a hand-edited value shows none
-/// and keeps working until the owner picks one.
-fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig, reversed: bool) {
-    let current = cfg.speed();
-    radios(
-        ui,
-        &[
-            (DetectSpeed::Saver, Key::DetectSpeedSaver),
-            (DetectSpeed::Balanced, Key::DetectSpeedBalanced),
-            (DetectSpeed::Realtime, Key::DetectSpeedRealtime),
-        ],
-        reversed,
-        |s| current == Some(s),
-        |s| cfg.set_speed(s),
-    );
+/// The Detection speed segmented control: `Saver | Balanced | Real-time`. Active only when the
+/// saved fps and budget match a preset exactly, so a hand-edited value shows none until picked.
+fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig) {
+    let opts = [
+        (DetectSpeed::Saver, None, i18n::t(Key::DetectSpeedSaver)),
+        (
+            DetectSpeed::Balanced,
+            None,
+            i18n::t(Key::DetectSpeedBalanced),
+        ),
+        (
+            DetectSpeed::Realtime,
+            None,
+            i18n::t(Key::DetectSpeedRealtime),
+        ),
+    ];
+    if let Some(s) =
+        theme::segmented_control(ui, "camdeck.settings.detect_speed", cfg.speed(), &opts)
+    {
+        cfg.set_speed(s);
+    }
 }
 
 /// What the loaded model runs on, for the status line. A CPU engine under Auto or GPU means the

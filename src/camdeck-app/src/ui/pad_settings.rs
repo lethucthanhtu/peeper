@@ -55,23 +55,100 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
     theme::settings_group(ui, |ui| {
         theme::toggle_row(ui, i18n::t(Key::PadEnable), None, &mut cfg.enabled);
         theme::settings_divider(ui);
-        ui.add_space(space::XS);
+        ui.add_space(space::SM);
         if panel.live.pads.is_empty() {
-            ui.label(
-                egui::RichText::new(i18n::t(Key::PadNone))
-                    .font(theme::font(text::BODY_SM))
-                    .color(p.text_muted),
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::SM;
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, p.offline);
+                ui.label(
+                    egui::RichText::new(i18n::t(Key::PadNone))
+                        .font(theme::font(text::BODY_SM))
+                        .color(p.text_muted),
+                );
+            });
         } else {
             for pad in &panel.live.pads {
-                ui.label(
-                    egui::RichText::new(format!("{} · {}", pad.name, kind_label(pad.kind)))
-                        .font(theme::font(text::BODY))
-                        .color(p.text),
-                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::SM;
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4.0, p.online);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(
+                            egui::RichText::new(&pad.name)
+                                .font(theme::font(text::BODY))
+                                .color(p.text)
+                                .strong(),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                i18n::t(Key::SettingsGamepadConnected),
+                                kind_label(pad.kind)
+                            ))
+                            .font(theme::font(text::CAPTION))
+                            .color(p.text_muted),
+                        );
+                    });
+                });
             }
         }
-        ui.add_space(space::XS);
+        ui.add_space(space::SM);
+        theme::settings_divider(ui);
+
+        // 2-column Hearth keycap reference grid (`.map`)
+        let bindings = Bindings::from_config(&saved.bindings);
+        let map_entries = [
+            (
+                i18n::t(Key::SettingsGamepadMapLeftStick),
+                i18n::t(Key::SettingsGamepadMapPanTilt),
+            ),
+            (
+                i18n::t(Key::SettingsGamepadMapTriggers),
+                i18n::t(Key::SettingsGamepadMapZoom),
+            ),
+            (
+                bindings.button(Action::Snapshot).glyph(),
+                i18n::t(Key::PadActSnapshot),
+            ),
+            (
+                bindings.button(Action::Fullscreen).glyph(),
+                i18n::t(Key::PadActFullscreen),
+            ),
+            (
+                bindings.button(Action::Audio).glyph(),
+                i18n::t(Key::PadActAudio),
+            ),
+            (
+                i18n::t(Key::SettingsGamepadMapDpad),
+                i18n::t(Key::SettingsGamepadMapSelectCam),
+            ),
+        ];
+        ui.add_space(space::SM);
+        let two_cols = ui.available_width() >= 360.0;
+        let cols = if two_cols { 2 } else { 1 };
+        egui::Grid::new("camdeck.settings.pad.keymap")
+            .num_columns(cols)
+            .spacing([space::LG, space::SM])
+            .show(ui, |ui| {
+                for (i, (key, desc)) in map_entries.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::SM;
+                        theme::kbd_cap(ui, key, 68.0);
+                        ui.label(
+                            egui::RichText::new(*desc)
+                                .font(theme::font(text::BODY_SM))
+                                .color(p.text_muted),
+                        );
+                    });
+                    if !two_cols || i % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+        ui.add_space(space::SM);
         theme::settings_divider(ui);
         theme::toggle_row(ui, i18n::t(Key::PadInvertY), None, &mut cfg.invert_y);
         theme::settings_divider(ui);

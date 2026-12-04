@@ -62,6 +62,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CI (`.github/workflows/mobile.yml` and `.github/workflows/ios.yml`), sideload only. The mobile
   engine `src/camdeck-mobile` is a UniFFI library with in-process EZVIZ and Imou bridges. Native
   decoding via MediaCodec (Android) and VideoToolbox (iOS); no FFmpeg on mobile.
+- Seamless updates (ADR-0039). Peeper checks for updates at start and every 6 hours and
+  downloads a new version in the background (not in Eco mode or on a metered connection). The
+  download resumes after an interruption, retries, and must match the release's SHA-256 and be a
+  Peeper installer. A notice, a dot on **About** and a Windows notification say "Peeper X.Y.Z is
+  ready to install" and open the new update dialog: what's new, progress, **Install and
+  restart**, **Later** and **Skip this version**, with the current version and the installer
+  size. Install and restart closes Peeper cleanly, installs silently into the
+  folder Peeper runs from and starts it again; a failed install keeps the old version and shows
+  the error at the next start.
+- **Settings** -> **Start-up and updates** -> **Download updates in the background**, on by
+  default.
+- **Skip this version** in the update dialog: automatic checks stay quiet until a newer version
+  is released. A developer build never downloads or installs an update; its dialog links to the
+  release page instead.
+- CI builds the MSI and runs the installer smoke test (install into a custom folder, upgrade,
+  uninstall) on every pull request, not only on a release tag.
 
 ### Changed
 - The main window follows the Hearth mockup more closely: a house mark at the top of the rail,
@@ -85,6 +101,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged. `scripts/check-mobile.ps1` checks every non-UI crate for Android and iOS.
 - Public source and licence (ADR-0044): repository is public, first-party code stays `MIT OR
   Apache-2.0`, UniFFI is MPL-2.0.
+- Panels and dialogs now match the "A. Hearth" redesign (ADR-0033, ADR-0040) across light and dark
+  themes in Vietnamese and English:
+  - **Notification Center**: 460 px panel with Bell header icon, right-aligned **Mark all read**,
+    quick category filter chips (**All**, **People**, **Motion**, **System**) alongside the camera
+    filter, day-grouped headers (**Today**, **Yesterday**, earlier dates), rounded 16:9 picture
+    cards with `HH:MM` timestamp pills, 54×54 icon tiles for pictureless events, unread accent
+    dots, and explicit **View picture** / **Playback** buttons for keyboard and gamepad users.
+  - **Picture Lightbox**: full-viewport dark scrim painted above the Notification Center, large
+    rounded 16:9 picture with `HH:MM` pill, floating circular close/previous/next controls,
+    `Esc` and `Left`/`Right` keyboard navigation, caption bar with **Save picture** (writes to
+    the snapshot folder) and **Play back** actions.
+  - **Settings**: 880×640 footerless layout with a 216 px warm-surface left sidebar, active
+    `accent_soft` pill, Hearth segmented controls (Theme with Sun/Moon icons, Language, Detection
+    device, Detection speed, Decoding), labelled accent swatches with a live preview box,
+    zero-padded Do Not Disturb time range, Gamepad status dot and 2-column keycap summary, Local
+    detection privacy subtitle, separated **Start-up** and **Updates** cards, and a **Bridges**
+    shortcut in **Advanced** while keeping **Eco mode** first.
+  - **Add camera**: 3-step Hearth wizard (**Choose method** → **Connect** → **Finish**) with 2×2
+    choice cards (Scan recommended default, Manual, Vendor bridge, Import from file), radio-style
+    discovery picker, 2-column form with password show/hide toggle, inline connection test, and
+    collapsible saved LAN camera management.
+  - **About**: centred Hearth layout with the 72 px mark, bold wordmark, version and live update
+    status chip, tagline, centred update/notices/licence actions, **Built with** technology chips,
+    local-privacy footer, and author links.
+- **Check for updates once a day** is now **Check for updates automatically** and checks every
+  6 hours.
 
 ### Fixed
 - Fullscreen no longer repaints every frame while idle: it asks for one repaint when the bars
@@ -108,6 +150,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Offline** every probe. After a failed stream it stays offline for 30 s, doubling to at most
   300 s, and a refused login is not retried (it can lock the camera out) until the camera is
   renamed or added again. Snapshot and PTZ now treat an RTSP-only camera the same way as live.
+- Alarm picture viewer no longer opens behind the Notification Center panel, and Previous/Next
+  navigation now steps cleanly across picture-bearing alarms in list order.
+- The installer remembers a custom install folder, so an upgrade without `INSTALLFOLDER` no
+  longer installs a second copy in the default folder.
+- Seamless updates are safer: the update helper runs `msiexec` from the Windows system folder by
+  its full path, hashes the installer again just before installing, waits for Peeper's own
+  helper programs in the install folder to close (it never closes them, nor anything outside
+  that folder), and treats an unclear wait as "Peeper still running". An install that needs a
+  Windows restart (code 3010) now says so instead of "Updated", and every helper failure is
+  written to the install report.
+- A new download no longer deletes the update helper or the install report.
+- A build run from a source folder counts as installed only when Windows Installer registered
+  that same folder, not when Peeper is installed anywhere else on the machine.
+- A staged update is checked again every 6 hours, and a newer release replaces it.
+- EZVIZ detection area: when Peeper cannot read a camera's area, it now says why ("an area
+  row is wider than the grid", "the number of area rows doesn't match the grid height", ...)
+  instead of "vendor error". The bridge log gets a `motion area reply` line with counts only
+  (grid size, number and width of the rows), so the cause can be confirmed without exposing
+  the area. A failed save now restores the old area in the form the camera accepts.
 
 ## [0.3.0] - 2026-12-04
 

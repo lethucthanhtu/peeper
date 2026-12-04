@@ -457,10 +457,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsKinds => "Loại sự kiện",
 
         // Notification centre & events
-        Key::NotificationsTitle => "Trung tâm thông báo",
+        Key::NotificationsTitle => "Thông báo",
         Key::NotificationsBellTooltip => "Thông báo",
         Key::NotificationsEmpty => "Không có thông báo nào.",
-        Key::NotificationsMarkAllRead => "Đã xem tất cả",
+        Key::NotificationsMarkAllRead => "Đánh dấu đã đọc",
         Key::NotificationsFilterAllCameras => "Tất cả camera",
         Key::NotificationsFilterAllKinds => "Tất cả sự kiện",
         Key::NotificationsFilterCamera => "Camera",
@@ -618,7 +618,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStartup => "Khởi động và cập nhật",
         Key::SettingsRunOnStartup => "Mở Peeper khi tôi đăng nhập Windows",
         Key::SettingsRunOnStartupFailed => "Không đổi được cài đặt khởi động cùng Windows.",
-        Key::SettingsAutoUpdates => "Kiểm tra cập nhật mỗi ngày một lần",
+        Key::SettingsAutoUpdates => "Tự động kiểm tra cập nhật",
+        Key::SettingsAutoDownload => "Tải bản cập nhật trong nền",
         Key::SettingsAbout => "Giới thiệu Peeper...",
         Key::AboutTitle => "Giới thiệu Peeper",
         Key::AboutVersion => "Phiên bản {version}",
@@ -637,7 +638,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateNotes => "Có gì mới",
         Key::UpdateDownload => "Tải về và cài đặt",
         Key::UpdateDownloading => "Đang tải Peeper {version}...",
-        Key::UpdateInstalling => "Đang mở trình cài đặt. Peeper sẽ đóng lại.",
+        Key::UpdateInstalling => "Đang cài bản cập nhật. Peeper sẽ tự khởi động lại.",
         Key::UpdateReleasePage => "Trang phát hành",
         Key::UpdateBanner => "Đã có Peeper {version}. Mở Cài đặt > Giới thiệu Peeper để cài.",
         Key::UpdateFailed => "Cập nhật thất bại: {reason}",
@@ -651,6 +652,37 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrSize => "Bộ cài tải về có kích thước sai.",
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
         Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
+        Key::UpdateErrWrongPackage => "Tệp tải về không phải bộ cài Peeper nên đã bị xóa.",
+        Key::UpdateTitle => "Cập nhật Peeper",
+        Key::UpdateReady => "Peeper {version} đã sẵn sàng để cài",
+        Key::UpdateVerified => "Gói cài đặt được kiểm tra SHA-256 trước khi chạy.",
+        Key::UpdateInstallRestart => "Cài đặt và khởi động lại",
+        Key::UpdateLater => "Để sau",
+        Key::UpdateSkip => "Bỏ qua phiên bản này",
+        Key::UpdateSubtitle => "Bạn đang dùng {current}. Gói cài đặt {size} MB.",
+        Key::UpdateDevBuild => {
+            "Đây là bản dành cho nhà phát triển nên không tự cập nhật. Hãy tải bộ cài về."
+        }
+        Key::UpdateDownloadPage => "Tải về",
+        Key::UpdateView => "Xem bản cập nhật",
+        Key::UpdateProgress => "{done} / {total} MB",
+        Key::UpdateInstalled => "Đã cập nhật lên Peeper {version}.",
+        Key::UpdateInstallFailed => {
+            "Không cài được bản cập nhật (mã {code}). Peeper vẫn dùng bản cũ. Nhật ký: {log}"
+        }
+        Key::UpdateInstallNotStarted => "Trình cài bản cập nhật không chạy được. Nhật ký: {log}",
+        Key::UpdateInstallStillRunning => {
+            "Peeper đóng quá lâu nên bản cập nhật chưa được cài. Hãy thử lại."
+        }
+        Key::UpdateInstalledRestart => {
+            "Đã cập nhật lên Peeper {version}. Hãy khởi động lại Windows để hoàn tất."
+        }
+        Key::UpdateInstallFolderBusy => {
+            "Một chương trình phụ của Peeper chưa đóng nên bản cập nhật chưa được cài. Hãy thử lại."
+        }
+        Key::UpdateInstallUnverified => {
+            "Tệp cập nhật đã bị thay đổi sau khi tải nên không được cài. Nhật ký: {log}"
+        }
 
         // Detection area
         Key::AreaGroup => "Vùng phát hiện",
@@ -670,6 +702,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaSaved => "Đã lưu vào camera.",
         Key::AreaReadFailed => "Không đọc được vùng phát hiện: {error}",
         Key::AreaSaveFailed => "Không lưu được: {error}. Camera giữ vùng cũ.",
+        Key::AreaIssueNoGrid => "câu trả lời của đám mây không có lưới vùng",
+        Key::AreaIssueGridSize => "đám mây báo kích thước lưới không hợp lệ",
+        Key::AreaIssueNotMasks => "dữ liệu vùng ở dạng Peeper chưa hiểu được",
+        Key::AreaIssueMaskCount => "số hàng của vùng không khớp với chiều cao lưới",
+        Key::AreaIssueMaskTooWide => "một hàng của vùng rộng hơn lưới",
         Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
         Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
 
@@ -741,5 +778,69 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PbSourceSd => "Thẻ nhớ",
         Key::PbSourceCloud => "Cloud",
         Key::PbSourceMissing => "Nguồn này không có bản ghi",
+        // Hearth panels & dialogs
+        Key::NotifFilterAll => "Tất cả",
+        Key::NotifFilterPeople => "Người",
+        Key::NotifFilterMotion => "Chuyển động",
+        Key::NotifFilterSystem => "Hệ thống",
+        Key::NotifDayToday => "Hôm nay",
+        Key::NotifDayYesterday => "Hôm qua",
+        Key::NotifSavePicture => "Lưu ảnh",
+        Key::NotifOpenSchedule => "Mở lịch",
+        Key::NotifReconnect => "Kết nối lại",
+        Key::NotifCloseLightbox => "Đóng (Esc)",
+        Key::SettingsThemeHint => "Theo hệ thống khi bạn chọn tự động.",
+        Key::SettingsAccentPreviewSelected => "Đã chọn",
+        Key::SettingsAccentPreviewNote => "Xem trước: nút chính, ô đang chọn, công tắc",
+        Key::SettingsAccentShortBlue => "Xanh Peeper",
+        Key::SettingsAccentShortWindows => "Windows",
+        Key::SettingsDetectPrivacy => "Hình ảnh được xử lý ngay trên máy này và không gửi đi đâu.",
+        Key::SettingsStartupRunHint => "Tự mở khi bạn đăng nhập Windows.",
+        Key::SettingsStartupGroup => "Khởi động",
+        Key::SettingsUpdatesGroup => "Cập nhật",
+        Key::SettingsCurrentVersion => "Phiên bản hiện tại {version}.",
+        Key::SettingsNotificationsEnabledHint => "Hiện kèm ảnh chụp khi có sự kiện.",
+        Key::SettingsNotificationsDndHint => "Chỉ ghi sự kiện, không bật thông báo.",
+        Key::SettingsGamepadConnected => "Đã kết nối",
+        Key::SettingsGamepadMapLeftStick => "Cần trái",
+        Key::SettingsGamepadMapPanTilt => "Xoay camera",
+        Key::SettingsGamepadMapTriggers => "LT / RT",
+        Key::SettingsGamepadMapZoom => "Thu nhỏ / phóng to",
+        Key::SettingsGamepadMapDpad => "Nút chéo",
+        Key::SettingsGamepadMapSelectCam => "Chọn camera",
+        Key::SettingsAdvancedBridges => "Cầu nối",
+        Key::SettingsAdvancedBridgesHint => "Quản lý tài khoản đám mây EZVIZ, Imou và cầu nối.",
+        Key::SettingsAdvancedManage => "Quản lý",
+        Key::AddCamStepChoose => "Chọn cách thêm",
+        Key::AddCamStepConnect => "Kết nối",
+        Key::AddCamStepFinish => "Hoàn tất",
+        Key::AddCamStepOf => "Bước {step} trên 3",
+        Key::AddCamLead => {
+            "Chọn cách thêm camera. Peeper không cần tài khoản và không gửi gì ra ngoài mạng nhà bạn."
+        }
+        Key::AddCamMethodScan => "Tìm trong mạng nhà",
+        Key::AddCamMethodScanDesc => "Tự tìm camera đang bật trong cùng Wi-Fi.",
+        Key::AddCamMethodManual => "Nhập thủ công",
+        Key::AddCamMethodManualDesc => "Điền địa chỉ IP hoặc đường dẫn RTSP.",
+        Key::AddCamMethodBridge => "Qua cầu nối hãng",
+        Key::AddCamMethodBridgeDesc => "EZVIZ, Imou và các camera chỉ dùng đám mây.",
+        Key::AddCamMethodImport => "Nhập từ tệp",
+        Key::AddCamMethodImportDesc => "Từ hồ sơ EZVIZ Studio trên máy.",
+        Key::AddCamRecommended => "Nên dùng",
+        Key::AddCamFoundCount => "Tìm thấy {n} camera",
+        Key::AddCamFoundPickHint => "Chọn camera bạn muốn thêm",
+        Key::AddCamContinue => "Tiếp tục",
+        Key::AddCamBack => "Quay lại",
+        Key::AddCamFinishAdd => "Thêm camera",
+        Key::AddCamConnectedTitle => "Kết nối thành công",
+        Key::AddCamReadyTitle => "Sẵn sàng thêm camera",
+        Key::AddCamReadyDesc => "Đặt tên hiển thị rồi bấm Thêm camera để đưa lên lưới.",
+        Key::AddCamManageExisting => "Quản lý camera LAN đã lưu ({n})",
+        Key::AddCamShowPassword => "Hiện mật khẩu",
+        Key::AboutTagline => "Xem camera trong nhà bạn. Nhẹ, riêng tư, chạy ngay trên máy.",
+        Key::AboutUpToDateChip => "Mới nhất",
+        Key::AboutBuiltWith => "Xây dựng với",
+        Key::AboutFooterPrivacy => "© 2026 Peeper. Mọi hình ảnh ở lại trên máy của bạn.",
+        Key::AboutLicenseShort => "Giấy phép",
     }
 }

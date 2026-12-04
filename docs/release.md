@@ -65,9 +65,14 @@ scripts\installer-smoke.ps1      # uses the MSI in <CARGO_TARGET_DIR>\dist
 
 It installs silently into `E:\tmp\peeper-msi-smoke` (`%TEMP%\peeper-msi-smoke` when
 `CAMDECK_CI=1`), checks the files, the shortcut and
-its AppUserModelID, the Apps & features entry, then uninstalls and checks that only a
+its AppUserModelID, the Apps & features entry and the remembered install folder
+(`HKCU\Software\Peeper\InstallFolder`, `InstallLocation`). It then upgrades with a copy of the
+MSI that has a new ProductCode, without `INSTALLFOLDER`, and checks that the upgrade stays in the
+custom folder, replaces the old product and keeps `data\`. Then it uninstalls and checks that only a
 planted `data\` folder is left. It also plants a `HKCU\...\Run\Peeper` value and checks that uninstall removes it. It never starts Peeper and refuses to run when a Peeper
-MSI is already installed for the current user. Run it before you hand out an MSI.
+MSI is already installed for the current user. Run it before you hand out an MSI. CI runs it on
+every pull request and push to main (`ci.yml`, job `installer`); a failed run uploads the
+msiexec logs of the install, upgrade and uninstall steps.
 
 ## Publish a release
 
@@ -78,6 +83,10 @@ Peeper's **Check for updates** reads the latest release of `lethucthanhtu/peeper
 - the asset `Peeper-<version>-x64.msi`,
 - the asset `Peeper-<version>-x64.msi.sha256` (`<sha256>  <msi name>`),
 - to be neither a draft nor a prerelease (Peeper ignores both).
+
+Peeper downloads the MSI in the background and installs it silently with "Install and restart"
+([ADR-0039](adr/0039-auto-update.md)). It refuses an MSI whose SHA-256 does not match the
+`.sha256` asset or whose UpgradeCode or product name is not Peeper's, so never change either.
 
 There are two ways to publish. Both produce the same two assets and the same kind of release.
 
@@ -159,7 +168,10 @@ Add `/l*v install.log` to get a log when something fails.
 ## Upgrade
 
 Install the newer MSI over the old one. It is a major upgrade: Windows removes the old
-files and installs the new ones in the same folder, and `data\` stays.
+files and installs the new ones in the same folder, and `data\` stays. The MSI remembers a
+custom folder in `HKCU\Software\Peeper\InstallFolder`, so an upgrade without `INSTALLFOLDER`
+stays there. Inside Peeper, **About** -> **Install and restart** does the upgrade silently and
+starts Peeper again (ADR-0039).
 
 - Bump `version` in `Cargo.toml` for every release you hand out.
 - Reinstalling the same version is allowed and works as a repair.
