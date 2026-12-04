@@ -3,6 +3,7 @@
 //! Every colour, spacing step, radius and text size of the UI comes from here, so the
 //! screens never pick their own. See `docs/design/ui-redesign.md` and ADR-0014.
 
+use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -254,15 +255,31 @@ pub fn set_mode(mode: ThemeMode) {
 
 /// The palette of `mode` with the user's accent colour. Blue is the built-in [`DARK`] / [`LIGHT`]
 /// token set; every other accent is derived once from its seed (see [`derive_accent`]) and cached.
+///
+/// Called many times per frame, so the common path takes no lock: each thread remembers the
+/// palette it last got per mode, keyed by the packed effective seed.
 pub fn palette_for(mode: ThemeMode) -> &'static Palette {
     let base = match mode {
         ThemeMode::Dark => &DARK,
         ThemeMode::Light => &LIGHT,
     };
-    match effective_seed() {
-        None => base,
-        Some(seed) => derived_palette(mode, seed, base),
+    let Some(seed) = effective_seed() else {
+        return base;
+    };
+    let key = pack_seed(seed);
+    let slot = mode as usize;
+    if let Some((k, p)) = LAST_PALETTE.with(|c| c.get()[slot])
+        && k == key
+    {
+        return p;
     }
+    let p = derived_palette(mode, seed, base);
+    LAST_PALETTE.with(|c| {
+        let mut all = c.get();
+        all[slot] = Some((key, p));
+        c.set(all);
+    });
+    p
 }
 
 /// The active palette for chrome, dialogs, sidebar, toolbar and empty slots.
@@ -303,6 +320,14 @@ type DerivedKey = (ThemeMode, [u8; 3]);
 static DERIVED: Mutex<Vec<(DerivedKey, &'static Palette)>> = Mutex::new(Vec::new());
 static WINDOWS_ACCENT_READ: Mutex<Option<Instant>> = Mutex::new(None);
 
+thread_local! {
+    /// The derived palette this thread last used per [`ThemeMode`], with its packed seed key.
+    static LAST_PALETTE: Cell<[Option<(u32, &'static Palette)>; 2]> = const { Cell::new([None; 2]) };
+    /// How often this thread had to take the locked slow path of [`palette_for`].
+    #[cfg(test)]
+    static SLOW_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+}
+
 /// How often the Windows accent colour is re-read while "Follow Windows accent" is selected.
 const WINDOWS_ACCENT_REFRESH: Duration = Duration::from_secs(2);
 
@@ -320,10 +345,7 @@ pub fn set_accent(pref: AccentPref) {
 
 /// Records the Windows accent colour (`None` = never read, which falls back to blue).
 pub fn set_windows_accent(rgb: Option<[u8; 3]>) {
-    let packed = rgb.map_or(0, |[r, g, b]| {
-        0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-    });
-    WINDOWS_ACCENT.store(packed, Ordering::Relaxed);
+    WINDOWS_ACCENT.store(rgb.map_or(0, pack_seed), Ordering::Relaxed);
 }
 
 fn windows_accent() -> Option<[u8; 3]> {
@@ -350,6 +372,8 @@ fn effective_seed() -> Option<[u8; 3]> {
 }
 
 fn derived_palette(mode: ThemeMode, seed: [u8; 3], base: &Palette) -> &'static Palette {
+    #[cfg(test)]
+    SLOW_LOOKUPS.with(|n| n.set(n.get() + 1));
     let mut cache = DERIVED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, p)) = cache.iter().find(|(k, _)| *k == (mode, seed)) {
         return p;
@@ -477,10 +501,14 @@ fn keep_last_good(read: Option<[u8; 3]>, last: Option<[u8; 3]>) -> Option<[u8; 3
     read.or(last)
 }
 
+/// `0x0100_0000 | 0xRRGGBB`; `0` is reserved for "no seed" (blue).
+fn pack_seed([r, g, b]: [u8; 3]) -> u32 {
+    0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+}
+
+/// The packed effective seed; changes exactly when the applied accent colour changes.
 fn applied_accent_key() -> u32 {
-    effective_seed().map_or(0, |[r, g, b]| {
-        0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-    })
+    effective_seed().map_or(0, pack_seed)
 }
 
 /// Syncs the active accent with the user's [`AccentPref`] and, when the effective colour changed,
@@ -1849,6 +1877,52 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = None;
         }
+    }
+
+    #[test]
+    fn palette_for_takes_the_cheap_path_and_still_follows_every_accent_change() {
+        let _restore = RestoreBlue;
+        let slow = || SLOW_LOOKUPS.with(Cell::get);
+        let derived = |pref, mode| derive_accent(accent_seed(pref, None).unwrap(), mode);
+        let before = slow();
+
+        set_accent(AccentPref::Teal);
+        let teal = palette_for(ThemeMode::Dark);
+        assert_eq!(slow(), before + 1, "first use derives the palette");
+        for _ in 0..1000 {
+            assert!(std::ptr::eq(palette_for(ThemeMode::Dark), teal));
+        }
+        assert_eq!(slow(), before + 1, "repeat calls must not search the cache");
+
+        // The other mode has its own entry.
+        let light = palette_for(ThemeMode::Light);
+        assert!(!std::ptr::eq(light, teal));
+        assert_eq!(
+            light.accent_fill,
+            derived(AccentPref::Teal, ThemeMode::Light).accent_fill
+        );
+
+        // Switching accent returns the right palette, also when going back to an earlier one.
+        set_accent(AccentPref::Rose);
+        let rose = palette_for(ThemeMode::Dark);
+        assert_eq!(
+            rose.accent_fill,
+            derived(AccentPref::Rose, ThemeMode::Dark).accent_fill
+        );
+        assert_ne!(rose.accent_fill, teal.accent_fill);
+        set_accent(AccentPref::Teal);
+        assert!(std::ptr::eq(palette_for(ThemeMode::Dark), teal));
+
+        // A new Windows reading is a new key; blue bypasses the cache and is the built-in set.
+        set_accent(AccentPref::Windows);
+        set_windows_accent(Some([200, 40, 90]));
+        let first = palette_for(ThemeMode::Dark).accent_fill;
+        set_windows_accent(Some([20, 160, 60]));
+        assert_ne!(palette_for(ThemeMode::Dark).accent_fill, first);
+        set_accent(AccentPref::Blue);
+        let slow_before_blue = slow();
+        assert_eq!(palette_for(ThemeMode::Dark).accent_fill, DARK.accent_fill);
+        assert_eq!(slow(), slow_before_blue, "blue never derives a palette");
     }
 
     fn windows_read_stamp() -> Option<Instant> {
