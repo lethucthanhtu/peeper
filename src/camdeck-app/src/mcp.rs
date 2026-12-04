@@ -851,7 +851,10 @@ fn update_info(status: &UpdateStatus) -> UpdateInfo {
         UpdateStatus::UpToDate => ("up_to_date", None),
         UpdateStatus::NoReleases => ("no_releases", None),
         UpdateStatus::Available(r) => ("available", Some(r.version.to_string())),
-        UpdateStatus::Downloading(r) => ("downloading", Some(r.version.to_string())),
+        UpdateStatus::Downloading { release, .. } => {
+            ("downloading", Some(release.version.to_string()))
+        }
+        UpdateStatus::Ready(r, _) => ("ready", Some(r.version.to_string())),
         UpdateStatus::Installing => ("installing", None),
         UpdateStatus::Failed(_) => ("failed", None),
     };
@@ -1548,6 +1551,41 @@ mod tests {
         assert_eq!(u.state, "up_to_date");
         assert_eq!(u.current, env!("CARGO_PKG_VERSION"));
         assert!(u.available.is_none());
+    }
+
+    #[test]
+    fn a_staged_update_is_reported_with_its_version() {
+        let asset = |name: &str| crate::update::Asset {
+            name: name.to_owned(),
+            url: String::from("https://example.invalid/x"),
+            size: 1,
+        };
+        let release = crate::update::Release {
+            version: crate::update::Version {
+                major: 9,
+                minor: 8,
+                patch: 7,
+            },
+            notes: String::new(),
+            page_url: String::from("https://example.invalid/r"),
+            msi: asset("Peeper.msi"),
+            sha256: asset("Peeper.msi.sha256"),
+        };
+        let downloading = update_info(&UpdateStatus::Downloading {
+            release: release.clone(),
+            done: 0,
+            install: false,
+        });
+        assert_eq!(downloading.state, "downloading");
+        assert_eq!(downloading.available.as_deref(), Some("9.8.7"));
+        let msi = crate::update::VerifiedMsi {
+            path: std::path::PathBuf::from("fake.msi"),
+            size: 1,
+            sha256: String::from("00"),
+        };
+        let ready = update_info(&UpdateStatus::Ready(release, msi));
+        assert_eq!(ready.state, "ready");
+        assert_eq!(ready.available.as_deref(), Some("9.8.7"));
     }
 
     #[test]

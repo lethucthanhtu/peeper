@@ -328,8 +328,8 @@ pub struct AlarmPicture {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UpdateInfo {
-    /// `idle`, `checking`, `up_to_date`, `no_releases`, `available`, `downloading`, `installing`,
-    /// `failed`.
+    /// `idle`, `checking`, `up_to_date`, `no_releases`, `available`, `downloading`, `ready`,
+    /// `installing`, `failed`.
     pub state: String,
     pub current: String,
     /// The newer version, when one is known.
