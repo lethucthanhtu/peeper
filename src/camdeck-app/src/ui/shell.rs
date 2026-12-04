@@ -663,3 +663,650 @@ pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     );
     msgs
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::time::Duration;
+
+    use camdeck_config::model::{CameraConfig, Config, Grid, Layout as GridLayout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_core::caps::Capabilities;
+    use camdeck_core::frame::{DecodedFrame, TileSize};
+    use camdeck_core::ids::{PresetKey, ProviderId};
+    use camdeck_media::path::TileView;
+
+    use super::*;
+    use crate::state::{PlaybackState, PlaybackStatus};
+
+    // -----------------------------------------------------------------------------------------
+    // Fixtures shared with the composite tests in `ui/mod.rs`
+    // -----------------------------------------------------------------------------------------
+
+    /// The window the headless frames run in.
+    pub(crate) const SCREEN: egui::Vec2 = egui::vec2(1000.0, 700.0);
+
+    /// A tile source that knows nothing: every camera is offline, nothing has capabilities.
+    pub(crate) struct NoTiles;
+
+    impl TileSource for NoTiles {
+        fn view(&self, _id: &DeviceId) -> Option<TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+            None
+        }
+    }
+
+    /// An app state with the given LAN cameras. With `paged` every camera sits on a page of its
+    /// own, otherwise they all share page 0.
+    pub(crate) fn state_with(cams: &[(&DeviceId, &str)], paged: bool) -> AppState {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        let mut pages: Vec<Vec<Option<DeviceId>>> = vec![Vec::new()];
+        for (i, (id, name)) in cams.iter().enumerate() {
+            cfg.camera.push(CameraConfig::new(
+                (*id).clone(),
+                *name,
+                ProviderId::lan(),
+                PresetKey::new("generic"),
+                "192.0.2.10",
+            ));
+            if paged && i > 0 {
+                pages.push(Vec::new());
+            }
+            pages
+                .last_mut()
+                .expect("there is always a page")
+                .push(Some((*id).clone()));
+        }
+        let layout = GridLayout {
+            grid: Grid::G9,
+            pages,
+            ..GridLayout::default()
+        };
+        AppState::new(&dir, &cfg, layout)
+    }
+
+    /// Runs `f` in a child of `ui` that is confined to `rect`, like a panel of `draw`.
+    pub(crate) fn in_rect<R>(
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        f: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> R {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), f)
+            .inner
+    }
+
+    /// Feeds frames to one egui context: keys, pointer, and the focus Tab has reached.
+    pub(crate) struct Driver {
+        pub(crate) ctx: egui::Context,
+    }
+
+    impl Default for Driver {
+        fn default() -> Self {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            Driver { ctx }
+        }
+    }
+
+    impl Driver {
+        /// One frame with `events`; returns how soon egui wants the next one.
+        pub(crate) fn frame(
+            &self,
+            events: Vec<egui::Event>,
+            run: &mut dyn FnMut(&mut egui::Ui),
+        ) -> Duration {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut out = self.ctx.run_ui(input, run);
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        }
+
+        /// Six empty frames: sizes, the hit-test of the previous frame and first-use animations
+        /// settle. Returns the repaint delay of the last one.
+        pub(crate) fn settle(&self, run: &mut dyn FnMut(&mut egui::Ui)) -> Duration {
+            let mut last = Duration::ZERO;
+            for _ in 0..6 {
+                last = self.frame(Vec::new(), run);
+            }
+            last
+        }
+
+        /// Presses and releases `key`, then lets one more frame run.
+        pub(crate) fn key(&self, key: egui::Key, run: &mut dyn FnMut(&mut egui::Ui)) {
+            for pressed in [true, false] {
+                let ev = egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                self.frame(vec![ev], run);
+            }
+            self.frame(Vec::new(), run);
+        }
+
+        /// Clicks the primary button at `at`.
+        pub(crate) fn click(&self, at: egui::Pos2, run: &mut dyn FnMut(&mut egui::Ui)) {
+            for pressed in [true, false] {
+                self.frame(
+                    super::super::grid::tests::click_frame(at, pressed).events,
+                    run,
+                );
+            }
+            self.frame(Vec::new(), run);
+        }
+
+        /// Where the keyboard focus is, as of the last frame.
+        pub(crate) fn focused_rect(&self) -> Option<egui::Rect> {
+            let id = self.ctx.memory(|m| m.focused())?;
+            self.ctx.read_response(id).map(|r| r.rect)
+        }
+
+        /// Presses Tab once.
+        pub(crate) fn tab(&self, run: &mut dyn FnMut(&mut egui::Ui)) {
+            self.key(egui::Key::Tab, run);
+        }
+
+        /// Presses Tab `n` times and returns the rect of the widget that has the focus.
+        pub(crate) fn tab_to(
+            &self,
+            n: usize,
+            run: &mut dyn FnMut(&mut egui::Ui),
+        ) -> Option<egui::Rect> {
+            for _ in 0..n {
+                self.tab(run);
+            }
+            self.focused_rect()
+        }
+
+        /// Presses Tab until the focus leaves, repeats a widget or `limit` is reached; returns
+        /// the rects of the stops in the order Tab visited them.
+        pub(crate) fn tab_walk(
+            &self,
+            run: &mut dyn FnMut(&mut egui::Ui),
+            limit: usize,
+        ) -> Vec<egui::Rect> {
+            let mut stops: Vec<egui::Rect> = Vec::new();
+            for _ in 0..limit {
+                self.tab(run);
+                match self.focused_rect() {
+                    Some(r) if !stops.contains(&r) => stops.push(r),
+                    _ => break,
+                }
+            }
+            stops
+        }
+    }
+
+    /// On a fresh screen: Tab to the `n`-th stop, press Enter, and return what the shell emitted
+    /// on the way (the buffer is cleared right before Enter).
+    fn enter_on(n: usize, run: &mut dyn FnMut(&mut egui::Ui), got: &RefCell<Vec<Msg>>) -> Vec<Msg> {
+        let d = Driver::default();
+        d.settle(run);
+        d.tab_to(n, run);
+        got.borrow_mut().clear();
+        d.key(egui::Key::Enter, run);
+        std::mem::take(&mut *got.borrow_mut())
+    }
+
+    fn rail_rect() -> egui::Rect {
+        egui::Rect::from_min_size(
+            egui::pos2(0.0, space::SM),
+            egui::vec2(size::RAIL_W, SCREEN.y - 2.0 * space::SM),
+        )
+    }
+
+    fn list_rect() -> egui::Rect {
+        egui::Rect::from_min_size(
+            egui::pos2(size::RAIL_W, 0.0),
+            egui::vec2(size::LIST_W, SCREEN.y),
+        )
+        .shrink(space::MD)
+    }
+
+    fn header_rect() -> egui::Rect {
+        let left = size::RAIL_W + size::LIST_W;
+        egui::Rect::from_min_size(egui::pos2(left, 0.0), egui::vec2(SCREEN.x - left, HEADER_H))
+    }
+
+    fn rail_run<'a>(
+        st: &'a AppState,
+        got: &'a RefCell<Vec<Msg>>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let msgs = in_rect(ui, rail_rect(), |ui| rail(ui, st, None));
+            got.borrow_mut().extend(msgs);
+        }
+    }
+
+    fn list_run<'a>(
+        st: &'a AppState,
+        selected: &'a RefCell<Option<DeviceId>>,
+        query: &'a RefCell<ListState>,
+        got: &'a RefCell<Vec<Msg>>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let mut sel = selected.borrow_mut();
+            let mut ls = query.borrow_mut();
+            let msgs = in_rect(ui, list_rect(), |ui| {
+                list(ui, st, &NoTiles, &HashSet::new(), &mut sel, &mut ls)
+            });
+            got.borrow_mut().extend(msgs);
+        }
+    }
+
+    fn header_run<'a>(
+        st: &'a AppState,
+        got: &'a RefCell<Vec<Msg>>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let msgs = in_rect(ui, header_rect(), |ui| content_header(ui, st));
+            got.borrow_mut().extend(msgs);
+        }
+    }
+
+    fn playback_of(device: &DeviceId) -> PlaybackState {
+        PlaybackState {
+            device: device.clone(),
+            day: (2026, 1, 2),
+            day_start_unix: 0,
+            status: PlaybackStatus::Ready,
+            segments: Vec::new(),
+            playing: None,
+            request_id: 1,
+            cloud_segments: Vec::new(),
+            alarm_unix: None,
+        }
+    }
+
+    fn two_cameras() -> (DeviceId, DeviceId) {
+        (DeviceId::lan("cam-1"), DeviceId::lan("cam-2"))
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Pure helpers
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn grid_side_is_the_smallest_square_that_holds_the_cells() {
+        assert_eq!(grid_side(0), 1);
+        assert_eq!(grid_side(1), 1);
+        assert_eq!(grid_side(4), 2);
+        assert_eq!(grid_side(5), 3);
+        assert_eq!(grid_side(9), 3);
+        assert_eq!(grid_side(16), 4);
+        assert_eq!(grid_side(17), 4, "more than 16 cells is still a 4 x 4 grid");
+    }
+
+    #[test]
+    fn the_list_search_ignores_case_and_surrounding_blanks() {
+        assert!(matches_query("Front door", ""));
+        assert!(matches_query("Front door", "   "));
+        assert!(matches_query("Front door", "DOOR"));
+        assert!(matches_query("Front door", " front "));
+        assert!(!matches_query("Front door", "garage"));
+        assert!(matches_query("Cổng chính", "chính"));
+    }
+
+    #[test]
+    fn the_defence_button_cycles_off_home_away_sleep() {
+        let mut mode = DefenceMode::Off;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            mode = next_defence_mode(mode);
+            seen.push(mode);
+        }
+        assert_eq!(
+            seen,
+            [
+                DefenceMode::Home,
+                DefenceMode::Away,
+                DefenceMode::Sleep,
+                DefenceMode::Off
+            ]
+        );
+    }
+
+    #[test]
+    fn the_schedule_button_works_on_playback_then_selection_then_the_first_camera() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front"), (&b, "Back")], false);
+        assert_eq!(schedule_target(&st, None), Some(a.clone()));
+        assert_eq!(schedule_target(&st, Some(&b)), Some(b.clone()));
+        assert_eq!(
+            schedule_target(&st, Some(&DeviceId::lan("gone"))),
+            Some(a.clone()),
+            "a selection that is no longer a camera falls back to the first one"
+        );
+        st.playback = Some(playback_of(&b));
+        assert_eq!(schedule_target(&st, Some(&a)), Some(b));
+        let none = state_with(&[], false);
+        assert_eq!(schedule_target(&none, None), None);
+    }
+
+    #[test]
+    fn the_grid_button_leaves_playback_or_fullscreen_and_otherwise_does_nothing() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        assert!(grid_button_msg(&st).is_none());
+        st.fullscreen = Some(2);
+        assert!(matches!(
+            grid_button_msg(&st),
+            Some(Msg::ToggleFullscreen(2))
+        ));
+        st.playback = Some(playback_of(&a));
+        assert!(
+            matches!(grid_button_msg(&st), Some(Msg::ClosePlayback)),
+            "playback wins over fullscreen"
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Rail
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn each_rail_button_sends_its_message() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        st.fullscreen = Some(3);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        for n in 1..=6 {
+            let msgs = enter_on(n, &mut run, &got);
+            let ok = match (n, msgs.as_slice()) {
+                (1, [Msg::ToggleFullscreen(3)]) => true,
+                (2, [Msg::ToggleNotificationCenter]) => true,
+                (3, [Msg::OpenPresetSchedule(id)]) => *id == a,
+                (4, [Msg::OpenAddCamera]) => true,
+                (5, [Msg::OpenSettings]) => true,
+                (6, [Msg::OpenAbout]) => true,
+                _ => false,
+            };
+            assert!(ok, "rail stop {n} sent {msgs:?}");
+        }
+    }
+
+    #[test]
+    fn the_rail_grid_button_closes_playback() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        st.playback = Some(playback_of(&a));
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let msgs = enter_on(1, &mut run, &got);
+        assert!(matches!(msgs.as_slice(), [Msg::ClosePlayback]), "{msgs:?}");
+    }
+
+    #[test]
+    fn the_rail_grid_button_is_quiet_on_the_grid() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let msgs = enter_on(1, &mut run, &got);
+        assert!(msgs.is_empty(), "{msgs:?}");
+    }
+
+    #[test]
+    fn tab_walks_the_rail_from_top_to_bottom() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 12);
+        assert_eq!(stops.len(), 6, "grid, bell, schedule, add, settings, about");
+        assert!(
+            stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
+            "Tab goes down the rail: {stops:?}"
+        );
+        assert!(
+            stops[3].center().y < stops[4].center().y - size::RAIL_BUTTON,
+            "settings and about sit apart from the top group"
+        );
+    }
+
+    #[test]
+    fn the_schedule_button_is_not_a_tab_stop_without_a_camera() {
+        let st = state_with(&[], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.tab_walk(&mut run, 12).len(), 5);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Camera list
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn tab_walks_the_list_search_rows_then_actions() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 12);
+        assert_eq!(stops.len(), 5, "search, two rows, import, bridges");
+        assert!(
+            stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
+            "Tab goes down the list: {stops:?}"
+        );
+        assert_eq!(stops[1].height(), ROW_H);
+    }
+
+    #[test]
+    fn the_search_narrows_the_rows_that_tab_visits() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        for (query, rows) in [("back", 1), ("r", 2), ("zzz", 0)] {
+            let (sel, got) = (RefCell::new(None), RefCell::new(Vec::new()));
+            let ls = RefCell::new(ListState {
+                query: query.to_owned(),
+            });
+            let mut run = list_run(&st, &sel, &ls, &got);
+            let d = Driver::default();
+            d.settle(&mut run);
+            assert_eq!(
+                d.tab_walk(&mut run, 12).len(),
+                1 + rows + 2,
+                "query {query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clicking_a_row_selects_the_camera_and_goes_to_its_page() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let rows = d.tab_walk(&mut run, 12);
+        let row_b = rows[2];
+        got.borrow_mut().clear();
+        d.click(row_b.center(), &mut run);
+        assert_eq!(*sel.borrow(), Some(b));
+        assert!(
+            matches!(got.borrow().as_slice(), [Msg::NextPage]),
+            "camera 2 is on page 2: {:?}",
+            got.borrow()
+        );
+    }
+
+    #[test]
+    fn a_row_can_be_chosen_with_the_keyboard() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        d.tab_to(3, &mut run);
+        d.key(egui::Key::Enter, &mut run);
+        assert_eq!(
+            *sel.borrow(),
+            Some(b),
+            "the third stop is the second camera"
+        );
+        assert!(got.borrow().is_empty(), "same page: nothing to send");
+    }
+
+    #[test]
+    fn a_row_during_playback_opens_that_camera_s_playback() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        st.playback = Some(playback_of(&a));
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let msgs = {
+            let d = Driver::default();
+            d.settle(&mut run);
+            d.tab_to(3, &mut run);
+            got.borrow_mut().clear();
+            d.key(egui::Key::Enter, &mut run);
+            std::mem::take(&mut *got.borrow_mut())
+        };
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::OpenPlayback { device, day: (2026, 1, 2), day_start_unix: 0 }] if *device == b
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Content header
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn the_layout_switch_sends_set_grid_for_the_other_layouts_only() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        assert!(matches!(st.layout.grid, Grid::G9));
+        let got = RefCell::new(Vec::new());
+        let mut run = header_run(&st, &got);
+        for n in 1..=4 {
+            let msgs = enter_on(n, &mut run, &got);
+            let ok = matches!(
+                (n, msgs.as_slice()),
+                (1, [Msg::SetGrid(Grid::G1)])
+                    | (2, [Msg::SetGrid(Grid::G4)])
+                    | (3, [])
+                    | (4, [Msg::SetGrid(Grid::G16)])
+            );
+            assert!(ok, "switch stop {n} sent {msgs:?}");
+        }
+    }
+
+    #[test]
+    fn the_layout_switch_follows_the_header_from_left_to_right() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = header_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 10);
+        assert_eq!(stops.len(), 4, "one page: no page buttons");
+        assert!(
+            stops.windows(2).all(|w| w[0].center().x < w[1].center().x),
+            "{stops:?}"
+        );
+        assert!(
+            stops[3].right() <= header_rect().right(),
+            "the switch ends at the right edge"
+        );
+    }
+
+    #[test]
+    fn the_page_buttons_come_before_the_switch_and_only_the_usable_one_is_a_stop() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front"), (&b, "Back")], true);
+        let got = RefCell::new(Vec::new());
+        {
+            let mut run = header_run(&st, &got);
+            let d = Driver::default();
+            d.settle(&mut run);
+            let stops = d.tab_walk(&mut run, 10);
+            assert_eq!(stops.len(), 5, "next page and the four layouts");
+            assert!(stops.windows(2).all(|w| w[0].center().x < w[1].center().x));
+            let msgs = enter_on(1, &mut run, &got);
+            assert!(matches!(msgs.as_slice(), [Msg::NextPage]), "{msgs:?}");
+        }
+        st.page = 1;
+        let mut run = header_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.tab_walk(&mut run, 10).len(), 5, "previous page and four");
+        let msgs = enter_on(1, &mut run, &got);
+        assert!(matches!(msgs.as_slice(), [Msg::PrevPage]), "{msgs:?}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Idle
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn the_idle_shell_asks_for_no_repaint() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut rail = rail_run(&st, &got);
+        let mut list = list_run(&st, &sel, &ls, &got);
+        let mut header = header_run(&st, &got);
+        let mut run = |ui: &mut egui::Ui| {
+            rail(ui);
+            list(ui);
+            header(ui);
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(
+            d.frame(Vec::new(), &mut run),
+            Duration::MAX,
+            "an idle rail, list and header must not schedule frames"
+        );
+        assert!(got.borrow().is_empty(), "idle frames send nothing");
+    }
+}

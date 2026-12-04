@@ -1930,4 +1930,168 @@ mod tests {
         };
         assert!(more_menu(&st, &CapsTile(Some(ptz_with_presets)), &id).preset_schedule);
     }
+
+    // -----------------------------------------------------------------------------------------
+    // Hearth shell: Tab order and idle
+    // -----------------------------------------------------------------------------------------
+
+    /// The shell of `draw` (title bar, rail, list, content header), without the grid, for a
+    /// headless frame. Same panels in the same order.
+    fn shell_frame(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
+        let p = theme::palette();
+        let mut msgs = Vec::new();
+        egui::Panel::top("camdeck.toolbar")
+            .exact_size(size::TOOLBAR_H)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_panel)
+                    .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
+            )
+            .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
+        egui::Panel::left("camdeck.rail")
+            .exact_size(size::RAIL_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_rail)
+                    .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
+            )
+            .show(ui, |ui| {
+                msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+            });
+        egui::Panel::left("camdeck.list")
+            .exact_size(size::LIST_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_panel)
+                    .inner_margin(egui::Margin::same(space::MD as i8)),
+            )
+            .show(ui, |ui| {
+                msgs.extend(shell::list(
+                    ui,
+                    state,
+                    &shell::tests::NoTiles,
+                    &HashSet::new(),
+                    &mut ui_state.grid.selected,
+                    &mut ui_state.list,
+                ));
+            });
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            msgs.extend(shell::content_header(ui, state));
+        });
+        msgs
+    }
+
+    fn shell_state() -> AppState {
+        let (a, b) = (DeviceId::lan("cam-1"), DeviceId::lan("cam-2"));
+        let mut st = shell::tests::state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
+        st.settings.system_title_bar = true;
+        st
+    }
+
+    #[test]
+    fn tab_goes_from_the_title_bar_to_the_rail_the_list_and_the_header() {
+        let st = shell_state();
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 60);
+        let region = |r: &egui::Rect| {
+            let c = r.center();
+            if c.y < size::TOOLBAR_H {
+                0
+            } else if c.x < size::RAIL_W {
+                1
+            } else if c.x < size::RAIL_W + size::LIST_W {
+                2
+            } else {
+                3
+            }
+        };
+        let regions: Vec<i32> = stops.iter().map(region).collect();
+        assert!(
+            regions.windows(2).all(|w| w[0] <= w[1]),
+            "Tab must visit the title bar, rail, list and header in that order: {regions:?}"
+        );
+        for r in 0..4 {
+            assert!(
+                regions.contains(&r),
+                "region {r} has no Tab stop: {regions:?}"
+            );
+        }
+        // Within the title bar and the header Tab goes left to right.
+        for r in [0, 3] {
+            let xs: Vec<f32> = stops
+                .iter()
+                .filter(|s| region(s) == r)
+                .map(|s| s.center().x)
+                .collect();
+            assert!(xs.windows(2).all(|w| w[0] < w[1]), "region {r}: {xs:?}");
+        }
+        // Within the rail and the list it goes top to bottom.
+        for r in [1, 2] {
+            let ys: Vec<f32> = stops
+                .iter()
+                .filter(|s| region(s) == r)
+                .map(|s| s.center().y)
+                .collect();
+            assert!(ys.windows(2).all(|w| w[0] < w[1]), "region {r}: {ys:?}");
+        }
+    }
+
+    #[test]
+    fn the_idle_shell_with_its_panels_asks_for_no_repaint() {
+        let st = shell_state();
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.frame(Vec::new(), &mut run), std::time::Duration::MAX);
+    }
+
+    #[test]
+    fn tab_walks_a_tiles_actions_from_left_to_right() {
+        let st = shell_state();
+        let id = DeviceId::lan("cam-1");
+        let tile = grid::OverlayCtx {
+            rect: egui::Rect::from_min_size(egui::pos2(40.0, 60.0), egui::vec2(420.0, 300.0)),
+            slot: 0,
+            hovered: true,
+            selected: false,
+            focused: false,
+            reveal: 1.0,
+            keyboard: false,
+            video_rect: None,
+            zoom: zoom::TileZoom::default(),
+            video_click: None,
+        };
+        let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        let n = tile_action_count(&st, &id, &menu, false);
+        let bar = tile_actions_rect(&tile, n);
+        let mut run = |ui: &mut egui::Ui| {
+            tile_actions(ui, &st, &id, &tile, &menu, false, false);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 20);
+        assert!(
+            stops.len() >= 3,
+            "fullscreen, close and more at least: {stops:?}"
+        );
+        assert!(
+            stops.windows(2).all(|w| w[0].center().x < w[1].center().x),
+            "Tab goes left to right: {stops:?}"
+        );
+        assert!(
+            stops.iter().all(|s| bar.contains_rect(*s)),
+            "every stop sits on the action pill {bar:?}: {stops:?}"
+        );
+    }
 }
