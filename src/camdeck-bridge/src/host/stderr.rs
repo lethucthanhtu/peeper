@@ -310,7 +310,10 @@ impl StderrSink {
         match std::fs::rename(&self.path, self.rotated_path()) {
             Ok(()) => Ok(()),
             Err(e) => {
-                self.notice("bridge log rotation failed; logging goes on in the old file", &e.to_string());
+                self.notice(
+                    "bridge log rotation failed; logging goes on in the old file",
+                    &e.to_string(),
+                );
                 let notice = format!("[… could not rotate the old log: {e}]\n");
                 self.day_bytes = notice.len() as u64;
                 // Best effort: the lines that follow are still tried.
