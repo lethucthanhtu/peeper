@@ -1129,6 +1129,28 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_jump_of_more_than_a_week_never_replays_the_days_in_between() {
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let clock = FakeClock::new(datetime!(2026-12-04 06:55:00 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        // Sixteen days forward, 30 s after that day's 07:00: only that day's move is still
+        // within tolerance; the 07:00 of the start and the day before are stale.
+        clock.set(datetime!(2026-12-20 07:00:30 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1, "{out:?}");
+        assert_eq!(out.due[0].preset, 1);
+        assert_eq!(out.skipped.len(), 2, "{out:?}");
+        assert!(out.skipped.iter().all(|s| s.reason == SkipReason::TooLate));
+
+        // Sixteen days back: a backward jump fires nothing and the fired set is not reused.
+        clock.set(datetime!(2026-12-04 07:00:30 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty() && out.skipped.is_empty(), "{out:?}");
+    }
+
+    #[test]
     fn short_delay_within_tolerance_still_fires_and_supersedes_earlier_in_same_tick() {
         let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1), entry(7, 1, 2)]);
         let clock = FakeClock::new(datetime!(2026-12-04 06:59:50 +07:00));

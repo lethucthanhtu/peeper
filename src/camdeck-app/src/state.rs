@@ -2214,7 +2214,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.camera(&device).is_none() {
                 return Vec::new();
             }
-            if schedule.entries.is_empty() {
+            // An empty list in the default state (enabled) carries nothing: drop it. A switched-off
+            // master flag is a choice the user made and is kept even with no rows.
+            if schedule.entries.is_empty() && schedule.enabled {
                 state.settings.preset_schedules.remove(device.as_str());
             } else {
                 state
@@ -2453,6 +2455,59 @@ mod tests {
         let fx = update(
             &mut st,
             Msg::PresetScheduleTick(datetime!(2026-12-04 07:05:10 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+    }
+
+    #[test]
+    fn saving_an_empty_schedule_keeps_a_switched_off_master_flag() {
+        use camdeck_config::model::CameraPresetSchedule;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        schedule_at_07(&id, &mut st);
+        let save = |enabled| Msg::SavePresetSchedule {
+            device: id.clone(),
+            schedule: CameraPresetSchedule {
+                enabled,
+                entries: Vec::new(),
+            },
+        };
+        let _ = update(&mut st, save(false));
+        let kept = st.settings.preset_schedules.get(id.as_str());
+        assert!(kept.is_some_and(|s| !s.enabled && s.entries.is_empty()));
+        // Enabled and empty is the default state: nothing to remember.
+        let _ = update(&mut st, save(true));
+        assert!(st.settings.preset_schedules.get(id.as_str()).is_none());
+    }
+
+    #[test]
+    fn resuming_from_sleep_never_replays_a_stale_scheduled_goto() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        schedule_at_07(&id, &mut st);
+
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:55:00 +07:00)),
+        );
+        // The machine slept through 07:00 and wakes at 08:00: the resume message must not make
+        // the next tick burst the missed move (the scheduler's last tick stays the 06:55 anchor).
+        let fx = update(&mut st, Msg::Resumed);
+        assert!(matches!(fx.as_slice(), [Effect::ResumeAll]));
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 08:00:00 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 0, "{fx:?}");
+        // The next day's boundary still fires normally.
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-05 06:59:55 +07:00)),
+        );
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-05 07:00:05 +07:00)),
         );
         assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
     }
