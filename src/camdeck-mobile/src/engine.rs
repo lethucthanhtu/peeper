@@ -50,6 +50,10 @@ use crate::vault::{SecretVault, VaultStore};
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
 /// An offline camera is probed again before a snapshot or PTZ call when its last probe is older.
 const OFFLINE_REPROBE_AFTER: Duration = Duration::from_secs(15);
+/// How long a camera stays offline after its first failed stream. Each further failure in a
+/// row doubles it, up to `RETRY_MAX`.
+const RETRY_BASE: Duration = Duration::from_secs(30);
+const RETRY_MAX: Duration = Duration::from_secs(300);
 /// How long a tile shows the alarm state after an alarm.
 const ALARM_WINDOW: Duration = Duration::from_secs(30);
 /// Device-side safety net for a PTZ move; the shell always follows with `ptz_stop`.
@@ -93,6 +97,20 @@ struct CamState {
     live: Option<LiveMark>,
     /// Numbers the streams of this camera, so a late report of an old one is ignored.
     next_live: u64,
+    /// Streams that failed in a row; a stream that goes live starts the count again.
+    stream_failures: u32,
+    /// Until then a failed camera stays offline whatever a probe finds, so the shells are not
+    /// asked to open a stream that has just failed.
+    hold_until: Option<Instant>,
+    /// The camera refused the login. Nothing retries it (a wrong password repeated can lock
+    /// the camera out) until it is changed or removed.
+    auth_locked: bool,
+}
+
+/// How long a camera is held offline after `failures` failed streams in a row.
+fn retry_delay(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(8);
+    RETRY_BASE.saturating_mul(1 << doublings).min(RETRY_MAX)
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +128,14 @@ impl CamState {
             probe: Arc::new(AsyncMutex::new(())),
             live: None,
             next_live: 0,
+            stream_failures: 0,
+            hold_until: None,
+            auth_locked: false,
         }
+    }
+
+    fn held(&self) -> bool {
+        self.hold_until.is_some_and(|t| t > Instant::now())
     }
 }
 
@@ -224,11 +249,34 @@ impl Shared {
         }
     }
 
-    fn set_reach(&self, id: &DeviceId, reach: Reach, detail: Option<String>) {
+    /// Records what a probe found. A refused login and a failed stream outrank a probe that
+    /// merely reaches the camera or leaves the question open, until the hold runs out.
+    fn set_probed(&self, id: &DeviceId, found: Reach, detail: Option<String>) {
         if let Some(state) = lock(&self.states).get_mut(id) {
-            state.reach = reach;
+            state.reach = if state.auth_locked {
+                Reach::AuthFailed
+            } else if matches!(found, Reach::Online | Reach::Probing) && state.held() {
+                Reach::Offline
+            } else {
+                found
+            };
         }
         self.refresh_tile(id, detail);
+    }
+
+    /// Forgets failures and holds, as after a change to the camera, and looks again.
+    fn reset_reach(&self, id: &DeviceId) {
+        if let Some(state) = lock(&self.states).get_mut(id) {
+            state.stream_failures = 0;
+            state.hold_until = None;
+            state.auth_locked = false;
+            state.reach = Reach::Probing;
+        }
+        self.refresh_tile(id, None);
+    }
+
+    fn auth_locked(&self, id: &DeviceId) -> bool {
+        lock(&self.states).get(id).is_some_and(|s| s.auth_locked)
     }
 
     fn camera_info(&self, dev: &LanDevice) -> CameraInfo {
@@ -331,6 +379,8 @@ impl Shared {
                         generation,
                         state: TileState::Live,
                     });
+                    state.stream_failures = 0;
+                    state.hold_until = None;
                     None
                 }
                 Phase::Ended(end) => {
@@ -339,10 +389,14 @@ impl Shared {
                         StreamEnd::Stopped | StreamEnd::Unsupported => None,
                         StreamEnd::AuthFailed => {
                             state.reach = Reach::AuthFailed;
+                            state.auth_locked = true;
                             Some("auth failed".to_owned())
                         }
                         StreamEnd::Offline | StreamEnd::Error => {
                             state.reach = Reach::Offline;
+                            state.stream_failures = state.stream_failures.saturating_add(1);
+                            state.hold_until =
+                                Some(Instant::now() + retry_delay(state.stream_failures));
                             Some("stream ended".to_owned())
                         }
                     }
@@ -356,15 +410,19 @@ impl Shared {
     async fn probe_locked(&self, dev: &LanDevice) -> Result<(), Error> {
         let result = dev.probe().await;
         match &result {
-            Ok(_) if dev.info().online => self.set_reach(dev.id(), Reach::Online, None),
+            Ok(_) if dev.info().online => self.set_probed(dev.id(), Reach::Online, None),
             // ONVIF is silent, but explicit RTSP paths can still stream (an RTSP-only
-            // camera). The live stream decides, as on the desktop.
-            Ok(_) if has_explicit_rtsp(dev) => self.set_reach(dev.id(), Reach::Probing, None),
-            Ok(_) => self.set_reach(dev.id(), Reach::Offline, None),
+            // camera). The live stream decides, as on the desktop; a stream that failed
+            // keeps the camera offline for a while (see `set_probed`).
+            Ok(_) if has_explicit_rtsp(dev) => self.set_probed(dev.id(), Reach::Probing, None),
+            Ok(_) => self.set_probed(dev.id(), Reach::Offline, None),
             Err(Error::Auth { .. }) => {
-                self.set_reach(dev.id(), Reach::AuthFailed, Some("auth failed".into()));
+                if let Some(state) = lock(&self.states).get_mut(dev.id()) {
+                    state.auth_locked = true;
+                }
+                self.set_probed(dev.id(), Reach::AuthFailed, Some("auth failed".into()));
             }
-            Err(e) => self.set_reach(dev.id(), Reach::Offline, Some(scrub_detail(&e.to_string()))),
+            Err(e) => self.set_probed(dev.id(), Reach::Offline, Some(scrub_detail(&e.to_string()))),
         }
         result.map(|_| ())
     }
@@ -373,6 +431,9 @@ impl Shared {
         let Some(dev) = self.provider.device(id) else {
             return;
         };
+        if self.auth_locked(id) {
+            return;
+        }
         let probe = self.probe_lock(id);
         let _guard = probe.lock().await;
         // The outcome is recorded in the tile state.
@@ -380,9 +441,13 @@ impl Shared {
     }
 
     /// The camera, probed when it has never been or has been offline for a while. Errors when
-    /// it still cannot be reached.
+    /// it still cannot be reached. A camera with explicit RTSP paths is not unreachable just
+    /// because ONVIF is silent, as for live; what it then lacks reads `Unsupported`.
     async fn ensure_probed(&self, id: &DeviceId) -> Result<Arc<LanDevice>, EngineError> {
         let dev = self.provider.device(id).ok_or(EngineError::NotFound)?;
+        if self.auth_locked(id) {
+            return Err(EngineError::AuthFailed);
+        }
         let probe = self.probe_lock(id);
         let _guard = probe.lock().await;
         if is_stale(&dev) {
@@ -391,7 +456,7 @@ impl Shared {
         if dev.needs_secret() {
             return Err(EngineError::AuthFailed);
         }
-        if !dev.info().online {
+        if !dev.info().online && !has_explicit_rtsp(&dev) {
             return Err(EngineError::Unreachable);
         }
         Ok(dev)
@@ -961,7 +1026,7 @@ impl Engine {
             return Err(e);
         }
         // An update resets what the engine learned about the camera, so look again.
-        self.shared.set_reach(&id, Reach::Probing, None);
+        self.shared.reset_reach(&id);
         self.spawn_probe(id);
         self.shared.emit(Event::CamerasChanged);
         Ok(())
@@ -1124,6 +1189,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
     use std::time::SystemTime;
 
     use camdeck_core::caps::EventKind;
@@ -1398,7 +1464,8 @@ mod tests {
 
     /// An RTSP-only camera (explicit paths, no ONVIF, like mediamtx) is not offline just
     /// because ONVIF is silent: the tile stays connecting so the shell tries RTSP, as the
-    /// desktop does. Snapshot and PTZ still need ONVIF.
+    /// desktop does. Snapshot and PTZ then agree with live: the camera is not unreachable, it
+    /// just has no ONVIF to offer, so they read `Unsupported`.
     #[test]
     fn a_silent_onvif_port_does_not_hide_explicit_rtsp_paths() {
         let (_dir, _vault, engine) = setup();
@@ -1408,8 +1475,25 @@ mod tests {
                 ..input("Loopback")
             })
             .unwrap();
-        assert_eq!(engine.snapshot(id.clone()), Err(EngineError::Unreachable));
+        assert_eq!(engine.snapshot(id.clone()), Err(EngineError::Unsupported));
+        assert_eq!(
+            engine.ptz_move(id.clone(), 0.5, 0.0, 0.0),
+            Err(EngineError::Unsupported)
+        );
+        assert_eq!(engine.ptz_stop(id.clone()), Err(EngineError::Unsupported));
         assert_eq!(engine.cameras()[0].state, TileState::Connecting);
+        // A camera without explicit paths is still unreachable when ONVIF is silent.
+        let bare = engine.add_lan_camera(input("Bare")).unwrap();
+        assert_eq!(engine.snapshot(bare), Err(EngineError::Unreachable));
+    }
+
+    #[test]
+    fn the_retry_delay_doubles_up_to_the_cap() {
+        let secs: Vec<u64> = [0, 1, 2, 3, 4, 5, 50, u32::MAX]
+            .iter()
+            .map(|n| retry_delay(*n).as_secs())
+            .collect();
+        assert_eq!(secs, vec![30, 30, 60, 120, 240, 300, 300, 300]);
     }
 
     #[test]
@@ -1592,21 +1676,94 @@ mod tests {
         }
     }
 
-    /// A loopback RTSP server that answers every request with `status`.
-    fn rtsp_refusing(status: &'static str) -> u16 {
+    /// A loopback RTSP server that answers every request with `status`, and the number of
+    /// connections it has taken.
+    fn rtsp_refusing_counted(status: &'static str) -> (u16, Arc<AtomicUsize>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut s) = stream else { return };
+                counted.fetch_add(1, AtomicOrdering::SeqCst);
                 let mut buf = [0u8; 1024];
                 let _ = s.read(&mut buf);
                 let reply = format!("RTSP/1.0 {status}\r\nCSeq: 1\r\n\r\n");
                 let _ = s.write_all(reply.as_bytes());
             }
         });
-        port
+        (port, hits)
+    }
+
+    fn rtsp_refusing(status: &'static str) -> u16 {
+        rtsp_refusing_counted(status).0
+    }
+
+    /// A loopback port that takes a connection and drops it (a silent ONVIF service), and the
+    /// number of connections it has taken.
+    fn onvif_dropping() -> (u16, Arc<AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stream.is_err() {
+                    return;
+                }
+                counted.fetch_add(1, AtomicOrdering::SeqCst);
+            }
+        });
+        (port, hits)
+    }
+
+    fn tile_of(engine: &Engine, id: &str) -> TileState {
+        engine.cameras().iter().find(|c| c.id == id).unwrap().state
+    }
+
+    /// Callbacks and stream reports arrive on other threads, so poll briefly.
+    fn wait_tile(engine: &Engine, id: &str, want: TileState) {
+        for _ in 0..500 {
+            if tile_of(engine, id) == want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(tile_of(engine, id), want);
+    }
+
+    fn probe_once(engine: &Engine, id: &str) {
+        engine
+            .block(engine.shared.probe_now(&DeviceId::new(id)))
+            .unwrap();
+    }
+
+    fn failures(engine: &Engine, id: &str) -> u32 {
+        lock(&engine.shared.states)[&DeviceId::new(id)].stream_failures
+    }
+
+    fn hold_left(engine: &Engine, id: &str) -> Option<Duration> {
+        lock(&engine.shared.states)[&DeviceId::new(id)]
+            .hold_until
+            .map(|t| t.saturating_duration_since(Instant::now()))
+    }
+
+    /// Lets the hold run out without waiting for it.
+    fn expire_hold(engine: &Engine, id: &str) {
+        lock(&engine.shared.states)
+            .get_mut(&DeviceId::new(id))
+            .unwrap()
+            .hold_until = Some(Instant::now());
+    }
+
+    fn live_once(engine: &Engine, id: &str) -> Vec<StreamEnd> {
+        let sink = Arc::new(EndSink::default());
+        let _stream = engine
+            .start_live(id.to_owned(), LiveQuality::Sub, sink.clone())
+            .unwrap();
+        sink.wait_end()
     }
 
     fn lan_input_on(port: u16) -> LanCameraInput {
@@ -1668,5 +1825,113 @@ mod tests {
         engine.shutdown();
         let sink = Arc::new(EndSink::default());
         assert!(engine.start_live(id, LiveQuality::Sub, sink).is_err());
+    }
+
+    /// An RTSP-only camera whose stream fails is offline, and stays offline across probes
+    /// until the backoff runs out, so the shells are not asked to stream every probe cycle.
+    #[test]
+    fn a_really_offline_rtsp_only_camera_ends_offline_and_backs_off() {
+        let (_dir, _vault, engine) = setup();
+        let id = engine
+            .add_lan_camera(lan_input_on(rtsp_refusing("404 Not Found")))
+            .unwrap();
+
+        // ONVIF is silent but there are RTSP paths: the stream decides.
+        probe_once(&engine, &id);
+        assert_eq!(tile_of(&engine, &id), TileState::Connecting);
+
+        assert_eq!(live_once(&engine, &id), vec![StreamEnd::Offline]);
+        wait_tile(&engine, &id, TileState::Offline);
+        assert_eq!(failures(&engine, &id), 1);
+        let first = hold_left(&engine, &id).unwrap();
+        assert!(first > Duration::from_secs(25) && first <= Duration::from_secs(30));
+
+        // Probe cycles do not flap the tile back to connecting.
+        for _ in 0..3 {
+            probe_once(&engine, &id);
+            assert_eq!(tile_of(&engine, &id), TileState::Offline);
+        }
+        assert_eq!(failures(&engine, &id), 1);
+
+        // Once the hold is over the probe lets one more attempt through, and a second failure
+        // waits twice as long.
+        expire_hold(&engine, &id);
+        probe_once(&engine, &id);
+        assert_eq!(tile_of(&engine, &id), TileState::Connecting);
+        assert_eq!(live_once(&engine, &id), vec![StreamEnd::Offline]);
+        wait_tile(&engine, &id, TileState::Offline);
+        assert_eq!(failures(&engine, &id), 2);
+        assert!(hold_left(&engine, &id).unwrap() > Duration::from_secs(50));
+        probe_once(&engine, &id);
+        assert_eq!(tile_of(&engine, &id), TileState::Offline);
+    }
+
+    #[test]
+    fn a_stream_that_goes_live_clears_the_failures_and_the_hold() {
+        let (_dir, _vault, engine) = setup();
+        let id = engine.add_lan_camera(input("Porch")).unwrap();
+        let did = DeviceId::new(id.as_str());
+        let shared = &engine.shared;
+
+        let g = shared.begin_live(&did);
+        shared.live_phase(&did, g, Phase::Ended(StreamEnd::Error));
+        assert_eq!(failures(&engine, &id), 1);
+        assert!(hold_left(&engine, &id).is_some());
+        assert_eq!(tile_of(&engine, &id), TileState::Offline);
+
+        // A stopped stream is not a failure.
+        let g = shared.begin_live(&did);
+        shared.live_phase(&did, g, Phase::Ended(StreamEnd::Stopped));
+        assert_eq!(failures(&engine, &id), 1);
+
+        let g = shared.begin_live(&did);
+        shared.live_phase(&did, g, Phase::Live);
+        assert_eq!(failures(&engine, &id), 0);
+        assert_eq!(hold_left(&engine, &id), None);
+        assert_eq!(tile_of(&engine, &id), TileState::Live);
+    }
+
+    /// A refused login is not retried by anything: no probe, no snapshot, no PTZ, and no
+    /// further RTSP connection, until the camera is changed.
+    #[test]
+    fn a_refused_login_causes_no_retry_storm() {
+        let (_dir, _vault, engine) = setup();
+        let (rtsp, rtsp_hits) = rtsp_refusing_counted("401 Unauthorized");
+        let (onvif, onvif_hits) = onvif_dropping();
+        let id = engine
+            .add_lan_camera(LanCameraInput {
+                onvif_port: onvif,
+                ..lan_input_on(rtsp)
+            })
+            .unwrap();
+        probe_once(&engine, &id);
+        assert!(onvif_hits.load(AtomicOrdering::SeqCst) >= 1);
+
+        assert_eq!(live_once(&engine, &id), vec![StreamEnd::AuthFailed]);
+        wait_tile(&engine, &id, TileState::Failed);
+        let rtsp_base = rtsp_hits.load(AtomicOrdering::SeqCst);
+        let onvif_base = onvif_hits.load(AtomicOrdering::SeqCst);
+        assert!(rtsp_base >= 1);
+
+        for _ in 0..3 {
+            probe_once(&engine, &id);
+        }
+        assert_eq!(engine.snapshot(id.clone()), Err(EngineError::AuthFailed));
+        assert_eq!(
+            engine.ptz_move(id.clone(), 0.5, 0.0, 0.0),
+            Err(EngineError::AuthFailed)
+        );
+        assert_eq!(engine.ptz_stop(id.clone()), Err(EngineError::AuthFailed));
+        assert_eq!(tile_of(&engine, &id), TileState::Failed);
+        assert_eq!(rtsp_hits.load(AtomicOrdering::SeqCst), rtsp_base);
+        assert_eq!(onvif_hits.load(AtomicOrdering::SeqCst), onvif_base);
+
+        // Changing the camera lifts the lock and looks again.
+        engine.rename_camera(id.clone(), "Porch".into()).unwrap();
+        assert_eq!(tile_of(&engine, &id), TileState::Connecting);
+        probe_once(&engine, &id);
+        assert!(onvif_hits.load(AtomicOrdering::SeqCst) > onvif_base);
+        // Probed again, so no longer failed.
+        assert_ne!(tile_of(&engine, &id), TileState::Failed);
     }
 }
