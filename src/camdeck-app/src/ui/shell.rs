@@ -1,0 +1,1312 @@
+//! The Hearth shell (ADR-0033): the 64 px rail, the 260 px camera list and the header of the
+//! content area with the 1/4/9/16 layout switch.
+//!
+//! Every function here creates its widgets in visual order (left to right, top to bottom), so
+//! Tab walks the screen the way the eye does.
+
+use std::collections::HashSet;
+
+use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke};
+
+use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, DefenceMode};
+use camdeck_core::ids::DeviceId;
+
+use super::icons::{self, Icon};
+use super::theme::{self, radius, size, space, text};
+use super::tile::{self, TileState};
+use super::{GRIDS, TileSource, page_of, page_steps};
+use crate::cam_settings::CamSettingsMsg;
+use crate::i18n::{self, Key};
+use crate::state::{AppState, Dialog, Msg};
+
+/// Height of the content header (title, summary, layout switch).
+pub const HEADER_H: f32 = 40.0;
+/// Height of one camera row in the list: name on top, status word below.
+pub const ROW_H: f32 = 46.0;
+
+/// Typed transient state of the camera list.
+#[derive(Default)]
+pub struct ListState {
+    pub query: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rail
+// ---------------------------------------------------------------------------------------------
+
+/// The camera the schedule button works on: the one in playback, else the selected one, else the
+/// first. There is no global schedule screen yet (ADR-0033), so the button opens the preset
+/// schedule of a camera.
+pub fn schedule_target(state: &AppState, selected: Option<&DeviceId>) -> Option<DeviceId> {
+    state
+        .playback
+        .as_ref()
+        .map(|pb| &pb.device)
+        .or(selected)
+        .filter(|id| state.camera(id).is_some())
+        .or_else(|| state.cameras.first().map(|c| &c.id))
+        .cloned()
+}
+
+/// What the grid button does: leave playback, or leave a fullscreen tile. On the grid already it
+/// does nothing.
+pub fn grid_button_msg(state: &AppState) -> Option<Msg> {
+    if state.playback.is_some() {
+        Some(Msg::ClosePlayback)
+    } else {
+        state.fullscreen.map(Msg::ToggleFullscreen)
+    }
+}
+
+/// The six buttons of the rail: grid, notifications, schedule, add camera on top; settings and
+/// about at the bottom.
+pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let open = state.dialogs.open.as_ref();
+    let schedule = schedule_target(state, selected);
+    ui.spacing_mut().item_spacing.y = space::SM;
+    ui.with_layout(Layout::top_down(Align::Center), |ui| {
+        let grid = rail_button(
+            ui,
+            Icon::Grid(9),
+            i18n::rail_grid(),
+            state.playback.is_none(),
+            0,
+            true,
+        );
+        if grid.clicked() {
+            msgs.extend(grid_button_msg(state));
+        }
+        let bell = rail_button(
+            ui,
+            Icon::Bell,
+            i18n::t(Key::NotificationsBellTooltip),
+            state.notifications.open,
+            state.notifications.unread,
+            true,
+        );
+        if bell.clicked() {
+            msgs.push(Msg::ToggleNotificationCenter);
+        }
+        let cal = rail_button(
+            ui,
+            Icon::Calendar,
+            i18n::rail_schedule(),
+            matches!(open, Some(Dialog::PresetSchedule(_))),
+            0,
+            schedule.is_some(),
+        );
+        if cal.clicked()
+            && let Some(id) = schedule
+        {
+            msgs.push(Msg::OpenPresetSchedule(id));
+        }
+        let add = rail_button(
+            ui,
+            Icon::Plus,
+            i18n::add_camera(),
+            matches!(open, Some(Dialog::AddCamera)),
+            0,
+            true,
+        );
+        if add.clicked() {
+            msgs.push(Msg::OpenAddCamera);
+        }
+
+        // Push settings and about to the bottom, in creation (= visual) order.
+        let rest = ui.available_height() - 2.0 * size::RAIL_BUTTON - 2.0 * space::SM;
+        ui.add_space(rest.max(0.0));
+        let gear = rail_button(
+            ui,
+            Icon::Gear,
+            i18n::settings(),
+            matches!(open, Some(Dialog::Settings)),
+            0,
+            true,
+        );
+        if gear.clicked() {
+            msgs.push(Msg::OpenSettings);
+        }
+        let about = rail_button(
+            ui,
+            Icon::Info,
+            i18n::t(Key::AboutTitle),
+            matches!(open, Some(Dialog::About)),
+            0,
+            true,
+        );
+        if about.clicked() {
+            msgs.push(Msg::OpenAbout);
+        }
+    });
+    msgs
+}
+
+/// One rail button: icon on a rounded square; the active one is tinted and carries a mark, so it
+/// never relies on colour alone. `badge` > 0 draws an unread count.
+fn rail_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tip: &str,
+    active: bool,
+    badge: usize,
+    enabled: bool,
+) -> egui::Response {
+    let side = size::RAIL_BUTTON;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), sense);
+    let label = if badge > 0 {
+        format!("{tip} ({badge})")
+    } else {
+        tip.to_owned()
+    };
+    let resp = resp.on_hover_text(&label);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, &label));
+    if ui.is_rect_visible(rect) {
+        let p = theme::palette();
+        let r = egui::CornerRadius::same(radius::CONTROL);
+        let painter = ui.painter();
+        let bg = if active {
+            p.accent_soft
+        } else if enabled && resp.hovered() {
+            p.bg_hover
+        } else {
+            p.transparent
+        };
+        painter.rect_filled(rect, r, bg);
+        if active {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    rect.left_center() - egui::vec2(0.0, 11.0),
+                    egui::vec2(3.0, 22.0),
+                ),
+                1,
+                p.accent,
+            );
+        }
+        let fg = if !enabled {
+            p.text_faint
+        } else if active {
+            p.accent
+        } else if resp.hovered() {
+            p.text
+        } else {
+            p.text_muted
+        };
+        icons::paint(painter, rect.shrink(side * 0.28), icon, fg);
+        if badge > 0 {
+            let c = rect.right_top() + egui::vec2(-8.0, 8.0);
+            painter.circle_filled(c, 8.0, p.danger_fill);
+            let n = if badge > 99 {
+                "99+".to_owned()
+            } else {
+                badge.to_string()
+            };
+            painter.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                n,
+                egui::FontId::proportional(10.0),
+                p.on_danger,
+            );
+        }
+        theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    resp
+}
+
+// ---------------------------------------------------------------------------------------------
+// Camera list
+// ---------------------------------------------------------------------------------------------
+
+/// Whether `name` matches the list search (case-insensitive, any part of the name).
+pub fn matches_query(name: &str, query: &str) -> bool {
+    let q = query.trim();
+    q.is_empty() || name.to_lowercase().contains(&q.to_lowercase())
+}
+
+/// The camera whose defence mode the list footer toggles, with its current mode.
+fn defence_target(state: &AppState, tiles: &dyn TileSource) -> Option<(DeviceId, DefenceMode)> {
+    let id = state
+        .cameras
+        .iter()
+        .find(|c| {
+            tiles
+                .capabilities(&c.id)
+                .is_some_and(|caps| caps.controls.defence_mode)
+        })?
+        .id
+        .clone();
+    let mode = state
+        .cam_settings
+        .defence_mode(&id)
+        .unwrap_or(DefenceMode::Off);
+    Some((id, mode))
+}
+
+/// off -> home -> away -> sleep -> off.
+pub fn next_defence_mode(mode: DefenceMode) -> DefenceMode {
+    let modes = DefenceMode::ALL;
+    let at = modes.iter().position(|&m| m == mode).unwrap_or(0);
+    modes[(at + 1) % modes.len()]
+}
+
+/// The camera list: header, search, one row per camera, then the quiet actions.
+pub fn list(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    hidden: &HashSet<DeviceId>,
+    selected: &mut Option<DeviceId>,
+    ls: &mut ListState,
+) -> Vec<Msg> {
+    let p = theme::palette();
+    let mut msgs = Vec::new();
+    let cams: Vec<_> = state
+        .cameras
+        .iter()
+        .filter(|c| !hidden.contains(&c.id))
+        .collect();
+    let live = cams
+        .iter()
+        .filter(|c| TileState::of(state.tiles.get(&c.id), false) == TileState::Live)
+        .count();
+
+    ui.label(
+        RichText::new(i18n::cameras())
+            .font(theme::font(text::TITLE))
+            .color(p.text)
+            .strong(),
+    );
+    ui.label(
+        RichText::new(i18n::list_watching(live, cams.len()))
+            .font(theme::font(text::CAPTION))
+            .color(p.text_muted),
+    );
+    ui.add_space(space::SM);
+
+    let search = ui.add(
+        egui::TextEdit::singleline(&mut ls.query)
+            .hint_text(i18n::list_search_hint())
+            .font(theme::font(text::BODY))
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin {
+                left: 30,
+                right: 8,
+                top: 6,
+                bottom: 6,
+            }),
+    );
+    if ui.is_rect_visible(search.rect) {
+        icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(
+                search.rect.left_center() + egui::vec2(16.0, 0.0),
+                egui::vec2(14.0, 14.0),
+            ),
+            Icon::Search,
+            p.text_faint,
+        );
+    }
+    ui.add_space(space::SM);
+
+    let defence = defence_target(state, tiles);
+    let rows = 2 + usize::from(defence.is_some());
+    let footer = rows as f32 * (size::ICON_BUTTON + space::XS) + space::SM;
+    egui::ScrollArea::vertical()
+        .max_height((ui.available_height() - footer).max(0.0))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            let mut shown = 0;
+            for cam in &cams {
+                let name = state.display_name(&cam.id);
+                if !matches_query(&name, &ls.query) {
+                    continue;
+                }
+                shown += 1;
+                let page = page_of(&state.layout, &cam.id);
+                let is_selected = match &state.playback {
+                    Some(pb) => pb.device == cam.id,
+                    None => selected.as_ref() == Some(&cam.id),
+                };
+                let tile_state = TileState::of(state.tiles.get(&cam.id), false);
+                let row = camera_row(
+                    ui,
+                    &name,
+                    tile::Source::of(&cam.provider),
+                    tile_state,
+                    is_selected,
+                    page.is_some(),
+                );
+                if row.clicked() {
+                    *selected = Some(cam.id.clone());
+                    if let Some(pb) = &state.playback {
+                        if pb.device != cam.id {
+                            msgs.push(Msg::OpenPlayback {
+                                device: cam.id.clone(),
+                                day: pb.day,
+                                day_start_unix: pb.day_start_unix,
+                            });
+                        }
+                    } else if let Some(p) = page {
+                        msgs.extend(page_steps(state.page, p));
+                    }
+                }
+            }
+            if shown == 0 && !cams.is_empty() {
+                ui.add_space(space::SM);
+                ui.label(
+                    RichText::new(i18n::list_no_match())
+                        .font(theme::font(text::BODY_SM))
+                        .color(p.text_muted),
+                );
+            }
+        });
+
+    ui.spacing_mut().item_spacing.y = space::XS;
+    ui.add_space(space::SM);
+    if side_action(ui, Icon::Import, i18n::import_cameras()).clicked() {
+        msgs.push(Msg::OpenImport);
+    }
+    if side_action(ui, Icon::Link, i18n::accounts_and_bridges()).clicked() {
+        msgs.push(Msg::OpenBridges);
+    }
+    if let Some((id, mode)) = defence
+        && side_action(ui, Icon::Shield, i18n::defence_mode_label(mode)).clicked()
+    {
+        msgs.push(Msg::CamSettings(CamSettingsMsg::Set(
+            id,
+            CameraSettingKey::DefenceMode,
+            CameraSettingValue::DefenceMode(next_defence_mode(mode)),
+        )));
+    }
+    msgs
+}
+
+/// One camera in the list: status dot and name on top, the status icon and word below, the
+/// LAN/Cloud badge at the right. The selected row is tinted `accent_soft` and carries a bar.
+fn camera_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    source: tile::Source,
+    state: TileState,
+    selected: bool,
+    in_grid: bool,
+) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H), Sense::click());
+    let status = state.label();
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::ListItem,
+            true,
+            selected,
+            format!("{name}, {status}"),
+        )
+    });
+    let resp = if in_grid {
+        resp
+    } else {
+        resp.on_hover_text(i18n::not_in_grid())
+    };
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let pal = theme::palette();
+    let p = ui.painter();
+    let r = egui::CornerRadius::same(radius::CONTROL);
+    if selected {
+        p.rect_filled(rect, r, pal.accent_soft);
+        p.rect_filled(
+            egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 12.0), egui::vec2(3.0, 22.0)),
+            1,
+            pal.accent,
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, r, pal.bg_hover);
+    }
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect,
+            r,
+            Stroke::new(2.0, pal.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let tone = state.tone().color_for(pal);
+    let top_y = rect.top() + 16.0;
+    p.circle_filled(egui::pos2(rect.left() + 16.0, top_y), 4.0, tone);
+
+    let badge_text = p.layout_no_wrap(source.label().to_owned(), theme::font(10.5), pal.text_muted);
+    let badge = egui::Rect::from_center_size(
+        egui::pos2(
+            rect.right() - 8.0 - (badge_text.size().x + 10.0) / 2.0,
+            top_y,
+        ),
+        badge_text.size() + egui::vec2(10.0, 4.0),
+    );
+    p.rect_stroke(
+        badge,
+        radius::SM,
+        Stroke::new(1.0, pal.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(
+        badge.center() - badge_text.size() / 2.0,
+        badge_text,
+        pal.text_muted,
+    );
+
+    let name_left = rect.left() + 30.0;
+    let mut job = egui::text::LayoutJob::single_section(
+        name.to_owned(),
+        egui::TextFormat::simple(
+            theme::font(text::BODY),
+            if in_grid { pal.text } else { pal.text_muted },
+        ),
+    );
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width((badge.left() - 8.0 - name_left).max(0.0));
+    let galley = p.layout_job(job);
+    p.galley(
+        egui::pos2(name_left, top_y - galley.size().y / 2.0),
+        galley,
+        pal.text,
+    );
+
+    let low_y = rect.top() + 34.0;
+    icons::paint(
+        p,
+        egui::Rect::from_center_size(egui::pos2(name_left + 5.5, low_y), egui::vec2(11.0, 11.0)),
+        state.icon(),
+        tone,
+    );
+    p.text(
+        egui::pos2(name_left + 16.0, low_y),
+        egui::Align2::LEFT_CENTER,
+        status,
+        theme::font(text::CAPTION),
+        pal.text_muted,
+    );
+    resp
+}
+
+/// A full-width quiet action at the bottom of the list.
+fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if ui.is_rect_visible(rect) {
+        let pal = theme::palette();
+        let p = ui.painter();
+        let r = egui::CornerRadius::same(radius::MD);
+        if resp.hovered() {
+            p.rect_filled(rect, r, pal.bg_hover);
+        }
+        if resp.has_focus() {
+            p.rect_stroke(
+                rect,
+                r,
+                Stroke::new(2.0, pal.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let fg = if resp.hovered() {
+            pal.text
+        } else {
+            pal.text_muted
+        };
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            egui::vec2(15.0, 15.0),
+        );
+        icons::paint(p, icon_rect, icon, fg);
+        p.text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            theme::font(text::BODY),
+            fg,
+        );
+    }
+    resp
+}
+
+// ---------------------------------------------------------------------------------------------
+// Content header
+// ---------------------------------------------------------------------------------------------
+
+/// The side of the square grid of a layout with `cells` cells: 1, 2, 3 or 4.
+pub fn grid_side(cells: u8) -> u8 {
+    (1..=4).find(|n| n * n >= cells).unwrap_or(4)
+}
+
+/// Inner padding of the layout switch's track and the gap between its buttons.
+const SWITCH_PAD: f32 = 2.0;
+const SWITCH_GAP: f32 = 2.0;
+
+/// The width of the layout switch: four icon buttons on a track.
+pub const SWITCH_W: f32 = 4.0 * size::ICON_BUTTON + 3.0 * SWITCH_GAP + 2.0 * SWITCH_PAD;
+
+/// The header above the grid: title, the grid summary, the page buttons and the 1/4/9/16 switch
+/// at the right edge.
+pub fn content_header(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+    let p = theme::palette();
+    let mut msgs = Vec::new();
+    let pages = state.layout.pages.len().max(1);
+    let page_label = (pages > 1).then(|| i18n::page_of(state.page + 1, pages));
+    let page_label_w = page_label.as_ref().map_or(0.0, |s| {
+        ui.painter()
+            .layout_no_wrap(s.clone(), theme::font(text::CAPTION), p.text_muted)
+            .size()
+            .x
+    });
+    let gap = space::XS;
+    let nav_w = if page_label.is_some() {
+        2.0 * size::ICON_BUTTON + page_label_w + 2.0 * gap + space::SM
+    } else {
+        0.0
+    };
+    let cells = GRIDS
+        .iter()
+        .find(|(g, _)| *g == state.layout.grid)
+        .map_or(9, |(_, c)| *c);
+
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), HEADER_H),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.label(
+                RichText::new(i18n::content_title())
+                    .font(theme::font(text::HEADING))
+                    .color(p.text)
+                    .strong(),
+            );
+            ui.add_space(space::SM);
+            ui.label(
+                RichText::new(i18n::content_grid_summary(grid_side(cells)))
+                    .font(theme::font(text::BODY_SM))
+                    .color(p.text_muted),
+            );
+            let right = nav_w + SWITCH_W;
+            ui.add_space((ui.available_width() - right - gap).max(0.0));
+
+            if let Some(label) = page_label {
+                if icons::button(
+                    ui,
+                    Icon::ChevronLeft,
+                    i18n::prev_page(),
+                    state.page > 0,
+                    false,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::PrevPage);
+                }
+                ui.label(
+                    RichText::new(label)
+                        .font(theme::font(text::CAPTION))
+                        .color(p.text_muted),
+                );
+                if icons::button(
+                    ui,
+                    Icon::ChevronRight,
+                    i18n::next_page(),
+                    state.page + 1 < pages,
+                    false,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::NextPage);
+                }
+                ui.add_space(space::SM);
+            }
+            msgs.extend(layout_switch(ui, state));
+        },
+    );
+    msgs
+}
+
+/// The 1/4/9/16 switch: four icon buttons on a sunken track.
+pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+    let p = theme::palette();
+    let mut msgs = Vec::new();
+    let track_h = size::ICON_BUTTON + 2.0 * SWITCH_PAD;
+    let (track, _) = ui.allocate_exact_size(egui::vec2(SWITCH_W, track_h), Sense::hover());
+    ui.painter().rect(
+        track,
+        egui::CornerRadius::same(radius::CONTROL),
+        p.bg_input,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(track.shrink(SWITCH_PAD))
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = SWITCH_GAP;
+            for (grid, cells) in GRIDS {
+                let on = state.layout.grid == grid;
+                let tip = i18n::grid_layout(cells);
+                if icons::button(ui, Icon::Grid(cells), &tip, true, on).clicked() && !on {
+                    msgs.push(Msg::SetGrid(grid));
+                }
+            }
+        },
+    );
+    msgs
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::time::Duration;
+
+    use camdeck_config::model::{CameraConfig, Config, Grid, Layout as GridLayout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_core::caps::Capabilities;
+    use camdeck_core::frame::{DecodedFrame, TileSize};
+    use camdeck_core::ids::{PresetKey, ProviderId};
+    use camdeck_media::path::TileView;
+
+    use super::*;
+    use crate::state::{PlaybackState, PlaybackStatus};
+
+    // -----------------------------------------------------------------------------------------
+    // Fixtures shared with the composite tests in `ui/mod.rs`
+    // -----------------------------------------------------------------------------------------
+
+    /// The window the headless frames run in.
+    pub(crate) const SCREEN: egui::Vec2 = egui::vec2(1000.0, 700.0);
+
+    /// A tile source that knows nothing: every camera is offline, nothing has capabilities.
+    pub(crate) struct NoTiles;
+
+    impl TileSource for NoTiles {
+        fn view(&self, _id: &DeviceId) -> Option<TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+            None
+        }
+    }
+
+    /// An app state with the given LAN cameras. With `paged` every camera sits on a page of its
+    /// own, otherwise they all share page 0.
+    pub(crate) fn state_with(cams: &[(&DeviceId, &str)], paged: bool) -> AppState {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        let mut pages: Vec<Vec<Option<DeviceId>>> = vec![Vec::new()];
+        for (i, (id, name)) in cams.iter().enumerate() {
+            cfg.camera.push(CameraConfig::new(
+                (*id).clone(),
+                *name,
+                ProviderId::lan(),
+                PresetKey::new("generic"),
+                "192.0.2.10",
+            ));
+            if paged && i > 0 {
+                pages.push(Vec::new());
+            }
+            pages
+                .last_mut()
+                .expect("there is always a page")
+                .push(Some((*id).clone()));
+        }
+        let layout = GridLayout {
+            grid: Grid::G9,
+            pages,
+            ..GridLayout::default()
+        };
+        AppState::new(&dir, &cfg, layout)
+    }
+
+    /// Runs `f` in a child of `ui` that is confined to `rect`, like a panel of `draw`.
+    pub(crate) fn in_rect<R>(
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        f: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> R {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), f)
+            .inner
+    }
+
+    /// Feeds frames to one egui context: keys, pointer, and the focus Tab has reached.
+    pub(crate) struct Driver {
+        pub(crate) ctx: egui::Context,
+    }
+
+    impl Default for Driver {
+        fn default() -> Self {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            Driver { ctx }
+        }
+    }
+
+    impl Driver {
+        /// One frame with `events`; returns how soon egui wants the next one.
+        pub(crate) fn frame(
+            &self,
+            events: Vec<egui::Event>,
+            run: &mut dyn FnMut(&mut egui::Ui),
+        ) -> Duration {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut out = self.ctx.run_ui(input, run);
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        }
+
+        /// Six empty frames: sizes, the hit-test of the previous frame and first-use animations
+        /// settle. Returns the repaint delay of the last one.
+        pub(crate) fn settle(&self, run: &mut dyn FnMut(&mut egui::Ui)) -> Duration {
+            let mut last = Duration::ZERO;
+            for _ in 0..6 {
+                last = self.frame(Vec::new(), run);
+            }
+            last
+        }
+
+        /// Presses and releases `key`, then lets one more frame run.
+        pub(crate) fn key(&self, key: egui::Key, run: &mut dyn FnMut(&mut egui::Ui)) {
+            for pressed in [true, false] {
+                let ev = egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                self.frame(vec![ev], run);
+            }
+            self.frame(Vec::new(), run);
+        }
+
+        /// Clicks the primary button at `at`.
+        pub(crate) fn click(&self, at: egui::Pos2, run: &mut dyn FnMut(&mut egui::Ui)) {
+            for pressed in [true, false] {
+                self.frame(
+                    super::super::grid::tests::click_frame(at, pressed).events,
+                    run,
+                );
+            }
+            self.frame(Vec::new(), run);
+        }
+
+        /// Where the keyboard focus is, as of the last frame.
+        pub(crate) fn focused_rect(&self) -> Option<egui::Rect> {
+            let id = self.ctx.memory(|m| m.focused())?;
+            self.ctx.read_response(id).map(|r| r.rect)
+        }
+
+        /// Presses Tab once.
+        pub(crate) fn tab(&self, run: &mut dyn FnMut(&mut egui::Ui)) {
+            self.key(egui::Key::Tab, run);
+        }
+
+        /// Presses Tab `n` times and returns the rect of the widget that has the focus.
+        pub(crate) fn tab_to(
+            &self,
+            n: usize,
+            run: &mut dyn FnMut(&mut egui::Ui),
+        ) -> Option<egui::Rect> {
+            for _ in 0..n {
+                self.tab(run);
+            }
+            self.focused_rect()
+        }
+
+        /// Presses Tab until the focus leaves, repeats a widget or `limit` is reached; returns
+        /// the rects of the stops in the order Tab visited them.
+        pub(crate) fn tab_walk(
+            &self,
+            run: &mut dyn FnMut(&mut egui::Ui),
+            limit: usize,
+        ) -> Vec<egui::Rect> {
+            let mut stops: Vec<egui::Rect> = Vec::new();
+            for _ in 0..limit {
+                self.tab(run);
+                match self.focused_rect() {
+                    Some(r) if !stops.contains(&r) => stops.push(r),
+                    _ => break,
+                }
+            }
+            stops
+        }
+    }
+
+    /// On a fresh screen: Tab to the `n`-th stop, press Enter, and return what the shell emitted
+    /// on the way (the buffer is cleared right before Enter).
+    fn enter_on(n: usize, run: &mut dyn FnMut(&mut egui::Ui), got: &RefCell<Vec<Msg>>) -> Vec<Msg> {
+        let d = Driver::default();
+        d.settle(run);
+        d.tab_to(n, run);
+        got.borrow_mut().clear();
+        d.key(egui::Key::Enter, run);
+        std::mem::take(&mut *got.borrow_mut())
+    }
+
+    fn rail_rect() -> egui::Rect {
+        egui::Rect::from_min_size(
+            egui::pos2(0.0, space::SM),
+            egui::vec2(size::RAIL_W, SCREEN.y - 2.0 * space::SM),
+        )
+    }
+
+    fn list_rect() -> egui::Rect {
+        egui::Rect::from_min_size(
+            egui::pos2(size::RAIL_W, 0.0),
+            egui::vec2(size::LIST_W, SCREEN.y),
+        )
+        .shrink(space::MD)
+    }
+
+    fn header_rect() -> egui::Rect {
+        let left = size::RAIL_W + size::LIST_W;
+        egui::Rect::from_min_size(egui::pos2(left, 0.0), egui::vec2(SCREEN.x - left, HEADER_H))
+    }
+
+    fn rail_run<'a>(
+        st: &'a AppState,
+        got: &'a RefCell<Vec<Msg>>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let msgs = in_rect(ui, rail_rect(), |ui| rail(ui, st, None));
+            got.borrow_mut().extend(msgs);
+        }
+    }
+
+    fn list_run<'a>(
+        st: &'a AppState,
+        selected: &'a RefCell<Option<DeviceId>>,
+        query: &'a RefCell<ListState>,
+        got: &'a RefCell<Vec<Msg>>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let mut sel = selected.borrow_mut();
+            let mut ls = query.borrow_mut();
+            let msgs = in_rect(ui, list_rect(), |ui| {
+                list(ui, st, &NoTiles, &HashSet::new(), &mut sel, &mut ls)
+            });
+            got.borrow_mut().extend(msgs);
+        }
+    }
+
+    fn header_run<'a>(
+        st: &'a AppState,
+        got: &'a RefCell<Vec<Msg>>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let msgs = in_rect(ui, header_rect(), |ui| content_header(ui, st));
+            got.borrow_mut().extend(msgs);
+        }
+    }
+
+    fn playback_of(device: &DeviceId) -> PlaybackState {
+        PlaybackState {
+            device: device.clone(),
+            day: (2026, 1, 2),
+            day_start_unix: 0,
+            status: PlaybackStatus::Ready,
+            segments: Vec::new(),
+            playing: None,
+            request_id: 1,
+            cloud_segments: Vec::new(),
+            alarm_unix: None,
+        }
+    }
+
+    fn two_cameras() -> (DeviceId, DeviceId) {
+        (DeviceId::lan("cam-1"), DeviceId::lan("cam-2"))
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Pure helpers
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn grid_side_is_the_smallest_square_that_holds_the_cells() {
+        assert_eq!(grid_side(0), 1);
+        assert_eq!(grid_side(1), 1);
+        assert_eq!(grid_side(4), 2);
+        assert_eq!(grid_side(5), 3);
+        assert_eq!(grid_side(9), 3);
+        assert_eq!(grid_side(16), 4);
+        assert_eq!(grid_side(17), 4, "more than 16 cells is still a 4 x 4 grid");
+    }
+
+    #[test]
+    fn the_list_search_ignores_case_and_surrounding_blanks() {
+        assert!(matches_query("Front door", ""));
+        assert!(matches_query("Front door", "   "));
+        assert!(matches_query("Front door", "DOOR"));
+        assert!(matches_query("Front door", " front "));
+        assert!(!matches_query("Front door", "garage"));
+        assert!(matches_query("Cổng chính", "chính"));
+    }
+
+    #[test]
+    fn the_defence_button_cycles_off_home_away_sleep() {
+        let mut mode = DefenceMode::Off;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            mode = next_defence_mode(mode);
+            seen.push(mode);
+        }
+        assert_eq!(
+            seen,
+            [
+                DefenceMode::Home,
+                DefenceMode::Away,
+                DefenceMode::Sleep,
+                DefenceMode::Off
+            ]
+        );
+    }
+
+    #[test]
+    fn the_schedule_button_works_on_playback_then_selection_then_the_first_camera() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front"), (&b, "Back")], false);
+        assert_eq!(schedule_target(&st, None), Some(a.clone()));
+        assert_eq!(schedule_target(&st, Some(&b)), Some(b.clone()));
+        assert_eq!(
+            schedule_target(&st, Some(&DeviceId::lan("gone"))),
+            Some(a.clone()),
+            "a selection that is no longer a camera falls back to the first one"
+        );
+        st.playback = Some(playback_of(&b));
+        assert_eq!(schedule_target(&st, Some(&a)), Some(b));
+        let none = state_with(&[], false);
+        assert_eq!(schedule_target(&none, None), None);
+    }
+
+    #[test]
+    fn the_grid_button_leaves_playback_or_fullscreen_and_otherwise_does_nothing() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        assert!(grid_button_msg(&st).is_none());
+        st.fullscreen = Some(2);
+        assert!(matches!(
+            grid_button_msg(&st),
+            Some(Msg::ToggleFullscreen(2))
+        ));
+        st.playback = Some(playback_of(&a));
+        assert!(
+            matches!(grid_button_msg(&st), Some(Msg::ClosePlayback)),
+            "playback wins over fullscreen"
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Rail
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn each_rail_button_sends_its_message() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        st.fullscreen = Some(3);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        for n in 1..=6 {
+            let msgs = enter_on(n, &mut run, &got);
+            let ok = match (n, msgs.as_slice()) {
+                (1, [Msg::ToggleFullscreen(3)]) => true,
+                (2, [Msg::ToggleNotificationCenter]) => true,
+                (3, [Msg::OpenPresetSchedule(id)]) => *id == a,
+                (4, [Msg::OpenAddCamera]) => true,
+                (5, [Msg::OpenSettings]) => true,
+                (6, [Msg::OpenAbout]) => true,
+                _ => false,
+            };
+            assert!(ok, "rail stop {n} sent {msgs:?}");
+        }
+    }
+
+    #[test]
+    fn the_rail_grid_button_closes_playback() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        st.playback = Some(playback_of(&a));
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let msgs = enter_on(1, &mut run, &got);
+        assert!(matches!(msgs.as_slice(), [Msg::ClosePlayback]), "{msgs:?}");
+    }
+
+    #[test]
+    fn the_rail_grid_button_is_quiet_on_the_grid() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let msgs = enter_on(1, &mut run, &got);
+        assert!(msgs.is_empty(), "{msgs:?}");
+    }
+
+    #[test]
+    fn tab_walks_the_rail_from_top_to_bottom() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 12);
+        assert_eq!(stops.len(), 6, "grid, bell, schedule, add, settings, about");
+        assert!(
+            stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
+            "Tab goes down the rail: {stops:?}"
+        );
+        assert!(
+            stops[3].center().y < stops[4].center().y - size::RAIL_BUTTON,
+            "settings and about sit apart from the top group"
+        );
+    }
+
+    #[test]
+    fn the_schedule_button_is_not_a_tab_stop_without_a_camera() {
+        let st = state_with(&[], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.tab_walk(&mut run, 12).len(), 5);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Camera list
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn tab_walks_the_list_search_rows_then_actions() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 12);
+        assert_eq!(stops.len(), 5, "search, two rows, import, bridges");
+        assert!(
+            stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
+            "Tab goes down the list: {stops:?}"
+        );
+        assert_eq!(stops[1].height(), ROW_H);
+    }
+
+    #[test]
+    fn the_search_narrows_the_rows_that_tab_visits() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        for (query, rows) in [("back", 1), ("r", 2), ("zzz", 0)] {
+            let (sel, got) = (RefCell::new(None), RefCell::new(Vec::new()));
+            let ls = RefCell::new(ListState {
+                query: query.to_owned(),
+            });
+            let mut run = list_run(&st, &sel, &ls, &got);
+            let d = Driver::default();
+            d.settle(&mut run);
+            assert_eq!(
+                d.tab_walk(&mut run, 12).len(),
+                1 + rows + 2,
+                "query {query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clicking_a_row_selects_the_camera_and_goes_to_its_page() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let rows = d.tab_walk(&mut run, 12);
+        let row_b = rows[2];
+        got.borrow_mut().clear();
+        d.click(row_b.center(), &mut run);
+        assert_eq!(*sel.borrow(), Some(b));
+        assert!(
+            matches!(got.borrow().as_slice(), [Msg::NextPage]),
+            "camera 2 is on page 2: {:?}",
+            got.borrow()
+        );
+    }
+
+    #[test]
+    fn a_row_can_be_chosen_with_the_keyboard() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        d.tab_to(3, &mut run);
+        d.key(egui::Key::Enter, &mut run);
+        assert_eq!(
+            *sel.borrow(),
+            Some(b),
+            "the third stop is the second camera"
+        );
+        assert!(got.borrow().is_empty(), "same page: nothing to send");
+    }
+
+    #[test]
+    fn a_row_during_playback_opens_that_camera_s_playback() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        st.playback = Some(playback_of(&a));
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let msgs = {
+            let d = Driver::default();
+            d.settle(&mut run);
+            d.tab_to(3, &mut run);
+            got.borrow_mut().clear();
+            d.key(egui::Key::Enter, &mut run);
+            std::mem::take(&mut *got.borrow_mut())
+        };
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::OpenPlayback { device, day: (2026, 1, 2), day_start_unix: 0 }] if *device == b
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Content header
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn the_layout_switch_sends_set_grid_for_the_other_layouts_only() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        assert!(matches!(st.layout.grid, Grid::G9));
+        let got = RefCell::new(Vec::new());
+        let mut run = header_run(&st, &got);
+        for n in 1..=4 {
+            let msgs = enter_on(n, &mut run, &got);
+            let ok = matches!(
+                (n, msgs.as_slice()),
+                (1, [Msg::SetGrid(Grid::G1)])
+                    | (2, [Msg::SetGrid(Grid::G4)])
+                    | (3, [])
+                    | (4, [Msg::SetGrid(Grid::G16)])
+            );
+            assert!(ok, "switch stop {n} sent {msgs:?}");
+        }
+    }
+
+    #[test]
+    fn the_layout_switch_follows_the_header_from_left_to_right() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = header_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 10);
+        assert_eq!(stops.len(), 4, "one page: no page buttons");
+        assert!(
+            stops.windows(2).all(|w| w[0].center().x < w[1].center().x),
+            "{stops:?}"
+        );
+        assert!(
+            stops[3].right() <= header_rect().right(),
+            "the switch ends at the right edge"
+        );
+    }
+
+    #[test]
+    fn the_page_buttons_come_before_the_switch_and_only_the_usable_one_is_a_stop() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front"), (&b, "Back")], true);
+        let got = RefCell::new(Vec::new());
+        {
+            let mut run = header_run(&st, &got);
+            let d = Driver::default();
+            d.settle(&mut run);
+            let stops = d.tab_walk(&mut run, 10);
+            assert_eq!(stops.len(), 5, "next page and the four layouts");
+            assert!(stops.windows(2).all(|w| w[0].center().x < w[1].center().x));
+            let msgs = enter_on(1, &mut run, &got);
+            assert!(matches!(msgs.as_slice(), [Msg::NextPage]), "{msgs:?}");
+        }
+        st.page = 1;
+        let mut run = header_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.tab_walk(&mut run, 10).len(), 5, "previous page and four");
+        let msgs = enter_on(1, &mut run, &got);
+        assert!(matches!(msgs.as_slice(), [Msg::PrevPage]), "{msgs:?}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Idle
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn the_idle_shell_asks_for_no_repaint() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut rail = rail_run(&st, &got);
+        let mut list = list_run(&st, &sel, &ls, &got);
+        let mut header = header_run(&st, &got);
+        let mut run = |ui: &mut egui::Ui| {
+            rail(ui);
+            list(ui);
+            header(ui);
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(
+            d.frame(Vec::new(), &mut run),
+            Duration::MAX,
+            "an idle rail, list and header must not schedule frames"
+        );
+        assert!(got.borrow().is_empty(), "idle frames send nothing");
+    }
+}

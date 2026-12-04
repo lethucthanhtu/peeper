@@ -1,7 +1,7 @@
 //! Owner: T20a (entry point), then T21; V2 UI layout. egui UI: `ui::draw` and the screens.
 //!
-//! Layout A: a slim toolbar on top, a collapsible camera list on the left, the grid in the
-//! centre, toasts bottom-right and dialogs centred. See `docs/design/ui-redesign.md`.
+//! Hearth shell (ADR-0033): a title bar on top, a 64 px rail and a 260 px camera list on the
+//! left, the grid with its header in the centre, toasts bottom-right and dialogs centred.
 
 pub mod about;
 pub mod add_camera;
@@ -26,6 +26,7 @@ pub mod ptz;
 pub mod quick;
 pub mod record;
 pub mod settings;
+pub mod shell;
 pub mod snapshot;
 pub mod talk;
 pub mod theme;
@@ -42,14 +43,13 @@ use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke
 use camdeck_bridge::host::provider::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
 use camdeck_config::paths::DataDir;
-use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, Capabilities};
+use camdeck_core::caps::Capabilities;
 use camdeck_core::frame::{DecodedFrame, TileSize};
 use camdeck_core::ids::DeviceId;
 use camdeck_core::secret::{SecretStore, SecretString};
 use camdeck_core::traits::Discovery;
 use camdeck_media::path::TileView;
 
-use crate::cam_settings::CamSettingsMsg;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
@@ -158,6 +158,8 @@ impl DialogsState {
 /// Typed UI view-model state owned by [`crate::app::CamDeckApp`].
 pub struct UiState {
     pub sidebar_open: bool,
+    /// The camera list's search box.
+    pub list: shell::ListState,
     pub was_playback: bool,
     empty_row_width: f32,
     last_system_title_bar: Option<bool>,
@@ -176,6 +178,7 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             sidebar_open: true,
+            list: shell::ListState::default(),
             was_playback: false,
             empty_row_width: 0.0,
             last_system_title_bar: None,
@@ -313,20 +316,40 @@ pub fn draw(
                 .stroke(Stroke::new(1.0, p.border))
                 .inner_margin(toolbar_margin),
         )
-        .show(ui, |ui| msgs.extend(toolbar(ui, state, tiles, ui_state)));
+        .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
+
+    egui::Panel::left("camdeck.rail")
+        .exact_size(size::RAIL_W)
+        .resizable(false)
+        .frame(
+            egui::Frame::new()
+                .fill(p.bg_rail)
+                .stroke(Stroke::new(1.0, p.border))
+                .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
+        )
+        .show(ui, |ui| {
+            msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+        });
 
     if ui_state.sidebar_open {
-        egui::Panel::left("camdeck.sidebar")
-            .exact_size(size::SIDEBAR_W)
+        egui::Panel::left("camdeck.list")
+            .exact_size(size::LIST_W)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(p.bg_panel)
                     .stroke(Stroke::new(1.0, p.border))
-                    .inner_margin(egui::Margin::same(space::SM as i8)),
+                    .inner_margin(egui::Margin::same(space::MD as i8)),
             )
             .show(ui, |ui| {
-                msgs.extend(sidebar(ui, state, &hidden, &mut ui_state.grid.selected));
+                msgs.extend(shell::list(
+                    ui,
+                    state,
+                    tiles,
+                    &hidden,
+                    &mut ui_state.grid.selected,
+                    &mut ui_state.list,
+                ));
             });
     }
 
@@ -409,6 +432,8 @@ pub fn draw(
                 msgs.extend(empty_state(ui, &mut ui_state.empty_row_width, &sign_in));
                 return;
             }
+            msgs.extend(shell::content_header(ui, state));
+            ui.add_space(GAP);
             ui_state.ptz.retain(|id| state.camera(id).is_some());
             ui_state.tile_menus.retain(|id| state.camera(id).is_some());
             let ptz_state = &mut ui_state.ptz;
@@ -421,27 +446,28 @@ pub fn draw(
                 let mut out = Vec::new();
                 let can_talk = talk::can_talk(caps);
                 let more_open = tile_menus.contains(id);
-                if tile.hovered || more_open {
-                    let (action_msgs, still_open, mic) = tile_actions(
-                        ui,
-                        state,
-                        id,
-                        tile,
-                        &more_menu(state, tiles, id),
-                        more_open,
-                        can_talk,
-                    );
-                    out.extend(action_msgs);
-                    if still_open {
-                        tile_menus.insert(id.clone());
-                    } else {
-                        tile_menus.remove(id);
-                    }
-                    if mic {
-                        *held = Some(id.clone());
-                    }
+                let (action_msgs, still_open, mic) = tile_actions(
+                    ui,
+                    state,
+                    id,
+                    tile,
+                    &more_menu(state, tiles, id),
+                    more_open,
+                    can_talk,
+                );
+                out.extend(action_msgs);
+                if still_open {
+                    tile_menus.insert(id.clone());
+                } else {
+                    tile_menus.remove(id);
                 }
-                if can_talk && tile.hovered && caps.is_some_and(|c| ptz::ptz_controls(c).arrows) {
+                if mic {
+                    *held = Some(id.clone());
+                }
+                if can_talk
+                    && tile.reveal > 0.0
+                    && caps.is_some_and(|c| ptz::ptz_controls(c).arrows)
+                {
                     let r = ptz::pad_radius(tile.rect);
                     let at = egui::Rect::from_min_size(
                         tile.rect.max
@@ -504,12 +530,54 @@ fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::
     }
 }
 
-/// Push-to-talk, overflow, speaker, playback, record, snapshot, fullscreen and
-/// remove-from-grid, top-right of a hovered tile (or a tile whose overflow menu is open),
-/// inside its name bar. The speaker shows only when the stream has audio, the overflow when it
-/// has audio or quick controls, the mic
-/// only when the camera has a backchannel. Returns the messages, whether the overflow menu
-/// stays open and whether the mic is held.
+/// Gap between the buttons of a tile's action bar.
+const TILE_ACTION_GAP: f32 = 2.0;
+/// Padding inside the action bar's backing pill.
+const TILE_ACTION_PAD: f32 = 3.0;
+
+/// How many buttons a tile's action bar shows, so its width is known before it is drawn (it is
+/// laid out left to right inside an exact rect, which keeps Tab in the visual order).
+fn tile_action_count(
+    state: &AppState,
+    id: &DeviceId,
+    menu: &audio::MoreMenu,
+    can_talk: bool,
+) -> usize {
+    // Snapshot, record, playback, fullscreen and remove-from-grid are always there.
+    let mut n = 5;
+    if can_talk {
+        n += 1;
+    }
+    if menu.shown() {
+        n += 1;
+        if audio::speaker_button(state, id, menu.audio) != audio::SpeakerButton::Hidden {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The rect of a tile's action bar: right-aligned in the header, `n` buttons wide.
+fn tile_actions_rect(tile: &grid::OverlayCtx, n: usize) -> egui::Rect {
+    let w = n as f32 * TILE_ACTION
+        + n.saturating_sub(1) as f32 * TILE_ACTION_GAP
+        + 2.0 * TILE_ACTION_PAD;
+    let right = tile.rect.right() - space::SM;
+    let mid = tile.rect.top() + size::TILE_BAR_H / 2.0;
+    let h = TILE_ACTION + 2.0 * TILE_ACTION_PAD;
+    egui::Rect::from_min_max(
+        egui::pos2(right - w, mid - h / 2.0),
+        egui::pos2(right, mid + h / 2.0),
+    )
+}
+
+/// Snapshot, record, playback, push-to-talk, speaker, overflow, fullscreen and remove-from-grid,
+/// at the right of a tile's header on a backing pill. They fade in over 120 ms while the pointer
+/// is on the tile, the tile or one of the buttons has the keyboard focus, or the overflow menu is
+/// open (`tile.reveal` carries that fade), and they are left to right, so Tab follows what you see. The speaker shows only when the
+/// stream has audio, the overflow when it has audio or quick controls, the mic only when the
+/// camera has a backchannel. Returns the messages, whether the overflow menu stays open and
+/// whether the mic is held.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -522,33 +590,32 @@ fn tile_actions(
     let mut out = Vec::new();
     let mut more_open = false;
     let mut mic = false;
-    let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 250.0, tile.rect.top()),
-        egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
-    );
+    let ctx = ui.ctx().clone();
+    let n = tile_action_count(state, id, menu, can_talk);
+    let bar = tile_actions_rect(tile, n);
+    // The focus is on one of the buttons, as of the last frame: keep the bar so Tab can go on.
+    let focus_in_bar = ctx
+        .memory(|m| m.focused())
+        .and_then(|f| ctx.read_response(f))
+        .is_some_and(|r| bar.contains_rect(r.rect));
+    // The grid fades `tile.reveal` toward 1 while this is set, so the bar stays while Tab walks it.
+    tile::set_actions_pinned(&ctx, id, focus_in_bar || more_was_open);
+    let shown = if more_was_open { 1.0 } else { tile.reveal };
+    if shown <= 0.0 {
+        return (out, false, false);
+    }
     ui.scope_builder(
         egui::UiBuilder::new()
-            .max_rect(bar.shrink2(egui::vec2(space::XS, 2.0)))
-            .layout(Layout::right_to_left(Align::Center)),
+            .max_rect(bar.shrink(TILE_ACTION_PAD))
+            .layout(Layout::left_to_right(Align::Center)),
         |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let remove = i18n::remove_from_grid();
-            if icons::button_on_dark(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
-                out.push(Msg::AssignTile {
-                    page: state.page,
-                    slot: tile.slot,
-                    device: None,
-                });
-            }
-            let full = state.fullscreen == Some(tile.slot);
-            let (icon, tip) = if full {
-                (Icon::ExitFullscreen, i18n::exit_fullscreen())
-            } else {
-                (Icon::Fullscreen, i18n::fullscreen())
-            };
-            if icons::button_on_dark(ui, icon, tip, true, false, TILE_ACTION).clicked() {
-                out.push(Msg::ToggleFullscreen(tile.slot));
-            }
+            ui.set_opacity(shown);
+            ui.painter().rect_filled(
+                bar,
+                egui::CornerRadius::same(radius::CONTROL),
+                theme::dark().scrim,
+            );
+            ui.spacing_mut().item_spacing.x = TILE_ACTION_GAP;
             out.extend(snapshot::show_on_dark(ui, state, id, TILE_ACTION));
             out.extend(record::show_on_dark(ui, state, id, TILE_ACTION));
             if icons::button_on_dark(
@@ -568,192 +635,129 @@ fn tile_actions(
                     day_start_unix,
                 });
             }
+            if can_talk {
+                mic = talk::button(ui, state, id, TILE_ACTION);
+            }
             let (audio_msgs, is_open) =
                 audio::show_sized(ui, state, id, menu, TILE_ACTION, more_was_open);
             out.extend(audio_msgs);
             more_open = is_open;
-            if can_talk {
-                mic = talk::button(ui, state, id, TILE_ACTION);
+            let full = state.fullscreen == Some(tile.slot);
+            let (icon, tip) = if full {
+                (Icon::ExitFullscreen, i18n::exit_fullscreen())
+            } else {
+                (Icon::Fullscreen, i18n::fullscreen())
+            };
+            if icons::button_on_dark(ui, icon, tip, true, false, TILE_ACTION).clicked() {
+                out.push(Msg::ToggleFullscreen(tile.slot));
+            }
+            let remove = i18n::remove_from_grid();
+            if icons::button_on_dark(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
+                out.push(Msg::AssignTile {
+                    page: state.page,
+                    slot: tile.slot,
+                    device: None,
+                });
             }
         },
     );
     (out, more_open, mic)
 }
 
-fn toolbar(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    tiles: &dyn TileSource,
-    ui_state: &mut UiState,
-) -> Vec<Msg> {
+/// The width of the record, snapshot and playback buttons with their gaps.
+const BAR_ACTIONS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
+/// The space the divider before the window buttons takes.
+const BAR_DIVIDER_W: f32 = 9.0;
+
+/// The title bar: the list toggle and the app name at the left; at the right the snapshot,
+/// record and playback buttons of the selected camera and, when frameless, the window buttons.
+/// Everything is laid out left to right (the right-hand groups in rects of known width), so the
+/// Tab order is the visual order.
+fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
     let p = theme::palette();
     let frameless = !state.settings.system_title_bar;
-    let bar_rect = ui.max_rect();
+    let bar = ui.max_rect();
     let mut msgs = Vec::new();
-    ui.horizontal_centered(|ui| {
-        ui.spacing_mut().item_spacing.x = space::XS;
-        if icons::button(
-            ui,
-            Icon::Sidebar,
-            i18n::toggle_sidebar(),
-            true,
-            ui_state.sidebar_open,
+
+    let caption_w = if frameless {
+        titlebar::CAPTION_CLUSTER_W
+    } else {
+        0.0
+    };
+    let divider_w = if frameless { BAR_DIVIDER_W } else { 0.0 };
+    let actions_right = bar.right() - caption_w - divider_w;
+    let actions = egui::Rect::from_min_max(
+        egui::pos2(actions_right - BAR_ACTIONS_W, bar.top()),
+        egui::pos2(actions_right, bar.bottom()),
+    );
+
+    let title_right = ui
+        .scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_max(
+                    bar.min,
+                    egui::pos2(actions.left() - space::XS, bar.bottom()),
+                ))
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                if icons::button(
+                    ui,
+                    Icon::Sidebar,
+                    i18n::toggle_sidebar(),
+                    true,
+                    ui_state.sidebar_open,
+                )
+                .clicked()
+                {
+                    ui_state.sidebar_open = !ui_state.sidebar_open;
+                }
+                ui.add_space(space::XS);
+                ui.label(
+                    RichText::new(crate::brand::APP_NAME)
+                        .font(theme::font(text::TITLE))
+                        .color(p.text)
+                        .strong(),
+                )
+                .rect
+                .right()
+            },
         )
-        .clicked()
-        {
-            ui_state.sidebar_open = !ui_state.sidebar_open;
-        }
-        ui.add_space(space::XS);
-        let title_resp = ui.label(
-            RichText::new(crate::brand::APP_NAME)
-                .font(theme::font(text::TITLE))
-                .color(p.text)
-                .strong(),
+        .inner;
+    if frameless {
+        let spacer = egui::Rect::from_min_max(
+            egui::pos2(title_right + space::SM, bar.top()),
+            egui::pos2(actions.left() - space::XS, bar.bottom()),
         );
-        if frameless {
-            let drag_title = egui::Rect::from_min_max(
-                egui::pos2(title_resp.rect.left(), bar_rect.top()),
-                egui::pos2(title_resp.rect.right(), bar_rect.bottom()),
-            );
-            titlebar::drag_region(ui, drag_title, egui::Id::unique("camdeck.titlebar.title"));
-        }
-        ui.add_space(space::LG);
+        titlebar::drag_region(ui, spacer, egui::Id::unique("camdeck.titlebar.drag"));
+    }
 
-        segment(ui, |ui| {
-            for (grid, cells) in GRIDS {
-                let on = state.layout.grid == grid;
-                let tip = i18n::grid_layout(cells);
-                if icons::button(ui, Icon::Grid(cells), &tip, true, on).clicked() && !on {
-                    msgs.push(Msg::SetGrid(grid));
-                }
-            }
-        });
-        ui.add_space(space::SM);
-
-        let pages = state.layout.pages.len().max(1);
-        if pages > 1 {
-            if icons::button(
-                ui,
-                Icon::ChevronLeft,
-                i18n::prev_page(),
-                state.page > 0,
-                false,
-            )
-            .clicked()
-            {
-                msgs.push(Msg::PrevPage);
-            }
-            ui.label(
-                RichText::new(i18n::page_of(state.page + 1, pages))
-                    .color(p.text_muted)
-                    .font(theme::font(text::CAPTION)),
-            );
-            if icons::button(
-                ui,
-                Icon::ChevronRight,
-                i18n::next_page(),
-                state.page + 1 < pages,
-                false,
-            )
-            .clicked()
-            {
-                msgs.push(Msg::NextPage);
-            }
-        }
-
-        let left_end = ui.cursor().left();
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    let target = state
+        .playback
+        .as_ref()
+        .map(|pb| pb.device.clone())
+        .or_else(|| ui_state.grid.selected.clone())
+        .filter(|id| state.camera(id).is_some());
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(actions)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
-            if frameless {
-                titlebar::caption_buttons_rtl(ui, bar_rect.height());
-                divider(ui);
-            }
-            if theme::add_button(ui, theme::ButtonKind::Primary, i18n::add_camera(), true).clicked()
-            {
-                msgs.push(Msg::OpenAddCamera);
-            }
-            ui.add_space(space::XS);
-            // Global defence mode toggle (when any camera supports it)
-            if state.cameras.iter().any(|c| {
-                tiles
-                    .capabilities(&c.id)
-                    .map(|caps| caps.controls.defence_mode)
-                    .unwrap_or(false)
-            }) {
-                ui.add_space(space::SM);
-                divider(ui);
-                ui.add_space(space::SM);
-                // Show current mode and toggle
-                if let Some(first_defence) = state.cameras.iter().find_map(|c| {
-                    tiles
-                        .capabilities(&c.id)
-                        .filter(|caps| caps.controls.defence_mode)
-                        .map(|_| c.id.clone())
-                }) {
-                    let current_mode = state
-                        .cam_settings
-                        .defence_mode(&first_defence)
-                        .unwrap_or(camdeck_core::caps::DefenceMode::Off);
-                    let mode_label = i18n::defence_mode_label(current_mode);
-                    if theme::add_button(ui, theme::ButtonKind::Secondary, mode_label, true)
-                        .clicked()
-                    {
-                        // Cycle through modes: off -> home -> away -> sleep -> off
-                        let modes = camdeck_core::caps::DefenceMode::ALL;
-                        let current_idx =
-                            modes.iter().position(|&m| m == current_mode).unwrap_or(0);
-                        let next_mode = modes[(current_idx + 1) % modes.len()];
-                        msgs.push(Msg::CamSettings(CamSettingsMsg::Set(
-                            first_defence,
-                            CameraSettingKey::DefenceMode,
-                            CameraSettingValue::DefenceMode(next_mode),
-                        )));
-                    }
-                    // Tooltip shows full label
-                    if ui.rect_contains_pointer(ui.max_rect()) {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+            match &target {
+                Some(id) => {
+                    msgs.extend(snapshot::show(ui, state, id));
+                    if state.playback.is_none() {
+                        msgs.extend(record::show(ui, state, id));
+                    } else {
+                        icons::button(ui, Icon::Record, i18n::record_needs_live(), false, false);
                     }
                 }
+                None => {
+                    icons::button(ui, Icon::Camera, i18n::snapshot_select_tile(), false, false);
+                    icons::button(ui, Icon::Record, i18n::record_select_tile(), false, false);
+                }
             }
-            ui.add_space(space::XS);
-            if icons::button(ui, Icon::Gear, i18n::settings(), true, false).clicked() {
-                msgs.push(Msg::OpenSettings);
-            }
-            if icons::button(ui, Icon::Link, i18n::accounts_and_bridges(), true, false).clicked() {
-                msgs.push(Msg::OpenBridges);
-            }
-            let bell_resp = icons::button(
-                ui,
-                Icon::Bell,
-                i18n::t(crate::i18n::Key::NotificationsBellTooltip),
-                true,
-                state.notifications.open,
-            );
-            if bell_resp.clicked() {
-                msgs.push(Msg::ToggleNotificationCenter);
-            }
-            if state.notifications.unread > 0 {
-                let pal = theme::palette();
-                let badge_rect = egui::Rect::from_center_size(
-                    bell_resp.rect.right_top() + egui::vec2(-4.0, 4.0),
-                    egui::vec2(14.0, 14.0),
-                );
-                ui.painter()
-                    .circle_filled(badge_rect.center(), 7.0, pal.danger_fill);
-                let count_str = if state.notifications.unread > 99 {
-                    "99+".to_string()
-                } else {
-                    state.notifications.unread.to_string()
-                };
-                ui.painter().text(
-                    badge_rect.center(),
-                    Align2::CENTER_CENTER,
-                    count_str,
-                    egui::FontId::proportional(9.0),
-                    pal.on_danger,
-                );
-            }
-            divider(ui);
             if state.playback.is_some() {
                 if icons::button(
                     ui,
@@ -766,16 +770,11 @@ fn toolbar(
                 {
                     msgs.push(Msg::ClosePlayback);
                 }
-            } else if let Some(id) = ui_state
-                .grid
-                .selected
-                .clone()
-                .filter(|id| state.camera(id).is_some())
-            {
+            } else if let Some(id) = &target {
                 if icons::button(ui, Icon::Playback, i18n::playback(), true, false).clicked() {
                     let (day, day_start_unix) = playback::today_local();
                     msgs.push(Msg::OpenPlayback {
-                        device: id,
+                        device: id.clone(),
                         day,
                         day_start_unix,
                     });
@@ -789,58 +788,26 @@ fn toolbar(
                     false,
                 );
             }
-            match ui_state
-                .grid
-                .selected
-                .as_ref()
-                .filter(|id| state.camera(id).is_some())
-            {
-                Some(id) if state.playback.is_none() => {
-                    msgs.extend(record::show(ui, state, id));
-                    msgs.extend(snapshot::show(ui, state, id));
-                }
-                Some(id) => msgs.extend(snapshot::show(ui, state, id)),
-                None => {
-                    icons::button(ui, Icon::Record, i18n::record_select_tile(), false, false);
-                    icons::button(ui, Icon::Camera, i18n::snapshot_select_tile(), false, false);
-                }
-            }
-            if frameless {
-                let right_start = ui.cursor().right();
-                if right_start > left_end + space::XS {
-                    let spacer = egui::Rect::from_min_max(
-                        egui::pos2(left_end, bar_rect.top()),
-                        egui::pos2(right_start, bar_rect.bottom()),
-                    );
-                    titlebar::drag_region(ui, spacer, egui::Id::unique("camdeck.titlebar.drag"));
-                }
-            }
-        });
-    });
-    msgs
-}
-
-/// A group of icon buttons on a sunken track (the grid switch).
-fn segment(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let p = theme::palette();
-    egui::Frame::new()
-        .fill(p.bg_input)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(radius::MD + 2)
-        .inner_margin(egui::Margin::same(2))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(add);
-        });
-}
-
-fn divider(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 20.0), Sense::hover());
-    ui.painter().vline(
-        rect.center().x,
-        rect.y_range(),
-        Stroke::new(1.0, theme::palette().border),
+        },
     );
+
+    if frameless {
+        ui.painter().vline(
+            actions_right + BAR_DIVIDER_W / 2.0,
+            egui::Rangef::new(bar.center().y - 10.0, bar.center().y + 10.0),
+            Stroke::new(1.0, p.border),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_max(
+                    egui::pos2(bar.right() - caption_w, bar.top()),
+                    bar.right_bottom(),
+                ))
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| titlebar::caption_buttons_ltr(ui, bar.height()),
+        );
+    }
+    msgs
 }
 
 /// The page that shows `id`, if it is in the layout.
@@ -858,209 +825,6 @@ pub fn page_steps(from: usize, to: usize) -> Vec<Msg> {
     } else {
         (to..from).map(|_| Msg::PrevPage).collect()
     }
-}
-
-fn sidebar(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    hidden: &std::collections::HashSet<DeviceId>,
-    selected: &mut Option<DeviceId>,
-) -> Vec<Msg> {
-    let p = theme::palette();
-    let mut msgs = Vec::new();
-    let cams: Vec<_> = state
-        .cameras
-        .iter()
-        .filter(|c| !hidden.contains(&c.id))
-        .collect();
-
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(i18n::cameras())
-                .font(theme::font(text::CAPTION))
-                .color(p.text_faint)
-                .strong(),
-        );
-        ui.label(
-            RichText::new(cams.len().to_string())
-                .font(theme::font(text::CAPTION))
-                .color(p.text_faint),
-        );
-    });
-    ui.add_space(space::XS);
-
-    let footer = 3.0 * (size::ICON_BUTTON + space::XS) + space::SM;
-    egui::ScrollArea::vertical()
-        .max_height((ui.available_height() - footer).max(0.0))
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            for cam in &cams {
-                let page = page_of(&state.layout, &cam.id);
-                let is_selected = match &state.playback {
-                    Some(pb) => pb.device == cam.id,
-                    None => selected.as_ref() == Some(&cam.id),
-                };
-                let row = camera_row(
-                    ui,
-                    &state.display_name(&cam.id),
-                    tile::Source::of(&cam.provider),
-                    tile::status_tone(state.tiles.get(&cam.id)).color_for(p),
-                    is_selected,
-                    page.is_some(),
-                );
-                if row.clicked() {
-                    *selected = Some(cam.id.clone());
-                    if let Some(pb) = &state.playback {
-                        if pb.device != cam.id {
-                            msgs.push(Msg::OpenPlayback {
-                                device: cam.id.clone(),
-                                day: pb.day,
-                                day_start_unix: pb.day_start_unix,
-                            });
-                        }
-                    } else if let Some(p) = page {
-                        msgs.extend(page_steps(state.page, p));
-                    }
-                }
-            }
-        });
-
-    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-        ui.spacing_mut().item_spacing.y = space::XS;
-        for (icon, label, msg) in [
-            (Icon::Link, i18n::accounts_and_bridges(), Msg::OpenBridges),
-            (Icon::Import, i18n::import_cameras(), Msg::OpenImport),
-            (Icon::Plus, i18n::add_camera(), Msg::OpenAddCamera),
-        ] {
-            if side_action(ui, icon, label).clicked() {
-                msgs.push(msg);
-            }
-        }
-    });
-    msgs
-}
-
-/// One camera in the sidebar: status dot, name, LAN/Cloud badge.
-fn camera_row(
-    ui: &mut egui::Ui,
-    name: &str,
-    source: tile::Source,
-    dot: Color32,
-    selected: bool,
-    in_grid: bool,
-) -> egui::Response {
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, name));
-    let resp = if in_grid {
-        resp
-    } else {
-        resp.on_hover_text(i18n::not_in_grid())
-    };
-    if !ui.is_rect_visible(rect) {
-        return resp;
-    }
-    let pal = theme::palette();
-    let p = ui.painter();
-    let r = egui::CornerRadius::same(radius::MD);
-    if selected {
-        p.rect_filled(rect, r, pal.bg_active);
-        p.rect_filled(
-            egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 7.0), egui::vec2(3.0, 18.0)),
-            1,
-            pal.accent,
-        );
-    } else if resp.hovered() {
-        p.rect_filled(rect, r, pal.bg_hover);
-    }
-    if resp.has_focus() {
-        p.rect_stroke(
-            rect,
-            r,
-            Stroke::new(2.0, pal.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
-    p.circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 4.0, dot);
-
-    let badge_text = p.layout_no_wrap(source.label().to_owned(), theme::font(10.5), pal.text_muted);
-    let badge = egui::Rect::from_center_size(
-        egui::pos2(
-            rect.right() - 8.0 - (badge_text.size().x + 10.0) / 2.0,
-            rect.center().y,
-        ),
-        badge_text.size() + egui::vec2(10.0, 4.0),
-    );
-    p.rect_stroke(
-        badge,
-        radius::SM,
-        Stroke::new(1.0, pal.border_strong),
-        egui::StrokeKind::Inside,
-    );
-    p.galley(
-        badge.center() - badge_text.size() / 2.0,
-        badge_text,
-        pal.text_muted,
-    );
-
-    let name_left = rect.left() + 26.0;
-    let mut job = egui::text::LayoutJob::single_section(
-        name.to_owned(),
-        egui::TextFormat::simple(
-            theme::font(text::BODY),
-            if in_grid { pal.text } else { pal.text_muted },
-        ),
-    );
-    job.wrap =
-        egui::text::TextWrapping::truncate_at_width((badge.left() - 8.0 - name_left).max(0.0));
-    let galley = p.layout_job(job);
-    p.galley(
-        egui::pos2(name_left, rect.center().y - galley.size().y / 2.0),
-        galley,
-        pal.text,
-    );
-    resp
-}
-
-/// A full-width quiet action at the bottom of the sidebar.
-fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if ui.is_rect_visible(rect) {
-        let pal = theme::palette();
-        let p = ui.painter();
-        let r = egui::CornerRadius::same(radius::MD);
-        if resp.hovered() {
-            p.rect_filled(rect, r, pal.bg_hover);
-        }
-        if resp.has_focus() {
-            p.rect_stroke(
-                rect,
-                r,
-                Stroke::new(2.0, pal.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let fg = if resp.hovered() {
-            pal.text
-        } else {
-            pal.text_muted
-        };
-        let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 16.0, rect.center().y),
-            egui::vec2(15.0, 15.0),
-        );
-        icons::paint(p, icon_rect, icon, fg);
-        p.text(
-            egui::pos2(rect.left() + 32.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            theme::font(text::BODY),
-            fg,
-        );
-    }
-    resp
 }
 
 /// First run: no camera yet. Three ways in, the LAN one first.
@@ -1733,6 +1497,8 @@ mod tests {
             slot: 2,
             hovered: true,
             selected: false,
+            focused: false,
+            reveal: 1.0,
             keyboard: false,
             video_rect: None,
             zoom: zoom::TileZoom::default(),
@@ -1740,7 +1506,7 @@ mod tests {
         };
         // The X is the rightmost button of the bar.
         let x = egui::pos2(
-            tile.rect.right() - space::XS - TILE_ACTION / 2.0,
+            tile.rect.right() - space::SM - TILE_ACTION_PAD - TILE_ACTION / 2.0,
             tile.rect.top() + size::TILE_BAR_H / 2.0,
         );
         let ctx = egui::Context::default();
@@ -1963,6 +1729,8 @@ mod tests {
             slot: 0,
             hovered: true,
             selected: false,
+            focused: false,
+            reveal: 1.0,
             keyboard: false,
             video_rect: None,
             zoom: zoom::TileZoom::default(),
@@ -1970,16 +1738,18 @@ mod tests {
         };
         let unhovered_tile = grid::OverlayCtx {
             hovered: false,
+            reveal: 0.0,
             ..hovered_tile
         };
         let mut tile_menus: HashSet<DeviceId> = HashSet::new();
         let ctx = egui::Context::default();
         theme::install(&ctx);
 
-        // Button order RTL: Close(0), Fullscreen(1), Snapshot(2), Record(3), Playback(4), Speaker(5), More(6).
-        let step = TILE_ACTION + 2.0;
+        // Button order LTR: Snapshot, Record, Playback, Speaker, More, Fullscreen, Close. More is
+        // two steps left of the last button.
+        let step = TILE_ACTION + TILE_ACTION_GAP;
         let more_pos = egui::pos2(
-            tile_rect.right() - space::XS - TILE_ACTION / 2.0 - 6.0 * step,
+            tile_rect.right() - space::SM - TILE_ACTION_PAD - TILE_ACTION / 2.0 - 2.0 * step,
             tile_rect.top() + size::TILE_BAR_H / 2.0,
         );
 
@@ -2159,5 +1929,169 @@ mod tests {
             ..Capabilities::default()
         };
         assert!(more_menu(&st, &CapsTile(Some(ptz_with_presets)), &id).preset_schedule);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Hearth shell: Tab order and idle
+    // -----------------------------------------------------------------------------------------
+
+    /// The shell of `draw` (title bar, rail, list, content header), without the grid, for a
+    /// headless frame. Same panels in the same order.
+    fn shell_frame(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
+        let p = theme::palette();
+        let mut msgs = Vec::new();
+        egui::Panel::top("camdeck.toolbar")
+            .exact_size(size::TOOLBAR_H)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_panel)
+                    .inner_margin(egui::Margin::symmetric(space::SM as i8, 0)),
+            )
+            .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
+        egui::Panel::left("camdeck.rail")
+            .exact_size(size::RAIL_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_rail)
+                    .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
+            )
+            .show(ui, |ui| {
+                msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+            });
+        egui::Panel::left("camdeck.list")
+            .exact_size(size::LIST_W)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg_panel)
+                    .inner_margin(egui::Margin::same(space::MD as i8)),
+            )
+            .show(ui, |ui| {
+                msgs.extend(shell::list(
+                    ui,
+                    state,
+                    &shell::tests::NoTiles,
+                    &HashSet::new(),
+                    &mut ui_state.grid.selected,
+                    &mut ui_state.list,
+                ));
+            });
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            msgs.extend(shell::content_header(ui, state));
+        });
+        msgs
+    }
+
+    fn shell_state() -> AppState {
+        let (a, b) = (DeviceId::lan("cam-1"), DeviceId::lan("cam-2"));
+        let mut st = shell::tests::state_with(&[(&a, "Front door"), (&b, "Back yard")], true);
+        st.settings.system_title_bar = true;
+        st
+    }
+
+    #[test]
+    fn tab_goes_from_the_title_bar_to_the_rail_the_list_and_the_header() {
+        let st = shell_state();
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 60);
+        let region = |r: &egui::Rect| {
+            let c = r.center();
+            if c.y < size::TOOLBAR_H {
+                0
+            } else if c.x < size::RAIL_W {
+                1
+            } else if c.x < size::RAIL_W + size::LIST_W {
+                2
+            } else {
+                3
+            }
+        };
+        let regions: Vec<i32> = stops.iter().map(region).collect();
+        assert!(
+            regions.windows(2).all(|w| w[0] <= w[1]),
+            "Tab must visit the title bar, rail, list and header in that order: {regions:?}"
+        );
+        for r in 0..4 {
+            assert!(
+                regions.contains(&r),
+                "region {r} has no Tab stop: {regions:?}"
+            );
+        }
+        // Within the title bar and the header Tab goes left to right.
+        for r in [0, 3] {
+            let xs: Vec<f32> = stops
+                .iter()
+                .filter(|s| region(s) == r)
+                .map(|s| s.center().x)
+                .collect();
+            assert!(xs.windows(2).all(|w| w[0] < w[1]), "region {r}: {xs:?}");
+        }
+        // Within the rail and the list it goes top to bottom.
+        for r in [1, 2] {
+            let ys: Vec<f32> = stops
+                .iter()
+                .filter(|s| region(s) == r)
+                .map(|s| s.center().y)
+                .collect();
+            assert!(ys.windows(2).all(|w| w[0] < w[1]), "region {r}: {ys:?}");
+        }
+    }
+
+    #[test]
+    fn the_idle_shell_with_its_panels_asks_for_no_repaint() {
+        let st = shell_state();
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.frame(Vec::new(), &mut run), std::time::Duration::MAX);
+    }
+
+    #[test]
+    fn tab_walks_a_tiles_actions_from_left_to_right() {
+        let st = shell_state();
+        let id = DeviceId::lan("cam-1");
+        let tile = grid::OverlayCtx {
+            rect: egui::Rect::from_min_size(egui::pos2(40.0, 60.0), egui::vec2(420.0, 300.0)),
+            slot: 0,
+            hovered: true,
+            selected: false,
+            focused: false,
+            reveal: 1.0,
+            keyboard: false,
+            video_rect: None,
+            zoom: zoom::TileZoom::default(),
+            video_click: None,
+        };
+        let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        let n = tile_action_count(&st, &id, &menu, false);
+        let bar = tile_actions_rect(&tile, n);
+        let mut run = |ui: &mut egui::Ui| {
+            tile_actions(ui, &st, &id, &tile, &menu, false, false);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 20);
+        assert!(
+            stops.len() >= 3,
+            "fullscreen, close and more at least: {stops:?}"
+        );
+        assert!(
+            stops.windows(2).all(|w| w[0].center().x < w[1].center().x),
+            "Tab goes left to right: {stops:?}"
+        );
+        assert!(
+            stops.iter().all(|s| bar.contains_rect(*s)),
+            "every stop sits on the action pill {bar:?}: {stops:?}"
+        );
     }
 }

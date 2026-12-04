@@ -1123,6 +1123,8 @@ mod tests {
             slot: 0,
             hovered: true,
             selected: true,
+            focused: false,
+            reveal: 1.0,
             keyboard: true,
             video_rect: Some(tile_rect),
             zoom: TileZoom::default(),
@@ -1130,6 +1132,7 @@ mod tests {
         };
         let unhovered_tile = OverlayCtx {
             hovered: false,
+            reveal: 0.0,
             ..hovered_tile
         };
         let mut ptz_state = PtzState::default();
@@ -1290,6 +1293,8 @@ mod tests {
             slot: 0,
             hovered: true,
             selected: true,
+            focused: false,
+            reveal: 1.0,
             keyboard: true,
             video_rect: Some(vrect),
             zoom: TileZoom::default(),

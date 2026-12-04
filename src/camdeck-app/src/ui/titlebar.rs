@@ -180,24 +180,17 @@ pub fn caption_button_colors(
     }
 }
 
-/// Draws Windows-sized Close, Maximize/Restore, and Minimize buttons in a right-to-left layout.
-pub fn caption_buttons_rtl(ui: &mut egui::Ui, height: f32) {
+/// The width of the three caption buttons together.
+pub const CAPTION_CLUSTER_W: f32 = 3.0 * CAPTION_BTN_W;
+
+/// Draws Windows-sized Minimize, Maximize/Restore and Close buttons in a left-to-right layout,
+/// so the Tab order is the visual order. The caller places the row at the right edge.
+pub fn caption_buttons_ltr(ui: &mut egui::Ui, height: f32) {
     let ctx = ui.ctx().clone();
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        if caption_button(ui, Icon::Close, i18n::t(Key::WindowClose), height, true).clicked() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        let (max_icon, max_tip) = if maximized {
-            (Icon::WindowRestore, i18n::t(Key::WindowRestore))
-        } else {
-            (Icon::WindowMaximize, i18n::t(Key::WindowMaximize))
-        };
-        if caption_button(ui, max_icon, max_tip, height, false).clicked() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-        }
         if caption_button(
             ui,
             Icon::WindowMinimize,
@@ -208,6 +201,17 @@ pub fn caption_buttons_rtl(ui: &mut egui::Ui, height: f32) {
         .clicked()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        let (max_icon, max_tip) = if maximized {
+            (Icon::WindowRestore, i18n::t(Key::WindowRestore))
+        } else {
+            (Icon::WindowMaximize, i18n::t(Key::WindowMaximize))
+        };
+        if caption_button(ui, max_icon, max_tip, height, false).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+        if caption_button(ui, Icon::Close, i18n::t(Key::WindowClose), height, true).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     });
 }
