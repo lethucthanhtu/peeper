@@ -118,8 +118,8 @@ impl CamDeckApp {
         }
     }
 
-    /// Once the window is up: fixes a Run value that points at an old exe path, and starts the
-    /// daily update check when it is due.
+    /// Once the window is up: fixes a Run value that points at an old exe path, shows how the
+    /// last update install went, and starts the update ticker.
     fn after_start(&mut self) {
         match crate::autostart::repair(&*self.rt.run_key, &self.rt.exe_path) {
             crate::autostart::Repair::Fixed => {
@@ -128,12 +128,12 @@ impl CamDeckApp {
             crate::autostart::Repair::Failed => tracing::warn!("could not fix the start-up entry"),
             _ => {}
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_secs()).ok())
-            .unwrap_or(0);
-        self.dispatch(vec![Msg::AutoUpdateTick(now)]);
+        let updates = crate::update::updates_dir(self.rt.data_dir().root());
+        if let Some(report) = crate::update::helper::take_install_report(&updates) {
+            self.dispatch(vec![Msg::UpdateInstalled(report)]);
+        }
+        crate::update::helper::clear_stale(&updates, crate::update::Version::current());
+        self.rt.start_update_ticker();
         self.rt.start_preset_scheduler();
     }
 
@@ -146,9 +146,11 @@ impl CamDeckApp {
                 ShellEvent::Resumed | ShellEvent::NetworkChanged => Msg::Resumed,
             }));
         }
-        for dev_str in crate::notify_toast::take_pending_activations() {
-            msgs.push(Msg::ToastActivated(DeviceId::new(dev_str)));
-        }
+        msgs.extend(
+            crate::notify_toast::take_pending_activations()
+                .into_iter()
+                .map(toast_activation),
+        );
         msgs.extend(self.rt.drain_msgs());
         msgs.extend(self.rt.tiles.drain_updates());
         msgs.extend(self.rt.tiles.drain_names());
@@ -167,6 +169,16 @@ impl CamDeckApp {
             self.state.settings.eco,
             std::sync::atomic::Ordering::Relaxed,
         );
+    }
+}
+
+/// The message for a clicked toast: the update toast opens the update dialog, any other
+/// carries the camera it was about.
+fn toast_activation(launch: String) -> Msg {
+    if launch == crate::update::UPDATE_TOAST_LAUNCH {
+        Msg::OpenUpdate
+    } else {
+        Msg::ToastActivated(DeviceId::new(launch))
     }
 }
 
@@ -238,6 +250,18 @@ mod tests {
     use crate::state::Dialog;
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/studio");
+
+    #[test]
+    fn the_update_toast_opens_the_update_dialog() {
+        assert!(matches!(
+            toast_activation(crate::update::UPDATE_TOAST_LAUNCH.to_string()),
+            Msg::OpenUpdate
+        ));
+        assert!(matches!(
+            toast_activation("cam-1".to_string()),
+            Msg::ToastActivated(d) if d == DeviceId::new("cam-1")
+        ));
+    }
 
     fn runtime(tokio: &tokio::runtime::Runtime, home: &Path) -> Runtime {
         let dir = DataDir::resolve(Some(home.join("data").into()), Path::new("E:\\unused"));

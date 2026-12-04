@@ -642,6 +642,7 @@ define_keys! {
     SettingsRunOnStartup,
     SettingsRunOnStartupFailed,
     SettingsAutoUpdates,
+    SettingsAutoDownload,
     SettingsAbout,
     AboutTitle,
     AboutVersion,
@@ -674,6 +675,18 @@ define_keys! {
     UpdateErrSize,
     UpdateErrHash,
     UpdateErrIo,
+    UpdateErrWrongPackage,
+    UpdateTitle,
+    UpdateReady,
+    UpdateVerified,
+    UpdateInstallRestart,
+    UpdateLater,
+    UpdateView,
+    UpdateProgress,
+    UpdateInstalled,
+    UpdateInstallFailed,
+    UpdateInstallNotStarted,
+    UpdateInstallStillRunning,
 
     // Detection area
     AreaGroup,
@@ -1229,6 +1242,73 @@ pub fn update_banner(version: &str) -> String {
     fmt1(current(), Key::UpdateBanner, "{version}", version)
 }
 
+/// "Peeper <version> is ready to install" (the banner and the toast).
+pub fn update_ready(version: &str) -> String {
+    fmt1(current(), Key::UpdateReady, "{version}", version)
+}
+
+/// "<done> of <total> MB" for the download progress.
+pub fn update_progress(done: u64, total: u64) -> String {
+    let mb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0));
+    fmt2(
+        current(),
+        Key::UpdateProgress,
+        "{done}",
+        &mb(done),
+        "{total}",
+        &mb(total),
+    )
+}
+
+/// The banner for what the update helper reported from the last install. `running` is the
+/// running version: a report of an install to it means the update worked.
+pub fn update_installed(
+    report: &crate::update::InstallReport,
+    running: crate::update::Version,
+) -> (crate::state::BannerKind, String) {
+    use crate::state::BannerKind;
+    use crate::update::InstallResult as R;
+    let log = report.log.display().to_string();
+    let version = report.version.to_string();
+    match report.result {
+        R::Installed if report.version == running => (
+            BannerKind::Info,
+            fmt1(current(), Key::UpdateInstalled, "{version}", &version),
+        ),
+        // msiexec said yes but the old version still runs: treat it as a failure.
+        R::Installed => (
+            BannerKind::Error,
+            fmt2(
+                current(),
+                Key::UpdateInstallFailed,
+                "{code}",
+                "0",
+                "{log}",
+                &log,
+            ),
+        ),
+        R::Failed(code) => (
+            BannerKind::Error,
+            fmt2(
+                current(),
+                Key::UpdateInstallFailed,
+                "{code}",
+                &code.to_string(),
+                "{log}",
+                &log,
+            ),
+        ),
+        R::NotStarted => (
+            BannerKind::Error,
+            fmt1(current(), Key::UpdateInstallNotStarted, "{log}", &log),
+        ),
+        R::StillRunning => (
+            BannerKind::Warning,
+            t(Key::UpdateInstallStillRunning).to_owned(),
+        ),
+    }
+}
+
 /// Why an update check or download failed, in the active language.
 pub fn update_failed(e: &crate::update::UpdateError) -> String {
     use crate::update::UpdateError as E;
@@ -1242,6 +1322,7 @@ pub fn update_failed(e: &crate::update::UpdateError) -> String {
         E::Untrusted => t(Key::UpdateErrUntrusted).to_owned(),
         E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
         E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
+        E::WrongPackage => t(Key::UpdateErrWrongPackage).to_owned(),
         E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
     };
     fmt1(current(), Key::UpdateFailed, "{reason}", &reason)

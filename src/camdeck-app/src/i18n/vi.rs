@@ -589,7 +589,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStartup => "Khởi động và cập nhật",
         Key::SettingsRunOnStartup => "Mở Peeper khi tôi đăng nhập Windows",
         Key::SettingsRunOnStartupFailed => "Không đổi được cài đặt khởi động cùng Windows.",
-        Key::SettingsAutoUpdates => "Kiểm tra cập nhật mỗi ngày một lần",
+        Key::SettingsAutoUpdates => "Tự động kiểm tra cập nhật",
+        Key::SettingsAutoDownload => "Tải bản cập nhật trong nền",
         Key::SettingsAbout => "Giới thiệu Peeper...",
         Key::AboutTitle => "Giới thiệu Peeper",
         Key::AboutVersion => "Phiên bản {version}",
@@ -608,7 +609,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateNotes => "Có gì mới",
         Key::UpdateDownload => "Tải về và cài đặt",
         Key::UpdateDownloading => "Đang tải Peeper {version}...",
-        Key::UpdateInstalling => "Đang mở trình cài đặt. Peeper sẽ đóng lại.",
+        Key::UpdateInstalling => "Đang cài bản cập nhật. Peeper sẽ tự khởi động lại.",
         Key::UpdateReleasePage => "Trang phát hành",
         Key::UpdateBanner => "Đã có Peeper {version}. Mở Cài đặt > Giới thiệu Peeper để cài.",
         Key::UpdateFailed => "Cập nhật thất bại: {reason}",
@@ -622,6 +623,22 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrSize => "Bộ cài tải về có kích thước sai.",
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
         Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
+        Key::UpdateErrWrongPackage => "Tệp tải về không phải bộ cài Peeper nên đã bị xóa.",
+        Key::UpdateTitle => "Cập nhật Peeper",
+        Key::UpdateReady => "Peeper {version} đã sẵn sàng để cài",
+        Key::UpdateVerified => "Gói cài đặt được kiểm tra SHA-256 trước khi chạy.",
+        Key::UpdateInstallRestart => "Cài đặt và khởi động lại",
+        Key::UpdateLater => "Để sau",
+        Key::UpdateView => "Xem bản cập nhật",
+        Key::UpdateProgress => "{done} / {total} MB",
+        Key::UpdateInstalled => "Đã cập nhật lên Peeper {version}.",
+        Key::UpdateInstallFailed => {
+            "Không cài được bản cập nhật (mã {code}). Peeper vẫn dùng bản cũ. Nhật ký: {log}"
+        }
+        Key::UpdateInstallNotStarted => "Trình cài bản cập nhật không chạy được. Nhật ký: {log}",
+        Key::UpdateInstallStillRunning => {
+            "Peeper đóng quá lâu nên bản cập nhật chưa được cài. Hãy thử lại."
+        }
 
         // Detection area
         Key::AreaGroup => "Vùng phát hiện",

@@ -691,6 +691,12 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         if theme::toggle_row(ui, i18n::t(Key::SettingsAutoUpdates), None, &mut auto).changed() {
             msgs.push(Msg::SetAutoUpdates(auto));
         }
+        theme::settings_divider(ui);
+        let mut download = state.settings.updates.auto_download;
+        if theme::toggle_row(ui, i18n::t(Key::SettingsAutoDownload), None, &mut download).changed()
+        {
+            msgs.push(Msg::SetAutoDownload(download));
+        }
     });
     ui.add_space(space::MD);
     if theme::add_button(

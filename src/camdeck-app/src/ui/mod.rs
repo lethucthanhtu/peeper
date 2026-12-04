@@ -32,6 +32,7 @@ pub mod talk;
 pub mod theme;
 pub mod tile;
 pub mod titlebar;
+pub mod update_dialog;
 pub mod zoom;
 
 use std::collections::{HashMap, HashSet};
@@ -115,6 +116,7 @@ pub struct DialogsState {
     last_open: Option<Dialog>,
     pub settings: settings::SettingsState,
     pub about: about::AboutState,
+    pub update: update_dialog::UpdateDialogState,
     pub add_camera: add_camera::AddCameraState,
     pub bridges: bridges::BridgesState,
     pub import: import::ImportState,
@@ -142,6 +144,7 @@ impl DialogsState {
             match d {
                 Dialog::Settings => self.settings.request_focus(),
                 Dialog::About => self.about.request_focus(),
+                Dialog::Update => self.update.request_focus(),
                 Dialog::AddCamera => self.add_camera.request_focus(),
                 Dialog::Bridges => self.bridges.request_focus(),
                 Dialog::Import => self.import.request_focus(),
@@ -1165,6 +1168,15 @@ fn dialog(
         .default_size(460.0, 520.0)
         .min_size(380.0, 360.0)
         .resizable(true),
+        Dialog::Update => ModalSpec::new(
+            egui::Id::unique(("camdeck.dialog", "update")),
+            "update",
+            i18n::t(Key::UpdateTitle),
+        )
+        .widths(420.0, 560.0)
+        .default_size(500.0, 430.0)
+        .min_size(420.0, 320.0)
+        .resizable(true),
         Dialog::AddCamera => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "add_camera")),
             "add_camera",
@@ -1250,6 +1262,12 @@ fn dialog(
         }
         Dialog::About => {
             let (m, closed) = about::show(ctx, popups, spec, state, &mut dialogs_state.about);
+            msgs.extend(m);
+            closed
+        }
+        Dialog::Update => {
+            let (m, closed) =
+                update_dialog::show(ctx, popups, spec, state, &mut dialogs_state.update);
             msgs.extend(m);
             closed
         }

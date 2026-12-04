@@ -115,14 +115,19 @@ fn update_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let busy = matches!(
         state.update,
-        UpdateStatus::Checking | UpdateStatus::Downloading(_) | UpdateStatus::Installing
+        UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing
     );
     let status: Option<String> = match &state.update {
-        UpdateStatus::Idle | UpdateStatus::Available(_) | UpdateStatus::Failed(_) => None,
+        UpdateStatus::Idle
+        | UpdateStatus::Available(_)
+        | UpdateStatus::Ready(..)
+        | UpdateStatus::Failed(_) => None,
         UpdateStatus::Checking => Some(i18n::t(Key::UpdateChecking).to_owned()),
         UpdateStatus::UpToDate => Some(i18n::t(Key::UpdateUpToDate).to_owned()),
         UpdateStatus::NoReleases => Some(i18n::t(Key::UpdateNoReleases).to_owned()),
-        UpdateStatus::Downloading(r) => Some(i18n::update_downloading(&r.version.to_string())),
+        UpdateStatus::Downloading { release, .. } => {
+            Some(i18n::update_downloading(&release.version.to_string()))
+        }
         UpdateStatus::Installing => Some(i18n::t(Key::UpdateInstalling).to_owned()),
     };
     ui.add_space(theme::space::XS);
@@ -172,6 +177,27 @@ fn update_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
                 ui.add_space(theme::space::SM);
                 ui.hyperlink_to(i18n::t(Key::UpdateReleasePage), &r.page_url);
             });
+            ui.add_space(theme::space::XS);
+        }
+        UpdateStatus::Ready(r, _) => {
+            theme::settings_divider(ui);
+            ui.add_space(theme::space::XS);
+            ui.label(
+                egui::RichText::new(i18n::update_ready(&r.version.to_string()))
+                    .font(theme::font(theme::text::TITLE))
+                    .strong(),
+            );
+            ui.add_space(theme::space::SM);
+            if theme::add_button(
+                ui,
+                theme::ButtonKind::Primary,
+                i18n::t(Key::UpdateView),
+                true,
+            )
+            .clicked()
+            {
+                msgs.push(Msg::OpenUpdate);
+            }
             ui.add_space(theme::space::XS);
         }
         UpdateStatus::Failed(e) => {

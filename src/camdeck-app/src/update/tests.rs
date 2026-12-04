@@ -230,7 +230,7 @@ fn a_good_download_is_kept_under_its_name() {
         &format!("{}  Peeper-0.2.0-x64.msi\n", sha_of(msi)),
         msi.len() as u64,
     );
-    let got = download(&http, &r, &updates).unwrap();
+    let got = download(&http, &r, &updates, &mut |_| {}).unwrap();
     let path = got.path.clone();
     assert_eq!(path, updates.join("Peeper-0.2.0-x64.msi"));
     assert_eq!(fs::read(&path).unwrap(), msi);
@@ -255,13 +255,13 @@ fn a_download_changed_on_disk_is_refused_and_deleted_before_install() {
     let (r, http) = download_setup(msi, &sha, msi.len() as u64);
 
     // Same size, other bytes.
-    let got = download(&http, &r, dir.path()).unwrap();
+    let got = download(&http, &r, dir.path(), &mut |_| {}).unwrap();
     fs::write(&got.path, b"MSI bytes of the old version").unwrap();
     assert_eq!(reverify(&got), Err(UpdateError::HashMismatch));
     assert!(!got.path.exists());
 
     // Cut short.
-    let got = download(&http, &r, dir.path()).unwrap();
+    let got = download(&http, &r, dir.path(), &mut |_| {}).unwrap();
     fs::write(&got.path, b"MSI").unwrap();
     assert_eq!(reverify(&got), Err(UpdateError::SizeMismatch));
     assert!(!got.path.exists());
@@ -276,7 +276,7 @@ fn a_hash_mismatch_deletes_the_download() {
     let dir = tempfile::tempdir().unwrap();
     let (r, http) = download_setup(msi, &sha_of(b"the real one"), msi.len() as u64);
     assert_eq!(
-        download(&http, &r, dir.path()),
+        download(&http, &r, dir.path(), &mut |_| {}),
         Err(UpdateError::HashMismatch)
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -288,7 +288,7 @@ fn a_size_mismatch_deletes_the_download() {
     let dir = tempfile::tempdir().unwrap();
     let (r, http) = download_setup(msi, &sha_of(msi), 99);
     assert_eq!(
-        download(&http, &r, dir.path()),
+        download(&http, &r, dir.path(), &mut |_| {}),
         Err(UpdateError::SizeMismatch)
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -299,37 +299,182 @@ fn a_bad_or_missing_sha256_file_stops_before_the_msi_is_fetched() {
     let msi = b"x";
     let dir = tempfile::tempdir().unwrap();
     let (r, http) = download_setup(msi, "not a hash", 1);
-    assert_eq!(download(&http, &r, dir.path()), Err(UpdateError::Malformed));
+    assert_eq!(
+        download(&http, &r, dir.path(), &mut |_| {}),
+        Err(UpdateError::Malformed)
+    );
     assert_eq!(http.asked(), vec![r.sha256.url.clone()]);
 
     let (r, _) = download_setup(msi, "", 1);
     let http = FakeHttp::default().on(&r.sha256.url, 404, b"");
-    assert_eq!(download(&http, &r, dir.path()), Err(UpdateError::Http(404)));
+    assert_eq!(
+        download(&http, &r, dir.path(), &mut |_| {}),
+        Err(UpdateError::Http(404))
+    );
 }
 
 #[test]
-fn offline_during_the_download_leaves_nothing_behind() {
-    let msi = b"x";
+fn offline_during_the_download_keeps_the_part_for_a_resume() {
+    let msi = b"MSI bytes that arrive in two goes";
     let dir = tempfile::tempdir().unwrap();
-    let (r, _) = download_setup(msi, &sha_of(msi), 1);
+    let (r, _) = download_setup(msi, &sha_of(msi), msi.len() as u64);
+    let http = FakeHttp::default()
+        .with_ranges()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .cut_once(&r.msi.url, msi, 10);
+    assert_eq!(
+        download(&http, &r, dir.path(), &mut |_| {}),
+        Err(UpdateError::Offline)
+    );
+    let part = dir.path().join("Peeper-0.2.0-x64.msi.part");
+    assert_eq!(fs::read(&part).unwrap(), &msi[..10]);
+
+    let mut seen = Vec::new();
+    let got = download(&http, &r, dir.path(), &mut |n| seen.push(n)).unwrap();
+    assert_eq!(fs::read(&got.path).unwrap(), msi);
+    assert!(!part.exists());
+    // The second try asked only for the rest.
+    assert_eq!(http.offsets(&r.msi.url), [0, 10]);
+    assert_eq!(seen.first(), Some(&10));
+    assert_eq!(seen.last(), Some(&(msi.len() as u64)));
+}
+
+#[test]
+fn a_server_that_ignores_ranges_still_resumes_correctly() {
+    let msi = b"MSI bytes that arrive in two goes";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = download_setup(msi, &sha_of(msi), msi.len() as u64);
     let http = FakeHttp::default()
         .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
-        .fail(&r.msi.url, HttpError::Offline);
-    assert_eq!(download(&http, &r, dir.path()), Err(UpdateError::Offline));
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        .cut_once(&r.msi.url, msi, 12);
+    assert!(download(&http, &r, dir.path(), &mut |_| {}).is_err());
+    let got = download(&http, &r, dir.path(), &mut |_| {}).unwrap();
+    assert_eq!(fs::read(&got.path).unwrap(), msi);
+    assert_eq!(http.offsets(&r.msi.url), [0, 12]);
 }
 
 #[test]
-fn the_installer_command_is_msiexec_with_the_file() {
-    let cmd = install_command(Path::new(r"E:\data\updates\Peeper-0.2.0-x64.msi"));
-    assert_eq!(cmd.get_program(), "msiexec");
-    let args: Vec<_> = cmd.get_args().collect();
-    assert_eq!(args, ["/i", r"E:\data\updates\Peeper-0.2.0-x64.msi"]);
+fn a_part_past_the_end_starts_over() {
+    let msi = b"MSI bytes";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = download_setup(msi, &sha_of(msi), msi.len() as u64);
+    // A part as long as the whole file cannot be resumed: it starts again from byte 0.
+    fs::write(dir.path().join("Peeper-0.2.0-x64.msi.part"), b"XXXXXXXXX").unwrap();
+    let http = FakeHttp::default()
+        .with_ranges()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .on(&r.msi.url, 200, msi);
+    let got = download(&http, &r, dir.path(), &mut |_| {}).unwrap();
+    assert_eq!(fs::read(&got.path).unwrap(), msi);
+    assert_eq!(http.offsets(&r.msi.url), [0]);
 }
 
 #[test]
-fn the_daily_check_is_due_after_a_day_or_a_clock_change() {
+fn a_part_with_wrong_bytes_is_deleted_after_the_hash_check() {
+    let msi = b"MSI bytes of the new version";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = download_setup(msi, &sha_of(msi), msi.len() as u64);
+    let part = dir.path().join("Peeper-0.2.0-x64.msi.part");
+    fs::write(&part, b"garbage!").unwrap();
+    let http = FakeHttp::default()
+        .with_ranges()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .on(&r.msi.url, 200, msi);
+    assert_eq!(
+        download(&http, &r, dir.path(), &mut |_| {}),
+        Err(UpdateError::HashMismatch)
+    );
+    assert!(!part.exists());
+    // The next try starts clean and works.
+    assert!(download(&http, &r, dir.path(), &mut |_| {}).is_ok());
+}
+
+#[test]
+fn a_416_restarts_from_the_beginning() {
+    let msi = b"MSI bytes";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = download_setup(msi, &sha_of(msi), msi.len() as u64);
+    // The server's copy is shorter than the part claims: 416 for the range.
+    let http = FakeHttp::default()
+        .with_ranges()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .on(&r.msi.url, 200, msi);
+    fs::write(dir.path().join("Peeper-0.2.0-x64.msi.part"), b"MSI").unwrap();
+    let short = FakeHttp::default()
+        .with_ranges()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .on(&r.msi.url, 200, b"MS");
+    assert!(download(&short, &r, dir.path(), &mut |_| {}).is_err());
+    assert_eq!(short.offsets(&r.msi.url), [3, 0]);
+    assert!(download(&http, &r, dir.path(), &mut |_| {}).is_ok());
+}
+
+#[test]
+fn a_finished_download_is_reused_and_other_releases_are_removed() {
+    let msi = b"MSI bytes of the new version";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, http) = download_setup(msi, &sha_of(msi), msi.len() as u64);
+    download(&http, &r, dir.path(), &mut |_| {}).unwrap();
+    fs::write(dir.path().join("Peeper-0.1.5-x64.msi.part"), b"old").unwrap();
+    let mut seen = Vec::new();
+    let got = download(&http, &r, dir.path(), &mut |n| seen.push(n)).unwrap();
+    assert_eq!(fs::read(&got.path).unwrap(), msi);
+    assert_eq!(http.offsets(&r.msi.url), [0]);
+    assert_eq!(seen, [msi.len() as u64]);
+    assert!(!dir.path().join("Peeper-0.1.5-x64.msi.part").exists());
+}
+
+#[test]
+fn transient_failures_are_retried_with_pauses() {
+    let msi = b"MSI bytes of the new version";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = download_setup(msi, &sha_of(msi), msi.len() as u64);
+    let http = FakeHttp::default()
+        .with_ranges()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .cut_once(&r.msi.url, msi, 5);
+    let pauses = std::cell::RefCell::new(Vec::new());
+    let got = download_with_retry(&http, &r, dir.path(), &mut |_| {}, &|d| {
+        pauses.borrow_mut().push(d)
+    });
+    assert!(got.is_ok());
+    assert_eq!(*pauses.borrow(), [RETRY_DELAYS[0]]);
+
+    // Always offline: every delay is used, then the error comes back.
+    let http = FakeHttp::default().fail(&r.sha256.url, HttpError::Offline);
+    pauses.borrow_mut().clear();
+    let got = download_with_retry(&http, &r, dir.path(), &mut |_| {}, &|d| {
+        pauses.borrow_mut().push(d)
+    });
+    assert_eq!(got, Err(UpdateError::Offline));
+    assert_eq!(*pauses.borrow(), RETRY_DELAYS);
+
+    // A bad hash is not retried.
+    let (r, http) = download_setup(msi, &sha_of(b"other"), msi.len() as u64);
+    pauses.borrow_mut().clear();
+    let got = download_with_retry(&http, &r, dir.path(), &mut |_| {}, &|d| {
+        pauses.borrow_mut().push(d)
+    });
+    assert_eq!(got, Err(UpdateError::HashMismatch));
+    assert!(pauses.borrow().is_empty());
+}
+
+#[test]
+fn only_network_server_and_disk_errors_are_transient() {
+    assert!(UpdateError::Offline.is_transient());
+    assert!(UpdateError::Tls.is_transient());
+    assert!(UpdateError::Http(503).is_transient());
+    assert!(UpdateError::Io("disk".into()).is_transient());
+    assert!(!UpdateError::Http(404).is_transient());
+    assert!(!UpdateError::HashMismatch.is_transient());
+    assert!(!UpdateError::WrongPackage.is_transient());
+    assert!(!UpdateError::RateLimited.is_transient());
+}
+
+#[test]
+fn the_check_is_due_every_six_hours_or_after_a_clock_change() {
     let now = 2_000_000_000;
+    assert_eq!(CHECK_INTERVAL_SECS, 6 * 60 * 60);
     assert!(check_due(None, now));
     assert!(!check_due(Some(now - 60), now));
     assert!(!check_due(Some(now - CHECK_INTERVAL_SECS + 1), now));
@@ -343,4 +488,15 @@ fn updates_dir_is_inside_the_data_dir() {
         updates_dir(Path::new(r"E:\Peeper\data")),
         Path::new(r"E:\Peeper\data\updates")
     );
+}
+
+#[test]
+fn the_staged_version_comes_from_the_file_name() {
+    let v = |s: &str| Version::parse(s).unwrap().0;
+    assert_eq!(
+        staged_version(Path::new(r"C:\data\updates\Peeper-0.4.0-x64.msi")),
+        Some(v("0.4.0"))
+    );
+    assert_eq!(staged_version(Path::new("Peeper-x-x64.msi")), None);
+    assert_eq!(staged_version(Path::new("Other-0.4.0-x64.msi")), None);
 }

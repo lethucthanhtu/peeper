@@ -76,8 +76,10 @@ impl Default for Config {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdatesConfig {
-    /// Check once a day after start-up.
+    /// Check at start-up and every six hours (ADR-0035).
     pub auto_check: bool,
+    /// Download a found update in the background so it is ready to install (ADR-0035).
+    pub auto_download: bool,
     /// Unix time of the last check that reached GitHub. Absent until one did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_check: Option<i64>,
@@ -87,6 +89,7 @@ impl Default for UpdatesConfig {
     fn default() -> Self {
         UpdatesConfig {
             auto_check: true,
+            auto_download: true,
             last_check: None,
         }
     }
@@ -980,10 +983,12 @@ mod tests {
         let c: Config = toml::from_str("version = 1\n").unwrap();
         assert_eq!(c.updates, UpdatesConfig::default());
         assert!(c.updates.auto_check);
+        assert!(c.updates.auto_download);
         assert_eq!(c.updates.last_check, None);
 
         let mut c = Config::default();
         c.updates.auto_check = false;
+        c.updates.auto_download = false;
         c.updates.last_check = Some(1_796_000_000);
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.updates, c.updates);

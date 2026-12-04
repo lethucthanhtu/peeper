@@ -597,7 +597,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStartup => "Start-up and updates",
         Key::SettingsRunOnStartup => "Start Peeper when I sign in to Windows",
         Key::SettingsRunOnStartupFailed => "Could not change the Windows start-up setting.",
-        Key::SettingsAutoUpdates => "Check for updates once a day",
+        Key::SettingsAutoUpdates => "Check for updates automatically",
+        Key::SettingsAutoDownload => "Download updates in the background",
         Key::SettingsAbout => "About Peeper...",
         Key::AboutTitle => "About Peeper",
         Key::AboutVersion => "Version {version}",
@@ -616,7 +617,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateNotes => "What's new",
         Key::UpdateDownload => "Download and install",
         Key::UpdateDownloading => "Downloading Peeper {version}...",
-        Key::UpdateInstalling => "Starting the installer. Peeper closes now.",
+        Key::UpdateInstalling => "Installing the update. Peeper restarts by itself.",
         Key::UpdateReleasePage => "Release page",
         Key::UpdateBanner => {
             "Peeper {version} is available. Open Settings > About Peeper to install it."
@@ -634,6 +635,24 @@ pub fn lookup(key: Key) -> &'static str {
             "The downloaded installer does not match its checksum and was deleted."
         }
         Key::UpdateErrIo => "Could not save or start the installer: {detail}",
+        Key::UpdateErrWrongPackage => {
+            "The downloaded file is not a Peeper installer and was deleted."
+        }
+        Key::UpdateTitle => "Update Peeper",
+        Key::UpdateReady => "Peeper {version} is ready to install",
+        Key::UpdateVerified => "The installer is checked with SHA-256 before it runs.",
+        Key::UpdateInstallRestart => "Install and restart",
+        Key::UpdateLater => "Later",
+        Key::UpdateView => "View update",
+        Key::UpdateProgress => "{done} of {total} MB",
+        Key::UpdateInstalled => "Updated to Peeper {version}.",
+        Key::UpdateInstallFailed => {
+            "The update could not be installed (code {code}). Peeper kept the old version. Log: {log}"
+        }
+        Key::UpdateInstallNotStarted => "The update installer did not start. Log: {log}",
+        Key::UpdateInstallStillRunning => {
+            "Peeper took too long to close, so the update was not installed. Try again."
+        }
 
         // Detection area
         Key::AreaGroup => "Detection area",
