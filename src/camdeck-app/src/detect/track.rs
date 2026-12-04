@@ -229,7 +229,10 @@ mod tests {
     }
 
     fn x0_of(t: &Tracks, now: f64) -> f32 {
-        t.visible(now).next().map(|(d, _)| d.rect.x0).unwrap_or(f32::NAN)
+        t.visible(now)
+            .next()
+            .map(|(d, _)| d.rect.x0)
+            .unwrap_or(f32::NAN)
     }
 
     #[test]
@@ -303,7 +306,10 @@ mod tests {
         assert!(affinity(&a.rect, &b.rect).is_some());
         let mut t = Tracks::default();
         assert_eq!(t.update(&[a], 0.0, MID), vec![Class::Person]);
-        assert!(t.update(&[b], 0.2, MID).is_empty(), "a moved object is not new");
+        assert!(
+            t.update(&[b], 0.2, MID).is_empty(),
+            "a moved object is not new"
+        );
         assert_eq!(t.visible(0.2).count(), 1);
         // And it keeps following: a third step, again out of IoU reach of the second.
         assert!(t.update(&[det(0.34, Class::Person)], 0.4, MID).is_empty());

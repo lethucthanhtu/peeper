@@ -1896,23 +1896,35 @@ mod tests {
             .or_default()
             .update(&[person_at(0.1)], 0.0, 0.2);
         clock.set(0.3);
-        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "a held box sits still");
+        assert_eq!(
+            repaint_delay(&ctx, &d, &st, &id),
+            idle,
+            "a held box sits still"
+        );
         // The object moves: the box glides for one interval.
         d.tracks
             .entry(id.clone())
             .or_default()
             .update(&[person_at(0.22)], 0.3, 0.2);
         clock.set(0.4);
-        assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING, "gliding");
+        assert!(
+            repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING,
+            "gliding"
+        );
         clock.set(0.55);
         assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "arrived");
         // Past the hold (0.6 s at this speed) it fades.
         clock.set(0.3 + 0.6 + 0.1);
-        assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING, "fading");
+        assert!(
+            repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING,
+            "fading"
+        );
         // Gone: nothing left to draw, and the grid stops its own tick too.
         clock.set(5.0);
         assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "faded away");
-        d.tracks.get_mut(&id).map(|t| t.prune(5.0));
+        if let Some(t) = d.tracks.get_mut(&id) {
+            t.prune(5.0);
+        }
         d.tracks.retain(|_, t| !t.is_empty());
         assert!(!d.animating());
     }
