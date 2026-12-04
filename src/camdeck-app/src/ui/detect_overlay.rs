@@ -807,18 +807,36 @@ pub fn settings_section(
     ui.add_space(theme::space::MD);
     ui.add_enabled_ui(cfg.enabled, |ui| {
         theme::settings_group(ui, |ui| {
-            theme::settings_row(
+            let device_w = theme::radios_width(
+                ui,
+                &[
+                    i18n::t(Key::DetectDeviceAuto),
+                    i18n::t(Key::DetectDeviceGpu),
+                    i18n::t(Key::DetectDeviceCpu),
+                ],
+            );
+            theme::settings_row_fit(
                 ui,
                 i18n::t(Key::DetectDevice),
                 Some(i18n::t(Key::DetectDeviceNote)),
-                |ui| device_controls(ui, &mut cfg.device),
+                device_w,
+                |ui, reversed| device_controls(ui, &mut cfg.device, reversed),
             );
             theme::settings_divider(ui);
-            theme::settings_row(
+            let speed_w = theme::radios_width(
+                ui,
+                &[
+                    i18n::t(Key::DetectSpeedSaver),
+                    i18n::t(Key::DetectSpeedBalanced),
+                    i18n::t(Key::DetectSpeedRealtime),
+                ],
+            );
+            theme::settings_row_fit(
                 ui,
                 i18n::t(Key::DetectSpeed),
                 Some(i18n::t(Key::DetectSpeedNote)),
-                |ui| speed_controls(ui, &mut cfg),
+                speed_w,
+                |ui, reversed| speed_controls(ui, &mut cfg, reversed),
             );
             theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
@@ -879,34 +897,60 @@ pub fn settings_section(
     msgs
 }
 
-/// The Detection device radios, inside the right-to-left control slot of [`theme::settings_row`]:
-/// added in reverse, so they read `Auto  GPU  CPU` from the left.
-fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice) {
-    for (d, key) in [
-        (DetectDevice::Cpu, Key::DetectDeviceCpu),
-        (DetectDevice::Gpu, Key::DetectDeviceGpu),
-        (DetectDevice::Auto, Key::DetectDeviceAuto),
-    ] {
-        if ui.radio(*device == d, i18n::t(key)).clicked() {
-            *device = d;
+/// Adds `items` as radios. In the right-to-left slot of a side-by-side row (`reversed`) they are
+/// added last to first so they still read in order from the left; stacked, they are added in
+/// reading order, which is also the Tab order.
+fn radios<T: Copy>(
+    ui: &mut egui::Ui,
+    items: &[(T, Key)],
+    reversed: bool,
+    selected: impl Fn(T) -> bool,
+    mut pick: impl FnMut(T),
+) {
+    let mut add = |ui: &mut egui::Ui, &(value, key): &(T, Key)| {
+        if ui.radio(selected(value), i18n::t(key)).clicked() {
+            pick(value);
         }
+    };
+    if reversed {
+        items.iter().rev().for_each(|i| add(ui, i));
+    } else {
+        items.iter().for_each(|i| add(ui, i));
     }
 }
 
-/// The Detection speed radios, in the same right-to-left slot: `Saver  Balanced  Real-time` from
-/// the left. A radio is selected only when the saved fps and budget match a preset exactly, so a
-/// hand-edited value shows none and keeps working until the owner picks one.
-fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig) {
+/// The Detection device radios: `Auto  GPU  CPU` from the left.
+fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice, reversed: bool) {
+    let current = *device;
+    radios(
+        ui,
+        &[
+            (DetectDevice::Auto, Key::DetectDeviceAuto),
+            (DetectDevice::Gpu, Key::DetectDeviceGpu),
+            (DetectDevice::Cpu, Key::DetectDeviceCpu),
+        ],
+        reversed,
+        |d| d == current,
+        |d| *device = d,
+    );
+}
+
+/// The Detection speed radios: `Saver  Balanced  Real-time` from the left. A radio is selected
+/// only when the saved fps and budget match a preset exactly, so a hand-edited value shows none
+/// and keeps working until the owner picks one.
+fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig, reversed: bool) {
     let current = cfg.speed();
-    for (s, key) in [
-        (DetectSpeed::Realtime, Key::DetectSpeedRealtime),
-        (DetectSpeed::Balanced, Key::DetectSpeedBalanced),
-        (DetectSpeed::Saver, Key::DetectSpeedSaver),
-    ] {
-        if ui.radio(current == Some(s), i18n::t(key)).clicked() {
-            cfg.set_speed(s);
-        }
-    }
+    radios(
+        ui,
+        &[
+            (DetectSpeed::Saver, Key::DetectSpeedSaver),
+            (DetectSpeed::Balanced, Key::DetectSpeedBalanced),
+            (DetectSpeed::Realtime, Key::DetectSpeedRealtime),
+        ],
+        reversed,
+        |s| current == Some(s),
+        |s| cfg.set_speed(s),
+    );
 }
 
 /// What the loaded model runs on, for the status line. A CPU engine under Auto or GPU means the

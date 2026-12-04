@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in total.
 
 ### Fixed
+- Settings text no longer runs under its controls. A row's label and subtitle now wrap in the
+  space the control leaves, so the **Detection device** and **Detection speed** notes and the
+  **Detection speed** title no longer sit on top of their radio buttons, in Vietnamese and
+  English at the narrowest dialog width. The radios drop under the label when they do not fit
+  beside it, the **Data folder** path wraps under its label, and a rail label that is wider than
+  its pill (Vietnamese "Khởi động và cập nhật") ends in an ellipsis with a tooltip instead of
+  spilling out of it.
 - `scripts\package.ps1` now copies the FFmpeg DLLs next to `peeper.exe`, so a packaged build
   starts instead of failing with "avcodec-63.dll was not found". A missing DLL stops the script.
 
