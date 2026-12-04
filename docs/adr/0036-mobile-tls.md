@@ -24,12 +24,12 @@ bridge executables, so the bridge code, and with it TLS, moves into the mobile l
 - **`ring` is the process-default `CryptoProvider`.** The bridges use `reqwest` with
   `rustls-no-provider`, which picks no provider, so the library installs
   `rustls::crypto::ring::default_provider()` once before the first bridge starts (the engine
-  constructor does it; to be confirmed against the code). No TLS client may start before that.
+  constructor, `Engine::new`, does it). No TLS client may start before that.
 - **Trust roots come from the operating system.** `rustls-platform-verifier` reads the Android
   and iOS trust stores, as it reads the Windows store for the desktop bridges. No `webpki-roots`
   list is bundled. If the verifier on a mobile target pulls in `webpki-root-certs`, the existing
-  `deny.toml` CDLA-Permissive-2.0 exception for it already covers the licence (to be confirmed
-  on the first mobile `cargo deny` run).
+  `deny.toml` CDLA-Permissive-2.0 exception for it already covers the licence (`scripts/deny.ps1`
+  passes with the mobile crate in the tree).
 - **The desktop crates stay TLS-free.** `camdeck-app`, `camdeck-media`, `camdeck-lan`,
   `camdeck-config`, `camdeck-core` and the bridge host (`camdeck-bridge`) must not gain a
   `rustls` or `ring` dependency because of mobile. ADR-0012 checks 4 and 5 of
@@ -41,10 +41,11 @@ bridge executables, so the bridge code, and with it TLS, moves into the mobile l
     they do everywhere.
   - The mobile CI job (`.github/workflows/mobile.yml`) builds and tests the mobile crate in
     its **own** `cargo` run (`-p camdeck-mobile`), so feature unification cannot turn on
-    `reqwest` TLS features in the desktop crates (the failure mode ADR-0012 describes). A
-    local gate script for it is for the Rust lane to add (to be confirmed).
-  - Whether the mobile tree also gets a dependency-shape check in `check-deps.ps1` is for the
-    Rust lane to decide.
+    `reqwest` TLS features in the desktop crates (the failure mode ADR-0012 describes).
+    `scripts/check.ps1` does the same locally: the mobile crate gets its own nextest run.
+  - Check 8 of `scripts/check-deps.ps1` walks the `camdeck-mobile` tree per mobile target and
+    fails on Windows-only or banned crates. `scripts/check-mobile.ps1` runs `cargo check` of
+    every non-UI crate for Android and iOS.
 
 ## Consequences
 

@@ -51,6 +51,15 @@ the COCO dataset (annotations under CC BY 4.0, https://cocodataset.org/#termsofu
 Peeper runs the detection model with tract, a pure-Rust neural network inference engine by
 Sonos, https://github.com/sonos/tract, licensed under MIT OR Apache-2.0.
 
+## UniFFI (MPL-2.0) and JNA (Apache-2.0), phone apps only
+
+The phone engine `camdeck-mobile` (ADR-0035) is exposed to Kotlin and Swift with UniFFI by
+Mozilla, https://github.com/mozilla/uniffi-rs, licensed under the Mozilla Public License 2.0,
+https://mozilla.org/MPL/2.0/. Peeper does not modify UniFFI; its source is at that address. The
+Android app loads the engine through JNA, https://github.com/java-native-access/jna, used under
+the Apache License 2.0. The phone apps also link the TLS stack listed above (ADR-0036), and
+there the platform verifier uses the Android or iOS trust store. Neither is part of `camdeck.exe`.
+
 ## Development-only tools (not shipped)
 
 - **mediamtx** (MIT), https://github.com/bluenviron/mediamtx: a local RTSP server that the

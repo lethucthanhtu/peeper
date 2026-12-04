@@ -66,8 +66,28 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # Pinned release, checked against its SHA-256 (not Homebrew, which floats).
       - name: Install XcodeGen
-        run: brew install xcodegen
+        working-directory: ${{ runner.temp }}
+        env:
+          XCODEGEN_VERSION: '2.49.0'
+          XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+        run: |
+          curl -fsSL -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
+
+      # The mobile gate (ADR-0035) for iOS: every non-UI crate must build for the device target.
+      - name: Check the non-UI crates for iOS
+        working-directory: .
+        run: |
+          rustup target add aarch64-apple-ios
+          for c in camdeck-core camdeck-config camdeck-lan camdeck-media camdeck-bridge \
+                   camdeck-bridge-sdk camdeck-bridge-ezviz camdeck-bridge-imou camdeck-mobile; do
+            cargo check --locked -p "$c" --lib --target aarch64-apple-ios
+          done
 
       # PeeperKit is plain Swift with no Rust dependency, so it is tested on its own first.
       - name: PeeperKit tests

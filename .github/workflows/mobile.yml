@@ -68,8 +68,8 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      # Only this package, in its own run (ADR-0036). To be confirmed with the Rust lane: whether
-      # camdeck-media builds on Linux without FFmpeg when only the mobile crate asks for it.
+      # Only this package, in its own run (ADR-0036). camdeck-media gates FFmpeg to Windows, so
+      # it builds on Linux without it.
       - name: Clippy
         run: cargo clippy --locked -p camdeck-mobile --all-targets -- -D warnings
 
@@ -110,6 +110,18 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      # The mobile gate (ADR-0035), as scripts/check-mobile.ps1 does on Windows: every non-UI
+      # crate must build for Android. ring compiles C, so cc-rs gets the NDK clang.
+      - name: Check the non-UI crates for Android
+        run: |
+          llvm="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$llvm/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$llvm/llvm-ar"
+          for c in camdeck-core camdeck-config camdeck-lan camdeck-media camdeck-bridge \
+                   camdeck-bridge-sdk camdeck-bridge-ezviz camdeck-bridge-imou camdeck-mobile; do
+            cargo check --locked -p "$c" --lib --target aarch64-linux-android
+          done
 
       # The runner image already has the Android SDK and NDK; cargo-ndk reads ANDROID_NDK_HOME.
       # build-rust.sh builds libcamdeck_mobile.so for the ABIs in the contract and generates the

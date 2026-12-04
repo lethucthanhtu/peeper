@@ -57,8 +57,7 @@ project, install them on `E:` (under `E:\Applications\<Tool>`), not on `C:`.
    . .\scripts\mobile-env.ps1
    ```
 
-   `mobile-env.ps1` points the Android SDK, the NDK and Java at their `E:` folders. It is added
-   by the toolchain lane of wave 4 (to be confirmed).
+   `mobile-env.ps1` points the Android SDK, the NDK, Gradle and Java at their `E:` folders.
 3. Build the native library. This runs `cargo ndk` and generates the Kotlin bindings (neither is
    committed):
 
@@ -94,8 +93,8 @@ C toolchain for `ring`; `ios.yml` covers them on a macOS runner. The desktop gat
 
 `scripts\dev-mtx.ps1` starts a local MediaMTX with looping test streams on your PC. The Android
 emulator reaches your PC at the host alias `10.0.2.2`, not at `127.0.0.1`. A real phone needs
-the PC's address on your Wi-Fi, and the PC's firewall must allow the port. Whether the script
-can listen on more than the loopback address is to be confirmed.
+the PC's address on your Wi-Fi, but the script listens on `127.0.0.1` only, so it serves the
+emulator and not a real phone. To test on a phone, use a camera on your LAN.
 
 ## Install the Android app on a phone
 
@@ -119,7 +118,7 @@ You need a Mac with Xcode, Rust with the iOS targets, and XcodeGen.
    mobile/ios/build-rust.sh
    ```
 
-   The output is `mobile/ios/build/CamdeckMobile.xcframework` (not committed).
+   The output is `mobile/ios/build/camdeck_mobile.xcframework` (not committed).
 2. Generate the Xcode project and build:
 
    ```sh
@@ -127,8 +126,8 @@ You need a Mac with Xcode, Rust with the iOS targets, and XcodeGen.
    xcodegen generate
    ```
 
-   Then build the `Peeper` scheme in Xcode, or with `xcodebuild`. The exact command is in the
-   iOS workflow (`.github/workflows/ios.yml`; to be confirmed).
+   Then build the `Peeper` scheme in Xcode, or with `xcodebuild` as the iOS workflow does
+   (`.github/workflows/ios.yml`, step "Build the app (unsigned)").
 
 The iOS workflow on GitHub builds the same thing on a macOS runner and uploads an unsigned
 `.ipa`. You cannot build the iOS app on Windows.
@@ -162,10 +161,8 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
 - **`build-rust` fails to find the NDK.** Run `mobile-env.ps1` first, or set `ANDROID_NDK_HOME`
   to the NDK folder.
 
-## To be confirmed
+## Not verified yet
 
-- The name and content of `scripts\mobile-env.ps1` (toolchain lane).
-- Whether `scripts\dev-mtx.ps1` can serve cameras to a phone on the network.
-- The exact `xcodebuild` command (iOS lane).
+- The iOS app has not been built yet. No Mac was used to build or run it in wave 4, so the
+  first run of `ios.yml` is the first real build.
 - Which JNA licence option the final Gradle dependencies use (ADR-0037 assumes Apache-2.0).
-- Whether `camdeck-media` builds for the mobile targets without FFmpeg (Rust lane).
