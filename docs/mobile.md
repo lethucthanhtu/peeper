@@ -169,7 +169,7 @@ never create accounts and never log in for you.
 - If a secret is missing, the job prints a notice, skips every build step and ends green. The
   unsigned iOS IPA and the debug APK are then still the result.
 - A signed artifact is kept 3 days (iOS) or 7 days (Android). On a public repository any
-  signed-in GitHub user can download an artifact, and an ad hoc profile lists the UDIDs of the
+  signed-in GitHub user can download an artifact, and an ad hoc profile lists the IDs of the
   devices in it. Download it soon and treat it as semi-public.
 
 ### Android: your own release keystore
@@ -210,7 +210,7 @@ Locally, Gradle signs the release build when `ANDROID_KEYSTORE_PATH`, `ANDROID_K
 | Path | Cost | What you get | Limits |
 | --- | --- | --- | --- |
 | A. Free sideload | free | the unsigned IPA, re-signed on the phone by SideStore, Sideloadly or AltStore | 7-day expiry, 3 apps, your Apple ID goes to the tool |
-| B. Ad hoc | Apple Developer Program, 99 USD per year | a signed IPA for up to 100 registered devices | the profile and the app expire after 1 year; each device UDID must be registered |
+| B. Ad hoc | Apple Developer Program, 99 USD per year | a signed IPA for up to 100 registered devices | the profile and the app expire after 1 year; each device ID must be registered |
 | C. TestFlight | Apple Developer Program, 99 USD per year | builds you invite testers to, uploaded to App Store Connect | each build expires after 90 days; Apple review for external testers |
 
 Path A needs none of this section. For B and C do the steps below. App Store Connect and

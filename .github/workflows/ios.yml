@@ -144,13 +144,13 @@ jobs:
       - name: PeeperKit tests
         working-directory: mobile/ios/PeeperKit
         env:
-          SIM_UDID: ${{ steps.sim.outputs.udid }}
+          SIM_ID: ${{ steps.sim.outputs.udid }}
           SIM_NAME: ${{ steps.sim.outputs.name }}
         run: |
-          echo "Simulator: ${SIM_NAME} (${SIM_UDID})"
+          echo "Simulator: ${SIM_NAME} (${SIM_ID})"
           xcodebuild test \
             -scheme PeeperKit \
-            -destination "id=${SIM_UDID}" \
+            -destination "id=${SIM_ID}" \
             -skipPackagePluginValidation
 
       # Writes build/camdeck_mobile.xcframework and Peeper/Generated/camdeck_mobile.swift.
@@ -404,7 +404,7 @@ jobs:
           echo "DESTINATION=${destination}" >> "$GITHUB_ENV"
 
       # An artifact on a public repository can be downloaded by any signed-in GitHub user, and an
-      # ad hoc profile lists the device UDIDs. The retention is short for that reason.
+      # ad hoc profile lists the device IDs. The retention is short for that reason.
       - name: Upload the signed IPA
         if: steps.gate.outputs.signed == 'true' && env.DESTINATION == 'export'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
