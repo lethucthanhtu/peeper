@@ -265,6 +265,8 @@ pub struct TileOverlay {
     pub detail: Option<&'static str>,
     /// The card spins instead of showing an icon.
     pub busy: bool,
+    /// The camera is waking up: a moon and a progress bar instead of the spinner (ADR-0035).
+    pub waking: bool,
     /// Ask for a session password.
     pub password: bool,
     /// Primary first.
@@ -279,6 +281,7 @@ pub fn privacy_overlay() -> TileOverlay {
         title: i18n::privacy_on(),
         detail: None,
         busy: false,
+        waking: false,
         password: false,
         actions: Vec::new(),
     }
@@ -292,6 +295,7 @@ pub fn restarting_overlay() -> TileOverlay {
         title: i18n::t(i18n::Key::TileRestarting),
         detail: None,
         busy: true,
+        waking: false,
         password: false,
         actions: Vec::new(),
     }
@@ -330,6 +334,7 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
         title,
         detail: None,
         busy: false,
+        waking: false,
         password: needs_password(view),
         actions: Vec::new(),
     };
@@ -388,9 +393,10 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
         Some(Hint::Waking)
             if matches!(view.state, StateKind::Opening | StateKind::Reconnecting) =>
         {
-            o.icon = Icon::CloudOff;
+            o.icon = Icon::Moon;
             o.detail = Some(i18n::t(i18n::Key::TileWakingDetail));
             o.busy = true;
+            o.waking = true;
         }
         // Still trying: the title is why the last attempt failed.
         Some(Hint::Retrying(r) | Hint::Unreachable(r))
@@ -500,14 +506,18 @@ pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
     Rect::from_center_size(rect.center(), egui::vec2(w as f32, h as f32) * scale)
 }
 
-/// The tile outline: a 3 px accent ring when selected, a hairline when hovered. The ring sits
-/// on the page, so it follows the current theme.
-pub fn outline(selected: bool, hovered: bool) -> Option<Stroke> {
+/// The tile outline and how far inside the tile edge it sits: a 3 px accent ring when selected,
+/// a hairline when hovered. The ring sits on the page, so it follows the current theme. While
+/// a detection alarm draws its 3 px border on the edge, the selection moves 3 px in and thins
+/// to 2 px, so both stay visible (the mockup's `.s-alarm.sel`).
+pub fn outline(selected: bool, hovered: bool, alarm: bool) -> Option<(Stroke, f32)> {
     let p = theme::palette();
-    if selected {
-        Some(Stroke::new(3.0, p.accent))
-    } else if hovered {
-        Some(Stroke::new(1.0, p.border_strong))
+    if selected && alarm {
+        Some((Stroke::new(2.0, p.accent), 3.0))
+    } else if selected {
+        Some((Stroke::new(3.0, p.accent), 0.0))
+    } else if hovered && !alarm {
+        Some((Stroke::new(1.0, p.border_strong), 0.0))
     } else {
         None
     }
@@ -1198,8 +1208,9 @@ pub fn show(
         stack_bottom = hint.max.y;
     }
 
-    if let Some(stroke) = outline(input.selected, hovered) {
-        painter.rect_stroke(rect, r, stroke, egui::StrokeKind::Inside);
+    if let Some((stroke, inset)) = outline(input.selected, hovered, input.alarm) {
+        let radius = egui::CornerRadius::same(radius::TILE - inset as u8);
+        painter.rect_stroke(rect.shrink(inset), radius, stroke, egui::StrokeKind::Inside);
     }
     if input.focused {
         // Keyboard focus: a white line inside the ring, visible on any picture and in both themes.
@@ -1211,6 +1222,53 @@ pub fn show(
         );
     }
     (msgs, stack_bottom)
+}
+
+/// The state icon of a tile card: white on a translucent circle, or on a danger-red circle when
+/// something failed (the mockup's `.stic`). 40 px, 26 px on a small tile.
+fn state_badge(ui: &mut egui::Ui, icon: Icon, failed: bool, compact: bool) {
+    let (d, glyph) = state_badge_size(compact);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
+    let fill = if failed {
+        color::DANGER_FILL
+    } else {
+        color::BADGE_GLASS
+    };
+    ui.painter().circle_filled(r.center(), d / 2.0, fill);
+    let g = Rect::from_center_size(r.center(), egui::vec2(glyph, glyph));
+    icons::paint(ui.painter(), g, icon, color::TEXT);
+}
+
+/// The circle and glyph sizes of [`state_badge`].
+fn state_badge_size(compact: bool) -> (f32, f32) {
+    if compact { (26.0, 15.0) } else { (40.0, 22.0) }
+}
+
+/// The waking progress: a 4 px track, 60 % of the card and at most 200 px, with a short white
+/// bar sliding along it. The camera says nothing about its progress, so the bar only shows that
+/// work goes on, like the spinner it replaces (ADR-0035).
+fn waking_bar(ui: &mut egui::Ui, card_w: f32) {
+    let (w, h) = ((card_w * 0.6).min(200.0), 4.0);
+    let (track, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let r = egui::CornerRadius::same(2);
+    ui.painter().rect_filled(track, r, color::BAR_TRACK);
+    let t = ui.input(|i| i.time);
+    let span = waking_bar_span(t);
+    let bar = Rect::from_min_max(
+        egui::pos2(track.left() + span.0 * w, track.top()),
+        egui::pos2(track.left() + span.1 * w, track.bottom()),
+    );
+    ui.painter().rect_filled(bar, r, color::TEXT);
+    ui.ctx().request_repaint();
+}
+
+/// The part of the waking track the bar covers at time `t` (seconds), as fractions 0..=1. The bar
+/// is 36 % long and crosses the track every 1.6 s.
+fn waking_bar_span(t: f64) -> (f32, f32) {
+    const LEN: f32 = 0.36;
+    let phase = (t / 1.6).fract() as f32;
+    let start = phase * (1.0 + LEN) - LEN;
+    (start.max(0.0), (start + LEN).min(1.0))
 }
 
 fn card(
@@ -1238,15 +1296,16 @@ fn card(
             let est = if compact { 70.0 } else { 120.0 } + if o.password { 36.0 } else { 0.0 };
             ui.add_space(((area.height() - est) / 2.0).max(0.0));
             ui.spacing_mut().item_spacing.y = space::SM;
-            if o.busy {
+            if o.waking {
+                state_badge(ui, o.icon, false, compact);
+            } else if o.busy {
                 ui.add(
                     egui::Spinner::new()
-                        .size(if compact { 18.0 } else { 24.0 })
-                        .color(o.tone.color()),
+                        .size(if compact { 18.0 } else { 26.0 })
+                        .color(color::TEXT),
                 );
-            } else if !compact {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-                icons::paint(ui.painter(), r, o.icon, o.tone.color());
+            } else {
+                state_badge(ui, o.icon, o.tone == Tone::Danger, compact);
             }
             ui.add(
                 egui::Label::new(
@@ -1257,6 +1316,9 @@ fn card(
                 )
                 .wrap(),
             );
+            if o.waking {
+                waking_bar(ui, width);
+            }
             if let Some(d) = o.detail.filter(|_| !compact) {
                 ui.add(
                     egui::Label::new(
@@ -1834,16 +1896,75 @@ mod tests {
 
     #[test]
     fn outline_marks_selection_over_hover() {
-        assert_eq!(outline(false, false), None);
+        let p = theme::palette();
+        let of =
+            |sel, hov, alarm| outline(sel, hov, alarm).map(|(s, inset)| (s.color, s.width, inset));
+        assert_eq!(of(false, false, false), None);
+        assert_eq!(of(false, true, false), Some((p.border_strong, 1.0, 0.0)));
         assert_eq!(
-            outline(false, true).map(|s| (s.color, s.width)),
-            Some((theme::palette().border_strong, 1.0))
-        );
-        assert_eq!(
-            outline(true, true).map(|s| (s.color, s.width)),
-            Some((theme::palette().accent, 3.0)),
+            of(true, true, false),
+            Some((p.accent, 3.0, 0.0)),
             "the selected tile gets the 3 px accent ring"
         );
+    }
+
+    #[test]
+    fn the_alarm_border_keeps_the_edge_and_the_selection_moves_inside_it() {
+        let p = theme::palette();
+        let of = |sel, hov| outline(sel, hov, true).map(|(s, inset)| (s.color, s.width, inset));
+        assert_eq!(
+            of(false, true),
+            None,
+            "no hover hairline over the alarm border"
+        );
+        assert_eq!(
+            of(true, false),
+            Some((p.accent, 2.0, 3.0)),
+            "2 px, 3 px in: both rings show"
+        );
+    }
+
+    #[test]
+    fn only_a_waking_camera_gets_the_moon_and_the_progress_bar() {
+        let o = overlay_for(&hinted(StateKind::Opening, Hint::Waking)).expect("card");
+        assert!(o.waking && o.busy);
+        assert_eq!(o.icon, Icon::Moon);
+        for s in [
+            StateKind::Opening,
+            StateKind::Reconnecting,
+            StateKind::DeviceLost,
+        ] {
+            let o = overlay_for(&view(s)).expect("card");
+            assert!(o.busy && !o.waking, "{s:?} spins");
+        }
+        assert!(!restarting_overlay().waking);
+        assert!(!privacy_overlay().waking);
+    }
+
+    #[test]
+    fn the_waking_bar_stays_on_its_track_and_moves() {
+        let mut seen = Vec::new();
+        for i in 0..32 {
+            let (a, b) = waking_bar_span(f64::from(i) * 0.05);
+            assert!(
+                (0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b) && a <= b,
+                "{a} {b}"
+            );
+            assert!(b - a <= 0.36 + f32::EPSILON);
+            seen.push(a);
+        }
+        assert!(seen.iter().any(|&a| a > 0.5), "it crosses the track");
+        assert_eq!(
+            waking_bar_span(0.0),
+            waking_bar_span(1.6),
+            "one sweep every 1.6 s"
+        );
+    }
+
+    #[test]
+    fn the_state_circle_is_40_px_and_26_px_on_a_small_tile() {
+        assert_eq!(state_badge_size(false), (40.0, 22.0));
+        assert_eq!(state_badge_size(true), (26.0, 15.0));
     }
 
     #[test]

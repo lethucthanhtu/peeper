@@ -95,6 +95,7 @@ pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) ->
     let schedule = schedule_target(state, selected);
     ui.spacing_mut().item_spacing.y = space::SM;
     ui.with_layout(Layout::top_down(Align::Center), |ui| {
+        rail_mark(ui);
         let grid = rail_button(
             ui,
             Icon::Grid(9),
@@ -169,6 +170,22 @@ pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) ->
         }
     });
     msgs
+}
+
+/// The side of the app mark at the top of the rail.
+pub const MARK: f32 = 34.0;
+
+/// The app mark at the top of the rail: a house on an accent square (the mockup's `.rl`). It is
+/// decoration only, so it takes no focus and says nothing to screen readers.
+fn rail_mark(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(MARK, MARK), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = theme::palette();
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(9), p.accent_fill);
+        icons::paint(ui.painter(), rect.shrink(8.0), Icon::Home, p.on_accent);
+    }
+    ui.add_space(space::XS);
 }
 
 /// One rail button: icon on a rounded square; the active one is tinted and carries a mark, so it
@@ -306,8 +323,8 @@ pub fn list(
         .count();
 
     ui.label(
-        RichText::new(i18n::cameras())
-            .font(theme::font(text::TITLE))
+        RichText::new(i18n::t(Key::ListTitle))
+            .font(theme::font(text::HEADING))
             .color(p.text)
             .strong(),
     );
@@ -325,7 +342,7 @@ pub fn list(
             .desired_width(f32::INFINITY)
             .margin(egui::Margin {
                 left: 30,
-                right: 8,
+                right: KEYCAP_ROOM as i8,
                 top: 6,
                 bottom: 6,
             }),
@@ -344,12 +361,21 @@ pub fn list(
             Icon::Search,
             p.text_faint,
         );
+        search_keycap(ui, search.rect);
     }
     ui.add_space(space::SM);
 
     let defence = defence_target(state, tiles);
     let rows = 2 + usize::from(defence.is_some());
-    let footer = rows as f32 * (size::ICON_BUTTON + space::XS) + space::SM;
+    // Every item below keeps XS apart, so the footer is: the gap after the list, SM, the side
+    // actions (each with its gap), the line, MD, then the Add camera button.
+    ui.spacing_mut().item_spacing.y = space::XS;
+    let footer = space::XS
+        + space::SM
+        + rows as f32 * (size::ICON_BUTTON + space::XS)
+        + 1.0
+        + space::MD
+        + size::DIALOG_BUTTON_H;
     egui::ScrollArea::vertical()
         .max_height((ui.available_height() - footer).max(0.0))
         .auto_shrink([false, false])
@@ -401,7 +427,6 @@ pub fn list(
             }
         });
 
-    ui.spacing_mut().item_spacing.y = space::XS;
     ui.add_space(space::SM);
     if side_action(ui, Icon::Import, i18n::import_cameras()).clicked() {
         msgs.push(Msg::OpenImport);
@@ -418,7 +443,88 @@ pub fn list(
             CameraSettingValue::DefenceMode(next_defence_mode(mode)),
         )));
     }
+    // The mockup's `.sf` footer: a line, then the full-width primary Add camera button.
+    let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(line, 0.0, p.border);
+    ui.add_space(space::MD - space::XS);
+    if add_button(ui).clicked() {
+        msgs.push(Msg::OpenAddCamera);
+    }
     msgs
+}
+
+/// The room the search field leaves at its right for the Ctrl K keycap.
+const KEYCAP_ROOM: f32 = 62.0;
+
+/// The "Ctrl K" keycap inside the right end of the list search: it tells that Ctrl+K jumps
+/// here. Painted only, so the field stays one Tab stop.
+fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
+    let p = theme::palette();
+    let galley = ui.painter().layout_no_wrap(
+        i18n::t(Key::ListSearchKeycap).to_owned(),
+        theme::font(text::CAPTION),
+        p.text_muted,
+    );
+    let size = galley.size() + egui::vec2(2.0 * 6.0, 2.0);
+    let cap = egui::Rect::from_min_size(
+        egui::pos2(
+            field.right() - space::SM - size.x,
+            field.center().y - size.y / 2.0,
+        ),
+        size,
+    );
+    ui.painter().rect(
+        cap,
+        egui::CornerRadius::same(radius::SM),
+        p.bg_raised,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(cap.center() - galley.size() / 2.0, galley, p.text_muted);
+}
+
+/// The full-width primary "+ Add camera" button at the foot of the list.
+fn add_button(ui: &mut egui::Ui) -> egui::Response {
+    let label = i18n::add_camera();
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::DIALOG_BUTTON_H), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if ui.is_rect_visible(rect) {
+        let pal = theme::palette();
+        let painter = ui.painter();
+        let r = egui::CornerRadius::same(radius::CONTROL);
+        let fill = if resp.hovered() {
+            pal.accent_fill_hover
+        } else {
+            pal.accent_fill
+        };
+        painter.rect_filled(rect, r, fill);
+        let galley =
+            painter.layout_no_wrap(label.to_owned(), theme::font(text::BODY), pal.on_accent);
+        let icon = 14.0;
+        let total = icon + space::SM + galley.size().x;
+        let left = rect.center().x - total / 2.0;
+        icons::paint(
+            painter,
+            egui::Rect::from_center_size(
+                egui::pos2(left + icon / 2.0, rect.center().y),
+                egui::vec2(icon, icon),
+            ),
+            Icon::Plus,
+            pal.on_accent,
+        );
+        painter.galley(
+            egui::pos2(
+                left + icon + space::SM,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            pal.on_accent,
+        );
+        theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    resp
 }
 
 /// One camera in the list: status dot and name on top, the status icon and word below, the
@@ -1299,12 +1405,36 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let stops = d.tab_walk(&mut run, 12);
-        assert_eq!(stops.len(), 5, "search, two rows, import, bridges");
+        assert_eq!(
+            stops.len(),
+            6,
+            "search, two rows, import, bridges, add camera"
+        );
         assert!(
             stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
             "Tab goes down the list: {stops:?}"
         );
         assert_eq!(stops[1].height(), ROW_H);
+    }
+
+    #[test]
+    fn the_list_ends_with_a_full_width_add_camera_button() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 12);
+        let add = *stops.last().expect("stops");
+        assert_eq!(add.width(), stops[0].width(), "as wide as the search");
+        assert!(add.bottom() <= list_rect().bottom(), "inside the list");
+        let msgs = enter_on(6, &mut run, &got);
+        assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
     }
 
     #[test]
@@ -1322,7 +1452,7 @@ pub(crate) mod tests {
             d.settle(&mut run);
             assert_eq!(
                 d.tab_walk(&mut run, 12).len(),
-                1 + rows + 2,
+                1 + rows + 3,
                 "query {query:?}"
             );
         }

@@ -616,6 +616,10 @@ pub mod color {
     pub const PAD_DOT: Color32 = DARK.pad_dot;
     pub const BADGE_LAN_BG: Color32 = DARK.badge_lan_bg;
     pub const BADGE_CLOUD_BG: Color32 = DARK.badge_cloud_bg;
+    /// The translucent circle behind a tile card's state icon (white at 14 %, ADR-0035).
+    pub const BADGE_GLASS: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
+    /// The track of the waking progress bar on a tile (white at 22 %).
+    pub const BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
 }
 
 /// Spacing steps, in points. Nothing in the UI uses another gap.
