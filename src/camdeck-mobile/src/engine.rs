@@ -15,13 +15,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Once, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
+use camdeck_bridge::host::spawner::Spawner;
 use camdeck_config::model::{CameraConfig, Config};
 use camdeck_config::paths::DataDir;
 use camdeck_config::store::ConfigStore;
-use camdeck_core::caps::DeviceInfo;
-use camdeck_core::error::Error;
+use camdeck_core::caps::{DeviceInfo, StreamId};
+use camdeck_core::error::{Error, MediaError};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
-use camdeck_core::secret::{MAX_SECRET_BYTES, SecretString};
+use camdeck_core::secret::{MAX_SECRET_BYTES, SecretStore, SecretString};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     AlarmEvent, Device, DeviceSpec, Discovery, Provider, ProviderEvent, PtzVelocity,
@@ -33,12 +34,14 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinSet;
 
+use crate::cloud::{Cloud, CloudCamera, embedded_spawner};
 use crate::error::{EngineError, scrub_detail};
+use crate::live::{self, Connect, Connected, LiveStream, Phase};
 use crate::notifications::{NotificationStore, item_from_alarm};
 use crate::tile::{Reach, TileState};
 use crate::types::{
-    CameraInfo, CameraSource, CloudAccountInfo, CloudSignInInput, CloudSignInResult,
-    DiscoveredCamera, EngineListener, LanCameraInput, LiveQuality, LiveStream, NotificationItem,
+    CameraInfo, CameraSource, CloudAccountInfo, CloudBrand, CloudSignInInput, CloudSignInResult,
+    DiscoveredCamera, EngineListener, LanCameraInput, LiveQuality, NotificationItem, StreamEnd,
     VideoSink,
 };
 use crate::vault::{SecretVault, VaultStore};
@@ -86,6 +89,16 @@ struct CamState {
     last: Option<TileState>,
     /// Serialises probes of one camera.
     probe: Arc<AsyncMutex<()>>,
+    /// What the running live stream, if any, says about the tile.
+    live: Option<LiveMark>,
+    /// Numbers the streams of this camera, so a late report of an old one is ignored.
+    next_live: u64,
+}
+
+#[derive(Clone, Copy)]
+struct LiveMark {
+    generation: u64,
+    state: TileState,
 }
 
 impl CamState {
@@ -95,6 +108,8 @@ impl CamState {
             alarm_until: None,
             last: None,
             probe: Arc::new(AsyncMutex::new(())),
+            live: None,
+            next_live: 0,
         }
     }
 }
@@ -103,6 +118,8 @@ impl CamState {
 pub(crate) struct Options {
     pub discovery: Option<Arc<dyn Discovery>>,
     pub auto_probe: bool,
+    /// How the cloud bridges run; `None` links the real ones in.
+    pub spawner: Option<Arc<dyn Spawner>>,
 }
 
 type SharedListener = Arc<Mutex<Option<Arc<dyn EngineListener>>>>;
@@ -110,7 +127,9 @@ type SharedListener = Arc<Mutex<Option<Arc<dyn EngineListener>>>>;
 /// State shared between the `Engine`, its tasks and the dispatcher thread.
 struct Shared {
     provider: LanProvider,
-    store: ConfigStore,
+    store: Arc<ConfigStore>,
+    secrets: Arc<dyn SecretStore>,
+    cloud: Cloud,
     discovery: Option<Arc<dyn Discovery>>,
     auto_probe: bool,
     states: Mutex<HashMap<DeviceId, CamState>>,
@@ -161,22 +180,32 @@ impl Shared {
             .clone()
     }
 
-    /// The tile state now: reachability, stored-secret flag and the alarm window.
+    /// The tile state now: the alarm window, then a running stream, then reachability.
+    fn tile(&self, id: &DeviceId, needs_secret: bool) -> TileState {
+        let (reach, alarm, live) =
+            lock(&self.states)
+                .get(id)
+                .map_or((Reach::Probing, false, None), |s| {
+                    (
+                        s.reach,
+                        s.alarm_until.is_some_and(|t| t > Instant::now()),
+                        s.live.map(|l| l.state),
+                    )
+                });
+        if alarm {
+            return TileState::Alarm;
+        }
+        live.unwrap_or_else(|| TileState::of(Some(reach.view(needs_secret)), false))
+    }
+
     fn tile_state(&self, dev: &LanDevice) -> TileState {
-        let (reach, alarm) = lock(&self.states)
-            .get(dev.id())
-            .map_or((Reach::Probing, false), |s| {
-                (s.reach, s.alarm_until.is_some_and(|t| t > Instant::now()))
-            });
-        TileState::of(Some(reach.view(dev.needs_secret())), alarm)
+        self.tile(dev.id(), dev.needs_secret())
     }
 
     /// Sends `on_tile_state` when the tile state differs from the last one reported.
     fn refresh_tile(&self, id: &DeviceId, detail: Option<String>) {
-        let Some(dev) = self.provider.device(id) else {
-            return;
-        };
-        let tile = self.tile_state(&dev);
+        let needs_secret = self.provider.device(id).is_some_and(|d| d.needs_secret());
+        let tile = self.tile(id, needs_secret);
         let changed = {
             let mut states = lock(&self.states);
             let Some(state) = states.get_mut(id) else {
@@ -213,6 +242,114 @@ impl Shared {
             has_ptz: caps.ptz.is_some(),
             has_live: caps.live.is_some_and(|l| !l.streams.is_empty()),
         }
+    }
+
+    fn cloud_info(&self, c: &CloudCamera) -> CameraInfo {
+        CameraInfo {
+            id: c.id.to_string(),
+            name: c.name.clone(),
+            source: match c.brand {
+                CloudBrand::Ezviz => CameraSource::Ezviz,
+                CloudBrand::Imou => CameraSource::Imou,
+            },
+            model: c.model.clone(),
+            state: self.tile(&c.id, false),
+            has_ptz: c.has_ptz,
+            has_live: c.has_live,
+        }
+    }
+
+    /// Brings the per-camera state of the cloud cameras in line with the bridge lists and
+    /// returns the list. Tile changes are reported; a camera seen for the first time is not.
+    fn sync_cloud(&self) -> Vec<CloudCamera> {
+        let cams = self.cloud.cameras();
+        let lan: Vec<DeviceId> = self.provider.configs().into_iter().map(|c| c.id).collect();
+        let mut changes = Vec::new();
+        {
+            let mut states = lock(&self.states);
+            states.retain(|id, _| lan.contains(id) || cams.iter().any(|c| &c.id == id));
+            for cam in &cams {
+                let state = states.entry(cam.id.clone()).or_insert_with(CamState::new);
+                state.reach = if cam.online {
+                    Reach::Online
+                } else {
+                    Reach::Offline
+                };
+            }
+        }
+        for cam in &cams {
+            let tile = self.tile(&cam.id, false);
+            let mut states = lock(&self.states);
+            if let Some(state) = states.get_mut(&cam.id) {
+                let was = state.last.replace(tile);
+                if was.is_some_and(|w| w != tile) {
+                    changes.push((cam.id.to_string(), tile));
+                }
+            }
+        }
+        for (camera_id, state) in changes {
+            self.emit(Event::TileState {
+                camera_id,
+                state,
+                detail: None,
+            });
+        }
+        cams
+    }
+
+    /// Marks a stream as connecting and returns its number.
+    fn begin_live(&self, id: &DeviceId) -> u64 {
+        let generation = {
+            let mut states = lock(&self.states);
+            let state = states.entry(id.clone()).or_insert_with(CamState::new);
+            state.next_live += 1;
+            let generation = state.next_live;
+            state.live = Some(LiveMark {
+                generation,
+                state: TileState::Connecting,
+            });
+            generation
+        };
+        self.refresh_tile(id, None);
+        generation
+    }
+
+    /// Applies what stream number `generation` reports. A stream that has been replaced is
+    /// ignored.
+    fn live_phase(&self, id: &DeviceId, generation: u64, phase: Phase) {
+        let detail = {
+            let mut states = lock(&self.states);
+            let Some(state) = states.get_mut(id) else {
+                return;
+            };
+            if state.live.is_none_or(|l| l.generation != generation) {
+                return;
+            }
+            match phase {
+                Phase::Live => {
+                    state.live = Some(LiveMark {
+                        generation,
+                        state: TileState::Live,
+                    });
+                    None
+                }
+                Phase::Ended(end) => {
+                    state.live = None;
+                    match end {
+                        StreamEnd::Stopped | StreamEnd::Unsupported => None,
+                        StreamEnd::AuthFailed => {
+                            state.reach = Reach::AuthFailed;
+                            Some("auth failed".to_owned())
+                        }
+                        StreamEnd::Offline | StreamEnd::Error => {
+                            state.reach = Reach::Offline;
+                            Some("stream ended".to_owned())
+                        }
+                    }
+                }
+            }
+        };
+        self.refresh_tile(id, detail);
     }
 
     /// Probes the camera and records the outcome. The caller holds the probe lock.
@@ -262,7 +399,9 @@ impl Shared {
         let name = self
             .provider
             .device(&alarm.device_id)
-            .map_or_else(|| alarm.device_id.to_string(), |d| d.spec().name);
+            .map(|d| d.spec().name)
+            .or_else(|| self.cloud.camera(&alarm.device_id).map(|c| c.name))
+            .unwrap_or_else(|| alarm.device_id.to_string());
         let item = item_from_alarm(alarm, name);
         if !self.notifications.push(item.clone()) {
             return;
@@ -293,6 +432,11 @@ fn is_stale(dev: &LanDevice) -> bool {
 
 /// "Manufacturer model" when the camera told us, else the protocol name. Never a serial or IP.
 fn model_label(info: &DeviceInfo) -> String {
+    model_text(info).unwrap_or_else(|| "ONVIF".to_owned())
+}
+
+/// "Manufacturer model" when the device told us. Never a serial or IP.
+pub(crate) fn model_text(info: &DeviceInfo) -> Option<String> {
     let clean = |s: &Option<String>| {
         s.as_deref()
             .map(str::trim)
@@ -300,10 +444,23 @@ fn model_label(info: &DeviceInfo) -> String {
             .map(str::to_owned)
     };
     match (clean(&info.manufacturer), clean(&info.model)) {
-        (Some(maker), Some(model)) if model.starts_with(&maker) => model,
-        (Some(maker), Some(model)) => format!("{maker} {model}"),
-        (Some(one), None) | (None, Some(one)) => one,
-        (None, None) => "ONVIF".to_owned(),
+        (Some(maker), Some(model)) if model.starts_with(&maker) => Some(model),
+        (Some(maker), Some(model)) => Some(format!("{maker} {model}")),
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
+    }
+}
+
+/// How a failure to open a stream reads to the shell.
+fn end_of(e: &Error) -> StreamEnd {
+    match e {
+        Error::Auth { .. } => StreamEnd::AuthFailed,
+        Error::Offline { .. } | Error::Timeout => StreamEnd::Offline,
+        Error::NotSupported { .. } | Error::Media(MediaError::Unsupported) => {
+            StreamEnd::Unsupported
+        }
+        Error::Media(MediaError::RtspStatus(401 | 403)) => StreamEnd::AuthFailed,
+        _ => StreamEnd::Error,
     }
 }
 
@@ -502,14 +659,14 @@ impl Engine {
         let dir = DataDir::resolve(Some(OsString::from(data_dir)), Path::new(""));
         dir.ensure_writable()
             .map_err(|e| EngineError::internal(e.to_string()))?;
-        let store = ConfigStore::new(dir);
+        let store = Arc::new(ConfigStore::new(dir.clone()));
         let outcome = store.load_config();
         for warning in &outcome.warnings {
             tracing::warn!("config: {warning}");
         }
 
-        let provider =
-            LanProvider::new(Arc::new(VaultStore::new(vault)), options.discovery.clone());
+        let secrets: Arc<dyn SecretStore> = Arc::new(VaultStore::new(vault));
+        let provider = LanProvider::new(secrets.clone(), options.discovery.clone());
         provider.load(
             outcome
                 .value
@@ -529,22 +686,54 @@ impl Engine {
 
         let listener: SharedListener = Arc::new(Mutex::new(None));
         let (tx, rx) = channel();
-        let shared = Arc::new(Shared {
-            provider,
-            store,
-            discovery: options.discovery,
-            auto_probe: options.auto_probe,
-            states: Mutex::new(HashMap::new()),
-            notifications: NotificationStore::default(),
-            listener: listener.clone(),
-            events: Mutex::new(Some(tx)),
-            closed: AtomicBool::new(false),
+        let spawner = options.spawner.unwrap_or_else(embedded_spawner);
+        let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
+            let changed: crate::cloud::Changed = {
+                let weak = weak.clone();
+                Arc::new(move || {
+                    if let Some(shared) = weak.upgrade() {
+                        shared.emit(Event::CamerasChanged);
+                    }
+                })
+            };
+            let on_alarm: crate::cloud::OnAlarm = {
+                let weak = weak.clone();
+                let handle = handle.clone();
+                Arc::new(move |alarm| {
+                    if let Some(shared) = weak.upgrade() {
+                        shared.record_alarm(&alarm, &handle);
+                    }
+                })
+            };
+            let cloud = Cloud::new(
+                handle.clone(),
+                dir,
+                store.clone(),
+                secrets.clone(),
+                spawner,
+                changed,
+                on_alarm,
+            );
+            Shared {
+                provider,
+                store,
+                secrets,
+                cloud,
+                discovery: options.discovery,
+                auto_probe: options.auto_probe,
+                states: Mutex::new(HashMap::new()),
+                notifications: NotificationStore::default(),
+                listener: listener.clone(),
+                events: Mutex::new(Some(tx)),
+                closed: AtomicBool::new(false),
+            }
         });
         spawn_dispatcher(rx, listener, Arc::downgrade(&shared))?;
         for dev in shared.devices() {
             shared.register(&dev);
         }
         spawn_alarm_task(&shared, &handle);
+        shared.cloud.start_stored();
         if options.auto_probe {
             spawn_probe_task(&shared, &handle);
         }
@@ -599,6 +788,7 @@ impl Engine {
         }
         *lock(&self.shared.events) = None;
         *lock(&self.shared.listener) = None;
+        self.shared.cloud.stop();
         if let Some(runtime) = lock(&self.runtime).take() {
             // Never joins, so shutdown may be called from a listener callback.
             runtime.shutdown_background();
@@ -623,6 +813,7 @@ impl Engine {
             Options {
                 discovery: Some(Arc::new(WsDiscovery::new(Targets::Multicast))),
                 auto_probe: true,
+                spawner: None,
             },
         )
     }
@@ -641,11 +832,19 @@ impl Engine {
         if self.shared.is_closed() {
             return Vec::new();
         }
-        self.shared
+        let mut out: Vec<CameraInfo> = self
+            .shared
             .devices()
             .iter()
             .map(|d| self.shared.camera_info(d))
-            .collect()
+            .collect();
+        out.extend(
+            self.shared
+                .sync_cloud()
+                .iter()
+                .map(|c| self.shared.cloud_info(c)),
+        );
+        out
     }
 
     /// Returns the new camera id.
@@ -771,14 +970,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Cloud accounts arrive with the in-process bridges; none yet.
+    /// Stored cloud accounts with the number of cameras each lists.
     pub fn cloud_accounts(&self) -> Vec<CloudAccountInfo> {
-        Vec::new()
+        self.block(self.shared.cloud.accounts()).unwrap_or_default()
     }
 
+    /// EZVIZ and Imou sign-in through the embedded bridge. A bridge that wants an SMS code
+    /// answers `NeedsCode`; a captcha picture is not supported yet and gives `Unsupported`.
     pub fn sign_in_cloud(&self, input: CloudSignInInput) -> Result<CloudSignInResult, EngineError> {
-        let _ = input;
-        Err(EngineError::Unsupported)
+        self.run(self.shared.cloud.sign_in(input))
     }
 
     pub fn submit_cloud_code(
@@ -786,24 +986,75 @@ impl Engine {
         challenge_id: String,
         code: String,
     ) -> Result<CloudSignInResult, EngineError> {
-        let _ = (challenge_id, code);
-        Err(EngineError::Unsupported)
+        self.run(self.shared.cloud.submit_code(&challenge_id, &code))
     }
 
     pub fn remove_cloud_account(&self, account_id: String) -> Result<(), EngineError> {
-        let _ = account_id;
-        Err(EngineError::Unsupported)
+        self.run(self.shared.cloud.remove_account(&account_id))
     }
 
-    /// Live video arrives with the media lane.
+    /// Starts a live stream on its own thread. The sink hears `on_format`, then access units,
+    /// then `on_end`; `LiveStream::stop` silences it. A camera that cannot stream here (EZVIZ)
+    /// is not an error of the call: the sink gets `on_end(Unsupported)`.
     pub fn start_live(
         &self,
         camera_id: String,
         quality: LiveQuality,
         sink: Arc<dyn VideoSink>,
     ) -> Result<Arc<LiveStream>, EngineError> {
-        let _ = (camera_id, quality, sink);
-        Err(EngineError::Unsupported)
+        if self.shared.is_closed() {
+            return Err(closed_error());
+        }
+        let id = DeviceId::new(camera_id);
+        let device: Arc<dyn Device> = match self.shared.provider.device(&id) {
+            Some(lan) => lan,
+            None => self.shared.cloud.device(&id).ok_or(EngineError::NotFound)?,
+        };
+        if device.live().is_none() {
+            return Err(EngineError::Unsupported);
+        }
+        let stream_id = match quality {
+            LiveQuality::Sub => StreamId::Sub,
+            LiveQuality::Main => StreamId::Main,
+        };
+        let generation = self.shared.begin_live(&id);
+        let secrets = self.shared.secrets.clone();
+        let connect: Connect = Box::pin(async move {
+            let Some(stream) = device.live() else {
+                return Err(StreamEnd::Unsupported);
+            };
+            let session = match tokio::time::timeout(REQUEST_TIMEOUT, stream.open(stream_id)).await
+            {
+                Ok(Ok(session)) => session,
+                Ok(Err(e)) => return Err(end_of(&e)),
+                Err(_) => return Err(StreamEnd::Offline),
+            };
+            let opened = live::open_source(&session, &*secrets).await;
+            let session_id = session.id.clone();
+            let closing = device.clone();
+            let close: futures::future::BoxFuture<'static, ()> = Box::pin(async move {
+                if let Some(stream) = closing.live() {
+                    // The session may already be gone.
+                    let _ = stream.close(&session_id).await;
+                }
+            });
+            match opened {
+                Ok(source) => Ok(Connected {
+                    frames: Box::new(source),
+                    closer: Some(close),
+                }),
+                Err(end) => {
+                    close.await;
+                    Err(end)
+                }
+            }
+        });
+        let shared = self.shared.clone();
+        let report_id = id.clone();
+        let report: live::Report = Arc::new(move |phase| {
+            shared.live_phase(&report_id, generation, phase);
+        });
+        live::spawn(self.handle.clone(), connect, sink, report)
     }
 
     /// JPEG bytes from the camera's ONVIF snapshot URI.
@@ -962,6 +1213,7 @@ mod tests {
             Options {
                 discovery: Some(Arc::new(FakeDiscovery(found))),
                 auto_probe: false,
+                spawner: None,
             },
         )
         .unwrap()
@@ -1102,32 +1354,12 @@ mod tests {
         let opts = || Options {
             discovery: None,
             auto_probe: false,
+            spawner: None,
         };
         assert!(matches!(
             Engine::with_parts("  ", vault.clone(), opts()),
             Err(EngineError::InvalidInput { .. })
         ));
-    }
-
-    #[test]
-    fn cloud_and_live_are_unsupported() {
-        let (_dir, _vault, engine) = setup();
-        assert!(engine.cloud_accounts().is_empty());
-        let input = CloudSignInInput {
-            brand: crate::types::CloudBrand::Ezviz,
-            account: "a".into(),
-            secret: "b".into(),
-            region: "eu".into(),
-        };
-        assert_eq!(engine.sign_in_cloud(input), Err(EngineError::Unsupported));
-        assert_eq!(
-            engine.submit_cloud_code("c".into(), "123456".into()),
-            Err(EngineError::Unsupported)
-        );
-        assert_eq!(
-            engine.remove_cloud_account("a".into()),
-            Err(EngineError::Unsupported)
-        );
     }
 
     #[test]
@@ -1305,5 +1537,108 @@ mod tests {
         assert_eq!(model_label(&info(Some("Acme"), Some("Acme C1"))), "Acme C1");
         assert_eq!(model_label(&info(None, Some("C1"))), "C1");
         assert_eq!(model_label(&info(Some(" "), None)), "ONVIF");
+    }
+    #[derive(Default)]
+    struct EndSink {
+        ends: Mutex<Vec<StreamEnd>>,
+    }
+
+    impl VideoSink for EndSink {
+        fn on_format(&self, _format: crate::types::VideoFormat) {}
+        fn on_access_unit(&self, _au: crate::types::AccessUnit) {}
+        fn on_end(&self, reason: StreamEnd) {
+            self.ends.lock().unwrap().push(reason);
+        }
+    }
+
+    impl EndSink {
+        fn wait_end(&self) -> Vec<StreamEnd> {
+            for _ in 0..500 {
+                let ends = self.ends.lock().unwrap().clone();
+                if !ends.is_empty() {
+                    return ends;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Vec::new()
+        }
+    }
+
+    /// A loopback RTSP server that answers every request with `status`.
+    fn rtsp_refusing(status: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let reply = format!("RTSP/1.0 {status}\r\nCSeq: 1\r\n\r\n");
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        port
+    }
+
+    fn lan_input_on(port: u16) -> LanCameraInput {
+        LanCameraInput {
+            rtsp_port: port,
+            main_path: Some("/main".into()),
+            sub_path: Some("/sub".into()),
+            ..input("Loopback")
+        }
+    }
+
+    #[test]
+    fn a_refused_lan_stream_ends_and_the_tile_follows() {
+        for (status, end, tile) in [
+            ("404 Not Found", StreamEnd::Offline, TileState::Offline),
+            ("401 Unauthorized", StreamEnd::AuthFailed, TileState::Failed),
+        ] {
+            let (_dir, _vault, engine) = setup();
+            let listener = Arc::new(FakeListener::default());
+            engine.set_listener(Arc::new(Forward(listener.clone())));
+            let id = engine
+                .add_lan_camera(lan_input_on(rtsp_refusing(status)))
+                .unwrap();
+            let sink = Arc::new(EndSink::default());
+            let stream = engine
+                .start_live(id.clone(), LiveQuality::Sub, sink.clone())
+                .unwrap();
+            assert_eq!(sink.wait_end(), vec![end], "{status}");
+            assert!(
+                listener.wait_for(|e| e.contains(&format!("tile {id} {tile:?}"))),
+                "{status}: {:?}",
+                listener.seen()
+            );
+            assert_eq!(
+                engine.cameras().iter().find(|c| c.id == id).unwrap().state,
+                tile
+            );
+            // Already over: stop changes nothing and is harmless twice.
+            stream.stop();
+            stream.stop();
+            assert_eq!(sink.ends.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn start_live_on_an_unknown_camera_is_not_found() {
+        let (_dir, _vault, engine) = setup();
+        let sink = Arc::new(EndSink::default());
+        let err = engine
+            .start_live("lan:nope".into(), LiveQuality::Main, sink)
+            .err();
+        assert_eq!(err, Some(EngineError::NotFound));
+    }
+
+    #[test]
+    fn start_live_after_shutdown_fails_cleanly() {
+        let (_dir, _vault, engine) = setup();
+        let id = engine.add_lan_camera(input("Porch")).unwrap();
+        engine.shutdown();
+        let sink = Arc::new(EndSink::default());
+        assert!(engine.start_live(id, LiveQuality::Sub, sink).is_err());
     }
 }

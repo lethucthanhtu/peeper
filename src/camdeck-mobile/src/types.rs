@@ -152,18 +152,6 @@ pub struct CameraInfo {
     pub has_live: bool,
 }
 
-/// The live stream object returned by `start_live`.
-#[derive(uniffi::Object)]
-pub struct LiveStream;
-
-#[uniffi::export]
-impl LiveStream {
-    /// Idempotent. After it returns the sink gets no more calls.
-    pub fn stop(&self) {
-        // Phase 1 stub: live video is another lane's work.
-    }
-}
-
 /// Callback trait implemented by the shell to receive video frames.
 #[uniffi::export(with_foreign)]
 pub trait VideoSink: Send + Sync {
