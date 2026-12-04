@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   5 minutes; a move that was held fires once afterwards if it is still its slot. Preset numbers
   are checked against the camera's real preset list and never guessed.
 
+### Fixed
+- The bridge log (`logs\bridge-<id>.log`) no longer goes silent once it grows past the 10 MB
+  daily limit. The file used to be appended across days, so after one line on a new day the
+  next start counted the whole file as today's and wrote nothing more until midnight. The file
+  now holds one UTC day: on the first write of a day, a file from an earlier day (or an
+  oversized one left by an older release) is renamed to `bridge-<id>.log.1`, replacing the
+  previous one, and a fresh file starts. Only one old file is kept, so read `.log.1` for
+  yesterday's lines. If the rename fails (for example the file is locked), logging continues
+  in the same file and says so with one line.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added

@@ -630,7 +630,8 @@ only and nothing is written to disk.
 ### A cloud bridge shows Crashed, Retry or Disabled
 
 Open **Accounts & bridges**. Hover the state to see the log path (**Log: {path}**) and read
-the log. After the cause is fixed, click **Connect**. See [Bridge states](#bridge-states).
+the log. The log holds today's lines; the previous day is next to it as `bridge-<id>.log.1`.
+After the cause is fixed, click **Connect**. See [Bridge states](#bridge-states).
 
 ### Sign-in says "Sign-in session expired"
 

@@ -708,7 +708,9 @@ Normative wire format: `docs/bridge-protocol.md`. This section covers the core s
 - stdin/stdout are anonymous pipes for framed JSON-RPC. stderr is read line by line, passed
   through the redactor (§7) and written to `logs\bridge-<id>.log`, with three caps: lines
   are cut at 8 KiB, the rate is limited to 64 KiB/s (excess is dropped and one
-  `[… N bytes dropped]` marker line is written), and the file is capped at 10 MB per day.
+  `[… N bytes dropped]` marker line is written), and the file is capped at 10 MB per day. The file holds one UTC day: the first write of a
+  day renames a file from an earlier day (or one over 10 MB) to `bridge-<id>.log.1`,
+  replacing any older one, and starts a fresh file, so at most one old file is kept.
 - The spawner is an internal `trait Spawner` so supervisor tests can run the fake bridge
   with fault flags (`--crash-after N`, `--hang`, `--stdout-garbage`, `--leak-secret`,
   `--slow-ping`) passed as extra arguments.
@@ -770,7 +772,7 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
 | `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (`.tmp` + `sync_all` + `std::fs::rename`, i.e. `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`) |
 | `<DataDir>\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
 | `<DataDir>\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
-| `<DataDir>\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` | tracing |
+| `<DataDir>\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` (+ `.log.1`, the previous day) | tracing |
 | `<DataDir>\bridges\<id>\` | Bridge `dataDir` (non-secret cache) | bridge |
 
 All runtime data stays under `<DataDir>`. It is resolved once at start-up: the `CAMDECK_HOME`
