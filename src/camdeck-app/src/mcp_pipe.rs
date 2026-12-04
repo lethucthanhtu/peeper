@@ -1,4 +1,4 @@
-//! The named pipe `peeper-mcp` connects to (ADR-0035): same user only, local only.
+//! The named pipe `peeper-mcp` connects to (ADR-0038): same user only, local only.
 //!
 //! The only unsafe code of the MCP feature lives here: reading the current user's SID and
 //! turning it into a protected DACL for the pipe. Everything else is in [`crate::mcp`].

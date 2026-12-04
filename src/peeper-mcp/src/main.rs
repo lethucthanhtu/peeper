@@ -1,4 +1,4 @@
-//! `peeper-mcp.exe`: launched by an AI client, speaks MCP on stdin and stdout (ADR-0035).
+//! `peeper-mcp.exe`: launched by an AI client, speaks MCP on stdin and stdout (ADR-0038).
 //! Logs go to stderr only, never stdout, which carries the protocol.
 #![deny(unsafe_code)]
 

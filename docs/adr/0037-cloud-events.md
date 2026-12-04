@@ -1,9 +1,7 @@
-# ADR-0035: The camera's own alarm list on the Playback timeline
+# ADR-0037: The camera's own alarm list on the Playback timeline
 
 - Status: accepted
 - Date: 2026-12-04
-- Number: another change also took 0035 (`0035-auto-retry.md`); the coordinator renumbers this
-  one on merge, and the code comments say "ADR-0035-events" until then.
 
 ## Context
 

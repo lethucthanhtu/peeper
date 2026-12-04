@@ -1,4 +1,4 @@
-//! Peeper's side of the AI agent (MCP) link (ADR-0035).
+//! Peeper's side of the AI agent (MCP) link (ADR-0038).
 //!
 //! `peeper-mcp` (the stdio server an AI client launches) connects to a named pipe only this
 //! Windows user can open ([`crate::mcp_pipe`]) and sends one tool call per line
@@ -721,7 +721,7 @@ fn resolve(state: &AppState, wanted: &str) -> Result<DeviceId, Failure> {
 
 /// The name an agent sees: the one the user gave the camera or its vendor reports. A camera
 /// without one is "Camera N" (its place in the list), never the model or the serial suffix the
-/// window shows (ADR-0035).
+/// window shows (ADR-0038).
 fn agent_name(state: &AppState, id: &DeviceId) -> String {
     let alias = state.camera(id).map(|c| c.name.as_str());
     crate::names::given_name(id, alias, &state.names).unwrap_or_else(|| {

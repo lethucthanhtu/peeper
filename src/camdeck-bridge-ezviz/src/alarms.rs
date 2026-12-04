@@ -33,7 +33,7 @@ pub const HISTORY_DAYS: i64 = 7;
 /// Most pages the history fetch makes: one per day plus a few for busy days.
 pub const MAX_HISTORY_PAGES: usize = 10;
 
-/// Most alarms one `events.list` range query returns, whatever `limit` asks (ADR-0035-events).
+/// Most alarms one `events.list` range query returns, whatever `limit` asks (ADR-0037).
 pub const MAX_RANGE_ALARMS: usize = 500;
 /// Most `unifiedmsg/list` pages one range query reads: about 360 alarms of one account's
 /// day at [`PAGE_SIZE`], so a busy day is cut short instead of hammering the cloud.

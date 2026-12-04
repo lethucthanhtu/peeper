@@ -835,7 +835,7 @@ impl Accounts {
         lock(&self.alarms).list(serial, limit, before)
     }
 
-    /// `events.list` with `after` (ADR-0035-events): the camera's alarms with
+    /// `events.list` with `after` (ADR-0037): the camera's alarms with
     /// `after <= at < before` read from the cloud's own list, newest first, at most
     /// `limit` (and [`MAX_RANGE_ALARMS`]). It reads the account's day lists through
     /// [`Accounts::with_session`], so the session refresh and the rate-limit mapping are the

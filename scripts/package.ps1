@@ -1,6 +1,6 @@
 # Builds Peeper (internal name CamDeck) and lays out every bridge next to peeper.exe, where the app discovers it:
 #   <target>\<profile>\peeper.exe
-#   <target>\<profile>\peeper-mcp.exe                (the stdio MCP server AI apps launch, ADR-0035)
+#   <target>\<profile>\peeper-mcp.exe                (the stdio MCP server AI apps launch, ADR-0038)
 #   <target>\<profile>\av*.dll, sw*.dll              (the FFmpeg DLLs peeper.exe links against)
 #   <target>\<profile>\bridges\<id>\bridge.toml
 #   <target>\<profile>\bridges\<id>\<exec from bridge.toml>

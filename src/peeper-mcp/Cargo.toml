@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Stdio MCP server that lets AI agents use the running Peeper (ADR-0035)"
+description = "Stdio MCP server that lets AI agents use the running Peeper (ADR-0038)"
 
 [lints]
 workspace = true

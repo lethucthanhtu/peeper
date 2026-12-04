@@ -50,7 +50,7 @@ impl NameBook {
 
 /// The name a person gave `id` (the alias) or its vendor reports, when it is readable. `None` for a
 /// camera that only has a model or a serial: [`display_name`] then adds the last four characters
-/// of the serial, which AI agents must never see (ADR-0035).
+/// of the serial, which AI agents must never see (ADR-0038).
 pub fn given_name(id: &DeviceId, alias: Option<&str>, book: &NameBook) -> Option<String> {
     let own = book.get(id);
     let serial = own.and_then(|v| v.serial.as_deref());

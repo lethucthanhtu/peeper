@@ -1,4 +1,4 @@
-//! `peeper-mcp`: the stdio MCP server that lets an AI agent use the running Peeper (ADR-0035).
+//! `peeper-mcp`: the stdio MCP server that lets an AI agent use the running Peeper (ADR-0038).
 //!
 //! The AI client (Claude Code, Claude Desktop, Cursor) launches `peeper-mcp.exe` and speaks MCP over
 //! stdin and stdout. Every tool call is forwarded, as one JSON line, to Peeper over a named pipe

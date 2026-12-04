@@ -103,7 +103,7 @@ pub struct PerformanceConfig {
     pub eco: bool,
 }
 
-/// `[mcp]`: letting AI agents use Peeper through the `peeper-mcp` server (ADR-0035). Both switches
+/// `[mcp]`: letting AI agents use Peeper through the `peeper-mcp` server (ADR-0038). Both switches
 /// are off by default and only the same Windows user can reach the pipe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

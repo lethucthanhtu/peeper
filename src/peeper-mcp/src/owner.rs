@@ -1,4 +1,4 @@
-//! Who owns the pipe we just opened (ADR-0035).
+//! Who owns the pipe we just opened (ADR-0038).
 //!
 //! Anyone running as the same Windows user could create a pipe with Peeper's name before Peeper
 //! does and then read what an agent asks for. So before a single byte is sent, the pipe's server

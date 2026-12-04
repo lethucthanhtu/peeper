@@ -74,7 +74,7 @@ url = "2.5.9"
 socket2 = "0.6.5"
 if-addrs = "0.15.0"
 
-# MCP server SDK (peeper-mcp only, ADR-0035). No auth, no reqwest, no HTTP transport: stdio only,
+# MCP server SDK (peeper-mcp only, ADR-0038). No auth, no reqwest, no HTTP transport: stdio only,
 # so no TLS crate enters the tree.
 rmcp = { version = "3.12.1", default-features = false }
 

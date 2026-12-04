@@ -51,7 +51,7 @@ pub struct CamDeckApp {
     shell: Option<Guard>,
     exe_dir: PathBuf,
     phase: Phase,
-    /// The AI agent link (ADR-0035): idle until [`Self::start_mcp`].
+    /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
 }
 
@@ -211,7 +211,7 @@ impl eframe::App for CamDeckApp {
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
-            // First, so a fetch Eco held back goes out when the window is back (ADR-0035-events).
+            // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
             self.dispatch(vec![Msg::WindowAway(eco::Window::read(ctx).away())]);
             self.serve_agents();
             let incoming = self.incoming();

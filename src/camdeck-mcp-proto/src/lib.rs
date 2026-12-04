@@ -1,4 +1,4 @@
-//! The local pipe protocol between Peeper and `peeper-mcp` (ADR-0035).
+//! The local pipe protocol between Peeper and `peeper-mcp` (ADR-0038).
 //!
 //! `peeper-mcp` is the stdio MCP server an AI client launches. It does not touch cameras itself:
 //! it forwards each tool call to the running Peeper over a named pipe that only the same Windows

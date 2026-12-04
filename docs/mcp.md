@@ -110,4 +110,4 @@ the last digits of the serial that the Peeper window uses.
   same way Peeper does: `CAMDECK_HOME` if set, else the `data` folder next to it. Set
   `CAMDECK_HOME` in the AI app's server `env` to reach a copy that uses it.
 
-Design notes: [ADR-0035](adr/0035-mcp.md).
+Design notes: [ADR-0038](adr/0038-mcp.md).

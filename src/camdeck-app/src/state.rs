@@ -209,7 +209,7 @@ pub struct SettingsView {
     pub updates: UpdatesConfig,
     /// Eco mode (ADR-0034): the lowest resource use that still raises alarms.
     pub eco: bool,
-    /// AI agents may read status, cameras, snapshots and alarms through peeper-mcp (ADR-0035).
+    /// AI agents may read status, cameras, snapshots and alarms through peeper-mcp (ADR-0038).
     pub mcp_allow: bool,
     /// AI agents may also change things (focus, layout, recording, Eco, detection, PTZ). Needs
     /// mcp_allow.
@@ -544,7 +544,7 @@ pub enum Msg {
     },
     /// Playback was opened from an alarm at this unix time.
     PlaybackAlarm(i64),
-    /// The camera's alarm list for a day (ADR-0035-events). `None` is a failure: the timeline
+    /// The camera's alarm list for a day (ADR-0037). `None` is a failure: the timeline
     /// keeps the in-app history and nothing is shown to the user.
     DayEventsLoaded {
         device: DeviceId,
@@ -556,7 +556,7 @@ pub enum Msg {
         events: Option<Vec<(i64, EventKind)>>,
     },
     /// The window is away (minimised, covered or unfocused) or back. Eco holds the day-events
-    /// fetch while it is away (ADR-0034, ADR-0035-events).
+    /// fetch while it is away (ADR-0034, ADR-0037).
     WindowAway(bool),
     /// Save the playing frame as a picture.
     PlaybackSnapshot,
@@ -796,12 +796,12 @@ pub struct AppState {
     pub names: crate::names::NameBook,
     /// The update check shown in the About dialog.
     pub update: UpdateStatus,
-    /// How many AI agents are connected through `peeper-mcp` right now (ADR-0035). The app sets it each frame.
+    /// How many AI agents are connected through `peeper-mcp` right now (ADR-0038). The app sets it each frame.
     pub mcp_agents: usize,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
-    /// The alarm lists read for the playback timeline, per camera and day (ADR-0035-events).
+    /// The alarm lists read for the playback timeline, per camera and day (ADR-0037).
     pub day_events: crate::day_events::DayEvents,
     /// The window is minimised, covered or unfocused (`eco::Window::away`).
     pub window_away: bool,

@@ -360,7 +360,7 @@ pub trait Events: Send + Sync {
         limit: u32,
         before: Option<std::time::SystemTime>,
     ) -> BoxFuture<'_, Result<Vec<AlarmEvent>, Error>>;
-    /// Alarms with `from <= at < to`, newest first, at most `limit` (ADR-0035-events). The
+    /// Alarms with `from <= at < to`, newest first, at most `limit` (ADR-0037). The
     /// default asks [`Events::list`] for the alarms before `to` and filters, which only
     /// reaches as far back as that list does; a provider that can read the vendor's own
     /// alarm list for a range overrides it, so alarms from before the app started appear.

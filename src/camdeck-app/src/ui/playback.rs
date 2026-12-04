@@ -289,7 +289,7 @@ fn offset_at(unix: i64) -> UtcOffset {
 
 /// The end of the local day that starts at `day_start_unix`: the local midnight of the next
 /// day, so a 23 h or 25 h day (clocks changing) is not cut or padded to 86 400 s
-/// (ADR-0035-events). The offset is the viewed day's own, not today's.
+/// (ADR-0037). The offset is the viewed day's own, not today's.
 pub fn day_end_unix(day_start_unix: i64) -> i64 {
     day_end_with(day_start_unix, offset_at)
 }
@@ -547,7 +547,7 @@ pub fn show(
         msgs.extend(play_keys(&ctx, &bar, position));
     }
     if show_timeline {
-        // The in-app history plus the camera's own alarm list for the day (ADR-0035-events).
+        // The in-app history plus the camera's own alarm list for the day (ADR-0037).
         let events = crate::day_events::merge(
             day_events(&state.notifications.alarms, &pb.device, pb.day_start_unix),
             state.day_events.get(&pb.device, pb.day_start_unix),
@@ -1313,7 +1313,7 @@ struct Timeline<'a> {
     bar: PlayBar,
     clip_export: bool,
     clip_busy: bool,
-    /// The camera's alarm list for the day is being read (ADR-0035-events).
+    /// The camera's alarm list for the day is being read (ADR-0037).
     loading: bool,
 }
 

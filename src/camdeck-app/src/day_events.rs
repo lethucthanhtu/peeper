@@ -1,4 +1,4 @@
-//! The camera's alarm list for the playback day (ADR-0035-events), as the timeline shows it.
+//! The camera's alarm list for the playback day (ADR-0037), as the timeline shows it.
 //!
 //! The reducer asks [`DayEvents::request`] when the playback panel opens or the day changes.
 //! It answers "fetch now" at most once per key, serves a cached day without any call, and,

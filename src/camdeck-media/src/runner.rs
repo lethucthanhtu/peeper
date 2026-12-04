@@ -297,7 +297,7 @@ impl TileHandle {
     }
 
     /// The same picture as [`TileHandle::snapshot`] but returned as JPEG bytes instead of a file
-    /// (the MCP server hands it to an AI agent, ADR-0035).
+    /// (the MCP server hands it to an AI agent, ADR-0038).
     pub async fn snapshot_jpeg(&self) -> Result<Vec<u8>, Error> {
         snapshot::capture(self.device_snapshot.as_deref(), || self.frame_jpeg()).await
     }

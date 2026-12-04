@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- The Playback timeline also shows the camera's own alarm list for the day (ADR-0035-events),
+- The Playback timeline also shows the camera's own alarm list for the day (ADR-0037),
   so alarms from before Peeper started appear as markers and under **Jump to event**. The EZVIZ
   bridge reads it with the same sign-in and rate-limit handling as alarm notifications (an
   optional `after` on `events.list`, protocol still 1.x), at most 12 pages per day. It is read
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
   start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
   clears the selection.
-- AI agents (MCP, ADR-0035): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude Code,
+- AI agents (MCP, ADR-0038): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude Code,
   Claude Desktop, Cursor and other MCP apps use the running Peeper. Off by default: **Settings** ->
   **Advanced** -> **Allow AI agents (MCP)** turns on read-only tools (status, cameras, snapshot,
   recent alarms with pictures, Eco mode, update status) and **Let AI agents control Peeper** adds
