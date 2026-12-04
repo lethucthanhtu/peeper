@@ -1215,6 +1215,27 @@ mod tests {
         );
     }
 
+    /// True when `sddl` names `sid`, either literally or by the alias Windows
+    /// prints for a well-known account (the built-in Administrator, RID 500,
+    /// prints as `LA`; CI runners run as that account).
+    fn sddl_names_sid(sddl: &str, sid: &str) -> bool {
+        if sddl.contains(&format!(";;;{sid})")) {
+            return true;
+        }
+        let is_machine_account = sid.starts_with("S-1-5-21-");
+        is_machine_account && sid.ends_with("-500") && sddl.contains(";;;LA)")
+    }
+
+    #[test]
+    fn sddl_sid_match_accepts_the_builtin_admin_alias_only_for_rid_500() {
+        let admin = "S-1-5-21-1-2-3-500";
+        let user = "S-1-5-21-1-2-3-1001";
+        assert!(sddl_names_sid("D:P(A;;FA;;;LA)", admin));
+        assert!(sddl_names_sid(&format!("D:P(A;;FA;;;{user})"), user));
+        assert!(!sddl_names_sid("D:P(A;;FA;;;LA)", user));
+        assert!(!sddl_names_sid("D:P(A;;FA;;;S-1-5-21-1-2-3-10010)", user));
+    }
+
     #[tokio::test]
     async fn pipe_security_descriptor_allows_only_current_user() {
         use std::os::windows::io::AsRawHandle;
@@ -1267,7 +1288,7 @@ mod tests {
 
         let user_sid = current_user_sid().unwrap();
         assert!(
-            sddl.contains(&user_sid),
+            sddl_names_sid(&sddl, &user_sid),
             "SDDL must contain current user SID: {sddl}"
         );
         assert!(
