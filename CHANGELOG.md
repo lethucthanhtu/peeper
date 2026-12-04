@@ -33,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   5 minutes; a move that was held fires once afterwards if it is still its slot. Preset numbers
   are checked against the camera's real preset list and never guessed.
 
+### Changed
+- The main screen has the "A. Hearth" look (ADR-0033, first slice), in light and dark. A narrow
+  icon rail at the left holds the back-to-grid, notifications, preset schedule, add camera,
+  settings and about buttons; next to it a camera list with search and the Import, Bridges and
+  defence-mode actions; above the grid a header with the title, the page buttons and the
+  1/4/9/16 layout switch (these moved from the title bar). Tiles are rounded, show chips for
+  recording time, resolution, source and state (dot, icon and word, never colour only), mark
+  the selected tile with an accent ring, and show their action buttons on hover or keyboard
+  focus. Tab follows the order on screen. Dialogs and Settings are unchanged for now.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added
