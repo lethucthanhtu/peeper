@@ -194,6 +194,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::CloseDialog => "Đóng (Esc)",
         Key::Cancel => "Huỷ",
         Key::Retry => "Thử lại",
+        Key::RetryNow => "Thử lại ngay",
+        Key::TileRetryingIn => "Tự thử lại sau {secs} giây",
         Key::Save => "Lưu",
         Key::Close => "Đóng",
         Key::Apply => "Áp dụng",

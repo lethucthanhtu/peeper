@@ -230,6 +230,8 @@ impl TileState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileAction {
     Retry,
+    /// Skip the wait of a pending automatic retry (ADR-0035).
+    RetryNow,
     EnterVerificationCode,
     OpenBridges,
     AddCamera,
@@ -239,6 +241,7 @@ impl TileAction {
     pub fn label(self) -> &'static str {
         match self {
             TileAction::Retry => i18n::retry(),
+            TileAction::RetryNow => i18n::retry_now(),
             TileAction::EnterVerificationCode => i18n::enter_verification_code(),
             TileAction::OpenBridges => i18n::open_bridges(),
             TileAction::AddCamera => i18n::add_lan_camera(),
@@ -247,7 +250,7 @@ impl TileAction {
 
     pub fn msg(self, id: &DeviceId) -> Msg {
         match self {
-            TileAction::Retry => Msg::Retry(id.clone()),
+            TileAction::Retry | TileAction::RetryNow => Msg::Retry(id.clone()),
             TileAction::EnterVerificationCode => Msg::OpenVerifyCode(id.clone()),
             TileAction::OpenBridges => Msg::OpenBridges,
             TileAction::AddCamera => Msg::OpenAddCamera,
@@ -431,7 +434,54 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
     if retry && !o.actions.contains(&TileAction::Retry) {
         o.actions.push(TileAction::Retry);
     }
+    if auto_retry_pending(view) {
+        o.actions.retain(|a| *a != TileAction::Retry);
+        o.actions.insert(0, TileAction::RetryNow);
+    }
     Some(o)
+}
+
+/// The tile waits for an automatic retry the user can skip. A waking camera is left alone
+/// (ADR-0028), and states that need the user never schedule one (ADR-0035).
+fn auto_retry_pending(view: &TileView) -> bool {
+    view.state == StateKind::Reconnecting && view.retry.is_some() && view.hint != Some(Hint::Waking)
+}
+
+/// What the failed-tile card says about the next automatic retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryCountdown {
+    /// Whole seconds until the next attempt, rounded up and at least 1.
+    pub secs: u64,
+    /// Failed attempts so far, starting at 1.
+    pub attempt: u32,
+}
+
+/// The countdown of the next automatic retry, or `None` when none is pending.
+pub fn retry_countdown(view: &TileView, now: std::time::Instant) -> Option<RetryCountdown> {
+    if !auto_retry_pending(view) {
+        return None;
+    }
+    let retry = view.retry?;
+    let left = retry.at.saturating_duration_since(now);
+    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    Some(RetryCountdown {
+        secs: secs.max(1),
+        attempt: retry.attempt,
+    })
+}
+
+/// The "Retrying in N s" line of the failed-tile card; repaints each second while shown.
+fn retry_line(ui: &mut egui::Ui, countdown: RetryCountdown) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(i18n::tile_retrying_in(countdown.secs))
+                .size(text::CAPTION + 1.0)
+                .color(color::TEXT_MUTED),
+        )
+        .wrap(),
+    );
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs(1));
 }
 
 fn reason_icon(r: Reason) -> Icon {
@@ -1267,6 +1317,13 @@ fn card(
                     .wrap(),
                 );
             }
+            if let Some(c) = input
+                .view
+                .filter(|_| o.actions.contains(&TileAction::RetryNow))
+                .and_then(|v| retry_countdown(v, std::time::Instant::now()))
+            {
+                retry_line(ui, c);
+            }
             if o.password {
                 ui.horizontal(|ui| {
                     let field_w = (width - 96.0).clamp(80.0, 190.0);
@@ -1314,6 +1371,7 @@ fn card(
 mod tests {
     use camdeck_core::caps::{Codec, LiveCaps, StreamId, StreamInfo};
     use secrecy::ExposeSecret;
+    use std::time::Duration;
 
     use super::*;
 
@@ -1323,6 +1381,7 @@ mod tests {
             path: Some(DecodePath::Hw),
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         }
     }
 
@@ -1743,6 +1802,68 @@ mod tests {
         let id = DeviceId::lan("cam-1");
         assert!(matches!(TileAction::OpenBridges.msg(&id), Msg::OpenBridges));
         assert!(matches!(TileAction::Retry.msg(&id), Msg::Retry(d) if d == id));
+    }
+
+    fn retrying(hint: Hint, attempt: u32, at: std::time::Instant) -> TileView {
+        TileView {
+            retry: Some(camdeck_media::path::Retry { attempt, at }),
+            ..hinted(StateKind::Reconnecting, hint)
+        }
+    }
+
+    #[test]
+    fn a_pending_retry_counts_down_and_offers_retry_now() {
+        let now = std::time::Instant::now();
+        for hint in [
+            Hint::Retrying(Reason::Offline),
+            Hint::Unreachable(Reason::Offline),
+        ] {
+            let v = retrying(hint, 4, now + Duration::from_millis(14_200));
+            let o = overlay_for(&v).expect("card");
+            assert_eq!(o.actions, vec![TileAction::RetryNow], "{hint:?}");
+            assert_eq!(
+                retry_countdown(&v, now),
+                Some(RetryCountdown {
+                    secs: 15,
+                    attempt: 4
+                }),
+                "seconds round up"
+            );
+            let id = DeviceId::lan("cam-1");
+            assert!(matches!(TileAction::RetryNow.msg(&id), Msg::Retry(d) if d == id));
+        }
+        let v = retrying(Hint::Retrying(Reason::Offline), 1, now);
+        assert_eq!(
+            retry_countdown(&v, now + Duration::from_secs(3)).map(|c| c.secs),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn no_countdown_while_waking_or_when_the_user_must_act() {
+        let now = std::time::Instant::now();
+        let at = now + Duration::from_secs(5);
+        let waking = retrying(Hint::Waking, 1, at);
+        assert_eq!(retry_countdown(&waking, now), None);
+        assert!(overlay_for(&waking).expect("card").actions.is_empty());
+        for state in [
+            StateKind::AuthFailed,
+            StateKind::ProviderUnavailable,
+            StateKind::Closed,
+        ] {
+            let v = TileView {
+                retry: Some(camdeck_media::path::Retry { attempt: 1, at }),
+                ..view(state)
+            };
+            assert_eq!(retry_countdown(&v, now), None, "{state:?}");
+            assert!(
+                !overlay_for(&v)
+                    .expect("card")
+                    .actions
+                    .contains(&TileAction::RetryNow)
+            );
+        }
+        assert_eq!(retry_countdown(&view(StateKind::Reconnecting), now), None);
     }
 
     #[test]

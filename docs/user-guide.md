@@ -176,7 +176,7 @@ stops the bridge but keeps the credentials.
 | **Running** | The bridge is running. Its cloud tiles open once the saved accounts have signed in (up to 20 s). |
 | **Incompatible** | The bridge speaks a protocol version Peeper does not support. Reinstall a matching build. |
 | **Crashed** | The bridge exited unexpectedly. |
-| **Retry in {s} s** | Peeper restarts the bridge after a delay. |
+| **Retry in {s} s** | Peeper restarts the bridge after a delay: 2, 5, 15 and 30 seconds, then every minute. |
 | **Disabled** | "Disabled after repeated errors." After 5 crashes in 10 minutes Peeper stops restarting the bridge. Hover the log tooltip for the log path, fix the cause, then click **Connect**. |
 
 A crashing bridge never takes the app down. Other cameras keep playing.
@@ -227,12 +227,12 @@ A tile shows its state in the middle of the picture:
 | Tile says | Meaning and what to do |
 |-----------|------------------------|
 | **Connecting** | Opening the stream. At startup a cloud tile stays here until its bridge has signed in and listed its cameras, then opens once. |
-| **Reconnecting** | The stream dropped. Peeper retries with backoff. |
+| **Reconnecting** | The stream dropped. Peeper retries by itself after 2, 5, 15 and 30 seconds, then every minute while the tile is on screen. The card shows **Retrying in N s**; click **Retry now** to skip the wait. |
 | **Paused** | The tile is paused. |
 | **Offline** | The camera is off or unreachable. |
 | **Waiting for video…** | Connected, no picture yet. |
 | **Opened elsewhere** | Another client took the cloud stream. |
-| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). |
+| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). Peeper keeps retrying once a minute and shows the countdown. |
 | **Bridge unavailable** | The cloud bridge is not running. Open **Accounts & bridges**. |
 | **FFmpeg missing** | The FFmpeg libraries beside `peeper.exe` are missing. Reinstall. |
 | **Credential store unavailable** | Windows Credential Manager cannot be used. |
@@ -629,7 +629,9 @@ use the per-user MSI default or set `CAMDECK_HOME`.
    password.
 4. Check the RTSP port and the paths under **Advanced**.
 5. Wrong password or code shows "Wrong password or verification code. Update it and retry."
-   Enter it again.
+   Enter it again. Peeper does not retry a wrong password by itself.
+6. A tile hidden by Playback, a minimised window or Eco mode does not retry in the background.
+   It tries again as soon as it is on screen, and after the network changes or the PC wakes.
 
 ### Video glitches or colours are wrong
 

@@ -105,6 +105,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Sub,
+            retry: None,
         }
     }
 

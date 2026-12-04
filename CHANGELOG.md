@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Automatic retry for failed tiles (ADR-0035): a tile that cannot connect tries again after 2,
+  5, 15 and 30 seconds, then every minute for as long as it is on screen, and its card shows
+  **Retrying in N s** with a **Retry now** button. Hidden tiles (Playback, minimised window,
+  Eco mode) pause and retry as soon as they are shown again; a network change or wake from
+  sleep retries at once. A wrong password, a missing verification code or an account that must
+  sign in again still waits for you instead of looping.
+
+### Changed
+- A crashed cloud bridge restarts on the same schedule (2, 5, 15, 30 s, then every minute)
+  instead of doubling up to 5 minutes. Five crashes within 10 minutes still disable it until
+  you click **Connect**.
+
+### Fixed
+- A tile that failed while Playback was open (or failed before it) showed "Can't connect" after
+  Playback closed until its slow retry came due; it now reconnects at once. Closing Playback
+  while the window was hidden in Eco mode no longer leaves the detection camera stopped.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

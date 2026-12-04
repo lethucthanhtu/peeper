@@ -211,7 +211,7 @@ pub fn segment_bar_x(track: Rect, day_start_unix: i64, from: i64, to: i64) -> (f
 
 fn playback_action_msg(action: TileAction, device: &DeviceId) -> Msg {
     match action {
-        TileAction::Retry => Msg::PlaybackRetry,
+        TileAction::Retry | TileAction::RetryNow => Msg::PlaybackRetry,
         TileAction::EnterVerificationCode => Msg::OpenVerifyCode(device.clone()),
         TileAction::OpenBridges => Msg::OpenBridges,
         TileAction::AddCamera => Msg::OpenAddCamera,

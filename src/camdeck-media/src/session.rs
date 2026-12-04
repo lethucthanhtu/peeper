@@ -25,19 +25,13 @@ pub const HIDDEN_PAUSE: Duration = Duration::from_secs(10);
 pub const SECRET_RETRY: Duration = Duration::from_secs(60);
 /// Consecutive invalid-data decode errors before the Image Encryption hint.
 pub const INVALID_DATA_HINT: u32 = 5;
-/// Reconnect backoff: 1 s doubling to 30 s, ±20 % jitter.
-pub const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
-pub const BACKOFF_MAX: Duration = Duration::from_secs(30);
-pub const BACKOFF_JITTER: f64 = 0.2;
 /// Upper limit for a server-supplied `RateLimited.retry_after`. A bridge passes the value
 /// through from its JSON unchecked, so an absurd one (even `u64::MAX` ms) must not park the
 /// tile for ages. Five minutes is enough for real server rate limits.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
-/// Identical consecutive failures before the tile stops fast retries and says it cannot
-/// connect (ADR-0021).
+/// Identical consecutive failures before the tile says it cannot connect (ADR-0021). It keeps
+/// retrying on the shared schedule (ADR-0035) while it is shown.
 pub const GIVE_UP_AFTER: u32 = 3;
-/// Background retry interval once the tile has given up on fast retries.
-pub const SLOW_RETRY: Duration = Duration::from_secs(60);
 
 /// How long a tile that has never shown a frame keeps treating "the camera is offline" from
 /// the provider as "waking up" (ADR-0028). Such failures still add to the streak, but inside
@@ -46,9 +40,10 @@ pub const WAKE_GRACE: Duration = Duration::from_secs(45);
 /// Longest pause between two tries while the camera is waking up.
 pub const WAKE_RETRY: Duration = Duration::from_secs(5);
 
-/// The reconnect backoff every tile uses.
+/// The reconnect backoff every tile uses: 2 s, 5 s, 15 s, 30 s, then every 60 s, ±20 %
+/// (ADR-0035).
 pub fn default_backoff() -> Backoff {
-    Backoff::new(BACKOFF_INITIAL, BACKOFF_MAX, BACKOFF_JITTER)
+    Backoff::retry()
 }
 
 /// The timing constants a [`Machine`] and its [`crate::runner::TileRunner`] use. Production
@@ -178,8 +173,8 @@ pub enum Hint {
     /// it may be waking up, so the tile keeps connecting without a failure message for
     /// [`WAKE_GRACE`] (ADR-0028).
     Waking,
-    /// [`GIVE_UP_AFTER`] identical failures in a row: fast retries stopped, a slow background
-    /// retry runs every [`SLOW_RETRY`] and the user can retry now.
+    /// [`GIVE_UP_AFTER`] identical failures in a row: the tile says it cannot connect, the
+    /// retries go on at the schedule's pace (ADR-0035) and the user can retry now.
     Unreachable(Reason),
 }
 
@@ -618,7 +613,8 @@ impl Machine {
     }
 
     /// [`Self::fail`] with the reason a retry is shown with. The same reason
-    /// [`GIVE_UP_AFTER`] times in a row slows retries to [`SLOW_RETRY`]. `wake` marks an
+    /// [`GIVE_UP_AFTER`] times in a row shows [`Hint::Unreachable`]; the retries go on at the
+    /// schedule's pace. `wake` marks an
     /// offline end that may be a camera waking up: it still counts in the streak, but for
     /// [`WAKE_GRACE`] it retries every [`WAKE_RETRY`] at most, shows [`Hint::Waking`] and is
     /// exempt from the give-up.
@@ -705,7 +701,6 @@ impl Machine {
                 delay = delay.min(WAKE_RETRY);
                 actions.push(Action::ShowHint(Hint::Waking));
             } else if count >= GIVE_UP_AFTER {
-                delay = delay.max(SLOW_RETRY);
                 actions.push(Action::ShowHint(Hint::Unreachable(reason)));
             } else {
                 actions.push(Action::ShowHint(Hint::Retrying(reason)));
@@ -742,7 +737,9 @@ mod tests {
     use super::*;
     use Action::*;
 
-    const S: Duration = Duration::from_secs(1);
+    const S: Duration = Duration::from_secs(2);
+    /// The schedule's last step: every retry after the fourth.
+    const SLOW: Duration = Duration::from_secs(60);
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
@@ -1117,7 +1114,7 @@ mod tests {
     }
 
     #[test]
-    fn media_error_from_live_backs_off_1_2_4() {
+    fn media_error_from_live_backs_off_on_the_retry_schedule() {
         let t = Instant::now();
         let mut mc = m();
         let mut got = vec![];
@@ -1137,20 +1134,20 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (1, secs(1)),
-                (2, secs(2)),
-                (3, secs(4)),
-                (4, secs(8)),
-                (5, secs(16)),
-                (6, secs(30)),
-                (7, secs(30)),
+                (1, secs(2)),
+                (2, secs(5)),
+                (3, secs(15)),
+                (4, secs(30)),
+                (5, secs(60)),
+                (6, secs(60)),
+                (7, secs(60)),
             ]
         );
         let mut mc = m();
         let State::Reconnecting { next_at, .. } = fail_once(&mut mc, t, 1.0) else {
             panic!()
         };
-        assert_eq!(next_at - t, Duration::from_millis(1200));
+        assert_eq!(next_at - t, Duration::from_millis(2400));
     }
 
     #[test]
@@ -1177,7 +1174,7 @@ mod tests {
             s,
             State::Reconnecting {
                 attempt: 1,
-                next_at: t1 + secs(1)
+                next_at: t1 + S
             }
         );
         // Less than 60 s healthy keeps counting.
@@ -1188,7 +1185,7 @@ mod tests {
             s,
             State::Reconnecting {
                 attempt: 2,
-                next_at: t2 + secs(2)
+                next_at: t2 + secs(5)
             }
         );
     }
@@ -1205,7 +1202,7 @@ mod tests {
             s,
             State::Reconnecting {
                 attempt: 6,
-                next_at: t0 + SLOW_RETRY
+                next_at: t0 + SLOW
             }
         );
         let t1 = t0 + secs(2);
@@ -1217,7 +1214,7 @@ mod tests {
             s,
             State::Reconnecting {
                 attempt: 1,
-                next_at: t1 + secs(1)
+                next_at: t1 + S
             }
         );
     }
@@ -1478,7 +1475,7 @@ mod tests {
                 s,
                 State::Reconnecting {
                     attempt: 1,
-                    next_at: t + secs(1)
+                    next_at: t + S
                 },
                 "{kind:?}: backoff was not reset"
             );
@@ -2001,30 +1998,41 @@ mod tests {
     }
 
     #[test]
-    fn same_failure_three_times_gives_up_and_retries_slowly() {
+    fn same_failure_three_times_gives_up_and_keeps_retrying() {
         let t0 = Instant::now();
         let mut mc = m();
         let (s, t) = given_up(&mut mc, t0);
+        // The hint gives up; the retries keep the schedule: 2 s, 5 s, then 15 s.
         assert_eq!(
             s,
             State::Reconnecting {
                 attempt: 3,
-                next_at: t + SLOW_RETRY
+                next_at: t + secs(15)
             }
         );
-        // No fast retry before the slow one is due.
-        let (s2, a2) = mc.next(s.clone(), Event::Tick, t + secs(59), 0.5);
+        let (s2, a2) = mc.next(s.clone(), Event::Tick, t + secs(14), 0.5);
         assert_eq!((s2, a2), (s.clone(), vec![]));
-        // The slow background retry keeps going and keeps the give-up hint.
+        // Then 30 s and every 60 s, keeping the give-up hint.
         let (s, a, t) = fail_again(&mut mc, s, offline());
         assert_eq!(hint_of(&a), Some(Hint::Unreachable(Reason::Offline)));
         assert_eq!(
             s,
             State::Reconnecting {
                 attempt: 4,
-                next_at: t + SLOW_RETRY
+                next_at: t + secs(30)
             }
         );
+        let mut s = s;
+        for n in 5..9 {
+            let (s2, a, t) = fail_again(&mut mc, s, offline());
+            assert_eq!(hint_of(&a), Some(Hint::Unreachable(Reason::Offline)));
+            let want = State::Reconnecting {
+                attempt: n,
+                next_at: t + SLOW,
+            };
+            assert_eq!(s2, want);
+            s = s2;
+        }
     }
 
     #[test]
@@ -2037,7 +2045,7 @@ mod tests {
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
         let (_, a, t) = fail_again(&mut mc, s, Event::StreamEnded(None));
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Stream)));
-        assert!(!a.contains(&ScheduleTick(t + SLOW_RETRY)));
+        assert!(a.contains(&ScheduleTick(t + secs(30))), "{a:?}");
     }
 
     #[test]
@@ -2161,11 +2169,11 @@ mod tests {
             "{:?}",
             t - t0
         );
-        let want = State::Reconnecting {
-            attempt: mc.backoff.attempt(),
-            next_at: t + SLOW_RETRY,
+        let State::Reconnecting { attempt, next_at } = s else {
+            panic!("{s:?}")
         };
-        assert_eq!(s, want);
+        assert_eq!(attempt, mc.backoff.attempt());
+        assert!(next_at > t && next_at <= t + SLOW, "{:?}", next_at - t);
     }
 
     #[test]

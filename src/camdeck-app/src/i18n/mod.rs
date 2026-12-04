@@ -272,6 +272,8 @@ define_keys! {
     CloseDialog,
     Cancel,
     Retry,
+    RetryNow,
+    TileRetryingIn,
     Save,
     Close,
     Apply,
@@ -1143,6 +1145,15 @@ pub fn cancel() -> &'static str {
 
 pub fn retry() -> &'static str {
     t(Key::Retry)
+}
+
+pub fn retry_now() -> &'static str {
+    t(Key::RetryNow)
+}
+
+/// The countdown on a failed tile before it tries again by itself (ADR-0035).
+pub fn tile_retrying_in(secs: u64) -> String {
+    fmt1(current(), Key::TileRetryingIn, "{secs}", &secs.to_string())
 }
 
 pub fn verify_code_saved() -> &'static str {
@@ -2281,6 +2292,7 @@ mod tests {
             path: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
+            retry: None,
         };
         assert_eq!(
             tile_text_in(Lang::Vi, &make(StateKind::AuthFailed, Hint::EncryptionKey)),
@@ -2305,6 +2317,7 @@ mod tests {
             path: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
+            retry: None,
         };
         let retrying = Hint::Retrying(Reason::Offline);
         assert_eq!(

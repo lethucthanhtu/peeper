@@ -29,7 +29,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::audio::AudioTap;
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
-use crate::path::{DecodePath, TileView};
+use crate::path::{DecodePath, Retry, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
 use crate::recorder::{RecordError, RecordState, Recorder};
 use crate::session::{
@@ -159,6 +159,7 @@ impl TileRunner {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         };
         let (view_tx, view) = watch::channel(initial);
         let (ctrl_tx, ctrl_rx) = mpsc::unbounded_channel();
@@ -1265,6 +1266,13 @@ impl Runner {
             path: self.cur.as_ref().and_then(|s| s.path),
             hint: self.hint,
             stream: self.stream.clone(),
+            retry: match self.state {
+                State::Reconnecting { attempt, next_at } => Some(Retry {
+                    attempt,
+                    at: next_at,
+                }),
+                _ => None,
+            },
         };
         self.view_tx.send_if_modified(|v| {
             if *v == view {
@@ -2087,6 +2095,31 @@ mod tests {
             hidden + 1,
             "reopens as soon as it is shown again"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_tile_publishes_its_next_retry() {
+        let opener = Arc::new(OfflineOpener {
+            delay: Duration::ZERO,
+            started: AtomicUsize::new(0),
+        });
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = Instant::now().into_std();
+        let retry = view.borrow().retry.expect("a retry is pending");
+        assert_eq!(view.borrow().state, StateKind::Reconnecting);
+        assert_eq!(retry.attempt, 1);
+        let left = retry.at - now;
+        assert!(
+            left >= Duration::from_millis(1_400) && left <= Duration::from_millis(2_400),
+            "first retry after about 2 s: {left:?}"
+        );
+        // Ten minutes on, the retries run every minute and the count keeps going.
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        let retry = view.borrow().retry.expect("still retrying");
+        assert!(retry.attempt >= 10, "attempt {}", retry.attempt);
+        assert!(retry.at - Instant::now().into_std() <= Duration::from_secs(72));
     }
 
     /// Regression: a short playback hides the tiles for less than the pause delay. The

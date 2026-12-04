@@ -1,8 +1,8 @@
 //! Owner: T18. Bridge health checks and restart policy (bp §12, arch §5.3).
 //!
 //! One supervisor task owns one bridge process at a time: it spawns it, runs `initialize`,
-//! replays stored accounts (never streams), pings it, and restarts it with exponential
-//! backoff when it dies. Five crashes within ten minutes trip the breaker (`Disabled`)
+//! replays stored accounts (never streams), pings it, and restarts it on the shared retry
+//! schedule (2, 5, 15, 30 s, then every minute; ADR-0035) when it dies. Five crashes within ten minutes trip the breaker (`Disabled`)
 //! until the user asks for a retry.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -84,9 +84,6 @@ const MAX_CRASHES: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Running this long resets the backoff.
 const HEALTHY_AFTER: Duration = Duration::from_secs(10 * 60);
-const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
-const BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
-const BACKOFF_JITTER: f64 = 0.2;
 /// How long shutdown waits for the stderr log to be flushed.
 const LOG_FLUSH: Duration = Duration::from_secs(2);
 /// Versions offered in `initialize`, newest first. 1.1 adds the device `audio` capability,
@@ -136,7 +133,7 @@ impl Supervisor {
             shared: Arc::clone(&shared),
             cmd: cmd_rx,
             blocked: Arc::default(),
-            backoff: Backoff::new(BACKOFF_INITIAL, BACKOFF_MAX, BACKOFF_JITTER),
+            backoff: Backoff::retry(),
             crashes: VecDeque::new(),
         };
         tokio::spawn(actor.run());
@@ -1126,7 +1123,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn backoff_1_2_4_capped_5min() {
+    async fn backoff_follows_the_retry_schedule() {
         // Runs of 150 s keep the breaker (5 crashes in 10 min) from tripping.
         let mut r = rig(Script {
             exit_after: Some(secs(150)),
@@ -1138,7 +1135,7 @@ mod tests {
             assert_eq!(r.crashed().await, Vec::<BridgeState>::new());
             delays.push(r.backoff().await);
         }
-        let want: Vec<Duration> = [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]
+        let want: Vec<Duration> = [2, 5, 15, 30, 60, 60, 60, 60, 60, 60, 60]
             .into_iter()
             .map(secs)
             .collect();
@@ -1152,7 +1149,7 @@ mod tests {
             exit_after: Some(secs(150)),
             ..Script::default()
         });
-        for want in [1, 2, 4] {
+        for want in [2, 5, 15] {
             r.running().await;
             assert_eq!(r.backoff().await, secs(want));
         }
@@ -1161,7 +1158,7 @@ mod tests {
             ..Script::default()
         });
         r.running().await;
-        assert_eq!(r.backoff().await, secs(1));
+        assert_eq!(r.backoff().await, secs(2));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1252,7 +1249,7 @@ mod tests {
         );
         assert_eq!(t0.elapsed(), secs(10));
         assert!(r.spawner.proc(0).killed());
-        assert_eq!(r.backoff().await, secs(1));
+        assert_eq!(r.backoff().await, secs(2));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1451,7 +1448,7 @@ mod tests {
         r.sup.restart();
         assert_eq!(r.crashed().await, Vec::<BridgeState>::new());
         assert!(r.spawner.proc(0).killed());
-        assert_eq!(r.backoff().await, secs(1));
+        assert_eq!(r.backoff().await, secs(2));
         r.running().await;
         assert_eq!(r.spawner.spawned(), 2);
     }

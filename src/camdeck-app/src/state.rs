@@ -3084,6 +3084,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         };
         update(st, Msg::TileUpdate(id.clone(), view));
     }
@@ -3140,6 +3141,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         };
         let fx = update(&mut st, Msg::TileUpdate(a.clone(), view));
         assert!(
