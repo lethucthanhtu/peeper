@@ -3,7 +3,7 @@
 //! No `egui` and no I/O live here so every rule (startup, DST, clock jumps, sleep/resume,
 //! same-minute collisions, editor validation) is unit-tested deterministically with a fake clock.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -122,9 +122,18 @@ pub struct DuePreset {
     pub preset: u16,
 }
 
+/// How long scheduled moves for a camera are held back after the user moved it by hand.
+pub const MANUAL_HOLD_SECS: i64 = 300;
+
 /// Why a crossed schedule boundary was skipped instead of moving the camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkipReason {
+    /// Held back because the user moved the camera by hand a moment ago; it fires once when the
+    /// [`MANUAL_HOLD_SECS`] window ends if its slot is still the active one.
+    Deferred,
+    /// A deferred move was dropped: its slot ended (a later boundary, the next day, or a changed
+    /// schedule) before the manual-PTZ window did.
+    DeferredExpired,
     /// Crossed more than [`MAX_LATENESS_SECS`] ago (sleep/resume or forward clock jump).
     TooLate,
     /// Local wall-clock minute did not exist due to a DST spring-forward jump.
@@ -161,10 +170,27 @@ pub struct TickOutcome {
 ///   after the jump fire normally.
 /// - **Same-minute collision:** when several enabled entries for a camera share `(day, HH:MM)`,
 ///   the last-defined entry wins.
+/// - **Manual PTZ guard:** after [`Self::note_manual`] a camera's scheduled moves are held for
+///   [`MANUAL_HOLD_SECS`]. A move that came due meanwhile fires once when the window ends if its
+///   slot is still the active one (same day, no later boundary crossed), otherwise it is skipped.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PresetScheduler {
     last_tick: Option<OffsetDateTime>,
     fired: HashSet<(DeviceId, Date, ScheduleTime)>,
+    /// Cameras the user moved by hand since the previous tick (their window starts at the next).
+    manual_pending: HashSet<DeviceId>,
+    /// Per camera: UTC unix second at which the manual-PTZ hold ends.
+    manual_until: HashMap<DeviceId, i64>,
+    /// Per camera: the latest scheduled move held back by the manual-PTZ guard.
+    deferred: HashMap<DeviceId, Deferred>,
+}
+
+/// A due scheduled move held back by the manual-PTZ guard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Deferred {
+    date: Date,
+    time: ScheduleTime,
+    preset: u16,
 }
 
 impl PresetScheduler {
@@ -184,9 +210,82 @@ impl PresetScheduler {
         }
     }
 
-    /// Drops remembered fired history for a removed camera.
+    /// Drops remembered fired history, manual hold and deferred move for a removed camera.
     pub fn forget(&mut self, device: &DeviceId) {
         self.fired.retain(|(d, _, _)| d != device);
+        self.manual_pending.remove(device);
+        self.manual_until.remove(device);
+        self.deferred.remove(device);
+    }
+
+    /// Records a manual PTZ move or preset goto by the user on `device`: its scheduled moves are
+    /// held for [`MANUAL_HOLD_SECS`], counted from the next [`Self::tick`].
+    pub fn note_manual(&mut self, device: &DeviceId) {
+        self.manual_pending.insert(device.clone());
+    }
+
+    fn is_held(&self, device: &DeviceId, now_utc: i64) -> bool {
+        self.manual_until
+            .get(device)
+            .is_some_and(|&until| now_utc < until)
+    }
+
+    /// Fires or drops every deferred move whose manual-PTZ window has ended.
+    fn release_deferred(
+        &mut self,
+        now: OffsetDateTime,
+        schedules: &BTreeMap<String, CameraPresetSchedule>,
+        outcome: &mut TickOutcome,
+    ) {
+        let now_utc = now.unix_timestamp();
+        let now_local = local_naive_secs(now);
+        let released: Vec<DeviceId> = self
+            .deferred
+            .keys()
+            .filter(|d| !self.is_held(d, now_utc))
+            .cloned()
+            .collect();
+        for device in released {
+            let Some(d) = self.deferred.remove(&device) else {
+                continue;
+            };
+            let wd = Weekday::from_time(d.date.weekday());
+            let entries = schedules
+                .get(device.as_str())
+                .filter(|s| s.enabled)
+                .map(|s| s.entries.as_slice())
+                .unwrap_or_default();
+            let on_day =
+                |e: &&PresetScheduleEntry| e.enabled && e.preset != 0 && e.days.contains(&wd);
+            let unchanged = entries
+                .iter()
+                .filter(on_day)
+                .any(|e| e.time == d.time && e.preset == d.preset);
+            let next_boundary = entries
+                .iter()
+                .filter(on_day)
+                .filter(|e| e.time > d.time)
+                .filter_map(|e| boundary_naive_secs(d.date, e.time))
+                .min();
+            let slot_active =
+                unchanged && now.date() == d.date && next_boundary.is_none_or(|b| now_local < b);
+            if slot_active {
+                outcome.due.push(DuePreset {
+                    device,
+                    time: d.time,
+                    preset: d.preset,
+                });
+            } else {
+                outcome.skipped.push(SkippedPreset {
+                    device,
+                    time: d.time,
+                    preset: d.preset,
+                    late_secs: boundary_naive_secs(d.date, d.time).map_or(0, |b| now_local - b),
+                    reason: SkipReason::DeferredExpired,
+                });
+            }
+        }
+        self.manual_until.retain(|_, &mut until| now_utc < until);
     }
 
     /// Advances the scheduler to `now` and returns every preset due to fire (plus any skipped).
@@ -195,6 +294,11 @@ impl PresetScheduler {
         now: OffsetDateTime,
         schedules: &BTreeMap<String, CameraPresetSchedule>,
     ) -> TickOutcome {
+        let now_utc = now.unix_timestamp();
+        for device in self.manual_pending.drain() {
+            self.manual_until
+                .insert(device, now_utc.saturating_add(MANUAL_HOLD_SECS));
+        }
         let Some(prev) = self.last_tick else {
             self.last_tick = Some(now);
             return TickOutcome::default();
@@ -202,15 +306,17 @@ impl PresetScheduler {
         self.last_tick = Some(now);
         self.prune_fired(now.date());
 
+        let mut outcome = TickOutcome::default();
+        self.release_deferred(now, schedules, &mut outcome);
+
         let prev_local = local_naive_secs(prev);
         let now_local = local_naive_secs(now);
         if now_local <= prev_local {
             // Same second, backward clock jump, or DST fall-back step.
-            return TickOutcome::default();
+            return outcome;
         }
 
         let prev_utc = prev.unix_timestamp();
-        let now_utc = now.unix_timestamp();
         let prev_offset = i64::from(prev.offset().whole_seconds());
         let now_offset = i64::from(now.offset().whole_seconds());
         let utc_delta = now_utc - prev_utc;
@@ -221,7 +327,6 @@ impl PresetScheduler {
             (offset_delta > 0).then(|| spring_forward_gap(prev_local, utc_delta, offset_delta));
         let dates = candidate_dates(prev.date(), now.date());
 
-        let mut outcome = TickOutcome::default();
         for (dev_str, sched) in schedules {
             if !sched.enabled || sched.entries.is_empty() {
                 continue;
@@ -286,7 +391,7 @@ impl PresetScheduler {
                 ready.push((date, time, preset, late_secs));
             }
 
-            if let Some((last_date, last_time, last_preset, _)) = ready.pop() {
+            if let Some((last_date, last_time, last_preset, ready_late_secs)) = ready.pop() {
                 for (date, time, preset, late_secs) in ready {
                     self.fired.insert((device.clone(), date, time));
                     outcome.skipped.push(SkippedPreset {
@@ -298,11 +403,40 @@ impl PresetScheduler {
                     });
                 }
                 self.fired.insert((device.clone(), last_date, last_time));
-                outcome.due.push(DuePreset {
-                    device,
-                    time: last_time,
-                    preset: last_preset,
-                });
+                if self.is_held(&device, now_utc) {
+                    // The user just moved this camera by hand: hold the move back, replacing an
+                    // older deferred one (its slot is over).
+                    let late_secs = ready_late_secs;
+                    if let Some(old) = self.deferred.insert(
+                        device.clone(),
+                        Deferred {
+                            date: last_date,
+                            time: last_time,
+                            preset: last_preset,
+                        },
+                    ) {
+                        outcome.skipped.push(SkippedPreset {
+                            device: device.clone(),
+                            time: old.time,
+                            preset: old.preset,
+                            late_secs,
+                            reason: SkipReason::Superseded,
+                        });
+                    }
+                    outcome.skipped.push(SkippedPreset {
+                        device,
+                        time: last_time,
+                        preset: last_preset,
+                        late_secs,
+                        reason: SkipReason::Deferred,
+                    });
+                } else {
+                    outcome.due.push(DuePreset {
+                        device,
+                        time: last_time,
+                        preset: last_preset,
+                    });
+                }
             }
         }
 
@@ -1029,6 +1163,211 @@ mod tests {
         let out = sched.tick_clock(&clock, &cfg);
         assert_eq!(out.due.len(), 1);
         assert_eq!(out.due[0].preset, 4);
+    }
+
+    fn skipped_reasons(out: &TickOutcome) -> Vec<SkipReason> {
+        out.skipped.iter().map(|s| s.reason).collect()
+    }
+
+    #[test]
+    fn manual_ptz_defers_a_scheduled_move_and_fires_once_when_the_window_ends() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1), entry(17, 0, 3)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        // The user drives the camera by hand just before the 07:00 boundary.
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "held by the manual move: {out:?}");
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::Deferred]);
+
+        // Still inside the 5 minute window.
+        clock.set(datetime!(2026-12-04 07:05:00 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty() && out.skipped.is_empty(), "{out:?}");
+
+        // The window ended and the 07:00 slot is still the active one: fire it once.
+        clock.set(datetime!(2026-12-04 07:05:06 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(
+            out.due,
+            vec![DuePreset {
+                device: cam,
+                time: ScheduleTime::new(7, 0).unwrap(),
+                preset: 1,
+            }]
+        );
+        clock.set(datetime!(2026-12-04 07:05:11 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty() && out.skipped.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn a_new_manual_move_extends_the_hold_window() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Another manual move at 07:04 pushes the end of the window to about 07:09.
+        clock.set(datetime!(2026-12-04 07:04:00 +07:00));
+        sched.note_manual(&cam);
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.set(datetime!(2026-12-04 07:06:00 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.set(datetime!(2026-12-04 07:09:06 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 1);
+    }
+
+    #[test]
+    fn a_later_slot_replaces_the_deferred_move() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1), entry(7, 3, 2)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        // The next slot is crossed while still held: it replaces the older deferred move.
+        clock.set(datetime!(2026-12-04 07:03:02 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty());
+        assert_eq!(
+            skipped_reasons(&out),
+            vec![SkipReason::Superseded, SkipReason::Deferred]
+        );
+
+        clock.set(datetime!(2026-12-04 07:05:06 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 2);
+    }
+
+    #[test]
+    fn deferred_move_is_skipped_when_the_day_rolled_over_before_the_window_ended() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 23:57:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(23, 58, 4)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 23:58:01 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::Deferred]);
+
+        // The window ends on Saturday: the Friday slot is over, so nothing fires.
+        clock.set(datetime!(2026-12-05 00:03:06 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "{out:?}");
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::DeferredExpired]);
+    }
+
+    #[test]
+    fn deferred_move_is_skipped_when_its_slot_ended_while_the_machine_slept() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1), entry(9, 0, 2)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Resume at 09:30: the 09:00 slot is long over (too late) and the 07:00 one expired.
+        clock.set(datetime!(2026-12-04 09:30:00 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "{out:?}");
+        let reasons = skipped_reasons(&out);
+        assert!(
+            reasons.contains(&SkipReason::DeferredExpired),
+            "{reasons:?}"
+        );
+    }
+
+    #[test]
+    fn manual_ptz_on_one_camera_does_not_hold_another() {
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let mut cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        cfg.insert(
+            "lan:cam2".to_owned(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![entry(7, 0, 2)],
+            },
+        );
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&DeviceId::lan("cam1"));
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].device, DeviceId::lan("cam2"));
+    }
+
+    #[test]
+    fn deferred_move_is_dropped_when_the_schedule_was_disabled_during_the_hold() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        let off = schedules_for("lan:cam1", false, vec![entry(7, 0, 1)]);
+        clock.set(datetime!(2026-12-04 07:05:06 +07:00));
+        let out = sched.tick_clock(&clock, &off);
+        assert!(out.due.is_empty(), "{out:?}");
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::DeferredExpired]);
+    }
+
+    #[test]
+    fn manual_ptz_before_the_first_tick_still_holds_the_camera() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let mut sched = PresetScheduler::new();
+        sched.note_manual(&cam);
+        sched.tick_clock(&clock, &cfg);
+
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "{out:?}");
+        assert_eq!(skipped_reasons(&out), vec![SkipReason::Deferred]);
+    }
+
+    #[test]
+    fn forget_clears_manual_hold_and_deferred_move() {
+        let cam = DeviceId::lan("cam1");
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+        sched.note_manual(&cam);
+        clock.set(datetime!(2026-12-04 07:00:01 +07:00));
+        sched.tick_clock(&clock, &cfg);
+
+        sched.forget(&cam);
+        clock.set(datetime!(2026-12-04 07:05:06 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty() && out.skipped.is_empty(), "{out:?}");
     }
 
     #[test]

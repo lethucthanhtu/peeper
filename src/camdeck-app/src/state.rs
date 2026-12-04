@@ -1322,7 +1322,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::Retry(id) => vec![Effect::RetryTile(id)],
         Msg::EphemeralSecret(id, secret) => vec![Effect::SetEphemeral(id, secret)],
-        Msg::Ptz(id, cmd) => vec![Effect::Ptz(id, cmd)],
+        Msg::Ptz(id, cmd) => {
+            // A manual move, pointer-aim or preset goto holds this camera's scheduled moves back.
+            if matches!(
+                cmd,
+                PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_)
+            ) {
+                state.preset_scheduler.note_manual(&id);
+            }
+            vec![Effect::Ptz(id, cmd)]
+        }
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
             if state.recordings.remove(&id).is_some() {
@@ -2353,6 +2362,82 @@ mod tests {
             "192.0.2.10",
         ));
         AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    fn schedule_at_07(id: &DeviceId, st: &mut AppState) {
+        use camdeck_config::model::{
+            CameraPresetSchedule, PresetScheduleEntry, ScheduleTime, Weekday,
+        };
+        st.settings.preset_schedules.insert(
+            id.as_str().to_owned(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![PresetScheduleEntry {
+                    time: ScheduleTime::new(7, 0).unwrap(),
+                    days: Weekday::ALL.to_vec(),
+                    preset: 1,
+                    enabled: true,
+                }],
+            },
+        );
+    }
+
+    fn scheduled_gotos(fx: &[Effect]) -> usize {
+        fx.iter()
+            .filter(|e| matches!(e, Effect::ScheduledGotoPreset { .. }))
+            .count()
+    }
+
+    #[test]
+    fn manual_ptz_defers_the_scheduled_goto_for_that_camera_only() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        schedule_at_07(&id, &mut st);
+
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:59:50 +07:00)),
+        );
+        let manual = Msg::Ptz(
+            id.clone(),
+            PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0)),
+        );
+        assert!(matches!(
+            update(&mut st, manual).as_slice(),
+            [Effect::Ptz(..)]
+        ));
+        // 07:00 is crossed inside the hold window: nothing fires.
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 0, "{fx:?}");
+        // The window ends 5 minutes after the first tick that saw the manual move.
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:05:10 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+    }
+
+    #[test]
+    fn a_stop_does_not_count_as_manual_ptz() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        schedule_at_07(&id, &mut st);
+
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:59:50 +07:00)),
+        );
+        let _ = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Stop));
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
     }
 
     #[test]
