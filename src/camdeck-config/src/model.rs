@@ -40,7 +40,11 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub live_quality: BTreeMap<String, LiveQuality>,
     /// Per-camera scheduled PTZ presets: `device_id -> schedule`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient_schedules"
+    )]
     pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
 }
 
@@ -557,8 +561,49 @@ impl Default for PresetScheduleEntry {
 pub struct CameraPresetSchedule {
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_entries")]
     pub entries: Vec<PresetScheduleEntry>,
+}
+
+/// Deserializes each item on its own: an item that does not parse is dropped with a warning,
+/// so one hand-edited bad value never costs the user the rest of `config.toml`.
+fn lenient_items<'de, D, T>(d: D, what: &str) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = Vec::<toml::Value>::deserialize(d)?;
+    Ok(raw
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, v)| match v.try_into::<T>() {
+            Ok(item) => Some(item),
+            Err(e) => {
+                tracing::warn!(index = i, error = %e.message(), "{what} ignored: invalid value");
+                None
+            }
+        })
+        .collect())
+}
+
+fn lenient_entries<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PresetScheduleEntry>, D::Error> {
+    lenient_items(d, "preset schedule entry")
+}
+
+fn lenient_schedules<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, CameraPresetSchedule>, D::Error> {
+    let raw = BTreeMap::<String, toml::Value>::deserialize(d)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|(id, v)| match v.try_into::<CameraPresetSchedule>() {
+            Ok(sched) => Some((id, sched)),
+            Err(e) => {
+                tracing::warn!(error = %e.message(), "preset schedule ignored: invalid value");
+                None
+            }
+        })
+        .collect())
 }
 
 impl Default for CameraPresetSchedule {
@@ -996,11 +1041,55 @@ kinds = [\"person\"]
         assert_eq!(sched.entries[0].days, Weekday::ALL.to_vec());
         assert_eq!(sched.entries[0].preset, 2);
         assert!(sched.entries[0].enabled);
+    }
 
-        // Invalid time is rejected.
-        let bad = toml::from_str::<Config>(
-            "[[preset_schedules.\"lan:6f1c\".entries]]\ntime = \"25:00\"\npreset = 1\n",
-        );
-        assert!(bad.is_err());
+    #[test]
+    fn preset_schedules_drop_bad_entries_but_keep_the_rest() {
+        // A bad time, a bad weekday and a wrong type each drop only their own entry.
+        let c: Config = toml::from_str(
+            r#"
+[[camera]]
+id = "lan:6f1c"
+name = "Front gate"
+provider = "lan"
+preset = "ezviz-h8c"
+host = "192.0.2.20"
+
+[preset_schedules."lan:6f1c"]
+enabled = false
+[[preset_schedules."lan:6f1c".entries]]
+time = "25:00"
+preset = 1
+[[preset_schedules."lan:6f1c".entries]]
+time = "7:00"
+preset = 1
+[[preset_schedules."lan:6f1c".entries]]
+time = "09:00"
+days = ["funday"]
+[[preset_schedules."lan:6f1c".entries]]
+time = "10:00"
+preset = "two"
+[[preset_schedules."lan:6f1c".entries]]
+time = "18:30"
+preset = 4
+
+[preset_schedules."lan:beef"]
+enabled = "maybe"
+
+[preset_schedules."lan:cafe"]
+[[preset_schedules."lan:cafe".entries]]
+time = "06:00"
+"#,
+        )
+        .unwrap();
+        assert_eq!(c.camera.len(), 1, "the rest of the config must survive");
+        // The schedule with a wrong-typed master flag is dropped whole.
+        assert_eq!(c.preset_schedules.len(), 2);
+        let sched = &c.preset_schedules["lan:6f1c"];
+        assert!(!sched.enabled);
+        assert_eq!(sched.entries.len(), 1);
+        assert_eq!(sched.entries[0].time, ScheduleTime::new(18, 30).unwrap());
+        assert_eq!(sched.entries[0].preset, 4);
+        assert_eq!(c.preset_schedules["lan:cafe"].entries.len(), 1);
     }
 }

@@ -705,4 +705,37 @@ mod tests {
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         assert_eq!(loaded.value.preset_schedules, c.preset_schedules);
     }
+
+    #[test]
+    fn bad_schedule_time_does_not_discard_the_whole_config() {
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            r#"version = 1
+
+[[camera]]
+id = "lan:6f1c"
+name = "Front gate"
+provider = "lan"
+preset = "ezviz-h8c"
+host = "192.0.2.20"
+
+[[preset_schedules."lan:6f1c".entries]]
+time = "7:00"
+preset = 1
+[[preset_schedules."lan:6f1c".entries]]
+time = "08:00"
+preset = 2
+"#,
+        )
+        .unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.backup.is_none(), "must not be treated as corrupt");
+        assert!(!loaded.read_only);
+        assert_eq!(loaded.value.camera.len(), 1);
+        let sched = &loaded.value.preset_schedules["lan:6f1c"];
+        assert_eq!(sched.entries.len(), 1);
+        assert_eq!(sched.entries[0].preset, 2);
+        assert!(s.data_dir().config().exists(), "config.toml stays in place");
+    }
 }
