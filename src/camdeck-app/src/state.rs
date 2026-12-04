@@ -746,7 +746,6 @@ pub struct AppState {
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
-    schedule_fail_seq: u64,
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
 }
@@ -803,7 +802,6 @@ impl AppState {
             update: UpdateStatus::Idle,
             preset_scheduler: crate::preset_schedule::PresetScheduler::new(),
             playback_seq: 0,
-            schedule_fail_seq: 0,
             started_at: std::time::SystemTime::now(),
         };
         s.normalize_layout();
@@ -2260,11 +2258,17 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             error,
             at,
         } => {
-            state.schedule_fail_seq = state.schedule_fail_seq.saturating_add(1);
+            // One notification per (camera, schedule entry): a failing entry would otherwise add
+            // a new row every day. A repeat replaces the older row, refreshed and unread.
+            let id = AlarmId::new(format!(
+                "preset-schedule-fail-{}-{scheduled}-{preset}",
+                device.as_str()
+            ));
+            state.notifications.alarms.retain(|a| a.id != id);
             let cam_name = state.display_name(&device);
             let detail = crate::i18n::preset_schedule_failed(preset, scheduled, &error);
             state.notifications.push(AlarmView {
-                id: AlarmId::new(format!("preset-schedule-fail-{}", state.schedule_fail_seq)),
+                id,
                 device_id: device,
                 camera_name: cam_name,
                 kind: EventKind::Other(crate::preset_schedule::EVENT_KIND.into()),
@@ -2386,6 +2390,38 @@ mod tests {
         fx.iter()
             .filter(|e| matches!(e, Effect::ScheduledGotoPreset { .. }))
             .count()
+    }
+
+    fn failed(id: &DeviceId, preset: u16, hour: u8, at: u64) -> Msg {
+        Msg::PresetScheduleFailed {
+            device: id.clone(),
+            preset,
+            scheduled: camdeck_config::model::ScheduleTime::new(hour, 0).unwrap(),
+            error: camdeck_core::error::Error::Offline { device: None },
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(at),
+        }
+    }
+
+    #[test]
+    fn repeated_schedule_failures_coalesce_per_device_and_entry() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        // The same entry failing day after day keeps one notification, refreshed and unread.
+        let _ = update(&mut st, failed(&id, 1, 7, 1_000));
+        st.notifications.mark_all_read();
+        let _ = update(&mut st, failed(&id, 1, 7, 90_000));
+        let _ = update(&mut st, failed(&id, 1, 7, 180_000));
+        assert_eq!(st.notifications.alarms.len(), 1);
+        assert_eq!(
+            st.notifications.alarms[0].at,
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(180_000)
+        );
+        assert_eq!(st.notifications.unread, 1);
+        // Another entry (different time or preset) is its own notification.
+        let _ = update(&mut st, failed(&id, 1, 17, 180_100));
+        let _ = update(&mut st, failed(&id, 2, 7, 180_200));
+        assert_eq!(st.notifications.alarms.len(), 3);
+        assert_eq!(st.notifications.unread, 3);
     }
 
     #[test]
