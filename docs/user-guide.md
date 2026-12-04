@@ -279,6 +279,11 @@ preset `#1`, `17:00` to preset `#3`).
   toggle each row on or off.
 - Schedules run only while Peeper is open. Peeper does not run missed moves retroactively at
   start-up or after sleep/resume (entries more than 3 minutes late are skipped).
+- If you move the camera yourself (arrows, zoom, a preset or a click-to-point), Peeper holds
+  that camera's schedule for 5 minutes. A move that came due in that time runs once when the
+  hold ends, if it is still within the same day and time slot; otherwise it is skipped.
+- A preset number that the camera does not have (or that is outside 1 to 255) is not sent;
+  the editor flags it and Peeper reports a failed move in the Notification Center.
 - If two enabled rows for the same camera share the same minute, the last row in the list
   wins. If a scheduled move fails (for example, the camera is offline), Peeper logs a warning
   and adds an entry to the Notification Center.

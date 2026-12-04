@@ -1,4 +1,4 @@
-# ADR-00XX: Scheduled PTZ presets
+# ADR-0029: Scheduled PTZ presets
 
 - Status: accepted
 - Date: 2026-12-04
@@ -33,24 +33,42 @@ and without requiring a background service or new workspace dependencies.
     `MAX_LATENESS_SECS` (180 s / 3 minutes) are skipped and logged instead of replaying stale
     moves. If multiple scheduled minutes for one camera are due inside a single tick within
     tolerance, only the latest fires and earlier ones are superseded.
-  - **DST spring-forward:** nonexistent local times in the skipped hour (detected via UTC
-    offset increase exceeding elapsed UTC time) are skipped and logged; real local minutes
-    after the jump fire normally.
+  - **DST spring-forward:** nonexistent local times in the skipped interval are skipped and
+    logged. The gap is derived from the actual UTC offsets before and after the jump, so a
+    60-minute and a 45-minute shift are both handled (covered by tests); real local
+    minutes after the jump fire normally.
   - **Same-minute collision:** when multiple enabled entries for one camera match the same
     `(day, HH:MM)`, the last-defined entry wins.
+  - **Manual PTZ guard:** a manual move (a pan/tilt/zoom command, a preset goto, or a
+    pointer-aim "Point" move, which is treated as manual too) holds scheduled moves for that camera for
+    `MANUAL_HOLD_SECS` (300 s / 5 minutes). A move that falls inside the hold is deferred and
+    fires once when the hold ends, but only if the camera is still in the same local day and
+    the same schedule slot; otherwise it is dropped. A schedule never overrides someone who is
+    steering the camera.
+  - **Local clock failure:** if the system clock cannot provide a local UTC offset, the
+    scheduler logs a single warning and skips the tick instead of guessing a time zone.
 - **Preset resolution & capability gating.** Cameras without `capabilities.ptz.presets` are
   never offered the schedule editor in the More menu, and runtime dispatch also refuses to
   call `goto_preset` if the capability is absent. A 1-based preset number resolves to a
   provider `PresetId` by: (1) exact token match in the camera's fetched presets (handles
-  sparse numeric tokens such as `"1"` and `"3"`), (2) 1-based positional index only when the
+  sparse numeric tokens such as `"1"` and `"3"`), or (2) 1-based positional index only when the
   camera's presets use non-numeric/opaque tokens (so a deleted numeric preset `"2"` never
-  silently aliases onto `"3"`), or (3) decimal string fallback when presets are not yet
-  cached or use numeric tokens without that number.
+  silently aliases onto `"3"`). There is no guessed fallback: a `PresetId` is never invented.
+  If the preset list is not cached yet, the runtime fetches the camera's real list first and
+  verifies the number against it. A number that cannot be resolved, or a list that cannot be
+  fetched, ends in `Msg::PresetScheduleFailed` and the camera is not moved.
 - **Wiring and failure reporting.** A lightweight 5-second tokio ticker in `Runtime` posts
   `Msg::PresetScheduleTick(now)` (with an immediate anchor tick at start-up). Due presets
   emit `Effect::ScheduledGotoPreset`, which reuses `Tiles::preset_device` and `Ptz::goto_preset`.
   Failures are logged at `warn` through `ptz_fallback::warn_failed` (no secrets, no serials,
-  no raw device IDs) and appended to the Notification Centre as an unread entry.
+  no raw device IDs) and appended to the Notification Centre as an unread entry. Notifications
+  are coalesced per (device, entry): repeated failures of the same row update one unread entry
+  instead of adding a new one every day.
+- **Config tolerance and editor validation.** A malformed time in `[preset_schedules]` drops
+  only that entry (with a warning); it never fails the whole config load. The editor rejects
+  a preset number of 0 or above 255 instead of clamping, de-duplicates weekdays, and keeps the
+  dialog open until the schedule is valid. A switched-off master flag is kept when all rows are
+  deleted.
 - **UI.** The camera tile's More menu exposes **Preset schedule** (`Lịch vị trí`) only when
   `ptz.presets` is supported, opening a floating modal (`Dialog::PresetSchedule`) kept thin
   over the unit-tested `ScheduleEditorState` view-model. Every string is in the typed EN + VI
@@ -58,9 +76,11 @@ and without requiring a background service or new workspace dependencies.
 
 ## Consequences
 
-- Schedules run only while Peeper is running (no Windows Task Scheduler or background daemon);
-  the editor and user guide state this clearly.
-- Minimised or idle windows still receive 5-second ticks on the tokio runtime; on Windows if
-  the UI thread is suspended while minimised, a boundary missed by more than 3 minutes will be
-  skipped cleanly on restore rather than causing a surprise move.
+- **Schedules run only while Peeper is open** (no Windows Task Scheduler or background
+  daemon). If the app is closed, nothing moves; times that pass in that period are not replayed
+  on the next start. The user guide and the editor hint state this.
+- Ticks are drained in `App::logic`, which eframe also calls while the window is hidden or
+  minimised, so schedules keep running in that state. If the process is suspended (sleep), a
+  boundary missed by more than 3 minutes is skipped cleanly on resume rather than causing a
+  surprise move.
 - No new crates or bridge protocol changes are required.
