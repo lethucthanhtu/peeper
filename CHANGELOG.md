@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Seamless updates (ADR-0035). Peeper checks for updates at start and every 6 hours and
+- Seamless updates (ADR-0039). Peeper checks for updates at start and every 6 hours and
   downloads a new version in the background (not in Eco mode or on a metered connection). The
   download resumes after an interruption, retries, and must match the release's SHA-256 and be a
   Peeper installer. A notice, a dot on **About** and a Windows notification say "Peeper X.Y.Z is
@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uninstall) on every pull request, not only on a release tag.
 
 ### Changed
-- Panels and dialogs now match the "A. Hearth" redesign (ADR-0033, ADR-0035) across light and dark
+- Panels and dialogs now match the "A. Hearth" redesign (ADR-0033, ADR-0040) across light and dark
   themes in Vietnamese and English:
   - **Notification Center**: 460 px panel with Bell header icon, right-aligned **Mark all read**,
     quick category filter chips (**All**, **People**, **Motion**, **System**) alongside the camera

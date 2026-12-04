@@ -1,5 +1,5 @@
 //! The update helper: a second mode of `peeper.exe` (`--apply-update`) that installs a
-//! downloaded MSI after Peeper has closed, then starts Peeper again (ADR-0035).
+//! downloaded MSI after Peeper has closed, then starts Peeper again (ADR-0039).
 //!
 //! Peeper copies its own exe to the staging folder and starts the copy detached, then quits.
 //! The copy waits for the old process and for any process still running from the install
@@ -239,7 +239,7 @@ pub trait HelperOs {
     fn sha256_file(&self, path: &Path) -> Result<String, String>;
     /// Checks the MSI's publisher signature. There is no code-signing certificate yet, so the
     /// default accepts every file; once the MSI carries an Authenticode signature, the Windows
-    /// side enforces it here with `WinVerifyTrust` (ADR-0035, "Future: signature").
+    /// side enforces it here with `WinVerifyTrust` (ADR-0039, "Future: signature").
     fn verify_signature(&self, _msi: &Path) -> Result<(), String> {
         Ok(())
     }

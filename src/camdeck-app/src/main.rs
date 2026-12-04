@@ -35,7 +35,7 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    // The update helper (ADR-0035): a copy of this exe that installs an update and starts
+    // The update helper (ADR-0039): a copy of this exe that installs an update and starts
     // Peeper again. It runs before anything else and never opens a window.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw

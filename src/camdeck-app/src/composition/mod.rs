@@ -297,7 +297,7 @@ async fn run_scheduled_goto(
 }
 
 /// Downloads `release` into `dir` with retries, sends [`Msg::UpdateProgress`] about every
-/// percent, and checks that the file is a Peeper MSI (ADR-0035). A wrong package is deleted.
+/// percent, and checks that the file is a Peeper MSI (ADR-0039). A wrong package is deleted.
 fn download_update(
     http: &dyn crate::update::Http,
     msi_api: &dyn crate::update::install::MsiApi,

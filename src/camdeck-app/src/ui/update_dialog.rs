@@ -1,4 +1,4 @@
-//! UI: the update dialog (ADR-0035, Hearth `screen=update`).
+//! UI: the update dialog (ADR-0039, Hearth `screen=update`).
 //!
 //! Release notes first, then the SHA-256 notice, a progress bar while the installer downloads, and
 //! one primary action, "Install and restart", next to "Later" and a "Skip this version" link. A

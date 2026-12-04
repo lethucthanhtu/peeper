@@ -1,4 +1,4 @@
-# ADR-0035: Background update download and seamless install
+# ADR-0039: Background update download and seamless install
 
 - Status: accepted
 - Date: 2026-12-04

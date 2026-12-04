@@ -36,7 +36,7 @@
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="Peeper" />
     </StandardDirectory>
-    <!-- Remember the install folder across upgrades (ADR-0035). The folder is saved under
+    <!-- Remember the install folder across upgrades (ADR-0039). The folder is saved under
          HKCU\Software\Peeper\InstallFolder; a later package reads it back before costing, so a
          major upgrade without INSTALLFOLDER on the command line goes to the same folder instead of
          the default. An INSTALLFOLDER given on the command line (the update helper passes it) wins.

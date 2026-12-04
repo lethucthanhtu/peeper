@@ -76,15 +76,15 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdatesConfig {
-    /// Check at start-up and every six hours (ADR-0035).
+    /// Check at start-up and every six hours (ADR-0039).
     pub auto_check: bool,
-    /// Download a found update in the background so it is ready to install (ADR-0035).
+    /// Download a found update in the background so it is ready to install (ADR-0039).
     pub auto_download: bool,
     /// Unix time of the last check that reached GitHub. Absent until one did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_check: Option<i64>,
     /// The release the user chose to skip. Automatic checks stay quiet about it and older
-    /// ones; a newer release is offered again (ADR-0035).
+    /// ones; a newer release is offered again (ADR-0039).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
 }

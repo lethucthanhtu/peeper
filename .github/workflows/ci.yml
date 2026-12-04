@@ -100,7 +100,7 @@ jobs:
 
   # Builds the MSI and runs scripts\installer-smoke.ps1 on a clean runner: install into a custom
   # folder under TEMP, plant data\, major upgrade without INSTALLFOLDER (it must stay in the
-  # custom folder and keep data\, ADR-0035), uninstall. release.yml runs the same smoke test, but
+  # custom folder and keep data\, ADR-0039), uninstall. release.yml runs the same smoke test, but
   # only on a tag; this job catches a broken installer before it reaches main. Tools come from the
   # same verified cache as the windows job; WiX is downloaded and SHA-256 checked each time.
   installer:

@@ -104,7 +104,7 @@ pub struct Banner {
 pub enum Dialog {
     Settings,
     About,
-    /// The update dialog (ADR-0035): release notes, progress, "Install and restart".
+    /// The update dialog (ADR-0039): release notes, progress, "Install and restart".
     Update,
     AddCamera,
     Import,
@@ -786,7 +786,7 @@ pub struct AppState {
     pub update: UpdateStatus,
     /// A developer build: updates are offered as a download link, never installed in place.
     pub dev_build: bool,
-    /// An automatic check is running while an update is ready to install (ADR-0035).
+    /// An automatic check is running while an update is ready to install (ADR-0039).
     recheck: bool,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
@@ -2487,7 +2487,7 @@ fn push_banner(state: &mut AppState, kind: BannerKind, text: String) {
 /// Records a finished check. A manual check shows every outcome; an automatic one only an
 /// available release and stays silent on errors. An automatic check that finds a release
 /// downloads it in the background when that is on, Eco mode is off and the connection is not
-/// metered and this is not a developer build (ADR-0035); otherwise it offers the release with
+/// metered and this is not a developer build (ADR-0039); otherwise it offers the release with
 /// a banner. An automatic check stays quiet about a release the user skipped.
 fn update_checked(
     state: &mut AppState,

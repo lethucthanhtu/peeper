@@ -1,4 +1,4 @@
-//! Which MSI may be installed, and into which folder (ADR-0035).
+//! Which MSI may be installed, and into which folder (ADR-0039).
 
 use std::path::{Path, PathBuf};
 

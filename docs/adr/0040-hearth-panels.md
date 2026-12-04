@@ -1,4 +1,4 @@
-# ADR-0035: Hearth Panels and Dialogs (Wave 4)
+# ADR-0040: Hearth Panels and Dialogs (Wave 4)
 
 - Status: Accepted
 - Date: 2026-12-04

@@ -86,7 +86,7 @@ pub(super) struct PendingLogin {
     pub(super) step: LoginStep,
 }
 
-/// Starts the detached update helper with a plan (ADR-0035).
+/// Starts the detached update helper with a plan (ADR-0039).
 pub type HelperStarter =
     Arc<dyn Fn(&crate::update::helper::Plan) -> std::io::Result<()> + Send + Sync>;
 

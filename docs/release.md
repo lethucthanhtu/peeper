@@ -85,7 +85,7 @@ Peeper's **Check for updates** reads the latest release of `lethucthanhtu/peeper
 - to be neither a draft nor a prerelease (Peeper ignores both).
 
 Peeper downloads the MSI in the background and installs it silently with "Install and restart"
-([ADR-0035](adr/0035-auto-update.md)). It refuses an MSI whose SHA-256 does not match the
+([ADR-0039](adr/0039-auto-update.md)). It refuses an MSI whose SHA-256 does not match the
 `.sha256` asset or whose UpgradeCode or product name is not Peeper's, so never change either.
 
 There are two ways to publish. Both produce the same two assets and the same kind of release.
@@ -171,7 +171,7 @@ Install the newer MSI over the old one. It is a major upgrade: Windows removes t
 files and installs the new ones in the same folder, and `data\` stays. The MSI remembers a
 custom folder in `HKCU\Software\Peeper\InstallFolder`, so an upgrade without `INSTALLFOLDER`
 stays there. Inside Peeper, **About** -> **Install and restart** does the upgrade silently and
-starts Peeper again (ADR-0035).
+starts Peeper again (ADR-0039).
 
 - Bump `version` in `Cargo.toml` for every release you hand out.
 - Reinstalling the same version is allowed and works as a repair.

@@ -8,7 +8,7 @@
 #   - the in-app update (the helper's msiexec command line, a package with a bumped version) and
 #     then a manual major upgrade without INSTALLFOLDER (bumped again) each replace the product,
 #     install the new version into the same custom folder, not the default one, and keep data\
-#     (ADR-0035)
+#     (ADR-0039)
 #   - uninstall removes the files, shortcut, entry, HKCU\Software\Peeper and the Run value
 #     HKCU\...\Run\Peeper (the app's "Start Peeper when I sign in") but keeps data\
 # It never starts peeper.exe and never touches a Peeper or CamDeck the owner already runs.
@@ -157,7 +157,7 @@ try {
         Check ((Get-Content -LiteralPath (Join-Path $data 'keep.txt') -ErrorAction SilentlyContinue) -eq 'smoke') "$What kept data\keep.txt"
     }
 
-    # 1. The in-app update: the helper's exact command line (ADR-0035), run by the absolute
+    # 1. The in-app update: the helper's exact command line (ADR-0039), run by the absolute
     # msiexec path, with INSTALLFOLDER quoted and its trailing backslash stripped.
     $helperVersion = Get-BumpedVersion $version 1
     $helperCode = New-UpgradeMsi $helperMsi $helperVersion
