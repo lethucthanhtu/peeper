@@ -200,6 +200,8 @@ pub struct SettingsView {
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
     pub updates: UpdatesConfig,
+    /// Eco mode (ADR-0034): the lowest resource use that still raises alarms.
+    pub eco: bool,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
     pub run_on_startup: bool,
@@ -444,6 +446,8 @@ pub enum Msg {
     SetAccent(AccentPref),
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
+    /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
+    SetEco(bool),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
@@ -787,6 +791,7 @@ impl AppState {
                 notifications: config.notifications.clone(),
                 gamepad: config.gamepad.clone(),
                 updates: config.updates,
+                eco: config.performance.eco,
                 run_on_startup: false,
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
@@ -844,6 +849,7 @@ impl AppState {
         c.notifications = self.settings.notifications.clone();
         c.gamepad = self.settings.gamepad.clone();
         c.updates = self.settings.updates;
+        c.performance.eco = self.settings.eco;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.live_quality = self.settings.live_quality.clone();
@@ -1500,6 +1506,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetPopupsOnTop(on_top) => {
             state.settings.popups_on_top = on_top;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetEco(on) => {
+            if state.settings.eco == on {
+                return Vec::new();
+            }
+            state.settings.eco = on;
             vec![Effect::SaveConfig]
         }
         Msg::OpenSavePreset {
@@ -3821,6 +3834,26 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let again = AppState::new(&dir, &st.to_config(), Layout::default());
         assert!(again.settings.popups_on_top);
+    }
+
+    #[test]
+    fn eco_defaults_to_off_saves_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(!st.settings.eco, "eco is opt-in");
+        assert!(!st.to_config().performance.eco);
+        let fx = update(&mut st, Msg::SetEco(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.eco);
+        assert!(st.to_config().performance.eco);
+        // Setting the same value again saves nothing.
+        assert!(update(&mut st, Msg::SetEco(true)).is_empty());
+        // The saved config loads back with eco on.
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let again = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert!(again.settings.eco);
+        let fx = update(&mut st, Msg::SetEco(false));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(!st.to_config().performance.eco);
     }
 
     #[test]
