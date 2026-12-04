@@ -52,6 +52,9 @@ pub const NO_FRAMES_AFTER: f64 = 10.0;
 /// A gap between two polls longer than this (the window was minimized, the app slept) restarts
 /// the no-frames wait instead of counting as a stall.
 const POLL_GAP: f64 = 2.0;
+/// How soon to redraw while a box glides to a new place or fades: about every frame, so the motion
+/// is smooth. Held still boxes and empty tiles ask for nothing.
+const REPAINT_WHILE_MOVING: Duration = Duration::from_millis(16);
 /// How long the app exit waits for the detection worker to end.
 const EXIT_WAIT: Duration = Duration::from_millis(500);
 
@@ -543,6 +546,14 @@ impl DetectUi {
             .as_ref()
             .map(Detector::take)
             .unwrap_or_default();
+        // How often each camera is expected to be analysed, from the speed setting and how many
+        // cameras share the budget: it sets how long boxes are held and how fast they glide.
+        let on = state
+            .cameras
+            .iter()
+            .filter(|c| mode_of(cfg, &c.id) != DetectMode::Off)
+            .count();
+        let interval = Limits::from(cfg).sample_interval(on);
         let mut msgs = Vec::new();
         for o in outcomes {
             let cam = cfg.camera(&o.id);
@@ -559,7 +570,7 @@ impl DetectUi {
                 .tracks
                 .entry(o.id.clone())
                 .or_default()
-                .update(&dets, now);
+                .update(&dets, now, interval);
             if cfg.notify {
                 for class in started {
                     if self.throttle.allow(&o.id, class, now) {
@@ -653,6 +664,11 @@ impl DetectUi {
         let now = self.now();
         let font = theme::font(theme::text::CAPTION);
         let mut strongest: Option<(Class, f32)> = None;
+        // A glide or a fade is drawn every frame; held still boxes and an empty tile cost no
+        // repaint of their own (the grid keeps its slower tick while boxes exist).
+        if tracks.moving(now) {
+            painter.ctx().request_repaint_after(REPAINT_WHILE_MOVING);
+        }
         for (d, alpha) in tracks.visible(now) {
             if strongest.is_none_or(|(_, a)| alpha > a) {
                 strongest = Some((d.class, alpha));
@@ -1101,6 +1117,7 @@ mod tests {
                 score: 0.9,
             }],
             now,
+            0.5,
         );
         assert!(d.animating());
         assert!(d.poll(&st).is_empty());
@@ -1123,6 +1140,7 @@ mod tests {
                 score: 0.6,
             }],
             now,
+            0.5,
         );
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             theme::set_mode(mode);
@@ -1830,6 +1848,73 @@ mod tests {
             changed(&id, before, after),
             Some(Msg::SetCameraDetection(m, c)) if m == id && c == after
         ));
+    }
+
+    /// How long the frame that paints camera `id` asks to wait before the next one.
+    fn repaint_delay(ctx: &egui::Context, d: &DetectUi, st: &AppState, id: &DeviceId) -> Duration {
+        let tile = rect(0.0, 0.0, 320.0, 200.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            d.paint(
+                ui.painter(),
+                &st.settings.detection,
+                id,
+                tile,
+                tile,
+                TileZoom::default(),
+            );
+        });
+        out.textures_delta.clear();
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    fn person_at(x: f32) -> Detection {
+        Detection {
+            rect: NormRect::new(x, 0.1, x + 0.2, 0.5),
+            class: Class::Person,
+            score: 0.9,
+        }
+    }
+
+    /// A gliding or fading box asks for a redraw within a frame; a box held still, or no box at
+    /// all, asks for nothing of its own.
+    #[test]
+    fn the_tile_repaints_only_while_a_box_glides_or_fades() {
+        let (st, id) = state_with(objects(), true);
+        let clock = Clock::default();
+        let mut d = clock.ui();
+        let idle = Duration::MAX;
+        // The first frames ask for an immediate repaint of their own; let them settle.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        clock.set(0.0);
+        for _ in 0..6 {
+            repaint_delay(&ctx, &d, &st, &id);
+        }
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "no boxes");
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.1)], 0.0, 0.2);
+        clock.set(0.3);
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "a held box sits still");
+        // The object moves: the box glides for one interval.
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.22)], 0.3, 0.2);
+        clock.set(0.4);
+        assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING, "gliding");
+        clock.set(0.55);
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "arrived");
+        // Past the hold (0.6 s at this speed) it fades.
+        clock.set(0.3 + 0.6 + 0.1);
+        assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING, "fading");
+        // Gone: nothing left to draw, and the grid stops its own tick too.
+        clock.set(5.0);
+        assert_eq!(repaint_delay(&ctx, &d, &st, &id), idle, "faded away");
+        d.tracks.get_mut(&id).map(|t| t.prune(5.0));
+        d.tracks.retain(|_, t| !t.is_empty());
+        assert!(!d.animating());
     }
 
     /// Every text galley painted this frame, with its on-screen rectangle.
