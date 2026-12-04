@@ -2554,7 +2554,7 @@ mod tests {
         assert!(kept.is_some_and(|s| !s.enabled && s.entries.is_empty()));
         // Enabled and empty is the default state: nothing to remember.
         let _ = update(&mut st, save(true));
-        assert!(st.settings.preset_schedules.get(id.as_str()).is_none());
+        assert!(!st.settings.preset_schedules.contains_key(id.as_str()));
     }
 
     #[test]

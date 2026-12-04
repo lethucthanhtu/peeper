@@ -1890,7 +1890,7 @@ mod preset_schedule_tests {
             .devices
             .insert(id.clone(), TileDevice::ready(dev.clone()));
         // The preset list was never fetched into the app state: the goto must verify it itself.
-        assert!(state.presets.get(&id).is_none());
+        assert!(!state.presets.contains_key(&id));
 
         let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
         let _ = update(
