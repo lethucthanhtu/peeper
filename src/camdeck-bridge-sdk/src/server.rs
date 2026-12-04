@@ -288,6 +288,12 @@ fn initialize<B: Bridge>(bridge: &B, peer: &Peer, p: &Value) -> Result<Value, Rp
     };
     let chosen = if best <= ours { best } else { ours };
 
+    // The core's log level for stderr (bp section 4): without it the per-request debug lines
+    // used up the bridge's daily log budget. An absent or unknown name keeps the default.
+    if let Some(level) = p.get("logLevel").and_then(Value::as_str) {
+        crate::log::set_level(level);
+    }
+
     // An absent or malformed list means "none" (ADR-0018); a non-string entry is skipped.
     let offered_features: Vec<&str> = p
         .get("features")
@@ -430,6 +436,31 @@ mod tests {
         assert_eq!(r["result"]["capabilities"]["snapshot"], false);
         assert_eq!(r["result"]["features"], json!(["settings"]));
         assert_eq!(c.call("features", Value::Null).await["result"], true);
+        drop(c);
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn initialize_applies_the_log_level_the_core_asks_for() {
+        use crate::log::{current_rank, set_level};
+        let (mut c, _, task) = start();
+        // An unknown name is ignored; a known one is applied.
+        c.call(
+            "initialize",
+            json!({"protocolVersions": ["1.2"], "logLevel": "debug"}),
+        )
+        .await;
+        let debug = current_rank();
+        c.call(
+            "initialize",
+            json!({"protocolVersions": ["1.2"], "logLevel": "nonsense"}),
+        )
+        .await;
+        assert_eq!(current_rank(), debug, "an unknown name changes nothing");
+        // Only this test changes the level, and it leaves the most verbose one behind so no
+        // other test in this binary loses a line.
+        assert!(set_level("debug"));
+        assert_eq!(current_rank(), debug);
         drop(c);
         task.await.unwrap();
     }
