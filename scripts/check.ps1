@@ -37,6 +37,8 @@ Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-def
 # (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck and every bridge exe).
 Invoke-Step 'build test binaries' {
     cargo build -p camdeck-bridge-testkit -p camdeck-app
+    # Separate call, as in package.ps1, so the MCP SDK's features do not leak into peeper.exe.
+    if ($LASTEXITCODE -eq 0) { cargo build -p peeper-mcp }
     foreach ($b in $bridges) {
         if ($LASTEXITCODE -ne 0) { return }
         cargo build -p $b.Crate
