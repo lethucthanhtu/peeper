@@ -246,7 +246,7 @@ pub(crate) async fn open_source(
     session: &StreamSession,
     secrets: &dyn SecretStore,
 ) -> Result<LiveSource, StreamEnd> {
-    use camdeck_core::secret::AuthSecret;
+    use camdeck_core::secret::{AuthSecret, SecretError};
     use camdeck_core::source::SourceDescriptor;
 
     let SourceDescriptor::Rtsp {
@@ -257,14 +257,17 @@ pub(crate) async fn open_source(
     };
     let (user, secret) = match auth {
         None => (None, None),
-        Some(a) => {
-            let secret = match &a.secret {
-                AuthSecret::Ephemeral(s) => s.clone(),
+        Some(a) => match &a.secret {
+            AuthSecret::Ephemeral(s) => (a.username.clone(), Some(s.clone())),
+            AuthSecret::Ref(r) => match secrets.get(r) {
+                Ok(s) => (a.username.clone(), Some(s)),
+                // A LAN camera may have no password (ADR-0007, as camdeck_media::secret):
+                // connect without credentials and let the camera answer.
+                Err(SecretError::NotFound) if r.as_str().starts_with("lan/") => (None, None),
                 // A secret the vault no longer has is a credential problem, not a network one.
-                AuthSecret::Ref(r) => secrets.get(r).map_err(|_| StreamEnd::AuthFailed)?,
-            };
-            (a.username.clone(), Some(secret))
-        }
+                Err(_) => return Err(StreamEnd::AuthFailed),
+            },
+        },
     };
     open_rtsp(
         url.as_url().clone(),
@@ -725,17 +728,35 @@ mod tests {
             Some(StreamEnd::Unsupported)
         );
 
+        let with_ref = |url: &Url, r: CredentialRef| {
+            let mut session = rtsp_session(url);
+            if let SourceDescriptor::Rtsp { auth, .. } = &mut session.source {
+                *auth = Some(RtspAuth {
+                    username: Some("admin".into()),
+                    secret: camdeck_core::secret::AuthSecret::Ref(r),
+                });
+            }
+            session
+        };
+        // A bridge secret the vault no longer has is a credential problem.
         let url = Url::parse("rtsp://127.0.0.1:9/live").unwrap();
-        let mut session = rtsp_session(&url);
-        if let SourceDescriptor::Rtsp { auth, .. } = &mut session.source {
-            *auth = Some(RtspAuth {
-                username: Some("admin".into()),
-                secret: camdeck_core::secret::AuthSecret::Ref(CredentialRef::lan("gone")),
-            });
-        }
         assert_eq!(
-            open_source(&session, &secrets).await.err(),
+            open_source(
+                &with_ref(&url, CredentialRef::bridge("b", "acc", "pass")),
+                &secrets
+            )
+            .await
+            .err(),
             Some(StreamEnd::AuthFailed)
+        );
+        // A LAN camera may have no password (ADR-0007): the stream connects without
+        // credentials, so the server's own answer decides.
+        let url = refuse_with("404 Not Found").await;
+        assert_eq!(
+            open_source(&with_ref(&url, CredentialRef::lan("none")), &secrets)
+                .await
+                .err(),
+            Some(StreamEnd::Offline)
         );
     }
 }
