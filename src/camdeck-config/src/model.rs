@@ -39,6 +39,9 @@ pub struct Config {
     /// Per-camera live quality: `device_id -> quality`. Absent means `Auto`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub live_quality: BTreeMap<String, LiveQuality>,
+    /// Per-camera scheduled PTZ presets: `device_id -> schedule`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
 }
 
 impl Default for Config {
@@ -58,6 +61,7 @@ impl Default for Config {
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
             live_quality: BTreeMap::new(),
+            preset_schedules: BTreeMap::new(),
         }
     }
 }
@@ -396,6 +400,172 @@ impl DndSchedule {
         } else {
             // Wraps past midnight (e.g. 22:00 to 07:00)
             current >= start || current < end
+        }
+    }
+}
+
+/// Day of the week for a scheduled PTZ preset, in local time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Weekday {
+    /// Monday through Sunday in display order.
+    pub const ALL: [Weekday; 7] = [
+        Weekday::Mon,
+        Weekday::Tue,
+        Weekday::Wed,
+        Weekday::Thu,
+        Weekday::Fri,
+        Weekday::Sat,
+        Weekday::Sun,
+    ];
+
+    /// Converts a `time::Weekday` into a config [`Weekday`].
+    pub fn from_time(day: time::Weekday) -> Self {
+        match day {
+            time::Weekday::Monday => Weekday::Mon,
+            time::Weekday::Tuesday => Weekday::Tue,
+            time::Weekday::Wednesday => Weekday::Wed,
+            time::Weekday::Thursday => Weekday::Thu,
+            time::Weekday::Friday => Weekday::Fri,
+            time::Weekday::Saturday => Weekday::Sat,
+            time::Weekday::Sunday => Weekday::Sun,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_all_days() -> Vec<Weekday> {
+    Weekday::ALL.to_vec()
+}
+
+fn default_preset_number() -> u16 {
+    1
+}
+
+/// Local wall-clock time (`HH:MM`, 24-hour, `00:00`..=`23:59`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScheduleTime {
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl ScheduleTime {
+    pub fn new(hour: u8, minute: u8) -> Option<Self> {
+        (hour < 24 && minute < 60).then_some(ScheduleTime { hour, minute })
+    }
+
+    /// Strict `"HH:MM"` parser used by TOML deserialisation (`00:00`..=`23:59`).
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        let (h, m) = s.split_once(':')?;
+        if h.len() != 2
+            || m.len() != 2
+            || !h.bytes().all(|b| b.is_ascii_digit())
+            || !m.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let hour = h.parse::<u8>().ok()?;
+        let minute = m.parse::<u8>().ok()?;
+        Self::new(hour, minute)
+    }
+
+    /// Relaxed `"H:MM"` or `"HH:MM"` parser for user text input in the schedule editor.
+    pub fn parse_input(s: &str) -> Option<Self> {
+        let s = s.trim();
+        let (h, m) = s.split_once(':')?;
+        if !(1..=2).contains(&h.len())
+            || m.len() != 2
+            || !h.bytes().all(|b| b.is_ascii_digit())
+            || !m.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let hour = h.parse::<u8>().ok()?;
+        let minute = m.parse::<u8>().ok()?;
+        Self::new(hour, minute)
+    }
+
+    pub fn minutes_since_midnight(self) -> u16 {
+        u16::from(self.hour) * 60 + u16::from(self.minute)
+    }
+}
+
+impl std::fmt::Display for ScheduleTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:02}:{:02}", self.hour, self.minute)
+    }
+}
+
+impl Serialize for ScheduleTime {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for ScheduleTime {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(d)?;
+        ScheduleTime::parse(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!("time must be HH:MM (00:00..=23:59), got {raw:?}"))
+        })
+    }
+}
+
+/// One scheduled PTZ preset rule for a camera.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PresetScheduleEntry {
+    pub time: ScheduleTime,
+    /// Local days of the week on which this entry fires. Defaults to every day.
+    #[serde(default = "default_all_days")]
+    pub days: Vec<Weekday>,
+    /// 1-based preset number (e.g. `1`, `2`, `3`).
+    #[serde(default = "default_preset_number")]
+    pub preset: u16,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for PresetScheduleEntry {
+    fn default() -> Self {
+        PresetScheduleEntry {
+            time: ScheduleTime { hour: 7, minute: 0 },
+            days: default_all_days(),
+            preset: default_preset_number(),
+            enabled: true,
+        }
+    }
+}
+
+/// Per-camera preset schedule: a master enable flag and ordered schedule entries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraPresetSchedule {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub entries: Vec<PresetScheduleEntry>,
+}
+
+impl Default for CameraPresetSchedule {
+    fn default() -> Self {
+        CameraPresetSchedule {
+            enabled: true,
+            entries: Vec::new(),
         }
     }
 }
@@ -744,5 +914,93 @@ kinds = [\"person\"]
         n.set_kind_enabled("person", true);
         assert!(n.kind_enabled("person"));
         assert_eq!(n.off_kinds, vec!["online".to_string(), "pet".to_string()]);
+    }
+
+    #[test]
+    fn schedule_time_parses_and_validates() {
+        assert_eq!(
+            ScheduleTime::parse("00:00"),
+            Some(ScheduleTime { hour: 0, minute: 0 })
+        );
+        assert_eq!(
+            ScheduleTime::parse("07:05"),
+            Some(ScheduleTime { hour: 7, minute: 5 })
+        );
+        assert_eq!(
+            ScheduleTime::parse("23:59"),
+            Some(ScheduleTime {
+                hour: 23,
+                minute: 59
+            })
+        );
+        assert_eq!(ScheduleTime::parse("7:00"), None);
+        assert_eq!(
+            ScheduleTime::parse_input("7:00"),
+            Some(ScheduleTime { hour: 7, minute: 0 })
+        );
+        assert_eq!(ScheduleTime::parse("24:00"), None);
+        assert_eq!(ScheduleTime::parse("12:60"), None);
+        assert_eq!(ScheduleTime::parse("07:5"), None);
+        assert_eq!(ScheduleTime::parse("7am"), None);
+        assert_eq!(
+            ScheduleTime { hour: 7, minute: 5 }.minutes_since_midnight(),
+            425
+        );
+        assert_eq!(ScheduleTime { hour: 7, minute: 5 }.to_string(), "07:05");
+    }
+
+    #[test]
+    fn preset_schedules_default_and_round_trip() {
+        let old: Config = toml::from_str("version = 1\n").unwrap();
+        assert!(old.preset_schedules.is_empty());
+
+        let mut c = Config::default();
+        c.preset_schedules.insert(
+            "lan:6f1c".into(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(7, 0).unwrap(),
+                        days: Weekday::ALL.to_vec(),
+                        preset: 1,
+                        enabled: true,
+                    },
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(17, 30).unwrap(),
+                        days: vec![Weekday::Mon, Weekday::Wed, Weekday::Fri],
+                        preset: 3,
+                        enabled: false,
+                    },
+                ],
+            },
+        );
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("time = \"07:00\""), "{text}");
+        assert!(text.contains("time = \"17:30\""), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.preset_schedules, c.preset_schedules);
+
+        // Minimal entry omits days and enabled: both default to every day and true.
+        let minimal: Config = toml::from_str(
+            "[preset_schedules.\"lan:6f1c\"]\n\
+             [[preset_schedules.\"lan:6f1c\".entries]]\n\
+             time = \"08:15\"\n\
+             preset = 2\n",
+        )
+        .unwrap();
+        let sched = &minimal.preset_schedules["lan:6f1c"];
+        assert!(sched.enabled);
+        assert_eq!(sched.entries.len(), 1);
+        assert_eq!(sched.entries[0].time, ScheduleTime::new(8, 15).unwrap());
+        assert_eq!(sched.entries[0].days, Weekday::ALL.to_vec());
+        assert_eq!(sched.entries[0].preset, 2);
+        assert!(sched.entries[0].enabled);
+
+        // Invalid time is rejected.
+        let bad = toml::from_str::<Config>(
+            "[[preset_schedules.\"lan:6f1c\".entries]]\ntime = \"25:00\"\npreset = 1\n",
+        );
+        assert!(bad.is_err());
     }
 }

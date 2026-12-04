@@ -651,4 +651,58 @@ mod tests {
         s.save_config(&Config::default()).unwrap();
         assert!(s.load_config().value.live_quality.is_empty());
     }
+
+    #[test]
+    fn preset_schedules_roundtrip_and_old_config_loads_unchanged() {
+        use crate::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime, Weekday};
+
+        let (_t, s) = store();
+        // Existing pre-schedule config.toml loads with zero warnings and empty schedules.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1\n\n\
+             [[camera]]\n\
+             id = \"lan:6f1c\"\n\
+             name = \"Front gate\"\n\
+             provider = \"lan\"\n\
+             preset = \"ezviz-h8c\"\n\
+             host = \"192.0.2.20\"\n\n\
+             [media]\n\
+             decode = \"auto\"\n",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert!(old.backup.is_none());
+        assert!(!old.read_only);
+        assert_eq!(old.value.camera.len(), 1);
+        assert!(old.value.preset_schedules.is_empty());
+
+        // Saving and reloading a schedule produces zero warnings and exact equality.
+        let mut c = old.value;
+        c.preset_schedules.insert(
+            "lan:6f1c".into(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(7, 0).unwrap(),
+                        days: Weekday::ALL.to_vec(),
+                        preset: 1,
+                        enabled: true,
+                    },
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(17, 0).unwrap(),
+                        days: vec![Weekday::Sat, Weekday::Sun],
+                        preset: 3,
+                        enabled: true,
+                    },
+                ],
+            },
+        );
+        s.save_config(&c).unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.value.preset_schedules, c.preset_schedules);
+    }
 }
