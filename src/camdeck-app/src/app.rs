@@ -62,6 +62,8 @@ impl CamDeckApp {
         exe_dir: PathBuf,
     ) -> CamDeckApp {
         let bridge_states = rt.bridge_states();
+        rt.eco
+            .store(state.settings.eco, std::sync::atomic::Ordering::Relaxed);
         CamDeckApp {
             state,
             rt,
@@ -160,6 +162,10 @@ impl CamDeckApp {
         }
         self.rt
             .set_schedules_active(self.state.has_enabled_preset_schedule());
+        self.rt.eco.store(
+            self.state.settings.eco,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 }
 
@@ -265,6 +271,19 @@ mod tests {
         let rt = runtime(tokio, home);
         let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
         CamDeckApp::new(state, rt, None, None, None, home.to_path_buf())
+    }
+
+    #[test]
+    fn the_shared_eco_flag_follows_the_setting_live() {
+        use std::sync::atomic::Ordering;
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app(&tokio, home.path());
+        assert!(!app.rt.eco.load(Ordering::Relaxed));
+        app.dispatch(vec![Msg::SetEco(true)]);
+        assert!(app.rt.eco.load(Ordering::Relaxed));
+        app.dispatch(vec![Msg::SetEco(false)]);
+        assert!(!app.rt.eco.load(Ordering::Relaxed));
     }
 
     #[test]

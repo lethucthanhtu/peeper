@@ -193,7 +193,12 @@ fn run(
             let wake = ctx.clone();
             shell.set_wake(Box::new(move || wake.request_repaint()));
             let repaint = ctx.clone();
-            rt.repaint = Arc::new(move || repaint.request_repaint());
+            let eco_repaint = ctx.clone();
+            rt.repaint = camdeck_app::eco::throttled(
+                rt.eco.clone(),
+                move || repaint.request_repaint(),
+                move |wait| eco_repaint.request_repaint_after(wait),
+            );
             let toast_repaint = ctx.clone();
             camdeck_app::notify_toast::set_wake_fn(Box::new(move || {
                 toast_repaint.request_repaint()
