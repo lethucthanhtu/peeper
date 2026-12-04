@@ -40,6 +40,77 @@ pub fn active(cfg: &DetectionConfig) -> bool {
     cfg.enabled && cfg.cameras.values().any(|c| c.mode != DetectMode::Off)
 }
 
+/// Seconds after detection is on without a single analysed frame before it counts as stuck.
+pub const NO_FRAMES_AFTER: f64 = 10.0;
+
+/// Whether local detection is producing results, and if not, why. Shown in Settings; a stuck
+/// state is also logged once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    /// The master switch is off.
+    #[default]
+    Off,
+    /// On, but every camera is set to Off, so nothing is analysed.
+    NoCamera,
+    /// The worker thread could not be started.
+    WorkerFailed,
+    /// Waiting for the first frame.
+    Starting,
+    Running,
+    /// On for a while, yet no frame has been analysed.
+    NoFrames,
+    ModelMissing,
+    ModelFailed(String),
+}
+
+/// The pure decision behind [`DetectUi::status`]. `waited` is how long detection has been on.
+pub fn status(
+    cfg: &DetectionConfig,
+    spawn_failed: bool,
+    model: &ModelState,
+    analysed: u64,
+    waited: f64,
+) -> Status {
+    if !cfg.enabled {
+        Status::Off
+    } else if !active(cfg) {
+        Status::NoCamera
+    } else if spawn_failed {
+        Status::WorkerFailed
+    } else if let ModelState::Unavailable(e) = model {
+        match e {
+            LoadError::Missing => Status::ModelMissing,
+            LoadError::Failed(m) => Status::ModelFailed(m.clone()),
+        }
+    } else if analysed > 0 {
+        Status::Running
+    } else if waited > NO_FRAMES_AFTER {
+        Status::NoFrames
+    } else {
+        Status::Starting
+    }
+}
+
+impl Status {
+    /// Whether the user should do something: worth a warning colour in Settings.
+    pub fn is_problem(&self) -> bool {
+        !matches!(self, Status::Off | Status::Starting | Status::Running)
+    }
+
+    pub fn text(&self) -> &'static str {
+        i18n::t(match self {
+            Status::Off => Key::DetectStatusOff,
+            Status::NoCamera => Key::DetectStatusNoCamera,
+            Status::WorkerFailed => Key::DetectStatusWorkerFailed,
+            Status::Starting => Key::DetectStatusStarting,
+            Status::Running => Key::DetectStatusRunning,
+            Status::NoFrames => Key::DetectStatusNoFrames,
+            Status::ModelMissing => Key::DetectModelMissing,
+            Status::ModelFailed(_) => Key::DetectModelFailed,
+        })
+    }
+}
+
 /// The mode a camera runs in now: Off while local detection is disabled.
 pub fn mode_of(cfg: &DetectionConfig, id: &DeviceId) -> DetectMode {
     if cfg.enabled {
@@ -170,6 +241,10 @@ pub struct DetectUi {
     throttle: Throttle,
     start: Instant,
     seq: u64,
+    /// When detection last became active, in `now()` seconds.
+    active_since: Option<f64>,
+    /// The last status written to the log, so each stuck state is logged once.
+    logged: Status,
 }
 
 impl Default for DetectUi {
@@ -181,6 +256,8 @@ impl Default for DetectUi {
             throttle: Throttle::default(),
             start: Instant::now(),
             seq: 0,
+            active_since: None,
+            logged: Status::Off,
         }
     }
 }
@@ -209,6 +286,33 @@ impl DetectUi {
             .as_ref()
             .map(Detector::model_state)
             .unwrap_or_default()
+    }
+
+    /// Why detection is or is not producing results right now.
+    pub fn status(&self, cfg: &DetectionConfig) -> Status {
+        let waited = self.active_since.map_or(0.0, |t| self.now() - t);
+        let analysed = self.detector.as_ref().map_or(0, |d| d.stats().analysed);
+        status(
+            cfg,
+            self.spawn_failed,
+            &self.model_state(),
+            analysed,
+            waited,
+        )
+    }
+
+    /// The reason camera `id` shows no results although it is switched on, for its tile badge.
+    /// Only what the tile can act on: a dead worker, or an Objects camera without the model.
+    pub fn tile_problem(&self, cfg: &DetectionConfig, id: &DeviceId) -> Option<Key> {
+        let mode = mode_of(cfg, id);
+        if mode == DetectMode::Off {
+            return None;
+        }
+        if self.spawn_failed {
+            return Some(Key::DetectTileWorkerFailed);
+        }
+        let model_down = matches!(self.model_state(), ModelState::Unavailable(_));
+        (mode == DetectMode::Objects && model_down).then_some(Key::DetectTileModel)
     }
 
     /// Offers a decoded frame of camera `id`. Frames of cameras in Off mode, and frames the
@@ -249,8 +353,14 @@ impl DetectUi {
             self.detector = None;
             self.spawn_failed = false;
             self.tracks.clear();
+            self.active_since = None;
+            self.log_status(&self.status(cfg));
             return Vec::new();
         }
+        if self.active_since.is_none() {
+            self.active_since = Some(self.now());
+        }
+        self.log_status(&self.status(cfg));
         let outcomes = self
             .detector
             .as_ref()
@@ -287,6 +397,25 @@ impl DetectUi {
             mode_of(cfg, id) != DetectMode::Off && !t.is_empty()
         });
         msgs
+    }
+
+    /// Warns once when detection is on but cannot work. Model and worker start failures are
+    /// already logged with their cause where they happen.
+    fn log_status(&mut self, now: &Status) {
+        if *now == self.logged {
+            return;
+        }
+        match now {
+            Status::NoCamera => tracing::warn!(
+                "local detection is on but no camera is set to Motion or Objects; nothing is analysed"
+            ),
+            Status::NoFrames => tracing::warn!(
+                seconds = NO_FRAMES_AFTER,
+                "local detection is on but no frame was analysed; the cameras set to Motion or Objects may be off screen or minimized"
+            ),
+            _ => {}
+        }
+        self.logged = now.clone();
     }
 
     fn alarm(&mut self, id: &DeviceId, class: Class) -> Msg {
@@ -326,10 +455,13 @@ impl DetectUi {
         video_rect: Rect,
         zoom: TileZoom,
     ) {
+        let p = theme::palette();
+        if let Some(key) = self.tile_problem(cfg, id) {
+            paint_badge(painter, tile, i18n::t(key), p.warning, 1.0);
+        }
         let Some(tracks) = self.tracks.get(id) else {
             return;
         };
-        let p = theme::palette();
         let now = self.now();
         let font = theme::font(theme::text::CAPTION);
         let mut strongest: Option<(Class, f32)> = None;
@@ -381,8 +513,15 @@ pub fn paint_alarm(painter: &egui::Painter, state: &AppState, id: &DeviceId, til
     let p = theme::palette();
     let color = alarm_color(p, kind).gamma_multiply(alpha);
     painter.rect_stroke(tile, 4.0, Stroke::new(3.0, color), StrokeKind::Inside);
+    paint_badge(painter, tile, i18n::event_kind_label(kind), color, alpha);
+    true
+}
+
+/// A small label under the tile's name bar, outlined in `color`.
+fn paint_badge(painter: &egui::Painter, tile: Rect, text: &str, color: egui::Color32, alpha: f32) {
+    let p = theme::palette();
     let font = theme::font(theme::text::CAPTION);
-    let galley = painter.layout_no_wrap(i18n::event_kind_label(kind).to_owned(), font, p.white);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, p.white);
     let pad = egui::vec2(6.0, 2.0);
     let at = egui::pos2(
         tile.left() + theme::space::SM,
@@ -397,7 +536,6 @@ pub fn paint_alarm(painter: &egui::Painter, state: &AppState, id: &DeviceId, til
         StrokeKind::Inside,
     );
     painter.galley(bg.min + pad, galley, p.white.gamma_multiply(alpha));
-    true
 }
 
 /// The Detection section of a tile's More menu: mode, then the classes for Objects.
@@ -423,9 +561,9 @@ pub fn menu_section(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<M
 }
 
 /// The "Local detection" section of Settings: the global switch, limits, motion sensitivity,
-/// border and notifications. `model` is the worker's model state, shown as a short status.
-/// The Settings pane already shows the section title, so this draws no heading of its own.
-pub fn settings_section(ui: &mut egui::Ui, state: &AppState, model: &ModelState) -> Vec<Msg> {
+/// border and notifications. `status` says whether detection works, and why not. The Settings
+/// pane already shows the section title, so this draws no heading of its own.
+pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) -> Vec<Msg> {
     let p = theme::palette();
     let saved = &state.settings.detection;
     let mut cfg = saved.clone();
@@ -475,23 +613,50 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, model: &ModelState)
         });
     });
     ui.add_space(theme::space::SM);
-    caption(ui, model_text(model));
-    caption(ui, i18n::t(Key::DetectPerCameraHint));
-    if cfg != *saved {
-        vec![Msg::SetDetectionConfig(cfg)]
-    } else {
-        Vec::new()
+    let mut msgs = Vec::new();
+    if *status != Status::Off {
+        let color = if status.is_problem() {
+            p.warning
+        } else {
+            p.text_muted
+        };
+        ui.label(
+            egui::RichText::new(status.text())
+                .font(theme::font(theme::text::CAPTION))
+                .color(color),
+        );
+        if let Status::ModelFailed(why) = status {
+            caption(ui, why);
+        }
     }
+    caption(ui, i18n::t(Key::DetectPerCameraHint));
+    if *status == Status::NoCamera {
+        ui.add_space(theme::space::SM);
+        let label = i18n::t(Key::DetectAllCameras);
+        if ui
+            .add(theme::button(theme::ButtonKind::Secondary, label))
+            .clicked()
+        {
+            msgs.extend(all_cameras(state));
+        }
+    }
+    if cfg != *saved {
+        msgs.push(Msg::SetDetectionConfig(cfg));
+    }
+    msgs
 }
 
-/// The status line for the model.
-pub fn model_text(model: &ModelState) -> &'static str {
-    i18n::t(match model {
-        ModelState::Idle => Key::DetectModelIdle,
-        ModelState::Ready => Key::DetectModelReady,
-        ModelState::Unavailable(LoadError::Missing) => Key::DetectModelMissing,
-        ModelState::Unavailable(LoadError::Failed(_)) => Key::DetectModelFailed,
-    })
+/// Sets every camera to Objects: the one-click way out of "on, but no camera uses it".
+fn all_cameras(state: &AppState) -> Vec<Msg> {
+    let on = CameraDetection {
+        mode: DetectMode::Objects,
+        ..CameraDetection::default()
+    };
+    state
+        .cameras
+        .iter()
+        .map(|c| Msg::SetCameraDetection(c.id.clone(), on))
+        .collect()
 }
 
 fn changed(id: &DeviceId, before: CameraDetection, after: CameraDetection) -> Option<Msg> {
@@ -683,7 +848,7 @@ mod tests {
             theme::set_mode(mode);
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
                 assert!(menu_section(ui, &st, &id).is_empty());
-                assert!(settings_section(ui, &st, &ModelState::Ready).is_empty());
+                assert!(settings_section(ui, &st, &Status::Running).is_empty());
                 let tile = rect(0.0, 0.0, 320.0, 200.0);
                 d.paint(
                     ui.painter(),
@@ -702,18 +867,167 @@ mod tests {
         theme::set_mode(ThemeMode::Dark);
     }
 
+    fn cfg_with(enabled: bool, mode: DetectMode) -> DetectionConfig {
+        let mut c = DetectionConfig {
+            enabled,
+            ..DetectionConfig::default()
+        };
+        c.set_camera(
+            &DeviceId::lan("a"),
+            CameraDetection {
+                mode,
+                ..CameraDetection::default()
+            },
+        );
+        c
+    }
+
+    /// The owner's report: the global switch is on, no camera has a mode, and nothing happens
+    /// and nothing says why.
     #[test]
-    fn the_model_status_names_each_state() {
+    fn switched_on_without_a_camera_is_reported_as_such() {
+        let idle = ModelState::Idle;
+        let no_camera = cfg_with(true, DetectMode::Off);
+        let s = status(&no_camera, false, &idle, 0, 0.0);
+        assert_eq!(s, Status::NoCamera);
+        assert!(s.is_problem());
+        assert_eq!(
+            status(&cfg_with(false, DetectMode::Objects), false, &idle, 0, 0.0),
+            Status::Off
+        );
+    }
+
+    #[test]
+    fn status_follows_the_worker_and_the_model() {
+        let c = cfg_with(true, DetectMode::Objects);
+        let st = |m: &ModelState, n, w| status(&c, false, m, n, w);
+        assert_eq!(st(&ModelState::Idle, 0, 1.0), Status::Starting);
+        assert_eq!(
+            st(&ModelState::Idle, 0, NO_FRAMES_AFTER + 1.0),
+            Status::NoFrames
+        );
+        assert_eq!(st(&ModelState::Ready, 3, 99.0), Status::Running);
         let missing = ModelState::Unavailable(LoadError::Missing);
+        assert_eq!(st(&missing, 0, 0.0), Status::ModelMissing);
         let failed = ModelState::Unavailable(LoadError::Failed("bad".into()));
-        let texts = [
-            model_text(&ModelState::Idle),
-            model_text(&ModelState::Ready),
-            model_text(&missing),
-            model_text(&failed),
+        assert_eq!(st(&failed, 5, 0.0), Status::ModelFailed("bad".into()));
+        assert_eq!(
+            status(&c, true, &ModelState::Idle, 0, 0.0),
+            Status::WorkerFailed
+        );
+        assert!(!Status::Running.is_problem() && !Status::Starting.is_problem());
+        assert!(Status::NoFrames.is_problem() && Status::ModelMissing.is_problem());
+    }
+
+    #[test]
+    fn each_status_has_its_own_text() {
+        let all = [
+            Status::Off,
+            Status::NoCamera,
+            Status::WorkerFailed,
+            Status::Starting,
+            Status::Running,
+            Status::NoFrames,
+            Status::ModelMissing,
+            Status::ModelFailed(String::new()),
         ];
-        for (i, a) in texts.iter().enumerate() {
-            assert!(texts[i + 1..].iter().all(|b| b != a), "{a}");
+        for (i, a) in all.iter().enumerate() {
+            assert!(!a.text().is_empty());
+            assert!(all[i + 1..].iter().all(|b| b.text() != a.text()), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn polling_an_idle_switch_logs_the_status_once() {
+        let (mut st, id) = state_with(CameraDetection::default(), true);
+        let mut d = DetectUi::default();
+        assert_eq!(d.logged, Status::Off);
+        d.poll(&st);
+        assert_eq!(d.status(&st.settings.detection), Status::NoCamera);
+        assert_eq!(d.logged, Status::NoCamera);
+        // Switching a camera on clears the problem; switching it off again logs afresh.
+        st.settings.detection.set_camera(&id, objects());
+        d.poll(&st);
+        assert_eq!(d.logged, Status::Starting);
+        assert_eq!(d.status(&st.settings.detection), Status::Starting);
+    }
+
+    #[test]
+    fn a_missing_model_shows_on_objects_tiles_only() {
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let c = DeviceId::lan("c");
+        let mut cfg = DetectionConfig {
+            enabled: true,
+            ..DetectionConfig::default()
+        };
+        cfg.set_camera(&a, objects());
+        cfg.set_camera(
+            &b,
+            CameraDetection {
+                mode: DetectMode::Motion,
+                ..CameraDetection::default()
+            },
+        );
+        let mut d = DetectUi::default();
+        assert_eq!(d.tile_problem(&cfg, &a), None, "nothing known yet");
+        let mut det = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
+        let pool = camdeck_core::frame::BufPool::new(2);
+        let (v, stride) = crate::detect::testutil::solid(64, 32, [9, 9, 9]);
+        let mut data = pool.get(v.len());
+        data.copy_from_slice(&v);
+        let frame = DecodedFrame {
+            seq: 0,
+            width: 64,
+            height: 32,
+            stride: stride as u32,
+            data,
+        };
+        let lim = Limits::from(&cfg);
+        assert!(det.offer(&a, frame, DetectMode::Objects, 0.5, &lim, 0.0));
+        for _ in 0..500 {
+            if !det.take().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        d.detector = Some(det);
+        assert_eq!(d.tile_problem(&cfg, &a), Some(Key::DetectTileModel));
+        assert_eq!(d.tile_problem(&cfg, &b), None, "motion needs no model");
+        assert_eq!(d.tile_problem(&cfg, &c), None, "camera is off");
+        cfg.enabled = false;
+        assert_eq!(d.tile_problem(&cfg, &a), None, "switch is off");
+        d.spawn_failed = true;
+        cfg.enabled = true;
+        assert_eq!(d.tile_problem(&cfg, &b), Some(Key::DetectTileWorkerFailed));
+    }
+
+    #[test]
+    fn the_one_click_fix_sets_every_camera_to_objects() {
+        let (st, id) = state_with(CameraDetection::default(), true);
+        let msgs = all_cameras(&st);
+        assert_eq!(msgs.len(), st.cameras.len());
+        assert!(matches!(
+            &msgs[0],
+            Msg::SetCameraDetection(m, c) if *m == id && c.mode == DetectMode::Objects
+        ));
+    }
+
+    #[test]
+    fn the_settings_page_shows_every_status_without_changing_anything() {
+        let (st, _) = state_with(CameraDetection::default(), true);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for s in [
+            Status::Off,
+            Status::NoCamera,
+            Status::Starting,
+            Status::NoFrames,
+            Status::ModelFailed("bad".into()),
+        ] {
+            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                assert!(settings_section(ui, &st, &s).is_empty(), "{s:?}");
+            });
         }
     }
 

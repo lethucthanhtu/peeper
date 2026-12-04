@@ -306,11 +306,22 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectSensitivity => "Độ nhạy chuyển động",
         Key::DetectBorder => "Tô viền ô camera",
         Key::DetectNotify => "Thêm nhận diện vào thông báo",
-        Key::DetectModelReady => "Đã nạp mô hình.",
-        Key::DetectModelIdle => "Mô hình sẽ nạp khi có camera bật chế độ Vật thể.",
+        Key::DetectStatusOff => "Nhận diện cục bộ đang tắt.",
+        Key::DetectStatusNoCamera => {
+            "Đã bật nhận diện nhưng chưa có camera nào dùng. Hãy đặt một camera sang Chuyển động hoặc Vật thể."
+        }
+        Key::DetectStatusWorkerFailed => "Không khởi động được nhận diện; xem nhật ký.",
+        Key::DetectStatusStarting => "Đang chờ hình đầu tiên.",
+        Key::DetectStatusRunning => "Nhận diện đang chạy.",
+        Key::DetectStatusNoFrames => {
+            "Chưa phân tích được hình nào. Camera đặt Chuyển động hoặc Vật thể phải đang hiện trong lưới."
+        }
         Key::DetectModelMissing => "Thiếu tệp mô hình; hãy cài lại Peeper.",
         Key::DetectModelFailed => "Không nạp được mô hình.",
         Key::DetectPerCameraHint => "Chọn chế độ cho từng camera trong menu Thêm của camera.",
+        Key::DetectAllCameras => "Bật Vật thể cho mọi camera",
+        Key::DetectTileModel => "Nhận diện: thiếu mô hình",
+        Key::DetectTileWorkerFailed => "Không khởi động được nhận diện",
         Key::PadNone => "Chưa thấy tay cầm nào",
         Key::PadKindXbox => "Kiểu Xbox",
         Key::PadKindPlayStation => "Kiểu PlayStation",

@@ -128,8 +128,8 @@ pub struct SettingsState {
     focus_first: bool,
     record: RecordDirField,
     pub pad: super::pad_settings::PadPanel,
-    /// The detection model's state, copied from the grid each frame.
-    pub detect_model: crate::detect::worker::ModelState,
+    /// Whether local detection works, copied from the grid each frame.
+    pub detect_status: super::detect_overlay::Status,
 }
 
 /// The recording folder field: same rules as the snapshot folder.
@@ -363,7 +363,7 @@ pub fn show_body(
                                     msgs.extend(super::detect_overlay::settings_section(
                                         ui,
                                         state,
-                                        &mem.detect_model,
+                                        &mem.detect_status,
                                     ));
                                 }
                                 SettingsSection::Startup => {

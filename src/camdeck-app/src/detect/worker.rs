@@ -635,6 +635,40 @@ mod tests {
         assert_eq!(d.model_state(), ModelState::Unavailable(LoadError::Missing));
     }
 
+    /// The path the app takes: `file_loader` finds the shipped file, the worker loads it and
+    /// analyses a frame. Skips when no model file is installed, so a bare checkout still passes.
+    #[test]
+    fn the_shipped_model_loads_and_analyses_on_the_worker_when_present() {
+        if model::find().is_none() {
+            eprintln!("skipped: no model file");
+            return;
+        }
+        let pool = BufPool::new(2);
+        let mut d = Detector::spawn(file_loader()).unwrap();
+        let id = DeviceId::new("cam");
+        assert!(d.offer(
+            &id,
+            frame(&pool, [90, 120, 140]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 20.0),
+            0.0
+        ));
+        // Loading the network takes seconds in a debug build.
+        let mut got = Vec::new();
+        for _ in 0..3000 {
+            got.extend(d.take());
+            if !got.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(got.len(), 1, "the frame was analysed");
+        assert!(got[0].detections.is_empty(), "a flat picture holds nothing");
+        assert_eq!(d.model_state(), ModelState::Ready);
+        assert_eq!(d.stats().analysed, 1);
+    }
+
     #[test]
     fn a_failing_model_is_disabled() {
         struct Broken;

@@ -310,11 +310,22 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectSensitivity => "Motion sensitivity",
         Key::DetectBorder => "Highlight the tile border",
         Key::DetectNotify => "Add detections to notifications",
-        Key::DetectModelReady => "Model loaded.",
-        Key::DetectModelIdle => "The model loads when a camera is set to Objects.",
+        Key::DetectStatusOff => "Local detection is off.",
+        Key::DetectStatusNoCamera => {
+            "Detection is on, but no camera uses it yet. Set a camera to Motion or Objects."
+        }
+        Key::DetectStatusWorkerFailed => "Detection could not start; see the log.",
+        Key::DetectStatusStarting => "Waiting for the first picture.",
+        Key::DetectStatusRunning => "Detection is running.",
+        Key::DetectStatusNoFrames => {
+            "No picture was analysed yet. Cameras set to Motion or Objects must be visible in the grid."
+        }
         Key::DetectModelMissing => "The model file is missing; reinstall Peeper.",
         Key::DetectModelFailed => "The model could not be loaded.",
         Key::DetectPerCameraHint => "Choose the mode per camera in its More menu.",
+        Key::DetectAllCameras => "Turn on Objects for all cameras",
+        Key::DetectTileModel => "Detection: model unavailable",
+        Key::DetectTileWorkerFailed => "Detection could not start",
         Key::PadNone => "No controller found",
         Key::PadKindXbox => "Xbox style",
         Key::PadKindPlayStation => "PlayStation style",
