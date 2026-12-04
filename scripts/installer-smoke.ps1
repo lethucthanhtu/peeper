@@ -8,9 +8,10 @@
 #     HKCU\...\Run\Peeper (the app's "Start Peeper when I sign in") but keeps data\
 # It never starts peeper.exe and never touches a Peeper or CamDeck the owner already runs.
 # Usage: scripts\installer-smoke.ps1 [-Msi <path>] [-InstallDir <scratch dir>]
+# The default scratch dir is E:\tmp\peeper-msi-smoke, or <TEMP>\peeper-msi-smoke when CAMDECK_CI=1.
 param(
     [string]$Msi,
-    [string]$InstallDir = 'E:\tmp\peeper-msi-smoke'
+    [string]$InstallDir = $(if ($env:CAMDECK_CI -eq '1') { Join-Path ([IO.Path]::GetTempPath()) 'peeper-msi-smoke' } else { 'E:\tmp\peeper-msi-smoke' })
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')

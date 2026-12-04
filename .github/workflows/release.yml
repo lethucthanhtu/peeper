@@ -1,0 +1,165 @@
+# Release for Peeper: pushing a tag v<version> builds the MSI, smoke-tests it and publishes the
+# GitHub release that "Check for updates" in Peeper reads (ADR-0024).
+#   tag:     v<version>, and <version> must equal [workspace.package] version in Cargo.toml
+#   assets:  Peeper-<version>-x64.msi and Peeper-<version>-x64.msi.sha256 ("<sha256>  <msi name>")
+#   release: a normal release (not a draft, not a prerelease), marked latest
+# scripts\release.ps1 does the same from a developer machine; see docs/release.md.
+#
+# Two jobs, so the job that compiles code and runs build scripts never holds a write token:
+#   build    contents: read    builds the MSI, runs the installer smoke test, writes the .sha256
+#   publish  contents: write   re-checks the hash and creates the release with the built-in token
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CAMDECK_CI: '1'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build and smoke-test the MSI
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      CAMDECK_TOOLS: ${{ github.workspace }}\tools
+      CAMDECK_WIX: ${{ github.workspace }}\.wix
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Anyone who can push a tag could otherwise publish a release from any commit. Only a commit
+      # that is already on main is released.
+      - name: Check that the tagged commit is on main
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "tagged commit $($env:GITHUB_SHA) is not an ancestor of origin/main; merge it to main first" }
+
+      - name: Check that the tag matches Cargo.toml
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Select-String -LiteralPath Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+              Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "version '$version' in Cargo.toml is not major.minor.patch" }
+          if ($env:TAG -cne "v$version") { throw "tag '$($env:TAG)' does not match Cargo.toml version $version (expected v$version)" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install the pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup show
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # No caches in this workflow on purpose. What goes into the MSI (FFmpeg, MediaMTX, the model,
+      # WiX, the compiled code) is downloaded, SHA-256 checked and built fresh from the tagged
+      # commit, so nothing a pull request or an earlier run could have written can reach a release.
+      # Releases are rare, so the extra minutes do not matter.
+      - name: Download pinned tools
+        shell: pwsh
+        run: |
+          .\scripts\fetch-tools.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # WiX 6 from the official NuGet packages; fetch-wix.ps1 pins a SHA-256 for each package.
+      - name: Download WiX
+        shell: pwsh
+        run: |
+          .\scripts\fetch-wix.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Git for Windows' usr\bin is dropped from PATH so GNU link.exe cannot shadow MSVC's.
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notlike '*\Git\usr\bin*' }) -join ';'
+          .\scripts\installer.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Smoke-test the MSI
+        shell: pwsh
+        run: |
+          .\scripts\installer-smoke.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Same bytes as scripts\release.ps1: "<64 hex>  <file name>", LF, no BOM (update::parse_sha256).
+      - name: Write the SHA-256 file
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $msi = Join-Path $PWD "target\dist\Peeper-$($env:VERSION)-x64.msi"
+          if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "missing $msi" }
+          $msiName = Split-Path -Leaf $msi
+          $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$msi.sha256", "$hash  $msiName`n", (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "sha256 $hash  $msiName"
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item -LiteralPath $msi, "$msi.sha256" -Destination release-assets
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peeper-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: publish the GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: peeper-release-assets
+          path: release-assets
+
+      - name: Verify the assets
+        run: |
+          set -euo pipefail
+          cd release-assets
+          test "$(ls | wc -l)" -eq 2
+          test -f "Peeper-${VERSION}-x64.msi"
+          test -f "Peeper-${VERSION}-x64.msi.sha256"
+          sha256sum --check "Peeper-${VERSION}-x64.msi.sha256"
+
+      # Not a draft and not a prerelease: Peeper ignores both. --verify-tag refuses to create a tag.
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            "release-assets/Peeper-${VERSION}-x64.msi" \
+            "release-assets/Peeper-${VERSION}-x64.msi.sha256" \
+            --verify-tag --title "Peeper ${VERSION}" --latest --generate-notes

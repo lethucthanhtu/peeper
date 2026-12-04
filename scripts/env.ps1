@@ -1,5 +1,11 @@
 # Dot-source this file (`. .\scripts\env.ps1`) in every shell that runs cargo.
 # It is idempotent and never downloads anything. Windows PowerShell 5.1 syntax.
+#
+# CI mode: the GitHub workflows set CAMDECK_CI=1. A hosted runner has no E: drive, so in that mode
+# the runner's own cargo/rustup homes and temp folder are kept, the target dir defaults to
+# <repo>\target (or CAMDECK_TARGET_DIR) and the E: checks are skipped. Without CAMDECK_CI
+# nothing below changes.
+$camdeckCi = $env:CAMDECK_CI -eq '1'
 
 function Test-CamDeckOnE([string]$Path) {
     return [bool]$Path -and ($Path -replace '/', '\').ToUpperInvariant().StartsWith('E:\')
@@ -8,18 +14,26 @@ function Test-CamDeckOnE([string]$Path) {
 $camdeckRepo = (& git -C $PSScriptRoot rev-parse --show-toplevel) -replace '/', '\'
 if (-not $camdeckRepo) { throw 'env.ps1: not inside a git checkout' }
 
-if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = 'E:\Applications\Rust\rustup' }
-if (-not $env:CARGO_HOME) { $env:CARGO_HOME = 'E:\Applications\Rust\cargo' }
+if (-not $env:RUSTUP_HOME) {
+    $env:RUSTUP_HOME = if ($camdeckCi) { Join-Path $env:USERPROFILE '.rustup' } else { 'E:\Applications\Rust\rustup' }
+}
+if (-not $env:CARGO_HOME) {
+    $env:CARGO_HOME = if ($camdeckCi) { Join-Path $env:USERPROFILE '.cargo' } else { 'E:\Applications\Rust\cargo' }
+}
 
 # Always one target dir per worktree, so parallel workers never share or lock one, and the
 # coordinator can delete it after merging. A user-level CARGO_TARGET_DIR (shared by other
 # projects) is ignored here on purpose; set CAMDECK_TARGET_DIR to override.
-$env:CARGO_TARGET_DIR = if ($env:CAMDECK_TARGET_DIR) { $env:CAMDECK_TARGET_DIR } else {
+$env:CARGO_TARGET_DIR = if ($env:CAMDECK_TARGET_DIR) { $env:CAMDECK_TARGET_DIR } elseif ($camdeckCi) {
+    Join-Path $camdeckRepo 'target'
+} else {
     Join-Path 'E:\Applications\CargoTarget\camdeck' (Split-Path -Leaf $camdeckRepo)
 }
 
-$env:TMP = Join-Path $env:CARGO_TARGET_DIR 'tmp'
-$env:TEMP = $env:TMP
+if (-not $camdeckCi) {
+    $env:TMP = Join-Path $env:CARGO_TARGET_DIR 'tmp'
+    $env:TEMP = $env:TMP
+}
 
 if (-not $env:CAMDECK_TOOLS) {
     $localTools = Join-Path $camdeckRepo 'tools'
@@ -32,15 +46,19 @@ if (-not $env:CAMDECK_TOOLS) {
 }
 
 $env:FFMPEG_DIR = Join-Path $env:CAMDECK_TOOLS 'ffmpeg'
-if (-not $env:LIBCLANG_PATH) { $env:LIBCLANG_PATH = 'E:\Applications\LLVM\bin' }
+if (-not $env:LIBCLANG_PATH) {
+    $env:LIBCLANG_PATH = if ($camdeckCi) { 'C:\Program Files\LLVM\bin' } else { 'E:\Applications\LLVM\bin' }
+}
 $env:CAMDECK_DECODE = 'cpu'
 # Incremental caches are the largest part of target/ and workers build each worktree once.
 if (-not $env:CARGO_INCREMENTAL) { $env:CARGO_INCREMENTAL = '0' }
 
-foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_HOME', 'RUSTUP_HOME', 'TMP', 'TEMP', 'FFMPEG_DIR') {
-    $value = [Environment]::GetEnvironmentVariable($name)
-    if (-not (Test-CamDeckOnE $value)) {
-        throw "env.ps1: $name='$value' is not on E:\. Nothing CamDeck builds or writes may go on C:."
+if (-not $camdeckCi) {
+    foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_HOME', 'RUSTUP_HOME', 'TMP', 'TEMP', 'FFMPEG_DIR') {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not (Test-CamDeckOnE $value)) {
+            throw "env.ps1: $name='$value' is not on E:\. Nothing CamDeck builds or writes may go on C:."
+        }
     }
 }
 

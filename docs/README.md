@@ -19,6 +19,8 @@ what you want to do.
 | Document | What it covers |
 |----------|----------------|
 | [Development guide](development.md) | Prerequisites, `scripts\env.ps1`, build and run, `scripts\check.ps1`, testing rules, crate layout, commit conventions. |
+| [Process](process.md) | Branch per task, the test pyramid, the review loop, CI gates, release steps and the Definition of Done. |
+| [Tooling inventory](tooling.md) | Every tool the build, checks, installer and CI use: version, location, official source, purpose. |
 | [Architecture](architecture.md) | Module boundaries, provider contracts and data flow. Parts of its crate table predate the Peeper rename and the Imou bridge; the workspace `Cargo.toml` files are authoritative. |
 | [Bridge protocol](bridge-protocol.md) | The `camdeck-bridge/1` wire protocol (JSON-RPC 2.0 over stdio), capabilities, errors and the conformance checks. |
 | [Adding a bridge](bridges/new-bridge.md) | How to add a new camera brand as an out-of-process bridge. |
@@ -47,3 +49,4 @@ what you want to do.
 | [CHANGELOG](../CHANGELOG.md) | Release history. |
 | [AGENTS](../AGENTS.md) | The rules every human and AI agent working on the repo must follow. |
 | [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md) | Licences of bundled and linked third-party software. |
+| [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE) | Peeper's own licence: `MIT OR Apache-2.0`, use either. |

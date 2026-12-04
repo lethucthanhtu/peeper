@@ -127,8 +127,9 @@ Rules for every human and AI agent working in this repo are in [AGENTS.md](AGENT
 
 ## License
 
-`MIT OR Apache-2.0`. The shipped build also loads FFmpeg (LGPL-2.1-or-later, dynamically
-linked). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+`MIT OR Apache-2.0`: use either one. The texts are in [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE). The shipped build also loads FFmpeg (LGPL-2.1-or-later,
+dynamically linked). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Credits
 

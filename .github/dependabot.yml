@@ -1,0 +1,40 @@
+# Weekly dependency updates, one grouped pull request per ecosystem.
+# GitHub Actions are pinned to commit SHAs with a "# vX.Y.Z" comment; Dependabot updates both.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  # The 32-bit helper is its own workspace with its own lockfile.
+  - package-ecosystem: cargo
+    directory: /helpers/ezviz-cas
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      cargo-helper:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        patterns: ["*"]

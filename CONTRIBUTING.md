@@ -34,7 +34,8 @@ The commit message subject line must be 72 characters or less. Use the imperativ
 
 ## Checks before merge
 
-Every merge must pass the full CI pipeline. Run it locally first:
+Every merge must pass the full CI pipeline. GitHub Actions runs `scripts\check.ps1` on every
+pull request (see [docs/process.md](docs/process.md)); run it locally first:
 
 ```powershell
 . scripts\env.ps1
@@ -125,5 +126,9 @@ See [docs/bridges/new-bridge.md](docs/bridges/new-bridge.md). In short:
 - [docs/development.md](docs/development.md) — full development guide (prerequisites,
   build, check pipeline, crate layout, testing, commit conventions, data folder, env vars,
   i18n, useful scripts).
+- [docs/process.md](docs/process.md) — branch per task, test pyramid, review loop, CI gates,
+  release steps and the Definition of Done.
+- [docs/tooling.md](docs/tooling.md) — every tool used or installed, with version and source.
+- [docs/release.md](docs/release.md) — building, publishing (GitHub Actions or `release.ps1`) and installing.
 - [docs/user-guide.md](docs/user-guide.md) — end-user guide.
 - [SECURITY.md](SECURITY.md) — secret handling and how to report a problem.

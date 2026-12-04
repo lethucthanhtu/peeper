@@ -1,5 +1,7 @@
 # Downloads the pinned FFmpeg and MediaMTX builds and the YOLOX-nano detection model
 # (ADR-0025) into the shared tools folder. Each download is checked against the SHA-256 below and nothing downloaded is run.
+# The URLs and hashes in this file are the pins; the CI workflow keys its tools cache on this file's hash.
+# With CAMDECK_CI=1 (GitHub runners, which have no E: drive) the destination may be on any drive.
 # Windows PowerShell 5.1 syntax.
 param([string]$OutDir)
 
@@ -31,7 +33,7 @@ if (-not $OutDir) {
     }
 }
 $OutDir = $OutDir -replace '/', '\'
-if (-not $OutDir.ToUpperInvariant().StartsWith('E:\')) {
+if (-not $OutDir.ToUpperInvariant().StartsWith('E:\') -and $env:CAMDECK_CI -ne '1') {
     throw "fetch-tools.ps1: destination '$OutDir' is not on E:\. Pass -OutDir E:\...\tools."
 }
 

@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Settings: the Decoding and Do Not Disturb controls now sit at the right edge like every other row.
 - Notification Centre: a preview that could not load now shows a warning marker instead of an empty box, and the failure is logged (kind only) at warn level.
+### Added
+- GitHub Actions CI (`.github/workflows/ci.yml`): every pull request and push to `main` runs `scripts\check.ps1` on `windows-latest`, plus an advisory build of the platform-neutral crates on Ubuntu and macOS. Actions are pinned to commit SHAs and Dependabot keeps them and the cargo dependencies current (weekly, grouped).
+- GitHub Actions release (`.github/workflows/release.yml`): pushing a tag `v<version>` builds the MSI with WiX 6 from the official NuGet packages, runs the installer smoke test and publishes the release with the `.sha256` using the built-in token. `scripts\fetch-wix.ps1` downloads WiX with a pinned SHA-256 per package.
+- `CAMDECK_CI=1` mode for `env.ps1`, `fetch-tools.ps1` and `installer-smoke.ps1`, so the E:-based scripts run on a CI runner. Local behaviour is unchanged.
+- `LICENSE-MIT` and `LICENSE-APACHE`, the texts of the `MIT OR Apache-2.0` licence.
+- `docs/process.md` (workflow, test pyramid, review loop, CI gates, Definition of Done) and `docs/tooling.md` (tool inventory).
+
+### Fixed
+- `scripts\release.ps1` no longer fails with exit code 128 on `git push` when Git for Windows' `usr\bin` is missing from `PATH`; it restores `usr\bin` for the push only.
 
 ## [0.2.0] - 2026-12-04
 

@@ -28,6 +28,24 @@ function Invoke-Native([string]$Exe, [string[]]$CmdArgs) {
     if ($LASTEXITCODE -ne 0) { throw "$Exe $($CmdArgs -join ' ') failed (exit code $LASTEXITCODE)" }
 }
 
+# `git push` asks the credential helper (Git Credential Manager) for a token. With Git for
+# Windows' usr\bin missing from PATH, which is how the agent build wrapper (wt-build.ps1) runs
+# so that GNU link.exe does not shadow MSVC's, `git credential fill` crashes (0xC0000005) and
+# the push dies with exit code 128. So the push gets usr\bin back on PATH, for that one command.
+function Invoke-GitPush([string]$Tag) {
+    $oldPath = $env:PATH
+    try {
+        $execPath = (& git --exec-path) -replace '/', '\'
+        $usrBin = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $execPath))) 'usr\bin'
+        if ((Test-Path -LiteralPath $usrBin -PathType Container) -and (($env:PATH -split ';') -notcontains $usrBin)) {
+            $env:PATH = "$env:PATH;$usrBin"
+        }
+        Invoke-Native 'git' @('-C', $repo, 'push', 'origin', $Tag)
+    } finally {
+        $env:PATH = $oldPath
+    }
+}
+
 $version = (Select-String -LiteralPath (Join-Path $repo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' |
     Select-Object -First 1).Matches[0].Groups[1].Value
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "version '$version' in Cargo.toml is not major.minor.patch" }
@@ -82,7 +100,7 @@ if ($DryRun) {
 
 Invoke-Native 'git' @('-C', $repo, 'tag', '-a', $tag, '-m', "Peeper $version")
 try {
-    Invoke-Native 'git' @('-C', $repo, 'push', 'origin', $tag)
+    Invoke-GitPush $tag
 } catch {
     & git -C $repo tag -d $tag | Out-Null
     throw

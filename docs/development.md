@@ -18,6 +18,9 @@ installations on C:.
 | WiX Toolset 6 | `E:\Applications\WiX\6.0.2` | For the MSI installer. |
 
 The repository `.gitignore` ignores `tools/`, so every developer runs `fetch-tools.ps1` once.
+Every tool, with its version, location and official source, is listed in [tooling.md](tooling.md).
+Pull requests and pushes to `main` also run `scripts\check.ps1` on GitHub Actions; see
+[process.md](process.md).
 
 ## Environment setup
 
@@ -215,6 +218,8 @@ from `<folder of peeper.exe>\bridges\<id>\`.
 | `CAMDECK_TOOLS` | Override the shared tools folder. |
 | `CAMDECK_FAULT` | Fault injection (for example `device_lost_after=N`); only in builds with the `fault-injection` feature. |
 | `CAMDECK_TARGET_DIR` | Override `CARGO_TARGET_DIR`. |
+| `CAMDECK_CI` | `1` = CI mode, set by the GitHub workflows. `env.ps1`, `fetch-tools.ps1`, `fetch-wix.ps1` and `installer-smoke.ps1` then use the runner's own rustup/cargo homes, a target folder inside the checkout and the runner's LLVM instead of E: paths. Unset locally; local behaviour is unchanged. |
+| `CAMDECK_WIX` | Folder with the unpacked WiX 6 files (`installer.ps1` and `fetch-wix.ps1`). Default `E:\Applications\WiX\6.0.2`. |
 | `CAMDECK_REQUIRE_HELPER` | `1` = run tests that need `ezviz-cas`. |
 | `CAMDECK_REQUIRE_MODEL` | `1` = fail, instead of printing `SKIPPED`, when `models\yolox_nano.onnx` is absent (not set by `check.ps1`; nextest shows the line only with `--no-capture`). |
 | `CAMDECK_REQUIRE_CONFORMANCE` | `1` = run bridge conformance inside nextest. |
@@ -244,6 +249,8 @@ enforces exhaustiveness.
 | `scripts\check-deps.ps1` | Dependency shape checks deny.toml cannot express. |
 | `scripts\dev-mtx.ps1` | Starts a local MediaMTX with looped media fixtures for manual testing. |
 | `scripts\gen-media-fixtures.ps1` | Generates the committed media fixtures. |
+| `scripts\fetch-wix.ps1` | Downloads WiX 6 from the official NuGet packages, checking a pinned SHA-256 for each. CI uses it; locally WiX is already on E:. |
 | `scripts\installer.ps1` | Builds the WiX MSI. |
 | `scripts\installer-smoke.ps1` | Smoke-tests the MSI. |
+| `scripts\release.ps1` | Publishes a built MSI as a GitHub release from a developer machine (see [release.md](release.md); CI does the same on a `v*` tag). |
 | `scripts\brand-export.py` | Exports brand bitmaps for the installer. |

@@ -7,3 +7,5 @@ target/
 /spikes/s2/scratch/
 /spikes/s3/scratch/
 graphify-out/
+/.wix/
+/release-assets/

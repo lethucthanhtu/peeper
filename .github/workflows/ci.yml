@@ -1,0 +1,144 @@
+# CI for Peeper. The windows job runs scripts\check.ps1, the same gate as a local run (fmt, clippy,
+# typos, machete, bridge builds, 32-bit ezviz-cas helper, package layout, conformance, nextest,
+# deny, audit, dependency-shape checks, third-party notices). The portable job is a cheap early
+# warning that the platform-neutral crates still build on Linux and macOS.
+# Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only by default; no job here needs more.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Makes scripts\env.ps1, fetch-tools.ps1 and friends use runner paths instead of E:\ paths.
+  CAMDECK_CI: '1'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: windows (scripts/check.ps1)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CAMDECK_TOOLS: ${{ github.workspace }}\tools
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the channel and components. rustup 1.28+ no longer installs it
+      # on first use, so install it explicitly. The i686 target is for helpers/ezviz-cas.
+      - name: Install the pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup show
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The action picks the tool versions from manifests inside its own pinned commit and checks
+      # each download against the checksum in them, so bumping the action is how tools update.
+      - name: Install cargo tools
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-nextest,cargo-deny,cargo-audit,cargo-machete,typos
+
+      # FFmpeg, MediaMTX and the YOLOX model. fetch-tools.ps1 checks a SHA-256 for each download,
+      # so the cache key is the hash of that file (it holds the URLs and the pins). The cache is
+      # saved right after the verified download, before any build code runs, and never again in a
+      # post step; otherwise a build or test could poison what the next run (and a release) reuses.
+      - name: Restore pinned tools
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/fetch-tools.ps1') }}
+
+      - name: Download pinned tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          .\scripts\fetch-tools.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save pinned tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/fetch-tools.ps1') }}
+
+      # main saves the cache; pull requests only restore it.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          key: helper-${{ hashFiles('helpers/ezviz-cas/Cargo.lock') }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # check.ps1 stops at the first failing step and ends with "All checks passed.".
+      # Git for Windows' usr\bin is dropped from PATH so GNU link.exe cannot shadow MSVC's.
+      - name: Run scripts/check.ps1
+        shell: pwsh
+        run: |
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notlike '*\Git\usr\bin*' }) -join ';'
+          .\scripts\check.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  # The crates below have no Windows-only dependency. Peeper itself (camdeck-app, camdeck-media,
+  # the bridge host and the two bridge crates) needs Windows APIs and FFmpeg, so it is not built
+  # here; adding it is a porting task, not a CI task. This job is advisory (continue-on-error)
+  # until it has a green history on the real runners; the windows job above is the gate.
+  portable:
+    name: portable crates (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup show
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: portable
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # --no-default-features keeps camdeck-bridge without its Windows-only `host` feature.
+      - name: Check
+        run: >
+          cargo check --locked --all-targets --no-default-features
+          -p camdeck-core -p camdeck-lan -p camdeck-bridge -p camdeck-bridge-sdk
+          -p camdeck-bridge-testkit -p camdeck-config
+
+      # Advisory: these tests are only run on Windows by check.ps1 so far.
+      - name: Test
+        continue-on-error: true
+        run: >
+          cargo test --locked --no-default-features
+          -p camdeck-core -p camdeck-lan -p camdeck-bridge -p camdeck-bridge-sdk
+          -p camdeck-bridge-testkit -p camdeck-config
