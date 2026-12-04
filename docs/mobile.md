@@ -32,7 +32,9 @@ Related decisions: [ADR-0035](adr/0035-mobile-architecture.md) (architecture),
 Works in the preview:
 
 - One camera list for LAN (ONVIF and RTSP) cameras, EZVIZ and Imou.
-- Live video from a LAN RTSP stream, sub stream in the grid and main stream on one camera.
+- Live video from a LAN RTSP stream, sub stream in the grid and main stream on one camera. A
+  camera without ONVIF plays when you give its RTSP path, and a camera without a password plays
+  when you leave the password empty, as on the desktop.
 - Snapshot, and pan, tilt and zoom when the camera reports PTZ.
 - Notifications while the app is open on the screen.
 - Vietnamese (default) and English, light and dark follow the system.
@@ -298,7 +300,8 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
 ## Troubleshooting
 
 - **The app shows no video for a LAN camera.** Check that RTSP is on in the camera, that the
-  phone is on the same network, and the user name and password. An emulator cannot see your LAN
+  phone is on the same network, and the user name and password. A camera that answers RTSP but
+  not ONVIF needs its RTSP path (for example `/stream1`) in the main or sub path. An emulator cannot see your LAN
   directly; use the host alias above.
 - **An EZVIZ camera has no live button.** Cloud video is not on mobile. Add the camera again as
   a LAN camera (host, RTSP port) to see it live.

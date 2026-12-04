@@ -544,7 +544,8 @@ not typing in counts as not in focus.
 Peeper has a preview app for Android and one for iOS. They are for sideload only (there is no
 store version), show one list of your LAN, EZVIZ and Imou cameras, and give alerts only while the
 app is open. EZVIZ cloud live video is not on the phone; use the camera's LAN address for live
-video. How to build, install and re-sign them is in [mobile.md](mobile.md).
+video. A LAN camera that answers RTSP but not ONVIF plays when you enter its RTSP path, and a
+camera without a password plays when the password is left empty. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
 ## Settings
 

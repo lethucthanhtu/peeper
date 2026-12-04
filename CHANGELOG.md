@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approval after legal review for any store release that includes the reverse-engineered EZVIZ
   path.
 
+### Fixed
+- Mobile LAN cameras: a camera that answers RTSP but not ONVIF no longer shows **Offline** when
+  it has an RTSP path; the live stream decides, as on the desktop. A LAN camera saved without a
+  password connects without credentials (ADR-0007) instead of failing with an auth error.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
