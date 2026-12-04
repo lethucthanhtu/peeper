@@ -17,13 +17,15 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use camdeck_config::model::{DetectMode, DetectionConfig};
+use camdeck_config::model::{DetectDevice, DetectMode, DetectionConfig};
 use camdeck_core::frame::DecodedFrame;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::sync::lock;
 
+use super::backend::{self, Backend};
 use super::model::{self, INPUT, Infer, TractModel};
 use super::motion::MotionDetector;
+use super::winml::WinMlModel;
 use super::{Bgra, Detection, preprocess, yolox};
 
 /// Seconds after which a camera that stopped sending frames frees its analysis slot.
@@ -146,17 +148,22 @@ pub enum ModelState {
 /// Builds the model on the worker thread.
 pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Infer>, LoadError> + Send>;
 
-/// Loads the shipped YOLOX model.
-pub fn file_loader() -> Loader {
-    Box::new(|| {
+/// Loads the shipped YOLOX model on the device the user chose (ADR-0030). The CPU model is always
+/// loaded: it is the answer for `Cpu` and the fallback for a GPU that fails later.
+pub fn file_loader(device: DetectDevice) -> Loader {
+    Box::new(move || {
         let path = model::find().ok_or(LoadError::Missing)?;
         let t = Instant::now();
-        let m = TractModel::load(&path).map_err(|e| LoadError::Failed(format!("{e:#}")))?;
+        let cpu = TractModel::load(&path).map_err(|e| LoadError::Failed(format!("{e:#}")))?;
+        let engine = backend::choose(device, Box::new(cpu), || {
+            Ok(Box::new(WinMlModel::load(&path)?) as Box<dyn Infer>)
+        });
         tracing::info!(
             ms = t.elapsed().as_millis() as u64,
+            backend = ?engine.backend(),
             "detection model loaded"
         );
-        Ok(Box::new(m) as Box<dyn Infer>)
+        Ok(Box::new(engine) as Box<dyn Infer>)
     })
 }
 
@@ -189,6 +196,7 @@ struct Job {
 struct Shared {
     out: Mutex<Vec<Outcome>>,
     model: Mutex<ModelState>,
+    backend: Mutex<Backend>,
     analysed: AtomicU64,
     busy_us: AtomicU64,
 }
@@ -268,6 +276,11 @@ impl Detector {
         lock(&self.shared.model).clone()
     }
 
+    /// What the loaded model runs on. It can change from GPU to CPU while detecting.
+    pub fn backend(&self) -> Backend {
+        *lock(&self.shared.backend)
+    }
+
     pub fn stats(&self) -> Stats {
         let analysed = self.shared.analysed.load(Ordering::Relaxed);
         let busy = self.shared.busy_us.load(Ordering::Relaxed) as f64 / 1000.0;
@@ -333,12 +346,19 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                             (None, ModelState::Unavailable(e))
                         }
                     };
+                    if let Some(m) = &m {
+                        *lock(&shared.backend) = m.backend();
+                    }
                     model = m;
                     *lock(&shared.model) = state;
                 }
                 match model.as_mut() {
                     Some(m) => match objects(m.as_mut(), &frame, &mut input) {
-                        Ok(d) => d,
+                        Ok(d) => {
+                            // The model may have dropped from the GPU to the CPU on this frame.
+                            *lock(&shared.backend) = m.backend();
+                            d
+                        }
                         Err(e) => {
                             tracing::warn!(error = %e, "detection failed; model disabled");
                             *lock(&shared.model) = ModelState::Unavailable(LoadError::Failed(e));
@@ -584,6 +604,8 @@ mod tests {
         assert_eq!(got[0].detections[0].class, Class::Person);
         assert_eq!(d.model_state(), ModelState::Ready);
         assert_eq!(d.stats().analysed, 1);
+        // A model that is not an `Engine` reports the CPU.
+        assert_eq!(d.backend(), Backend::Cpu);
     }
 
     #[test]
@@ -703,11 +725,20 @@ mod tests {
     /// still passes; `CAMDECK_REQUIRE_MODEL=1` turns that into a failure.
     #[test]
     fn the_shipped_model_loads_and_analyses_on_the_worker_when_present() {
+        shipped_model_analyses_a_frame(DetectDevice::Auto);
+    }
+
+    #[test]
+    fn the_shipped_model_runs_on_the_cpu_when_the_user_says_so() {
+        shipped_model_analyses_a_frame(DetectDevice::Cpu);
+    }
+
+    fn shipped_model_analyses_a_frame(device: DetectDevice) {
         if model::find_or_skip().is_none() {
             return;
         }
         let pool = BufPool::new(2);
-        let mut d = Detector::spawn(file_loader()).unwrap();
+        let mut d = Detector::spawn(file_loader(device)).unwrap();
         let id = DeviceId::new("cam");
         assert!(d.offer(
             &id,
@@ -730,6 +761,11 @@ mod tests {
         assert!(got[0].detections.is_empty(), "a flat picture holds nothing");
         assert_eq!(d.model_state(), ModelState::Ready);
         assert_eq!(d.stats().analysed, 1);
+        if device == DetectDevice::Cpu {
+            assert_eq!(d.backend(), Backend::Cpu);
+        }
+        // Auto is the GPU where there is one and the CPU everywhere else; both are right.
+        println!("backend for {device:?}: {:?}", d.backend());
     }
 
     #[test]
@@ -792,7 +828,7 @@ mod tests {
         }
         let ws_before = crate::perf::win::private_working_set().unwrap_or(0);
         let pool = BufPool::new(16);
-        let mut d = Detector::spawn(file_loader()).unwrap();
+        let mut d = Detector::spawn(file_loader(DetectDevice::Cpu)).unwrap();
         let limits = Limits::from(&DetectionConfig::default());
         let ids: Vec<DeviceId> = (0..4).map(|i| DeviceId::new(format!("tile{i}"))).collect();
         let (w, h) = (1280, 720);
