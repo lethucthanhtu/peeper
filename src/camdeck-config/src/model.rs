@@ -192,6 +192,21 @@ impl DetectionConfig {
         self.budget_fps = speed.budget_fps();
     }
 
+    /// The settings detection really runs with. With `eco` on the speed is capped at the
+    /// [`DetectSpeed::Saver`] pair (a slower hand-edited value stays), so detection keeps
+    /// running at the least cost. The saved config is never changed: turning Eco off brings
+    /// the chosen speed back.
+    pub fn effective(&self, eco: bool) -> std::borrow::Cow<'_, DetectionConfig> {
+        let (fps, budget) = (DetectSpeed::Saver.fps(), DetectSpeed::Saver.budget_fps());
+        if !eco || (self.fps <= fps && self.budget_fps <= budget) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut capped = self.clone();
+        capped.fps = capped.fps.min(fps);
+        capped.budget_fps = capped.budget_fps.min(budget);
+        std::borrow::Cow::Owned(capped)
+    }
+
     /// The settings for one camera; off when none are saved.
     pub fn camera(&self, id: &DeviceId) -> CameraDetection {
         self.cameras.get(id.as_str()).copied().unwrap_or_default()
@@ -933,6 +948,31 @@ mod tests {
         assert!(text.contains("[performance]"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.performance.eco);
+    }
+
+    #[test]
+    fn eco_caps_the_detection_speed_at_saver_without_changing_the_saved_one() {
+        let mut d = DetectionConfig::default();
+        d.set_speed(DetectSpeed::Realtime);
+        // Off: the very same config is used.
+        assert!(matches!(d.effective(false), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(d.effective(false).speed(), Some(DetectSpeed::Realtime));
+        // On: Saver, whatever was chosen; everything else is kept.
+        d.max_cameras = 6;
+        d.motion_sensitivity = 0.8;
+        let e = d.effective(true);
+        assert_eq!(e.speed(), Some(DetectSpeed::Saver));
+        assert_eq!((e.max_cameras, e.motion_sensitivity), (6, 0.8));
+        assert_eq!(d.speed(), Some(DetectSpeed::Realtime), "saved value kept");
+        d.set_speed(DetectSpeed::Balanced);
+        assert_eq!(d.effective(true).speed(), Some(DetectSpeed::Saver));
+        // A slower custom value is never raised, per field.
+        d.fps = 1.0;
+        d.budget_fps = 20.0;
+        let e = d.effective(true);
+        assert_eq!((e.fps, e.budget_fps), (1.0, 8.0));
+        d.budget_fps = 4.0;
+        assert!(matches!(d.effective(true), std::borrow::Cow::Borrowed(_)));
     }
 
     #[test]
