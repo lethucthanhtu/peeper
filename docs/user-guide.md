@@ -28,6 +28,7 @@ switch to English under [Settings](#settings).
 - [Gamepad](#gamepad)
 - [Local detection](#local-detection)
 - [Eco mode](#eco-mode)
+- [Phone apps (preview)](#phone-apps-preview)
 - [Settings](#settings)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
@@ -537,6 +538,13 @@ in the title bar; click it to turn Eco mode off again. It applies at once, with 
 Cloud alarms from EZVIZ and Imou are not affected, and Windows notifications keep arriving.
 If you keep Peeper on a second screen as a wall display, turn Eco mode off: a window you are
 not typing in counts as not in focus.
+
+## Phone apps (preview)
+
+Peeper has a preview app for Android and one for iOS. They are for sideload only (there is no
+store version), show one list of your LAN, EZVIZ and Imou cameras, and give alerts only while the
+app is open. EZVIZ cloud live video is not on the phone; use the camera's LAN address for live
+video. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
 ## Settings
 

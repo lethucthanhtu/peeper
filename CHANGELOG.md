@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Mobile preview (ADR-0035, ADR-0036, ADR-0037): Android debug APK and iOS unsigned IPA built by
+  CI (`.github/workflows/mobile.yml` and `.github/workflows/ios.yml`), sideload only. The mobile
+  engine `src/camdeck-mobile` is a UniFFI library with in-process EZVIZ and Imou bridges. Native
+  decoding via MediaCodec (Android) and VideoToolbox (iOS); no FFmpeg on mobile.
+
+### Changed
+- Mobile builds (ADR-0035): `camdeck-media` splits its platform-neutral RTSP demux, record format
+  and a pull-style live seam (`live`) from the Windows-only FFmpeg, D3D11, WASAPI and named-pipe
+  code, and the Job Object spawner in `camdeck-bridge` is Windows-only. Desktop behaviour is
+  unchanged. `scripts/check-mobile.ps1` checks every non-UI crate for Android and iOS.
+- Public source and licence (ADR-0037): repository is public, first-party code stays `MIT OR
+  Apache-2.0`, UniFFI is MPL-2.0. The AGENTS.md clause is replaced with a public-source clause
+  that keeps the reverse-engineering permission, adds the sideload-only rule, and requires owner
+  approval after legal review for any store release that includes the reverse-engineered EZVIZ
+  path.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

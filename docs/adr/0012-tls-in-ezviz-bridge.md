@@ -42,3 +42,12 @@ ADR-0011 removed TLS from v1 because HTTPS ONVIF was deferred and no LAN camera 
 ## Sources
 
 Design `docs/superpowers/specs/2026-11-24-ezviz-account-design.md` §7; plan `docs/superpowers/plans/2026-11-24-ezviz-bridge.md` Task 4; ADR-0010, ADR-0011.
+
+## Amendment (2026-12-04)
+
+`src/camdeck-mobile` (the mobile engine, ADR-0035) may also depend on `rustls` with the `ring`
+provider. It hosts the first-party bridges in process through an `InProcSpawner` and needs
+HTTPS for the same reason they do. `ring` is installed as the process-default crypto provider
+and trust roots come from the OS store through `rustls-platform-verifier`. `camdeck-app` and
+the other desktop crates are unaffected and stay TLS-free. See ADR-0036 for the decision and
+its enforcement in `deny.toml` and the check scripts.

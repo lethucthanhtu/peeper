@@ -1,0 +1,134 @@
+# CI for the Peeper mobile preview (ADR-0035). Two jobs on Linux:
+#   rust-mobile  the camdeck-mobile crate on the host (fmt, clippy, tests), in its own cargo run so
+#                feature unification cannot leak a TLS stack into the desktop crates (ADR-0036).
+#   android      cargo-ndk builds the native library, then Gradle runs unit tests and lint and
+#                builds the debug APK, which is uploaded as an artifact for sideload.
+# The iOS build is in ios.yml. The Windows gate stays in ci.yml.
+# Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
+name: Mobile
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'mobile/android/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deny.toml'
+      - '.github/workflows/mobile.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'mobile/android/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deny.toml'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+# Read-only by default; no job here needs more.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CAMDECK_CI: '1'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-mobile:
+    name: rust (camdeck-mobile, host)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup show
+
+      # main saves the cache; pull requests only restore it.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mobile-host
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # Only this package, in its own run (ADR-0036). To be confirmed with the Rust lane: whether
+      # camdeck-media builds on Linux without FFmpeg when only the mobile crate asks for it.
+      - name: Clippy
+        run: cargo clippy --locked -p camdeck-mobile --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p camdeck-mobile
+
+  android:
+    name: android (cargo-ndk, Gradle, debug APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup show
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mobile-android
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-ndk
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # The runner image already has the Android SDK and NDK; cargo-ndk reads ANDROID_NDK_HOME.
+      # build-rust.sh builds libcamdeck_mobile.so for the ABIs in the contract and generates the
+      # Kotlin bindings (neither is committed).
+      - name: Build the native library
+        working-directory: mobile/android
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          bash ./build-rust.sh
+
+      # Run through bash so a missing executable bit on gradlew does not matter.
+      - name: Unit tests, lint and debug APK
+        working-directory: mobile/android
+        run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peeper-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7

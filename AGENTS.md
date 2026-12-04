@@ -20,7 +20,8 @@ Decision policy: agents decide technical details themselves and record them
 (ADR in `docs/adr/`). Escalate to the owner only for: product scope/vision,
 money, legal/ToS risk, irreversible or outward-facing actions.
 
-Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
+Status: pre-1.0, under active development. The repository is public (ADR-0037);
+the mobile apps are a sideload-only preview (ADR-0035).
 
 ## Hard rules
 - Work only inside your assigned worktree/folder. Never merge, push, or touch
@@ -38,17 +39,24 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
 - Never print, log, commit or copy secrets: camera verification codes, cloud
   passwords, tokens, appKeys. Tests use fake credentials only. Real credentials
   come from the user secret store at runtime (Windows Credential Manager / DPAPI).
-- The app stays private, so the owner allows (2026-11-23/24) private, unofficial
+- The source is public (ADR-0037). The owner allows (2026-11-23/24) unofficial
   vendor cloud APIs and reverse engineering of vendor protocols and of the DLLs
-  installed in `E:\Applications\Ezviz Studio`, which a separate bridge process may
-  load in place. Never modify, copy or redistribute vendor files, never run
-  EzvizStudio.exe, its updater or installer, never let vendor DLLs write into
-  their folder, never log in to the owner's real accounts or move a real camera
-  without asking. Reverse engineering is a normal, allowed tool here: static and
-  dynamic analysis of vendor binaries (Ghidra, rizin, debuggers), capturing and
-  decoding the traffic of the owner's own devices and apps, and re-implementing
-  vendor protocols. Do not stop at "undocumented"; dig in, and record findings
-  in `docs/recon/`.
+  installed in `E:\Applications\Ezviz Studio`, for interoperability with the
+  owner's own devices; a separate bridge process may load those DLLs in place.
+  Never commit, copy, modify or redistribute vendor binaries, DLLs, keys or
+  extracted secrets, never run EzvizStudio.exe, its updater or installer, never
+  let vendor DLLs write into their folder, never log in to the owner's real
+  accounts or move a real camera without asking. Reverse engineering is a
+  normal, allowed tool here: static and dynamic analysis of vendor binaries
+  (Ghidra, rizin, debuggers), capturing and decoding the traffic of the owner's
+  own devices and apps, and re-implementing vendor protocols. Do not stop at
+  "undocumented"; dig in, and record findings in `docs/recon/`. Recon notes
+  must not contain secrets.
+- Distribution is sideload only (debug APK, unsigned .ipa). Any store
+  submission or public release that includes the reverse-engineered EZVIZ path
+  needs the owner's explicit approval after legal review. This is not legal
+  advice; the open question is the ToS and anti-circumvention risk of publishing
+  that path in a public repository, and the owner decides it.
 - Code, identifiers, commit messages, docs: English. Talk to the owner in
   Vietnamese.
 - Smallest complete change. No speculative abstractions beyond the provider
