@@ -315,7 +315,17 @@ impl Machine {
                 return (state, actions);
             }
             Event::Visible => {
-                self.hidden_since = None;
+                let was_hidden = self.hidden_since.take().is_some();
+                // A failed tile coming back into view (playback closed, window restored) is
+                // what the user looks at now: retry at once rather than when the backoff is due.
+                if was_hidden
+                    && matches!(
+                        state,
+                        State::Reconnecting { .. } | State::SecretStoreUnavailable { .. }
+                    )
+                {
+                    return self.retry(now);
+                }
                 if state == State::Paused {
                     if self.paused_with_stream {
                         self.paused_with_stream = false;
@@ -2076,6 +2086,24 @@ mod tests {
         let (s, _) = mc.next(s, Event::Resume, next_at, 0.5);
         let (_, a) = mc.next(s, offline(), next_at, 0.5);
         assert_eq!(hint_of(&a), Some(Hint::Retrying(Reason::Offline)));
+    }
+
+    /// Regression: back from playback (tile hidden for a few seconds) a failed tile showed
+    /// "Can't connect" until its slow retry came due, up to a minute later.
+    #[test]
+    fn a_failed_tile_shown_again_retries_at_once() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, t) = given_up(&mut mc, t0);
+        let (s, _) = mc.next(s, Event::Hidden, t + secs(1), 0.5);
+        let t1 = t + secs(5);
+        let (s, a) = mc.next(s, Event::Visible, t1, 0.5);
+        assert_eq!((s, a), (State::Opening { since: t1 }, vec![Open]));
+        // Visible without a hide first (a repeated signal) changes nothing.
+        let mut mc = m();
+        let (s, t) = given_up(&mut mc, t0);
+        let (s2, a) = mc.next(s.clone(), Event::Visible, t + secs(1), 0.5);
+        assert_eq!((s2, a), (s, vec![]));
     }
 
     /// An offline `stream.ended` for a stream opened from `Reconnecting` (the VTM 5404 case).
