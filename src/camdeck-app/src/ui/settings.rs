@@ -463,6 +463,40 @@ fn storage_section(
     });
 }
 
+/// The start and end time pickers of the Do Not Disturb row, inside the right-aligned control
+/// slot of [`theme::settings_row`]. Returns true when a value changed. The slot lays widgets out
+/// right to left, so they are added in reverse to read `HH:MM – HH:MM`.
+fn dnd_range_controls(ui: &mut egui::Ui, dnd: &mut camdeck_config::model::DndSchedule) -> bool {
+    let mut changed = false;
+    let mut pick = |ui: &mut egui::Ui, v: &mut _, max: u8| {
+        changed |= ui.add(egui::DragValue::new(v).range(0..=max)).changed();
+    };
+    pick(ui, &mut dnd.end.1, 59);
+    ui.label(":");
+    pick(ui, &mut dnd.end.0, 23);
+    ui.label("–");
+    pick(ui, &mut dnd.start.1, 59);
+    ui.label(":");
+    pick(ui, &mut dnd.start.0, 23);
+    changed
+}
+
+/// The Decoding row's radios, inside the right-aligned control slot of [`theme::settings_row`]
+/// (added in reverse, so they read `Auto  CPU`).
+fn decode_controls(ui: &mut egui::Ui, current: DecodeMode, msgs: &mut Vec<Msg>) {
+    for (mode, label) in [
+        (DecodeMode::Cpu, i18n::t(Key::SettingsDecodeCpu)),
+        (DecodeMode::Auto, i18n::t(Key::SettingsDecodeAuto)),
+    ] {
+        let resp = ui
+            .radio(current == mode, label)
+            .on_hover_text(i18n::t(Key::SettingsDecodeTooltip));
+        if resp.clicked() && current != mode {
+            msgs.push(Msg::SetDecodeMode(mode));
+        }
+    }
+}
+
 fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     let mut notif_cfg = state.settings.notifications.clone();
     let mut notif_changed = false;
@@ -508,44 +542,9 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
                     i18n::t(Key::SettingsNotificationsDndRange),
                     None,
                     |ui| {
-                        let mut s_h = dnd.start.0;
-                        let mut s_m = dnd.start.1;
-                        let mut e_h = dnd.end.0;
-                        let mut e_m = dnd.end.1;
-                        // Render left-to-right inside the right-aligned control slot.
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            if ui
-                                .add(egui::DragValue::new(&mut s_h).range(0..=23))
-                                .changed()
-                            {
-                                dnd.start.0 = s_h;
-                                notif_changed = true;
-                            }
-                            ui.label(":");
-                            if ui
-                                .add(egui::DragValue::new(&mut s_m).range(0..=59))
-                                .changed()
-                            {
-                                dnd.start.1 = s_m;
-                                notif_changed = true;
-                            }
-                            ui.label("–");
-                            if ui
-                                .add(egui::DragValue::new(&mut e_h).range(0..=23))
-                                .changed()
-                            {
-                                dnd.end.0 = e_h;
-                                notif_changed = true;
-                            }
-                            ui.label(":");
-                            if ui
-                                .add(egui::DragValue::new(&mut e_m).range(0..=59))
-                                .changed()
-                            {
-                                dnd.end.1 = e_m;
-                                notif_changed = true;
-                            }
-                        });
+                        if dnd_range_controls(ui, dnd) {
+                            notif_changed = true;
+                        }
                     },
                 );
             }
@@ -665,19 +664,7 @@ fn advanced_section(
     let pal = theme::palette();
     theme::settings_group(ui, |ui| {
         theme::settings_row(ui, i18n::t(Key::SettingsDecode), None, |ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                for (mode, label) in [
-                    (DecodeMode::Auto, i18n::t(Key::SettingsDecodeAuto)),
-                    (DecodeMode::Cpu, i18n::t(Key::SettingsDecodeCpu)),
-                ] {
-                    let resp = ui
-                        .radio(state.settings.decode == mode, label)
-                        .on_hover_text(i18n::t(Key::SettingsDecodeTooltip));
-                    if resp.clicked() && state.settings.decode != mode {
-                        msgs.push(Msg::SetDecodeMode(mode));
-                    }
-                }
-            });
+            decode_controls(ui, state.settings.decode, msgs);
         });
         theme::settings_divider(ui);
 
@@ -886,6 +873,155 @@ mod tests {
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text(s, out)),
             _ => {}
         }
+    }
+
+    /// Every text run of a frame with its screen rectangle, and every filled rectangle.
+    #[derive(Default)]
+    struct Painted {
+        texts: Vec<(String, egui::Rect)>,
+        rects: Vec<(egui::Color32, egui::Rect)>,
+    }
+
+    fn collect_painted(shape: &egui::Shape, out: &mut Painted) {
+        match shape {
+            egui::Shape::Text(t) => out.texts.push((
+                t.galley.text().to_owned(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            egui::Shape::Rect(r) => out.rects.push((r.fill, r.rect)),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_painted(s, out)),
+            _ => {}
+        }
+    }
+
+    /// Renders one settings section (twice, so sizes settle) and returns what it painted.
+    fn paint_section(state: &AppState, section: SettingsSection) -> Painted {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: super::super::bridges::StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = SettingsState {
+            section,
+            ..SettingsState::default()
+        };
+        let mut painted = Painted::default();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let _ = show(ui, state, &dialogs_ctx, &mut mem);
+            });
+            out.textures_delta.clear();
+            painted = Painted::default();
+            out.shapes
+                .iter()
+                .for_each(|c| collect_painted(&c.shape, &mut painted));
+        }
+        painted
+    }
+
+    /// The right edge of the content area of the settings cards.
+    fn card_content_right(painted: &Painted) -> f32 {
+        let card = theme::palette().bg_card;
+        let edge = painted
+            .rects
+            .iter()
+            .filter(|(fill, _)| *fill == card)
+            .map(|(_, r)| r.right())
+            .fold(f32::MIN, f32::max);
+        // The card's horizontal inner margin.
+        edge - 14.0
+    }
+
+    fn text_rect(painted: &Painted, label: &str) -> egui::Rect {
+        painted
+            .texts
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("{label:?} not painted"))
+            .1
+    }
+
+    fn empty_state() -> (AppState, tempfile::TempDir) {
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        (
+            AppState::new(&data_dir, &Config::default(), Layout::default()),
+            home,
+        )
+    }
+
+    #[test]
+    fn the_decoding_radios_sit_at_the_right_edge_like_every_other_row_control() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        let right = card_content_right(&painted);
+        let label = text_rect(&painted, i18n::t(Key::SettingsDecode));
+        let auto = text_rect(&painted, i18n::t(Key::SettingsDecodeAuto));
+        let cpu = text_rect(&painted, i18n::t(Key::SettingsDecodeCpu));
+        assert!(
+            right - cpu.right() < 10.0,
+            "the last radio ends {} px short of the row's right edge",
+            right - cpu.right()
+        );
+        assert!(
+            auto.right() < cpu.left(),
+            "the radios read Auto then CPU, left to right"
+        );
+        assert!(
+            auto.left() - label.right() > 60.0,
+            "the radios hug the row label instead of the right edge"
+        );
+    }
+
+    #[test]
+    fn the_do_not_disturb_range_sits_at_the_right_edge() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.settings.notifications.enabled = true;
+        state.settings.notifications.dnd = Some(camdeck_config::model::DndSchedule {
+            start: (22, 5),
+            end: (7, 45),
+        });
+        let painted = paint_section(&state, SettingsSection::Notifications);
+        let right = card_content_right(&painted);
+        let start_h = text_rect(&painted, "22");
+        let end_m = text_rect(&painted, "45");
+        assert!(
+            right - end_m.right() < 14.0,
+            "the range ends {} px short of the row's right edge",
+            right - end_m.right()
+        );
+        assert!(
+            start_h.right() < end_m.left(),
+            "the range reads start then end, left to right"
+        );
     }
 
     #[test]
