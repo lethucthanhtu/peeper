@@ -467,13 +467,15 @@ after the object is gone. Boxes show on the tile and in fullscreen.
 Settings under **Local detection**:
 
 - **Detection device**: where the analysis runs. **Auto** (default) uses the graphics card
-  when it works and checks its results once against the CPU, otherwise the CPU. **GPU**
-  prefers the graphics card. **CPU** never uses it. If the graphics card fails while
-  detecting, Peeper switches to the CPU by itself and keeps going. The status line shows
-  the device in use, for example "Device: GPU (DirectML)", "Device: CPU" or "Device: CPU
-  (GPU unavailable)". Changing the setting restarts the analysis; the first start on the
-  GPU takes about two seconds. The GPU needs Windows 10 1809 or later and a DirectX 12
-  graphics card; no extra download.
+  when it works, is real hardware and is clearly faster than the CPU, and checks its results
+  once against the CPU; otherwise the CPU. **GPU** uses the graphics card whenever it works.
+  **CPU** never uses it. If the graphics card fails while detecting, Peeper switches to the
+  CPU by itself and keeps going. If Peeper closed unexpectedly while loading the graphics
+  card, it stays on the CPU until you change this setting. The status line shows the device
+  in use, for example "Device: GPU (DirectML)", "Device: CPU" or "Device: CPU (GPU
+  unavailable)". Changing the setting restarts the analysis; the first start on the GPU takes
+  about two seconds. The GPU path uses about 175 to 220 MiB more memory than the CPU. It needs
+  Windows 10 1809 or later and a DirectX 12 graphics card; no extra download.
 - **Cameras at once**: how many cameras are analysed at the same time (default 4). Each
   camera is checked about twice a second.
 - **Motion sensitivity**: higher catches smaller changes. A change over most of the picture

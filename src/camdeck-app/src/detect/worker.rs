@@ -957,7 +957,9 @@ mod tests {
 
     /// The 4-tile measurement from ADR-0025: four synthetic 1280×720 cameras offered at 25 fps
     /// for 20 s with the default limits (2 fps each, 8 fps budget) and the real model. Run with
-    /// `cargo test -p camdeck-app --release -- --ignored four_tile --nocapture`.
+    /// `cargo test -p camdeck-app --release -- --ignored four_tile --nocapture`; set
+    /// `CAMDECK_BENCH_DEVICE=gpu` to measure Windows ML instead of the CPU. The private working
+    /// set counts system memory only, not the GPU's own (dedicated) memory.
     #[test]
     #[ignore = "needs the model file and takes 20 s"]
     fn four_tile_cpu_and_memory() {
@@ -967,7 +969,13 @@ mod tests {
         }
         let ws_before = crate::perf::win::private_working_set().unwrap_or(0);
         let pool = BufPool::new(16);
-        let mut d = Detector::spawn(file_loader(DetectDevice::Cpu, None)).unwrap();
+        // `CAMDECK_BENCH_DEVICE=gpu` (or `auto`) measures the GPU path; the default is the CPU.
+        let device = match std::env::var("CAMDECK_BENCH_DEVICE").as_deref() {
+            Ok("gpu") => DetectDevice::Gpu,
+            Ok("auto") => DetectDevice::Auto,
+            _ => DetectDevice::Cpu,
+        };
+        let mut d = Detector::spawn(file_loader(device, None)).unwrap();
         let limits = Limits::from(&DetectionConfig::default());
         let ids: Vec<DeviceId> = (0..4).map(|i| DeviceId::new(format!("tile{i}"))).collect();
         let (w, h) = (1280, 720);
@@ -1022,8 +1030,9 @@ mod tests {
         let s = d.stats();
         let ws = crate::perf::win::private_working_set().unwrap_or(0);
         eprintln!(
-            "4 tiles, 20 s: queued {offered}, analysed {}, dropped {}, mean {:.1} ms/frame, \
+            "device {device:?} -> {:?}; 4 tiles, 20 s: queued {offered}, analysed {}, dropped {}, mean {:.1} ms/frame, \
              process CPU {:.2} cores (incl. synthetic frames), private WS {:.1} MiB (+{:.1} MiB)",
+            d.backend(),
             s.analysed - warm.analysed,
             s.dropped,
             s.mean_ms,

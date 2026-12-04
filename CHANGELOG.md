@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   screen readers and are reachable by keyboard.
 - Local object detection can run on the GPU (ADR-0030) through Windows ML and DirectML, with
   no extra DLLs. The new **Detection device** setting (Auto / GPU / CPU, default Auto) replaces
-  the disabled **Use the GPU** switch. Auto uses the GPU only when it loads and its output
-  matches the CPU on a self-check; if the GPU fails while detecting, Peeper falls back to the
-  CPU once, logs the error kind and keeps detecting. The detection status line shows the
-  device in use. On the test machine a frame takes about 5 ms instead of 34 ms.
+  the disabled **Use the GPU** switch. Auto uses the GPU only when it loads, is not a software
+  adapter, matches the CPU on a self-check and is clearly faster than the CPU; if the GPU
+  fails while detecting, Peeper falls back to the CPU once, logs the error kind and keeps
+  detecting. If the last run crashed while loading the GPU, the CPU is used until the setting
+  is changed. The detection status line shows the device in use. On the test machine a frame
+  takes about 5 ms instead of 34 ms, at the cost of roughly 175 to 220 MiB more memory.
 - Scheduled PTZ presets per camera (ADR-0029): configure timed preset moves (24-hour local
   `HH:MM`, days of the week, preset number, per-row and per-camera enable switches) from the
   tile **More** menu -> **Preset schedule** for cameras with PTZ preset support. Runs while
