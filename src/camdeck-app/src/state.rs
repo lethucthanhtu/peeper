@@ -182,6 +182,8 @@ pub struct PlaybackState {
     pub paused: Option<i64>,
     /// Clip range dragged on the timeline `(from_unix, to_unix)`, inside one recording.
     pub selection: Option<(i64, i64)>,
+    /// Counts `playback.open`s, so the play clock starts over when the same range reopens.
+    pub open_gen: u64,
 }
 
 /// Settings that are saved to `config.toml`, plus the default snapshot folder.
@@ -1895,6 +1897,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 alarm_unix: None,
                 paused: None,
                 selection: None,
+                open_gen: 0,
             });
             let mut fx = cancel_clip(state);
             fx.extend([
@@ -2013,6 +2016,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             };
             pb.playing = Some((from_unix, to_unix));
             pb.paused = None;
+            pb.open_gen += 1;
             let device = pb.device.clone();
             let mut fx = cancel_clip(state);
             fx.push(Effect::PlaybackOpen {
@@ -4593,6 +4597,55 @@ mod tests {
             },
         );
         assert_eq!(st.playback.as_ref().unwrap().paused, None);
+    }
+
+    #[test]
+    fn reopening_the_same_range_starts_the_play_clock_over() {
+        use crate::ui::playback::{PlayClock, skip_back};
+        const FROM: i64 = 1_700_001_000;
+        const TO: i64 = 1_700_002_000;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        open_playback_on(&mut st, &id);
+        let mut clock = PlayClock::default();
+        let mut now = 0.0;
+        // Plays `secs` of frames and returns the readout.
+        let mut play = |st: &AppState, clock: &mut PlayClock, secs: f64| {
+            let pb = st.playback.as_ref().unwrap();
+            clock.on_open(pb);
+            for _ in 0..=(secs as usize) {
+                clock.on_frame(now);
+                now += 1.0;
+            }
+            now += 30.0; // Time passes between steps, paused or not.
+            clock.position(st.playback.as_ref().unwrap())
+        };
+        let open = |st: &mut AppState, from_unix, to_unix| {
+            update(st, Msg::PlaybackPlay { from_unix, to_unix });
+        };
+
+        // A: paused at the start of the range; resume reopens that same range.
+        open(&mut st, FROM, TO);
+        assert_eq!(play(&st, &mut clock, 0.0), Some(FROM));
+        update(&mut st, Msg::PlaybackPause(FROM));
+        update(&mut st, Msg::PlaybackResume);
+        assert_eq!(st.playback.as_ref().unwrap().playing, Some((FROM, TO)));
+        assert_eq!(play(&st, &mut clock, 0.0), Some(FROM));
+
+        // B: paused at the end; resume plays the range from its start, so does the readout.
+        open(&mut st, FROM, TO);
+        assert_eq!(play(&st, &mut clock, 2_000.0), Some(TO));
+        update(&mut st, Msg::PlaybackPause(TO));
+        update(&mut st, Msg::PlaybackResume);
+        assert_eq!(play(&st, &mut clock, 3.0), Some(FROM + 3));
+
+        // C: back 10 s from 5 s into the recording reopens the whole recording.
+        open(&mut st, FROM, TO);
+        assert_eq!(play(&st, &mut clock, 5.0), Some(FROM + 5));
+        let (from_unix, to_unix) = skip_back(&[(FROM, TO)], FROM + 5).unwrap();
+        assert_eq!((from_unix, to_unix), (FROM, TO), "the same range");
+        open(&mut st, from_unix, to_unix);
+        assert_eq!(play(&st, &mut clock, 0.0), Some(FROM));
     }
 
     #[test]

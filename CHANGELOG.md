@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  the recording at that time. Markers come from the in-app notification history and the
   camera's own alarm list (see above).
 - A play bar under the Playback picture (ADR-0036): **Pause** / **Resume** (Space), **Back 10
-  seconds** / **Forward 10 seconds** (Left / Right) and the current time. The speed chips are
-  shown greyed with a tooltip because SD card recordings play at normal speed only.
+  seconds** / **Forward 10 seconds** (Left / Right; holding an arrow jumps once) and the
+  current time. The speed chips are shown greyed with a tooltip because SD card recordings play at normal speed only.
 - Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
   start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
   clears the selection.

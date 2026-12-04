@@ -932,6 +932,7 @@ pub(crate) mod tests {
             alarm_unix: None,
             paused: None,
             selection: None,
+            open_gen: 0,
         }
     }
 
