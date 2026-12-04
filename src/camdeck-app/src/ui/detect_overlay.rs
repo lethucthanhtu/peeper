@@ -48,6 +48,8 @@ pub const NO_FRAMES_AFTER: f64 = 10.0;
 /// A gap between two polls longer than this (the window was minimized, the app slept) restarts
 /// the no-frames wait instead of counting as a stall.
 const POLL_GAP: f64 = 2.0;
+/// How long the app exit waits for the detection worker to end.
+const EXIT_WAIT: Duration = Duration::from_millis(500);
 
 /// Whether local detection is producing results, and if not, why. Shown in Settings; a stuck
 /// state is also logged once. The cause of a model failure is only in the log: the error text is
@@ -369,8 +371,19 @@ impl DetectUi {
         (d.model_state() == ModelState::Ready).then(|| d.backend())
     }
 
+    /// Stops the worker for good when the app exits and waits a moment for it. A worker still in a
+    /// model load or a frame after [`EXIT_WAIT`] is left behind and dies with the process.
+    pub fn shutdown(&mut self) {
+        if let Some(d) = self.detector.take()
+            && !d.shutdown(EXIT_WAIT)
+        {
+            tracing::debug!("detection worker still busy at exit; leaving it");
+        }
+    }
+
     /// Stops the worker when the user picked another device, so the next frame starts one for
-    /// the new choice. Joining waits for the frame in hand (or a model load) to finish.
+    /// the new choice. The old worker is not waited for: it ends after the frame or model load
+    /// in hand and publishes nothing.
     fn sync_device(&mut self, cfg: &DetectionConfig) {
         if self.detector.is_some() && self.device != cfg.device {
             tracing::info!(device = ?cfg.device, "detection device changed; restarting the worker");
@@ -473,7 +486,7 @@ impl DetectUi {
         let cameras = state.cameras.len();
         let now = self.now();
         if !active(cfg) {
-            // Dropping the detector joins the thread and frees the model.
+            // The worker stops by itself (it is not joined) and frees the model when it ends.
             self.detector = None;
             self.spawn_failed = false;
             self.tracks.clear();
@@ -1357,6 +1370,79 @@ mod tests {
         assert_eq!(d.device, DetectDevice::Cpu);
         d.poll(&st);
         assert!(d.running());
+    }
+
+    /// A UI whose worker is inside a slow model load (`load_ms`), with that load already begun.
+    fn ui_in_a_slow_load(clock: &Clock, load_ms: u64) -> (DetectUi, AppState) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (st, id) = state_with(motion(), true);
+        let started = Arc::new(AtomicBool::new(false));
+        let s = Arc::clone(&started);
+        let mut det = Detector::spawn(Box::new(move || {
+            s.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(load_ms));
+            Err(LoadError::Missing)
+        }))
+        .unwrap();
+        let lim = Limits::from(&st.settings.detection);
+        assert!(det.offer(&id, test_frame(), DetectMode::Objects, 0.5, &lim, 0.0));
+        for _ in 0..1000 {
+            if started.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(started.load(Ordering::SeqCst), "the load never started");
+        let mut d = clock.ui();
+        d.detector = Some(det);
+        (d, st)
+    }
+
+    /// ADR-0030: the UI thread never sits through a model load or a frame when the device
+    /// changes or detection is switched off.
+    #[test]
+    fn changing_the_device_or_switching_off_does_not_wait_for_the_worker() {
+        let clock = Clock::default();
+        let (mut d, mut st) = ui_in_a_slow_load(&clock, 600);
+        let t = Instant::now();
+        st.settings.detection.device = DetectDevice::Cpu;
+        d.poll(&st);
+        assert!(!d.running());
+        assert!(
+            t.elapsed() < Duration::from_millis(150),
+            "{:?}",
+            t.elapsed()
+        );
+
+        let (mut d, mut st) = ui_in_a_slow_load(&clock, 600);
+        let t = Instant::now();
+        st.settings.detection.enabled = false;
+        d.poll(&st);
+        assert!(!d.running());
+        assert!(
+            t.elapsed() < Duration::from_millis(150),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    /// At exit the wait is bounded: a worker deep in a load is left behind.
+    #[test]
+    fn the_exit_wait_is_bounded_and_stops_the_worker() {
+        let clock = Clock::default();
+        let (mut d, _st) = ui_in_a_slow_load(&clock, 3000);
+        let t = Instant::now();
+        d.shutdown();
+        assert!(!d.running());
+        assert!(
+            t.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            t.elapsed()
+        );
+        // Nothing to stop: a second call, or one before any worker, is harmless.
+        d.shutdown();
+        DetectUi::default().shutdown();
     }
 
     #[test]

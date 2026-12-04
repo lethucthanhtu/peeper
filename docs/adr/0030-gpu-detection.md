@@ -50,7 +50,8 @@ safe fall-back to the CPU so a driver problem never stops detection.
   **Use the GPU** switch: Auto / GPU / CPU radios, right-to-left like the other rows. The
   status line adds the active backend ("Device: GPU (DirectML)", "Device: CPU", or "Device:
   CPU (GPU unavailable)" when GPU was wanted but not usable). Changing the setting drops the
-  detector; the next offered frame starts a new one with the new device.
+  detector without waiting for it; the next offered frame starts a new one with the new
+  device.
 - **Tests.** Fakes cover selection, the self-check, the one-time fall-back and bad output.
   Two tests use the real GPU and the shipped model and skip with a printed reason when the
   model file or Windows ML is not available (CI, VMs). A `#[ignore]` benchmark reproduces the
@@ -62,8 +63,17 @@ safe fall-back to the CPU so a driver problem never stops detection.
   costs the tract load time (about 0.4 s) and some memory.
 - The GPU load takes about 2 s (shader compilation) and happens on the worker thread, so the
   UI does not wait for it; the status line shows the backend once it is known.
-- Switching the device joins the old worker thread on the UI thread, which can block for the
-  length of one inference (milliseconds on the GPU, tens of ms on the CPU).
+- The UI thread never waits for a worker. Dropping a `Detector` sets a stop flag and closes
+  the queue, and the thread is detached: joining would wait through the frame in hand, a
+  queued frame (a `sync_channel` still delivers its items after the sender is gone) and a
+  model load, up to about 2.6 s when the device setting changes. The worker checks the flag
+  after every frame and after a load. It discards queued frames, throws a model that finished
+  loading away, and publishes nothing, so two workers alive for a moment cannot disturb each
+  other: every `Detector` owns its own result state. The cost is that the old and the new
+  worker (and a model each) briefly coexist when the device changes during a load.
+- At exit `DetectUi::shutdown` waits up to 500 ms for the worker (`Detector::shutdown`). A
+  worker still in a driver call after that is left behind and dies with the process, so exit
+  never hangs.
 - A GPU shared with the video decoder is busier; 5 ms per frame is small next to decoding.
 - Machines without a DirectX 12 adapter, or with Windows ML missing, behave exactly as
   before (CPU).

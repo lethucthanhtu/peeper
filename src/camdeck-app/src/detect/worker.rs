@@ -11,11 +11,13 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, SyncSender, TrySendError, channel, sync_channel,
+};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use camdeck_config::model::{DetectDevice, DetectMode, DetectionConfig};
 use camdeck_core::frame::DecodedFrame;
@@ -199,12 +201,19 @@ struct Shared {
     backend: Mutex<Backend>,
     analysed: AtomicU64,
     busy_us: AtomicU64,
+    /// Set when the detector is dropped: the worker discards queued frames, drops a model that
+    /// finished loading and publishes nothing more.
+    stop: AtomicBool,
 }
 
-/// Owns the worker thread. Dropping it stops and joins the thread.
+/// Owns the worker thread. Dropping it stops the thread without waiting for it (ADR-0030): the
+/// UI thread must never sit through a frame in flight or a model load. [`Detector::shutdown`] is
+/// the bounded wait used when the app exits.
 pub struct Detector {
     tx: Option<SyncSender<Job>>,
     thread: Option<JoinHandle<()>>,
+    /// Disconnects when the worker thread ends, so `shutdown` can wait with a timeout.
+    ended: Receiver<()>,
     shared: Arc<Shared>,
     gate: Gate,
     dropped: u64,
@@ -217,12 +226,17 @@ impl Detector {
         let (tx, rx) = sync_channel::<Job>(1);
         let shared = Arc::new(Shared::default());
         let s = Arc::clone(&shared);
+        let (ended_tx, ended) = channel::<()>();
         let thread = std::thread::Builder::new()
             .name("peeper-detect".into())
-            .spawn(move || run(&rx, loader, &s))?;
+            .spawn(move || {
+                run(&rx, loader, &s);
+                drop(ended_tx);
+            })?;
         Ok(Detector {
             tx: Some(tx),
             thread: Some(thread),
+            ended,
             shared,
             gate: Gate::default(),
             dropped: 0,
@@ -296,15 +310,37 @@ impl Detector {
     }
 }
 
-impl Drop for Detector {
-    fn drop(&mut self) {
-        // Closing the queue ends the worker loop after the frame in hand.
+impl Detector {
+    /// Tells the worker to stop and closes the queue, without waiting.
+    fn signal_stop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
         self.tx = None;
-        if let Some(t) = self.thread.take()
+    }
+
+    /// Stops the worker and waits up to `wait` for it to end; returns whether it did. A worker
+    /// that is still inside a model load or a frame is left to finish on its own, and the process
+    /// may exit under it. Meant for the app exit, never for a UI frame.
+    pub fn shutdown(mut self, wait: Duration) -> bool {
+        self.signal_stop();
+        let ended = matches!(
+            self.ended.recv_timeout(wait),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        if ended
+            && let Some(t) = self.thread.take()
             && t.join().is_err()
         {
             tracing::warn!("detection worker panicked");
         }
+        ended
+    }
+}
+
+impl Drop for Detector {
+    /// Never joins: the worker ends on its own after the frame or model load in hand, and its
+    /// results go nowhere because every detector owns its own [`Shared`] state.
+    fn drop(&mut self) {
+        self.signal_stop();
     }
 }
 
@@ -318,6 +354,10 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
     let mut motion: HashMap<DeviceId, (MotionDetector, f64)> = HashMap::new();
     let mut input = Vec::new();
     while let Ok(job) = rx.recv() {
+        // Dropped detector: leave the queued frame (and any behind it) unanalysed.
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
         let start = Instant::now();
         let frame = Bgra {
             width: job.frame.width as usize,
@@ -346,6 +386,10 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                             (None, ModelState::Unavailable(e))
                         }
                     };
+                    if shared.stop.load(Ordering::Acquire) {
+                        // Stopped during the load: discard the model instead of publishing it.
+                        break;
+                    }
                     if let Some(m) = &m {
                         *lock(&shared.backend) = m.backend();
                     }
@@ -370,6 +414,9 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                 }
             }
         };
+        if shared.stop.load(Ordering::Acquire) {
+            break;
+        }
         let Job { id, mode, .. } = job;
         let mut out = lock(&shared.out);
         if out.len() >= MAX_PENDING {
@@ -417,7 +464,7 @@ fn lower_priority() {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::sync::atomic::AtomicUsize;
 
     use camdeck_core::frame::BufPool;
 
@@ -905,12 +952,191 @@ mod tests {
         assert!(f64::from(offered) <= 8.0 * 20.0 + 8.0, "{offered}");
     }
 
+    /// Waits until the worker thread has ended: only the caller's handle to the state is left.
+    fn wait_for_exit(shared: &Arc<Shared>) {
+        for _ in 0..1000 {
+            if Arc::strong_count(shared) == 1 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the worker thread did not end");
+    }
+
+    /// A fake model that counts its runs, so a test can tell how many frames were analysed.
+    fn counting(delay_ms: u64, runs: &Arc<AtomicUsize>) -> Loader {
+        let runs = Arc::clone(runs);
+        Box::new(move || {
+            Ok(Box::new(Counting {
+                delay: Duration::from_millis(delay_ms),
+                runs,
+            }) as Box<dyn Infer>)
+        })
+    }
+
+    struct Counting {
+        delay: Duration,
+        runs: Arc<AtomicUsize>,
+    }
+
+    impl Infer for Counting {
+        fn run(&mut self, _: &[f32]) -> anyhow::Result<Vec<f32>> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(self.delay);
+            Ok(person_output())
+        }
+    }
+
+    fn offer_object(d: &mut Detector, pool: &BufPool, id: &str, now: f64) -> bool {
+        d.offer(
+            &DeviceId::new(id),
+            frame(pool, [7, 7, 7]),
+            DetectMode::Objects,
+            0.5,
+            &lim(16, 5.0, 20.0),
+            now,
+        )
+    }
+
     #[test]
-    fn dropping_the_detector_joins_the_worker() {
-        let d = Detector::spawn(fake(0)).unwrap();
+    fn dropping_the_detector_does_not_wait_for_a_busy_worker() {
+        let pool = BufPool::new(4);
+        let runs = Arc::new(AtomicUsize::new(0));
+        let mut d = Detector::spawn(counting(600, &runs)).unwrap();
         let shared = Arc::clone(&d.shared);
+        // One frame in the model, a second one queued behind it.
+        assert!(offer_object(&mut d, &pool, "a", 0.0));
+        while runs.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(offer_object(&mut d, &pool, "b", 0.0));
+        let t = Instant::now();
         drop(d);
-        // Only this test's handle remains once the thread has exited.
-        assert_eq!(Arc::strong_count(&shared), 1);
+        assert!(
+            t.elapsed() < Duration::from_millis(100),
+            "drop waited {:?}",
+            t.elapsed()
+        );
+        // The worker finishes the frame in hand, skips the queued one and ends.
+        wait_for_exit(&shared);
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "the queued frame was run");
+        assert!(lock(&shared.out).is_empty(), "a dropped detector published");
+    }
+
+    #[test]
+    fn dropping_the_detector_during_a_slow_load_does_not_wait_and_publishes_nothing() {
+        let pool = BufPool::new(4);
+        let loaded = Arc::new(AtomicUsize::new(0));
+        let l = Arc::clone(&loaded);
+        let mut d = Detector::spawn(Box::new(move || {
+            l.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(400));
+            Ok(Box::new(Fake {
+                out: person_output(),
+                delay: Duration::ZERO,
+            }) as Box<dyn Infer>)
+        }))
+        .unwrap();
+        let shared = Arc::clone(&d.shared);
+        assert!(offer_object(&mut d, &pool, "a", 0.0));
+        while loaded.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let t = Instant::now();
+        drop(d);
+        assert!(
+            t.elapsed() < Duration::from_millis(100),
+            "drop waited {:?}",
+            t.elapsed()
+        );
+        wait_for_exit(&shared);
+        // The finished model was thrown away, not published into the state.
+        assert_eq!(*lock(&shared.model), ModelState::Idle);
+        assert_eq!(*lock(&shared.backend), Backend::default());
+        assert!(lock(&shared.out).is_empty());
+        assert_eq!(shared.analysed.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_stopped_worker_skips_the_model_load_it_has_not_started() {
+        let pool = BufPool::new(4);
+        let loaded = Arc::new(AtomicUsize::new(0));
+        let l = Arc::clone(&loaded);
+        let mut d = Detector::spawn(Box::new(move || {
+            l.fetch_add(1, Ordering::SeqCst);
+            Err(LoadError::Missing)
+        }))
+        .unwrap();
+        let shared = Arc::clone(&d.shared);
+        // Stop first, then queue a frame: the worker wakes up to a stopped state.
+        shared.stop.store(true, Ordering::Release);
+        d.offer(
+            &DeviceId::new("a"),
+            frame(&pool, [7, 7, 7]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 20.0),
+            0.0,
+        );
+        // The queue is still open, so the worker ends because of the flag alone.
+        assert_eq!(
+            d.ended.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(loaded.load(Ordering::SeqCst), 0, "the loader ran");
+        assert_eq!(*lock(&shared.model), ModelState::Idle);
+    }
+
+    #[test]
+    fn a_replaced_detector_never_touches_the_new_ones_state() {
+        let pool = BufPool::new(4);
+        let runs = Arc::new(AtomicUsize::new(0));
+        let mut old = Detector::spawn(counting(300, &runs)).unwrap();
+        assert!(offer_object(&mut old, &pool, "a", 0.0));
+        while runs.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let old_shared = Arc::clone(&old.shared);
+        // Replace it while its frame is still in the model, as a device change does.
+        let mut new = Detector::spawn(fake(0)).unwrap();
+        drop(old);
+        assert!(offer_object(&mut new, &pool, "b", 1.0));
+        let got = wait_for(&new, 1);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, DeviceId::new("b"));
+        wait_for_exit(&old_shared);
+        // Nothing of the old worker arrived in either place.
+        assert!(lock(&old_shared.out).is_empty());
+        assert!(new.take().is_empty());
+        assert_eq!(new.stats().analysed, 1);
+    }
+
+    #[test]
+    fn shutdown_waits_for_an_idle_worker_and_gives_up_on_a_busy_one() {
+        let pool = BufPool::new(4);
+        let idle = Detector::spawn(fake(0)).unwrap();
+        let t = Instant::now();
+        assert!(idle.shutdown(Duration::from_secs(2)));
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+
+        let runs = Arc::new(AtomicUsize::new(0));
+        let mut busy = Detector::spawn(counting(700, &runs)).unwrap();
+        let shared = Arc::clone(&busy.shared);
+        assert!(offer_object(&mut busy, &pool, "a", 0.0));
+        while runs.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let t = Instant::now();
+        assert!(!busy.shutdown(Duration::from_millis(50)));
+        assert!(
+            t.elapsed() < Duration::from_millis(400),
+            "{:?}",
+            t.elapsed()
+        );
+        wait_for_exit(&shared);
     }
 }

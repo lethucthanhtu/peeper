@@ -204,6 +204,7 @@ impl eframe::App for CamDeckApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.ui.grid.detect.shutdown();
         self.rt.shutdown();
     }
 }
