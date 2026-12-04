@@ -241,13 +241,14 @@ async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
 
 /// Executes one scheduled preset move through the device's PTZ preset path.
 ///
+/// The camera's preset list is fetched first and the scheduled number is resolved against it; a
+/// number the camera does not have is reported as a failure and never moved to (no guessing).
 /// Failures are logged at `warn` via [`ptz_fallback::warn_failed`] (no secrets, no serials, no
 /// raw device ids) and reported back to the notification centre.
 async fn run_scheduled_goto(
     dev: Option<Arc<TileDevice>>,
     device: DeviceId,
     preset_number: u16,
-    preset_id: camdeck_core::ids::PresetId,
     scheduled: camdeck_config::model::ScheduleTime,
     n: Notifier,
 ) {
@@ -264,6 +265,11 @@ async fn run_scheduled_goto(
                 let p = d.ptz().ok_or(Error::NotSupported {
                     capability: camdeck_core::caps::CapabilityKind::Ptz,
                 })?;
+                let known = p.presets().await?;
+                let preset_id = crate::preset_schedule::resolve_preset_id(&known, preset_number)
+                    .ok_or_else(|| {
+                        Error::Protocol(format!("preset #{preset_number} not found on the camera"))
+                    })?;
                 p.goto_preset(&preset_id).await
             }
             .await
@@ -427,18 +433,11 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::ScheduledGotoPreset {
             device,
             preset_number,
-            preset_id,
             scheduled,
         } => {
             let dev = rt.tiles.preset_device(&device);
-            rt.handle.spawn(run_scheduled_goto(
-                dev,
-                device,
-                preset_number,
-                preset_id,
-                scheduled,
-                n,
-            ));
+            rt.handle
+                .spawn(run_scheduled_goto(dev, device, preset_number, scheduled, n));
         }
         Effect::FetchPresets(id) => {
             if let Some(dev) = rt.tiles.preset_device(&id) {
@@ -1831,7 +1830,7 @@ mod preset_schedule_tests {
         let entries = vec![PresetScheduleEntry {
             time: ScheduleTime::new(7, 0).unwrap(),
             days: Weekday::ALL.to_vec(),
-            preset: 2,
+            preset: 1,
             enabled: true,
         }];
         let (_dir, _tokio, mut state, mut rt) = test_env(&id, 80, entries);
@@ -1852,7 +1851,14 @@ mod preset_schedule_tests {
         }
 
         let msg = wait_for_msg(&rt);
-        assert!(matches!(msg, Msg::PresetScheduleFailed { preset: 2, .. }));
+        assert!(matches!(
+            msg,
+            Msg::PresetScheduleFailed {
+                preset: 1,
+                error: Error::Offline { .. },
+                ..
+            }
+        ));
         let _ = update(&mut state, msg);
         assert_eq!(state.notifications.alarms.len(), 1);
         assert_eq!(state.notifications.unread, 1);
@@ -1862,10 +1868,56 @@ mod preset_schedule_tests {
             entry
                 .detail
                 .as_deref()
-                .is_some_and(|d| d.contains("07:00") && d.contains("#2")),
+                .is_some_and(|d| d.contains("07:00") && d.contains("#1")),
             "{:?}",
             entry.detail
         );
+    }
+
+    #[test]
+    fn scheduled_preset_missing_on_camera_reports_failure_and_never_moves() {
+        let id = DeviceId::lan("fake-sched-missing");
+        // The camera lists presets "1" and "3"; the schedule asks for #2.
+        let entries = vec![PresetScheduleEntry {
+            time: ScheduleTime::new(7, 0).unwrap(),
+            days: Weekday::ALL.to_vec(),
+            preset: 2,
+            enabled: true,
+        }];
+        let (_dir, _tokio, mut state, mut rt) = test_env(&id, 80, entries);
+        let dev = RecordingPtz::new(id.clone(), true, None);
+        rt.tiles
+            .devices
+            .insert(id.clone(), TileDevice::ready(dev.clone()));
+        // The preset list was never fetched into the app state: the goto must verify it itself.
+        assert!(state.presets.get(&id).is_none());
+
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let _ = update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        );
+        clock.advance(Duration::from_secs(10));
+        for fx in update(
+            &mut state,
+            Msg::PresetScheduleTick(clock.now_local().unwrap()),
+        ) {
+            apply(fx, &state, &mut rt);
+        }
+
+        let msg = wait_for_msg(&rt);
+        assert!(
+            matches!(
+                msg,
+                Msg::PresetScheduleFailed {
+                    preset: 2,
+                    error: Error::Protocol(_),
+                    ..
+                }
+            ),
+            "{msg:?}"
+        );
+        assert!(lock(&dev.calls).is_empty(), "a guessed preset was moved");
     }
 
     #[test]
@@ -2046,7 +2098,6 @@ mod preset_schedule_tests {
                 Some(TileDevice::ready(dev)),
                 id,
                 3,
-                PresetId::new("3"),
                 ScheduleTime::new(17, 0).unwrap(),
                 n,
             ));

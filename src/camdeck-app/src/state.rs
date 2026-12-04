@@ -585,12 +585,12 @@ pub enum Effect {
     RetryTile(DeviceId),
     SetEphemeral(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
-    /// Move a camera to a scheduled preset through its provider; failures report back via
-    /// [`Msg::PresetScheduleFailed`].
+    /// Move a camera to a scheduled preset through its provider. The runtime fetches the camera's
+    /// preset list and resolves `preset_number` itself (never a guessed id); failures, including
+    /// a missing preset, report back via [`Msg::PresetScheduleFailed`].
     ScheduledGotoPreset {
         device: DeviceId,
         preset_number: u16,
-        preset_id: PresetId,
         scheduled: ScheduleTime,
     },
     /// Device and the snapshot folder.
@@ -2236,12 +2236,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 if state.camera(&due.device).is_none() {
                     continue;
                 }
-                let known = state.presets.get(&due.device).map(Vec::as_slice);
-                let preset_id = crate::preset_schedule::resolve_preset_id(known, due.preset);
                 fx.push(Effect::ScheduledGotoPreset {
                     device: due.device,
                     preset_number: due.preset,
-                    preset_id,
                     scheduled: due.time,
                 });
             }

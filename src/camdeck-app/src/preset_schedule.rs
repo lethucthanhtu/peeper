@@ -344,28 +344,23 @@ fn spring_forward_gap(prev_local: i64, utc_delta: i64, offset_delta: i64) -> (i6
     (start, start + offset_delta)
 }
 
-/// Resolves a 1-based preset number to a provider [`PresetId`]:
-/// 1. Exact token match against `known` (e.g. `"3"` even when `"2"` was deleted).
-/// 2. 1-based positional index in `known` only when the camera uses non-numeric/opaque tokens
-///    (so a deleted numeric preset `"2"` never silently aliases onto `"3"`).
-/// 3. Direct decimal token `PresetId::new(number.to_string())` when `known` is empty/unfetched
-///    or uses numeric tokens without `number`.
-pub fn resolve_preset_id(known: Option<&[Preset]>, number: u16) -> PresetId {
+/// Resolves a 1-based preset number to a provider [`PresetId`] from the camera's real preset
+/// list, or `None` when the camera has no such preset (a scheduled move never guesses):
+/// 1. Exact token match (e.g. `"3"` even when `"2"` was deleted).
+/// 2. 1-based positional index only when the camera uses non-numeric/opaque tokens (so a
+///    deleted numeric preset `"2"` never silently aliases onto `"3"`).
+pub fn resolve_preset_id(known: &[Preset], number: u16) -> Option<PresetId> {
     let decimal = number.to_string();
-    if let Some(list) = known {
-        if let Some(p) = list.iter().find(|p| p.id.as_str() == decimal) {
-            return p.id.clone();
-        }
-        let all_opaque =
-            !list.is_empty() && list.iter().all(|p| p.id.as_str().parse::<u16>().is_err());
-        if all_opaque
-            && let Some(idx) = usize::from(number).checked_sub(1)
-            && let Some(p) = list.get(idx)
-        {
-            return p.id.clone();
-        }
+    if let Some(p) = known.iter().find(|p| p.id.as_str() == decimal) {
+        return Some(p.id.clone());
     }
-    PresetId::new(decimal)
+    let all_opaque =
+        !known.is_empty() && known.iter().all(|p| p.id.as_str().parse::<u16>().is_err());
+    if all_opaque {
+        let idx = usize::from(number).checked_sub(1)?;
+        return known.get(idx).map(|p| p.id.clone());
+    }
+    None
 }
 
 fn local_naive_secs(dt: OffsetDateTime) -> i64 {
@@ -1037,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_preset_id_prefers_exact_token_then_index_then_decimal() {
+    fn resolve_preset_id_prefers_exact_token_then_index_and_never_guesses() {
         let numeric = vec![
             Preset {
                 id: PresetId::new("1"),
@@ -1048,10 +1043,10 @@ mod tests {
                 name: "Yard".into(),
             },
         ];
-        assert_eq!(resolve_preset_id(Some(&numeric), 3), PresetId::new("3"));
-        assert_eq!(resolve_preset_id(Some(&numeric), 1), PresetId::new("1"));
-        // Missing numeric preset #2 must NOT silently alias onto positional index 1 ("3").
-        assert_eq!(resolve_preset_id(Some(&numeric), 2), PresetId::new("2"));
+        assert_eq!(resolve_preset_id(&numeric, 3), Some(PresetId::new("3")));
+        assert_eq!(resolve_preset_id(&numeric, 1), Some(PresetId::new("1")));
+        // Missing numeric preset #2 must NOT alias onto positional index 1 ("3") nor be guessed.
+        assert_eq!(resolve_preset_id(&numeric, 2), None);
 
         let opaque = vec![
             Preset {
@@ -1064,11 +1059,12 @@ mod tests {
             },
         ];
         assert_eq!(
-            resolve_preset_id(Some(&opaque), 2),
-            PresetId::new("drive-tok")
+            resolve_preset_id(&opaque, 2),
+            Some(PresetId::new("drive-tok"))
         );
+        assert_eq!(resolve_preset_id(&opaque, 3), None);
 
-        assert_eq!(resolve_preset_id(None, 5), PresetId::new("5"));
+        assert_eq!(resolve_preset_id(&[], 5), None);
     }
 
     #[test]

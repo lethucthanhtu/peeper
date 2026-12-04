@@ -103,10 +103,10 @@ pub fn show_body(
                             );
 
                             if let Some(list) = presets {
-                                let resolved = resolve_preset_id(Some(list), row.preset);
-                                if let Some((pos, preset)) =
+                                let resolved = resolve_preset_id(list, row.preset);
+                                if let Some((pos, preset)) = resolved.and_then(|resolved| {
                                     list.iter().enumerate().find(|(_, pr)| pr.id == resolved)
-                                {
+                                }) {
                                     let label = resolve_preset_name(pos, preset, user_names);
                                     let max_w =
                                         (ui.available_width() - REMOVE_ICON - space::SM).max(0.0);
