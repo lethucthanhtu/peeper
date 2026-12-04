@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Seamless updates (ADR-0035). Peeper checks for updates at start and every 6 hours and
+  downloads a new version in the background (not in Eco mode or on a metered connection). The
+  download resumes after an interruption, retries, and must match the release's SHA-256 and be a
+  Peeper installer. A notice, a dot on **About** and a Windows notification say "Peeper X.Y.Z is
+  ready to install" and open the new update dialog: what's new, progress, **Install and
+  restart** and **Later**. Install and restart closes Peeper cleanly, installs silently into the
+  folder Peeper runs from and starts it again; a failed install keeps the old version and shows
+  the error at the next start.
+- **Settings** -> **Start-up and updates** -> **Download updates in the background**, on by
+  default.
+
+### Changed
+- **Check for updates once a day** is now **Check for updates automatically** and checks every
+  6 hours.
+
+### Fixed
+- The installer remembers a custom install folder, so an upgrade without `INSTALLFOLDER` no
+  longer installs a second copy in the default folder.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

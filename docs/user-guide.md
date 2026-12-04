@@ -556,7 +556,8 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | **Gamepad** | See [Gamepad](#gamepad). | |
 | **Local detection** | See [Local detection](#local-detection). | |
 | **Start-up and updates** | **Start Peeper when I sign in to Windows** | Off by default. Starts Peeper when you sign in. It shows what Windows really has, so it changes back if something else removed the entry. |
-| | **Check for updates once a day** | On by default. See [About and updates](#about-and-updates). |
+| | **Check for updates automatically** | On by default. Checks at start and every 6 hours. See [About and updates](#about-and-updates). |
+| | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
@@ -573,20 +574,38 @@ with email, website and GitHub links that open in your browser), the licence
 (MIT OR Apache-2.0) and the third-party notices (`THIRD_PARTY_NOTICES.md`, next to
 `peeper.exe`).
 
-**Check for updates** asks GitHub for the newest release of Peeper. Peeper also does this
-once a day after it starts when **Check for updates once a day** is on; that automatic check
-says nothing unless a newer version exists, and then shows a notice.
+**Check for updates** asks GitHub for the newest release of Peeper. When **Check for updates
+automatically** is on, Peeper also checks when it starts and every 6 hours; that automatic check
+says nothing unless a newer version exists.
+
+When an automatic check finds a newer version and **Download updates in the background** is on,
+Peeper downloads the installer into `<data folder>\updates` without asking. It does not do this
+in [Eco mode](#eco-mode) or on a metered connection (a phone hotspot or a data plan); then it
+shows a notice and you download it from the update dialog. An interrupted download carries on
+where it stopped. Before Peeper keeps the file it checks the SHA-256 published with the release
+and that the file is a Peeper installer; anything else is deleted.
+
+When the download is ready, a notice, a dot on the **About** button and a Windows notification
+say **Peeper X.Y.Z is ready to install**. Click any of them to open the update dialog: it shows
+what's new, the download progress and two buttons.
+
+- **Install and restart** closes Peeper (cameras and cloud connections stop cleanly), installs
+  the update silently into the folder Peeper runs from and starts Peeper again. Your data and
+  settings stay. If the install fails, Windows puts the old version back, Peeper starts again
+  and tells you the error code and where the install log is (`<data folder>\logs`).
+- **Later** closes the dialog. The update waits until you install it.
+
+The results of a manual check:
 
 - **Peeper is up to date.** You have the newest version.
 - **Peeper X.Y.Z is available.** Read **What's new**, then press **Download and install**.
-  Peeper downloads the installer into `<data folder>\updates`, checks its size and SHA-256,
-  starts it and closes so the installer can replace the program. Your data stays.
-  If the checksum does not match, Peeper deletes the file and tells you.
+  Peeper downloads and checks the installer, then installs it as above.
 - **Cannot reach GitHub / GitHub is limiting requests / No release has been published yet.**
   Nothing changed. Try again later.
 
 Peeper only talks to the GitHub releases of its own project, over HTTPS. Prereleases and drafts
-are ignored. Nothing installs unless you press the button.
+are ignored. Nothing installs unless you press the button. A copy of Peeper you copied by hand
+(without the installer) is updated in its own folder the same way.
 
 ## Where Peeper keeps your data
 All state lives in one data folder:
