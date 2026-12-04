@@ -42,7 +42,8 @@ pub enum AreaReadIssue {
 }
 
 impl AreaReadIssue {
-    /// Every issue, for exhaustive tests.
+    /// Every issue, in [`Self::position`] order. A constant check below fails the build
+    /// when an entry is duplicated or out of order.
     pub const ALL: [Self; 5] = [
         Self::NoGrid,
         Self::GridSize,
@@ -50,6 +51,19 @@ impl AreaReadIssue {
         Self::MaskCount,
         Self::MaskTooWide,
     ];
+
+    /// The issue's index in [`Self::ALL`]. The match is exhaustive, so a new variant does
+    /// not compile until it gets an index here; give it the next one and add it to `ALL`.
+    #[must_use]
+    pub const fn position(self) -> usize {
+        match self {
+            Self::NoGrid => 0,
+            Self::GridSize => 1,
+            Self::NotMasks => 2,
+            Self::MaskCount => 3,
+            Self::MaskTooWide => 4,
+        }
+    }
 
     /// The `vendorCode` a bridge sends.
     #[must_use]
@@ -69,6 +83,16 @@ impl AreaReadIssue {
         Self::ALL.into_iter().find(|i| i.vendor_code() == code)
     }
 }
+
+// `ALL` lists the issues in `position` order, one per position.
+const _: () = {
+    let all = AreaReadIssue::ALL;
+    let mut i = 0;
+    while i < all.len() {
+        assert!(all[i].position() == i, "AreaReadIssue::ALL is out of order");
+        i += 1;
+    }
+};
 
 impl std::fmt::Display for AreaReadIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

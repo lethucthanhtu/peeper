@@ -41,6 +41,9 @@ const PRIVACY: [u32; 2] = [7, 21];
 /// The area write was not kept and the old area was written back.
 const AREA_RESTORED: &str =
     "the camera did not keep the new detection area; the old one was restored";
+/// The new area could not be read back, so the old one was written back to be safe.
+const AREA_UNCONFIRMED_RESTORED: &str =
+    "the new detection area could not be read back; the old one was restored";
 /// The area write was not kept and writing the old area back failed too.
 const AREA_RESTORE_FAILED: &str = "the camera did not keep the new area and restoring the old \
      one failed; check the area in the vendor app";
@@ -593,18 +596,33 @@ impl Controls {
             .ok_or_else(|| invalid_params("detectionArea is too wide"))?;
         let area = motion_area_string(&masks);
         self.write_area(accounts, serial, area).await?;
-        let after = motion_area(accounts, serial).await?;
-        if after.rows == masks && after.width == before.width && after.height == before.height {
-            return area_result(&after);
-        }
-        // The camera kept something else: put the original back so nothing is half-applied.
-        // If that write fails too, say so instead of claiming the old area is back. The old
-        // masks go back in the same canonical form as every other write.
+        // The camera kept something else, or the re-read failed and nobody knows what it
+        // kept: put the original back so nothing is half-applied. If that write fails too,
+        // say so instead of claiming the old area is back. The old masks go back in the
+        // same canonical form as every other write.
+        let restored = match motion_area(accounts, serial).await {
+            Ok(after)
+                if after.rows == masks
+                    && after.width == before.width
+                    && after.height == before.height =>
+            {
+                return area_result(&after);
+            }
+            Ok(_) => AREA_RESTORED,
+            Err(e) => {
+                crate::log::log(
+                    "warn",
+                    "re-reading the detection area after a write failed",
+                    json!({"error": e.message}),
+                );
+                AREA_UNCONFIRMED_RESTORED
+            }
+        };
         match self
             .write_area(accounts, serial, motion_area_string(&before.rows))
             .await
         {
-            Ok(()) => Err(rpc_err(&ApiError::Protocol(AREA_RESTORED.into()))),
+            Ok(()) => Err(rpc_err(&ApiError::Protocol(restored.into()))),
             Err(e) => {
                 crate::log::log(
                     "warn",

@@ -592,6 +592,21 @@ fn area_holder(v: &Value, depth: usize) -> Option<serde_json::Map<String, Value>
 /// The masks of `area`: a string of masks separated by commas, semicolons or whitespace, or
 /// a list of numbers or numeric strings. A string wrapped in JSON quotes (encoded twice) is
 /// unwrapped first; no real reply has shown that, but the logged shape cannot rule it out.
+/// Characters that separate the row masks of a text `area`.
+fn is_area_separator(c: char) -> bool {
+    c == ',' || c == ';' || c.is_whitespace()
+}
+
+/// A logged grid edge: the number when it is plausible (`0..=64`), else `"large"`, so a
+/// stray value in a width or height field never reaches the log.
+fn logged_dim(v: Option<i64>) -> Value {
+    match v {
+        Some(n) if (0..=64).contains(&n) => Value::from(n),
+        Some(_) => Value::from("large"),
+        None => Value::Null,
+    }
+}
+
 fn area_masks(v: &Value) -> Option<Vec<u64>> {
     match v {
         Value::String(s) => {
@@ -603,7 +618,7 @@ fn area_masks(v: &Value) -> Option<Vec<u64>> {
                 trimmed.to_string()
             };
             inner
-                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .split(is_area_separator)
                 .filter(|p| !p.is_empty())
                 .map(|p| p.parse::<u64>().ok())
                 .collect()
@@ -662,17 +677,18 @@ pub(crate) fn motion_area_stats(body: &Value) -> Value {
     };
     let area = key_ci(&data, &AREA_KEYS);
     let text = area.and_then(Value::as_str).map(str::trim);
+    // Same separators as `area_masks`, so an area it can split is never logged as `other`.
     let chars = text.map(|t| {
-        if t.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+        if t.chars().all(|c| c.is_ascii_digit() || c == ',') {
             "digits"
         } else if t
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b",; \"".contains(&b))
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '"' || is_area_separator(c))
         {
             "digitsAndSeparators"
         } else if t
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() || b",; ".contains(&b))
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || is_area_separator(c))
         {
             "hex"
         } else {
@@ -682,8 +698,8 @@ pub(crate) fn motion_area_stats(body: &Value) -> Value {
     let masks = area.and_then(area_masks);
     serde_json::json!({
         "grid": true,
-        "width": key_ci(&data, &WIDTH_KEYS).and_then(as_i64),
-        "height": key_ci(&data, &HEIGHT_KEYS).and_then(as_i64),
+        "width": logged_dim(key_ci(&data, &WIDTH_KEYS).and_then(as_i64)),
+        "height": logged_dim(key_ci(&data, &HEIGHT_KEYS).and_then(as_i64)),
         "areaType": area.map(json_type),
         "areaLen": text.map(str::len).or_else(|| area.and_then(Value::as_array).map(Vec::len)),
         "areaChars": chars,
@@ -1337,5 +1353,44 @@ mod tests {
         );
         // No mask value ever reaches the line.
         assert!(!s.to_string().contains("4194303"));
+    }
+
+    #[test]
+    fn motion_area_stats_class_every_splittable_area_as_digits() {
+        // Every separator `area_masks` accepts keeps a parseable area out of `other`.
+        for area in [
+            "1,2", "1;2", "1 2", "1	2", "1
+2", "1
+2", " 1 , 2 ", "\"1,2\"",
+        ] {
+            let body = json!({"width": 4, "height": 2, "area": area});
+            assert!(parse_motion_area(&body).is_ok(), "{area:?}");
+            let stats = motion_area_stats(&body);
+            assert_ne!(stats["areaChars"], "other", "{area:?}");
+            assert_eq!(stats["masks"], 2, "{area:?}");
+        }
+        let tab = motion_area_stats(&json!({"width": 4, "height": 2, "area": "1	2"}));
+        assert_eq!(tab["areaChars"], "digitsAndSeparators");
+        let other = motion_area_stats(&json!({"width": 4, "height": 1, "area": "1|2"}));
+        assert_eq!(other["areaChars"], "other");
+    }
+
+    #[test]
+    fn motion_area_stats_log_only_plausible_grid_edges() {
+        for (width, height, logged_width, logged_height) in [
+            (json!(0), json!(64), json!(0), json!(64)),
+            (json!(65), json!(-1), json!("large"), json!("large")),
+            (
+                json!(9_123_456_789_i64),
+                json!("18"),
+                json!("large"),
+                json!(18),
+            ),
+            (json!(null), json!("x"), Value::Null, Value::Null),
+        ] {
+            let stats = motion_area_stats(&json!({"width": width, "height": height, "area": "1"}));
+            assert_eq!(stats["width"], logged_width, "{width}");
+            assert_eq!(stats["height"], logged_height, "{height}");
+        }
     }
 }
