@@ -1008,3 +1008,54 @@ async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
         Err(ApiError::DeviceOffline)
     ));
 }
+
+#[tokio::test]
+async fn sensitivity_and_motion_area_read_the_variant_shapes() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/devconfig/v1/sensitivity/FAKE0001/1"))
+        .respond_with(reply(json!({
+            "meta": {"code": 200},
+            "data": {"sensitivityList": [{"type": 1, "value": 2}, {"type": 0, "value": "5"}]}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/device/queryMotionDetectArea"))
+        .respond_with(reply(json!({
+            "meta": {"code": 200},
+            "data": {"info": {"columns": 4, "rows": 2, "area": [15, 1]}}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = api(&server);
+    let s = session();
+    assert_eq!(api.sensitivity(&s, "FAKE0001").await.unwrap(), 5);
+    let area = api.motion_area(&s, "FAKE0001").await.unwrap();
+    assert_eq!((area.width, area.height), (4, 2));
+    assert_eq!(area.rows, [15, 1]);
+    assert_eq!(area.raw, "15,1");
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn an_unreadable_setting_reply_carries_its_shape_in_the_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v3/devconfig/v1/sensitivity/FAKE0001/1"))
+        .respond_with(reply(
+            json!({"meta": {"code": 200}, "items": [{"mode": "SENTINEL"}]}),
+        ))
+        .mount(&server)
+        .await;
+    let err = api(&server)
+        .sensitivity(&session(), "FAKE0001")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unreadable sensitivity response"), "{err}");
+    assert!(err.contains("items:list[1]<{mode:string}>"), "{err}");
+    assert!(!err.contains("SENTINEL"), "{err}");
+}

@@ -88,22 +88,78 @@ pub(crate) fn key_names(body: &Value) -> String {
     let mut names: Vec<String> = map
         .keys()
         .take(MAX_KEY_NAMES)
-        .map(|k| {
-            let id_like =
-                k.chars().any(|c| c.is_ascii_digit()) && !k.chars().any(|c| c.is_ascii_lowercase());
-            if id_like {
-                return "#".to_string();
-            }
-            k.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .take(MAX_KEY_NAME_CHARS)
-                .collect()
-        })
+        .map(|k| safe_key(k))
         .collect();
     if map.len() > MAX_KEY_NAMES {
         names.push("...".into());
     }
     names.join(",")
+}
+
+/// A key name that is safe to log: `#` for an id-like key, else `[A-Za-z0-9_]` only, cut.
+fn safe_key(k: &str) -> String {
+    let id_like =
+        k.chars().any(|c| c.is_ascii_digit()) && !k.chars().any(|c| c.is_ascii_lowercase());
+    if id_like {
+        return "#".to_string();
+    }
+    k.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(MAX_KEY_NAME_CHARS)
+        .collect()
+}
+
+/// Deepest object level [`describe_shape`] lists.
+const MAX_SHAPE_DEPTH: usize = 4;
+/// Longest [`describe_shape`] text, in characters.
+const MAX_SHAPE_CHARS: usize = 400;
+
+/// The shape of a JSON value for a log line: key names (see [`key_names`]) with the JSON
+/// type of each value, nested to [`MAX_SHAPE_DEPTH`] levels. Never a value: a string shows
+/// as `string` (or `string(json)` when it holds an embedded JSON document), a list as
+/// `list[len]<first item shape>`. Enough to teach the next parser the real reply.
+pub(crate) fn describe_shape(body: &Value) -> String {
+    let mut text = shape_of(body, 0);
+    if text.chars().count() > MAX_SHAPE_CHARS {
+        text = text.chars().take(MAX_SHAPE_CHARS).collect();
+        text.push_str("...");
+    }
+    text
+}
+
+fn shape_of(v: &Value, depth: usize) -> String {
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(_) => "bool".into(),
+        Value::Number(n) => if n.is_f64() { "float" } else { "int" }.into(),
+        Value::String(s) => {
+            let t = s.trim_start();
+            if t.starts_with('{') || t.starts_with('[') {
+                "string(json)".into()
+            } else {
+                "string".into()
+            }
+        }
+        Value::Array(items) => match items.first() {
+            None => "list[0]".into(),
+            Some(first) if depth < MAX_SHAPE_DEPTH => {
+                format!("list[{}]<{}>", items.len(), shape_of(first, depth + 1))
+            }
+            Some(_) => format!("list[{}]", items.len()),
+        },
+        Value::Object(map) if depth >= MAX_SHAPE_DEPTH => format!("object[{}]", map.len()),
+        Value::Object(map) => {
+            let mut parts: Vec<String> = map
+                .iter()
+                .take(MAX_KEY_NAMES)
+                .map(|(k, v)| format!("{}:{}", safe_key(k), shape_of(v, depth + 1)))
+                .collect();
+            if map.len() > MAX_KEY_NAMES {
+                parts.push("...".into());
+            }
+            format!("{{{}}}", parts.join(","))
+        }
+    }
 }
 
 fn as_i64(v: &Value) -> Option<i64> {
@@ -400,57 +456,187 @@ pub(crate) fn feature_video_section(
     None
 }
 
-/// Parses the sensitivity level (`1..=6`) from `GET /v3/devconfig/v1/sensitivity/{serial}/{chn}`.
-pub(crate) fn parse_sensitivity(body: &Value) -> Option<u8> {
-    let candidates = [
-        body.get("value"),
-        body.get("sensitivity"),
-        body.get("data").and_then(|d| d.get("value")),
-        body.get("data").and_then(|d| d.get("sensitivity")),
-        body.get("sensitivityList")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|item| item.get("value")),
-        body.get("data")
-            .and_then(|d| d.get("sensitivityList"))
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|item| item.get("value")),
-    ];
-    for c in candidates.into_iter().flatten() {
-        if let Some(n) = as_i64(c)
-            && (1..=6).contains(&n)
-        {
-            return u8::try_from(n).ok();
+/// Highest nesting level the tolerant readers below look into.
+const MAX_SEARCH_DEPTH: usize = 4;
+
+/// Key names that can hold the sensitivity level, most likely first (matched without case).
+const LEVEL_KEYS: [&str; 9] = [
+    "value",
+    "sensitivity",
+    "sensibility",
+    "sensitivityValue",
+    "sensitivityLevel",
+    "level",
+    "gradation",
+    "currentValue",
+    "current",
+];
+
+/// A level `1..=6` from a scalar: a number, a numeric string or a whole float.
+fn level_of(v: &Value) -> Option<u8> {
+    let n = match v {
+        Value::Number(n) => n.as_i64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.fract() == 0.0 && f.abs() < 1e6)
+                .map(|f| f as i64)
+        }),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }?;
+    u8::try_from(n).ok().filter(|l| (1..=6).contains(l))
+}
+
+/// The container behind a value: an object or list, also when the cloud sent it as a
+/// JSON-encoded string.
+fn container(v: &Value) -> Option<Value> {
+    match v {
+        Value::Object(_) | Value::Array(_) => Some(v.clone()),
+        Value::String(s) => {
+            let t = s.trim_start();
+            if t.starts_with('{') || t.starts_with('[') {
+                serde_json::from_str::<Value>(s).ok()
+            } else {
+                None
+            }
         }
+        _ => None,
     }
-    None
+}
+
+fn find_level(v: &Value, depth: usize) -> Option<u8> {
+    if depth > MAX_SEARCH_DEPTH {
+        return None;
+    }
+    match v {
+        Value::Object(map) => {
+            for key in LEVEL_KEYS {
+                let Some((_, inner)) = map.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)) else {
+                    continue;
+                };
+                if let Some(level) = level_of(inner) {
+                    return Some(level);
+                }
+                if let Some(c) = container(inner)
+                    && let Some(level) = find_level(&c, depth + 1)
+                {
+                    return Some(level);
+                }
+            }
+            // Any other wrapper (`data`, `result`, ...), but never the `meta` block.
+            map.iter()
+                .filter(|(k, _)| !k.eq_ignore_ascii_case("meta"))
+                .filter(|(k, _)| !LEVEL_KEYS.iter().any(|l| k.eq_ignore_ascii_case(l)))
+                .filter_map(|(_, inner)| container(inner))
+                .find_map(|c| find_level(&c, depth + 1))
+        }
+        Value::Array(items) => {
+            // A per-type list: the motion entry (type 0) wins over the rest.
+            let is_motion = |item: &&Value| {
+                ["type", "sensitivityType", "alarmType"]
+                    .iter()
+                    .filter_map(|k| item.get(*k))
+                    .any(|t| as_i64(t) == Some(0))
+            };
+            items
+                .iter()
+                .filter(is_motion)
+                .find_map(|i| find_level(i, depth + 1))
+                .or_else(|| items.iter().find_map(|i| find_level(i, depth + 1)))
+        }
+        _ => None,
+    }
+}
+
+/// Parses the sensitivity level (`1..=6`) from `GET /v3/devconfig/v1/sensitivity/{serial}/{chn}`.
+/// The real reply shape is not documented anywhere (pyEzvizApi returns it raw), so this looks
+/// for the level under a handful of likely key names, at any depth up to
+/// [`MAX_SEARCH_DEPTH`], in an object, a per-type list or a JSON-encoded string.
+pub(crate) fn parse_sensitivity(body: &Value) -> Option<u8> {
+    find_level(body, 0)
 }
 
 /// Largest grid edge the legacy motion area call is trusted with (a row mask is a `u32`).
 const MOTION_AREA_MAX: i64 = 32;
 
-/// Parses `data.{width,height,area}` from `queryMotionDetectArea`. Strict: `area` must be
-/// exactly `height` comma-separated decimal masks that fit in `width` bits, or the reply
-/// is refused so that nothing is ever written from a misread area.
+const WIDTH_KEYS: [&str; 5] = ["width", "columns", "cols", "column", "col"];
+const HEIGHT_KEYS: [&str; 4] = ["height", "rows", "row", "lines"];
+const AREA_KEYS: [&str; 4] = ["area", "areaData", "mask", "masks"];
+
+fn key_ci<'a>(map: &'a serde_json::Map<String, Value>, names: &[&str]) -> Option<&'a Value> {
+    names
+        .iter()
+        .find_map(|n| map.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)))
+        .map(|(_, v)| v)
+}
+
+/// The object that holds the grid: the body itself or a wrapper (`data`, `result`, ...).
+fn area_holder(v: &Value, depth: usize) -> Option<serde_json::Map<String, Value>> {
+    if depth > MAX_SEARCH_DEPTH {
+        return None;
+    }
+    let Value::Object(map) = container(v)? else {
+        return None;
+    };
+    if key_ci(&map, &AREA_KEYS).is_some()
+        && key_ci(&map, &WIDTH_KEYS).is_some()
+        && key_ci(&map, &HEIGHT_KEYS).is_some()
+    {
+        return Some(map);
+    }
+    map.iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("meta"))
+        .find_map(|(_, inner)| area_holder(inner, depth + 1))
+}
+
+/// The masks of `area` and the text to send back when it must be restored: a string of
+/// masks separated by commas, semicolons or whitespace, or a list of numbers or numeric
+/// strings.
+fn area_masks(v: &Value) -> Option<(Vec<u64>, String)> {
+    match v {
+        Value::String(s) => {
+            let masks = s
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .filter(|p| !p.is_empty())
+                .map(|p| p.parse::<u64>().ok())
+                .collect::<Option<Vec<u64>>>()?;
+            Some((masks, s.clone()))
+        }
+        Value::Array(items) => {
+            let masks = items
+                .iter()
+                .map(|i| match i {
+                    Value::Number(n) => n.as_u64(),
+                    Value::String(s) => s.trim().parse().ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<u64>>>()?;
+            let raw = masks
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            Some((masks, raw))
+        }
+        _ => None,
+    }
+}
+
+/// Parses the grid from `queryMotionDetectArea`: `width`, `height` and `area` (the row
+/// masks), in the body or a wrapper such as `data`, with a few alternative key names. Strict
+/// about the grid itself: `area` must be exactly `height` decimal masks that fit in `width`
+/// bits, or the reply is refused so that nothing is ever written from a misread area.
 pub(crate) fn parse_motion_area(body: &Value) -> Option<super::CloudArea> {
-    let data = body.get("data").unwrap_or(body);
-    let width = data.get("width").and_then(as_i64)?;
-    let height = data.get("height").and_then(as_i64)?;
+    let data = area_holder(body, 0)?;
+    let width = key_ci(&data, &WIDTH_KEYS).and_then(as_i64)?;
+    let height = key_ci(&data, &HEIGHT_KEYS).and_then(as_i64)?;
     if !(1..=MOTION_AREA_MAX).contains(&width) || !(1..=MOTION_AREA_MAX).contains(&height) {
         return None;
     }
-    let raw = data.get("area").and_then(Value::as_str)?;
+    let (masks, raw) = area_masks(key_ci(&data, &AREA_KEYS)?)?;
     let limit = (1u64 << width) - 1;
-    let rows = raw
-        .split(',')
-        .map(|p| {
-            p.trim()
-                .parse::<u64>()
-                .ok()
-                .filter(|m| *m <= limit)
-                .and_then(|m| u32::try_from(m).ok())
-        })
+    let rows = masks
+        .into_iter()
+        .map(|m| u32::try_from(m).ok().filter(|_| m <= limit))
         .collect::<Option<Vec<u32>>>()?;
     if i64::try_from(rows.len()).ok()? != height {
         return None;
@@ -459,7 +645,7 @@ pub(crate) fn parse_motion_area(body: &Value) -> Option<super::CloudArea> {
         width: u8::try_from(width).ok()?,
         height: u8::try_from(height).ok()?,
         rows,
-        raw: raw.to_string(),
+        raw,
     })
 }
 
@@ -715,6 +901,93 @@ mod tests {
     }
 
     #[test]
+    fn describe_shape_shows_types_never_values() {
+        let body = json!({
+            "meta": {"code": 200, "message": "SENTINEL-MSG"},
+            "data": {"sensitivity": [{"value": "SENTINEL-VAL", "type": 0}], "extra": "{\"a\":1}"},
+            "FAKE00012345": 1.5,
+            "flag": true,
+            "none": null,
+            "empty": [],
+        });
+        let shape = describe_shape(&body);
+        assert!(
+            !shape.contains("SENTINEL") && !shape.contains("FAKE"),
+            "{shape}"
+        );
+        for part in [
+            "meta:{code:int,message:string}",
+            "data:{extra:string(json),sensitivity:list[1]<{type:int,value:string}>}",
+            "#:float",
+            "flag:bool",
+            "none:null",
+            "empty:list[0]",
+        ] {
+            assert!(shape.contains(part), "{part} in {shape}");
+        }
+        // Nesting and length are capped.
+        let deep = json!({"a": {"b": {"c": {"d": {"e": 1}}}}});
+        assert_eq!(describe_shape(&deep), "{a:{b:{c:{d:object[1]}}}}");
+        let wide: serde_json::Map<String, Value> =
+            (0..40).map(|i| (format!("key_{i}x"), json!("v"))).collect();
+        let list = Value::Array(vec![Value::Object(wide.clone()), Value::Object(wide)]);
+        assert!(describe_shape(&list).chars().count() <= MAX_SHAPE_CHARS + 3);
+        assert_eq!(describe_shape(&json!("SENTINEL")), "string");
+    }
+
+    #[test]
+    fn sensitivity_is_found_in_every_plausible_shape() {
+        for (name, body, want) in [
+            ("flat value", json!({"meta": {"code": 200}, "value": 4}), 4),
+            ("flat sensitivity", json!({"sensitivity": 2}), 2),
+            ("string number", json!({"data": {"value": "5"}}), 5),
+            ("whole float", json!({"value": 3.0}), 3),
+            (
+                "list of objects",
+                json!({"sensitivityList": [{"type": 0, "value": 6}]}),
+                6,
+            ),
+            (
+                "motion entry wins",
+                json!({"data": [{"type": 1, "value": 2}, {"type": 0, "value": 5}]}),
+                5,
+            ),
+            (
+                "nested object",
+                json!({"data": {"sensitivity": {"value": 3, "max": 6}}}),
+                3,
+            ),
+            ("another name", json!({"result": {"sensibility": 1}}), 1),
+            ("level key", json!({"data": {"level": 4}}), 4),
+            ("camel case", json!({"data": {"sensitivityLevel": "2"}}), 2),
+            ("json string", json!({"data": "{\"value\": 3}"}), 3),
+            ("top-level list", json!([{"channel": 1, "value": 2}]), 2),
+            (
+                "deeply wrapped",
+                json!({"meta": {"code": 200}, "resultData": {"cfg": {"items": [{"value": 6}]}}}),
+                6,
+            ),
+        ] {
+            assert_eq!(parse_sensitivity(&body), Some(want), "{name}");
+        }
+        for (name, body) in [
+            ("meta code is not a level", json!({"meta": {"code": 200}})),
+            ("out of range", json!({"value": 9})),
+            ("zero", json!({"value": 0})),
+            ("negative", json!({"value": -3})),
+            ("not a number", json!({"value": "high"})),
+            ("empty", json!({})),
+            ("null", Value::Null),
+            (
+                "unrelated numbers",
+                json!({"channel": 1, "type": 0, "count": 2}),
+            ),
+        ] {
+            assert_eq!(parse_sensitivity(&body), None, "{name}");
+        }
+    }
+
+    #[test]
     fn unified_msg_time_and_picture_follow_pyezvizapi() {
         let item: UnifiedMsgItem = serde_json::from_value(json!({
             "time": 1_735_725_600_000_i64,
@@ -856,5 +1129,69 @@ mod tests {
             assert_eq!(parse_motion_area(&bad), None, "{bad}");
         }
         assert_eq!(motion_area_string(&[3, 0, 1]), "3,0,1");
+    }
+
+    #[test]
+    fn motion_area_is_found_in_every_plausible_shape() {
+        for (name, body) in [
+            (
+                "data wrapper",
+                json!({"meta": {"code": 200}, "data": {"width": 4, "height": 2, "area": "15,1"}}),
+            ),
+            ("flat", json!({"width": 4, "height": 2, "area": "15,1"})),
+            (
+                "other wrapper",
+                json!({"result": {"width": 4, "height": 2, "area": "15,1"}}),
+            ),
+            (
+                "double wrapper",
+                json!({"meta": {"code": 200}, "data": {"info": {"width": 4, "height": 2, "area": "15,1"}}}),
+            ),
+            (
+                "json string wrapper",
+                json!({"data": "{\"width\":4,\"height\":2,\"area\":\"15,1\"}"}),
+            ),
+            (
+                "list of masks",
+                json!({"data": {"width": 4, "height": 2, "area": [15, 1]}}),
+            ),
+            (
+                "list of string masks",
+                json!({"data": {"width": 4, "height": 2, "area": ["15", "1"]}}),
+            ),
+            (
+                "other separators",
+                json!({"data": {"width": 4, "height": 2, "area": "15; 1"}}),
+            ),
+            (
+                "case and names",
+                json!({"data": {"Columns": "4", "Rows": 2, "AreaData": "15,1"}}),
+            ),
+        ] {
+            let a = parse_motion_area(&body).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!((a.width, a.height), (4, 2), "{name}");
+            assert_eq!(a.rows, [15, 1], "{name}");
+        }
+        // The restore text keeps the cloud's own string, or a canonical join for a list.
+        let raw = parse_motion_area(&json!({"data": {"width": 4, "height": 2, "area": "15; 1"}}));
+        assert_eq!(raw.unwrap().raw, "15; 1");
+        let list = parse_motion_area(&json!({"data": {"width": 4, "height": 2, "area": [15, 1]}}));
+        assert_eq!(list.unwrap().raw, "15,1");
+    }
+
+    #[test]
+    fn motion_area_keeps_refusing_a_grid_that_does_not_add_up() {
+        for bad in [
+            json!({"data": {"width": 4, "height": 2, "area": [15]}}),
+            json!({"data": {"width": 4, "height": 1, "area": [16]}}),
+            json!({"data": {"width": 4, "height": 1, "area": [-1]}}),
+            json!({"data": {"width": 4, "height": 1, "area": [1.5]}}),
+            json!({"data": {"width": 4, "height": 1, "area": {"a": 1}}}),
+            json!({"data": {"width": 4, "height": 1, "area": ""}}),
+            json!({"meta": {"code": 200}}),
+            Value::Null,
+        ] {
+            assert_eq!(parse_motion_area(&bad), None, "{bad}");
+        }
     }
 }

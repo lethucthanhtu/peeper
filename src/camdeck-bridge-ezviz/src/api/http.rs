@@ -21,8 +21,8 @@ use uuid::Uuid;
 use super::picture_crypto;
 use super::region;
 use super::wire::{
-    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, cloud_message, key_names,
-    meta_code, supports_ptz, usable_ip,
+    LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, cloud_message,
+    describe_shape, key_names, meta_code, supports_ptz, usable_ip,
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudDevice,
@@ -253,6 +253,35 @@ impl HttpApi {
             200 => Ok(reply.body),
             401 | 403 => Err(ApiError::SessionExpired),
             other => Err(map_code(other)),
+        }
+    }
+
+    /// Like [`Self::authorised`] for a call whose reply is parsed by the caller: it keeps the
+    /// HTTP reply and says at warn, in the bridge log, why the cloud refused (the app only
+    /// ever shows "vendor error"). `what` names the call; no id, URL or value is logged.
+    async fn read_reply(&self, rb: RequestBuilder, what: &'static str) -> Result<Reply, ApiError> {
+        let reply = match self.exec(rb).await {
+            Ok(r) => r,
+            Err(e) => {
+                log_refusal(what, None, &Value::Null, &e);
+                return Err(e);
+            }
+        };
+        let outcome = if reply.status == StatusCode::UNAUTHORIZED {
+            Err(ApiError::SessionExpired)
+        } else {
+            reply.code().and_then(|c| match c {
+                200 => Ok(()),
+                401 | 403 => Err(ApiError::SessionExpired),
+                other => Err(map_code(other)),
+            })
+        };
+        match outcome {
+            Ok(()) => Ok(reply),
+            Err(e) => {
+                log_refusal(what, Some(reply.status), &reply.body, &e);
+                Err(e)
+            }
         }
     }
 
@@ -1011,6 +1040,44 @@ impl Reply {
             })
         })
     }
+}
+
+/// Warns why a cloud call failed: the HTTP status, the vendor result code, the cloud's
+/// cleaned reason and the shape (key names and value types) of the reply, never a value.
+fn log_refusal(what: &str, status: Option<StatusCode>, body: &Value, err: &ApiError) {
+    // 2009 is a camera that is simply offline, which the callers map and the app shows.
+    if matches!(err, ApiError::Vendor { code } if code == "2009") {
+        return;
+    }
+    crate::log::log(
+        "warn",
+        "cloud call refused",
+        serde_json::json!({
+            "call": what,
+            "httpStatus": status.map(|s| s.as_u16()),
+            "code": meta_code(body),
+            "message": cloud_message(body),
+            "shape": describe_shape(body),
+            "error": err.to_string(),
+        }),
+    );
+}
+
+/// The protocol error for a reply whose result code is fine but whose body the parser could
+/// not read, with a warn that shows its shape (see [`describe_shape`]).
+fn unreadable(what: &'static str, reply: &Reply) -> ApiError {
+    let shape = describe_shape(&reply.body);
+    crate::log::log(
+        "warn",
+        "unreadable cloud response",
+        serde_json::json!({
+            "call": what,
+            "httpStatus": reply.status.as_u16(),
+            "code": meta_code(&reply.body),
+            "shape": shape,
+        }),
+    );
+    ApiError::Protocol(format!("unreadable {what} response (shape: {shape})"))
 }
 
 /// Maps a reqwest error without its Display text, which contains the URL.
