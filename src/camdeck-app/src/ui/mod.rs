@@ -446,27 +446,28 @@ pub fn draw(
                 let mut out = Vec::new();
                 let can_talk = talk::can_talk(caps);
                 let more_open = tile_menus.contains(id);
-                if tile.hovered || more_open {
-                    let (action_msgs, still_open, mic) = tile_actions(
-                        ui,
-                        state,
-                        id,
-                        tile,
-                        &more_menu(state, tiles, id),
-                        more_open,
-                        can_talk,
-                    );
-                    out.extend(action_msgs);
-                    if still_open {
-                        tile_menus.insert(id.clone());
-                    } else {
-                        tile_menus.remove(id);
-                    }
-                    if mic {
-                        *held = Some(id.clone());
-                    }
+                let (action_msgs, still_open, mic) = tile_actions(
+                    ui,
+                    state,
+                    id,
+                    tile,
+                    &more_menu(state, tiles, id),
+                    more_open,
+                    can_talk,
+                );
+                out.extend(action_msgs);
+                if still_open {
+                    tile_menus.insert(id.clone());
+                } else {
+                    tile_menus.remove(id);
                 }
-                if can_talk && tile.hovered && caps.is_some_and(|c| ptz::ptz_controls(c).arrows) {
+                if mic {
+                    *held = Some(id.clone());
+                }
+                if can_talk
+                    && tile.reveal > 0.0
+                    && caps.is_some_and(|c| ptz::ptz_controls(c).arrows)
+                {
                     let r = ptz::pad_radius(tile.rect);
                     let at = egui::Rect::from_min_size(
                         tile.rect.max
@@ -529,12 +530,54 @@ fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::
     }
 }
 
-/// Push-to-talk, overflow, speaker, playback, record, snapshot, fullscreen and
-/// remove-from-grid, top-right of a hovered tile (or a tile whose overflow menu is open),
-/// inside its name bar. The speaker shows only when the stream has audio, the overflow when it
-/// has audio or quick controls, the mic
-/// only when the camera has a backchannel. Returns the messages, whether the overflow menu
-/// stays open and whether the mic is held.
+/// Gap between the buttons of a tile's action bar.
+const TILE_ACTION_GAP: f32 = 2.0;
+/// Padding inside the action bar's backing pill.
+const TILE_ACTION_PAD: f32 = 3.0;
+
+/// How many buttons a tile's action bar shows, so its width is known before it is drawn (it is
+/// laid out left to right inside an exact rect, which keeps Tab in the visual order).
+fn tile_action_count(
+    state: &AppState,
+    id: &DeviceId,
+    menu: &audio::MoreMenu,
+    can_talk: bool,
+) -> usize {
+    // Snapshot, record, playback, fullscreen and remove-from-grid are always there.
+    let mut n = 5;
+    if can_talk {
+        n += 1;
+    }
+    if menu.shown() {
+        n += 1;
+        if audio::speaker_button(state, id, menu.audio) != audio::SpeakerButton::Hidden {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The rect of a tile's action bar: right-aligned in the header, `n` buttons wide.
+fn tile_actions_rect(tile: &grid::OverlayCtx, n: usize) -> egui::Rect {
+    let w = n as f32 * TILE_ACTION
+        + n.saturating_sub(1) as f32 * TILE_ACTION_GAP
+        + 2.0 * TILE_ACTION_PAD;
+    let right = tile.rect.right() - space::SM;
+    let mid = tile.rect.top() + size::TILE_BAR_H / 2.0;
+    let h = TILE_ACTION + 2.0 * TILE_ACTION_PAD;
+    egui::Rect::from_min_max(
+        egui::pos2(right - w, mid - h / 2.0),
+        egui::pos2(right, mid + h / 2.0),
+    )
+}
+
+/// Snapshot, record, playback, push-to-talk, speaker, overflow, fullscreen and remove-from-grid,
+/// at the right of a tile's header on a backing pill. They fade in over 120 ms while the pointer
+/// is on the tile, the tile or one of the buttons has the keyboard focus, or the overflow menu is
+/// open (`tile.reveal` carries that fade), and they are left to right, so Tab follows what you see. The speaker shows only when the
+/// stream has audio, the overflow when it has audio or quick controls, the mic only when the
+/// camera has a backchannel. Returns the messages, whether the overflow menu stays open and
+/// whether the mic is held.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -547,33 +590,32 @@ fn tile_actions(
     let mut out = Vec::new();
     let mut more_open = false;
     let mut mic = false;
-    let bar = egui::Rect::from_min_max(
-        egui::pos2(tile.rect.right() - 250.0, tile.rect.top()),
-        egui::pos2(tile.rect.right(), tile.rect.top() + size::TILE_BAR_H),
-    );
+    let ctx = ui.ctx().clone();
+    let n = tile_action_count(state, id, menu, can_talk);
+    let bar = tile_actions_rect(tile, n);
+    // The focus is on one of the buttons, as of the last frame: keep the bar so Tab can go on.
+    let focus_in_bar = ctx
+        .memory(|m| m.focused())
+        .and_then(|f| ctx.read_response(f))
+        .is_some_and(|r| bar.contains_rect(r.rect));
+    // The grid fades `tile.reveal` toward 1 while this is set, so the bar stays while Tab walks it.
+    tile::set_actions_pinned(&ctx, id, focus_in_bar || more_was_open);
+    let shown = if more_was_open { 1.0 } else { tile.reveal };
+    if shown <= 0.0 {
+        return (out, false, false);
+    }
     ui.scope_builder(
         egui::UiBuilder::new()
-            .max_rect(bar.shrink2(egui::vec2(space::XS, 2.0)))
-            .layout(Layout::right_to_left(Align::Center)),
+            .max_rect(bar.shrink(TILE_ACTION_PAD))
+            .layout(Layout::left_to_right(Align::Center)),
         |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let remove = i18n::remove_from_grid();
-            if icons::button_on_dark(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
-                out.push(Msg::AssignTile {
-                    page: state.page,
-                    slot: tile.slot,
-                    device: None,
-                });
-            }
-            let full = state.fullscreen == Some(tile.slot);
-            let (icon, tip) = if full {
-                (Icon::ExitFullscreen, i18n::exit_fullscreen())
-            } else {
-                (Icon::Fullscreen, i18n::fullscreen())
-            };
-            if icons::button_on_dark(ui, icon, tip, true, false, TILE_ACTION).clicked() {
-                out.push(Msg::ToggleFullscreen(tile.slot));
-            }
+            ui.set_opacity(shown);
+            ui.painter().rect_filled(
+                bar,
+                egui::CornerRadius::same(radius::CONTROL),
+                theme::dark().scrim,
+            );
+            ui.spacing_mut().item_spacing.x = TILE_ACTION_GAP;
             out.extend(snapshot::show_on_dark(ui, state, id, TILE_ACTION));
             out.extend(record::show_on_dark(ui, state, id, TILE_ACTION));
             if icons::button_on_dark(
@@ -593,12 +635,29 @@ fn tile_actions(
                     day_start_unix,
                 });
             }
+            if can_talk {
+                mic = talk::button(ui, state, id, TILE_ACTION);
+            }
             let (audio_msgs, is_open) =
                 audio::show_sized(ui, state, id, menu, TILE_ACTION, more_was_open);
             out.extend(audio_msgs);
             more_open = is_open;
-            if can_talk {
-                mic = talk::button(ui, state, id, TILE_ACTION);
+            let full = state.fullscreen == Some(tile.slot);
+            let (icon, tip) = if full {
+                (Icon::ExitFullscreen, i18n::exit_fullscreen())
+            } else {
+                (Icon::Fullscreen, i18n::fullscreen())
+            };
+            if icons::button_on_dark(ui, icon, tip, true, false, TILE_ACTION).clicked() {
+                out.push(Msg::ToggleFullscreen(tile.slot));
+            }
+            let remove = i18n::remove_from_grid();
+            if icons::button_on_dark(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
+                out.push(Msg::AssignTile {
+                    page: state.page,
+                    slot: tile.slot,
+                    device: None,
+                });
             }
         },
     );
@@ -1438,6 +1497,8 @@ mod tests {
             slot: 2,
             hovered: true,
             selected: false,
+            focused: false,
+            reveal: 1.0,
             keyboard: false,
             video_rect: None,
             zoom: zoom::TileZoom::default(),
@@ -1445,7 +1506,7 @@ mod tests {
         };
         // The X is the rightmost button of the bar.
         let x = egui::pos2(
-            tile.rect.right() - space::XS - TILE_ACTION / 2.0,
+            tile.rect.right() - space::SM - TILE_ACTION_PAD - TILE_ACTION / 2.0,
             tile.rect.top() + size::TILE_BAR_H / 2.0,
         );
         let ctx = egui::Context::default();
@@ -1668,6 +1729,8 @@ mod tests {
             slot: 0,
             hovered: true,
             selected: false,
+            focused: false,
+            reveal: 1.0,
             keyboard: false,
             video_rect: None,
             zoom: zoom::TileZoom::default(),
@@ -1675,16 +1738,18 @@ mod tests {
         };
         let unhovered_tile = grid::OverlayCtx {
             hovered: false,
+            reveal: 0.0,
             ..hovered_tile
         };
         let mut tile_menus: HashSet<DeviceId> = HashSet::new();
         let ctx = egui::Context::default();
         theme::install(&ctx);
 
-        // Button order RTL: Close(0), Fullscreen(1), Snapshot(2), Record(3), Playback(4), Speaker(5), More(6).
-        let step = TILE_ACTION + 2.0;
+        // Button order LTR: Snapshot, Record, Playback, Speaker, More, Fullscreen, Close. More is
+        // two steps left of the last button.
+        let step = TILE_ACTION + TILE_ACTION_GAP;
         let more_pos = egui::pos2(
-            tile_rect.right() - space::XS - TILE_ACTION / 2.0 - 6.0 * step,
+            tile_rect.right() - space::SM - TILE_ACTION_PAD - TILE_ACTION / 2.0 - 2.0 * step,
             tile_rect.top() + size::TILE_BAR_H / 2.0,
         );
 

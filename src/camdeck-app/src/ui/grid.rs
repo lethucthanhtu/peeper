@@ -159,6 +159,10 @@ pub struct OverlayCtx {
     pub hovered: bool,
     /// The tile is the selected one.
     pub selected: bool,
+    /// The tile has the keyboard focus (Tab, or the gamepad's focus move).
+    pub focused: bool,
+    /// How far the hover actions have faded in, 0 to 1.
+    pub reveal: f32,
     /// The arrow keys drive this tile (see [`super::ptz::keyboard_target`]).
     pub keyboard: bool,
     /// Fitted (letterboxed/pillarboxed) video rect inside `rect`, when a frame is shown.
@@ -422,16 +426,39 @@ pub fn show_with(
             *zoom
         };
 
+        // The hover actions fade in over 120 ms; the header chips fade out by the same amount.
+        // They stay while the pointer is on the tile, the tile or one of the buttons has the
+        // keyboard focus, or the overflow menu is open.
+        let reveal = ctx.animate_bool_with_time(
+            ui.scope_id().with(("camdeck.tile.reveal", slot)),
+            is_hovered || click.has_focus() || tile::actions_pinned(&ctx, &id),
+            tile::FADE_SECS,
+        );
         let ctx_tile = OverlayCtx {
             rect,
             slot,
             hovered: is_hovered,
             selected: selected_slot == Some(slot),
+            focused: click.has_focus(),
+            reveal,
             keyboard: keyboard_slot == Some(slot),
             video_rect,
             zoom: zoom_val,
             video_click,
         };
+        // A detection alarm on the camera right now (the same rule the alarm border follows).
+        let alarm = !has_card
+            && super::detect_overlay::recent_alarm(
+                &state.notifications.alarms,
+                &id,
+                state.started_at,
+                std::time::SystemTime::now(),
+            )
+            .is_some();
+        if alarm {
+            // The chip goes away again without other input.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
         let input = tile::TileInput {
             id: &id,
             name: &display_name,
@@ -451,6 +478,9 @@ pub fn show_with(
             speaker: tile::Speaker::of(super::audio::speaker_button(state, &id, tiles.audio(&id))),
             zoom: zoom_val,
             detection_area: state.area.overlay(&id),
+            alarm,
+            focused: ctx_tile.focused,
+            reveal,
         };
         let password = mem.passwords.entry(id.clone()).or_default();
         // Detection boxes go above the picture and below the name bar, badges and hover bar.

@@ -54,6 +54,14 @@ pub struct TileInput<'a> {
     pub zoom: super::zoom::TileZoom,
     /// The detection area to draw over the picture, while its overlay is on.
     pub detection_area: Option<&'a camdeck_core::area::DetectionArea>,
+    /// A detection alarm shows on this camera right now: the state chip says so.
+    pub alarm: bool,
+    /// The tile has the keyboard focus: it gets a ring that does not depend on colour alone
+    /// (white inside the accent ring).
+    pub focused: bool,
+    /// 0..1, how far the hover actions have faded in. The header chips fade out by the same
+    /// amount so the two never draw over each other.
+    pub reveal: f32,
 }
 
 /// Where a camera's video comes from.
@@ -492,15 +500,277 @@ pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
     Rect::from_center_size(rect.center(), egui::vec2(w as f32, h as f32) * scale)
 }
 
-/// The tile outline: accent when selected, lighter when hovered.
+/// The tile outline: a 3 px accent ring when selected, a hairline when hovered. The ring sits
+/// on the page, so it follows the current theme.
 pub fn outline(selected: bool, hovered: bool) -> Option<Stroke> {
+    let p = theme::palette();
     if selected {
-        Some(Stroke::new(2.0, theme::dark().accent))
+        Some(Stroke::new(3.0, p.accent))
     } else if hovered {
-        Some(Stroke::new(1.0, color::BORDER_STRONG))
+        Some(Stroke::new(1.0, p.border_strong))
     } else {
         None
     }
+}
+
+/// The corner radii of `inner` (a picture inside `rect`): the tile's radius for each corner
+/// that touches a tile corner, square for the others (a letterboxed picture).
+fn corners_touching(rect: Rect, inner: Rect, r: u8) -> egui::CornerRadius {
+    let left = inner.min.x <= rect.min.x + 0.5;
+    let right = inner.max.x >= rect.max.x - 0.5;
+    let top = inner.min.y <= rect.min.y + 0.5;
+    let bottom = inner.max.y >= rect.max.y - 0.5;
+    let pick = |on: bool| if on { r } else { 0 };
+    egui::CornerRadius {
+        nw: pick(top && left),
+        ne: pick(top && right),
+        sw: pick(bottom && left),
+        se: pick(bottom && right),
+    }
+}
+
+/// What the header says about a tile, left to right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipKind {
+    Rec,
+    Resolution,
+    Source,
+    State(TileState),
+}
+
+/// One header chip: its kind, its text and the tip that carries the word when the chip is
+/// too narrow for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub kind: ChipKind,
+    pub text: String,
+    pub tip: String,
+}
+
+/// `1080p` for a 1920x1080 picture, `4K` from 2160 lines; nothing while there is no picture.
+pub fn resolution_label(w: u32, h: u32) -> Option<String> {
+    if w <= 1 || h <= 1 {
+        return None;
+    }
+    let lines = w.min(h);
+    Some(if lines >= 2160 {
+        "4K".to_owned()
+    } else if lines >= 1440 {
+        "2K".to_owned()
+    } else {
+        format!("{lines}p")
+    })
+}
+
+/// The chips of a tile, in display order: recording, resolution (when a picture shows), the
+/// source and, at the right edge, the state. The state is always there.
+pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
+    let mut out = Vec::new();
+    if let Some(elapsed) = input.recording {
+        let text = format!("REC {}", i18n::record_elapsed(elapsed));
+        out.push(Chip {
+            kind: ChipKind::Rec,
+            tip: text.clone(),
+            text,
+        });
+    }
+    if let Some(res) = input.texture.and_then(|(_, (w, h))| resolution_label(w, h)) {
+        out.push(Chip {
+            kind: ChipKind::Resolution,
+            tip: res.clone(),
+            text: res,
+        });
+    }
+    out.push(Chip {
+        kind: ChipKind::Source,
+        text: input.source.label().to_owned(),
+        tip: input.source.label().to_owned(),
+    });
+    let state = TileState::of(input.view, input.alarm);
+    out.push(Chip {
+        kind: ChipKind::State(state),
+        text: state.label().to_owned(),
+        tip: state.label().to_owned(),
+    });
+    out
+}
+
+/// How much a chip matters when the header is narrow: lower is kept longer.
+fn chip_priority(kind: ChipKind) -> u8 {
+    match kind {
+        ChipKind::State(_) => 0,
+        ChipKind::Rec => 1,
+        ChipKind::Source => 2,
+        ChipKind::Resolution => 3,
+    }
+}
+
+/// How long the hover actions take to fade in and the header chips to fade out (the mockup's
+/// `transition: opacity .12s`).
+pub const FADE_SECS: f32 = 0.12;
+
+/// The key of the "an action button has the focus or its menu is open" flag of a tile.
+fn pinned_id(id: &DeviceId) -> egui::Id {
+    egui::Id::unique(("camdeck.tile.pinned", id))
+}
+
+/// Whether the tile's hover actions must stay: the focus is on one of them, or its menu is open.
+/// Set by the actions' own draw one frame earlier.
+pub fn actions_pinned(ctx: &egui::Context, id: &DeviceId) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(pinned_id(id)))
+        .unwrap_or(false)
+}
+
+/// Sets [`actions_pinned`] for the next frame.
+pub fn set_actions_pinned(ctx: &egui::Context, id: &DeviceId, pinned: bool) {
+    ctx.data_mut(|d| d.insert_temp(pinned_id(id), pinned));
+}
+
+const CHIP_H: f32 = 20.0;
+const CHIP_PAD: f32 = 7.0;
+const CHIP_GAP: f32 = 6.0;
+const CHIP_ICON: f32 = 12.0;
+const CHIP_DOT: f32 = 6.0;
+/// The narrowest the name may get before chips are dropped.
+const NAME_MIN_W: f32 = 56.0;
+
+/// The colours and marks of a chip: dot, icon, text, background.
+fn chip_look(kind: ChipKind) -> (Option<Color32>, Option<Icon>, Color32, Color32) {
+    let d = theme::dark();
+    match kind {
+        ChipKind::Rec => (Some(d.danger), None, d.text, d.scrim),
+        ChipKind::Resolution => (None, None, d.text, d.scrim),
+        ChipKind::Source => (None, None, d.text, d.scrim),
+        ChipKind::State(TileState::Alarm) => (
+            Some(d.on_danger),
+            Some(TileState::Alarm.icon()),
+            d.on_danger,
+            d.danger_fill,
+        ),
+        ChipKind::State(s) => (Some(s.tone().color()), Some(s.icon()), d.text, d.scrim),
+    }
+}
+
+/// A chip painted at its place, and the width it took. `word`: false draws the dot and icon only.
+fn paint_chip(
+    painter: &egui::Painter,
+    right: f32,
+    mid: f32,
+    chip: &Chip,
+    word: bool,
+) -> (Rect, f32) {
+    let (dot, icon, fg, bg) = chip_look(chip.kind);
+    let bg = match chip.kind {
+        ChipKind::Source if chip.text == Source::Cloud.label() => color::BADGE_CLOUD_BG,
+        ChipKind::Source => color::BADGE_LAN_BG,
+        _ => bg,
+    };
+    let galley =
+        word.then(|| painter.layout_no_wrap(chip.text.clone(), theme_font(text::CAPTION), fg));
+    let mut w = 2.0 * CHIP_PAD;
+    if dot.is_some() {
+        w += CHIP_DOT + 4.0;
+    }
+    if icon.is_some() {
+        w += CHIP_ICON + 4.0;
+    }
+    w += galley.as_ref().map_or(0.0, |g| g.size().x);
+    if !word && (dot.is_some() || icon.is_some()) {
+        w -= 4.0;
+    }
+    let r = Rect::from_min_max(
+        egui::pos2(right - w, mid - CHIP_H / 2.0),
+        egui::pos2(right, mid + CHIP_H / 2.0),
+    );
+    painter.rect_filled(r, egui::CornerRadius::same((CHIP_H / 2.0) as u8), bg);
+    let mut x = r.min.x + CHIP_PAD;
+    if let Some(dc) = dot {
+        painter.circle_filled(egui::pos2(x + CHIP_DOT / 2.0, mid), CHIP_DOT / 2.0, dc);
+        x += CHIP_DOT + 4.0;
+    }
+    if let Some(ic) = icon {
+        icons::paint(
+            painter,
+            Rect::from_center_size(
+                egui::pos2(x + CHIP_ICON / 2.0, mid),
+                egui::vec2(CHIP_ICON, CHIP_ICON),
+            ),
+            ic,
+            fg,
+        );
+        x += CHIP_ICON + 4.0;
+    }
+    if let Some(g) = galley {
+        painter.galley(egui::pos2(x, mid - g.size().y / 2.0), g, fg);
+    }
+    (r, w)
+}
+
+/// Paints the header chips right-aligned to `right` and returns the left edge of the row. The
+/// state chip always shows; the others drop in order (resolution, source, REC) when the width
+/// runs out, and the state chip falls back to its dot and icon (its word moves to the tip).
+fn paint_chips(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    chips: &[Chip],
+    right: f32,
+    left_limit: f32,
+    mid: f32,
+    id: egui::Id,
+) -> f32 {
+    // Measure, so the choice does not depend on what was painted.
+    let measure = |chip: &Chip, word: bool| {
+        let (dot, icon, fg, _) = chip_look(chip.kind);
+        let mut w = 2.0 * CHIP_PAD;
+        if dot.is_some() {
+            w += CHIP_DOT + 4.0;
+        }
+        if icon.is_some() {
+            w += CHIP_ICON + 4.0;
+        }
+        if word {
+            w += painter
+                .layout_no_wrap(chip.text.clone(), theme_font(text::CAPTION), fg)
+                .size()
+                .x;
+        } else if dot.is_some() || icon.is_some() {
+            w -= 4.0;
+        }
+        w
+    };
+    let budget = (right - left_limit).max(0.0);
+    let mut order: Vec<usize> = (0..chips.len()).collect();
+    order.sort_by_key(|&i| chip_priority(chips[i].kind));
+    let mut keep = vec![false; chips.len()];
+    let mut used = 0.0_f32;
+    let mut state_word = true;
+    for &i in &order {
+        let is_state = matches!(chips[i].kind, ChipKind::State(_));
+        let full = measure(&chips[i], true);
+        let gap = if used > 0.0 { CHIP_GAP } else { 0.0 };
+        if used + gap + full <= budget {
+            keep[i] = true;
+            used += gap + full;
+        } else if is_state {
+            keep[i] = true;
+            state_word = false;
+            used += gap + measure(&chips[i], false);
+        }
+    }
+    let mut x = right;
+    for (i, chip) in chips.iter().enumerate().rev() {
+        if !keep[i] {
+            continue;
+        }
+        let word = state_word || !matches!(chip.kind, ChipKind::State(_));
+        let (r, w) = paint_chip(painter, x, mid, chip, word);
+        if !word {
+            ui.interact(r, id.with(("chip", i)), egui::Sense::hover())
+                .on_hover_text(&chip.tip);
+        }
+        x -= w + CHIP_GAP;
+    }
+    x + CHIP_GAP
 }
 
 /// An empty slot: follows the active theme; on hover, "+ Assign camera". Returns its response.
@@ -561,21 +831,38 @@ fn theme_font(size: f32) -> egui::FontId {
     super::theme::font(size)
 }
 
-/// A vertical black-to-clear gradient over `rect` (top dark when `down`).
-fn scrim(painter: &egui::Painter, rect: Rect, dark: Color32, down: bool) {
+/// A dark-to-clear gradient over `rect`, dark at the top, whose top corners follow the tile's
+/// rounded corners (radius `r`), so it never pokes out of them.
+fn top_scrim(painter: &egui::Painter, rect: Rect, r: f32, dark: Color32) {
+    const STEPS: usize = 6;
+    let r = r.min(rect.height()).min(rect.width() / 2.0);
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let mut pts = Vec::with_capacity(2 * (STEPS + 1) + 2);
+    for i in 0..=STEPS {
+        let a = quarter * i as f32 / STEPS as f32;
+        pts.push(egui::pos2(
+            rect.left() + r - r * a.cos(),
+            rect.top() + r - r * a.sin(),
+        ));
+    }
+    for i in 0..=STEPS {
+        let a = quarter * i as f32 / STEPS as f32;
+        pts.push(egui::pos2(
+            rect.right() - r + r * a.sin(),
+            rect.top() + r - r * a.cos(),
+        ));
+    }
+    pts.push(rect.right_bottom());
+    pts.push(rect.left_bottom());
     let mut mesh = egui::Mesh::default();
-    let (top, bottom) = if down {
-        (dark, color::TRANSPARENT)
-    } else {
-        (color::TRANSPARENT, dark)
-    };
-    let i = mesh.vertices.len() as u32;
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.left_bottom(), bottom);
-    mesh.colored_vertex(rect.right_bottom(), bottom);
-    mesh.add_triangle(i, i + 1, i + 2);
-    mesh.add_triangle(i + 1, i + 3, i + 2);
+    for p in &pts {
+        // Colour is an affine function of y, so the interpolation across the fan is exact.
+        let t = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+        mesh.colored_vertex(*p, dark.gamma_multiply(1.0 - t));
+    }
+    for i in 1..pts.len() as u32 - 1 {
+        mesh.add_triangle(0, i, i + 1);
+    }
     painter.add(egui::Shape::mesh(mesh));
 }
 
@@ -605,7 +892,6 @@ impl Speaker {
 /// The modes a tile is in that stay visible without hovering it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadgeKind {
-    Record,
     Talk,
     Speaker,
     SpeakerFailed,
@@ -621,16 +907,9 @@ pub struct Badge {
     pub tip: String,
 }
 
-/// The badges of a tile, in a fixed order: recording, talking, speaker, siren.
+/// The badges of a tile, in a fixed order: talking, speaker, siren. Recording is a header chip.
 pub fn badges(input: &TileInput<'_>) -> Vec<Badge> {
     let mut out = Vec::new();
-    if let Some(elapsed) = input.recording {
-        out.push(Badge {
-            kind: BadgeKind::Record,
-            label: Some(i18n::record_elapsed(elapsed)),
-            tip: i18n::record_elapsed(elapsed),
-        });
-    }
     if let Some(phase) = input.talking {
         out.push(Badge {
             kind: BadgeKind::Talk,
@@ -692,20 +971,19 @@ fn layout_badges(widths: &[f32], origin: egui::Pos2, max_x: f32) -> (Vec<Rect>, 
 
 fn badge_colors(kind: BadgeKind) -> (Color32, Color32) {
     match kind {
-        BadgeKind::Record | BadgeKind::Siren => (color::DANGER, color::DANGER_BG),
+        BadgeKind::Siren => (color::DANGER, color::DANGER_BG),
         BadgeKind::Talk => (theme::dark().accent, color::SCRIM),
         BadgeKind::Speaker => (color::TEXT, color::SCRIM),
         BadgeKind::SpeakerFailed => (color::WARNING, color::SCRIM),
     }
 }
 
-fn badge_icon(kind: BadgeKind) -> Option<Icon> {
+fn badge_icon(kind: BadgeKind) -> Icon {
     match kind {
-        BadgeKind::Record => None,
-        BadgeKind::Talk => Some(Icon::Mic),
-        BadgeKind::Speaker => Some(Icon::Speaker),
-        BadgeKind::SpeakerFailed => Some(Icon::Warning),
-        BadgeKind::Siren => Some(Icon::Siren),
+        BadgeKind::Talk => Icon::Mic,
+        BadgeKind::Speaker => Icon::Speaker,
+        BadgeKind::SpeakerFailed => Icon::Warning,
+        BadgeKind::Siren => Icon::Siren,
     }
 }
 
@@ -738,14 +1016,7 @@ fn show_badges(
     let widths: Vec<f32> = list
         .iter()
         .zip(&galleys)
-        .map(|(b, g)| {
-            let icon = if b.kind == BadgeKind::Record {
-                8.0
-            } else {
-                ICON
-            };
-            2.0 * PAD + icon + g.as_ref().map_or(0.0, |g| 4.0 + g.size().x)
-        })
+        .map(|(_, g)| 2.0 * PAD + ICON + g.as_ref().map_or(0.0, |g| 4.0 + g.size().x))
         .collect();
     let reserve = if input.zoom.is_zoomed() {
         ZOOM_RESERVE
@@ -758,20 +1029,12 @@ fn show_badges(
         let (fg, bg) = badge_colors(b.kind);
         painter.rect_filled(r, egui::CornerRadius::same(radius::SM), bg);
         let mut x = r.min.x + PAD;
-        match badge_icon(b.kind) {
-            Some(icon) => {
-                let ir = Rect::from_min_size(
-                    egui::pos2(x, r.center().y - ICON / 2.0),
-                    egui::vec2(ICON, ICON),
-                );
-                icons::paint(painter, ir, icon, fg);
-                x += ICON;
-            }
-            None => {
-                painter.circle_filled(egui::pos2(x + 4.0, r.center().y), 4.0, fg);
-                x += 8.0;
-            }
-        }
+        let ir = Rect::from_min_size(
+            egui::pos2(x, r.center().y - ICON / 2.0),
+            egui::vec2(ICON, ICON),
+        );
+        icons::paint(painter, ir, badge_icon(b.kind), fg);
+        x += ICON;
         if let Some(g) = g {
             painter.galley(egui::pos2(x + 4.0, r.center().y - g.size().y / 2.0), g, fg);
         }
@@ -828,37 +1091,54 @@ pub fn show(
 ) -> (Vec<Msg>, f32) {
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
-    let r = egui::CornerRadius::same(radius::SM);
+    let r = egui::CornerRadius::same(radius::TILE);
     painter.rect_filled(rect, r, color::BG_TILE);
     let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
     if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
-        painter.image(
-            tex,
-            fit(rect, w, h),
-            input.zoom.uv_rect(),
-            color::IMAGE_TINT,
+        let fitted = fit(rect, w, h);
+        painter.add(
+            egui::epaint::RectShape::filled(
+                fitted,
+                corners_touching(rect, fitted, radius::TILE),
+                color::IMAGE_TINT,
+            )
+            .with_texture(tex, input.zoom.uv_rect()),
         );
         if let Some(area) = input.detection_area {
-            super::detection_area::paint_overlay(&painter, fit(rect, w, h), input.zoom, area);
+            super::detection_area::paint_overlay(&painter, fitted, input.zoom, area);
         }
     }
     over_picture(&painter);
 
-    // Name bar: status dot, name, source badge. Always shown; it is how you tell tiles apart.
+    // Header: status dot and name at the left, chips (state, REC, resolution, source) at the
+    // right. It is always there: it is how you tell tiles apart and what they are doing.
     let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H + 10.0));
-    scrim(&painter, bar, color::SCRIM_SOFT, true);
+    top_scrim(&painter, bar, f32::from(radius::TILE), color::SCRIM_SOFT);
     let mid = rect.min.y + size::TILE_BAR_H / 2.0;
-    let tone = status_tone(input.view);
+    let tone = TileState::of(input.view, input.alarm).tone();
     let dot = egui::pos2(rect.min.x + space::MD, mid);
     painter.circle_filled(dot, 4.0, tone.color());
-    let badge = input.source.label();
-    let badge_w = painter
-        .layout_no_wrap(badge.to_owned(), theme_font(text::CAPTION), color::TEXT)
-        .size()
-        .x
-        + 12.0;
     let name_x = dot.x + space::SM + 2.0;
-    let name_max = (rect.max.x - name_x - badge_w - space::SM - 132.0).max(24.0);
+    let chips_right = rect.max.x - space::MD;
+    let chip_painter = {
+        let mut p = painter.clone();
+        p.multiply_opacity(1.0 - input.reveal.clamp(0.0, 1.0));
+        p
+    };
+    let chips_left = if input.reveal < 1.0 {
+        paint_chips(
+            ui,
+            &chip_painter,
+            &header_chips(input),
+            chips_right,
+            name_x + NAME_MIN_W + space::SM,
+            mid,
+            ui.scope_id().with(("camdeck.tile.chips", input.id)),
+        )
+    } else {
+        chips_right
+    };
+    let name_max = (chips_left - space::SM - name_x).max(24.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         input.name.to_owned(),
         theme_font(text::BODY),
@@ -866,22 +1146,10 @@ pub fn show(
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
     let name = painter.layout_job(job);
-    let name_w = name.size().x;
     painter.galley(
         egui::pos2(name_x, mid - name.size().y / 2.0),
         name,
         color::TEXT,
-    );
-    let badge_bg = match input.source {
-        Source::Lan => color::BADGE_LAN_BG,
-        Source::Cloud => color::BADGE_CLOUD_BG,
-    };
-    pill(
-        &painter,
-        egui::pos2(name_x + name_w + space::SM, mid - 9.0),
-        badge,
-        color::TEXT,
-        badge_bg,
     );
 
     if let Some(o) = overlay_of(input) {
@@ -933,6 +1201,15 @@ pub fn show(
     if let Some(stroke) = outline(input.selected, hovered) {
         painter.rect_stroke(rect, r, stroke, egui::StrokeKind::Inside);
     }
+    if input.focused {
+        // Keyboard focus: a white line inside the ring, visible on any picture and in both themes.
+        painter.rect_stroke(
+            rect.shrink(3.0),
+            egui::CornerRadius::same(radius::TILE - 3),
+            Stroke::new(2.0, color::TEXT),
+            egui::StrokeKind::Inside,
+        );
+    }
     (msgs, stack_bottom)
 }
 
@@ -948,7 +1225,7 @@ fn card(
     let painter = ui.painter_at(rect);
     if picture {
         // Keep the last frame visible but dimmed, so the card reads on any picture.
-        painter.rect_filled(rect, egui::CornerRadius::same(radius::SM), color::SCRIM);
+        painter.rect_filled(rect, egui::CornerRadius::same(radius::TILE), color::SCRIM);
     }
     let compact = rect.height() < 170.0 || rect.width() < 260.0;
     let width = (rect.width() - 2.0 * space::LG).clamp(120.0, 340.0);
@@ -1116,6 +1393,9 @@ mod tests {
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
             detection_area: None,
+            alarm: false,
+            focused: false,
+            reveal: 0.0,
         };
         assert_eq!(overlay_of(&input), None);
         input.privacy_on = true;
@@ -1164,6 +1444,9 @@ mod tests {
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
             detection_area: None,
+            alarm: false,
+            focused: false,
+            reveal: 0.0,
         }
     }
 
@@ -1190,18 +1473,90 @@ mod tests {
         let kinds: Vec<_> = badges(&input).iter().map(|b| b.kind).collect();
         assert_eq!(
             kinds,
-            [
-                BadgeKind::Record,
-                BadgeKind::Talk,
-                BadgeKind::Speaker,
-                BadgeKind::Siren
-            ]
+            [BadgeKind::Talk, BadgeKind::Speaker, BadgeKind::Siren],
+            "recording is a header chip, not a badge"
         );
-        let rec = &badges(&input)[0];
+    }
+
+    #[test]
+    fn resolution_label_names_the_picture_by_its_short_side() {
+        assert_eq!(resolution_label(0, 0), None);
         assert_eq!(
-            rec.label.as_deref(),
-            Some(i18n::record_elapsed(std::time::Duration::from_secs(75)).as_str())
+            resolution_label(1, 1),
+            None,
+            "the 1x1 placeholder is no picture"
         );
+        assert_eq!(resolution_label(1920, 1080).as_deref(), Some("1080p"));
+        assert_eq!(resolution_label(1080, 1920).as_deref(), Some("1080p"));
+        assert_eq!(resolution_label(640, 360).as_deref(), Some("360p"));
+        assert_eq!(resolution_label(2560, 1440).as_deref(), Some("2K"));
+        assert_eq!(resolution_label(3840, 2160).as_deref(), Some("4K"));
+    }
+
+    #[test]
+    fn header_chips_list_rec_resolution_source_then_state() {
+        let id = DeviceId::lan("cam-1");
+        let mut input = idle_input(&id);
+        let kinds = |i: &TileInput<'_>| header_chips(i).iter().map(|c| c.kind).collect::<Vec<_>>();
+        assert_eq!(
+            kinds(&input),
+            [ChipKind::Source, ChipKind::State(TileState::Offline)],
+            "an idle tile still says what it is and that it has no picture"
+        );
+        input.recording = Some(std::time::Duration::from_secs(75));
+        let chips = header_chips(&input);
+        assert_eq!(chips[0].kind, ChipKind::Rec);
+        assert!(chips[0].text.starts_with("REC "), "{}", chips[0].text);
+        assert!(chips[0].text.ends_with("01:15"), "{}", chips[0].text);
+        input.alarm = true;
+        assert_eq!(
+            header_chips(&input).last().map(|c| c.kind),
+            Some(ChipKind::State(TileState::Alarm))
+        );
+    }
+
+    #[test]
+    fn every_tile_state_has_a_word_an_icon_and_a_tone() {
+        let mut words = std::collections::HashSet::new();
+        for st in TileState::ALL {
+            assert!(!st.label().is_empty(), "{st:?} has no word");
+            assert!(
+                words.insert(st.label()),
+                "{st:?} repeats a word: {}",
+                st.label()
+            );
+            let _ = (st.icon(), st.tone());
+        }
+        assert_eq!(TileState::of(None, false), TileState::Offline);
+        assert_eq!(TileState::of(None, true), TileState::Alarm, "an alarm wins");
+        assert_eq!(
+            TileState::of(Some(&view(StateKind::Live)), false),
+            TileState::Live
+        );
+        assert_eq!(
+            TileState::of(Some(&view(StateKind::Opening)), false),
+            TileState::Connecting
+        );
+        assert_eq!(
+            TileState::of(Some(&hinted(StateKind::Opening, Hint::Waking)), false),
+            TileState::Waking
+        );
+        assert_eq!(
+            TileState::of(Some(&view(StateKind::AuthFailed)), false),
+            TileState::Failed
+        );
+    }
+
+    #[test]
+    fn the_hover_actions_pin_flag_is_per_camera() {
+        let ctx = egui::Context::default();
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        assert!(!actions_pinned(&ctx, &a));
+        set_actions_pinned(&ctx, &a, true);
+        assert!(actions_pinned(&ctx, &a));
+        assert!(!actions_pinned(&ctx, &b));
+        set_actions_pinned(&ctx, &a, false);
+        assert!(!actions_pinned(&ctx, &a));
     }
 
     #[test]
@@ -1481,12 +1836,13 @@ mod tests {
     fn outline_marks_selection_over_hover() {
         assert_eq!(outline(false, false), None);
         assert_eq!(
-            outline(false, true).map(|s| s.color),
-            Some(color::BORDER_STRONG)
+            outline(false, true).map(|s| (s.color, s.width)),
+            Some((theme::palette().border_strong, 1.0))
         );
         assert_eq!(
-            outline(true, true).map(|s| s.color),
-            Some(theme::dark().accent)
+            outline(true, true).map(|s| (s.color, s.width)),
+            Some((theme::palette().accent, 3.0)),
+            "the selected tile gets the 3 px accent ring"
         );
     }
 
