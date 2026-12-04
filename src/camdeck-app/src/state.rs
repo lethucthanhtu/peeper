@@ -186,6 +186,8 @@ pub struct SettingsView {
     pub theme: ThemePref,
     pub accent: AccentPref,
     pub system_title_bar: bool,
+    /// Keep floating popups above every window (strict mode), not only on arrival.
+    pub popups_on_top: bool,
     pub decode: DecodeMode,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
@@ -441,6 +443,7 @@ pub enum Msg {
     SetTheme(ThemePref),
     SetAccent(AccentPref),
     SetSystemTitleBar(bool),
+    SetPopupsOnTop(bool),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
@@ -774,6 +777,7 @@ impl AppState {
                 theme: config.ui.theme,
                 accent: config.ui.accent,
                 system_title_bar: config.ui.system_title_bar,
+                popups_on_top: config.ui.popups_on_top,
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
@@ -832,6 +836,7 @@ impl AppState {
         c.ui.theme = self.settings.theme;
         c.ui.accent = self.settings.accent;
         c.ui.system_title_bar = self.settings.system_title_bar;
+        c.ui.popups_on_top = self.settings.popups_on_top;
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
@@ -1491,6 +1496,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetSystemTitleBar(use_system) => {
             state.settings.system_title_bar = use_system;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetPopupsOnTop(on_top) => {
+            state.settings.popups_on_top = on_top;
             vec![Effect::SaveConfig]
         }
         Msg::OpenSavePreset {
@@ -3794,6 +3803,24 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(st.settings.system_title_bar);
         assert!(st.to_config().ui.system_title_bar);
+    }
+
+    #[test]
+    fn popups_on_top_defaults_to_off_saves_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(
+            !st.settings.popups_on_top,
+            "default is raise-on-arrival only"
+        );
+        assert!(!st.to_config().ui.popups_on_top);
+        let fx = update(&mut st, Msg::SetPopupsOnTop(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.popups_on_top);
+        assert!(st.to_config().ui.popups_on_top);
+        // The saved config loads back with the setting on.
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let again = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert!(again.settings.popups_on_top);
     }
 
     #[test]

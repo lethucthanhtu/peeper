@@ -153,21 +153,28 @@ pub fn capture_popup_rect(info: &egui::ViewportInfo) -> Option<PopupRect> {
     })
 }
 
-/// Returns `true` when any viewport belonging to this app (main window or any popup) has focus.
+/// The window level of a floating popup.
 ///
-/// Used so floating popups stay above the main window while Peeper is active without covering
-/// unrelated applications when the user switches away.
-pub fn any_app_viewport_focused(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)))
+/// A popup is raised above every other window once, on the frame that creates it, so it is seen
+/// on arrival. After that it is an ordinary window and sits in the normal z-order, so it never
+/// covers other applications. `keep_on_top` is the strict opt-in mode that pins it
+/// (`[ui] popups_on_top`, off by default). Winit applies the level with `SWP_NOACTIVATE`, so
+/// neither level takes focus on its own.
+pub fn popup_window_level(keep_on_top: bool, arriving: bool) -> egui::WindowLevel {
+    if keep_on_top || arriving {
+        egui::WindowLevel::AlwaysOnTop
+    } else {
+        egui::WindowLevel::Normal
+    }
 }
 
-/// Builds the `egui::ViewportBuilder` for a floating OS popup window.
+/// Builds the `egui::ViewportBuilder` for a floating OS popup window at `level`.
 pub fn build_viewport_builder(
     spec: &ModalSpec<'_>,
     initial_pos: Option<Pos2>,
     initial_size: Vec2,
     system_title_bar: bool,
-    stay_on_top: bool,
+    level: egui::WindowLevel,
 ) -> egui::ViewportBuilder {
     let mut b = egui::ViewportBuilder::default()
         .with_title(spec.title)
@@ -179,11 +186,7 @@ pub fn build_viewport_builder(
         .with_maximize_button(spec.resizable)
         .with_close_button(true)
         .with_taskbar(false)
-        .with_window_level(if stay_on_top {
-            egui::WindowLevel::AlwaysOnTop
-        } else {
-            egui::WindowLevel::Normal
-        });
+        .with_window_level(level);
     if let Some(pos) = initial_pos {
         b = b.with_position(pos);
     }
@@ -202,6 +205,8 @@ struct ActivePopup {
     live: Option<PopupRect>,
     last_committed: Option<PopupRect>,
     seen_this_frame: bool,
+    /// The popup has been built once at the raised (arrival) window level.
+    raised: bool,
 }
 
 /// Owns floating popup window state, per-dialog-kind position/size memory, modality scrim state,
@@ -212,6 +217,8 @@ pub struct PopupManager {
     session_rects: HashMap<String, PopupRect>,
     pending_saves: Vec<(String, PopupRect)>,
     system_title_bar: bool,
+    /// Strict mode: popups stay above every window (`[ui] popups_on_top`).
+    keep_on_top: bool,
     embed_fallback: bool,
     modal_open_this_frame: Option<egui::ViewportId>,
     /// Whether the open native modal closes when the main-window scrim is clicked.
@@ -222,12 +229,18 @@ pub struct PopupManager {
 
 impl PopupManager {
     /// Starts a UI frame: seeds persisted popup rects from `layout.toml`, syncs the current
-    /// `system_title_bar` preference, and resets per-frame liveness tracking.
-    pub fn begin_frame(&mut self, persisted: &BTreeMap<String, PopupRect>, system_title_bar: bool) {
+    /// `system_title_bar` and `popups_on_top` preferences, and resets per-frame liveness tracking.
+    pub fn begin_frame(
+        &mut self,
+        persisted: &BTreeMap<String, PopupRect>,
+        system_title_bar: bool,
+        keep_on_top: bool,
+    ) {
         for (kind, rect) in persisted {
             self.session_rects.entry(kind.clone()).or_insert(*rect);
         }
         self.system_title_bar = system_title_bar;
+        self.keep_on_top = keep_on_top;
         self.modal_open_this_frame = None;
         for entry in self.active.values_mut() {
             entry.seen_this_frame = false;
@@ -313,10 +326,27 @@ impl PopupManager {
                 live: None,
                 last_committed: saved,
                 seen_this_frame: true,
+                raised: false,
             }
         });
         entry.seen_this_frame = true;
         (entry.initial_pos, entry.initial_size)
+    }
+
+    /// The window level for the popup `kind` this frame: raised on its first frame, then normal
+    /// unless strict "keep on top" is on. Asks for one more frame while arriving so the level
+    /// drops back to normal without waiting for input.
+    fn window_level(&mut self, ctx: &egui::Context, kind: &str) -> egui::WindowLevel {
+        let keep_on_top = self.keep_on_top;
+        let arriving = self.active.get_mut(kind).is_some_and(|entry| {
+            let first = !entry.raised;
+            entry.raised = true;
+            first
+        });
+        if arriving && !keep_on_top {
+            ctx.request_repaint();
+        }
+        popup_window_level(keep_on_top, arriving)
     }
 
     fn record_live(&mut self, kind: &str, rect: Option<PopupRect>, closing: bool) {
@@ -680,14 +710,9 @@ pub fn show_window<S, B, F>(
             spec.anchor,
         );
         let system_title_bar = popups.system_title_bar;
-        let stay_on_top = any_app_viewport_focused(ctx);
-        let builder = build_viewport_builder(
-            &spec,
-            initial_pos,
-            initial_size,
-            system_title_bar,
-            stay_on_top,
-        );
+        let level = popups.window_level(ctx, spec.kind);
+        let builder =
+            build_viewport_builder(&spec, initial_pos, initial_size, system_title_bar, level);
 
         let mut entered = false;
         let mut live_rect = None;
@@ -912,13 +937,13 @@ pub fn show_anchored_panel<S, H>(
             modal_spec.anchor,
         );
         let system_title_bar = popups.system_title_bar;
-        let stay_on_top = any_app_viewport_focused(ctx);
+        let level = popups.window_level(ctx, spec.kind);
         let builder = build_viewport_builder(
             &modal_spec,
             initial_pos,
             initial_size,
             system_title_bar,
-            stay_on_top,
+            level,
         );
 
         let mut entered = false;
@@ -1174,7 +1199,7 @@ mod tests {
         persisted.insert("settings".to_owned(), initial);
 
         // Frame 1: popup opens, user drags it to a new position.
-        mgr.begin_frame(&persisted, false);
+        mgr.begin_frame(&persisted, false, false);
         let (pos, sz) = mgr.ensure_active(
             "settings",
             None,
@@ -1197,7 +1222,7 @@ mod tests {
         assert_eq!(mgr.remembered("settings"), Some(moved));
 
         // Frame 2: popup no longer rendered -> sweep flushes final geometry as RememberPopupRect.
-        mgr.begin_frame(&persisted, false);
+        mgr.begin_frame(&persisted, false, false);
         let msgs2 = mgr.end_frame(&ctx);
         assert!(
             matches!(
@@ -1208,7 +1233,7 @@ mod tests {
         );
 
         // Reopening now uses the moved rect immediately.
-        mgr.begin_frame(&persisted, false);
+        mgr.begin_frame(&persisted, false, false);
         let (reopen_pos, reopen_sz) = mgr.ensure_active(
             "settings",
             None,
@@ -1234,7 +1259,7 @@ mod tests {
             Some(Pos2::new(300.0, 150.0)),
             Vec2::new(720.0, 540.0),
             false,
-            true,
+            egui::WindowLevel::AlwaysOnTop,
         );
         assert_eq!(frameless.decorations, Some(false));
         assert_eq!(frameless.window_level, Some(egui::WindowLevel::AlwaysOnTop));
@@ -1243,10 +1268,77 @@ mod tests {
         assert_eq!(frameless.resizable, Some(true));
         assert_eq!(frameless.taskbar, Some(false));
 
-        let decorated_bg =
-            build_viewport_builder(&spec, None, Vec2::new(720.0, 540.0), true, false);
+        let decorated_bg = build_viewport_builder(
+            &spec,
+            None,
+            Vec2::new(720.0, 540.0),
+            true,
+            egui::WindowLevel::Normal,
+        );
         assert_eq!(decorated_bg.decorations, Some(true));
         assert_eq!(decorated_bg.window_level, Some(egui::WindowLevel::Normal));
+    }
+
+    #[test]
+    fn a_popup_is_raised_on_arrival_and_then_drops_to_the_normal_level() {
+        use egui::WindowLevel::{AlwaysOnTop, Normal};
+        // The pure rule: raised only while arriving, or always in the strict mode.
+        assert_eq!(popup_window_level(false, true), AlwaysOnTop);
+        assert_eq!(popup_window_level(false, false), Normal);
+        assert_eq!(popup_window_level(true, false), AlwaysOnTop);
+        assert_eq!(popup_window_level(true, true), AlwaysOnTop);
+
+        // The manager: first frame raised, every later frame normal, and a reopened popup is
+        // raised again because closing forgets it.
+        let ctx = egui::Context::default();
+        let mut mgr = PopupManager::default();
+        let persisted = BTreeMap::new();
+        let open = |mgr: &mut PopupManager| {
+            mgr.ensure_active(
+                "notifications_panel",
+                None,
+                Vec2::new(400.0, 500.0),
+                Vec2::new(320.0, 280.0),
+                InitialAnchor::CenterParent,
+            );
+            mgr.window_level(&ctx, "notifications_panel")
+        };
+        mgr.begin_frame(&persisted, false, false);
+        assert_eq!(open(&mut mgr), AlwaysOnTop, "arrival is raised");
+        for _ in 0..3 {
+            mgr.begin_frame(&persisted, false, false);
+            assert_eq!(open(&mut mgr), Normal, "it must not stay pinned");
+        }
+        mgr.record_live("notifications_panel", None, true);
+        mgr.begin_frame(&persisted, false, false);
+        assert_eq!(
+            open(&mut mgr),
+            AlwaysOnTop,
+            "a reopened popup arrives raised again"
+        );
+    }
+
+    #[test]
+    fn strict_keep_on_top_pins_every_frame_and_turning_it_off_releases_the_popup() {
+        use egui::WindowLevel::{AlwaysOnTop, Normal};
+        let ctx = egui::Context::default();
+        let mut mgr = PopupManager::default();
+        let persisted = BTreeMap::new();
+        let level = |mgr: &mut PopupManager, keep: bool| {
+            mgr.begin_frame(&persisted, false, keep);
+            mgr.ensure_active(
+                "settings",
+                None,
+                Vec2::new(720.0, 540.0),
+                Vec2::new(540.0, 400.0),
+                InitialAnchor::CenterParent,
+            );
+            mgr.window_level(&ctx, "settings")
+        };
+        assert_eq!(level(&mut mgr, true), AlwaysOnTop);
+        assert_eq!(level(&mut mgr, true), AlwaysOnTop);
+        assert_eq!(level(&mut mgr, true), AlwaysOnTop);
+        assert_eq!(level(&mut mgr, false), Normal);
     }
 
     #[test]
@@ -1499,7 +1591,7 @@ mod tests {
                     ..egui::RawInput::default()
                 };
                 theme::run_headless(&ctx, input, |ui| {
-                    popups.begin_frame(&BTreeMap::new(), false);
+                    popups.begin_frame(&BTreeMap::new(), false, false);
                     popups.modal_open_this_frame = Some(egui::ViewportId::from_hash_of("vp"));
                     popups.modal_dismiss_on_scrim = dismiss;
                     let _ = popups.end_frame(ui.ctx());

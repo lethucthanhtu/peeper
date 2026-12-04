@@ -360,9 +360,11 @@ pub fn draw(
         .detect
         .status(&state.settings.detection, state.cameras.len());
     ui_state.dialogs.settings.detect_backend = ui_state.grid.detect.backend();
-    ui_state
-        .popups
-        .begin_frame(&state.layout.popups, state.settings.system_title_bar);
+    ui_state.popups.begin_frame(
+        &state.layout.popups,
+        state.settings.system_title_bar,
+        state.settings.popups_on_top,
+    );
     let pad_panel = &mut ui_state.dialogs.settings.pad;
     pad_panel.live = ui_state.pad.live();
     pad_panel.capturing = ui_state.pad.capturing();

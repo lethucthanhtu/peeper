@@ -29,9 +29,11 @@ onto another monitor.
   - Saved coordinates are validated against minimum sizes and reasonable virtual-desktop bounds so
     an unplugged monitor never hides a popup off-screen.
 - **Z-order & modality**:
-  - While any Peeper viewport has focus, floating popups stay above the main window
-    (`WindowLevel::AlwaysOnTop`); when the user switches to another application, popups drop to
-    `WindowLevel::Normal` so other apps are never blocked.
+  - A floating popup is raised above other windows once, when it opens
+    (`WindowLevel::AlwaysOnTop` on its first frame, without taking focus), and is then an ordinary
+    window (`WindowLevel::Normal`), so it never stays over the main window or the application the
+    user switches to. **Settings** -> **Appearance** -> **Keep popups on top of other windows**
+    (`[ui] popups_on_top`, off by default) keeps every popup at `AlwaysOnTop` (ADR-0026).
   - Modal dialogs cover the main window with a translucent scrim (`scrim_modal`) that blocks main
     window interaction without pausing live video; clicking the scrim focuses the modal window.
   - Non-modal floating panels (Notification Centre) leave the main window interactive.

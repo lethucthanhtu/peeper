@@ -592,18 +592,23 @@ mod tests {
         assert_eq!(old.value.ui.language, LanguagePref::System);
         assert_eq!(old.value.ui.theme, ThemePref::System);
         assert!(!old.value.ui.system_title_bar);
+        assert!(
+            !old.value.ui.popups_on_top,
+            "popups are not pinned by default"
+        );
         assert!(old.value.preset_names.is_empty());
 
-        // Round-trip every combination of language, theme and title bar preference.
-        for (language, theme, system_title_bar) in [
-            (LanguagePref::System, ThemePref::System, false),
-            (LanguagePref::Vi, ThemePref::Light, true),
-            (LanguagePref::En, ThemePref::Dark, false),
+        // Round-trip every combination of language, theme, title bar and popup pinning.
+        for (language, theme, system_title_bar, popups_on_top) in [
+            (LanguagePref::System, ThemePref::System, false, false),
+            (LanguagePref::Vi, ThemePref::Light, true, true),
+            (LanguagePref::En, ThemePref::Dark, false, true),
         ] {
             let ui = UiConfig {
                 language,
                 theme,
                 system_title_bar,
+                popups_on_top,
                 ..UiConfig::default()
             };
             let c = Config {

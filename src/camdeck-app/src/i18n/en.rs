@@ -292,6 +292,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccent => "Accent colour",
         Key::SettingsAccentHint => "Highlights, selected items and buttons.",
         Key::SettingsSystemTitleBar => "Use system title bar",
+        Key::SettingsPopupsOnTop => "Keep popups on top of other windows",
+        Key::SettingsPopupsOnTopHint => {
+            "Off: a popup appears in front when it opens, then behaves like any window."
+        }
         Key::SettingsStorage => "Storage",
         Key::SettingsAdvanced => "Advanced",
         Key::SettingsGamepad => "Gamepad",

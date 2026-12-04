@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in total.
 
 ### Fixed
+- Popups (Settings, Notification Centre and the other dialogs) are no longer always on top. A
+  popup now appears in front of other windows when it opens and then behaves like any window, so
+  it no longer covers the application you switch to or stays over the main window. A new
+  **Settings** -> **Appearance** -> **Keep popups on top of other windows** switch, off by
+  default, restores the strict always-on-top behaviour (ADR-0026).
 - Settings text no longer runs under its controls. A row's label and subtitle now wrap in the
   space the control leaves, so the **Detection device** and **Detection speed** notes and the
   **Detection speed** title no longer sit on top of their radio buttons, in Vietnamese and
