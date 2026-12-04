@@ -85,29 +85,56 @@ impl Infer for WinMlModel {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use camdeck_config::model::DetectDevice;
 
     use super::*;
-    use crate::detect::backend::{Backend, TOLERANCE, check_input, choose, error_kind, max_diff};
+    use crate::detect::backend::{
+        Backend, TOLERANCE, check_input, choose, error_kind, gpu_is_faster, max_diff,
+    };
     use crate::detect::model::{TractModel, find_or_skip};
 
-    /// Loads both engines, or says why it cannot: no model file, or no Windows ML / GPU here
-    /// (a CI runner or a VM). `CAMDECK_REQUIRE_MODEL=1` turns the missing file into a failure.
+    /// Loads both engines and runs the GPU once, or says why it cannot: no model file, or no
+    /// Windows ML / GPU here, or a GPU that loads but cannot evaluate (a CI runner or a VM with
+    /// a software adapter). `CAMDECK_REQUIRE_MODEL=1` turns the missing file into a failure.
     fn both() -> Option<(TractModel, WinMlModel)> {
         let path = find_or_skip()?;
         let tract = TractModel::load(&path).unwrap();
-        match WinMlModel::load(&path, false) {
-            Ok(gpu) => Some((tract, gpu)),
+        let mut gpu = match WinMlModel::load(&path, false) {
+            Ok(gpu) => gpu,
             Err(e) => {
                 println!(
                     "SKIPPED: Windows ML is not available here ({})",
                     error_kind(&e)
                 );
-                None
+                return None;
             }
+        };
+        // Loading can work where evaluating does not, so one real inference decides.
+        if let Err(e) = gpu.run(&check_input()) {
+            println!(
+                "SKIPPED: Windows ML loads but cannot evaluate here ({})",
+                error_kind(&e)
+            );
+            return None;
         }
+        Some((tract, gpu))
+    }
+
+    /// Median of five warm runs.
+    fn median(m: &mut dyn Infer) -> Duration {
+        let input = check_input();
+        m.run(&input).unwrap();
+        let mut t: Vec<Duration> = (0..5)
+            .map(|_| {
+                let at = Instant::now();
+                m.run(&input).unwrap();
+                at.elapsed()
+            })
+            .collect();
+        t.sort();
+        t[2]
     }
 
     #[test]
@@ -135,7 +162,16 @@ mod tests {
     /// The path the app takes: `choose` in Auto picks the GPU here and it keeps working.
     #[test]
     fn auto_picks_the_gpu_when_it_works_and_it_keeps_detecting() {
-        let Some((tract, gpu)) = both() else { return };
+        let Some((mut tract, mut gpu)) = both() else {
+            return;
+        };
+        // Auto keeps a CPU that the GPU does not clearly beat, so the GPU is only expected where
+        // it is faster.
+        let (g, c) = (median(&mut gpu), median(&mut tract));
+        if !gpu_is_faster(g, c) {
+            println!("SKIPPED: the GPU ({g:?}) is not clearly faster than the CPU ({c:?}) here");
+            return;
+        }
         let mut e = choose(DetectDevice::Auto, Box::new(tract), || {
             Ok(Box::new(gpu) as Box<dyn Infer>)
         });
