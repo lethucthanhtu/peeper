@@ -101,6 +101,10 @@ pub enum Icon {
     Search,
     /// Crescent moon: a battery camera that sleeps and is waking.
     Moon,
+    /// Filled triangle: resume playback.
+    Play,
+    /// Two bars: pause playback.
+    Pause,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -653,6 +657,17 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
         Icon::Search => {
             painter.circle_stroke(p(7.0, 7.0), 4.5 * s, st);
             line(&[(10.4, 10.4), (14.0, 14.0)]);
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(4.5, 2.5), p(13.0, 8.0), p(4.5, 13.5)],
+                fg,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            painter.rect_filled(Rect::from_min_max(p(3.5, 2.5), p(6.5, 13.5)), s, fg);
+            painter.rect_filled(Rect::from_min_max(p(9.5, 2.5), p(12.5, 13.5)), s, fg);
         }
         Icon::Moon => {
             // A crescent: the long arc of a circle (centre 8,8, r 6) closed by the arc of a

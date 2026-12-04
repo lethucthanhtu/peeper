@@ -342,6 +342,16 @@ define_keys! {
     PlaybackLegendOther,
     PlaybackSnapshot,
     ClipExport,
+    PlaybackPause,
+    PlaybackResume,
+    PlaybackBack10,
+    PlaybackForward10,
+    PlaybackSpeedUnsupported,
+    PlaybackPlaySelection,
+    PlaybackClearSelection,
+    PlaybackSelectHint,
+    PlaybackPaused,
+    PlaybackSpeedHalf,
     ClipFrom,
     ClipTo,
     ClipFolder,
@@ -1481,6 +1491,47 @@ pub fn clip_saved(path: &Path) -> String {
         "{path}",
         &path.display().to_string(),
     )
+}
+
+pub fn playback_pause() -> &'static str {
+    t(Key::PlaybackPause)
+}
+
+pub fn playback_resume() -> &'static str {
+    t(Key::PlaybackResume)
+}
+
+pub fn playback_back_10() -> &'static str {
+    t(Key::PlaybackBack10)
+}
+
+pub fn playback_forward_10() -> &'static str {
+    t(Key::PlaybackForward10)
+}
+
+pub fn playback_speed_unsupported() -> &'static str {
+    t(Key::PlaybackSpeedUnsupported)
+}
+
+pub fn playback_play_selection() -> &'static str {
+    t(Key::PlaybackPlaySelection)
+}
+
+pub fn playback_clear_selection() -> &'static str {
+    t(Key::PlaybackClearSelection)
+}
+
+pub fn playback_select_hint() -> &'static str {
+    t(Key::PlaybackSelectHint)
+}
+
+pub fn playback_paused() -> &'static str {
+    t(Key::PlaybackPaused)
+}
+
+/// The half-speed chip, with the language's decimal separator.
+pub fn playback_speed_half() -> &'static str {
+    t(Key::PlaybackSpeedHalf)
 }
 
 pub fn playback_segments_count(n: usize) -> String {

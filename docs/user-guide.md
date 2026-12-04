@@ -322,13 +322,31 @@ whose bridge reports the playback capability.
      without alarms list the recorded segments instead.
    - The legend on the right names the colours. Cloud-only recordings show in teal and
      can't play in Peeper yet.
-4. Click **Back to live** to return to the live picture.
+4. The play bar between the picture and the timeline controls the recording that is playing:
+   - **Pause** stops the stream and keeps the last picture with a **Paused** badge; **Resume**
+     plays on from the same second. While paused Peeper uses no CPU for the picture.
+   - **Back 10 seconds** and **Forward 10 seconds** jump within the recording; they stop at
+     its start and end.
+   - The speed chips (0.5× to 4×) are greyed: SD card recordings play at normal speed only.
+     Hover them to see why.
+   - The time shows where the playback is now.
+   - With nothing else focused, **Space** pauses or resumes, and **Left** / **Right** jump 10
+     seconds.
+5. Drag on the timeline to select a stretch for a clip. The selection stays inside one
+   recording (a drag that starts in a gap up to 5 minutes from a recording snaps to it) and
+   is at most 10 minutes long. It is shaded with a grip at each end; drag a grip to move that
+   end. A short click still plays from that moment. With a selection the play bar shows:
+   - **Play from start of selection**, which plays it from its first second;
+   - **Save clip**, which opens the clip dialog with the selection's times;
+   - **Clear selection**. **Esc** clears it too; a second **Esc** leaves playback.
+6. Click **Back to live** to return to the live picture.
 
 ### Save a picture or a clip
 
 - **Save picture** saves the frame you see.
-- **Save clip** opens a dialog with **Start**, **End** and **Folder**. Enter times as
-  `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
+- **Save clip** opens a dialog with **Start**, **End** and **Folder**. With a selection on the
+  timeline the times are the selection's; otherwise the alarm or the playing range. Enter
+  times as `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
   **Save**. You see progress (**Saving clip… {percent}%**), then **Clip saved: {path}** and
   an **Open folder** button.
 
