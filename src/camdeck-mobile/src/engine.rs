@@ -357,6 +357,9 @@ impl Shared {
         let result = dev.probe().await;
         match &result {
             Ok(_) if dev.info().online => self.set_reach(dev.id(), Reach::Online, None),
+            // ONVIF is silent, but explicit RTSP paths can still stream (an RTSP-only
+            // camera). The live stream decides, as on the desktop.
+            Ok(_) if has_explicit_rtsp(dev) => self.set_reach(dev.id(), Reach::Probing, None),
             Ok(_) => self.set_reach(dev.id(), Reach::Offline, None),
             Err(Error::Auth { .. }) => {
                 self.set_reach(dev.id(), Reach::AuthFailed, Some("auth failed".into()));
@@ -418,6 +421,15 @@ impl Shared {
             shared.refresh_tile(&id, None);
         });
     }
+}
+
+/// Whether the user gave an RTSP path, so live does not depend on ONVIF.
+fn has_explicit_rtsp(dev: &LanDevice) -> bool {
+    let spec = dev.spec();
+    [spec.main_path, spec.sub_path]
+        .iter()
+        .flatten()
+        .any(|p| !p.trim().is_empty())
 }
 
 fn is_stale(dev: &LanDevice) -> bool {
@@ -1382,6 +1394,22 @@ mod tests {
             engine.ptz_stop("lan:nope".into()),
             Err(EngineError::NotFound)
         );
+    }
+
+    /// An RTSP-only camera (explicit paths, no ONVIF, like mediamtx) is not offline just
+    /// because ONVIF is silent: the tile stays connecting so the shell tries RTSP, as the
+    /// desktop does. Snapshot and PTZ still need ONVIF.
+    #[test]
+    fn a_silent_onvif_port_does_not_hide_explicit_rtsp_paths() {
+        let (_dir, _vault, engine) = setup();
+        let id = engine
+            .add_lan_camera(LanCameraInput {
+                main_path: Some("/cam1".into()),
+                ..input("Loopback")
+            })
+            .unwrap();
+        assert_eq!(engine.snapshot(id.clone()), Err(EngineError::Unreachable));
+        assert_eq!(engine.cameras()[0].state, TileState::Connecting);
     }
 
     #[test]
