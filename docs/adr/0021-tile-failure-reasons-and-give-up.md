@@ -35,3 +35,9 @@ network came back a waiting tile only retried at its next backoff tick (up to a 
   bridge-ended stream always reads as `Stream`; carrying it needs a `ProviderEvent` change.
 - Any address change (VPN, virtual adapters) also triggers a retry of waiting tiles; that is
   cheap because live tiles ignore it.
+
+## Amendment
+
+ADR-0028 adds a wake grace: an offline stream end on a tile that never showed a frame is
+exempt from the give-up for 45 s and shown as "Waking the camera". After the grace, the
+rules above apply unchanged.

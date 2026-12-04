@@ -28,15 +28,20 @@ chain that turned it into a visible failure:
 
 - The fix is in the tile machine; the helper and bridge keep their short, bounded retries.
 - A new `Hint::Waking`. An offline stream end (`StreamEnded(Some(Offline))`) on a tile that
-  has not shown a frame since it was opened or retried is a "wake": for `WAKE_GRACE` (45 s,
-  measured from the first such end) it retries at most `WAKE_RETRY` (5 s) apart, shows
-  `Hint::Waking`, and does not count toward the give-up.
+  has not shown a frame since it was opened or retried is a "wake". Wake ends still add to
+  the streak count, but for `WAKE_GRACE` (45 s, measured from the first wake end) they are
+  exempt from the give-up: the tile retries at most `WAKE_RETRY` (5 s) apart and shows
+  `Hint::Waking`. Other failures with the same reason (for example an open that times out)
+  do not start that clock.
 - After the grace the ADR-0021 rules apply as before: the streak gives up, "Can't connect"
   with `Unreachable(Offline)`, then the slow retry every 60 s. A camera that is really
   offline therefore still fails clearly, after about 45 s.
 - A tile that has shown a frame (Live or Refreshing) and then gets an offline end is a lost
   camera, not a waking one: ADR-0021 applies unchanged. First frame, user Retry and Resume
-  clear the wake window; Retry and Resume also mark the tile as not yet lived.
+  clear the streak and the wake window; Retry and Resume also mark the tile as not yet lived.
+- A hidden tile that pauses and is shown again reopens as a fresh start: the streak and wake
+  window are cleared and the tile counts as not yet lived, so it gets the full grace instead
+  of failing at once because the old window ran out while it was paused.
 - Errors from the open itself (`Error::Offline`, for example a device missing from the list)
   are not wakes; they keep the ADR-0021 behaviour.
 - UI: while `Waking` and Opening or Reconnecting the tile shows the title "Waking the
