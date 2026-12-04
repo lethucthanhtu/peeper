@@ -19,8 +19,11 @@ SHA-256 and starts `msiexec` with the normal UI, then Peeper quits. Problems:
 
 **Check.** At start and then every 30 minutes a ticker sends `AutoUpdateTick(now)`. The check
 runs when **Settings -> Check for updates automatically** is on and the last successful check is
-6 hours old or more (`CHECK_INTERVAL_SECS`), and not while a check, download, install or a
-ready update is pending. A manual check always runs.
+6 hours old or more (`CHECK_INTERVAL_SECS`), and not while a check, download or install is
+running. While an update is `Ready` the check still runs, one at a time, and keeps the staged
+update: a newer release that was not skipped replaces it (downloaded in the background when
+allowed, otherwise offered with a banner); the same or an older release, or an error, changes
+nothing. A manual check always runs.
 
 **Background download.** When an automatic check finds a release, Peeper downloads it in the
 background if **Settings -> Download updates in the background** is on (default on), Eco mode
@@ -51,23 +54,44 @@ skipped version, so the user can change their mind.
 
 **Developer builds.** A build never upgrades itself when the exe sits under a cargo target
 folder (a `target` folder, or one holding `CACHEDIR.TAG` or `.rustc_info.json`), when its version
-is not a plain release (`1.2.3`), or when no Peeper MSI is registered and a `Cargo.toml` sits in
-the exe's folder or above it. Such a build checks and shows the dialog, but never downloads in
+is not a plain release (`1.2.3`), or when a `Cargo.toml` sits in the exe's folder or above it
+and the `INSTALLFOLDER` Windows Installer registered is not the exe's folder (an install
+elsewhere on the machine does not count). Such a build checks and shows the dialog, but never downloads in
 the background or installs; the dialog says why and links to the release page instead.
 
 **Install.** Peeper checks the staged MSI again (size, SHA-256, UpgradeCode, product name),
 picks the install folder, copies its own exe to `<data>\updates\peeper-update-helper.exe`,
-starts the copy detached as `--apply-update` with a plan on the command line, and closes
-normally (the bridges get their usual shutdown). The helper:
+starts the copy detached as `--apply-update` with a plan on the command line (including the
+expected SHA-256), and closes normally (the bridges get their usual shutdown). The helper:
 
-1. waits up to 60 s for the old process to exit; if it does not, it installs nothing;
-2. runs `msiexec /i <msi> /qn /norestart /l*v <data>\logs\update-<v>.log INSTALLFOLDER=<folder>`;
+1. waits up to 60 s for the old process to exit; an `OpenProcess` or wait error counts as "still
+   running", and then it installs nothing;
+2. waits up to 30 s for every other process whose image lies inside the install folder (the
+   bridges, a bundled MediaMTX) to exit. It never kills anything, and a process outside the
+   folder, such as a separate MediaMTX, is never looked at. If one is still running it installs
+   nothing ("folder busy");
+3. hashes the MSI again right before the install and aborts on a mismatch ("unverified"),
+   because the updates folder is writable by the user;
+4. runs `%SystemRoot%\System32\msiexec.exe` by its absolute path (from `GetSystemDirectoryW`,
+   else `SystemRoot`), never by bare name, because the helper's own folder is user-writable:
+   `/i "<msi>" /qn /norestart /l*v "<data>\logs\update-<v>.log" INSTALLFOLDER="<folder>"`;
    the per-user MSI needs no elevation and its MajorUpgrade replaces the old version;
-3. writes `install-result.txt` and starts `<folder>\peeper.exe`.
+5. writes `install-result.txt` and starts `<folder>\peeper.exe` (unless the old one never
+   exited).
 
-A failed MSI rolls back, so the same path starts the old version. At the next start Peeper
-reads the report once and shows "Updated to Peeper `<v>`" or the error with the code and the
-log path, then deletes staged files that are not newer than the running version.
+The helper has no log subscriber, so every failure goes into the report as an `error=` line.
+Exit code 0 means installed; 3010 means installed but Windows must restart to finish, so the
+report says `restart` and the app shows a warning asking for a restart instead of "Updated";
+any other code is a failure. A failed MSI rolls back, so the same path starts the old version.
+At the next start Peeper reads the report once and shows the outcome (with the code and the log
+path on failure), then deletes staged files that are not newer than the running version. A new
+download clears the updates folder but keeps the helper exe and the report.
+
+**Trust anchor.** The SHA-256 comes from the same GitHub release as the MSI. It proves the file
+arrived intact and was not changed on disk; it does not prove who built it. The MSI is not
+code-signed yet, so a silent install trusts the GitHub release exactly as much as a manual
+download from the release page does: anyone who can publish a release on the repository can
+ship an update. The UpgradeCode and product name checks stop a wrong file, not a forged one.
 
 **Install folder.** The folder of the running `peeper.exe` wins, because that is the copy the
 user starts; the folder Windows Installer registered is read only to log a mismatch (a moved or
@@ -77,9 +101,24 @@ into its folder and registers it from then on.
 **MSI.** The MSI now remembers `INSTALLFOLDER`: it writes `HKCU\Software\Peeper\InstallFolder`
 and reads it back with an `AppSearch` into `INSTALLFOLDER` when the property is not given, and
 sets `ARPINSTALLLOCATION`. A plain `msiexec /i` upgrade without `INSTALLFOLDER` therefore stays
-in the custom folder. `scripts/installer-smoke.ps1` checks this with a second MSI built from the
-first (new ProductCode and PackageCode). CI runs that smoke test on a clean Windows runner for
+in the custom folder. `scripts/installer-smoke.ps1` checks this with MSIs built from the first
+(new ProductCode and PackageCode, ProductVersion bumped): one installed with the helper's exact
+command line and absolute `msiexec` path, then one without `INSTALLFOLDER`. CI runs that smoke test on a clean Windows runner for
 every pull request and push to main (`ci.yml`, job `installer`), not only on a release tag.
+
+## Future: signature
+
+Authenticity needs a signature that does not travel with the release assets. Two options, both
+owner steps (buying a certificate, or creating a key and storing it as a CI secret); this ADR
+adds no key and no secret:
+
+- **Authenticode.** Sign the MSI (and `peeper.exe`) in `release.yml` with a code-signing
+  certificate held as a CI secret. The helper already has the hook: `HelperOs::verify_signature`
+  runs after the re-hash and before `msiexec`, and returns `Ok` today. Once releases are signed
+  it can call `WinVerifyTrust` and check the signer; a failure reports "unverified".
+- **Embedded ed25519 key.** CI signs the `.sha256` file with a private key kept as a CI secret,
+  and the public key is compiled into Peeper, which checks the signature before trusting the
+  hash. This needs no certificate but adds key rotation to the release process.
 
 ## Consequences
 

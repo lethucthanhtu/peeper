@@ -130,6 +130,11 @@ impl CamDeckApp {
         }
         let updates = crate::update::updates_dir(self.rt.data_dir().root());
         if let Some(report) = crate::update::helper::take_install_report(&updates) {
+            // The helper has no log of its own; what went wrong there lands here.
+            match &report.error {
+                Some(error) => tracing::warn!(result = ?report.result, %error, "update helper"),
+                None => tracing::info!(result = ?report.result, "update helper"),
+            }
             self.dispatch(vec![Msg::UpdateInstalled(report)]);
         }
         crate::update::helper::clear_stale(&updates, crate::update::Version::current());

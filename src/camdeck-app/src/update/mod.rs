@@ -374,7 +374,8 @@ pub struct VerifiedMsi {
 /// The download is resumable: bytes arrive in `<name>.part`, and a later call continues from
 /// where the last one stopped (an HTTP range request). A finished, still-valid MSI in `dir` is
 /// returned without a download. A size or hash mismatch deletes the file; a network failure
-/// keeps the part for the next try. Files of other releases are removed.
+/// keeps the part for the next try. Files of other releases are removed, but never the helper
+/// copy or the install report.
 pub fn download(
     http: &dyn Http,
     release: &Release,
@@ -395,7 +396,17 @@ pub fn download(
 
     let done_name = release.msi.name.clone();
     let part_name = format!("{done_name}.part");
-    clear_dir_except(dir, &[&done_name, &part_name]).map_err(io)?;
+    // The helper copy may still be running and the report is waiting for the next start.
+    clear_dir_except(
+        dir,
+        &[
+            &done_name,
+            &part_name,
+            helper::HELPER_EXE,
+            helper::REPORT_FILE,
+        ],
+    )
+    .map_err(io)?;
     fs::create_dir_all(dir).map_err(io)?;
     let msi = VerifiedMsi {
         path: dir.join(&done_name),

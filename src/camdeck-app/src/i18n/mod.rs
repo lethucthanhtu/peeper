@@ -691,6 +691,9 @@ define_keys! {
     UpdateInstallFailed,
     UpdateInstallNotStarted,
     UpdateInstallStillRunning,
+    UpdateInstalledRestart,
+    UpdateInstallFolderBusy,
+    UpdateInstallUnverified,
 
     // Detection area
     AreaGroup,
@@ -1331,6 +1334,24 @@ pub fn update_installed(
         R::StillRunning => (
             BannerKind::Warning,
             t(Key::UpdateInstallStillRunning).to_owned(),
+        ),
+        // Files in use may be replaced only at the restart, so the old version may still run.
+        R::RestartNeeded => (
+            BannerKind::Warning,
+            fmt1(
+                current(),
+                Key::UpdateInstalledRestart,
+                "{version}",
+                &version,
+            ),
+        ),
+        R::FolderBusy => (
+            BannerKind::Warning,
+            t(Key::UpdateInstallFolderBusy).to_owned(),
+        ),
+        R::Unverified => (
+            BannerKind::Error,
+            fmt1(current(), Key::UpdateInstallUnverified, "{log}", &log),
         ),
     }
 }

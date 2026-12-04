@@ -347,6 +347,7 @@ fn start_install(
         log: rt.data_dir().logs().join(format!("update-{version}.log")),
         report: updates.join(helper::REPORT_FILE),
         version,
+        sha256: msi.sha256.clone(),
     };
     (rt.start_helper)(&plan).map_err(|e| UpdateError::Io(e.to_string()))
 }

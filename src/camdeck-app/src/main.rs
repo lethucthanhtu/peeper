@@ -182,7 +182,7 @@ fn run(
     state.dev_build = update::install::is_dev_build(
         &rt.exe_path,
         env!("CARGO_PKG_VERSION"),
-        rt.msi.registered_folder().is_some(),
+        rt.msi.registered_folder().as_deref(),
         &|p| p.is_file(),
     );
     if state.dev_build {

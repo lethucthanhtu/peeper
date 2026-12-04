@@ -73,13 +73,14 @@ pub fn install_folder(exe: &Path, registered: Option<&Path>) -> (PathBuf, bool) 
 }
 
 /// `true` for a developer build, which must never upgrade itself with an installer: the exe
-/// sits under a cargo target folder, the version is not a release (`1.2.3`), or no Peeper
-/// package is registered while a `Cargo.toml` sits in the exe's folder or above it.
+/// sits under a cargo target folder, the version is not a release (`1.2.3`), or a `Cargo.toml`
+/// sits in the exe's folder or above it while the registered Peeper install (`registered`, its
+/// INSTALLFOLDER) is not this exe's folder. Another install on the machine does not count.
 /// `has_file` answers whether a file exists, so tests need no disk.
 pub fn is_dev_build(
     exe: &Path,
     version: &str,
-    registered: bool,
+    registered: Option<&Path>,
     has_file: &dyn Fn(&Path) -> bool,
 ) -> bool {
     let release = matches!(super::Version::parse(version), Some((_, false)));
@@ -90,7 +91,9 @@ pub fn is_dev_build(
             || has_file(&d.join("CACHEDIR.TAG"))
             || has_file(&d.join(".rustc_info.json"))
     });
-    let beside_sources = !registered && folders().any(|d| has_file(&d.join("Cargo.toml")));
+    let installed_here =
+        registered.is_some_and(|r| exe.parent().is_some_and(|d| same_folder(r, d)));
+    let beside_sources = !installed_here && folders().any(|d| has_file(&d.join("Cargo.toml")));
     !release || in_target || beside_sources
 }
 
@@ -123,32 +126,37 @@ mod tests {
     #[test]
     fn an_installed_release_is_not_a_dev_build() {
         let exe = Path::new(r"D:\Apps\Peeper\peeper.exe");
-        assert!(!is_dev_build(exe, "0.3.0", true, &files(&[])));
+        let here = Some(Path::new(r"d:\apps\peeper\"));
+        assert!(!is_dev_build(exe, "0.3.0", here, &files(&[])));
         // A copied install without registration is still a release.
-        assert!(!is_dev_build(exe, "0.3.0", false, &files(&[])));
+        assert!(!is_dev_build(exe, "0.3.0", None, &files(&[])));
     }
 
     #[test]
     fn cargo_output_and_source_trees_are_dev_builds() {
         let none = files(&[]);
+        let reg = Some(Path::new(r"D:\Apps\Peeper"));
         let plain = Path::new(r"D:\Apps\Peeper\peeper.exe");
         // Under `target\`.
         let exe = Path::new(r"D:\src\peeper\target\release\peeper.exe");
-        assert!(is_dev_build(exe, "0.3.0", true, &none));
+        assert!(is_dev_build(exe, "0.3.0", reg, &none));
         // Under a custom CARGO_TARGET_DIR, found by the files cargo writes there.
         let exe = Path::new(r"E:\Build\peeper\release\peeper.exe");
         let tagged = files(&[r"E:\Build\peeper\CACHEDIR.TAG"]);
-        assert!(is_dev_build(exe, "0.3.0", true, &tagged));
+        assert!(is_dev_build(exe, "0.3.0", reg, &tagged));
         let info = files(&[r"E:\Build\peeper\.rustc_info.json"]);
-        assert!(is_dev_build(exe, "0.3.0", true, &info));
+        assert!(is_dev_build(exe, "0.3.0", reg, &info));
         // A pre-release or unparsable version.
-        assert!(is_dev_build(plain, "0.4.0-rc.1", true, &none));
-        assert!(is_dev_build(plain, "dev", true, &none));
-        // Beside Cargo.toml with no package registered; a registered one is a real install.
+        assert!(is_dev_build(plain, "0.4.0-rc.1", reg, &none));
+        assert!(is_dev_build(plain, "dev", reg, &none));
+        // Beside Cargo.toml with no package registered, or one registered in another folder;
+        // a package registered in this very folder is a real install.
         let exe = Path::new(r"D:\src\peeper\dist\peeper.exe");
         let manifest = files(&[r"D:\src\peeper\Cargo.toml"]);
-        assert!(is_dev_build(exe, "0.3.0", false, &manifest));
-        assert!(!is_dev_build(exe, "0.3.0", true, &manifest));
+        assert!(is_dev_build(exe, "0.3.0", None, &manifest));
+        assert!(is_dev_build(exe, "0.3.0", reg, &manifest));
+        let dist = Some(Path::new(r"D:\src\peeper\dist"));
+        assert!(!is_dev_build(exe, "0.3.0", dist, &manifest));
     }
 
     #[test]

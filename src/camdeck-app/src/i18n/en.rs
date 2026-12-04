@@ -659,6 +659,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateInstallStillRunning => {
             "Peeper took too long to close, so the update was not installed. Try again."
         }
+        Key::UpdateInstalledRestart => {
+            "Updated to Peeper {version}. Restart Windows to finish the update."
+        }
+        Key::UpdateInstallFolderBusy => {
+            "A Peeper helper program did not close, so the update was not installed. Try again."
+        }
+        Key::UpdateInstallUnverified => {
+            "The update file changed after the download, so it was not installed. Log: {log}"
+        }
 
         // Detection area
         Key::AreaGroup => "Detection area",

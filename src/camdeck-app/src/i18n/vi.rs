@@ -645,6 +645,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateInstallStillRunning => {
             "Peeper đóng quá lâu nên bản cập nhật chưa được cài. Hãy thử lại."
         }
+        Key::UpdateInstalledRestart => {
+            "Đã cập nhật lên Peeper {version}. Hãy khởi động lại Windows để hoàn tất."
+        }
+        Key::UpdateInstallFolderBusy => {
+            "Một chương trình phụ của Peeper chưa đóng nên bản cập nhật chưa được cài. Hãy thử lại."
+        }
+        Key::UpdateInstallUnverified => {
+            "Tệp cập nhật đã bị thay đổi sau khi tải nên không được cài. Nhật ký: {log}"
+        }
 
         // Detection area
         Key::AreaGroup => "Vùng phát hiện",

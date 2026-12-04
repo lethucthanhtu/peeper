@@ -786,6 +786,8 @@ pub struct AppState {
     pub update: UpdateStatus,
     /// A developer build: updates are offered as a download link, never installed in place.
     pub dev_build: bool,
+    /// An automatic check is running while an update is ready to install (ADR-0035).
+    recheck: bool,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -848,6 +850,7 @@ impl AppState {
             names: Default::default(),
             update: UpdateStatus::Idle,
             dev_build: false,
+            recheck: false,
             preset_scheduler: crate::preset_schedule::PresetScheduler::new(),
             playback_seq: 0,
             started_at: std::time::SystemTime::now(),
@@ -1475,12 +1478,17 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::AutoUpdateTick(now) => {
             let u = &state.settings.updates;
-            if !u.auto_check
-                || !crate::update::check_due(u.last_check, now)
-                || busy(&state.update)
-                || matches!(state.update, UpdateStatus::Ready(..))
+            if !u.auto_check || !crate::update::check_due(u.last_check, now) || busy(&state.update)
             {
                 return Vec::new();
+            }
+            // A staged update stays ready while the check looks for a newer one.
+            if matches!(state.update, UpdateStatus::Ready(..)) {
+                if state.recheck {
+                    return Vec::new();
+                }
+                state.recheck = true;
+                return vec![Effect::CheckUpdate(false)];
             }
             state.update = UpdateStatus::Checking;
             vec![Effect::CheckUpdate(false)]
@@ -2488,6 +2496,14 @@ fn update_checked(
     metered: bool,
     result: Result<CheckOutcome, UpdateError>,
 ) -> Vec<Effect> {
+    let recheck = !manual && std::mem::take(&mut state.recheck);
+    if let UpdateStatus::Ready(staged, _) = &state.update {
+        return if recheck {
+            recheck_ready(state, staged.version, now, metered, result)
+        } else {
+            Vec::new()
+        };
+    }
     if state.update != UpdateStatus::Checking {
         return Vec::new();
     }
@@ -2525,6 +2541,43 @@ fn update_checked(
         Err(e) if manual => state.update = UpdateStatus::Failed(e),
         Err(_) => state.update = UpdateStatus::Idle,
     }
+    fx
+}
+
+/// Records an automatic check made while an update is staged. A newer release that was not
+/// skipped replaces the staged one: it downloads in the background when allowed, else it is
+/// offered with a banner. Anything else, errors included, keeps the staged update.
+fn recheck_ready(
+    state: &mut AppState,
+    staged: crate::update::Version,
+    now: i64,
+    metered: bool,
+    result: Result<CheckOutcome, UpdateError>,
+) -> Vec<Effect> {
+    let Ok(outcome) = result else {
+        return Vec::new();
+    };
+    state.settings.updates.last_check = Some(now);
+    let mut fx = vec![Effect::SaveConfig];
+    let CheckOutcome::Available(r) = outcome else {
+        return fx;
+    };
+    if r.version <= staged || skipped(&state.settings.updates, &r) {
+        return fx;
+    }
+    let background = state.settings.updates.auto_download && !state.settings.eco && !metered;
+    state.update = if background {
+        fx.push(Effect::DownloadUpdate(r.clone()));
+        UpdateStatus::Downloading {
+            release: r,
+            done: 0,
+            install: false,
+        }
+    } else {
+        let text = crate::i18n::update_banner(&r.version.to_string());
+        push_banner(state, BannerKind::Info, text);
+        UpdateStatus::Available(r)
+    };
     fx
 }
 
@@ -3835,6 +3888,78 @@ mod tests {
         assert_eq!(st.update, UpdateStatus::Idle);
     }
 
+    #[test]
+    fn a_ready_update_is_rechecked_and_replaced_only_by_a_newer_release() {
+        let now = 2_000_000_000;
+        let ready = || UpdateStatus::Ready(release("9.9.9"), staged("9.9.9"));
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.update = ready();
+        // The tick checks without dropping the staged update, once at a time.
+        let fx = update(&mut st, Msg::AutoUpdateTick(now));
+        assert!(matches!(fx.as_slice(), [Effect::CheckUpdate(false)]));
+        assert_eq!(st.update, ready());
+        assert!(update(&mut st, Msg::AutoUpdateTick(now)).is_empty());
+
+        // The same release, an older one, up to date or an error: still ready.
+        for result in [
+            Err(UpdateError::Offline),
+            Ok(CheckOutcome::Available(release("9.9.9"))),
+            Ok(CheckOutcome::Available(release("9.9.1"))),
+            Ok(CheckOutcome::UpToDate),
+        ] {
+            st.settings.updates.last_check = None;
+            update(&mut st, Msg::AutoUpdateTick(now));
+            assert!(st.recheck);
+            update(&mut st, checked(false, now, result));
+            assert!(!st.recheck);
+            assert_eq!(st.update, ready());
+        }
+        assert_eq!(st.settings.updates.last_check, Some(now));
+        // A result nobody asked for changes nothing.
+        let stray = checked(false, now, Ok(CheckOutcome::Available(release("10.0.0"))));
+        assert!(update(&mut st, stray).is_empty());
+        assert_eq!(st.update, ready());
+
+        // A newer release replaces the staged one in the background.
+        st.settings.updates.last_check = None;
+        update(&mut st, Msg::AutoUpdateTick(now));
+        let fx = update(
+            &mut st,
+            checked(false, now, Ok(CheckOutcome::Available(release("10.0.0")))),
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::DownloadUpdate(r)] if r.version.to_string() == "10.0.0"
+        ));
+        assert!(matches!(
+            &st.update,
+            UpdateStatus::Downloading { release, install: false, .. }
+                if release.version.to_string() == "10.0.0"
+        ));
+
+        // Without background downloads it is offered instead; a skipped one is not.
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.settings.updates.auto_download = false;
+        st.update = ready();
+        update(&mut st, Msg::AutoUpdateTick(now));
+        update(
+            &mut st,
+            checked(false, now, Ok(CheckOutcome::Available(release("10.0.0")))),
+        );
+        assert!(matches!(st.update, UpdateStatus::Available(_)));
+        assert!(!st.banners.is_empty());
+
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.settings.updates.skipped = Some("10.0.0".into());
+        st.update = ready();
+        update(&mut st, Msg::AutoUpdateTick(now));
+        update(
+            &mut st,
+            checked(false, now, Ok(CheckOutcome::Available(release("10.0.0")))),
+        );
+        assert_eq!(st.update, ready());
+    }
+
     fn checked(manual: bool, now: i64, result: Result<CheckOutcome, UpdateError>) -> Msg {
         Msg::UpdateChecked {
             manual,
@@ -3927,8 +4052,11 @@ mod tests {
         assert!(matches!(st.update, UpdateStatus::Ready(..)));
         assert_eq!(st.banners.len(), 1);
         assert!(st.banners[0].text.contains("9.9.9"));
-        // While an update waits, the ticker does not check again.
+        // While an update waits, the ticker still checks (once at a time) and keeps it staged.
         st.settings.updates.last_check = None;
+        let fx = update(&mut st, Msg::AutoUpdateTick(99_999_999));
+        assert!(matches!(fx.as_slice(), [Effect::CheckUpdate(false)]));
+        assert!(matches!(st.update, UpdateStatus::Ready(..)));
         assert!(update(&mut st, Msg::AutoUpdateTick(99_999_999)).is_empty());
     }
 
@@ -4155,6 +4283,7 @@ mod tests {
             version,
             result,
             log: PathBuf::from(r"E:\data\logs\update.log"),
+            error: None,
         };
         let mut st = state_with(&DeviceId::lan("a"));
         let ok = report(Version::current(), InstallResult::Installed);
@@ -4171,6 +4300,26 @@ mod tests {
         assert_eq!(st.banners[0].kind, BannerKind::Error);
         assert!(st.banners[0].text.contains("1603"));
         assert!(st.banners[0].text.contains("update.log"));
+
+        // Exit code 3010: installed, but Windows must restart; not shown as plain "Updated".
+        let mut st = state_with(&DeviceId::lan("a"));
+        let restart = report(Version::current(), InstallResult::RestartNeeded);
+        update(&mut st, Msg::UpdateInstalled(restart));
+        assert_eq!(st.banners[0].kind, BannerKind::Warning);
+        assert!(st.banners[0].text.contains("Windows"));
+        assert!(st.banners[0].text.contains(&Version::current().to_string()));
+
+        for (result, kind) in [
+            (InstallResult::FolderBusy, BannerKind::Warning),
+            (InstallResult::Unverified, BannerKind::Error),
+        ] {
+            let mut st = state_with(&DeviceId::lan("a"));
+            update(
+                &mut st,
+                Msg::UpdateInstalled(report(Version::current(), result)),
+            );
+            assert_eq!(st.banners[0].kind, kind);
+        }
     }
 
     #[test]

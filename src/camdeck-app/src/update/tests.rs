@@ -225,6 +225,9 @@ fn a_good_download_is_kept_under_its_name() {
     // An older download is cleaned up.
     fs::create_dir_all(&updates).unwrap();
     fs::write(updates.join("Peeper-0.0.1-x64.msi"), b"old").unwrap();
+    // The helper copy and the install report stay.
+    fs::write(updates.join(helper::HELPER_EXE), b"helper").unwrap();
+    fs::write(updates.join(helper::REPORT_FILE), b"result=ok").unwrap();
     let (r, http) = download_setup(
         msi,
         &format!("{}  Peeper-0.2.0-x64.msi\n", sha_of(msi)),
@@ -242,7 +245,10 @@ fn a_good_download_is_kept_under_its_name() {
         .flatten()
         .map(|e| e.file_name())
         .collect();
-    assert_eq!(names.len(), 1);
+    assert_eq!(names.len(), 3);
+    assert!(updates.join(helper::HELPER_EXE).is_file());
+    assert!(updates.join(helper::REPORT_FILE).is_file());
+    assert!(!updates.join("Peeper-0.0.1-x64.msi").exists());
     // Only the two assets of this release were asked for.
     assert_eq!(http.asked(), vec![r.sha256.url.clone(), r.msi.url.clone()]);
 }

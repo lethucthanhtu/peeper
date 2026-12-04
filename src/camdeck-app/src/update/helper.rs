@@ -2,10 +2,14 @@
 //! downloaded MSI after Peeper has closed, then starts Peeper again (ADR-0035).
 //!
 //! Peeper copies its own exe to the staging folder and starts the copy detached, then quits.
-//! The copy waits for the old process to exit, runs `msiexec` silently with a log file,
-//! writes a one-line-per-field report for the next start, and launches `peeper.exe` from the
-//! install folder. A failed MSI rolls back, so the same path starts the old version, which
-//! shows the report.
+//! The copy waits for the old process and for any process still running from the install
+//! folder (the bridges) to exit, hashes the MSI once more against the published SHA-256, runs
+//! `msiexec` (by its absolute path) silently with a log file, writes a one-line-per-field
+//! report for the next start, and launches `peeper.exe` from the install folder. A failed MSI
+//! rolls back, so the same path starts the old version, which shows the report.
+//!
+//! The helper has no tracing subscriber, so whatever goes wrong is written into the report
+//! (`error=`) for the app to log.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -22,6 +26,8 @@ pub const HELPER_EXE: &str = "peeper-update-helper.exe";
 pub const REPORT_FILE: &str = "install-result.txt";
 /// How long the helper waits for the old Peeper to exit (bridges get 5 s to stop).
 pub const WAIT_FOR_EXIT: Duration = Duration::from_secs(60);
+/// How long the helper then waits for processes still running from the install folder.
+pub const WAIT_FOR_FOLDER: Duration = Duration::from_secs(30);
 
 /// Everything the helper needs, passed on its command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +41,8 @@ pub struct Plan {
     pub log: PathBuf,
     pub report: PathBuf,
     pub version: Version,
+    /// The SHA-256 the MSI was verified against (lowercase hex); the helper checks it again.
+    pub sha256: String,
 }
 
 impl Plan {
@@ -51,6 +59,7 @@ impl Plan {
         pair("--log", self.log.as_os_str());
         pair("--report", self.report.as_os_str());
         pair("--version", OsStr::new(&self.version.to_string()));
+        pair("--sha256", OsStr::new(&self.sha256));
         out
     }
 
@@ -73,8 +82,34 @@ impl Plan {
             log: get("--log")?.into(),
             report: get("--report")?.into(),
             version: Version::parse(&text("--version")?)?.0,
+            sha256: text("--sha256").filter(|h| is_sha256(h))?,
         })
     }
+}
+
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The absolute path of `msiexec.exe`: `<system dir>\msiexec.exe`, else
+/// `%SystemRoot%\System32\msiexec.exe`. Never the bare name: the helper runs from the
+/// user-writable staging folder, and a search by name could pick up a planted copy. `None`
+/// when neither is known.
+pub fn msiexec_path(system_dir: Option<PathBuf>, system_root: Option<OsString>) -> Option<PathBuf> {
+    let system_dir = system_dir.filter(|d| is_absolute(d)).or_else(|| {
+        let root = PathBuf::from(system_root?);
+        is_absolute(&root).then(|| root.join("System32"))
+    })?;
+    Some(system_dir.join("msiexec.exe"))
+}
+
+/// A Windows absolute path (`X:\...` or `\\server\...`), checked as text so tests on any
+/// platform agree.
+fn is_absolute(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let b = text.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        || text.starts_with("\\\\")
 }
 
 /// The `msiexec` command line: silent, no reboot, verbose log, into `plan.folder`. A per-user
@@ -100,6 +135,12 @@ pub fn msiexec_cmdline(plan: &Plan) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallResult {
     Installed,
+    /// Installed, but `msiexec` asked for a restart (exit code 3010) to finish.
+    RestartNeeded,
+    /// A process from the install folder (a bridge) did not exit; nothing was installed.
+    FolderBusy,
+    /// The MSI no longer matches the published SHA-256 (or fails the signature check).
+    Unverified,
     /// The old Peeper did not exit in time; nothing was installed.
     StillRunning,
     /// `msiexec` ended with this code (the MSI rolled back).
@@ -112,6 +153,9 @@ impl InstallResult {
     fn as_text(&self) -> String {
         match self {
             InstallResult::Installed => "ok".into(),
+            InstallResult::RestartNeeded => "restart".into(),
+            InstallResult::FolderBusy => "folder-busy".into(),
+            InstallResult::Unverified => "unverified".into(),
             InstallResult::StillRunning => "still-running".into(),
             InstallResult::Failed(code) => format!("code:{code}"),
             InstallResult::NotStarted => "not-started".into(),
@@ -121,6 +165,9 @@ impl InstallResult {
     fn from_text(text: &str) -> Option<InstallResult> {
         Some(match text {
             "ok" => InstallResult::Installed,
+            "restart" => InstallResult::RestartNeeded,
+            "folder-busy" => InstallResult::FolderBusy,
+            "unverified" => InstallResult::Unverified,
             "still-running" => InstallResult::StillRunning,
             "not-started" => InstallResult::NotStarted,
             other => InstallResult::Failed(other.strip_prefix("code:")?.parse().ok()?),
@@ -134,16 +181,26 @@ pub struct InstallReport {
     pub version: Version,
     pub result: InstallResult,
     pub log: PathBuf,
+    /// What went wrong inside the helper, if anything (one line, for the app's log).
+    pub error: Option<String>,
 }
 
 impl InstallReport {
     fn to_text(&self) -> String {
-        format!(
+        let mut text = format!(
             "version={}\nresult={}\nlog={}\n",
             self.version,
             self.result.as_text(),
             self.log.display()
-        )
+        );
+        if let Some(e) = &self.error {
+            let one_line: String = e
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            text.push_str(&format!("error={one_line}\n"));
+        }
+        text
     }
 
     fn parse(text: &str) -> Option<InstallReport> {
@@ -156,6 +213,7 @@ impl InstallReport {
             version: Version::parse(field("version")?)?.0,
             result: InstallResult::from_text(field("result")?)?,
             log: PathBuf::from(field("log")?),
+            error: field("error").map(str::to_owned),
         })
     }
 }
@@ -170,43 +228,77 @@ pub fn take_install_report(updates_dir: &Path) -> Option<InstallReport> {
 
 /// What the helper does to the system. The Windows one is `WinHelperOs`; tests use a fake.
 pub trait HelperOs {
-    /// Waits until process `pid` has exited; `false` when it is still running after `timeout`.
-    fn wait_exit(&self, pid: u32, timeout: Duration) -> bool;
-    /// Runs `msiexec <cmdline>` and returns its exit code.
+    /// Waits until process `pid` has exited. `Err` when it still runs after `timeout` or its
+    /// state cannot be read: anything but a sure exit counts as "not exited".
+    fn wait_exit(&self, pid: u32, timeout: Duration) -> Result<(), String>;
+    /// Waits until no process whose image lies inside `folder` runs any more (the bridges of
+    /// the old Peeper hold files there). Never kills anything; processes elsewhere, such as a
+    /// MediaMTX outside the folder, are ignored. `Err` names what still runs after `timeout`.
+    fn wait_folder_idle(&self, folder: &Path, timeout: Duration) -> Result<(), String>;
+    /// The lowercase hex SHA-256 of the file at `path`.
+    fn sha256_file(&self, path: &Path) -> Result<String, String>;
+    /// Checks the MSI's publisher signature. There is no code-signing certificate yet, so the
+    /// default accepts every file; once the MSI carries an Authenticode signature, the Windows
+    /// side enforces it here with `WinVerifyTrust` (ADR-0035, "Future: signature").
+    fn verify_signature(&self, _msi: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    /// Runs `msiexec <cmdline>` (by its absolute path) and returns its exit code.
     fn run_msiexec(&self, cmdline: &str) -> Result<u32, String>;
     fn launch(&self, exe: &Path) -> Result<(), String>;
     fn write_report(&self, path: &Path, text: &str) -> Result<(), String>;
 }
 
-/// The helper's whole job. Every step is logged; the report is written whatever happens.
+/// Every step up to `msiexec`; `Err` carries the result and why.
+fn install(plan: &Plan, os: &dyn HelperOs) -> Result<InstallResult, (InstallResult, String)> {
+    os.wait_exit(plan.wait_pid, WAIT_FOR_EXIT)
+        .map_err(|e| (InstallResult::StillRunning, e))?;
+    os.wait_folder_idle(&plan.folder, WAIT_FOR_FOLDER)
+        .map_err(|e| (InstallResult::FolderBusy, e))?;
+    // Hashed right before the run: the file sits in a user-writable folder.
+    let hash = os.sha256_file(&plan.msi).map_err(|e| {
+        (
+            InstallResult::Unverified,
+            format!("cannot hash the MSI: {e}"),
+        )
+    })?;
+    if !hash.eq_ignore_ascii_case(&plan.sha256) {
+        return Err((
+            InstallResult::Unverified,
+            "the MSI does not match the published SHA-256".into(),
+        ));
+    }
+    os.verify_signature(&plan.msi)
+        .map_err(|e| (InstallResult::Unverified, e))?;
+    match os.run_msiexec(&msiexec_cmdline(plan)) {
+        Ok(0) => Ok(InstallResult::Installed),
+        // 3010: installed, Windows must restart to finish.
+        Ok(3010) => Ok(InstallResult::RestartNeeded),
+        Ok(code) => Ok(InstallResult::Failed(code)),
+        Err(e) => Err((
+            InstallResult::NotStarted,
+            format!("cannot start msiexec: {e}"),
+        )),
+    }
+}
+
+/// The helper's whole job. The report is written whatever happens.
 pub fn run(plan: &Plan, os: &dyn HelperOs) -> InstallResult {
-    let result = if !os.wait_exit(plan.wait_pid, WAIT_FOR_EXIT) {
-        InstallResult::StillRunning
-    } else {
-        match os.run_msiexec(&msiexec_cmdline(plan)) {
-            // 3010: installed, a reboot would finish some other product's work.
-            Ok(0 | 3010) => InstallResult::Installed,
-            Ok(code) => InstallResult::Failed(code),
-            Err(e) => {
-                tracing::error!(error = %e, "cannot start msiexec");
-                InstallResult::NotStarted
-            }
-        }
+    let (result, error) = match install(plan, os) {
+        Ok(r) => (r, None),
+        Err((r, e)) => (r, Some(e)),
     };
-    tracing::info!(result = ?result, version = %plan.version, "update install finished");
     let report = InstallReport {
         version: plan.version,
         result: result.clone(),
         log: plan.log.clone(),
+        error,
     };
-    if let Err(e) = os.write_report(&plan.report, &report.to_text()) {
-        tracing::error!(error = %e, "cannot write the update report");
-    }
+    // Nothing else could record a failure: the helper has no log of its own.
+    let _ = os.write_report(&plan.report, &report.to_text());
     // The old Peeper is still open when it did not exit: starting another would only focus it.
-    if result != InstallResult::StillRunning
-        && let Err(e) = os.launch(&plan.folder.join("peeper.exe"))
-    {
-        tracing::error!(error = %e, "cannot start Peeper after the update");
+    if result != InstallResult::StillRunning {
+        let _ = os.launch(&plan.folder.join("peeper.exe"));
     }
     result
 }
@@ -253,6 +345,7 @@ mod tests {
             log: r"D:\P\data\logs\update-0.4.0.log".into(),
             report: r"D:\P\data\updates\install-result.txt".into(),
             version: v("0.4.0"),
+            sha256: "ab".repeat(32),
         }
     }
 
@@ -263,6 +356,28 @@ mod tests {
         broken.truncate(5);
         assert_eq!(Plan::parse(&broken), None);
         assert_eq!(Plan::parse(&["--other".into()]), None);
+        // The hash must be there and look like one.
+        let mut bad = plan();
+        bad.sha256 = "not-a-hash".into();
+        assert_eq!(Plan::parse(&bad.args()), None);
+    }
+
+    #[test]
+    fn msiexec_runs_from_the_system_folder_by_absolute_path() {
+        assert_eq!(
+            msiexec_path(Some(r"C:\Windows\system32".into()), Some("D:\\Win".into())),
+            Some(PathBuf::from(r"C:\Windows\system32\msiexec.exe"))
+        );
+        assert_eq!(
+            msiexec_path(None, Some(r"D:\Win".into())),
+            Some(PathBuf::from(r"D:\Win\System32\msiexec.exe"))
+        );
+        // A relative answer is never used: it would resolve against the staging folder.
+        assert_eq!(
+            msiexec_path(Some("system32".into()), Some("Win".into())),
+            None
+        );
+        assert_eq!(msiexec_path(None, None), None);
     }
 
     #[test]
@@ -279,15 +394,42 @@ mod tests {
     #[derive(Default)]
     struct FakeOs {
         exits: bool,
+        busy: Option<String>,
+        hash: Option<String>,
+        unsigned: bool,
         code: Option<u32>,
         log: RefCell<Vec<String>>,
         report: RefCell<Option<String>>,
     }
 
     impl HelperOs for FakeOs {
-        fn wait_exit(&self, pid: u32, _timeout: Duration) -> bool {
+        fn wait_exit(&self, pid: u32, _timeout: Duration) -> Result<(), String> {
             self.log.borrow_mut().push(format!("wait {pid}"));
-            self.exits
+            if self.exits {
+                Ok(())
+            } else {
+                Err("OpenProcess failed: access denied".into())
+            }
+        }
+
+        fn wait_folder_idle(&self, folder: &Path, _timeout: Duration) -> Result<(), String> {
+            self.log
+                .borrow_mut()
+                .push(format!("idle {}", folder.display()));
+            self.busy.clone().map_or(Ok(()), Err)
+        }
+
+        fn sha256_file(&self, _path: &Path) -> Result<String, String> {
+            self.log.borrow_mut().push("hash".into());
+            Ok(self.hash.clone().unwrap_or_else(|| "AB".repeat(32)))
+        }
+
+        fn verify_signature(&self, _msi: &Path) -> Result<(), String> {
+            if self.unsigned {
+                Err("no valid signature".into())
+            } else {
+                Ok(())
+            }
         }
 
         fn run_msiexec(&self, _cmdline: &str) -> Result<u32, String> {
@@ -324,6 +466,8 @@ mod tests {
             *fake.log.borrow(),
             [
                 "wait 4242",
+                r"idle D:\My Apps\Peeper",
+                "hash",
                 "msiexec",
                 r"launch D:\My Apps\Peeper\peeper.exe"
             ]
@@ -331,17 +475,58 @@ mod tests {
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert_eq!(report.result, InstallResult::Installed);
         assert_eq!(report.version, v("0.4.0"));
-        assert_eq!(
-            run(&plan(), &os(true, Some(3010))),
-            InstallResult::Installed
-        );
+        assert_eq!(report.error, None);
+    }
+
+    #[test]
+    fn exit_code_3010_reports_a_restart() {
+        let fake = os(true, Some(3010));
+        assert_eq!(run(&plan(), &fake), InstallResult::RestartNeeded);
+        let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
+        assert_eq!(report.result, InstallResult::RestartNeeded);
+        assert!(fake.log.borrow().last().unwrap().starts_with("launch"));
+    }
+
+    #[test]
+    fn a_busy_install_folder_is_not_touched() {
+        let fake = FakeOs {
+            busy: Some(r"still running: D:\My Apps\Peeper\bridges\x.exe".into()),
+            ..os(true, Some(0))
+        };
+        assert_eq!(run(&plan(), &fake), InstallResult::FolderBusy);
+        assert!(!fake.log.borrow().iter().any(|l| l == "msiexec"));
+        let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
+        assert_eq!(report.result, InstallResult::FolderBusy);
+        assert!(report.error.unwrap().contains("bridges"));
+        // The old Peeper has closed, so it is started again.
+        assert!(fake.log.borrow().last().unwrap().starts_with("launch"));
+    }
+
+    #[test]
+    fn a_changed_or_unsigned_msi_is_not_run() {
+        let changed = FakeOs {
+            hash: Some("cd".repeat(32)),
+            ..os(true, Some(0))
+        };
+        assert_eq!(run(&plan(), &changed), InstallResult::Unverified);
+        assert!(!changed.log.borrow().iter().any(|l| l == "msiexec"));
+        let report = InstallReport::parse(changed.report.borrow().as_deref().unwrap()).unwrap();
+        assert_eq!(report.result, InstallResult::Unverified);
+        assert!(report.error.unwrap().contains("SHA-256"));
+
+        let unsigned = FakeOs {
+            unsigned: true,
+            ..os(true, Some(0))
+        };
+        assert_eq!(run(&plan(), &unsigned), InstallResult::Unverified);
+        assert!(!unsigned.log.borrow().iter().any(|l| l == "msiexec"));
     }
 
     #[test]
     fn a_failed_install_still_relaunches_the_old_version_and_reports() {
         let fake = os(true, Some(1603));
         assert_eq!(run(&plan(), &fake), InstallResult::Failed(1603));
-        assert_eq!(fake.log.borrow().len(), 3);
+        assert_eq!(fake.log.borrow().len(), 5);
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert_eq!(report.result, InstallResult::Failed(1603));
         assert_eq!(
@@ -351,21 +536,20 @@ mod tests {
 
         let fake = os(true, None);
         assert_eq!(run(&plan(), &fake), InstallResult::NotStarted);
-        assert_eq!(fake.log.borrow().len(), 3);
+        assert_eq!(fake.log.borrow().len(), 5);
+        let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
+        assert!(report.error.unwrap().contains("msiexec"));
     }
 
     #[test]
     fn a_peeper_that_never_closes_is_not_updated() {
+        // Also when the old process cannot even be opened: that is not proof it exited.
         let fake = os(false, Some(0));
         assert_eq!(run(&plan(), &fake), InstallResult::StillRunning);
         assert_eq!(*fake.log.borrow(), ["wait 4242"]);
-        assert!(
-            fake.report
-                .borrow()
-                .as_deref()
-                .unwrap()
-                .contains("still-running")
-        );
+        let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
+        assert_eq!(report.result, InstallResult::StillRunning);
+        assert!(report.error.unwrap().contains("OpenProcess"));
     }
 
     #[test]
@@ -375,9 +559,12 @@ mod tests {
             version: v("0.4.0"),
             result: InstallResult::Failed(1618),
             log: r"D:\x.log".into(),
+            error: Some("two\nlines".into()),
         };
         fs::write(dir.path().join(REPORT_FILE), report.to_text()).unwrap();
-        assert_eq!(take_install_report(dir.path()), Some(report));
+        let read = take_install_report(dir.path()).unwrap();
+        assert_eq!(read.error.as_deref(), Some("two lines"));
+        assert_eq!(read.result, report.result);
         assert_eq!(take_install_report(dir.path()), None);
         fs::write(dir.path().join(REPORT_FILE), "garbage").unwrap();
         assert_eq!(take_install_report(dir.path()), None);

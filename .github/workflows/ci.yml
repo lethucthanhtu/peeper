@@ -146,6 +146,16 @@ jobs:
           .\scripts\fetch-wix.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      # Its own key: this job builds release binaries, the windows job debug ones. main saves the
+      # cache; pull requests only restore it.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          key: installer-${{ hashFiles('helpers/ezviz-cas/Cargo.lock') }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       # Git for Windows' usr\bin is dropped from PATH so GNU link.exe cannot shadow MSVC's.
       - name: Build the MSI
         shell: pwsh

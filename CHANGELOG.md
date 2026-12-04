@@ -32,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The installer remembers a custom install folder, so an upgrade without `INSTALLFOLDER` no
   longer installs a second copy in the default folder.
+- Seamless updates are safer: the update helper runs `msiexec` from the Windows system folder by
+  its full path, hashes the installer again just before installing, waits for Peeper's own
+  helper programs in the install folder to close (it never closes them, nor anything outside
+  that folder), and treats an unclear wait as "Peeper still running". An install that needs a
+  Windows restart (code 3010) now says so instead of "Updated", and every helper failure is
+  written to the install report.
+- A new download no longer deletes the update helper or the install report.
+- A build run from a source folder counts as installed only when Windows Installer registered
+  that same folder, not when Peeper is installed anywhere else on the machine.
+- A staged update is checked again every 6 hours, and a newer release replaces it.
 
 ## [0.3.0] - 2026-12-04
 

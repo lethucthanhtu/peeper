@@ -5,8 +5,10 @@
 #   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
 #   - an "Apps & features" entry named Peeper with the right version, whose InstallLocation and
 #     HKCU\Software\Peeper\InstallFolder name the install folder
-#   - a major upgrade without INSTALLFOLDER (as a second package with a new ProductCode) goes to
-#     the same custom folder, not the default one, and keeps data\ (ADR-0035)
+#   - the in-app update (the helper's msiexec command line, a package with a bumped version) and
+#     then a manual major upgrade without INSTALLFOLDER (bumped again) each replace the product,
+#     install the new version into the same custom folder, not the default one, and keep data\
+#     (ADR-0035)
 #   - uninstall removes the files, shortcut, entry, HKCU\Software\Peeper and the Run value
 #     HKCU\...\Run\Peeper (the app's "Start Peeper when I sign in") but keeps data\
 # It never starts peeper.exe and never touches a Peeper or CamDeck the owner already runs.
@@ -61,6 +63,36 @@ function Invoke-Msiexec([string[]]$MsiArgs) {
     return $p.ExitCode
 }
 
+# The upgrade packages are copies of the MSI with a newer ProductVersion and a new ProductCode
+# and PackageCode, standing in for the next releases.
+$helperMsi = Join-Path (Split-Path $log) 'installer-smoke-helper.msi'
+$helperLog = Join-Path $env:CARGO_TARGET_DIR 'dist\installer-smoke-helper.log'
+$upgradeMsi = Join-Path (Split-Path $log) 'installer-smoke-upgrade.msi'
+
+function Get-BumpedVersion([string]$Version, [int]$By) {
+    $v = [version]$Version
+    return '{0}.{1}.{2}' -f $v.Major, $v.Minor, ($v.Build + $By)
+}
+
+# Copies the MSI to $Path with ProductVersion $Version and new codes; returns the ProductCode.
+function New-UpgradeMsi([string]$Path, [string]$Version) {
+    Copy-Item -LiteralPath $Msi -Destination $Path -Force
+    $db = $msiApi.OpenDatabase($Path, 1)
+    $newCode = '{' + [guid]::NewGuid().ToString().ToUpper() + '}'
+    foreach ($set in @(@('ProductCode', $newCode), @('ProductVersion', $Version))) {
+        $view = $db.OpenView("UPDATE ``Property`` SET ``Value`` = '$($set[1])' WHERE ``Property`` = '$($set[0])'")
+        $view.Execute(); $view.Close()
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+    }
+    $info = $db.SummaryInformation(1)
+    [void][System.__ComObject].InvokeMember('Property', 'SetProperty', $null, $info, @(9, ('{' + [guid]::NewGuid().ToString().ToUpper() + '}')))
+    $info.Persist()
+    $db.Commit()
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($info)
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
+    return $newCode
+}
+
 Write-Host "install $Msi -> $InstallDir"
 $code = Invoke-Msiexec @('/i', "`"$Msi`"", '/qn', '/norestart', "INSTALLFOLDER=`"$InstallDir\`"", '/l*v', "`"$log`"")
 Check ($code -eq 0) "msiexec /i exit code 0 (got $code, log $log)"
@@ -111,34 +143,37 @@ try {
         Check ($arp.InstallLocation.TrimEnd('\') -ieq $InstallDir.TrimEnd('\')) "InstallLocation is the folder (got '$($arp.InstallLocation)')"
     }
 
-    # A major upgrade without INSTALLFOLDER on the command line, the way a user runs a newer MSI.
-    # The same package with a new ProductCode and PackageCode stands in for the next version
-    # (AllowSameVersionUpgrades).
-    $upgradeMsi = Join-Path (Split-Path $log) 'installer-smoke-upgrade.msi'
-    Copy-Item -LiteralPath $Msi -Destination $upgradeMsi -Force
-    $db = $msiApi.OpenDatabase($upgradeMsi, 1)
-    $newCode = '{' + [guid]::NewGuid().ToString().ToUpper() + '}'
-    $view = $db.OpenView("UPDATE ``Property`` SET ``Value`` = '$newCode' WHERE ``Property`` = 'ProductCode'")
-    $view.Execute(); $view.Close()
-    $info = $db.SummaryInformation(1)
-    [void][System.__ComObject].InvokeMember('Property', 'SetProperty', $null, $info, @(9, ('{' + [guid]::NewGuid().ToString().ToUpper() + '}')))
-    $info.Persist()
-    $db.Commit()
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($info)
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
     $defaultDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Peeper'
     $defaultExisted = Test-Path -LiteralPath $defaultDir
-    Write-Host "upgrade $upgradeMsi (no INSTALLFOLDER)"
-    $code = Invoke-Msiexec @('/i', "`"$upgradeMsi`"", '/qn', '/norestart', '/l*v', "`"$upgradeLog`"")
-    Check ($code -eq 0) "upgrade exit code 0 (got $code, log $upgradeLog)"
-    $after = @(Get-ArpEntry)
-    Check ($after.Count -eq 1 -and $after[0].ProductCode -eq $newCode) "upgrade replaced the old product ($($after.ProductCode -join ', '))"
-    Check (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper.exe') -PathType Leaf) 'upgrade kept the custom folder'
-    if (-not $defaultExisted) {
-        Check (-not (Test-Path -LiteralPath (Join-Path $defaultDir 'peeper.exe'))) "upgrade did not install into $defaultDir"
+    function Test-Upgrade([string]$What, [string]$NewCode, [string]$NewVersion, [string]$UpgradeLog, [int]$Code) {
+        Check ($Code -eq 0) "$What exit code 0 (got $Code, log $UpgradeLog)"
+        $after = @(Get-ArpEntry)
+        Check ($after.Count -eq 1 -and $after[0].ProductCode -eq $NewCode) "$What replaced the old product ($($after.ProductCode -join ', '))"
+        Check ($after.Count -eq 1 -and $after[0].DisplayVersion -eq $NewVersion) "$What installed version $NewVersion (got $($after.DisplayVersion -join ', '))"
+        Check (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper.exe') -PathType Leaf) "$What kept the custom folder"
+        if (-not $defaultExisted) {
+            Check (-not (Test-Path -LiteralPath (Join-Path $defaultDir 'peeper.exe'))) "$What did not install into $defaultDir"
+        }
+        Check ((Get-Content -LiteralPath (Join-Path $data 'keep.txt') -ErrorAction SilentlyContinue) -eq 'smoke') "$What kept data\keep.txt"
     }
-    Check ((Get-Content -LiteralPath (Join-Path $data 'keep.txt') -ErrorAction SilentlyContinue) -eq 'smoke') 'upgrade kept data\keep.txt'
+
+    # 1. The in-app update: the helper's exact command line (ADR-0035), run by the absolute
+    # msiexec path, with INSTALLFOLDER quoted and its trailing backslash stripped.
+    $helperVersion = Get-BumpedVersion $version 1
+    $helperCode = New-UpgradeMsi $helperMsi $helperVersion
+    $msiexecExe = Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
+    $helperArgs = '/i "{0}" /qn /norestart /l*v "{1}" INSTALLFOLDER="{2}"' -f $helperMsi, $helperLog, $InstallDir.TrimEnd('\')
+    Write-Host "update $helperMsi ($helperVersion) as the helper does: $msiexecExe $helperArgs"
+    $code = (Start-Process -FilePath $msiexecExe -ArgumentList $helperArgs -Wait -PassThru).ExitCode
+    Test-Upgrade 'helper update' $helperCode $helperVersion $helperLog $code
+
+    # 2. A manual upgrade without INSTALLFOLDER on the command line, the way a user runs a newer
+    # MSI: the remembered folder must win.
+    $upgradeVersion = Get-BumpedVersion $version 2
+    $manualCode = New-UpgradeMsi $upgradeMsi $upgradeVersion
+    Write-Host "upgrade $upgradeMsi ($upgradeVersion, no INSTALLFOLDER)"
+    $code = Invoke-Msiexec @('/i', "`"$upgradeMsi`"", '/qn', '/norestart', '/l*v', "`"$upgradeLog`"")
+    Test-Upgrade 'manual upgrade' $manualCode $upgradeVersion $upgradeLog $code
 } finally {
     $arp = Get-ArpEntry
     if ($arp) {
@@ -159,10 +194,10 @@ $left = @(Get-ChildItem -LiteralPath $InstallDir -Recurse -Force -ErrorAction Si
 Check ($left.Count -eq 0) "no installed files left ($($left.Count) found: $($left.FullName -join ', '))"
 
 Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath (Join-Path (Split-Path $log) 'installer-smoke-upgrade.msi') -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $helperMsi, $upgradeMsi -Force -ErrorAction SilentlyContinue
 if ($failures.Count -gt 0) {
     Write-Host "installer smoke: $($failures.Count) check(s) failed; logs kept in $(Split-Path $log)"
     exit 1
 }
-Remove-Item -LiteralPath $log, $upgradeLog, $uninstallLog -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $log, $helperLog, $upgradeLog, $uninstallLog -Force -ErrorAction SilentlyContinue
 Write-Host 'installer smoke: all checks passed'
