@@ -2209,11 +2209,20 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Vec::new()
             }
         }
-        Msg::SavePresetSchedule { device, schedule } => {
-            state.dialogs.open = None;
+        Msg::SavePresetSchedule {
+            device,
+            mut schedule,
+        } => {
             if state.camera(&device).is_none() {
+                state.dialogs.open = None;
                 return Vec::new();
             }
+            // Invalid data (preset 0 or above 255, an entry with no day) never reaches the config
+            // and the dialog stays open so the user can fix it.
+            if !crate::preset_schedule::normalize_schedule(&mut schedule) {
+                return Vec::new();
+            }
+            state.dialogs.open = None;
             // An empty list in the default state (enabled) carries nothing: drop it. A switched-off
             // master flag is a choice the user made and is kept even with no rows.
             if schedule.entries.is_empty() && schedule.enabled {
@@ -2457,6 +2466,74 @@ mod tests {
             Msg::PresetScheduleTick(datetime!(2026-12-04 07:05:10 +07:00)),
         );
         assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+    }
+
+    #[test]
+    fn an_invalid_schedule_is_not_saved_and_keeps_the_dialog_open() {
+        use camdeck_config::model::{PresetScheduleEntry, ScheduleTime, Weekday};
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let _ = update(&mut st, Msg::OpenPresetSchedule(id.clone()));
+        for bad in [0u16, 256] {
+            let fx = update(
+                &mut st,
+                Msg::SavePresetSchedule {
+                    device: id.clone(),
+                    schedule: CameraPresetSchedule {
+                        enabled: true,
+                        entries: vec![PresetScheduleEntry {
+                            time: ScheduleTime::new(7, 0).unwrap(),
+                            days: vec![Weekday::Mon],
+                            preset: bad,
+                            enabled: true,
+                        }],
+                    },
+                },
+            );
+            assert!(fx.is_empty(), "preset {bad}");
+            assert!(st.settings.preset_schedules.is_empty());
+            assert!(matches!(&st.dialogs.open, Some(Dialog::PresetSchedule(_))));
+        }
+    }
+
+    #[test]
+    fn saving_dedupes_days_and_saving_for_a_missing_camera_closes_the_dialog() {
+        use camdeck_config::model::{PresetScheduleEntry, ScheduleTime, Weekday};
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let schedule = CameraPresetSchedule {
+            enabled: true,
+            entries: vec![PresetScheduleEntry {
+                time: ScheduleTime::new(7, 0).unwrap(),
+                days: vec![Weekday::Wed, Weekday::Mon, Weekday::Wed],
+                preset: 3,
+                enabled: true,
+            }],
+        };
+        let _ = update(&mut st, Msg::OpenPresetSchedule(id.clone()));
+        let fx = update(
+            &mut st,
+            Msg::SavePresetSchedule {
+                device: id.clone(),
+                schedule: schedule.clone(),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.dialogs.open.is_none());
+        let saved = &st.settings.preset_schedules[id.as_str()];
+        assert_eq!(saved.entries[0].days, vec![Weekday::Mon, Weekday::Wed]);
+
+        let gone = DeviceId::lan("gone");
+        st.dialogs.open = Some(Dialog::PresetSchedule(gone.clone()));
+        let fx = update(
+            &mut st,
+            Msg::SavePresetSchedule {
+                device: gone,
+                schedule,
+            },
+        );
+        assert!(fx.is_empty());
+        assert!(st.dialogs.open.is_none());
     }
 
     #[test]

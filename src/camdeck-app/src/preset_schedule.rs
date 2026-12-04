@@ -540,6 +540,32 @@ fn candidate_dates(prev_date: Date, now_date: Date) -> Vec<Date> {
     out
 }
 
+/// Whether a preset number is one the cameras can address (1..=[`MAX_PRESET_NUMBER`]).
+pub fn preset_number_in_range(preset: u16) -> bool {
+    (1..=MAX_PRESET_NUMBER).contains(&preset)
+}
+
+/// Validates a schedule about to be saved and puts it in canonical form: every entry's days are
+/// deduplicated and ordered Monday..Sunday. Returns `false` (leaving the schedule unsaved) when an
+/// entry has a preset outside 1..=255 or no day at all.
+pub fn normalize_schedule(schedule: &mut CameraPresetSchedule) -> bool {
+    for entry in &mut schedule.entries {
+        if !preset_number_in_range(entry.preset) {
+            return false;
+        }
+        let days: Vec<Weekday> = Weekday::ALL
+            .iter()
+            .copied()
+            .filter(|wd| entry.days.contains(wd))
+            .collect();
+        if days.is_empty() {
+            return false;
+        }
+        entry.days = days;
+    }
+    true
+}
+
 /// One editable row in the preset schedule editor view-model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorRow {
@@ -559,7 +585,8 @@ impl EditorRow {
         EditorRow {
             time_text: entry.time.to_string(),
             days,
-            preset: entry.preset.clamp(1, MAX_PRESET_NUMBER),
+            // Never clamp: an out-of-range value stays visible and blocks saving.
+            preset: entry.preset,
             enabled: entry.enabled,
         }
     }
@@ -581,16 +608,17 @@ impl EditorRow {
         self.days.iter().any(|&on| on)
     }
 
+    pub fn preset_in_range(&self) -> bool {
+        preset_number_in_range(self.preset)
+    }
+
     pub fn is_valid(&self) -> bool {
-        self.parsed_time().is_some()
-            && self.preset >= 1
-            && self.preset <= MAX_PRESET_NUMBER
-            && self.has_any_day()
+        self.parsed_time().is_some() && self.preset_in_range() && self.has_any_day()
     }
 
     pub fn to_entry(&self) -> Option<PresetScheduleEntry> {
         let time = self.parsed_time()?;
-        if self.preset == 0 || self.preset > MAX_PRESET_NUMBER || !self.has_any_day() {
+        if !self.preset_in_range() || !self.has_any_day() {
             return None;
         }
         let days: Vec<Weekday> = Weekday::ALL
@@ -1470,5 +1498,54 @@ mod tests {
         assert!(ed.rows.is_empty());
         assert!(ed.can_save());
         assert!(ed.to_schedule().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn loading_an_out_of_range_preset_keeps_it_visible_and_blocks_saving() {
+        let mut ed = ScheduleEditorState::default();
+        let sched = CameraPresetSchedule {
+            enabled: true,
+            entries: vec![entry(7, 0, 300), entry(8, 0, 0)],
+        };
+        ed.load(DeviceId::lan("cam1"), &sched);
+        assert_eq!(ed.rows[0].preset, 300);
+        assert_eq!(ed.rows[1].preset, 0);
+        assert!(!ed.rows[0].preset_in_range());
+        assert!(!ed.can_save());
+        assert!(ed.to_schedule().is_none());
+        ed.rows[0].preset = 255;
+        ed.rows[1].preset = 1;
+        assert!(ed.can_save());
+    }
+
+    #[test]
+    fn normalize_dedupes_and_orders_days_and_rejects_bad_entries() {
+        let mut ok = CameraPresetSchedule {
+            enabled: true,
+            entries: vec![PresetScheduleEntry {
+                time: ScheduleTime::new(7, 0).unwrap(),
+                days: vec![Weekday::Fri, Weekday::Mon, Weekday::Fri],
+                preset: 2,
+                enabled: true,
+            }],
+        };
+        assert!(normalize_schedule(&mut ok));
+        assert_eq!(ok.entries[0].days, vec![Weekday::Mon, Weekday::Fri]);
+
+        for bad in [0u16, 256] {
+            let mut s = CameraPresetSchedule {
+                enabled: true,
+                entries: vec![entry(7, 0, bad)],
+            };
+            assert!(!normalize_schedule(&mut s), "preset {bad}");
+        }
+        let mut no_days = CameraPresetSchedule {
+            enabled: true,
+            entries: vec![PresetScheduleEntry {
+                days: Vec::new(),
+                ..entry(7, 0, 1)
+            }],
+        };
+        assert!(!normalize_schedule(&mut no_days));
     }
 }
