@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mobile LAN cameras: a camera that answers RTSP but not ONVIF no longer shows **Offline** when
   it has an RTSP path; the live stream decides, as on the desktop. A LAN camera saved without a
   password connects without credentials (ADR-0007) instead of failing with an auth error.
+- Mobile LAN cameras: a camera that is really off no longer flaps between **Connecting** and
+  **Offline** every probe. After a failed stream it stays offline for 30 s, doubling to at most
+  300 s, and a refused login is not retried (it can lock the camera out) until the camera is
+  renamed or added again. Snapshot and PTZ now treat an RTSP-only camera the same way as live.
 
 ## [0.3.0] - 2026-12-04
 

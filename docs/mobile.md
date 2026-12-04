@@ -303,6 +303,11 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
   phone is on the same network, and the user name and password. A camera that answers RTSP but
   not ONVIF needs its RTSP path (for example `/stream1`) in the main or sub path. An emulator cannot see your LAN
   directly; use the host alias above.
+- **A camera shows Offline for a few minutes after a failed stream.** The app waits 30 seconds
+  after the first failed stream, then 1, 2 and at most 5 minutes after each further failure, so
+  a camera that is really off is not hit every probe. It plays again as soon as a stream works.
+  A camera whose login was refused (shown as failed) is not retried at all, because repeating a
+  wrong password can lock the camera out; rename it or remove and add it again to try again.
 - **An EZVIZ camera has no live button.** Cloud video is not on mobile. Add the camera again as
   a LAN camera (host, RTSP port) to see it live.
 - **Alerts stop after a while.** The phone suspended the app. Keep it open.
