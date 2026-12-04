@@ -720,6 +720,8 @@ fn pill(painter: &egui::Painter, at: egui::Pos2, label: &str, fg: Color32, bg: C
 /// Draws one tile and returns its messages. `password` is the tile's field buffer.
 /// `hovered` reveals the chrome that only matters while the pointer is on the tile.
 /// `over_picture` paints right after the picture and before the chrome (the detection layer).
+/// Also returns the bottom edge of the badge rows (and the PTZ hint under them), so a caller
+/// can stack its own badge below without overlapping.
 pub fn show(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -727,7 +729,7 @@ pub fn show(
     password: &mut String,
     hovered: bool,
     over_picture: impl FnOnce(&egui::Painter),
-) -> Vec<Msg> {
+) -> (Vec<Msg>, f32) {
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
     let r = egui::CornerRadius::same(radius::SM);
@@ -820,20 +822,22 @@ pub fn show(
         painter.galley(at, galley, color::TEXT);
     }
 
+    let mut stack_bottom = badges_bottom;
     if let Some(text) = ptz_hint(input).filter(|_| hovered || input.selected) {
-        pill(
+        let hint = pill(
             &painter,
             egui::pos2(rect.min.x + space::SM, badges_bottom + space::XS),
             &text,
             color::WARNING,
             color::SCRIM,
         );
+        stack_bottom = hint.max.y;
     }
 
     if let Some(stroke) = outline(input.selected, hovered) {
         painter.rect_stroke(rect, r, stroke, egui::StrokeKind::Inside);
     }
-    msgs
+    (msgs, stack_bottom)
 }
 
 fn card(
@@ -1151,14 +1155,40 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut pw = String::new();
+        let mut bottoms = Vec::new();
         for hovered in [false, true] {
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
                 let size = egui::vec2(220.0, 130.0);
                 let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), size);
-                let msgs = show(ui, rect, &input, &mut pw, hovered, |_| {});
+                let (msgs, bottom) = show(ui, rect, &input, &mut pw, hovered, |_| {});
                 assert!(msgs.is_empty(), "drawing badges asks for nothing");
+                assert!(bottom > rect.min.y + size::TILE_BAR_H, "below the name bar");
+                bottoms.push(bottom);
             });
         }
+        assert!(
+            bottoms[1] > bottoms[0],
+            "the PTZ hint shown on hover pushes the stack down: {bottoms:?}"
+        );
+    }
+
+    /// The detection badge stacks under the record and siren badges instead of covering them.
+    #[test]
+    fn the_stack_bottom_clears_the_badge_rows_when_there_are_none() {
+        let id = DeviceId::lan("cam-1");
+        let input = idle_input(&id);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut pw = String::new();
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(220.0, 130.0));
+            let (_, bottom) = show(ui, rect, &input, &mut pw, false, |_| {});
+            assert_eq!(
+                bottom,
+                size::TILE_BAR_H,
+                "no badges: stack starts under the bar"
+            );
+        });
     }
 
     #[test]

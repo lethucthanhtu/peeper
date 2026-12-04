@@ -326,8 +326,10 @@ pub fn draw(
 
     let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
     msgs.extend(pad::frame(&ctx, state, tiles, ui_state, focused));
-    ui_state.dialogs.settings.detect_status =
-        ui_state.grid.detect.status(&state.settings.detection);
+    ui_state.dialogs.settings.detect_status = ui_state
+        .grid
+        .detect
+        .status(&state.settings.detection, state.cameras.len());
     ui_state
         .popups
         .begin_frame(&state.layout.popups, state.settings.system_title_bar);

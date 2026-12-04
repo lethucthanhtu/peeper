@@ -383,6 +383,7 @@ define_keys! {
     DetectBorder,
     DetectNotify,
     DetectStatusOff,
+    DetectStatusNoCameraAdded,
     DetectStatusNoCamera,
     DetectStatusWorkerFailed,
     DetectStatusStarting,
@@ -394,6 +395,8 @@ define_keys! {
     DetectAllCameras,
     DetectTileModel,
     DetectTileWorkerFailed,
+    DetectTileLimit,
+    DetectLimitNote,
     PadNone,
     PadKindXbox,
     PadKindPlayStation,
@@ -774,6 +777,31 @@ pub fn area_cells_in(lang: Lang, on: usize, total: usize) -> String {
 
 pub fn area_cells(on: usize, total: usize) -> String {
     area_cells_in(current(), on, total)
+}
+
+/// The tile badge for a camera the `Cameras at once` limit left out.
+pub fn detect_tile_limit_in(lang: Lang, limit: usize) -> String {
+    fmt1(lang, Key::DetectTileLimit, "{n}", &limit.to_string())
+}
+
+pub fn detect_tile_limit(limit: usize) -> String {
+    detect_tile_limit_in(current(), limit)
+}
+
+/// The Settings note when more cameras use detection than the limit allows.
+pub fn detect_limit_note_in(lang: Lang, on: usize, limit: usize) -> String {
+    fmt2(
+        lang,
+        Key::DetectLimitNote,
+        "{on}",
+        &on.to_string(),
+        "{n}",
+        &limit.to_string(),
+    )
+}
+
+pub fn detect_limit_note(on: usize, limit: usize) -> String {
+    detect_limit_note_in(current(), on, limit)
 }
 
 /// Why the detection area could not be read; the error kind only, never its details.
@@ -1913,6 +1941,15 @@ mod tests {
     fn detection_area_texts_fill_their_placeholders() {
         assert_eq!(area_cells_in(Lang::En, 3, 396), "3 of 396 cells marked");
         assert_eq!(area_cells_in(Lang::Vi, 3, 396), "Đã đánh dấu 3 / 396 ô");
+        for lang in [Lang::En, Lang::Vi] {
+            let tile = detect_tile_limit_in(lang, 4);
+            assert!(tile.contains('4') && !tile.contains('{'), "{tile}");
+            let note = detect_limit_note_in(lang, 9, 4);
+            assert!(
+                note.contains('9') && note.contains('4') && !note.contains('{'),
+                "{note}"
+            );
+        }
         assert_eq!(
             area_save_failed_in(Lang::En, &Error::Timeout),
             "Couldn't save: timed out. The camera keeps its previous area."

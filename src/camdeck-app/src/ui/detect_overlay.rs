@@ -40,16 +40,24 @@ pub fn active(cfg: &DetectionConfig) -> bool {
     cfg.enabled && cfg.cameras.values().any(|c| c.mode != DetectMode::Off)
 }
 
-/// Seconds after detection is on without a single analysed frame before it counts as stuck.
+/// Seconds without a newly analysed frame, once frames were offered, before detection counts as
+/// stuck.
 pub const NO_FRAMES_AFTER: f64 = 10.0;
 
+/// A gap between two polls longer than this (the window was minimized, the app slept) restarts
+/// the no-frames wait instead of counting as a stall.
+const POLL_GAP: f64 = 2.0;
+
 /// Whether local detection is producing results, and if not, why. Shown in Settings; a stuck
-/// state is also logged once.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// state is also logged once. The cause of a model failure is only in the log: the error text is
+/// English and carries a file path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     /// The master switch is off.
     #[default]
     Off,
+    /// On, but there is no camera yet, so there is nothing to set to Motion or Objects.
+    NoCameraAdded,
     /// On, but every camera is set to Off, so nothing is analysed.
     NoCamera,
     /// The worker thread could not be started.
@@ -57,15 +65,18 @@ pub enum Status {
     /// Waiting for the first frame.
     Starting,
     Running,
-    /// On for a while, yet no frame has been analysed.
+    /// Frames were offered, yet none was analysed for a while.
     NoFrames,
     ModelMissing,
-    ModelFailed(String),
+    ModelFailed,
 }
 
-/// The pure decision behind [`DetectUi::status`]. `waited` is how long detection has been on.
+/// The pure decision behind [`DetectUi::status`]. `cameras` is the number of cameras added.
+/// `waited` is how long no new frame has been analysed since frames were first offered (or since
+/// the last analysed one).
 pub fn status(
     cfg: &DetectionConfig,
+    cameras: usize,
     spawn_failed: bool,
     model: &ModelState,
     analysed: u64,
@@ -73,6 +84,8 @@ pub fn status(
 ) -> Status {
     if !cfg.enabled {
         Status::Off
+    } else if cameras == 0 {
+        Status::NoCameraAdded
     } else if !active(cfg) {
         Status::NoCamera
     } else if spawn_failed {
@@ -80,12 +93,12 @@ pub fn status(
     } else if let ModelState::Unavailable(e) = model {
         match e {
             LoadError::Missing => Status::ModelMissing,
-            LoadError::Failed(m) => Status::ModelFailed(m.clone()),
+            LoadError::Failed(_) => Status::ModelFailed,
         }
-    } else if analysed > 0 {
-        Status::Running
     } else if waited > NO_FRAMES_AFTER {
         Status::NoFrames
+    } else if analysed > 0 {
+        Status::Running
     } else {
         Status::Starting
     }
@@ -94,21 +107,61 @@ pub fn status(
 impl Status {
     /// Whether the user should do something: worth a warning colour in Settings.
     pub fn is_problem(&self) -> bool {
-        !matches!(self, Status::Off | Status::Starting | Status::Running)
+        !matches!(
+            self,
+            Status::Off | Status::NoCameraAdded | Status::Starting | Status::Running
+        )
     }
 
     pub fn text(&self) -> &'static str {
         i18n::t(match self {
             Status::Off => Key::DetectStatusOff,
+            Status::NoCameraAdded => Key::DetectStatusNoCameraAdded,
             Status::NoCamera => Key::DetectStatusNoCamera,
             Status::WorkerFailed => Key::DetectStatusWorkerFailed,
             Status::Starting => Key::DetectStatusStarting,
             Status::Running => Key::DetectStatusRunning,
             Status::NoFrames => Key::DetectStatusNoFrames,
             Status::ModelMissing => Key::DetectModelMissing,
-            Status::ModelFailed(_) => Key::DetectModelFailed,
+            Status::ModelFailed => Key::DetectModelFailed,
         })
     }
+}
+
+/// Why a camera that is switched on shows no results, for its tile badge. Only what the tile can
+/// act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileProblem {
+    /// The worker thread is dead.
+    WorkerFailed,
+    /// Objects without a usable model.
+    Model,
+    /// More cameras are on than `max_cameras` allows; this one is turned away. Carries the cap.
+    Limit(usize),
+}
+
+impl TileProblem {
+    pub fn text(self) -> String {
+        match self {
+            TileProblem::WorkerFailed => i18n::t(Key::DetectTileWorkerFailed).to_owned(),
+            TileProblem::Model => i18n::t(Key::DetectTileModel).to_owned(),
+            TileProblem::Limit(n) => i18n::detect_tile_limit(n),
+        }
+    }
+}
+
+/// How many cameras are set to Motion or Objects, when that is more than the worker takes at once
+/// (`max_cameras`). `None` while the cap is not exceeded or detection is off.
+pub fn over_limit(cfg: &DetectionConfig, cameras: &[DeviceId]) -> Option<(usize, usize)> {
+    if !cfg.enabled {
+        return None;
+    }
+    let on = cameras
+        .iter()
+        .filter(|id| cfg.camera(id).mode != DetectMode::Off)
+        .count();
+    let max = Limits::from(cfg).max_cameras;
+    (on > max).then_some((on, max))
 }
 
 /// The mode a camera runs in now: Off while local detection is disabled.
@@ -239,26 +292,26 @@ pub struct DetectUi {
     spawn_failed: bool,
     tracks: HashMap<DeviceId, Tracks>,
     throttle: Throttle,
-    start: Instant,
+    /// Seconds on a monotonic clock; replaceable so the time rules can be tested.
+    clock: Box<dyn Fn() -> f64 + Send + Sync>,
+    /// Unix time of the run's start, for alarm ids.
+    started_unix_ms: u128,
     seq: u64,
-    /// When detection last became active, in `now()` seconds.
-    active_since: Option<f64>,
+    /// The analysed count last seen and when it last changed (or when frames were first offered,
+    /// or after a long gap between polls). `None` until a frame is offered.
+    progress: Option<(u64, f64)>,
+    /// When `poll` last ran, to tell a stall from a window that was not drawn.
+    last_poll: f64,
     /// The last status written to the log, so each stuck state is logged once.
     logged: Status,
+    /// How many warnings were logged; lets tests check "once".
+    warnings: u32,
 }
 
 impl Default for DetectUi {
     fn default() -> Self {
-        DetectUi {
-            detector: None,
-            spawn_failed: false,
-            tracks: HashMap::new(),
-            throttle: Throttle::default(),
-            start: Instant::now(),
-            seq: 0,
-            active_since: None,
-            logged: Status::Off,
-        }
+        let start = Instant::now();
+        DetectUi::with_clock(Box::new(move || start.elapsed().as_secs_f64()))
     }
 }
 
@@ -272,8 +325,33 @@ impl std::fmt::Debug for DetectUi {
 }
 
 impl DetectUi {
+    /// A `DetectUi` that reads time from `clock` (seconds, monotonic).
+    pub fn with_clock(clock: Box<dyn Fn() -> f64 + Send + Sync>) -> Self {
+        let started_unix_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let now = clock();
+        DetectUi {
+            detector: None,
+            spawn_failed: false,
+            tracks: HashMap::new(),
+            throttle: Throttle::default(),
+            clock,
+            started_unix_ms,
+            seq: 0,
+            progress: None,
+            last_poll: now,
+            logged: Status::Off,
+            warnings: 0,
+        }
+    }
+
     fn now(&self) -> f64 {
-        self.start.elapsed().as_secs_f64()
+        (self.clock)()
+    }
+
+    fn analysed(&self) -> u64 {
+        self.detector.as_ref().map_or(0, |d| d.stats().analysed)
     }
 
     /// Whether the worker thread runs.
@@ -288,12 +366,19 @@ impl DetectUi {
             .unwrap_or_default()
     }
 
-    /// Why detection is or is not producing results right now.
-    pub fn status(&self, cfg: &DetectionConfig) -> Status {
-        let waited = self.active_since.map_or(0.0, |t| self.now() - t);
-        let analysed = self.detector.as_ref().map_or(0, |d| d.stats().analysed);
+    /// Why detection is or is not producing results right now. `cameras` is how many cameras
+    /// were added.
+    pub fn status(&self, cfg: &DetectionConfig, cameras: usize) -> Status {
+        let analysed = self.analysed();
+        let waited = match self.progress {
+            // New progress since the last poll counts as none waited.
+            Some((seen, _)) if seen != analysed => 0.0,
+            Some((_, at)) => self.now() - at,
+            None => 0.0,
+        };
         status(
             cfg,
+            cameras,
             self.spawn_failed,
             &self.model_state(),
             analysed,
@@ -302,17 +387,25 @@ impl DetectUi {
     }
 
     /// The reason camera `id` shows no results although it is switched on, for its tile badge.
-    /// Only what the tile can act on: a dead worker, or an Objects camera without the model.
-    pub fn tile_problem(&self, cfg: &DetectionConfig, id: &DeviceId) -> Option<Key> {
+    /// Only what the tile can act on: a dead worker, an Objects camera without the model, or a
+    /// camera the `max_cameras` limit turned away.
+    pub fn tile_problem(&self, cfg: &DetectionConfig, id: &DeviceId) -> Option<TileProblem> {
         let mode = mode_of(cfg, id);
         if mode == DetectMode::Off {
             return None;
         }
         if self.spawn_failed {
-            return Some(Key::DetectTileWorkerFailed);
+            return Some(TileProblem::WorkerFailed);
         }
         let model_down = matches!(self.model_state(), ModelState::Unavailable(_));
-        (mode == DetectMode::Objects && model_down).then_some(Key::DetectTileModel)
+        if mode == DetectMode::Objects && model_down {
+            return Some(TileProblem::Model);
+        }
+        let limited = self
+            .detector
+            .as_ref()
+            .is_some_and(|d| d.is_limited(id, self.now()));
+        limited.then(|| TileProblem::Limit(Limits::from(cfg).max_cameras))
     }
 
     /// Offers a decoded frame of camera `id`. Frames of cameras in Off mode, and frames the
@@ -332,6 +425,11 @@ impl DetectUi {
             }
         }
         let now = self.now();
+        if self.progress.is_none() && self.detector.is_some() {
+            // The wait for a first analysed frame starts when the first frame is offered, not
+            // when detection was switched on: a stream that is slow to open is not a stall.
+            self.progress = Some((self.analysed(), now));
+        }
         if let Some(d) = &mut self.detector {
             d.offer(
                 id,
@@ -348,25 +446,36 @@ impl DetectUi {
     /// Returns notification-centre entries when they are on.
     pub fn poll(&mut self, state: &AppState) -> Vec<Msg> {
         let cfg = &state.settings.detection;
+        let cameras = state.cameras.len();
+        let now = self.now();
         if !active(cfg) {
             // Dropping the detector joins the thread and frees the model.
             self.detector = None;
             self.spawn_failed = false;
             self.tracks.clear();
-            self.active_since = None;
-            self.log_status(&self.status(cfg));
+            self.progress = None;
+            self.last_poll = now;
+            let s = self.status(cfg, cameras);
+            self.log_status(s);
             return Vec::new();
         }
-        if self.active_since.is_none() {
-            self.active_since = Some(self.now());
+        // Progress since the last poll, or a long gap in polling (nothing was drawn), restarts
+        // the wait for the next analysed frame.
+        let analysed = self.analysed();
+        if let Some((seen, at)) = &mut self.progress
+            && (*seen != analysed || now - self.last_poll > POLL_GAP)
+        {
+            *seen = analysed;
+            *at = now;
         }
-        self.log_status(&self.status(cfg));
+        self.last_poll = now;
+        let s = self.status(cfg, cameras);
+        self.log_status(s);
         let outcomes = self
             .detector
             .as_ref()
             .map(Detector::take)
             .unwrap_or_default();
-        let now = self.now();
         let mut msgs = Vec::new();
         for o in outcomes {
             let cam = cfg.camera(&o.id);
@@ -401,30 +510,36 @@ impl DetectUi {
 
     /// Warns once when detection is on but cannot work. Model and worker start failures are
     /// already logged with their cause where they happen.
-    fn log_status(&mut self, now: &Status) {
-        if *now == self.logged {
+    fn log_status(&mut self, now: Status) {
+        if now == self.logged {
             return;
         }
         match now {
-            Status::NoCamera => tracing::warn!(
-                "local detection is on but no camera is set to Motion or Objects; nothing is analysed"
-            ),
-            Status::NoFrames => tracing::warn!(
-                seconds = NO_FRAMES_AFTER,
-                "local detection is on but no frame was analysed; the cameras set to Motion or Objects may be off screen or minimized"
-            ),
+            Status::NoCamera => {
+                self.warnings += 1;
+                tracing::warn!(
+                    "local detection is on but no camera is set to Motion or Objects; nothing is analysed"
+                );
+            }
+            Status::NoFrames => {
+                self.warnings += 1;
+                tracing::warn!(
+                    seconds = NO_FRAMES_AFTER,
+                    "local detection is on but no new frame was analysed; the cameras set to Motion or Objects may be off screen"
+                );
+            }
             _ => {}
         }
-        self.logged = now.clone();
+        self.logged = now;
     }
 
     fn alarm(&mut self, id: &DeviceId, class: Class) -> Msg {
         self.seq += 1;
+        // The run's start time is a prefix so local alarm ids never repeat across restarts.
         Msg::AlarmReceived(AlarmEvent {
             id: AlarmId::new(format!(
                 "peeper-local-{}-{}",
-                self.start_unix_ms(),
-                self.seq
+                self.started_unix_ms, self.seq
             )),
             device_id: id.clone(),
             kind: event_kind(class),
@@ -433,16 +548,25 @@ impl DetectUi {
         })
     }
 
-    /// A per-run prefix so local alarm ids never repeat across restarts.
-    fn start_unix_ms(&self) -> u128 {
-        (SystemTime::now() - self.start.elapsed())
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis())
-    }
-
     /// Whether boxes are still fading somewhere, so the UI keeps repainting.
     pub fn animating(&self) -> bool {
         self.tracks.values().any(|t| !t.is_empty())
+    }
+
+    /// Draws the badge saying why camera `id` shows no results, if there is a reason. `top` is
+    /// the y of the badge's top edge, under the tile's other badges.
+    pub fn paint_problem(
+        &self,
+        painter: &egui::Painter,
+        cfg: &DetectionConfig,
+        id: &DeviceId,
+        tile: Rect,
+        top: f32,
+    ) {
+        if let Some(problem) = self.tile_problem(cfg, id) {
+            let p = theme::palette();
+            paint_badge(painter, tile, top, &problem.text(), p.warning, 1.0);
+        }
     }
 
     /// Draws the boxes of camera `id` over its picture, plus the optional tile border.
@@ -456,9 +580,6 @@ impl DetectUi {
         zoom: TileZoom,
     ) {
         let p = theme::palette();
-        if let Some(key) = self.tile_problem(cfg, id) {
-            paint_badge(painter, tile, i18n::t(key), p.warning, 1.0);
-        }
         let Some(tracks) = self.tracks.get(id) else {
             return;
         };
@@ -497,8 +618,15 @@ impl DetectUi {
 }
 
 /// Draws a recent camera alarm for a tile whose local detection is off: a border in the
-/// kind's colour and a badge naming the kind. Returns whether something was drawn.
-pub fn paint_alarm(painter: &egui::Painter, state: &AppState, id: &DeviceId, tile: Rect) -> bool {
+/// kind's colour and a badge naming the kind, with its top edge at `top`. Returns whether
+/// something was drawn.
+pub fn paint_alarm(
+    painter: &egui::Painter,
+    state: &AppState,
+    id: &DeviceId,
+    tile: Rect,
+    top: f32,
+) -> bool {
     if mode_of(&state.settings.detection, id) != DetectMode::Off {
         return false;
     }
@@ -513,20 +641,31 @@ pub fn paint_alarm(painter: &egui::Painter, state: &AppState, id: &DeviceId, til
     let p = theme::palette();
     let color = alarm_color(p, kind).gamma_multiply(alpha);
     painter.rect_stroke(tile, 4.0, Stroke::new(3.0, color), StrokeKind::Inside);
-    paint_badge(painter, tile, i18n::event_kind_label(kind), color, alpha);
+    paint_badge(
+        painter,
+        tile,
+        top,
+        i18n::event_kind_label(kind),
+        color,
+        alpha,
+    );
     true
 }
 
-/// A small label under the tile's name bar, outlined in `color`.
-fn paint_badge(painter: &egui::Painter, tile: Rect, text: &str, color: egui::Color32, alpha: f32) {
+/// A small label at the tile's left edge with its top at `top`, outlined in `color`.
+fn paint_badge(
+    painter: &egui::Painter,
+    tile: Rect,
+    top: f32,
+    text: &str,
+    color: egui::Color32,
+    alpha: f32,
+) {
     let p = theme::palette();
     let font = theme::font(theme::text::CAPTION);
     let galley = painter.layout_no_wrap(text.to_owned(), font, p.white);
     let pad = egui::vec2(6.0, 2.0);
-    let at = egui::pos2(
-        tile.left() + theme::space::SM,
-        tile.top() + theme::size::TILE_BAR_H + theme::space::XS,
-    );
+    let at = egui::pos2(tile.left() + theme::space::SM, top);
     let bg = Rect::from_min_size(at, galley.size() + pad * 2.0);
     painter.rect_filled(bg, theme::radius::SM, p.scrim.gamma_multiply(alpha));
     painter.rect_stroke(
@@ -625,11 +764,13 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) ->
                 .font(theme::font(theme::text::CAPTION))
                 .color(color),
         );
-        if let Status::ModelFailed(why) = status {
-            caption(ui, why);
-        }
     }
     caption(ui, i18n::t(Key::DetectPerCameraHint));
+    let ids: Vec<DeviceId> = state.cameras.iter().map(|c| c.id.clone()).collect();
+    if let Some((on, max)) = over_limit(saved, &ids) {
+        caption(ui, &i18n::detect_limit_note(on, max));
+    }
+    // Only with a camera to act on; without one the status already says to add one.
     if *status == Status::NoCamera {
         ui.add_space(theme::space::SM);
         let label = i18n::t(Key::DetectAllCameras);
@@ -646,17 +787,26 @@ pub fn settings_section(ui: &mut egui::Ui, state: &AppState, status: &Status) ->
     msgs
 }
 
-/// Sets every camera to Objects: the one-click way out of "on, but no camera uses it".
+/// Sets every camera to Objects: the one-click way out of "on, but no camera uses it". Each
+/// camera keeps its person, vehicle and animal choices. One message, so one save.
 fn all_cameras(state: &AppState) -> Vec<Msg> {
-    let on = CameraDetection {
-        mode: DetectMode::Objects,
-        ..CameraDetection::default()
-    };
-    state
+    let cfg = &state.settings.detection;
+    let list: Vec<_> = state
         .cameras
         .iter()
-        .map(|c| Msg::SetCameraDetection(c.id.clone(), on))
-        .collect()
+        .map(|c| {
+            let on = CameraDetection {
+                mode: DetectMode::Objects,
+                ..cfg.camera(&c.id)
+            };
+            (c.id.clone(), on)
+        })
+        .collect();
+    if list.is_empty() {
+        Vec::new()
+    } else {
+        vec![Msg::SetCamerasDetection(list)]
+    }
 }
 
 fn changed(id: &DeviceId, before: CameraDetection, after: CameraDetection) -> Option<Msg> {
@@ -858,8 +1008,9 @@ mod tests {
                     tile,
                     TileZoom::default(),
                 );
+                d.paint_problem(ui.painter(), &st.settings.detection, &id, tile, 40.0);
                 assert!(
-                    !paint_alarm(ui.painter(), &st, &id, tile),
+                    !paint_alarm(ui.painter(), &st, &id, tile, 40.0),
                     "detection is on"
                 );
             });
@@ -888,11 +1039,41 @@ mod tests {
     fn switched_on_without_a_camera_is_reported_as_such() {
         let idle = ModelState::Idle;
         let no_camera = cfg_with(true, DetectMode::Off);
-        let s = status(&no_camera, false, &idle, 0, 0.0);
+        let s = status(&no_camera, 1, false, &idle, 0, 0.0);
         assert_eq!(s, Status::NoCamera);
         assert!(s.is_problem());
         assert_eq!(
-            status(&cfg_with(false, DetectMode::Objects), false, &idle, 0, 0.0),
+            status(
+                &cfg_with(false, DetectMode::Objects),
+                1,
+                false,
+                &idle,
+                0,
+                0.0
+            ),
+            Status::Off
+        );
+    }
+
+    /// No camera added at all is its own state: there is nothing to set to Objects, so the
+    /// one-click button must not be offered and the text must say "add a camera".
+    #[test]
+    fn switched_on_with_no_camera_added_says_to_add_one() {
+        let c = cfg_with(true, DetectMode::Off);
+        let s = status(&c, 0, false, &ModelState::Idle, 0, 0.0);
+        assert_eq!(s, Status::NoCameraAdded);
+        assert!(!s.is_problem(), "nothing is broken yet");
+        assert_ne!(s.text(), Status::NoCamera.text());
+        // The master switch still wins.
+        assert_eq!(
+            status(
+                &cfg_with(false, DetectMode::Off),
+                0,
+                false,
+                &ModelState::Idle,
+                0,
+                0.0
+            ),
             Status::Off
         );
     }
@@ -900,19 +1081,24 @@ mod tests {
     #[test]
     fn status_follows_the_worker_and_the_model() {
         let c = cfg_with(true, DetectMode::Objects);
-        let st = |m: &ModelState, n, w| status(&c, false, m, n, w);
+        let st = |m: &ModelState, n, w| status(&c, 1, false, m, n, w);
         assert_eq!(st(&ModelState::Idle, 0, 1.0), Status::Starting);
         assert_eq!(
             st(&ModelState::Idle, 0, NO_FRAMES_AFTER + 1.0),
             Status::NoFrames
         );
-        assert_eq!(st(&ModelState::Ready, 3, 99.0), Status::Running);
+        assert_eq!(st(&ModelState::Ready, 3, 0.0), Status::Running);
+        assert_eq!(
+            st(&ModelState::Ready, 3, NO_FRAMES_AFTER + 1.0),
+            Status::NoFrames,
+            "running is not sticky: it stalls again when frames stop"
+        );
         let missing = ModelState::Unavailable(LoadError::Missing);
         assert_eq!(st(&missing, 0, 0.0), Status::ModelMissing);
         let failed = ModelState::Unavailable(LoadError::Failed("bad".into()));
-        assert_eq!(st(&failed, 5, 0.0), Status::ModelFailed("bad".into()));
+        assert_eq!(st(&failed, 5, 0.0), Status::ModelFailed);
         assert_eq!(
-            status(&c, true, &ModelState::Idle, 0, 0.0),
+            status(&c, 1, true, &ModelState::Idle, 0, 0.0),
             Status::WorkerFailed
         );
         assert!(!Status::Running.is_problem() && !Status::Starting.is_problem());
@@ -923,18 +1109,179 @@ mod tests {
     fn each_status_has_its_own_text() {
         let all = [
             Status::Off,
+            Status::NoCameraAdded,
             Status::NoCamera,
             Status::WorkerFailed,
             Status::Starting,
             Status::Running,
             Status::NoFrames,
             Status::ModelMissing,
-            Status::ModelFailed(String::new()),
+            Status::ModelFailed,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(!a.text().is_empty());
             assert!(all[i + 1..].iter().all(|b| b.text() != a.text()), "{a:?}");
         }
+    }
+
+    /// The model messages must say that Motion still works, and must not carry the raw error
+    /// (English, with a file path) into the UI.
+    #[test]
+    fn model_messages_say_motion_still_works_in_both_languages() {
+        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
+            for key in [Key::DetectModelMissing, Key::DetectModelFailed] {
+                let text = i18n::tr(lang, key);
+                assert!(
+                    text.contains(i18n::tr(lang, Key::DetectModeMotion)),
+                    "{lang:?} {key:?}: {text}"
+                );
+                assert!(!text.contains('\\') && !text.contains(".onnx"), "{text}");
+            }
+        }
+    }
+
+    /// A manual clock for the time rules.
+    #[derive(Clone, Default)]
+    struct Clock(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+    impl Clock {
+        fn set(&self, secs: f64) {
+            self.0
+                .store(secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn ui(&self) -> DetectUi {
+            let c = self.clone();
+            DetectUi::with_clock(Box::new(move || {
+                f64::from_bits(c.0.load(std::sync::atomic::Ordering::Relaxed))
+            }))
+        }
+    }
+
+    fn motion() -> CameraDetection {
+        CameraDetection {
+            mode: DetectMode::Motion,
+            ..CameraDetection::default()
+        }
+    }
+
+    fn test_frame() -> DecodedFrame {
+        let pool = camdeck_core::frame::BufPool::new(2);
+        let (v, stride) = crate::detect::testutil::solid(64, 32, [9, 9, 9]);
+        let mut data = pool.get(v.len());
+        data.copy_from_slice(&v);
+        DecodedFrame {
+            seq: 0,
+            width: 64,
+            height: 32,
+            stride: stride as u32,
+            data,
+        }
+    }
+
+    /// Waits for the worker to finish `n` frames; panics when it does not.
+    fn wait_analysed(d: &DetectUi, n: u64) {
+        for _ in 0..1000 {
+            if d.analysed() >= n {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the worker did not analyse {n} frame(s) in 5 s");
+    }
+
+    /// A detection UI with a worker that needs no model file, and one Motion camera.
+    fn motion_ui(clock: &Clock) -> (DetectUi, AppState, DeviceId) {
+        let (st, id) = state_with(motion(), true);
+        let mut d = clock.ui();
+        d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
+        (d, st, id)
+    }
+
+    #[test]
+    fn nothing_offered_is_never_a_stall() {
+        let clock = Clock::default();
+        let (mut d, st, _) = motion_ui(&clock);
+        for t in 0..60 {
+            clock.set(f64::from(t));
+            d.poll(&st);
+        }
+        assert_eq!(d.status(&st.settings.detection, 1), Status::Starting);
+        assert_eq!(d.warnings, 0);
+    }
+
+    /// The 10 s rule: frames were offered, one was analysed, then none for longer than
+    /// `NO_FRAMES_AFTER` seconds. Warns once; a new frame clears it.
+    #[test]
+    fn no_new_frame_for_ten_seconds_is_a_stall_and_warns_once() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        let cfg = &st.settings.detection;
+        d.offer(cfg, &id, test_frame());
+        wait_analysed(&d, 1);
+        d.poll(&st);
+        assert_eq!(d.status(cfg, 1), Status::Running);
+        // One poll a second, as the UI does while detection runs.
+        for t in 1..=10 {
+            clock.set(f64::from(t));
+            d.poll(&st);
+        }
+        assert_eq!(
+            d.status(cfg, 1),
+            Status::Running,
+            "10 s is not yet more than 10 s"
+        );
+        assert_eq!(d.warnings, 0);
+        clock.set(11.0);
+        d.poll(&st);
+        assert_eq!(d.status(cfg, 1), Status::NoFrames);
+        assert_eq!(d.warnings, 1);
+        // Further polls stay silent.
+        for t in 12..=20 {
+            clock.set(f64::from(t));
+            d.poll(&st);
+        }
+        assert_eq!(d.warnings, 1, "warned once, not once per frame");
+        // A new frame is progress again.
+        d.offer(cfg, &id, test_frame());
+        wait_analysed(&d, 2);
+        clock.set(21.0);
+        d.poll(&st);
+        assert_eq!(d.status(cfg, 1), Status::Running);
+        assert_eq!(d.warnings, 1);
+    }
+
+    /// A window that was not drawn for a while (minimized) is not a stall.
+    #[test]
+    fn a_long_gap_between_polls_is_not_a_stall() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        let cfg = &st.settings.detection;
+        d.offer(cfg, &id, test_frame());
+        wait_analysed(&d, 1);
+        d.poll(&st);
+        clock.set(300.0);
+        d.poll(&st);
+        assert_eq!(d.status(cfg, 1), Status::Running);
+        assert_eq!(d.warnings, 0);
+    }
+
+    /// Slow-opening streams: the wait counts from the first offered frame, not from switching
+    /// detection on.
+    #[test]
+    fn the_wait_starts_at_the_first_offered_frame() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        let cfg = &st.settings.detection;
+        for t in 0..30 {
+            clock.set(f64::from(t));
+            d.poll(&st);
+        }
+        assert_eq!(d.status(cfg, 1), Status::Starting, "no stream yet");
+        d.offer(cfg, &id, test_frame());
+        wait_analysed(&d, 1);
+        assert_eq!(d.status(cfg, 1), Status::Running);
+        assert_eq!(d.warnings, 0);
     }
 
     #[test]
@@ -943,13 +1290,41 @@ mod tests {
         let mut d = DetectUi::default();
         assert_eq!(d.logged, Status::Off);
         d.poll(&st);
-        assert_eq!(d.status(&st.settings.detection), Status::NoCamera);
+        assert_eq!(d.status(&st.settings.detection, 1), Status::NoCamera);
         assert_eq!(d.logged, Status::NoCamera);
-        // Switching a camera on clears the problem; switching it off again logs afresh.
+        assert_eq!(d.warnings, 1);
+        // A second poll with nothing changed stays silent.
+        d.poll(&st);
+        d.poll(&st);
+        assert_eq!(d.warnings, 1, "once, not once per frame");
+        // Switching a camera on clears the problem.
         st.settings.detection.set_camera(&id, objects());
         d.poll(&st);
         assert_eq!(d.logged, Status::Starting);
-        assert_eq!(d.status(&st.settings.detection), Status::Starting);
+        assert_eq!(d.status(&st.settings.detection, 1), Status::Starting);
+        // Switching it off and on again logs afresh.
+        st.settings
+            .detection
+            .set_camera(&id, CameraDetection::default());
+        d.poll(&st);
+        assert_eq!(d.warnings, 2);
+        st.settings.detection.enabled = false;
+        d.poll(&st);
+        assert_eq!(d.logged, Status::Off);
+        st.settings.detection.enabled = true;
+        d.poll(&st);
+        assert_eq!(d.warnings, 3, "off then on logs again");
+    }
+
+    /// With no camera added the status is not a warning and is not logged as one.
+    #[test]
+    fn no_camera_added_is_not_logged_as_a_warning() {
+        let (mut st, _) = state_with(CameraDetection::default(), true);
+        st.cameras.clear();
+        let mut d = DetectUi::default();
+        d.poll(&st);
+        assert_eq!(d.status(&st.settings.detection, 0), Status::NoCameraAdded);
+        assert_eq!(d.warnings, 0);
     }
 
     #[test]
@@ -972,63 +1347,175 @@ mod tests {
         let mut d = DetectUi::default();
         assert_eq!(d.tile_problem(&cfg, &a), None, "nothing known yet");
         let mut det = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
-        let pool = camdeck_core::frame::BufPool::new(2);
-        let (v, stride) = crate::detect::testutil::solid(64, 32, [9, 9, 9]);
-        let mut data = pool.get(v.len());
-        data.copy_from_slice(&v);
-        let frame = DecodedFrame {
-            seq: 0,
-            width: 64,
-            height: 32,
-            stride: stride as u32,
-            data,
-        };
         let lim = Limits::from(&cfg);
-        assert!(det.offer(&a, frame, DetectMode::Objects, 0.5, &lim, 0.0));
-        for _ in 0..500 {
+        assert!(det.offer(&a, test_frame(), DetectMode::Objects, 0.5, &lim, 0.0));
+        let mut done = false;
+        for _ in 0..1000 {
             if !det.take().is_empty() {
+                done = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(done, "the worker did not finish the frame in 5 s");
         d.detector = Some(det);
-        assert_eq!(d.tile_problem(&cfg, &a), Some(Key::DetectTileModel));
+        assert_eq!(d.tile_problem(&cfg, &a), Some(TileProblem::Model));
         assert_eq!(d.tile_problem(&cfg, &b), None, "motion needs no model");
         assert_eq!(d.tile_problem(&cfg, &c), None, "camera is off");
         cfg.enabled = false;
         assert_eq!(d.tile_problem(&cfg, &a), None, "switch is off");
         d.spawn_failed = true;
         cfg.enabled = true;
-        assert_eq!(d.tile_problem(&cfg, &b), Some(Key::DetectTileWorkerFailed));
+        assert_eq!(d.tile_problem(&cfg, &b), Some(TileProblem::WorkerFailed));
+    }
+
+    /// `max_cameras` turns the extra cameras away without a word; each one now says so on its
+    /// own tile, and the cap is part of the text.
+    #[test]
+    fn a_camera_the_limit_turned_away_says_so_on_its_tile() {
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let mut cfg = DetectionConfig {
+            enabled: true,
+            max_cameras: 1,
+            ..DetectionConfig::default()
+        };
+        cfg.set_camera(&a, motion());
+        cfg.set_camera(&b, motion());
+        let clock = Clock::default();
+        let mut d = clock.ui();
+        d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
+        d.offer(&cfg, &a, test_frame());
+        d.offer(&cfg, &b, test_frame());
+        assert_eq!(d.tile_problem(&cfg, &a), None, "a has the slot");
+        assert_eq!(d.tile_problem(&cfg, &b), Some(TileProblem::Limit(1)));
+        assert!(TileProblem::Limit(1).text().contains('1'));
+        // Switching the camera off, or detection off, clears it.
+        cfg.set_camera(&b, CameraDetection::default());
+        assert_eq!(d.tile_problem(&cfg, &b), None);
+        cfg.set_camera(&b, motion());
+        cfg.enabled = false;
+        assert_eq!(d.tile_problem(&cfg, &b), None);
     }
 
     #[test]
-    fn the_one_click_fix_sets_every_camera_to_objects() {
-        let (st, id) = state_with(CameraDetection::default(), true);
+    fn the_limit_note_counts_only_cameras_that_are_on() {
+        let ids: Vec<DeviceId> = ["a", "b", "c"].into_iter().map(DeviceId::lan).collect();
+        let mut cfg = DetectionConfig {
+            enabled: true,
+            max_cameras: 2,
+            ..DetectionConfig::default()
+        };
+        assert_eq!(over_limit(&cfg, &ids), None, "all off");
+        cfg.set_camera(&ids[0], motion());
+        cfg.set_camera(&ids[1], objects());
+        assert_eq!(over_limit(&cfg, &ids), None, "at the cap, not over");
+        cfg.set_camera(&ids[2], motion());
+        assert_eq!(over_limit(&cfg, &ids), Some((3, 2)));
+        cfg.enabled = false;
+        assert_eq!(over_limit(&cfg, &ids), None, "switch is off");
+    }
+
+    /// `n` cameras named `cam-0..`, with detection on.
+    fn state_with_cameras(n: usize) -> (AppState, Vec<DeviceId>) {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        let ids: Vec<DeviceId> = (0..n).map(|i| DeviceId::lan(&format!("cam-{i}"))).collect();
+        for id in &ids {
+            cfg.camera.push(CameraConfig::new(
+                id.clone(),
+                "Cam",
+                ProviderId::lan(),
+                PresetKey::new("generic"),
+                "192.0.2.10",
+            ));
+        }
+        cfg.detection.enabled = true;
+        (AppState::new(&dir, &cfg, Layout::default()), ids)
+    }
+
+    /// The button's messages go through the real reducer: one click is one save, every camera
+    /// ends up on Objects, the person/vehicle/animal choices stay, and it survives a reload.
+    #[test]
+    fn the_one_click_fix_saves_once_keeps_class_choices_and_survives_a_reload() {
+        use crate::state::{Effect, update};
+        let (mut st, ids) = state_with_cameras(3);
+        let kept = CameraDetection {
+            vehicle: false,
+            ..CameraDetection::default()
+        };
+        st.settings.detection.set_camera(&ids[0], kept);
         let msgs = all_cameras(&st);
-        assert_eq!(msgs.len(), st.cameras.len());
-        assert!(matches!(
-            &msgs[0],
-            Msg::SetCameraDetection(m, c) if *m == id && c.mode == DetectMode::Objects
-        ));
+        assert_eq!(msgs.len(), 1, "one message, not one per camera");
+        let mut effects = Vec::new();
+        for m in msgs {
+            effects.extend(update(&mut st, m));
+        }
+        assert!(
+            matches!(effects.as_slice(), [Effect::SaveConfig]),
+            "one save (which also syncs the LAN), got {} effects",
+            effects.len()
+        );
+        for id in &ids {
+            assert_eq!(st.settings.detection.camera(id).mode, DetectMode::Objects);
+        }
+        assert!(!st.settings.detection.camera(&ids[0]).vehicle, "class kept");
+        assert!(st.settings.detection.camera(&ids[1]).vehicle);
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let back = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert_eq!(back.settings.detection, st.settings.detection);
+        // Pressing it again changes nothing, so nothing is saved.
+        let again = all_cameras(&st);
+        let fx: Vec<_> = again.into_iter().flat_map(|m| update(&mut st, m)).collect();
+        assert!(fx.is_empty());
+    }
+
+    #[test]
+    fn the_one_click_fix_does_nothing_without_a_camera() {
+        let (st, _) = state_with_cameras(0);
+        assert!(all_cameras(&st).is_empty());
     }
 
     #[test]
     fn the_settings_page_shows_every_status_without_changing_anything() {
-        let (st, _) = state_with(CameraDetection::default(), true);
+        let (st, _) = state_with_cameras(1);
         let ctx = egui::Context::default();
         theme::install(&ctx);
         for s in [
             Status::Off,
+            Status::NoCameraAdded,
             Status::NoCamera,
+            Status::WorkerFailed,
             Status::Starting,
+            Status::Running,
             Status::NoFrames,
-            Status::ModelFailed("bad".into()),
+            Status::ModelMissing,
+            Status::ModelFailed,
         ] {
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
                 assert!(settings_section(ui, &st, &s).is_empty(), "{s:?}");
             });
         }
+    }
+
+    /// With more cameras on than `max_cameras`, the page renders (with its note) and still
+    /// changes nothing by itself.
+    #[test]
+    fn the_settings_page_renders_the_limit_note() {
+        let (mut st, ids) = state_with_cameras(3);
+        st.settings.detection.max_cameras = 1;
+        for id in &ids {
+            st.settings.detection.set_camera(id, motion());
+        }
+        assert_eq!(
+            over_limit(&st.settings.detection, &ids),
+            Some((3, 1)),
+            "the note is due"
+        );
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            assert!(settings_section(ui, &st, &Status::Running).is_empty());
+        });
     }
 
     #[test]

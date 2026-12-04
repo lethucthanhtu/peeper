@@ -307,6 +307,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectBorder => "Tô viền ô camera",
         Key::DetectNotify => "Thêm nhận diện vào thông báo",
         Key::DetectStatusOff => "Nhận diện cục bộ đang tắt.",
+        Key::DetectStatusNoCameraAdded => {
+            "Đã bật nhận diện. Hãy thêm camera trước, rồi đặt sang Chuyển động hoặc Vật thể."
+        }
         Key::DetectStatusNoCamera => {
             "Đã bật nhận diện nhưng chưa có camera nào dùng. Hãy đặt một camera sang Chuyển động hoặc Vật thể."
         }
@@ -314,14 +317,22 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectStatusStarting => "Đang chờ hình đầu tiên.",
         Key::DetectStatusRunning => "Nhận diện đang chạy.",
         Key::DetectStatusNoFrames => {
-            "Chưa phân tích được hình nào. Camera đặt Chuyển động hoặc Vật thể phải đang hiện trong lưới."
+            "Gần đây chưa phân tích được hình nào. Camera đặt Chuyển động hoặc Vật thể phải đang hiện trong lưới."
         }
-        Key::DetectModelMissing => "Thiếu tệp mô hình; hãy cài lại Peeper.",
-        Key::DetectModelFailed => "Không nạp được mô hình.",
+        Key::DetectModelMissing => {
+            "Chế độ Vật thể không dùng được: thiếu tệp mô hình. Chuyển động vẫn hoạt động; hãy cài lại Peeper để dùng lại Vật thể."
+        }
+        Key::DetectModelFailed => {
+            "Chế độ Vật thể không dùng được: không nạp được mô hình (xem nhật ký). Chuyển động vẫn hoạt động."
+        }
         Key::DetectPerCameraHint => "Chọn chế độ cho từng camera trong menu Thêm của camera.",
         Key::DetectAllCameras => "Bật Vật thể cho mọi camera",
-        Key::DetectTileModel => "Nhận diện: thiếu mô hình",
+        Key::DetectTileModel => "Vật thể: không có mô hình",
         Key::DetectTileWorkerFailed => "Không khởi động được nhận diện",
+        Key::DetectTileLimit => "Chưa phân tích: đã đủ giới hạn {n} camera",
+        Key::DetectLimitNote => {
+            "{on} camera đang đặt Chuyển động hoặc Vật thể, nhưng chỉ phân tích {n} camera cùng lúc. Hãy tăng \"Số camera cùng lúc\" để gồm cả các camera còn lại."
+        }
         Key::PadNone => "Chưa thấy tay cầm nào",
         Key::PadKindXbox => "Kiểu Xbox",
         Key::PadKindPlayStation => "Kiểu PlayStation",

@@ -311,6 +311,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectBorder => "Highlight the tile border",
         Key::DetectNotify => "Add detections to notifications",
         Key::DetectStatusOff => "Local detection is off.",
+        Key::DetectStatusNoCameraAdded => {
+            "Detection is on. Add a camera first, then set it to Motion or Objects."
+        }
         Key::DetectStatusNoCamera => {
             "Detection is on, but no camera uses it yet. Set a camera to Motion or Objects."
         }
@@ -318,14 +321,22 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectStatusStarting => "Waiting for the first picture.",
         Key::DetectStatusRunning => "Detection is running.",
         Key::DetectStatusNoFrames => {
-            "No picture was analysed yet. Cameras set to Motion or Objects must be visible in the grid."
+            "No picture was analysed lately. Cameras set to Motion or Objects must be visible in the grid."
         }
-        Key::DetectModelMissing => "The model file is missing; reinstall Peeper.",
-        Key::DetectModelFailed => "The model could not be loaded.",
+        Key::DetectModelMissing => {
+            "Objects is unavailable: the model file is missing. Motion still works; reinstall Peeper to get Objects back."
+        }
+        Key::DetectModelFailed => {
+            "Objects is unavailable: the model could not be loaded (see the log). Motion still works."
+        }
         Key::DetectPerCameraHint => "Choose the mode per camera in its More menu.",
         Key::DetectAllCameras => "Turn on Objects for all cameras",
-        Key::DetectTileModel => "Detection: model unavailable",
+        Key::DetectTileModel => "Objects: model unavailable",
         Key::DetectTileWorkerFailed => "Detection could not start",
+        Key::DetectTileLimit => "Not analysed: limit of {n} reached",
+        Key::DetectLimitNote => {
+            "{on} cameras are set to Motion or Objects, but only {n} are analysed at once. Raise \"Cameras at once\" to include the rest."
+        }
         Key::PadNone => "No controller found",
         Key::PadKindXbox => "Xbox style",
         Key::PadKindPlayStation => "PlayStation style",

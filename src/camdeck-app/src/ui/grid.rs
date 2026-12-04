@@ -461,18 +461,17 @@ pub fn show_with(
                 detect.paint(painter, cfg, &id, rect, video, zoom_val);
             }
         };
-        msgs.extend(tile::show(
-            ui,
-            rect,
-            &input,
-            password,
-            ctx_tile.hovered,
-            boxes,
-        ));
+        let (tile_msgs, badges_bottom) =
+            tile::show(ui, rect, &input, password, ctx_tile.hovered, boxes);
+        msgs.extend(tile_msgs);
         if !has_card {
-            // The alarm border marks the whole tile, like the selection border, so it stays on top.
+            // The detection badge and the alarm border mark the whole tile, like the selection
+            // border, so they stay on top. The badge stacks under the record and siren badges.
             let painter = ui.painter_at(rect);
-            if super::detect_overlay::paint_alarm(&painter, state, &id, rect) {
+            let top = badges_bottom + space::XS;
+            mem.detect
+                .paint_problem(&painter, &state.settings.detection, &id, rect, top);
+            if super::detect_overlay::paint_alarm(&painter, state, &id, rect, top) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
