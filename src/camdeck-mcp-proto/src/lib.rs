@@ -73,7 +73,10 @@ pub struct Request {
 #[serde(tag = "tool", content = "args", rename_all = "snake_case")]
 pub enum Call {
     /// First frame of a connection: who is calling. Answered even while agent access is off.
-    Hello { client: String, protocol: u32 },
+    Hello {
+        client: String,
+        protocol: u32,
+    },
     AppStatus,
     ListCameras,
     Snapshot {
@@ -365,7 +368,10 @@ where
 {
     let mut line = Vec::new();
     let limit = MAX_LINE as u64 + 1;
-    let n = (&mut *reader).take(limit).read_until(b'\n', &mut line).await?;
+    let n = (&mut *reader)
+        .take(limit)
+        .read_until(b'\n', &mut line)
+        .await?;
     if n == 0 {
         return Ok(None);
     }
@@ -469,11 +475,13 @@ mod tests {
             },
         ];
         assert!(actions.iter().all(Call::needs_control));
-        assert!(!Call::Hello {
-            client: String::new(),
-            protocol: PROTOCOL
-        }
-        .needs_control());
+        assert!(
+            !Call::Hello {
+                client: String::new(),
+                protocol: PROTOCOL
+            }
+            .needs_control()
+        );
     }
 
     #[test]
@@ -551,9 +559,15 @@ mod tests {
     #[tokio::test]
     async fn frames_round_trip_and_end_cleanly() {
         let (mut a, b) = tokio::io::duplex(1024);
-        write_frame(&mut a, &Request { id: 1, call: Call::GetEco })
-            .await
-            .unwrap();
+        write_frame(
+            &mut a,
+            &Request {
+                id: 1,
+                call: Call::GetEco,
+            },
+        )
+        .await
+        .unwrap();
         drop(a);
         let mut b = BufReader::new(b);
         let got: Option<Request> = read_frame(&mut b).await.unwrap();

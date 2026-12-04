@@ -51,6 +51,8 @@ pub struct CamDeckApp {
     shell: Option<Guard>,
     exe_dir: PathBuf,
     phase: Phase,
+    /// The AI agent link (ADR-0035): idle until [`Self::start_mcp`].
+    mcp: crate::mcp::Mcp,
 }
 
 impl CamDeckApp {
@@ -75,7 +77,36 @@ impl CamDeckApp {
             shell,
             exe_dir,
             phase: Phase::Skeleton,
+            mcp: crate::mcp::Mcp::default(),
         }
+        .with_mcp_gates()
+    }
+
+    fn with_mcp_gates(self) -> Self {
+        self.sync_mcp_gates();
+        self
+    }
+
+    fn sync_mcp_gates(&self) {
+        self.mcp.shared.set_gates(
+            self.state.settings.mcp_allow,
+            self.state.settings.mcp_control,
+        );
+    }
+
+    /// Opens the pipe AI agents connect to. Call once, after the window's repaint hook is set.
+    pub fn start_mcp(&self) {
+        let pipe = crate::mcp::pipe_name(self.rt.config.data_dir());
+        self.mcp
+            .start(&self.rt.handle, pipe, self.rt.repaint.clone());
+    }
+
+    /// Runs the tool calls AI agents sent since the last frame.
+    fn serve_agents(&mut self) {
+        for job in self.mcp.take_jobs() {
+            crate::mcp::handle(self, job);
+        }
+        self.state.mcp_agents = self.mcp.shared.agents();
     }
 
     /// Borrows the explicit services context passed to dialog renderers.
@@ -155,7 +186,7 @@ impl CamDeckApp {
         msgs
     }
 
-    fn dispatch(&mut self, msgs: Vec<Msg>) {
+    pub(crate) fn dispatch(&mut self, msgs: Vec<Msg>) {
         for msg in msgs {
             for effect in update(&mut self.state, msg) {
                 apply(effect, &self.state, &mut self.rt);
@@ -167,6 +198,7 @@ impl CamDeckApp {
             self.state.settings.eco,
             std::sync::atomic::Ordering::Relaxed,
         );
+        self.sync_mcp_gates();
     }
 }
 
@@ -176,6 +208,7 @@ impl eframe::App for CamDeckApp {
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
+            self.serve_agents();
             let incoming = self.incoming();
             self.dispatch(incoming);
             // Eco with the window hidden: `ui` does not run, so the streams and the detector
@@ -192,6 +225,9 @@ impl eframe::App for CamDeckApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let first = self.phase != Phase::Running;
+        if !first {
+            self.serve_agents();
+        }
         let incoming = self.incoming();
         self.dispatch(incoming);
         let dialogs = DialogContext {

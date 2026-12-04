@@ -295,6 +295,12 @@ impl TileHandle {
         snapshot::write_jpeg(dir, name, bytes).await
     }
 
+    /// The same picture as [`TileHandle::snapshot`] but returned as JPEG bytes instead of a file
+    /// (the MCP server hands it to an AI agent, ADR-0035).
+    pub async fn snapshot_jpeg(&self) -> Result<Vec<u8>, Error> {
+        snapshot::capture(self.device_snapshot.as_deref(), || self.frame_jpeg()).await
+    }
+
     /// Starts recording the live stream to `dir` as `<name>_<date>_<time>.mp4`. Does nothing
     /// when a recording is already running. The runner stops it when the stream ends.
     pub fn start_recording(&self, name: &str, dir: &Path) -> Result<(), RecordError> {

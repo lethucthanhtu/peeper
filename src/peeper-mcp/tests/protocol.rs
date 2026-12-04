@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use camdeck_mcp_proto::{
-    AlarmInfo, AlarmPicture, AppStatus, CameraInfo, Call, Duplex, ErrorCode, Failure, Reply,
+    AlarmInfo, AlarmPicture, AppStatus, Call, CameraInfo, Duplex, ErrorCode, Failure, Reply,
     Request, Response, read_frame, write_frame,
 };
 use peeper_mcp::{Connector, Link, PeeperMcp};
@@ -135,11 +135,7 @@ impl Fake {
 
 /// A connector for "Peeper is not running".
 fn nobody_home() -> Connector {
-    Arc::new(|| {
-        Box::pin(async {
-            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
-        })
-    })
+    Arc::new(|| Box::pin(async { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) }))
 }
 
 type Client = rmcp::service::RunningService<rmcp::RoleClient, ()>;
@@ -297,7 +293,12 @@ async fn an_unknown_camera_is_a_tool_error_the_agent_can_read() {
 #[tokio::test]
 async fn everything_is_refused_while_agent_access_is_off() {
     let client = client_for(Fake::new(false, false).connector()).await;
-    for tool in ["app_status", "list_cameras", "get_eco_mode", "update_status"] {
+    for tool in [
+        "app_status",
+        "list_cameras",
+        "get_eco_mode",
+        "update_status",
+    ] {
         let r = call(&client, tool, serde_json::json!({})).await;
         assert!(is_error(&r), "{tool} must be refused");
         assert!(text_of(&r).contains("Allow AI agents"), "{}", text_of(&r));
@@ -310,7 +311,10 @@ async fn actions_need_the_control_switch_as_well() {
     let client = client_for(fake.connector()).await;
     let actions = [
         ("set_eco_mode", serde_json::json!({ "on": true })),
-        ("focus_camera", serde_json::json!({ "camera": "cam-aaaaaaaaaa" })),
+        (
+            "focus_camera",
+            serde_json::json!({ "camera": "cam-aaaaaaaaaa" }),
+        ),
         ("set_layout", serde_json::json!({ "grid": 4 })),
         (
             "recording",
@@ -403,7 +407,11 @@ async fn ptz_arguments_are_bounded_before_they_leave_the_process() {
     else {
         unreachable!()
     };
-    assert_eq!((*duration_ms, *pan), (500, 0.0), "a default is a short, still move");
+    assert_eq!(
+        (*duration_ms, *pan),
+        (500, 0.0),
+        "a default is a short, still move"
+    );
 }
 
 #[tokio::test]
@@ -453,8 +461,15 @@ async fn a_broken_connection_is_replaced_on_the_next_call() {
     let link = Link::new(connector, "test");
     assert!(link.call(Call::GetEco).await.is_ok());
     let again = link.call(Call::AppStatus).await;
-    assert!(again.is_ok(), "a call after the peer hung up reconnects: {again:?}");
-    assert_eq!(fake.connections.load(Ordering::SeqCst), 1, "the second link is new");
+    assert!(
+        again.is_ok(),
+        "a call after the peer hung up reconnects: {again:?}"
+    );
+    assert_eq!(
+        fake.connections.load(Ordering::SeqCst),
+        1,
+        "the second link is new"
+    );
 }
 #[tokio::test]
 async fn a_newer_protocol_than_this_server_knows_is_refused() {

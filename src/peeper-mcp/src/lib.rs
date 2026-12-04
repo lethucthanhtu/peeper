@@ -296,7 +296,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Show a camera in Peeper's main window: bring the window forward, go to the page the camera is on and open it. Needs control.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     async fn focus_camera(
         &self,
@@ -307,7 +311,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Change the main window's layout: tiles per page (1, 4, 9 or 16) and/or the page number. Give at least one. Needs control.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     async fn set_layout(
         &self,
@@ -322,7 +330,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Start or stop recording a camera to a video file on this PC. Starting needs the camera to be live. Needs control.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     async fn recording(
         &self,
@@ -345,7 +357,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Turn Eco mode on or off. Needs control.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     async fn set_eco_mode(
         &self,
@@ -356,7 +372,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Turn Peeper's local detection (people, vehicles, animals) on or off for one camera. Needs control.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     async fn set_detection(
         &self,
@@ -371,7 +391,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Move a PTZ camera for a short time, then stop. Pan, tilt and zoom run from -1 to 1. Only cameras with ptz: true. Needs control. The camera really moves.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
     )]
     async fn ptz_move(
         &self,
@@ -392,7 +416,11 @@ impl PeeperMcp {
 
     #[tool(
         description = "Move a PTZ camera to one of its saved presets. Only cameras with ptz: true and that preset. Needs control. The camera really moves.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     async fn ptz_goto_preset(
         &self,
@@ -442,11 +470,16 @@ pub fn render(reply: Reply) -> CallToolResult {
         ContentBlock::text(serde_json::to_string_pretty(v).unwrap_or_default())
     };
     match reply {
-        Reply::Image { mime, base64 } => CallToolResult::success(vec![ContentBlock::image(base64, mime)]),
+        Reply::Image { mime, base64 } => {
+            CallToolResult::success(vec![ContentBlock::image(base64, mime)])
+        }
         Reply::Alarms { alarms, pictures } => {
             let mut blocks = vec![json(&serde_json::json!({ "alarms": alarms }))];
             for p in pictures {
-                blocks.push(ContentBlock::text(format!("Picture of alarm #{}:", p.index)));
+                blocks.push(ContentBlock::text(format!(
+                    "Picture of alarm #{}:",
+                    p.index
+                )));
                 blocks.push(ContentBlock::image(p.base64, p.mime));
             }
             CallToolResult::success(blocks)

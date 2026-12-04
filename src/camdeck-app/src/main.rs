@@ -221,6 +221,7 @@ fn run(
                 Some(shell),
                 exe_dir,
             );
+            app.start_mcp();
             app.offer_import(&import::studio_roots());
             let pad_wake = ctx.clone();
             app.ui.pad.attach(Box::new(

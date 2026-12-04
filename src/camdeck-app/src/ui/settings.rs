@@ -727,6 +727,42 @@ fn advanced_section(
             msgs.push(Msg::SetEco(eco));
         }
         theme::settings_divider(ui);
+        let mut allow = state.settings.mcp_allow;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsMcpAllow),
+            Some(i18n::t(Key::SettingsMcpAllowHint)),
+            &mut allow,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetMcpAllow(allow));
+        }
+        theme::settings_divider(ui);
+        let mut control = state.settings.mcp_control;
+        let control_hint = if state.settings.mcp_allow && state.mcp_agents > 0 {
+            format!(
+                "{} {}",
+                i18n::t(Key::SettingsMcpControlHint),
+                i18n::t(Key::SettingsMcpConnected)
+            )
+        } else {
+            i18n::t(Key::SettingsMcpControlHint).to_owned()
+        };
+        // Control needs agent access, so the switch is inert while that is off.
+        ui.add_enabled_ui(state.settings.mcp_allow, |ui| {
+            if theme::toggle_row(
+                ui,
+                i18n::t(Key::SettingsMcpControl),
+                Some(&control_hint),
+                &mut control,
+            )
+            .changed()
+            {
+                msgs.push(Msg::SetMcpControl(control));
+            }
+        });
+        theme::settings_divider(ui);
         theme::settings_row(ui, i18n::t(Key::SettingsDecode), None, |ui| {
             decode_controls(ui, state.settings.decode, msgs);
         });
@@ -1217,6 +1253,27 @@ mod tests {
                 .iter()
                 .any(|(t, _)| t.starts_with("Uses as little CPU")),
             "the hint explains what Eco does"
+        );
+    }
+
+    #[test]
+    fn the_advanced_section_offers_the_two_agent_switches_after_eco() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        let eco = text_rect(&painted, i18n::t(Key::SettingsEco));
+        let allow = text_rect(&painted, i18n::t(Key::SettingsMcpAllow));
+        let control = text_rect(&painted, i18n::t(Key::SettingsMcpControl));
+        let decode = text_rect(&painted, i18n::t(Key::SettingsDecode));
+        assert!(eco.top() < allow.top() && allow.top() < control.top());
+        assert!(control.top() < decode.top());
+        assert!(
+            painted
+                .texts
+                .iter()
+                .any(|(t, _)| t.starts_with("Lets an AI app")),
+            "the hint says what agents can read"
         );
     }
 

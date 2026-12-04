@@ -747,6 +747,7 @@ dependencies = [
  "camdeck-config",
  "camdeck-core",
  "camdeck-lan",
+ "camdeck-mcp-proto",
  "camdeck-media",
  "clap",
  "eframe",

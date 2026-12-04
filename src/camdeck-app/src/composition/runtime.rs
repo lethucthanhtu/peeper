@@ -276,6 +276,23 @@ impl Runtime {
         }
     }
 
+    /// The bridge device id names, for fetching alarm pictures.
+    pub fn cloud_device(
+        &self,
+        id: &camdeck_core::ids::DeviceId,
+    ) -> Option<Arc<dyn camdeck_core::traits::Device>> {
+        self.tiles.cloud.find(id)
+    }
+
+    /// Posts msg to the UI thread after delay (the stop that ends a timed PTZ move).
+    pub fn post_after(&self, delay: Duration, msg: Msg) {
+        let n = self.notifier();
+        self.handle.spawn(async move {
+            tokio::time::sleep(delay).await;
+            n.send(msg);
+        });
+    }
+
     pub(super) fn notifier(&self) -> Notifier {
         Notifier {
             tx: self.msgs_tx.clone(),

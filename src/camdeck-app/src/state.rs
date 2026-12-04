@@ -202,6 +202,11 @@ pub struct SettingsView {
     pub updates: UpdatesConfig,
     /// Eco mode (ADR-0034): the lowest resource use that still raises alarms.
     pub eco: bool,
+    /// AI agents may read status, cameras, snapshots and alarms through peeper-mcp (ADR-0035).
+    pub mcp_allow: bool,
+    /// AI agents may also change things (focus, layout, recording, Eco, detection, PTZ). Needs
+    /// mcp_allow.
+    pub mcp_control: bool,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
     pub run_on_startup: bool,
@@ -448,6 +453,10 @@ pub enum Msg {
     SetPopupsOnTop(bool),
     /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
     SetEco(bool),
+    /// Allow or forbid AI agents (read-only tools). Turning it off also turns control off.
+    SetMcpAllow(bool),
+    /// Allow or forbid AI agents to change things. Only has an effect while agents are allowed.
+    SetMcpControl(bool),
     SetDecodeMode(DecodeMode),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
@@ -754,6 +763,8 @@ pub struct AppState {
     pub names: crate::names::NameBook,
     /// The update check shown in the About dialog.
     pub update: UpdateStatus,
+    /// How many AI agents are connected through `peeper-mcp` right now (ADR-0035). The app sets it each frame.
+    pub mcp_agents: usize,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -792,6 +803,8 @@ impl AppState {
                 gamepad: config.gamepad.clone(),
                 updates: config.updates,
                 eco: config.performance.eco,
+                mcp_allow: config.mcp.allow,
+                mcp_control: config.mcp.control,
                 run_on_startup: false,
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
@@ -815,6 +828,7 @@ impl AppState {
             notifications: NotificationCenter::default(),
             names: Default::default(),
             update: UpdateStatus::Idle,
+            mcp_agents: 0,
             preset_scheduler: crate::preset_schedule::PresetScheduler::new(),
             playback_seq: 0,
             started_at: std::time::SystemTime::now(),
@@ -850,6 +864,8 @@ impl AppState {
         c.gamepad = self.settings.gamepad.clone();
         c.updates = self.settings.updates;
         c.performance.eco = self.settings.eco;
+        c.mcp.allow = self.settings.mcp_allow;
+        c.mcp.control = self.settings.mcp_control;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.live_quality = self.settings.live_quality.clone();
@@ -1513,6 +1529,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.settings.eco = on;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetMcpAllow(on) => {
+            // Without agent access there is nothing to control, so control goes off with it.
+            let control = state.settings.mcp_control && on;
+            if state.settings.mcp_allow == on && state.settings.mcp_control == control {
+                return Vec::new();
+            }
+            state.settings.mcp_allow = on;
+            state.settings.mcp_control = control;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetMcpControl(on) => {
+            if state.settings.mcp_control == on {
+                return Vec::new();
+            }
+            state.settings.mcp_control = on;
             vec![Effect::SaveConfig]
         }
         Msg::OpenSavePreset {
@@ -3854,6 +3887,37 @@ mod tests {
         let fx = update(&mut st, Msg::SetEco(false));
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(!st.to_config().performance.eco);
+    }
+
+    #[test]
+    fn mcp_switches_default_to_off_save_and_roundtrip() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(!st.settings.mcp_allow && !st.settings.mcp_control, "opt-in");
+        assert!(!st.to_config().mcp.allow && !st.to_config().mcp.control);
+        let fx = update(&mut st, Msg::SetMcpAllow(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetMcpAllow(true)).is_empty());
+        let fx = update(&mut st, Msg::SetMcpControl(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetMcpControl(true)).is_empty());
+        let cfg = st.to_config();
+        assert!(cfg.mcp.allow && cfg.mcp.control);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let again = AppState::new(&dir, &cfg, Layout::default());
+        assert!(again.settings.mcp_allow && again.settings.mcp_control);
+    }
+
+    #[test]
+    fn turning_agent_access_off_also_turns_control_off() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        update(&mut st, Msg::SetMcpAllow(true));
+        update(&mut st, Msg::SetMcpControl(true));
+        let fx = update(&mut st, Msg::SetMcpAllow(false));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(!st.settings.mcp_allow && !st.settings.mcp_control);
+        // Turning access on again does not bring control back.
+        update(&mut st, Msg::SetMcpAllow(true));
+        assert!(!st.settings.mcp_control);
     }
 
     #[test]
