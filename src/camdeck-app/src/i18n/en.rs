@@ -668,5 +668,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::WeekdayFriFull => "Friday",
         Key::WeekdaySatFull => "Saturday",
         Key::WeekdaySunFull => "Sunday",
+        Key::RailGrid => "Camera grid",
+        Key::RailSchedule => "Preset schedule of the camera",
+        Key::ListSearchHint => "Search cameras",
+        Key::ListNoMatch => "No camera matches",
+        Key::ListWatching => "{live} of {total} live",
+        Key::StateLive => "Live",
+        Key::StateWaking => "Waking",
+        Key::StateAlarm => "Alarm",
+        Key::StateFailed => "Failed",
+        Key::ContentTitle => "All cameras",
+        Key::ContentGridSummary => "{n}×{n} grid",
     }
 }

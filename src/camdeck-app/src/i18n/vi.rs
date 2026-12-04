@@ -656,5 +656,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::WeekdayFriFull => "Thứ Sáu",
         Key::WeekdaySatFull => "Thứ Bảy",
         Key::WeekdaySunFull => "Chủ Nhật",
+        Key::RailGrid => "Lưới camera",
+        Key::RailSchedule => "Lịch preset của camera",
+        Key::ListSearchHint => "Tìm camera",
+        Key::ListNoMatch => "Không có camera nào khớp",
+        Key::ListWatching => "{live} trên {total} đang xem",
+        Key::StateLive => "Trực tiếp",
+        Key::StateWaking => "Đang đánh thức",
+        Key::StateAlarm => "Báo động",
+        Key::StateFailed => "Lỗi kết nối",
+        Key::ContentTitle => "Tất cả camera",
+        Key::ContentGridSummary => "Lưới {n}×{n}",
     }
 }

@@ -14,7 +14,7 @@ use camdeck_media::session::{Hint, Reason, StateKind};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Palette, color, radius, size, space, text};
-use crate::i18n;
+use crate::i18n::{self, Key};
 use crate::state::Msg;
 
 /// Shown when the camera's capability probe could not tell whether it has PTZ (Vietnamese default).
@@ -119,6 +119,102 @@ pub fn status_tone(view: Option<&TileView>) -> Tone {
         | StateKind::SecretStoreUnavailable
         | StateKind::ProviderUnavailable => Tone::Danger,
         StateKind::Paused | StateKind::Closed => Tone::Offline,
+    }
+}
+
+/// What a camera is doing, in the words and icon of the Hearth design: never colour alone,
+/// every state has a dot, an icon and a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileState {
+    Live,
+    Connecting,
+    Waking,
+    Failed,
+    Alarm,
+    Offline,
+    Paused,
+}
+
+impl TileState {
+    pub const ALL: [TileState; 7] = [
+        TileState::Live,
+        TileState::Connecting,
+        TileState::Waking,
+        TileState::Failed,
+        TileState::Alarm,
+        TileState::Offline,
+        TileState::Paused,
+    ];
+
+    /// `alarm`: a detection alarm is showing on the camera right now.
+    pub fn of(view: Option<&TileView>, alarm: bool) -> TileState {
+        if alarm {
+            return TileState::Alarm;
+        }
+        let Some(v) = view else {
+            return TileState::Offline;
+        };
+        if matches!(
+            v.hint,
+            Some(
+                Hint::EncryptionKey
+                    | Hint::ImageEncryption
+                    | Hint::EnterPassword
+                    | Hint::SecretStoreUnavailable
+                    | Hint::ProviderUnavailable
+                    | Hint::FfmpegMissing
+            )
+        ) {
+            return TileState::Failed;
+        }
+        match v.state {
+            StateKind::Live | StateKind::Refreshing => TileState::Live,
+            StateKind::Opening | StateKind::Reconnecting | StateKind::DeviceLost => {
+                if matches!(v.hint, Some(Hint::Waking)) {
+                    TileState::Waking
+                } else {
+                    TileState::Connecting
+                }
+            }
+            StateKind::AuthFailed
+            | StateKind::SecretStoreUnavailable
+            | StateKind::ProviderUnavailable => TileState::Failed,
+            StateKind::Paused => TileState::Paused,
+            StateKind::Closed => TileState::Offline,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TileState::Live => i18n::t(Key::StateLive),
+            TileState::Connecting => i18n::t(Key::TileStateOpening),
+            TileState::Waking => i18n::t(Key::StateWaking),
+            TileState::Failed => i18n::t(Key::StateFailed),
+            TileState::Alarm => i18n::t(Key::StateAlarm),
+            TileState::Offline => i18n::t(Key::TileStateClosed),
+            TileState::Paused => i18n::t(Key::TileStatePaused),
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            TileState::Live => Icon::Video,
+            TileState::Connecting => Icon::Refresh,
+            TileState::Waking => Icon::Moon,
+            TileState::Failed => Icon::Warning,
+            TileState::Alarm => Icon::Siren,
+            TileState::Offline => Icon::CloudOff,
+            TileState::Paused => Icon::Minus,
+        }
+    }
+
+    pub fn tone(self) -> Tone {
+        match self {
+            TileState::Live => Tone::Online,
+            TileState::Connecting | TileState::Waking => Tone::Busy,
+            TileState::Failed | TileState::Alarm => Tone::Danger,
+            TileState::Offline | TileState::Paused => Tone::Offline,
+        }
     }
 }
 

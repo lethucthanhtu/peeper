@@ -712,6 +712,18 @@ define_keys! {
     WeekdayFriFull,
     WeekdaySatFull,
     WeekdaySunFull,
+    // Hearth shell: rail, camera list, content header, tile state words
+    RailGrid,
+    RailSchedule,
+    ListSearchHint,
+    ListNoMatch,
+    ListWatching,
+    StateLive,
+    StateWaking,
+    StateAlarm,
+    StateFailed,
+    ContentTitle,
+    ContentGridSummary,
 }
 
 /// Looks up `key` in a specific language.
@@ -1646,6 +1658,41 @@ pub fn siren_stop() -> &'static str {
 
 pub fn audio_volume() -> &'static str {
     t(Key::AudioVolume)
+}
+
+pub fn rail_grid() -> &'static str {
+    t(Key::RailGrid)
+}
+
+pub fn rail_schedule() -> &'static str {
+    t(Key::RailSchedule)
+}
+
+pub fn list_search_hint() -> &'static str {
+    t(Key::ListSearchHint)
+}
+
+pub fn list_no_match() -> &'static str {
+    t(Key::ListNoMatch)
+}
+
+pub fn list_watching(live: usize, total: usize) -> String {
+    fmt2(
+        current(),
+        Key::ListWatching,
+        "{live}",
+        &live.to_string(),
+        "{total}",
+        &total.to_string(),
+    )
+}
+
+pub fn content_title() -> &'static str {
+    t(Key::ContentTitle)
+}
+
+pub fn content_grid_summary(n: u8) -> String {
+    fmt1(current(), Key::ContentGridSummary, "{n}", &n.to_string())
 }
 
 pub fn cameras() -> &'static str {

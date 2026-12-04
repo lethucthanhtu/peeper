@@ -95,6 +95,12 @@ pub enum Icon {
     Drop,
     /// Open door: a door or window contact.
     Door,
+    /// Circle with an "i": the About button.
+    Info,
+    /// Magnifier: the camera list search field.
+    Search,
+    /// Crescent moon: a battery camera that sleeps and is waking.
+    Moon,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -638,6 +644,28 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             line(&[(4.0, 14.5), (4.0, 1.5), (12.0, 1.5), (12.0, 14.5)]);
             line(&[(4.0, 1.5), (9.0, 3.0), (9.0, 14.5)]);
             painter.circle_filled(p(7.5, 8.5), 0.9 * s, fg);
+        }
+        Icon::Info => {
+            painter.circle_stroke(p(8.0, 8.0), 6.0 * s, st);
+            line(&[(8.0, 7.2), (8.0, 11.2)]);
+            painter.circle_filled(p(8.0, 4.9), 0.9 * s, fg);
+        }
+        Icon::Search => {
+            painter.circle_stroke(p(7.0, 7.0), 4.5 * s, st);
+            line(&[(10.4, 10.4), (14.0, 14.0)]);
+        }
+        Icon::Moon => {
+            // A crescent: the long arc of a circle (centre 8,8, r 6) closed by the arc of a
+            // second circle (centre 11,5, r 5); both circles meet at (13.9,9.1) and (6.9,2.1).
+            let outer = (0..=18).map(|i| {
+                let a = 0.18 + i as f32 / 18.0 * 4.35;
+                p(8.0 + a.cos() * 6.0, 8.0 + a.sin() * 6.0)
+            });
+            let inner = (0..=12).map(|i| {
+                let a = 3.76 - i as f32 / 12.0 * 2.81;
+                p(11.0 + a.cos() * 5.0, 5.0 + a.sin() * 5.0)
+            });
+            painter.add(egui::Shape::line(outer.chain(inner).collect(), st));
         }
     }
 }
