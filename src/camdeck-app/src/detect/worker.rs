@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, SyncSender, TrySendError, channel, sync_channel,
@@ -27,6 +28,7 @@ use camdeck_core::sync::lock;
 use super::backend::{self, Backend};
 use super::model::{self, INPUT, Infer, TractModel};
 use super::motion::MotionDetector;
+use super::sentinel;
 use super::winml::WinMlModel;
 use super::{Bgra, Detection, preprocess, yolox};
 
@@ -152,13 +154,22 @@ pub type Loader = Box<dyn FnOnce() -> Result<Box<dyn Infer>, LoadError> + Send>;
 
 /// Loads the shipped YOLOX model on the device the user chose (ADR-0030). The CPU model is always
 /// loaded: it is the answer for `Cpu` and the fallback for a GPU that fails later.
-pub fn file_loader(device: DetectDevice) -> Loader {
+///
+/// `marker` is the crash marker file (see [`sentinel`]): it exists while the GPU model loads, and
+/// one left over from the last run keeps the GPU off until the user changes the setting.
+pub fn file_loader(device: DetectDevice, marker: Option<PathBuf>) -> Loader {
     Box::new(move || {
         let path = model::find().ok_or(LoadError::Missing)?;
         let t = Instant::now();
         let cpu = TractModel::load(&path).map_err(|e| LoadError::Failed(format!("{e:#}")))?;
-        let engine = backend::choose(device, Box::new(cpu), || {
-            let model = WinMlModel::load(&path, device == DetectDevice::Auto)?;
+        let used = device_after_crash_marker(device, marker.as_deref());
+        // Armed for the Windows ML load and the self-check; dropped, and the file removed, when
+        // `choose` returns whatever the outcome.
+        let _armed = (used != DetectDevice::Cpu)
+            .then(|| marker.as_deref().map(sentinel::Guard::arm))
+            .flatten();
+        let engine = backend::choose(used, Box::new(cpu), || {
+            let model = WinMlModel::load(&path, used == DetectDevice::Auto)?;
             Ok(Box::new(model) as Box<dyn Infer>)
         });
         tracing::info!(
@@ -168,6 +179,16 @@ pub fn file_loader(device: DetectDevice) -> Loader {
         );
         Ok(Box::new(engine) as Box<dyn Infer>)
     })
+}
+
+/// The device to load for: `device`, unless the last run died while loading the GPU model, in
+/// which case the CPU. Only a change of the setting clears the marker, never a start.
+fn device_after_crash_marker(device: DetectDevice, marker: Option<&Path>) -> DetectDevice {
+    if device != DetectDevice::Cpu && marker.is_some_and(sentinel::tripped) {
+        tracing::warn!("the last run ended while loading the GPU model; using the CPU");
+        return DetectDevice::Cpu;
+    }
+    device
 }
 
 /// The result of analysing one frame.
@@ -786,7 +807,7 @@ mod tests {
             return;
         }
         let pool = BufPool::new(2);
-        let mut d = Detector::spawn(file_loader(device)).unwrap();
+        let mut d = Detector::spawn(file_loader(device, None)).unwrap();
         let id = DeviceId::new("cam");
         assert!(d.offer(
             &id,
@@ -814,6 +835,76 @@ mod tests {
         }
         // Auto is the GPU where there is one and the CPU everywhere else; both are right.
         println!("backend for {device:?}: {:?}", d.backend());
+    }
+
+    #[test]
+    fn a_crash_marker_keeps_auto_and_gpu_on_the_cpu_but_not_cpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = dir.path().join("detect-gpu-loading.marker");
+        for d in [DetectDevice::Auto, DetectDevice::Gpu, DetectDevice::Cpu] {
+            assert_eq!(device_after_crash_marker(d, Some(&m)), d, "no marker");
+            assert_eq!(
+                device_after_crash_marker(d, None),
+                d,
+                "no marker file given"
+            );
+        }
+        std::fs::write(&m, b"x").unwrap();
+        assert_eq!(
+            device_after_crash_marker(DetectDevice::Auto, Some(&m)),
+            DetectDevice::Cpu
+        );
+        assert_eq!(
+            device_after_crash_marker(DetectDevice::Gpu, Some(&m)),
+            DetectDevice::Cpu
+        );
+        assert_eq!(
+            device_after_crash_marker(DetectDevice::Cpu, Some(&m)),
+            DetectDevice::Cpu
+        );
+        assert!(m.exists(), "starting does not clear the marker");
+    }
+
+    #[test]
+    fn the_shipped_model_stays_on_the_cpu_after_a_crash_and_leaves_no_marker_otherwise() {
+        if model::find_or_skip().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let m = dir.path().join("detect-gpu-loading.marker");
+        let load = |m: &Path| {
+            let engine = file_loader(DetectDevice::Auto, Some(m.to_path_buf()))().unwrap();
+            // `Infer` has no backend accessor; the load itself must not leave the file behind.
+            drop(engine);
+        };
+        load(&m);
+        assert!(!m.exists(), "the marker is removed once the load is over");
+        std::fs::write(&m, b"x").unwrap();
+        let pool = BufPool::new(2);
+        let mut d = Detector::spawn(file_loader(DetectDevice::Auto, Some(m.clone()))).unwrap();
+        let id = DeviceId::new("cam");
+        assert!(d.offer(
+            &id,
+            frame(&pool, [90, 120, 140]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 20.0),
+            0.0
+        ));
+        let mut got = Vec::new();
+        for _ in 0..3000 {
+            got.extend(d.take());
+            if !got.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(got.len(), 1);
+        assert_eq!(d.backend(), Backend::Cpu);
+        assert!(
+            m.exists(),
+            "a crash marker stays until the user changes the setting"
+        );
     }
 
     #[test]
@@ -876,7 +967,7 @@ mod tests {
         }
         let ws_before = crate::perf::win::private_working_set().unwrap_or(0);
         let pool = BufPool::new(16);
-        let mut d = Detector::spawn(file_loader(DetectDevice::Cpu)).unwrap();
+        let mut d = Detector::spawn(file_loader(DetectDevice::Cpu, None)).unwrap();
         let limits = Limits::from(&DetectionConfig::default());
         let ids: Vec<DeviceId> = (0..4).map(|i| DeviceId::new(format!("tile{i}"))).collect();
         let (w, h) = (1280, 720);

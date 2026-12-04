@@ -10,6 +10,7 @@
 //! and a kind badge instead for a few seconds.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Rect, Stroke, StrokeKind};
@@ -23,6 +24,7 @@ use camdeck_core::traits::AlarmEvent;
 use super::theme::{self, Palette};
 use super::zoom::TileZoom;
 use crate::detect::backend::Backend;
+use crate::detect::sentinel;
 use crate::detect::track::Tracks;
 use crate::detect::worker::{Detector, Limits, LoadError, ModelState, file_loader};
 use crate::detect::{Class, NormRect};
@@ -295,6 +297,10 @@ pub struct DetectUi {
     device: DetectDevice,
     /// The worker thread could not start; not retried until detection is switched off and on.
     spawn_failed: bool,
+    /// The GPU crash marker file (ADR-0030), learned from the settings at the first `poll`.
+    marker: Option<PathBuf>,
+    /// The device setting at the last `poll`, to notice the user changing it.
+    seen_device: Option<DetectDevice>,
     tracks: HashMap<DeviceId, Tracks>,
     throttle: Throttle,
     /// Seconds on a monotonic clock; replaceable so the time rules can be tested.
@@ -340,6 +346,8 @@ impl DetectUi {
             detector: None,
             device: DetectDevice::default(),
             spawn_failed: false,
+            marker: None,
+            seen_device: None,
             tracks: HashMap::new(),
             throttle: Throttle::default(),
             clock,
@@ -379,6 +387,24 @@ impl DetectUi {
         {
             tracing::debug!("detection worker still busy at exit; leaving it");
         }
+    }
+
+    /// Learns the marker file and, when the device setting differs from the one seen before,
+    /// removes the marker: the user asked for a new try, so a GPU that crashed the last run is
+    /// tried again. The first reading is only noted: a marker left by a crash must survive the
+    /// start.
+    fn note_settings(&mut self, state: &AppState) {
+        let path = &state.settings.detect_gpu_marker;
+        if self.marker.is_none() && !path.as_os_str().is_empty() {
+            self.marker = Some(path.clone());
+        }
+        let device = state.settings.detection.device;
+        if let (Some(before), Some(marker)) = (self.seen_device, &self.marker)
+            && before != device
+        {
+            sentinel::clear(marker);
+        }
+        self.seen_device = Some(device);
     }
 
     /// Stops the worker when the user picked another device, so the next frame starts one for
@@ -450,7 +476,7 @@ impl DetectUi {
         }
         self.sync_device(cfg);
         if self.detector.is_none() && !self.spawn_failed {
-            match Detector::spawn(file_loader(cfg.device)) {
+            match Detector::spawn(file_loader(cfg.device, self.marker.clone())) {
                 Ok(d) => {
                     self.device = cfg.device;
                     self.detector = Some(d);
@@ -485,6 +511,7 @@ impl DetectUi {
         let cfg = &state.settings.detection;
         let cameras = state.cameras.len();
         let now = self.now();
+        self.note_settings(state);
         if !active(cfg) {
             // The worker stops by itself (it is not joined) and frees the model when it ends.
             self.detector = None;
@@ -1370,6 +1397,24 @@ mod tests {
         assert_eq!(d.device, DetectDevice::Cpu);
         d.poll(&st);
         assert!(d.running());
+    }
+
+    /// ADR-0030: a marker left by a crash survives the start and the same setting, and goes when
+    /// the user picks another device.
+    #[test]
+    fn the_crash_marker_survives_a_start_and_goes_when_the_device_setting_changes() {
+        let clock = Clock::default();
+        let (mut d, mut st, _id) = motion_ui(&clock);
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("detect-gpu-loading.marker");
+        std::fs::write(&marker, b"x").unwrap();
+        st.settings.detect_gpu_marker = marker.clone();
+        d.poll(&st);
+        d.poll(&st);
+        assert!(marker.exists(), "the same setting keeps the marker");
+        st.settings.detection.device = DetectDevice::Gpu;
+        d.poll(&st);
+        assert!(!marker.exists(), "picking a device asks for a new try");
     }
 
     /// A UI whose worker is inside a slow model load (`load_ms`), with that load already begun.

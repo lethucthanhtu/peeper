@@ -9,6 +9,7 @@ pub mod backend;
 pub mod model;
 pub mod motion;
 pub mod preprocess;
+pub mod sentinel;
 pub mod track;
 pub mod winml;
 pub mod worker;

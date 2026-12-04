@@ -212,6 +212,8 @@ pub struct SettingsView {
     pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
+    /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
+    pub detect_gpu_marker: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -788,6 +790,7 @@ impl AppState {
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
                 snapshots_default: dir.snapshots_default(),
+                detect_gpu_marker: dir.detect_gpu_marker(),
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),

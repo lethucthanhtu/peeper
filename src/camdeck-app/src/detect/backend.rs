@@ -152,7 +152,7 @@ fn self_check(gpu: &mut dyn Infer, cpu: &mut dyn Infer, compare: bool) -> Result
 /// `None` when either run fails.
 fn time_both(gpu: &mut dyn Infer, cpu: &mut dyn Infer) -> Option<(Duration, Duration)> {
     let input = check_input();
-    let mut time = |m: &mut dyn Infer| {
+    let time = |m: &mut dyn Infer| {
         let t = Instant::now();
         m.run(&input).ok().map(|_| t.elapsed())
     };
@@ -343,7 +343,11 @@ mod tests {
         let (gpu, _) = Fake::slow(0.5, 20);
         let e = choose(DetectDevice::Gpu, cpu, || Ok(gpu));
         assert_eq!(e.backend(), Backend::Gpu);
-        assert_eq!(cpu_calls.load(Ordering::Relaxed), 0, "no timing in Gpu mode");
+        assert_eq!(
+            cpu_calls.load(Ordering::Relaxed),
+            0,
+            "no timing in Gpu mode"
+        );
     }
 
     #[test]

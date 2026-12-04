@@ -74,6 +74,12 @@ impl DataDir {
         self.root.join("snapshots")
     }
 
+    /// Exists while the GPU detection model loads, so a native crash there is noticed at the
+    /// next start (ADR-0030).
+    pub fn detect_gpu_marker(&self) -> PathBuf {
+        self.root.join("detect-gpu-loading.marker")
+    }
+
     /// Directory for toast notification images (one file per alarm).
     /// Files are named `{alarm_id}.jpg` or `{alarm_id}.png`.
     pub fn toast_cache(&self) -> PathBuf {
@@ -141,6 +147,10 @@ mod tests {
         assert_eq!(d.logs(), Path::new("E:\\x\\logs"));
         assert_eq!(d.bridge_data("fake"), Path::new("E:\\x\\bridges\\fake"));
         assert_eq!(d.snapshots_default(), Path::new("E:\\x\\snapshots"));
+        assert_eq!(
+            d.detect_gpu_marker(),
+            Path::new("E:\\x\\detect-gpu-loading.marker")
+        );
     }
 
     #[test]
