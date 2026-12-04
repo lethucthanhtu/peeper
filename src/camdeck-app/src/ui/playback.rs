@@ -84,17 +84,21 @@ pub struct PlaybackUiState {
 /// decoded frame. It moves only when frames arrive, so it never asks for a repaint itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayClock {
+    /// The playing range and its [`PlaybackState::open_gen`].
     range: Option<(i64, i64)>,
+    open_gen: u64,
     first: Option<f64>,
     last: f64,
 }
 
 impl PlayClock {
-    /// Starts over when another range plays.
-    pub fn on_range(&mut self, playing: Option<(i64, i64)>) {
-        if self.range != playing {
+    /// Starts over on every open, also of the same range (a resume or a skip back to a
+    /// recording's start reopens the range it was playing).
+    pub fn on_open(&mut self, pb: &PlaybackState) {
+        if (self.range, self.open_gen) != (pb.playing, pb.open_gen) {
             *self = Self {
-                range: playing,
+                range: pb.playing,
+                open_gen: pb.open_gen,
                 ..Self::default()
             };
         }
@@ -470,7 +474,7 @@ pub fn show(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let ctx = ui.ctx().clone();
-    mem.clock.on_range(pb.playing);
+    mem.clock.on_open(pb);
 
     let keys_free = !ctx.egui_wants_keyboard_input()
         && state.dialogs.open.is_none()
@@ -1932,6 +1936,7 @@ mod tests {
 
     #[test]
     fn a_click_on_cloud_only_time_explains_instead_of_playing() {
+            open_gen: 0,
         let day = DAY_SECS as f32;
         let p = pb(vec![(0, 3600)], vec![(1800, 7200)]);
         // 01:30 is cloud-only.
@@ -2221,7 +2226,7 @@ mod tests {
         let mut clock = PlayClock::default();
         assert_eq!(clock.position(&p), None);
         p.playing = Some((100, 200));
-        clock.on_range(p.playing);
+        clock.on_open(&p);
         // No frame yet: the start of the range.
         assert_eq!(clock.position(&p), Some(100));
         clock.on_frame(50.0);
@@ -2234,12 +2239,14 @@ mod tests {
         p.paused = Some(130);
         assert_eq!(clock.position(&p), Some(130));
         p.paused = None;
-        // A seek starts the count over; the same range again keeps it.
+        // A seek starts the count over; frames of the same open keep counting.
         p.playing = Some((150, 200));
-        clock.on_range(p.playing);
+        p.open_gen = 2;
+        clock.on_open(&p);
         assert_eq!(clock.position(&p), Some(150));
         clock.on_frame(600.0);
-        clock.on_range(p.playing);
+        p.open_gen = 1;
+        clock.on_open(&p);
         clock.on_frame(602.0);
         assert_eq!(clock.position(&p), Some(152));
         // A frame of no range counts for nothing.
@@ -2270,6 +2277,10 @@ mod tests {
         let mut p = pb(vec![(100, 200), (300, 400)], vec![]);
         let idle = play_bar(&p, false, None, true);
         assert_eq!(
+        // Reopening the same range starts over too.
+        p.open_gen = 3;
+        clock.on_open(&p);
+        assert_eq!(clock.position(&p), Some(150));
             idle,
             PlayBar {
                 toggle: false,
