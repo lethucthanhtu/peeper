@@ -1,0 +1,945 @@
+//! Scheduled PTZ presets: pure scheduler, preset-number resolution and editor view-model.
+//!
+//! No `egui` and no I/O live here so every rule (startup, DST, clock jumps, sleep/resume,
+//! same-minute collisions, editor validation) is unit-tested deterministically with a fake clock.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use camdeck_config::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime, Weekday};
+use camdeck_core::ids::{DeviceId, PresetId};
+use camdeck_core::sync::lock;
+use camdeck_core::traits::Preset;
+use time::{Date, OffsetDateTime, UtcOffset};
+
+/// Maximum lateness (in seconds) still accepted as "on time" for a scheduled boundary.
+///
+/// Boundaries crossed more than this long ago (for example while the computer slept or after a
+/// forward clock jump) are skipped and logged instead of firing a burst of moves.
+pub const MAX_LATENESS_SECS: i64 = 180;
+
+/// Maximum preset number accepted by the editor.
+pub const MAX_PRESET_NUMBER: u16 = 255;
+
+/// Synthetic [`camdeck_core::caps::EventKind::Other`] tag used for notification-centre
+/// entries reported when a scheduled preset move fails.
+pub const EVENT_KIND: &str = "preset_schedule";
+
+/// Injectable local clock used by the preset scheduler.
+pub trait Clock: Send + Sync {
+    fn now_local(&self) -> OffsetDateTime;
+}
+
+/// Real wall-clock source using the OS local timezone (falling back to UTC only if unavailable).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_local(&self) -> OffsetDateTime {
+        OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc())
+    }
+}
+
+/// Deterministic clock for unit and integration tests.
+#[derive(Debug)]
+pub struct FakeClock {
+    now: Mutex<OffsetDateTime>,
+}
+
+impl FakeClock {
+    pub fn new(start: OffsetDateTime) -> Self {
+        FakeClock {
+            now: Mutex::new(start),
+        }
+    }
+
+    pub fn set(&self, at: OffsetDateTime) {
+        *lock(&self.now) = at;
+    }
+
+    /// Advances the instant by `delta`, keeping the current UTC offset.
+    pub fn advance(&self, delta: Duration) {
+        let mut guard = lock(&self.now);
+        *guard += time::Duration::seconds(delta.as_secs() as i64)
+            + time::Duration::nanoseconds(i64::from(delta.subsec_nanos()));
+    }
+
+    /// Advances the UTC instant by `delta` and switches to `new_offset` (e.g. a DST transition).
+    pub fn advance_with_offset(&self, delta: Duration, new_offset: UtcOffset) {
+        let mut guard = lock(&self.now);
+        let next_utc = *guard
+            + time::Duration::seconds(delta.as_secs() as i64)
+            + time::Duration::nanoseconds(i64::from(delta.subsec_nanos()));
+        *guard = next_utc.to_offset(new_offset);
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_local(&self) -> OffsetDateTime {
+        *lock(&self.now)
+    }
+}
+
+/// One preset move that is due to fire now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuePreset {
+    pub device: DeviceId,
+    pub time: ScheduleTime,
+    pub preset: u16,
+}
+
+/// Why a crossed schedule boundary was skipped instead of moving the camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// Crossed more than [`MAX_LATENESS_SECS`] ago (sleep/resume or forward clock jump).
+    TooLate,
+    /// Local wall-clock minute did not exist due to a DST spring-forward jump.
+    DstSkipped,
+    /// A later minute for the same camera was also due in the same tick.
+    Superseded,
+}
+
+/// A crossed boundary that was intentionally skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedPreset {
+    pub device: DeviceId,
+    pub time: ScheduleTime,
+    pub preset: u16,
+    pub late_secs: i64,
+    pub reason: SkipReason,
+}
+
+/// Output of one scheduler tick.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TickOutcome {
+    pub due: Vec<DuePreset>,
+    pub skipped: Vec<SkippedPreset>,
+}
+
+/// Pure preset scheduler state.
+///
+/// Design rules:
+/// - **No retroactive moves at startup:** the first tick only records `last_tick`.
+/// - **Once per day per minute:** fired `(device, local_date, HH:MM)` keys are remembered so
+///   DST fall-back or backward clock jumps never double-fire.
+/// - **No bursts after sleep/resume:** boundaries older than [`MAX_LATENESS_SECS`] are skipped.
+/// - **DST spring-forward:** nonexistent skipped local minutes are skipped while real minutes
+///   after the jump fire normally.
+/// - **Same-minute collision:** when several enabled entries for a camera share `(day, HH:MM)`,
+///   the last-defined entry wins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PresetScheduler {
+    last_tick: Option<OffsetDateTime>,
+    fired: HashSet<(DeviceId, Date, ScheduleTime)>,
+}
+
+impl PresetScheduler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reads the current local time from `clock` and runs [`Self::tick`].
+    pub fn tick_clock(
+        &mut self,
+        clock: &dyn Clock,
+        schedules: &BTreeMap<String, CameraPresetSchedule>,
+    ) -> TickOutcome {
+        self.tick(clock.now_local(), schedules)
+    }
+
+    /// Drops remembered fired history for a removed camera.
+    pub fn forget(&mut self, device: &DeviceId) {
+        self.fired.retain(|(d, _, _)| d != device);
+    }
+
+    /// Advances the scheduler to `now` and returns every preset due to fire (plus any skipped).
+    pub fn tick(
+        &mut self,
+        now: OffsetDateTime,
+        schedules: &BTreeMap<String, CameraPresetSchedule>,
+    ) -> TickOutcome {
+        let Some(prev) = self.last_tick else {
+            self.last_tick = Some(now);
+            return TickOutcome::default();
+        };
+        self.last_tick = Some(now);
+        self.prune_fired(now.date());
+
+        let prev_local = local_naive_secs(prev);
+        let now_local = local_naive_secs(now);
+        if now_local <= prev_local {
+            // Same second, backward clock jump, or DST fall-back step.
+            return TickOutcome::default();
+        }
+
+        let prev_utc = prev.unix_timestamp();
+        let now_utc = now.unix_timestamp();
+        let prev_offset = i64::from(prev.offset().whole_seconds());
+        let now_offset = i64::from(now.offset().whole_seconds());
+        let utc_delta = now_utc - prev_utc;
+        let offset_delta = now_offset - prev_offset;
+        // Standard DST spring-forward transitions land on a 30-minute boundary (e.g. 02:00 -> 03:00).
+        // When `prev` was before the jump and `now` just crossed it, `[gap_start, gap_end)` is the
+        // exact nonexistent local wall-clock interval even if the tick stalled for > 60 s.
+        let dst_gap = if offset_delta > 0 {
+            let gap_end = now_local.div_euclid(1800) * 1800;
+            let gap_start = gap_end - offset_delta;
+            (gap_start >= prev_local && now_local - gap_end <= utc_delta.max(0))
+                .then_some((gap_start, gap_end))
+        } else {
+            None
+        };
+        let dates = candidate_dates(prev.date(), now.date());
+
+        let mut outcome = TickOutcome::default();
+        for (dev_str, sched) in schedules {
+            if !sched.enabled || sched.entries.is_empty() {
+                continue;
+            }
+            let device = DeviceId::new(dev_str.as_str());
+
+            // Collect last-defined enabled preset per (date, HH:MM) in chronological order.
+            let mut candidates: BTreeMap<(Date, ScheduleTime), u16> = BTreeMap::new();
+            for &date in &dates {
+                let wd = Weekday::from_time(date.weekday());
+                for entry in &sched.entries {
+                    if !entry.enabled || entry.preset == 0 || !entry.days.contains(&wd) {
+                        continue;
+                    }
+                    candidates.insert((date, entry.time), entry.preset);
+                }
+            }
+
+            let mut ready: Vec<(Date, ScheduleTime, u16, i64)> = Vec::new();
+            for ((date, time), preset) in candidates {
+                let Some(boundary) = boundary_naive_secs(date, time) else {
+                    continue;
+                };
+                if boundary <= prev_local || boundary > now_local {
+                    continue;
+                }
+                let late_secs = if offset_delta > 0 {
+                    if let Some((gap_start, gap_end)) = dst_gap {
+                        if boundary >= gap_start && boundary < gap_end {
+                            outcome.skipped.push(SkippedPreset {
+                                device: device.clone(),
+                                time,
+                                preset,
+                                late_secs: now_local - boundary,
+                                reason: SkipReason::DstSkipped,
+                            });
+                            continue;
+                        }
+                        let real_utc = if boundary < gap_start {
+                            boundary - prev_offset
+                        } else {
+                            boundary - now_offset
+                        };
+                        now_utc - real_utc
+                    } else {
+                        let real_utc = boundary - now_offset;
+                        if real_utc <= prev_utc {
+                            outcome.skipped.push(SkippedPreset {
+                                device: device.clone(),
+                                time,
+                                preset,
+                                late_secs: now_local - boundary,
+                                reason: SkipReason::DstSkipped,
+                            });
+                            continue;
+                        }
+                        now_utc - real_utc
+                    }
+                } else {
+                    now_local - boundary
+                };
+                if late_secs > MAX_LATENESS_SECS {
+                    outcome.skipped.push(SkippedPreset {
+                        device: device.clone(),
+                        time,
+                        preset,
+                        late_secs,
+                        reason: SkipReason::TooLate,
+                    });
+                    continue;
+                }
+                if self.fired.contains(&(device.clone(), date, time)) {
+                    continue;
+                }
+                ready.push((date, time, preset, late_secs));
+            }
+
+            if let Some((last_date, last_time, last_preset, _)) = ready.pop() {
+                for (date, time, preset, late_secs) in ready {
+                    self.fired.insert((device.clone(), date, time));
+                    outcome.skipped.push(SkippedPreset {
+                        device: device.clone(),
+                        time,
+                        preset,
+                        late_secs,
+                        reason: SkipReason::Superseded,
+                    });
+                }
+                self.fired.insert((device.clone(), last_date, last_time));
+                outcome.due.push(DuePreset {
+                    device,
+                    time: last_time,
+                    preset: last_preset,
+                });
+            }
+        }
+
+        outcome
+    }
+
+    /// Keeps fired records only within ±1 day of `today` so memory stays bounded while still
+    /// preventing double-fires across midnight or backward clock adjustments.
+    fn prune_fired(&mut self, today: Date) {
+        let min_keep = today.previous_day().unwrap_or(today);
+        let max_keep = today.next_day().unwrap_or(today);
+        self.fired
+            .retain(|(_, d, _)| *d >= min_keep && *d <= max_keep);
+    }
+}
+
+/// Resolves a 1-based preset number to a provider [`PresetId`]:
+/// 1. Exact token match against `known` (e.g. `"3"` even when `"2"` was deleted).
+/// 2. 1-based positional index in `known` only when the camera uses non-numeric/opaque tokens
+///    (so a deleted numeric preset `"2"` never silently aliases onto `"3"`).
+/// 3. Direct decimal token `PresetId::new(number.to_string())` when `known` is empty/unfetched
+///    or uses numeric tokens without `number`.
+pub fn resolve_preset_id(known: Option<&[Preset]>, number: u16) -> PresetId {
+    let decimal = number.to_string();
+    if let Some(list) = known {
+        if let Some(p) = list.iter().find(|p| p.id.as_str() == decimal) {
+            return p.id.clone();
+        }
+        let all_opaque =
+            !list.is_empty() && list.iter().all(|p| p.id.as_str().parse::<u16>().is_err());
+        if all_opaque
+            && let Some(idx) = usize::from(number).checked_sub(1)
+            && let Some(p) = list.get(idx)
+        {
+            return p.id.clone();
+        }
+    }
+    PresetId::new(decimal)
+}
+
+fn local_naive_secs(dt: OffsetDateTime) -> i64 {
+    dt.unix_timestamp() + i64::from(dt.offset().whole_seconds())
+}
+
+fn boundary_naive_secs(date: Date, time: ScheduleTime) -> Option<i64> {
+    date.with_hms(time.hour, time.minute, 0)
+        .ok()
+        .map(|dt| dt.assume_utc().unix_timestamp())
+}
+
+/// Bounded set of local dates to inspect between `prev_date` and `now_date`.
+fn candidate_dates(prev_date: Date, now_date: Date) -> Vec<Date> {
+    let span = (now_date - prev_date).whole_days();
+    if span <= 0 {
+        return vec![now_date];
+    }
+    if span <= 7 {
+        let mut out = Vec::with_capacity((span + 1) as usize);
+        let mut cur = prev_date;
+        loop {
+            out.push(cur);
+            if cur == now_date {
+                break;
+            }
+            match cur.next_day() {
+                Some(next) => cur = next,
+                None => break,
+            }
+        }
+        return out;
+    }
+    let mut out = vec![prev_date];
+    if let Some(prev_now) = now_date.previous_day()
+        && prev_now != prev_date
+    {
+        out.push(prev_now);
+    }
+    if now_date != prev_date {
+        out.push(now_date);
+    }
+    out
+}
+
+/// One editable row in the preset schedule editor view-model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorRow {
+    pub time_text: String,
+    /// Mon..Sun in [`Weekday::ALL`] order.
+    pub days: [bool; 7],
+    pub preset: u16,
+    pub enabled: bool,
+}
+
+impl EditorRow {
+    pub fn from_entry(entry: &PresetScheduleEntry) -> Self {
+        let mut days = [false; 7];
+        for (i, wd) in Weekday::ALL.iter().enumerate() {
+            days[i] = entry.days.contains(wd);
+        }
+        EditorRow {
+            time_text: entry.time.to_string(),
+            days,
+            preset: entry.preset.clamp(1, MAX_PRESET_NUMBER),
+            enabled: entry.enabled,
+        }
+    }
+
+    pub fn new_default() -> Self {
+        EditorRow {
+            time_text: "07:00".to_owned(),
+            days: [true; 7],
+            preset: 1,
+            enabled: true,
+        }
+    }
+
+    pub fn parsed_time(&self) -> Option<ScheduleTime> {
+        ScheduleTime::parse_input(&self.time_text)
+    }
+
+    pub fn has_any_day(&self) -> bool {
+        self.days.iter().any(|&on| on)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.parsed_time().is_some()
+            && self.preset >= 1
+            && self.preset <= MAX_PRESET_NUMBER
+            && self.has_any_day()
+    }
+
+    pub fn to_entry(&self) -> Option<PresetScheduleEntry> {
+        let time = self.parsed_time()?;
+        if self.preset == 0 || self.preset > MAX_PRESET_NUMBER || !self.has_any_day() {
+            return None;
+        }
+        let days: Vec<Weekday> = Weekday::ALL
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &wd)| self.days[i].then_some(wd))
+            .collect();
+        Some(PresetScheduleEntry {
+            time,
+            days,
+            preset: self.preset,
+            enabled: self.enabled,
+        })
+    }
+}
+
+/// Pure view-model for editing one camera's preset schedule.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScheduleEditorState {
+    pub device: Option<DeviceId>,
+    pub enabled: bool,
+    pub rows: Vec<EditorRow>,
+    pub focus_first: bool,
+}
+
+impl ScheduleEditorState {
+    pub fn load(&mut self, device: DeviceId, schedule: &CameraPresetSchedule) {
+        self.device = Some(device);
+        self.enabled = schedule.enabled;
+        self.rows = schedule.entries.iter().map(EditorRow::from_entry).collect();
+        self.focus_first = true;
+    }
+
+    pub fn clear(&mut self) {
+        self.device = None;
+        self.enabled = true;
+        self.rows.clear();
+        self.focus_first = false;
+    }
+
+    pub fn add_row(&mut self) {
+        self.rows.push(EditorRow::new_default());
+    }
+
+    pub fn remove_row(&mut self, index: usize) {
+        if index < self.rows.len() {
+            self.rows.remove(index);
+        }
+    }
+
+    pub fn toggle_day(&mut self, row: usize, day_index: usize) {
+        if let Some(r) = self.rows.get_mut(row)
+            && let Some(slot) = r.days.get_mut(day_index)
+        {
+            *slot = !*slot;
+        }
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.rows.iter().all(EditorRow::is_valid)
+    }
+
+    pub fn to_schedule(&self) -> Option<CameraPresetSchedule> {
+        let mut entries = Vec::with_capacity(self.rows.len());
+        for row in &self.rows {
+            entries.push(row.to_entry()?);
+        }
+        Some(CameraPresetSchedule {
+            enabled: self.enabled,
+            entries,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::datetime;
+
+    fn entry(hour: u8, minute: u8, preset: u16) -> PresetScheduleEntry {
+        PresetScheduleEntry {
+            time: ScheduleTime::new(hour, minute).unwrap(),
+            days: Weekday::ALL.to_vec(),
+            preset,
+            enabled: true,
+        }
+    }
+
+    fn schedules_for(
+        id: &str,
+        enabled: bool,
+        entries: Vec<PresetScheduleEntry>,
+    ) -> BTreeMap<String, CameraPresetSchedule> {
+        let mut map = BTreeMap::new();
+        map.insert(id.to_owned(), CameraPresetSchedule { enabled, entries });
+        map
+    }
+
+    #[test]
+    fn startup_does_not_fire_retroactively() {
+        // 2026-12-04 is Friday.
+        let clock = FakeClock::new(datetime!(2026-12-04 10:00:00 +07:00));
+        let mut sched = PresetScheduler::new();
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(7, 0, 1), entry(10, 0, 2), entry(17, 0, 3)],
+        );
+
+        // First tick at 10:00:00 must not fire 07:00 OR 10:00.
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(
+            out.due.is_empty(),
+            "no retroactive move at startup: {out:?}"
+        );
+        assert!(out.skipped.is_empty());
+
+        // Subsequent tick in the same minute must also not fire.
+        clock.advance(Duration::from_secs(10));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty());
+    }
+
+    #[test]
+    fn fires_once_per_day_at_boundary() {
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let mut sched = PresetScheduler::new();
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1), entry(17, 0, 3)]);
+
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Cross 07:00:00.
+        clock.advance(Duration::from_secs(6)); // 07:00:01
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(
+            out.due,
+            vec![DuePreset {
+                device: DeviceId::lan("cam1"),
+                time: ScheduleTime::new(7, 0).unwrap(),
+                preset: 1,
+            }]
+        );
+
+        // Staying in 07:00 does not fire again.
+        clock.advance(Duration::from_secs(5));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Advance to 16:59:58, then cross 17:00:00.
+        clock.set(datetime!(2026-12-04 16:59:58 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.advance(Duration::from_secs(5)); // 17:00:03
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(
+            out.due,
+            vec![DuePreset {
+                device: DeviceId::lan("cam1"),
+                time: ScheduleTime::new(17, 0).unwrap(),
+                preset: 3,
+            }]
+        );
+
+        // Next day at 07:00 fires again.
+        clock.set(datetime!(2026-12-05 06:59:55 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.advance(Duration::from_secs(6)); // 07:00:01
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 1);
+    }
+
+    #[test]
+    fn respects_days_of_week_and_enable_flags() {
+        // 2026-12-04 is Friday, 2026-12-05 is Saturday.
+        let mut fri_only = entry(7, 0, 1);
+        fri_only.days = vec![Weekday::Fri];
+        let mut disabled = entry(7, 5, 2);
+        disabled.enabled = false;
+        let mut sat_only = entry(7, 0, 4);
+        sat_only.days = vec![Weekday::Sat];
+
+        let cfg = schedules_for("lan:cam1", true, vec![fri_only, disabled, sat_only]);
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        // Friday 07:00 -> fires preset 1 (not sat_only preset 4).
+        clock.advance(Duration::from_secs(10));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 1);
+
+        // Friday 07:05 -> disabled entry does not fire.
+        clock.set(datetime!(2026-12-04 07:04:55 +07:00));
+        sched.tick_clock(&clock, &cfg);
+        clock.advance(Duration::from_secs(10));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Master enable = false disables everything on Saturday.
+        let mut cfg_off = cfg.clone();
+        cfg_off.get_mut("lan:cam1").unwrap().enabled = false;
+        clock.set(datetime!(2026-12-05 06:59:55 +07:00));
+        sched.tick_clock(&clock, &cfg_off);
+        clock.advance(Duration::from_secs(10));
+        assert!(sched.tick_clock(&clock, &cfg_off).due.is_empty());
+
+        // Re-enable master before Saturday 07:00 (fresh clock tick): fires preset 4.
+        let mut sched2 = PresetScheduler::new();
+        clock.set(datetime!(2026-12-05 06:59:55 +07:00));
+        sched2.tick_clock(&clock, &cfg);
+        clock.advance(Duration::from_secs(10));
+        let out = sched2.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 4);
+    }
+
+    #[test]
+    fn same_minute_collision_last_defined_enabled_wins() {
+        let mut disabled_last = entry(7, 0, 9);
+        disabled_last.enabled = false;
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(7, 0, 1), entry(7, 0, 3), disabled_last],
+        );
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        clock.advance(Duration::from_secs(10)); // 07:00:05
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(
+            out.due,
+            vec![DuePreset {
+                device: DeviceId::lan("cam1"),
+                time: ScheduleTime::new(7, 0).unwrap(),
+                preset: 3,
+            }]
+        );
+    }
+
+    #[test]
+    fn dst_fall_back_does_not_double_fire() {
+        // US Eastern fall-back: 2026-11-01 01:59:59 -04:00 -> 01:00:00 -05:00.
+        let cfg = schedules_for("lan:cam1", true, vec![entry(1, 30, 2)]);
+        let clock = FakeClock::new(datetime!(2026-11-01 01:29:55 -04:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        // First 01:30 (EDT) fires once.
+        clock.advance(Duration::from_secs(10)); // 01:30:05 -04:00
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 2);
+
+        // Reach 01:59:59 -04:00, then fall back 1h to 01:00:00 -05:00.
+        clock.set(datetime!(2026-11-01 01:59:59 -04:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.advance_with_offset(
+            Duration::from_secs(1),
+            UtcOffset::from_hms(-5, 0, 0).unwrap(),
+        );
+        assert_eq!(clock.now_local(), datetime!(2026-11-01 01:00:00 -05:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Second 01:30 (EST) must NOT double-fire.
+        clock.set(datetime!(2026-11-01 01:29:55 -05:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.advance(Duration::from_secs(10)); // 01:30:05 -05:00
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+    }
+
+    #[test]
+    fn dst_spring_forward_skips_nonexistent_gap_and_fires_real_minute() {
+        // US Eastern spring-forward: 2026-03-08 01:59:59 -05:00 -> 03:00:00 -04:00.
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(2, 30, 1), entry(2, 59, 2), entry(3, 0, 3)],
+        );
+        let clock = FakeClock::new(datetime!(2026-03-08 01:59:59 -05:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        clock.advance_with_offset(
+            Duration::from_secs(1),
+            UtcOffset::from_hms(-4, 0, 0).unwrap(),
+        );
+        assert_eq!(clock.now_local(), datetime!(2026-03-08 03:00:00 -04:00));
+
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(
+            out.due,
+            vec![DuePreset {
+                device: DeviceId::lan("cam1"),
+                time: ScheduleTime::new(3, 0).unwrap(),
+                preset: 3,
+            }]
+        );
+        assert_eq!(out.skipped.len(), 2);
+        assert!(
+            out.skipped
+                .iter()
+                .all(|s| s.reason == SkipReason::DstSkipped)
+        );
+    }
+
+    #[test]
+    fn dst_spring_forward_stalled_tick_still_skips_gap_and_measures_real_lateness() {
+        // Stalled 150 s tick across spring-forward: 01:58:00 -05:00 -> 03:00:30 -04:00.
+        // 01:59 was 90 s ago (real), 02:59 never existed (DstSkipped), 03:00 was 30 s ago (real).
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(1, 59, 1), entry(2, 59, 2), entry(3, 0, 3)],
+        );
+        let clock = FakeClock::new(datetime!(2026-03-08 01:58:00 -05:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        clock.advance_with_offset(
+            Duration::from_secs(150),
+            UtcOffset::from_hms(-4, 0, 0).unwrap(),
+        );
+        assert_eq!(clock.now_local(), datetime!(2026-03-08 03:00:30 -04:00));
+
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(
+            out.due,
+            vec![DuePreset {
+                device: DeviceId::lan("cam1"),
+                time: ScheduleTime::new(3, 0).unwrap(),
+                preset: 3,
+            }]
+        );
+        assert!(
+            out.skipped
+                .iter()
+                .any(|s| s.preset == 2 && s.reason == SkipReason::DstSkipped),
+            "02:59 must be DstSkipped: {:?}",
+            out.skipped
+        );
+        assert!(
+            out.skipped
+                .iter()
+                .any(|s| s.preset == 1 && s.reason == SkipReason::Superseded),
+            "01:59 was real and superseded by 03:00: {:?}",
+            out.skipped
+        );
+
+        // When only 01:59 and 02:59 are scheduled, 01:59 fires and 02:59 is DstSkipped.
+        let cfg_before = schedules_for("lan:cam1", true, vec![entry(1, 59, 1), entry(2, 59, 2)]);
+        let clock2 = FakeClock::new(datetime!(2026-03-08 01:58:00 -05:00));
+        let mut sched2 = PresetScheduler::new();
+        sched2.tick_clock(&clock2, &cfg_before);
+        clock2.advance_with_offset(
+            Duration::from_secs(150),
+            UtcOffset::from_hms(-4, 0, 0).unwrap(),
+        );
+        let out2 = sched2.tick_clock(&clock2, &cfg_before);
+        assert_eq!(out2.due.len(), 1);
+        assert_eq!(out2.due[0].preset, 1);
+        assert_eq!(out2.skipped.len(), 1);
+        assert_eq!(out2.skipped[0].preset, 2);
+        assert_eq!(out2.skipped[0].reason, SkipReason::DstSkipped);
+    }
+
+    #[test]
+    fn backward_clock_jump_does_not_double_fire() {
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1)]);
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:55 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        clock.advance(Duration::from_secs(10)); // 07:00:05
+        assert_eq!(sched.tick_clock(&clock, &cfg).due.len(), 1);
+
+        // NTP/manual clock jump backward by 5 minutes.
+        clock.set(datetime!(2026-12-04 06:55:05 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+
+        // Passing 07:00 again must not double-fire.
+        clock.set(datetime!(2026-12-04 06:59:55 +07:00));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+        clock.advance(Duration::from_secs(10));
+        assert!(sched.tick_clock(&clock, &cfg).due.is_empty());
+    }
+
+    #[test]
+    fn sleep_resume_skips_late_entries_without_burst() {
+        let cfg = schedules_for(
+            "lan:cam1",
+            true,
+            vec![entry(7, 0, 1), entry(7, 15, 2), entry(7, 30, 3)],
+        );
+        let clock = FakeClock::new(datetime!(2026-12-04 06:55:00 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        // Sleep until 07:40:00 (45 minutes later): all three missed by >= 10 min > 3 min.
+        clock.set(datetime!(2026-12-04 07:40:00 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert!(out.due.is_empty(), "no burst after sleep/resume: {out:?}");
+        assert_eq!(out.skipped.len(), 3);
+        assert!(out.skipped.iter().all(|s| s.reason == SkipReason::TooLate));
+    }
+
+    #[test]
+    fn short_delay_within_tolerance_still_fires_and_supersedes_earlier_in_same_tick() {
+        let cfg = schedules_for("lan:cam1", true, vec![entry(7, 0, 1), entry(7, 1, 2)]);
+        let clock = FakeClock::new(datetime!(2026-12-04 06:59:50 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        // 2-minute UI stall crossing both 07:00 (110s late) and 07:01 (50s late):
+        // 07:01 fires and 07:00 is superseded so the motor never gets conflicting commands.
+        clock.set(datetime!(2026-12-04 07:01:50 +07:00));
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 2);
+        assert_eq!(out.skipped.len(), 1);
+        assert_eq!(out.skipped[0].reason, SkipReason::Superseded);
+        assert_eq!(out.skipped[0].preset, 1);
+    }
+
+    #[test]
+    fn midnight_rollover_uses_new_day_weekday() {
+        // Friday 23:59:55 -> Saturday 00:00:05.
+        let mut sat = entry(0, 0, 4);
+        sat.days = vec![Weekday::Sat];
+        let mut fri = entry(0, 0, 2);
+        fri.days = vec![Weekday::Fri];
+
+        let cfg = schedules_for("lan:cam1", true, vec![fri, sat]);
+        let clock = FakeClock::new(datetime!(2026-12-04 23:59:55 +07:00));
+        let mut sched = PresetScheduler::new();
+        sched.tick_clock(&clock, &cfg);
+
+        clock.advance(Duration::from_secs(10)); // Saturday 00:00:05
+        let out = sched.tick_clock(&clock, &cfg);
+        assert_eq!(out.due.len(), 1);
+        assert_eq!(out.due[0].preset, 4);
+    }
+
+    #[test]
+    fn resolve_preset_id_prefers_exact_token_then_index_then_decimal() {
+        let numeric = vec![
+            Preset {
+                id: PresetId::new("1"),
+                name: "Gate".into(),
+            },
+            Preset {
+                id: PresetId::new("3"),
+                name: "Yard".into(),
+            },
+        ];
+        assert_eq!(resolve_preset_id(Some(&numeric), 3), PresetId::new("3"));
+        assert_eq!(resolve_preset_id(Some(&numeric), 1), PresetId::new("1"));
+        // Missing numeric preset #2 must NOT silently alias onto positional index 1 ("3").
+        assert_eq!(resolve_preset_id(Some(&numeric), 2), PresetId::new("2"));
+
+        let opaque = vec![
+            Preset {
+                id: PresetId::new("home-tok"),
+                name: "Home".into(),
+            },
+            Preset {
+                id: PresetId::new("drive-tok"),
+                name: "Driveway".into(),
+            },
+        ];
+        assert_eq!(
+            resolve_preset_id(Some(&opaque), 2),
+            PresetId::new("drive-tok")
+        );
+
+        assert_eq!(resolve_preset_id(None, 5), PresetId::new("5"));
+    }
+
+    #[test]
+    fn editor_view_model_add_remove_validate_and_convert() {
+        let mut ed = ScheduleEditorState::default();
+        ed.load(DeviceId::lan("cam1"), &CameraPresetSchedule::default());
+        assert!(ed.enabled);
+        assert!(ed.rows.is_empty());
+        assert!(ed.can_save());
+
+        ed.add_row();
+        assert_eq!(ed.rows.len(), 1);
+        assert!(ed.can_save());
+
+        // Invalid time blocks save.
+        ed.rows[0].time_text = "99:00".into();
+        assert!(!ed.can_save());
+        assert!(ed.to_schedule().is_none());
+
+        // Relaxed single-digit hour is normalized to HH:MM.
+        ed.rows[0].time_text = "7:05".into();
+        ed.rows[0].preset = 3;
+        assert!(ed.can_save());
+        let saved = ed.to_schedule().unwrap();
+        assert_eq!(saved.entries.len(), 1);
+        assert_eq!(saved.entries[0].time, ScheduleTime::new(7, 5).unwrap());
+        assert_eq!(saved.entries[0].preset, 3);
+        assert_eq!(saved.entries[0].days, Weekday::ALL.to_vec());
+
+        // Clearing all days blocks save.
+        for d in 0..7 {
+            ed.toggle_day(0, d);
+        }
+        assert!(!ed.can_save());
+        ed.toggle_day(0, 0); // Monday back on
+        assert!(ed.can_save());
+        let saved = ed.to_schedule().unwrap();
+        assert_eq!(saved.entries[0].days, vec![Weekday::Mon]);
+
+        // Removing the row returns to an empty valid schedule.
+        ed.remove_row(0);
+        assert!(ed.rows.is_empty());
+        assert!(ed.can_save());
+        assert!(ed.to_schedule().unwrap().entries.is_empty());
+    }
+}
