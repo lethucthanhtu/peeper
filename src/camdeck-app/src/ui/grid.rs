@@ -268,6 +268,17 @@ pub(crate) fn hidden_bridge_cameras(state: &AppState, tiles: &dyn TileSource) ->
         .collect()
 }
 
+/// Esc leaves fullscreen, unless a popup or dialog or a text field takes the key first.
+fn escape_fullscreen(ctx: &egui::Context, state: &AppState, popup_was_open: bool) -> Option<Msg> {
+    let fs = state.fullscreen?;
+    (!popup_was_open
+        && !egui::Popup::is_any_open(ctx)
+        && state.dialogs.open.is_none()
+        && !ctx.egui_wants_keyboard_input()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+    .then_some(Msg::ToggleFullscreen(fs))
+}
+
 pub fn show_with(
     ui: &mut egui::Ui,
     frame: &mut eframe::Frame,
@@ -351,15 +362,7 @@ pub fn show_with(
         .find(|(slot, _)| sel.is_some() && filled(*slot) == sel)
         .map(|(slot, _)| *slot);
     let keyboard_slot = super::ptz::keyboard_target(hovered_slot, selected_slot);
-    if let Some(fs) = state.fullscreen
-        && !popup_was_open
-        && !egui::Popup::is_any_open(&ctx)
-        && state.dialogs.open.is_none()
-        && !ctx.egui_wants_keyboard_input()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-    {
-        msgs.push(Msg::ToggleFullscreen(fs));
-    }
+    msgs.extend(escape_fullscreen(&ctx, state, popup_was_open));
     let assignable: Vec<&CameraView> = state
         .cameras
         .iter()
@@ -731,6 +734,47 @@ pub(crate) mod tests {
             ],
             ..egui::RawInput::default()
         }
+    }
+
+    fn esc() -> egui::RawInput {
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        }
+    }
+
+    #[test]
+    fn esc_leaves_fullscreen_unless_a_popup_holds_it() {
+        let (a, b) = (dev(0), dev(1));
+        let mut state = crate::ui::shell::tests::state_with(&[(&a, "Gate"), (&b, "Shed")], false);
+        crate::state::update(&mut state, Msg::ToggleFullscreen(1));
+        assert_eq!(state.fullscreen, Some(1));
+        let ctx = egui::Context::default();
+        let mut got = None;
+        theme::run_headless(&ctx, esc(), |ui| {
+            got = escape_fullscreen(ui.ctx(), &state, false);
+        });
+        assert!(matches!(got, Some(Msg::ToggleFullscreen(1))), "{got:?}");
+        crate::state::update(&mut state, got.take().unwrap());
+        assert_eq!(state.fullscreen, None, "Esc is back to the grid");
+
+        // A popup that was open takes the key; so does a grid with nothing fullscreen.
+        crate::state::update(&mut state, Msg::ToggleFullscreen(1));
+        theme::run_headless(&ctx, esc(), |ui| {
+            got = escape_fullscreen(ui.ctx(), &state, true);
+        });
+        assert!(got.is_none(), "{got:?}");
+        crate::state::update(&mut state, Msg::ToggleFullscreen(1));
+        theme::run_headless(&ctx, esc(), |ui| {
+            got = escape_fullscreen(ui.ctx(), &state, false);
+        });
+        assert!(got.is_none(), "{got:?}");
     }
 
     #[test]

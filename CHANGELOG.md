@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   header shows its count right after the name.
 
 ### Fixed
+- Fullscreen no longer repaints every frame while idle: it asks for one repaint when the bars
+  are due to hide, and none while the pointer or focus holds them (the clock still ticks).
+- The "Waking up" bar on a sleeping camera repaints ten times a second instead of every frame.
+- Ctrl+E and Ctrl+K do nothing while a text field has the keyboard, so typing "e" or "k" with
+  Ctrl in the camera search no longer flips Eco or moves the focus.
+- A group of one camera reads "1 camera" instead of "1 cameras".
+- Group names that differ only in case now join into one group when the config loads, spelled
+  the way they first appear.
+- The Eco leaf outline is worked out once and reused instead of on every frame.
 - A camera in the list showed "Offline" while its tile said "Connecting"; the list now reads the
   same live state as the tile.
 

@@ -29,8 +29,10 @@ the mockup" for the rest.
    - **Fullscreen** opens the selected camera's tile (or the first filled one) and closes
      fullscreen when it is open.
 2. **Shortcuts.** Ctrl+E flips Eco and Ctrl+K opens the camera list and puts the focus in its
-   search. Both are quiet while a dialog is open. The gamepad gets no Eco binding: the right
-   stick press stays unbound, so a stray press while zooming cannot change the stream quality.
+   search. Both are quiet while a dialog is open or a text field has the keyboard, so typing
+   stays typing. The gamepad gets no Eco binding. The right stick press was never bound to
+   anything and stays unbound, so a stray press while zooming cannot change the stream quality.
+   (Commit ae819ba says it removed a right-stick Eco binding; no such binding ever existed.)
 3. **Rail and list.** The rail opens with a 34 px house mark (radius 9), which is decoration and
    not a Tab stop. The list has a "Your home" title, a `Ctrl K` key cap in the search and a
    full-width **Add camera** button under a line at the bottom, as in the mockup's `.sf` footer.

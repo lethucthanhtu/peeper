@@ -749,6 +749,7 @@ define_keys! {
     GroupNote,
     ListSetGroup,
     ListGroupA11y,
+    ListGroupA11yOne,
     ListGroupOpen,
     ListGroupClosed,
     FsBack,
@@ -1315,12 +1316,25 @@ pub fn record_select_tile() -> &'static str {
 /// The screen reader name of a camera group header in the list: its name, how many cameras it
 /// holds and whether it is open.
 pub fn list_group_a11y(name: &str, count: usize, open: bool) -> String {
-    let state = t(if open {
-        Key::ListGroupOpen
+    list_group_a11y_in(current(), name, count, open)
+}
+
+/// [`list_group_a11y`] in a specific language; one camera reads in the singular.
+pub fn list_group_a11y_in(lang: Lang, name: &str, count: usize, open: bool) -> String {
+    let state = tr(
+        lang,
+        if open {
+            Key::ListGroupOpen
+        } else {
+            Key::ListGroupClosed
+        },
+    );
+    let key = if count == 1 {
+        Key::ListGroupA11yOne
     } else {
-        Key::ListGroupClosed
-    });
-    t(Key::ListGroupA11y)
+        Key::ListGroupA11y
+    };
+    tr(lang, key)
         .replace("{name}", name)
         .replace("{n}", &count.to_string())
         .replace("{state}", state)
@@ -2125,6 +2139,19 @@ mod tests {
                 "{lang:?} weekday labels collide: {labels:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_group_of_one_camera_reads_in_the_singular() {
+        assert_eq!(
+            list_group_a11y_in(Lang::En, "Yard", 1, true),
+            "Group Yard, 1 camera, expanded"
+        );
+        assert_eq!(
+            list_group_a11y_in(Lang::En, "Yard", 2, true),
+            "Group Yard, 2 cameras, expanded"
+        );
+        assert!(list_group_a11y_in(Lang::Vi, "Yard", 1, false).contains("1 camera"));
     }
 
     #[test]

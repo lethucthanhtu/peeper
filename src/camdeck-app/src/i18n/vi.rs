@@ -696,6 +696,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::GroupPick => "Chọn nhóm có sẵn",
         Key::GroupNote => "Để trống để bỏ nhóm.",
         Key::ListSetGroup => "Đặt nhóm…",
+        Key::ListGroupA11yOne => "Nhóm {name}, 1 camera, {state}",
         Key::ListGroupA11y => "Nhóm {name}, {n} camera, {state}",
         Key::ListGroupOpen => "đang mở",
         Key::ListGroupClosed => "đang thu gọn",

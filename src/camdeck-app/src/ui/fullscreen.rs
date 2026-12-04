@@ -86,6 +86,14 @@ impl FullscreenMemory {
     pub fn hides_in(&self, now: f64) -> f64 {
         (self.last_activity + HIDE_AFTER_SECS - now).max(0.0)
     }
+
+    /// When to repaint so the bars hide on time: once, at the hide deadline, while they show
+    /// and are not pinned. `None` while pinned or already hidden; pointer and key events wake
+    /// the app on their own, so nothing needs to tick then.
+    pub fn repaint_in(&self, now: f64, pinned: bool) -> Option<f64> {
+        let left = self.hides_in(now);
+        (!pinned && left > 0.0).then_some(left)
+    }
 }
 
 /// The bars show while the last activity is less than [`HIDE_AFTER_SECS`] old or they are
@@ -225,14 +233,15 @@ pub fn show(
         .memory(|m| m.focused())
         .and_then(|f| ctx.read_response(f))
         .is_some_and(|r| parts.top.intersects(r.rect) || parts.bottom.intersects(r.rect));
-    let shown = mem.shown(now, on_bar || focus_in_bar);
+    let pinned = on_bar || focus_in_bar;
+    let shown = mem.shown(now, pinned);
     let opacity = ctx.animate_bool_with_time(
         ui.scope_id().with("camdeck.fullscreen.chrome"),
         shown,
         FADE_SECS,
     );
-    if shown {
-        ctx.request_repaint_after(Duration::from_secs_f64(mem.hides_in(now).max(0.05)));
+    if let Some(secs) = mem.repaint_in(now, pinned) {
+        ctx.request_repaint_after(Duration::from_secs_f64(secs));
     }
     if opacity <= 0.0 {
         return msgs;
@@ -630,6 +639,19 @@ mod tests {
     }
 
     #[test]
+    fn a_repaint_is_asked_for_only_at_the_hide_deadline_and_never_while_pinned() {
+        let mut m = FullscreenMemory::default();
+        m.wake(10.0);
+        let left = m
+            .repaint_in(11.0, false)
+            .expect("one repaint to hide the bars");
+        assert!((left - 2.0).abs() < 1e-9, "{left}");
+        assert_eq!(m.repaint_in(11.0, true), None, "pinned bars do not change");
+        assert_eq!(m.repaint_in(20.0, true), None, "not even past the deadline");
+        assert_eq!(m.repaint_in(13.0, false), None, "already hidden");
+    }
+
+    #[test]
     fn opening_or_switching_shows_the_bars_and_drops_the_talk_hold() {
         let mut m = FullscreenMemory::default();
         m.track(Some(2), 50.0);
@@ -864,6 +886,89 @@ mod tests {
             (r.center().y - bottom.center().y).abs() < 1.0,
             "centred like the tool bar: {r:?} in {bottom:?}"
         );
+    }
+
+    #[test]
+    fn a_bar_pinned_past_the_deadline_ticks_only_for_the_clock() {
+        let a = dev(0);
+        let state = super::super::shell::tests::state_with(&[(&a, "Gate")], false);
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        let p = parts(area);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = FullscreenMemory::default();
+        let on_bar = egui::pos2(p.top.center().x, p.top.center().y);
+        let mut delay = Duration::ZERO;
+        // The pointer rests on the top bar long past the hide deadline.
+        for (time, events) in [
+            (0.0, vec![egui::Event::PointerMoved(on_bar)]),
+            (10.0, Vec::new()),
+            (10.1, Vec::new()),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let top = TopInfo {
+                    slot: 0,
+                    name: "Gate",
+                    state: TileState::Live,
+                    resolution: None,
+                    recording: None,
+                };
+                let tool = ToolInfo {
+                    id: &a,
+                    can_talk: false,
+                    speaker: SpeakerButton::Hidden,
+                    presets: false,
+                };
+                let _ = show(ui, &state, p, &top, &tool, &[], &mut mem);
+            });
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert_eq!(
+            delay,
+            Duration::from_millis(500),
+            "only the clock's half-second tick, no fast loop"
+        );
+    }
+
+    #[test]
+    fn clicking_a_filmstrip_thumbnail_shows_that_camera() {
+        let (a, b) = (dev(0), dev(1));
+        let mut state =
+            super::super::shell::tests::state_with(&[(&a, "Gate"), (&b, "Shed")], false);
+        crate::state::update(&mut state, Msg::ToggleFullscreen(1));
+        assert_eq!(state.fullscreen, Some(1));
+        let thumbs = vec![Thumb {
+            slot: 0,
+            id: a.clone(),
+            name: "Gate".into(),
+            tone: tile::Tone::Offline,
+            texture: None,
+        }];
+        let (_, nodes) = render_nodes(&state, &b, None, &thumbs);
+        let film = format!("{}: Gate", i18n::t(Key::FsOthers));
+        let at = nodes
+            .iter()
+            .find(|(l, _)| *l == film)
+            .and_then(|(_, r)| *r)
+            .expect("the thumbnail has bounds")
+            .center();
+        let (msgs, _) = render(&state, &b, Some(at), &thumbs);
+        let mut switched = false;
+        for m in msgs {
+            if matches!(m, Msg::ToggleFullscreen(0)) {
+                switched = true;
+                crate::state::update(&mut state, m);
+            }
+        }
+        assert!(switched, "the click asks for slot 0");
+        assert_eq!(state.fullscreen, Some(0), "Gate is now the shown camera");
     }
 
     #[test]

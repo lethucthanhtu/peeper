@@ -118,7 +118,6 @@ impl Tone {
     }
 }
 
-/// The status dot of a tile or a sidebar row.
 /// The freshest view of a camera: the live session's own view, else the last one the app
 /// state holds. The grid, the fullscreen bars and the camera list all read it, so they always
 /// show the same state.
@@ -130,6 +129,7 @@ pub fn view_now(
     tiles.view(id).or_else(|| state.tiles.get(id).cloned())
 }
 
+/// The status dot of a tile or a sidebar row.
 pub fn status_tone(view: Option<&TileView>) -> Tone {
     let Some(v) = view else {
         return Tone::Offline;
@@ -1282,8 +1282,13 @@ fn waking_bar(ui: &mut egui::Ui, card_w: f32) {
         egui::pos2(track.left() + span.1 * w, track.bottom()),
     );
     ui.painter().rect_filled(bar, r, color::TEXT);
-    ui.ctx().request_repaint();
+    // Ten steps a second are enough for the bar; a repaint every frame would keep the whole
+    // app at full frame rate while a camera sleeps, which Eco is there to avoid.
+    ui.ctx().request_repaint_after(WAKING_REPAINT);
 }
+
+/// How often the waking bar moves on.
+const WAKING_REPAINT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The part of the waking track the bar covers at time `t` (seconds), as fractions 0..=1. The bar
 /// is 36 % long and crosses the track every 1.6 s.
@@ -2082,6 +2087,21 @@ mod tests {
             waking_bar_span(1.6),
             "one sweep every 1.6 s"
         );
+    }
+
+    #[test]
+    fn the_waking_bar_repaints_ten_times_a_second_not_every_frame() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        // A new context repaints at once for its first frames while it settles; later frames
+        // show the bar's own pace.
+        let mut delay = std::time::Duration::ZERO;
+        for _ in 0..5 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| waking_bar(ui, 300.0));
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert_eq!(delay, WAKING_REPAINT);
     }
 
     #[test]

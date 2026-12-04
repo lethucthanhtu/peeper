@@ -92,7 +92,7 @@ pub fn list_entries(
 
 /// Global shortcuts of the main window (ADR-0035): Ctrl+E turns Eco mode on or off, Ctrl+K opens
 /// the camera list and puts the cursor in its search. They stay quiet while a dialog is open, so
-/// they never act behind it.
+/// they never act behind it, and while a text field has the keyboard, so typing stays typing.
 pub fn shortcuts(
     ctx: &egui::Context,
     state: &AppState,
@@ -100,7 +100,7 @@ pub fn shortcuts(
     ls: &mut ListState,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    if state.dialogs.open.is_some() {
+    if state.dialogs.open.is_some() || ctx.egui_wants_keyboard_input() {
         return msgs;
     }
     let eco = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
@@ -2168,6 +2168,37 @@ pub(crate) mod tests {
         assert!(got.borrow().is_empty());
         assert!(!*open.borrow());
         assert!(!ls.borrow().focus_search);
+    }
+
+    #[test]
+    fn ctrl_e_typed_in_the_search_box_leaves_eco_alone() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, listed, open, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+            RefCell::new(true),
+            RefCell::new(Vec::new()),
+        );
+        let mut list = list_run(&st, &sel, &ls, &listed);
+        let mut run = |ui: &mut egui::Ui| {
+            let msgs = shortcuts(ui.ctx(), &st, &mut open.borrow_mut(), &mut ls.borrow_mut());
+            got.borrow_mut().extend(msgs);
+            list(ui);
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        ls.borrow_mut().focus_search = true;
+        d.settle(&mut run);
+        assert!(d.focused_rect().is_some(), "the search box has the focus");
+        chord(&d, egui::Key::E, &mut run);
+        chord(&d, egui::Key::K, &mut run);
+        assert!(got.borrow().is_empty(), "{:?}", got.borrow());
+        assert!(
+            !ls.borrow().focus_search,
+            "no new search request while typing"
+        );
     }
 
     #[test]

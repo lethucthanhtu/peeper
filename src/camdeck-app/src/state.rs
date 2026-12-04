@@ -67,6 +67,28 @@ pub fn clean_group(raw: &str) -> Option<String> {
     (!g.is_empty()).then_some(g)
 }
 
+/// The group of each camera as loaded from the config. Names that differ only in
+/// case join one group, spelt the way the first camera in config order spells it.
+fn load_groups(cameras: &[CameraConfig]) -> HashMap<DeviceId, String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut groups = HashMap::new();
+    for c in cameras {
+        let Some(g) = clean_group(&c.group) else {
+            continue;
+        };
+        let low = g.to_lowercase();
+        let name = match seen.iter().find(|s| s.to_lowercase() == low) {
+            Some(first) => first.clone(),
+            None => {
+                seen.push(g.clone());
+                g
+            }
+        };
+        groups.insert(c.id.clone(), name);
+    }
+    groups
+}
+
 impl From<CameraConfig> for CameraView {
     fn from(c: CameraConfig) -> Self {
         CameraView {
@@ -799,11 +821,7 @@ impl AppState {
                 .cloned()
                 .map(CameraView::from)
                 .collect(),
-            groups: config
-                .camera
-                .iter()
-                .filter_map(|c| clean_group(&c.group).map(|g| (c.id.clone(), g)))
-                .collect(),
+            groups: load_groups(&config.camera),
             layout,
             page: 0,
             fullscreen: None,
@@ -3224,6 +3242,33 @@ mod tests {
         assert_eq!(
             st.group_names(),
             vec!["Ngoài trời".to_owned(), "Trong nhà".to_owned()]
+        );
+    }
+
+    #[test]
+    fn groups_differing_only_in_case_join_on_load_spelt_as_first_seen() {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut cfg = Config::default();
+        for (i, group) in ["Trong nh\u{e0}", "trong NH\u{c0}", "Garden", "garden"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut cam = CameraConfig::new(
+                DeviceId::lan(&format!("c{i}")),
+                "Cam",
+                ProviderId::lan(),
+                PresetKey::new("generic"),
+                "192.0.2.10",
+            );
+            cam.group = group.into();
+            cfg.camera.push(cam);
+        }
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(st.group(&DeviceId::lan("c1")), Some("Trong nh\u{e0}"));
+        assert_eq!(st.group(&DeviceId::lan("c3")), Some("Garden"));
+        assert_eq!(
+            st.group_names(),
+            vec!["Garden".to_owned(), "Trong nh\u{e0}".to_owned()]
         );
     }
 

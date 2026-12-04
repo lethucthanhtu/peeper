@@ -699,8 +699,14 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
 }
 
 /// The leaf outline on the 16-unit grid: a lens from the stem (4.5,11.5) to the tip
-/// (14,2), bulging to the upper left and lower right. Convex, so it can be filled.
-fn leaf_outline() -> Vec<(f32, f32)> {
+/// (14,2), bulging to the upper left and lower right. Convex, so it can be filled. Worked out
+/// once and kept, since the Eco button draws it every frame.
+fn leaf_outline() -> &'static [(f32, f32)] {
+    static LEAF: std::sync::OnceLock<Vec<(f32, f32)>> = std::sync::OnceLock::new();
+    LEAF.get_or_init(leaf_outline_points)
+}
+
+fn leaf_outline_points() -> Vec<(f32, f32)> {
     let (a, b) = ((4.5_f32, 11.5_f32), (14.0_f32, 2.0_f32));
     let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
     // The unit normal of the stem-to-tip axis and how far the sides bulge out.
@@ -862,4 +868,16 @@ fn button_with_palette(
         paint(ui.painter(), rect.shrink(side * 0.24), icon, fg);
     }
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_leaf_outline_is_worked_out_once_and_reused() {
+        let first = leaf_outline();
+        assert_eq!(first.len(), 22);
+        assert!(std::ptr::eq(first, leaf_outline()));
+    }
 }
