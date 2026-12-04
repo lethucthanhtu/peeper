@@ -208,7 +208,16 @@ The main window shows your cameras as tiles.
 - **Layout.** Choose a 1, 4, 9 or 16 tile grid (**{n}-tile grid**). Larger layouts use
   pages: **Page {n}/{total}**, **Previous page**, **Next page**.
 - **Camera list.** Click **Cameras** to show or hide the list (**Toggle camera list**).
-  Drag a camera onto a tile, or use **Add** from the cloud list.
+  Drag a camera onto a tile, or use **Add** from the cloud list. The list is titled **Your
+  home**; press `Ctrl+K` to open it and jump to its search (the `Ctrl K` key cap in the search
+  box is the reminder). **Add camera** sits at the bottom of the list as well as in the rail.
+- **Header buttons.** Right of the layout switch are three buttons:
+  - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
+    `Ctrl+E` does the same);
+  - **Refresh** reconnects the cameras on this page that are not live. It is greyed out when
+    every camera on the page is live (**Every camera on this page is live**);
+  - **Fullscreen** shows the selected camera full screen (or the first one if none is
+    selected); click it again to leave.
 - **Fullscreen.** Double-click a tile (**Fullscreen (double-click)**). Press `Esc` to leave
   (**Exit fullscreen (Esc)**).
 - **Remove a camera from a tile:** **Remove from grid**.
@@ -229,6 +238,7 @@ A tile shows its state in the middle of the picture:
 | **Connecting** | Opening the stream. At startup a cloud tile stays here until its bridge has signed in and listed its cameras, then opens once. |
 | **Reconnecting** | The stream dropped. Peeper retries with backoff. |
 | **Paused** | The tile is paused. |
+| **Waking the camera** | A battery camera is waking up. A moon and a moving bar show it is working; it can take up to a minute. |
 | **Offline** | The camera is off or unreachable. |
 | **Waiting for video…** | Connected, no picture yet. |
 | **Opened elsewhere** | Another client took the cloud stream. |
@@ -437,6 +447,7 @@ Default buttons (Xbox naming):
 | **Cycle grid** | Select |
 | **Previous** / **Next** | Left bumper / right bumper |
 | **Up**, **Down**, **Left**, **Right** | D-pad |
+| **Eco mode** | Press the right stick |
 
 The left stick pans and tilts, the right stick moves the zoom, and the triggers (LT/RT or
 L2/R2) zoom. Hold the preset button and press a D-pad direction to recall preset 1 to 4
@@ -524,8 +535,9 @@ some cameras to **Motion**.
 ## Eco mode
 
 Eco mode uses as little CPU, graphics and network as Peeper can while alarms keep arriving.
-Turn it on in **Settings > Advanced > Eco mode**. While it is on, a small **Eco** badge shows
-in the title bar; click it to turn Eco mode off again. It applies at once, with no restart.
+Turn it on in **Settings > Advanced > Eco mode**, with the leaf button in the grid header, with
+`Ctrl+E`, or by pressing the right stick on a gamepad. While it is on, a small **Eco** badge
+shows in the title bar; click it to turn Eco mode off again. It applies at once, with no restart.
 
 | What changes | Notes |
 |--------------|-------|
