@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   5 minutes; a move that was held fires once afterwards if it is still its slot. Preset numbers
   are checked against the camera's real preset list and never guessed.
 
+### Fixed
+- `scripts\package.ps1` now copies the FFmpeg DLLs next to `peeper.exe`, so a packaged build
+  starts instead of failing with "avcodec-63.dll was not found". A missing DLL stops the script.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added

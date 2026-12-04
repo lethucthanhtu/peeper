@@ -1,5 +1,6 @@
 # Builds Peeper (internal name CamDeck) and lays out every bridge next to peeper.exe, where the app discovers it:
 #   <target>\<profile>\peeper.exe
+#   <target>\<profile>\av*.dll, sw*.dll              (the FFmpeg DLLs peeper.exe links against)
 #   <target>\<profile>\bridges\<id>\bridge.toml
 #   <target>\<profile>\bridges\<id>\<exec from bridge.toml>
 #   <target>\<profile>\bridges\<id>\<helper exes>   (see below)
@@ -56,6 +57,21 @@ if (-not (Test-Path -LiteralPath $appExe -PathType Leaf)) { throw "missing $appE
 
 Write-Host "package layout ($Profile):"
 Write-Host "  $appExe"
+
+# The FFmpeg DLLs peeper.exe links against. Without them Windows refuses to start the exe
+# ("avcodec-63.dll was not found"), so a missing one is an error. Same set as installer.ps1;
+# ffmpeg.exe, ffplay.exe and ffprobe.exe stay out.
+$ffmpegBin = Join-Path $env:FFMPEG_DIR 'bin'
+$dlls = @(Get-ChildItem -LiteralPath $ffmpegBin -Filter '*.dll' -File -ErrorAction SilentlyContinue)
+foreach ($prefix in 'avcodec-', 'avdevice-', 'avfilter-', 'avformat-', 'avutil-', 'swresample-', 'swscale-') {
+    if (-not ($dlls | Where-Object { $_.Name.StartsWith($prefix) })) { throw "missing $prefix*.dll in $ffmpegBin (run scripts\fetch-tools.ps1)" }
+}
+foreach ($d in $dlls) {
+    $dest = Join-Path $profileDir $d.Name
+    Copy-Item -LiteralPath $d.FullName -Destination $dest -Force
+    if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw "package layout is incomplete: $($d.Name) is missing in $profileDir" }
+    Write-Host ("  {0}  ({1:N0} bytes)" -f $dest, $d.Length)
+}
 foreach ($b in $bridges) {
     # Each file to ship: source path -> name in bridges\<id>.
     $files = @([pscustomobject]@{ Src = $b.Manifest; Name = 'bridge.toml' })

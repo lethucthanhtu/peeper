@@ -76,6 +76,7 @@ runs (ADR-0012 keeps `peeper.exe` free of TLS). The output layout is:
 
 ```text
 <target>\<profile>\peeper.exe
+<target>\<profile>\av*.dll, sw*.dll   (FFmpeg, copied from tools\ffmpeg\bin)
 <target>\<profile>\bridges\ezviz\bridge.toml
 <target>\<profile>\bridges\ezviz\camdeck-bridge-ezviz.exe
 <target>\<profile>\bridges\ezviz\ezviz-cas.exe
