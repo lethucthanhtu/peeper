@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use camdeck_bridge::proto::codes::{INTERNAL, INVALID_PARAMS, NOT_SUPPORTED};
+use camdeck_bridge::proto::codes::{INVALID_PARAMS, NOT_SUPPORTED};
 use camdeck_bridge::proto::framing::{read_frame, write_frame};
 use camdeck_bridge::proto::message::{Id, Message};
 use camdeck_bridge::proto::methods as m;
@@ -739,12 +739,15 @@ async fn playback_checks_its_parameters() {
 }
 
 #[tokio::test]
-async fn without_a_helper_open_fails_with_an_internal_error() {
+async fn without_a_helper_open_is_not_supported() {
     let (mut c, _) = start(ServeOpts::default()).await;
     let pipe = pipe_server();
     let err = c.open(CAM, "main", &pipe).await.unwrap_err();
-    assert_eq!(err.0, INTERNAL);
-    assert_eq!(err.1, "media helper not available");
+    assert_eq!(err.0, NOT_SUPPORTED);
+    assert_eq!(
+        err.1,
+        "live video and playback are not available on this platform"
+    );
 }
 
 #[tokio::test]

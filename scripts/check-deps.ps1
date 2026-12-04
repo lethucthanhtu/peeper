@@ -87,4 +87,16 @@ foreach ($file in $uiFiles) {
     }
 }
 
+# 8. The mobile engine (camdeck-mobile, ADR-0042/0036) is built for Android and iOS: no Windows,
+# FFmpeg, aws-lc, native-tls or OpenSSL crate may be in its tree, and `camdeck-app` (the desktop
+# shell) must never become a dependency. `camdeck-media` (the access-unit seam) and `camdeck-bridge`
+# (embedded as a library, ADR-0042) are legitimate mobile dependencies as of Phase 2. It is checked
+# per mobile target so the Windows-only keyring dependency of camdeck-config does not show up;
+# proc-macro (build-host) dependencies are pruned.
+foreach ($target in 'aarch64-linux-android', 'aarch64-apple-ios') {
+    $lines = Get-Tree @('-p', 'camdeck-mobile', '-e', 'normal,no-proc-macro', '--prefix', 'none', '--target', $target)
+    $bad = $lines | Where-Object { $_ -match '^(windows|windows-sys|windows-link|ffmpeg-sys-next|aws-lc|native-tls|openssl|camdeck-app)[ -]' } | Sort-Object -Unique
+    if ($bad) { throw "camdeck-mobile ($target) pulls in: $($bad -join ', ')" }
+}
+
 Write-Host 'check-deps: OK'

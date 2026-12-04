@@ -6,10 +6,9 @@
 //! dropped (skip-to-IDR), so the decoder never sees a broken reference chain.
 //!
 //! The first receiving audio stream in G.711 (PCMU/PCMA) or AAC (`mpeg4-generic`) is set up
-//! too, best effort: its frames go to [`Shared::tap_audio`] as [`AudioPacket`]s, AAC
+//! too, best effort: its frames go to [`Tap::tap_audio`] as [`AudioPacket`]s, AAC
 //! wrapped in ADTS, timed on the video clock (ADR-0015).
 
-use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use camdeck_core::caps::Codec;
@@ -24,12 +23,29 @@ use retina::codec::{CodecItem, FrameFormat, ParametersRef};
 use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
-use super::Shared;
-use crate::audio::{AudioCodec, AudioPacket};
+use crate::audio_types::{AudioCodec, AudioPacket};
 use crate::path::Profile;
 
 /// Depth of the demux → decoder queue.
 pub const QUEUE_DEPTH: usize = 32;
+
+/// Where a demuxed stream reports itself: whether it should stop, its access units (for
+/// recording) and its audio, and the skip/drop counters. The Windows pipeline's `Shared`
+/// implements this with a `FrameSlot` hand-off and a recorder; `live` (mobile, ADR-0042) with
+/// plain atomics and no recorder.
+pub trait Tap: Send + Sync {
+    /// The consumer is gone; stop pumping.
+    fn is_closed(&self) -> bool {
+        false
+    }
+    /// Every access unit, including ones the decoder gate later drops.
+    fn tap(&self, _codec: Codec, _au: &AccessUnit) {}
+    fn tap_audio(&self, _pkt: AudioPacket) {}
+    /// An access unit was skipped while waiting for the next random access point.
+    fn on_skip(&self) {}
+    /// An access unit was dropped because the decoder queue was full.
+    fn on_drop(&self) {}
+}
 
 /// The stream counts as ended after this long without any item.
 const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -38,7 +54,7 @@ const USER_AGENT: &str = concat!("camdeck/", env!("CARGO_PKG_VERSION"));
 
 /// One Annex B access unit (`FrameFormat::SIMPLE` carries parameter sets in-band).
 #[derive(Debug)]
-pub(crate) struct AccessUnit {
+pub struct AccessUnit {
     pub data: Vec<u8>,
     pub is_key: bool,
     /// Picture size from the SDP / in-band SPS, `0` when unknown.
@@ -288,8 +304,8 @@ impl RtspStream {
     }
 
     /// Forwards video access units until an error, the end of the stream, or the decoder
-    /// hanging up (`Ok`). Counts skips and drops in `shared`.
-    pub async fn pump(self, tx: SyncSender<AccessUnit>, shared: &Shared) -> Result<(), MediaError> {
+    /// hanging up (`Ok`). Counts skips and drops through `tap`.
+    pub async fn pump(self, tx: SyncSender<AccessUnit>, tap: &dyn Tap) -> Result<(), MediaError> {
         let RtspStream {
             demuxed,
             stream_i,
@@ -303,7 +319,7 @@ impl RtspStream {
         let mut clock = AudioClock::default();
         // No item for this long: the publisher is gone but the server kept the session.
         while let Ok(Some(item)) = tokio::time::timeout(STALL_TIMEOUT, s.next()).await {
-            if shared.is_closed() {
+            if tap.is_closed() {
                 return Ok(());
             }
             let item = item.map_err(|e| MediaError::Decoder(format!("rtsp: {e}")))?;
@@ -327,7 +343,7 @@ impl RtspStream {
                             }
                             _ => f.data().to_vec(),
                         };
-                        shared.tap_audio(AudioPacket {
+                        tap.tap_audio(AudioPacket {
                             codec: a.codec,
                             data,
                             pts_us: Some(pts_us),
@@ -354,16 +370,16 @@ impl RtspStream {
                 pts_us,
             };
             // The recorder sees every unit, including those the decoder gate drops.
-            shared.tap(codec, &au);
+            tap.tap(codec, &au);
             if !gate.admit(is_key) {
-                shared.skips.fetch_add(1, Relaxed);
+                tap.on_skip();
                 continue;
             }
             match tx.try_send(au) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => {
                     gate.on_queue_full();
-                    shared.dropped.fetch_add(1, Relaxed);
+                    tap.on_drop();
                 }
                 Err(TrySendError::Disconnected(_)) => return Ok(()),
             }
@@ -517,6 +533,8 @@ mod tests {
         );
     }
 
+    // The frame parser is the Windows audio stack's; mobile has no AAC decode here.
+    #[cfg(windows)]
     #[test]
     fn adts_header_round_trips_through_the_frame_parser() {
         // AAC-LC, 16 kHz (index 8), mono: ASC 0x14 0x08.

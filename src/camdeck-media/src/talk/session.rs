@@ -49,7 +49,7 @@ impl TalkTarget {
             username: self.username.clone().unwrap_or_default(),
             password: p.expose_secret().to_owned(),
         });
-        crate::pipeline::demux::options(creds, self.lenient)
+        crate::demux::options(creds, self.lenient)
             .0
             .backchannel(true)
     }
@@ -204,7 +204,7 @@ async fn run(
         )
         .await
         .map_err(|e| TalkError::from_retina(&e))?;
-    let (_, play) = crate::pipeline::demux::options(None, target.lenient);
+    let (_, play) = crate::demux::options(None, target.lenient);
     let playing = session
         .play(play)
         .await

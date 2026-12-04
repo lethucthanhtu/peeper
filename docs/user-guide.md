@@ -29,6 +29,7 @@ switch to English under [Settings](#settings).
 - [Local detection](#local-detection)
 - [Eco mode](#eco-mode)
 - [AI agents (MCP)](#ai-agents-mcp)
+- [Phone apps (preview)](#phone-apps-preview)
 - [Settings](#settings)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
@@ -582,6 +583,14 @@ AI agents control Peeper** adds actions (open a camera, layout, recording, Eco m
 PTZ). Only programs running as your Windows user can connect, and there is no network port.
 Pictures an agent asks for go to the AI app you connected. Setup steps for each AI app are in
 [Peeper and AI agents](mcp.md).
+
+## Phone apps (preview)
+
+Peeper has a preview app for Android and one for iOS. They are for sideload only (there is no
+store version), show one list of your LAN, EZVIZ and Imou cameras, and give alerts only while the
+app is open. EZVIZ cloud live video is not on the phone; use the camera's LAN address for live
+video. A LAN camera that answers RTSP but not ONVIF plays when you enter its RTSP path, and a
+camera without a password plays when the password is left empty. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
 ## Settings
 

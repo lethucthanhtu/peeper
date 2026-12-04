@@ -10,7 +10,7 @@ $crates = @(Get-CamDeckBridges | ForEach-Object { "`"$($_.Crate)`"" })
 $text = Get-Content -Raw -LiteralPath (Join-Path $repo 'deny.toml')
 $pattern = '(\{ crate = "rustls", wrappers = \[)'
 if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'deny.toml: expected one rustls wrappers list' }
-$text = [regex]::Replace($text, $pattern, ('$1' + ($crates -join ', ') + ', '))
+$text = [regex]::Replace($text, $pattern, ('$1' + ($crates -join ', ') + ', ' + '"camdeck-mobile"' + ', '))
 
 # deny.toml has no relative paths, so the copy can live in the target dir.
 $config = Join-Path $env:CARGO_TARGET_DIR 'deny.generated.toml'

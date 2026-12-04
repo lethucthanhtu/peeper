@@ -75,13 +75,14 @@ Nine packages; the cuts from the first draft are recorded in ADR-0011, and the n
 | Crate (path) | Kind | Responsibility (one line) | Allowed workspace deps | Allowed external deps |
 |---|---|---|---|---|
 | `camdeck-core` (`src/camdeck-core`) | lib | Capability model (traits and types), ids, error model, `SecretString`, the `SecretStore` trait, `RtspAuth`, `SourceOpener`, `DecodedFrame`/`FrameSlot`, redaction helpers. **No I/O.** Feature `test-support` adds `InMemorySecretStore`. | — | `thiserror`, `serde`, `tokio` (`sync`), `fastrand`, `secrecy`, `url` |
-| `camdeck-media` (`src/camdeck-media`) | lib | Tile sessions (§4.9), RTSP demux with retina, decode with FFmpeg D3D11VA or CPU (§4.2), the D3D11 device manager (§4.8), frame hand-off into `FrameSlot`, full-resolution snapshots. **No egui, no GL.** | core | `retina`, `ffmpeg-sys-next` (no `ffmpeg-next`), `tokio`, `windows`, `tracing` |
+| `camdeck-media` (`src/camdeck-media`) | lib | Tile sessions (§4.9), RTSP demux with retina, decode with FFmpeg D3D11VA or CPU (§4.2), the D3D11 device manager (§4.8), frame hand-off into `FrameSlot`, full-resolution snapshots. FFmpeg, D3D11 and WASAPI build on Windows only; the `live` module (RTSP to access units, no decode) builds everywhere for the phone engine. **No egui, no GL.** | core | `retina`, `ffmpeg-sys-next` (no `ffmpeg-next`), `tokio`, `windows`, `tracing` |
 | `camdeck-lan` (`src/camdeck-lan`) | lib | The in-process provider `lan`: thin ONVIF SOAP client (device, media, PTZ), WS-Discovery, brand URL presets as data, capability probing. | core | `reqwest` (no TLS features), `diqwest`, `quick-xml`, `sha1`, `base64`, `rand`, `socket2`, `tokio`, `uuid`, `tracing` |
 | `camdeck-bridge` (`src/camdeck-bridge`) | lib | Module `proto`: `camdeck-bridge/1` message types, Content-Length framing codec, error codes, generated JSON Schema. Module `host` (default feature `host`): manifests, Job Object spawn, JSON-RPC client, supervisor, `BridgeProvider`. Third-party Rust bridges use `default-features = false` and get `proto` only. | core (only with `host`) | `serde`, `serde_json`, `tokio`, `thiserror`, `schemars`; with `host`: `windows`, `toml`, `tracing` |
 | `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring-core`, `windows-native-keyring-store`, `quick-xml`, `tracing` |
 | `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single instance (named mutex plus hidden top-level window). The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
 | `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
 | `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). The only crate with a TLS stack. `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`) | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
+| `camdeck-mobile` (`src/camdeck-mobile`) | lib + `cdylib`/`staticlib` | The headless phone engine (ADR-0042): one camera list, LAN cameras, the EZVIZ and Imou bridges in-process, live access units for the phone's own decoder, snapshot, PTZ, notifications, exposed to Kotlin and Swift with UniFFI. Never part of `camdeck.exe`. | core, config, lan, media, bridge, bridge-ezviz, bridge-imou | `uniffi`, `rustls` (ring), `tokio`, `thiserror`, `tracing` |
 | `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, device-loss fault injection, perf probes). | all | `wiremock`, `tokio` |
 
 Why this split and no finer one:
@@ -114,9 +115,9 @@ Dependency rules, enforced in CI with `cargo deny` bans and a workspace dep chec
   and the GL upload module plus the single-instance module (mutex and hidden window) in `camdeck-app`. Everywhere
   else, `#![forbid(unsafe_code)]` (or `#[deny(unsafe_code)]` at module level).
 - `camdeck-bridge` with `default-features = false` depends on no other workspace crate.
-- No `rusqlite`. No TLS stack in any crate except `camdeck-bridge-ezviz` (§2.3, ADR-0012):
-  `cargo deny` allows `rustls` only below that crate and `reqwest`, and bans `native-tls`,
-  `openssl` and `aws-lc`. `camdeck-bridge-ezviz` depends on no workspace crate except
+- No `rusqlite`. No TLS stack in any crate except the cloud bridges and `camdeck-mobile`
+  (§2.3, ADR-0012, ADR-0043): `cargo deny` allows `rustls` only below those crates and
+  `reqwest`, and bans `native-tls`, `openssl` and `aws-lc`. `camdeck-bridge-ezviz` depends on no workspace crate except
   `camdeck-bridge` (`default-features = false`).
 - FFmpeg comes from `ffmpeg-sys-next` linked against a prebuilt LGPL shared build
   (`FFMPEG_DIR`), with the `build` feature off and `build-license-gpl` never set
@@ -195,8 +196,10 @@ packaging script and in `scripts\check.ps1` (ADR-0012).
 TLS is rustls 0.23 with the ring provider, reached through `reqwest` with
 `rustls-no-provider` (`tls_backend_rustls()`, using reqwest's default rustls verifier;
 `rustls-platform-verifier` is not linked). The bridge installs the ring provider itself at
-start-up. `aws-lc`, `native-tls` and `openssl` are banned. Only `camdeck-bridge-ezviz` may
-use any of this. See ADR-0012.
+start-up. `aws-lc`, `native-tls` and `openssl` are banned. Only the cloud bridges may
+use any of this on the desktop. See ADR-0012. The phone engine `camdeck-mobile` links the same
+stack in-process and installs the ring provider in its constructor (ADR-0043); it is built in its
+own cargo run so the desktop crates stay TLS-free.
 
 ---
 

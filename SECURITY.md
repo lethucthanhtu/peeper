@@ -3,8 +3,8 @@
 This document explains how Peeper handles secrets, what rules apply to everyone who works on
 the code, and how to report a security problem.
 
-Peeper is a private project under construction. These rules still apply in full: the app
-holds the sign-in details of real cameras and cloud accounts.
+Peeper is a project under construction with public source (ADR-0044). These rules
+apply in full: the app holds the sign-in details of real cameras and cloud accounts.
 
 ## What counts as a secret
 
@@ -133,8 +133,8 @@ If a real secret reaches a commit, a log, a screenshot, an issue or a chat:
 
 ## Reporting a security problem
 
-This repository is private. If you have access and you find a vulnerability, a secret in
-the repository or logs, or behaviour that could expose a camera:
+If you find a vulnerability, a secret in the repository or logs, or behaviour that could
+expose a camera:
 
 1. Do not open a public issue or discuss it in a place where others can read it.
 2. Tell the repository owner directly and privately. Use the same channel you normally use

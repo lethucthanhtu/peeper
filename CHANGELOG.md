@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   presets). Only your Windows user can connect, over a local named pipe; there is no network
   port. Peeper shows when an agent is connected and logs the tool name of every call, nothing
   else. Setup for each app is in `docs/mcp.md`.
+- Mobile preview (ADR-0042, ADR-0043, ADR-0044): Android debug APK and iOS unsigned IPA built by
+  CI (`.github/workflows/mobile.yml` and `.github/workflows/ios.yml`), sideload only. The mobile
+  engine `src/camdeck-mobile` is a UniFFI library with in-process EZVIZ and Imou bridges. Native
+  decoding via MediaCodec (Android) and VideoToolbox (iOS); no FFmpeg on mobile.
 
 ### Changed
 - The Playback timeline follows the new design: one taller strip with the hour labels inside,
@@ -47,11 +51,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A crashed cloud bridge restarts on the same schedule (2, 5, 15, 30 s, then every minute)
   instead of doubling up to 5 minutes. Five crashes within 10 minutes still disable it until
   you click **Connect**.
+- Mobile builds (ADR-0042): `camdeck-media` splits its platform-neutral RTSP demux, record format
+  and a pull-style live seam (`live`) from the Windows-only FFmpeg, D3D11, WASAPI and named-pipe
+  code, and the Job Object spawner in `camdeck-bridge` is Windows-only. Desktop behaviour is
+  unchanged. `scripts/check-mobile.ps1` checks every non-UI crate for Android and iOS.
+- Public source and licence (ADR-0044): repository is public, first-party code stays `MIT OR
+  Apache-2.0`, UniFFI is MPL-2.0.
 
 ### Fixed
 - A tile that failed while Playback was open (or failed before it) showed "Can't connect" after
   Playback closed until its slow retry came due; it now reconnects at once. Closing Playback
   while the window was hidden in Eco mode no longer leaves the detection camera stopped.
+- Mobile LAN cameras: a camera that answers RTSP but not ONVIF no longer shows **Offline** when
+  it has an RTSP path; the live stream decides, as on the desktop. A LAN camera saved without a
+  password connects without credentials (ADR-0007) instead of failing with an auth error.
+- Mobile LAN cameras: a camera that is really off no longer flaps between **Connecting** and
+  **Offline** every probe. After a failed stream it stays offline for 30 s, doubling to at most
+  300 s, and a refused login is not retried (it can lock the camera out) until the camera is
+  renamed or added again. Snapshot and PTZ now treat an RTSP-only camera the same way as live.
 
 ## [0.3.0] - 2026-12-04
 

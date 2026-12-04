@@ -411,6 +411,26 @@ async fn snapshot_and_stream_not_supported() {
     c.call(m::PING, json!({})).await.unwrap();
 }
 
+/// Hosts without the Windows media helper (mobile) get a clear "not supported", not an
+/// internal error.
+#[tokio::test]
+async fn stream_open_without_a_helper_is_not_supported() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let err = c
+        .call(
+            m::STREAM_OPEN,
+            json!({"deviceId": PTZ_CAM, "stream": "main", "prefer": ["rtsp"]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, NOT_SUPPORTED);
+    assert!(err.1.contains("not available on this platform"), "{err:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn events_list_with_a_range_reads_the_cloud_without_a_subscription() {
     let mut fixture = FakeFixture::standard();

@@ -1,0 +1,152 @@
+/* English catalogue. Keep the key set identical to vi.lproj/Localizable.strings (Vietnamese,
+   default); PeeperKitTests/CatalogParityTests enforces it. Templates use {n} or %@ / %d. */
+
+/* Tabs */
+"tab.cameras" = "Cameras";
+"tab.notifications" = "Notifications";
+"tab.settings" = "Settings";
+"tab.unreadBadge" = "%d unread notifications";
+
+/* Common */
+"action.back" = "Back";
+"action.cancel" = "Cancel";
+"action.remove" = "Remove";
+"action.add" = "Add";
+"action.addCamera" = "Add camera";
+"action.done" = "Done";
+"action.retry" = "Try again";
+"action.close" = "Close";
+"chip.withCount" = "%@ %d";
+
+/* Source filters */
+"filter.source.all" = "All";
+"filter.source.lan" = "LAN";
+"filter.source.ezviz" = "EZVIZ";
+"filter.source.imou" = "Imou";
+
+/* Tile states */
+"tile.state.live" = "Live";
+"tile.state.connecting" = "Connecting";
+"tile.state.waking" = "Waking";
+"tile.state.failed" = "Failed";
+"tile.state.alarm" = "Alarm";
+"tile.state.offline" = "Offline";
+"tile.state.paused" = "Paused";
+
+/* Relative time */
+"time.justNow" = "Just now";
+"time.minutes" = "{n} min ago";
+"time.hours" = "{n} h ago";
+"time.yesterday" = "Yesterday";
+"time.days" = "{n} days ago";
+
+/* Notification kinds and filters */
+"notice.kind.person" = "Person";
+"notice.kind.motion" = "Motion";
+"notice.kind.sound" = "Sound";
+"notice.kind.lowBattery" = "Low battery";
+"notice.kind.offline" = "Lost connection";
+"notice.kind.other" = "Other event";
+"filter.notice.all" = "All";
+"filter.notice.person" = "Person";
+"filter.notice.motion" = "Motion";
+"filter.notice.other" = "Other";
+
+/* Camera grid */
+"cameras.title" = "Cameras";
+"cameras.empty.title" = "No cameras yet";
+"cameras.empty.body" = "Add a camera on your home network or sign in to an EZVIZ or Imou account.";
+"camera.tile.accessibility" = "%@, %@";
+
+/* Single camera */
+"camera.noLive" = "This camera has no live stream.";
+"camera.snapshot" = "Take snapshot";
+"camera.snapshot.saved" = "Snapshot saved to Photos";
+"camera.snapshot.failed" = "Could not save the snapshot";
+"camera.ptz.up" = "Pan up";
+"camera.ptz.down" = "Pan down";
+"camera.ptz.left" = "Pan left";
+"camera.ptz.right" = "Pan right";
+"camera.zoom.in" = "Zoom in";
+"camera.zoom.out" = "Zoom out";
+"camera.video.accessibility" = "Live video of %@";
+
+/* Why a stream ended (StreamEndKind.messageKey) */
+"stream.end.stopped" = "Stopped.";
+"stream.end.offline" = "The camera is offline.";
+"stream.end.authFailed" = "Wrong user name or password.";
+"stream.end.unsupported" = "This video format is not supported yet.";
+"stream.end.error" = "Video could not be played.";
+
+/* Add camera */
+"add.title" = "Add camera";
+"add.mode.lan" = "On network";
+"add.mode.cloud" = "Cloud";
+"add.lan.name" = "Camera name";
+"add.lan.host" = "IP address or host name";
+"add.lan.rtspPort" = "RTSP port";
+"add.lan.onvifPort" = "ONVIF port";
+"add.lan.username" = "User name";
+"add.lan.password" = "Password";
+"add.lan.mainPath" = "Main stream path";
+"add.lan.subPath" = "Sub stream path";
+"add.lan.optional" = "Optional";
+"add.lan.portDefault" = "Default %d";
+"add.lan.error.nameRequired" = "Required";
+"add.lan.error.hostRequired" = "Required";
+"add.lan.error.hostInvalid" = "Not a valid address";
+"add.lan.error.rtspPortInvalid" = "Port must be 1 to 65535";
+"add.lan.error.onvifPortInvalid" = "Port must be 1 to 65535";
+"add.discover.action" = "Find on network";
+"add.discover.searching" = "Searching the network…";
+"add.discover.empty" = "No cameras found on the network.";
+"add.discover.item" = "%@, ONVIF port %d";
+"add.discover.unnamed" = "Unnamed camera";
+
+/* Cloud sign-in */
+"cloud.title" = "Sign in to a cloud account";
+"cloud.brand" = "Brand";
+"cloud.account.ezviz" = "EZVIZ account";
+"cloud.secret.ezviz" = "Password";
+"cloud.account.imou" = "App ID";
+"cloud.secret.imou" = "App Secret";
+"cloud.region" = "Server";
+"cloud.region.hint" = "Leave empty to choose automatically";
+"cloud.signIn" = "Sign in";
+"cloud.code.title" = "Enter the verification code";
+"cloud.code.hint" = "The code was sent to the email or phone number of the account.";
+"cloud.code.field" = "Verification code";
+"cloud.code.verify" = "Confirm";
+"cloud.added" = "Added %d camera(s)";
+
+/* Engine errors (EngineError) */
+"error.invalidInput" = "Some details are not valid.";
+"error.notFound" = "Not found.";
+"error.authFailed" = "Wrong account or password.";
+"error.unreachable" = "Could not connect. Check the network and try again.";
+"error.unsupported" = "Not supported yet.";
+"error.internal" = "Something went wrong. Try again later.";
+"error.engineStart" = "The app engine could not start.";
+
+/* Notifications */
+"notifications.title" = "Notifications";
+"notifications.markRead" = "Mark all as read";
+"notifications.empty" = "No notifications yet";
+"notifications.unread" = "Unread";
+"notifications.picture" = "Picture taken at the event";
+"notifications.item.accessibility" = "%@, %@, %@";
+
+/* Settings */
+"settings.title" = "Settings";
+"settings.accounts" = "Cloud accounts";
+"settings.accounts.empty" = "No account signed in.";
+"settings.accounts.row" = "%@ · %d cameras";
+"settings.accounts.remove" = "Remove account";
+"settings.accounts.remove.title" = "Remove this account?";
+"settings.accounts.remove.body" = "The account's cameras disappear from the list. Cameras on your network are not affected.";
+"settings.about" = "About";
+"settings.version" = "App version %@";
+"settings.engineVersion" = "Engine %@";
+"settings.licences" = "Licences";
+"settings.licences.body" = "Peeper: MIT or Apache-2.0.\nUniFFI: MPL-2.0.\nThe full list is in THIRD_PARTY_NOTICES.md in the source.";
+"settings.sideload" = "Sideloaded build: the signature expires after 7 days with a free Apple ID. Alerts only arrive while the app is open.";

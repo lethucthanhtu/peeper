@@ -46,7 +46,7 @@ pub fn default_backoff() -> Backoff {
     Backoff::retry()
 }
 
-/// The timing constants a [`Machine`] and its [`crate::runner::TileRunner`] use. Production
+/// The timing constants a [`Machine`] and its `TileRunner` use. Production
 /// code always gets [`SessionTuning::default`] (the module constants above); tests inject
 /// millisecond values so wall-clock sleeps do not dominate the suite (ADR-U04).
 #[derive(Clone, Copy, Debug)]

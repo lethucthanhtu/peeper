@@ -1,0 +1,67 @@
+name: Peeper
+options:
+  bundleIdPrefix: app.peeper
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: vi
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Unsigned by default, for sideloading (AltStore / Sideloadly re-sign it). The signed release
+    # path in .github/workflows/ios.yml overrides these on the xcodebuild command line.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+packages:
+  PeeperKit:
+    path: PeeperKit
+targets:
+  Peeper:
+    type: application
+    platform: iOS
+    # Peeper/Generated holds the UniFFI Swift file written by build-rust.sh (gitignored).
+    sources:
+      - path: Peeper
+    info:
+      path: Peeper/Info.plist
+      properties:
+        CFBundleDisplayName: Peeper
+        CFBundleDevelopmentRegion: vi
+        CFBundleLocalizations: [vi, en]
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # iOS shows this when the app first touches the local network (RTSP, ONVIF discovery).
+        NSLocalNetworkUsageDescription: "Peeper connects to cameras on your home network."
+        NSPhotoLibraryAddUsageDescription: "Peeper saves snapshots you take to your photo library."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.peeper.mobile
+        INFOPLIST_FILE: Peeper/Info.plist
+        # The Rust static library pulls in these system frameworks (rustls/ring, reqwest).
+        OTHER_LDFLAGS: "$(inherited) -framework Security -framework SystemConfiguration -lc++ -lresolv"
+    dependencies:
+      - package: PeeperKit
+      - framework: build/camdeck_mobile.xcframework
+        embed: false
+        link: true
+schemes:
+  Peeper:
+    build:
+      targets:
+        Peeper: all
+    run:
+      config: Debug
+    archive:
+      config: Release

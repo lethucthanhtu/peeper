@@ -1,0 +1,4 @@
+/* Info.plist strings, English. */
+"CFBundleDisplayName" = "Peeper";
+"NSLocalNetworkUsageDescription" = "Peeper needs access to your local network to find and watch the cameras in your home.";
+"NSPhotoLibraryAddUsageDescription" = "Peeper saves snapshots from your cameras to your photo library.";
