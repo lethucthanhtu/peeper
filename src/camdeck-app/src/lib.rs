@@ -20,6 +20,9 @@ pub mod gl_upload;
 pub mod i18n;
 pub mod logging;
 pub mod maintenance;
+pub mod mcp;
+#[allow(unsafe_code)]
+pub mod mcp_pipe;
 pub mod names;
 pub mod notify_toast;
 pub mod paths;

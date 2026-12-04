@@ -425,6 +425,18 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::EcoBadge => "Tiết kiệm",
         Key::EcoBadgeTip => "Chế độ tiết kiệm đang bật. Bấm để tắt.",
+        Key::SettingsMcpAllow => "Cho phép tác nhân AI (MCP)",
+        Key::SettingsMcpAllowHint => {
+            "Cho một ứng dụng AI chạy trên máy này, như Claude, đọc danh sách camera, ảnh chụp, cảnh báo gần đây và tình trạng cập nhật qua peeper-mcp. Chỉ tài khoản Windows của bạn kết nối được. Mặc định tắt."
+        }
+        Key::SettingsMcpControl => "Cho phép tác nhân AI điều khiển Peeper",
+        Key::SettingsMcpControlHint => {
+            "Cho phép thêm việc mở camera, đổi bố cục, bắt đầu hoặc dừng ghi hình, bật tắt chế độ tiết kiệm và nhận diện, và xoay camera PTZ. Cần bật mục ở trên."
+        }
+        Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
+        Key::McpEcoStopped => {
+            "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
+        }
         Key::SettingsDecode => "Giải mã",
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",

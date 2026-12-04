@@ -20,17 +20,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Eco mode) pause and retry as soon as they are shown again; a network change or wake from
   sleep retries at once. A wrong password, a missing verification code or an account that must
   sign in again still waits for you instead of looping.
-
 - The Playback timeline shows the day's alarms for the camera as markers (red for a person,
   amber for motion and other kinds) and lists them under **Jump to event**: click one to play
- the recording at that time. Markers come from the in-app notification history and the
+  the recording at that time. Markers come from the in-app notification history and the
   camera's own alarm list (see above).
 - A play bar under the Playback picture (ADR-0036): **Pause** / **Resume** (Space), **Back 10
   seconds** / **Forward 10 seconds** (Left / Right; holding an arrow jumps once) and the
-  current time. The speed chips are shown greyed with a tooltip because SD card recordings play at normal speed only.
+  current time. The speed chips are shown greyed with a tooltip because SD card recordings play
+  at normal speed only.
 - Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
   start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
   clears the selection.
+- AI agents (MCP, ADR-0035): `peeper-mcp.exe`, installed next to `peeper.exe`, lets Claude Code,
+  Claude Desktop, Cursor and other MCP apps use the running Peeper. Off by default: **Settings** ->
+  **Advanced** -> **Allow AI agents (MCP)** turns on read-only tools (status, cameras, snapshot,
+  recent alarms with pictures, Eco mode, update status) and **Let AI agents control Peeper** adds
+  actions (open a camera, layout and page, recording, Eco mode, local detection, PTZ move and
+  presets). Only your Windows user can connect, over a local named pipe; there is no network
+  port. Peeper shows when an agent is connected and logs the tool name of every call, nothing
+  else. Setup for each app is in `docs/mcp.md`.
 
 ### Changed
 - The Playback timeline follows the new design: one taller strip with the hour labels inside,

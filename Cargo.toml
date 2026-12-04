@@ -9,6 +9,8 @@ members = [
     "src/camdeck-app",
     "src/camdeck-bridge-testkit",
     "src/camdeck-bridge-sdk",
+    "src/camdeck-mcp-proto",
+    "src/peeper-mcp",
     "src/camdeck-bridge-ezviz",
     "src/camdeck-bridge-imou",
     "tests",
@@ -41,6 +43,7 @@ camdeck-config = { path = "src/camdeck-config" }
 camdeck-app = { path = "src/camdeck-app" }
 camdeck-bridge-testkit = { path = "src/camdeck-bridge-testkit" }
 camdeck-bridge-sdk = { path = "src/camdeck-bridge-sdk" }
+camdeck-mcp-proto = { path = "src/camdeck-mcp-proto" }
 
 # UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
@@ -70,6 +73,10 @@ diqwest = { version = "3.2.0", default-features = false }
 url = "2.5.9"
 socket2 = "0.6.5"
 if-addrs = "0.15.0"
+
+# MCP server SDK (peeper-mcp only, ADR-0035). No auth, no reqwest, no HTTP transport: stdio only,
+# so no TLS crate enters the tree.
+rmcp = { version = "3.12.1", default-features = false }
 
 # Data formats.
 serde = { version = "1.0.229", features = ["derive"] }

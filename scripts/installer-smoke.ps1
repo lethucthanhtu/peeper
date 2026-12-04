@@ -59,7 +59,7 @@ $code = Invoke-Msiexec @('/i', "`"$Msi`"", '/qn', '/norestart', "INSTALLFOLDER=`
 Check ($code -eq 0) "msiexec /i exit code 0 (got $code, log $log)"
 
 try {
-    foreach ($f in 'peeper.exe', 'THIRD_PARTY_NOTICES.md', 'bridges\ezviz\bridge.toml',
+    foreach ($f in 'peeper.exe', 'peeper-mcp.exe', 'THIRD_PARTY_NOTICES.md', 'bridges\ezviz\bridge.toml',
         'bridges\ezviz\camdeck-bridge-ezviz.exe', 'bridges\ezviz\ezviz-cas.exe',
         'bridges\imou\bridge.toml', 'bridges\imou\camdeck-bridge-imou.exe', 'models\yolox_nano.onnx') {
         Check (Test-Path -LiteralPath (Join-Path $InstallDir $f) -PathType Leaf) "installed $f"

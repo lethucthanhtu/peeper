@@ -431,6 +431,18 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::EcoBadge => "Eco",
         Key::EcoBadgeTip => "Eco mode is on. Click to turn it off.",
+        Key::SettingsMcpAllow => "Allow AI agents (MCP)",
+        Key::SettingsMcpAllowHint => {
+            "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alarms and the update status through peeper-mcp. Only your Windows user can connect. Off by default."
+        }
+        Key::SettingsMcpControl => "Let AI agents control Peeper",
+        Key::SettingsMcpControlHint => {
+            "Also lets them open a camera, change the layout, start or stop recording, switch Eco mode and detection, and move PTZ cameras. Needs the switch above."
+        }
+        Key::SettingsMcpConnected => "An AI agent is connected.",
+        Key::McpEcoStopped => {
+            "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
+        }
         Key::SettingsDecode => "Decoding",
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",

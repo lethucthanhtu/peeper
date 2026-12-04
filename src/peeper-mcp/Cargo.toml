@@ -1,0 +1,29 @@
+[package]
+name = "peeper-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Stdio MCP server that lets AI agents use the running Peeper (ADR-0035)"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "peeper-mcp"
+path = "src/main.rs"
+
+[dependencies]
+camdeck-mcp-proto.workspace = true
+anyhow.workspace = true
+rmcp = { workspace = true, features = ["server", "macros", "transport-io", "schemars"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "macros", "sync", "time"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "macros", "sync", "time"] }

@@ -48,8 +48,10 @@ impl NameBook {
     }
 }
 
-/// The readable name of `id`. `alias` is the name the user gave it, if any.
-pub fn display_name(id: &DeviceId, alias: Option<&str>, book: &NameBook) -> String {
+/// The name a person gave `id` (the alias) or its vendor reports, when it is readable. `None` for a
+/// camera that only has a model or a serial: [`display_name`] then adds the last four characters
+/// of the serial, which AI agents must never see (ADR-0035).
+pub fn given_name(id: &DeviceId, alias: Option<&str>, book: &NameBook) -> Option<String> {
     let own = book.get(id);
     let serial = own.and_then(|v| v.serial.as_deref());
     let twin = serial.and_then(|s| book.twin(id, s));
@@ -64,9 +66,18 @@ pub fn display_name(id: &DeviceId, alias: Option<&str>, book: &NameBook) -> Stri
     } else {
         twin_name().or_else(own_name)
     };
-    if let Some(name) = ok(alias).or(vendor) {
+    ok(alias).or(vendor)
+}
+
+/// The readable name of `id`, for people. `alias` is the name the user gave it, if any. A camera
+/// without a readable name shows its model and the last four characters of its serial.
+pub fn display_name(id: &DeviceId, alias: Option<&str>, book: &NameBook) -> String {
+    if let Some(name) = given_name(id, alias, book) {
         return name;
     }
+    let own = book.get(id);
+    let serial = own.and_then(|v| v.serial.as_deref());
+    let twin = serial.and_then(|s| book.twin(id, s));
     let model = own
         .and_then(|v| v.model.as_deref())
         .or_else(|| twin.and_then(|v| v.model.as_deref()))

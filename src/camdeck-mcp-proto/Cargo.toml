@@ -1,0 +1,22 @@
+[package]
+name = "camdeck-mcp-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Wire types of the local pipe between Peeper and peeper-mcp (ADR-0035)"
+
+[lints]
+workspace = true
+
+[dependencies]
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[dev-dependencies]
+camdeck-config.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
