@@ -293,7 +293,7 @@ pub fn draw(
     );
     let p = theme::palette();
 
-    let mut msgs = Vec::new();
+    let mut msgs = shell::shortcuts(&ctx, state, &mut ui_state.sidebar_open, &mut ui_state.list);
     let hidden = grid::hidden_bridge_cameras(state, tiles);
 
     let frameless = !state.settings.system_title_bar;
@@ -434,7 +434,11 @@ pub fn draw(
                 msgs.extend(empty_state(ui, &mut ui_state.empty_row_width, &sign_in));
                 return;
             }
-            msgs.extend(shell::content_header(ui, state));
+            msgs.extend(shell::content_header(
+                ui,
+                state,
+                ui_state.grid.selected.as_ref(),
+            ));
             ui.add_space(GAP);
             ui_state.ptz.retain(|id| state.camera(id).is_some());
             ui_state.tile_menus.retain(|id| state.camera(id).is_some());
@@ -2014,7 +2018,11 @@ mod tests {
                 ));
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            msgs.extend(shell::content_header(ui, state));
+            msgs.extend(shell::content_header(
+                ui,
+                state,
+                ui_state.grid.selected.as_ref(),
+            ));
         });
         msgs
     }

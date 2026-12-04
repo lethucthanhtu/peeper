@@ -28,6 +28,35 @@ pub const ROW_H: f32 = 46.0;
 #[derive(Default)]
 pub struct ListState {
     pub query: String,
+    /// Set by Ctrl+K: the search box takes the focus on the next frame.
+    pub focus_search: bool,
+}
+
+/// Global shortcuts of the main window (ADR-0035): Ctrl+E turns Eco mode on or off, Ctrl+K opens
+/// the camera list and puts the cursor in its search. They stay quiet while a dialog is open, so
+/// they never act behind it.
+pub fn shortcuts(
+    ctx: &egui::Context,
+    state: &AppState,
+    sidebar_open: &mut bool,
+    ls: &mut ListState,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    if state.dialogs.open.is_some() {
+        return msgs;
+    }
+    let eco = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
+    let search = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+    ctx.input_mut(|i| {
+        if i.consume_shortcut(&eco) {
+            msgs.push(Msg::SetEco(!state.settings.eco));
+        }
+        if i.consume_shortcut(&search) {
+            *sidebar_open = true;
+            ls.focus_search = true;
+        }
+    });
+    msgs
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -301,6 +330,10 @@ pub fn list(
                 bottom: 6,
             }),
     );
+    if ls.focus_search {
+        ls.focus_search = false;
+        search.request_focus();
+    }
     if ui.is_rect_visible(search.rect) {
         icons::paint(
             ui.painter(),
@@ -546,16 +579,56 @@ pub fn grid_side(cells: u8) -> u8 {
     (1..=4).find(|n| n * n >= cells).unwrap_or(4)
 }
 
-/// Inner padding of the layout switch's track and the gap between its buttons.
+/// Inner padding of the layout switch's track and the gap between its segments.
 const SWITCH_PAD: f32 = 2.0;
 const SWITCH_GAP: f32 = 2.0;
+/// Width of one segment of the layout switch ("1", "4", "9", "16").
+const SEGMENT_W: f32 = 32.0;
 
-/// The width of the layout switch: four icon buttons on a track.
-pub const SWITCH_W: f32 = 4.0 * size::ICON_BUTTON + 3.0 * SWITCH_GAP + 2.0 * SWITCH_PAD;
+/// The width of the layout switch: four text segments on a track.
+pub const SWITCH_W: f32 = 4.0 * SEGMENT_W + 3.0 * SWITCH_GAP + 2.0 * SWITCH_PAD;
+/// The width of the header tools after the switch: Eco, refresh and fullscreen.
+const TOOLS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
 
-/// The header above the grid: title, the grid summary, the page buttons and the 1/4/9/16 switch
-/// at the right edge.
-pub fn content_header(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+/// The cameras on the current page whose tile offers Retry: failed or offline. These are what
+/// the header's refresh button reconnects.
+pub fn refresh_targets(state: &AppState) -> Vec<DeviceId> {
+    state
+        .page_slots()
+        .iter()
+        .flatten()
+        .filter(|id| {
+            // A camera without a view has not started: there is nothing to reconnect.
+            state.tiles.get(*id).is_some_and(|v| {
+                matches!(
+                    TileState::of(Some(v), false),
+                    TileState::Failed | TileState::Offline
+                )
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// The slot the header's fullscreen button toggles: the fullscreen one (to leave it), else the
+/// selected camera's slot on this page, else the first filled slot.
+pub fn fullscreen_slot(state: &AppState, selected: Option<&DeviceId>) -> Option<usize> {
+    if let Some(fs) = state.fullscreen {
+        return Some(fs);
+    }
+    let slots = state.page_slots();
+    selected
+        .and_then(|sel| slots.iter().position(|s| s.as_ref() == Some(sel)))
+        .or_else(|| slots.iter().position(Option::is_some))
+}
+
+/// The header above the grid: title, the grid summary, the page buttons, the 1/4/9/16 switch,
+/// then the Eco leaf, refresh and fullscreen at the right edge.
+pub fn content_header(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    selected: Option<&DeviceId>,
+) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
     let pages = state.layout.pages.len().max(1);
@@ -594,7 +667,7 @@ pub fn content_header(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
                     .font(theme::font(text::BODY_SM))
                     .color(p.text_muted),
             );
-            let right = nav_w + SWITCH_W;
+            let right = nav_w + SWITCH_W + space::SM + gap + TOOLS_W;
             ui.add_space((ui.available_width() - right - gap).max(0.0));
 
             if let Some(label) = page_label {
@@ -628,17 +701,82 @@ pub fn content_header(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
                 ui.add_space(space::SM);
             }
             msgs.extend(layout_switch(ui, state));
+            ui.add_space(space::SM);
+
+            if eco_toggle(ui, state.settings.eco).clicked() {
+                msgs.push(Msg::SetEco(!state.settings.eco));
+            }
+            let retry = refresh_targets(state);
+            let tip = if retry.is_empty() {
+                i18n::t(Key::HeaderRefreshNone)
+            } else {
+                i18n::t(Key::HeaderRefresh)
+            };
+            if icons::button(ui, Icon::Refresh, tip, !retry.is_empty(), false).clicked() {
+                msgs.extend(retry.into_iter().map(Msg::Retry));
+            }
+            let slot = fullscreen_slot(state, selected);
+            let full = state.fullscreen.is_some();
+            let (icon, tip) = if full {
+                (Icon::ExitFullscreen, i18n::t(Key::ExitFullscreen))
+            } else {
+                (Icon::Fullscreen, i18n::t(Key::HeaderFullscreen))
+            };
+            if icons::button(ui, icon, tip, slot.is_some(), full).clicked()
+                && let Some(slot) = slot
+            {
+                msgs.push(Msg::ToggleFullscreen(slot));
+            }
         },
     );
     msgs
 }
 
-/// The 1/4/9/16 switch: four icon buttons on a sunken track.
+/// The Eco toggle: a leaf that is outlined when Eco mode is off and filled on a tinted square
+/// when it is on, so the state does not rest on colour alone. Screen readers hear a check box
+/// named after the setting, checked or not; the tooltip says what a click does (ADR-0035).
+pub fn eco_toggle(ui: &mut egui::Ui, eco: bool) -> egui::Response {
+    let side = size::ICON_BUTTON;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
+    let tip = if eco {
+        i18n::t(Key::HeaderEcoOn)
+    } else {
+        i18n::t(Key::HeaderEcoOff)
+    };
+    let resp = resp.on_hover_text(tip);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, eco, i18n::t(Key::SettingsEco))
+    });
+    if ui.is_rect_visible(rect) {
+        let p = theme::palette();
+        let painter = ui.painter();
+        let bg = if eco {
+            p.accent_soft
+        } else if resp.hovered() {
+            p.bg_hover
+        } else {
+            p.transparent
+        };
+        painter.rect_filled(rect, egui::CornerRadius::same(radius::MD), bg);
+        let (icon, fg) = if eco {
+            (Icon::LeafFilled, p.accent)
+        } else if resp.hovered() {
+            (Icon::Leaf, p.text)
+        } else {
+            (Icon::Leaf, p.text_muted)
+        };
+        icons::paint(painter, rect.shrink(side * 0.24), icon, fg);
+        theme::paint_focus_ring(ui, &resp, radius::MD);
+    }
+    resp
+}
+
+/// The 1/4/9/16 switch: four text segments on a sunken track; the chosen one is a raised pill.
 pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
-    let track_h = size::ICON_BUTTON + 2.0 * SWITCH_PAD;
-    let (track, _) = ui.allocate_exact_size(egui::vec2(SWITCH_W, track_h), Sense::hover());
+    let (track, _) =
+        ui.allocate_exact_size(egui::vec2(SWITCH_W, size::ICON_BUTTON), Sense::hover());
     ui.painter().rect(
         track,
         egui::CornerRadius::same(radius::CONTROL),
@@ -654,14 +792,64 @@ pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
             ui.spacing_mut().item_spacing.x = SWITCH_GAP;
             for (grid, cells) in GRIDS {
                 let on = state.layout.grid == grid;
-                let tip = i18n::grid_layout(cells);
-                if icons::button(ui, Icon::Grid(cells), &tip, true, on).clicked() && !on {
+                if switch_segment(ui, cells, on).clicked() && !on {
                     msgs.push(Msg::SetGrid(grid));
                 }
             }
         },
     );
     msgs
+}
+
+/// One segment of the layout switch. The chosen one is a raised pill with a border and strong
+/// text, so it is not told apart by colour alone.
+fn switch_segment(ui: &mut egui::Ui, cells: u8, on: bool) -> egui::Response {
+    let h = size::ICON_BUTTON - 2.0 * SWITCH_PAD;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(SEGMENT_W, h), Sense::click());
+    let tip = i18n::grid_layout(cells);
+    let resp = resp.on_hover_text(&tip);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
+    if ui.is_rect_visible(rect) {
+        let p = theme::palette();
+        let r = radius::CONTROL - 2;
+        let painter = ui.painter();
+        if on {
+            painter.rect(
+                rect,
+                egui::CornerRadius::same(r),
+                p.bg_raised,
+                Stroke::new(1.0, p.border_strong),
+                egui::StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            painter.rect_filled(rect, egui::CornerRadius::same(r), p.bg_hover);
+        }
+        let fg = if on || resp.hovered() {
+            p.text
+        } else {
+            p.text_muted
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            cells.to_string(),
+            theme::font(text::BODY_SM),
+            fg,
+        );
+        if on {
+            // A short underline under the number: the chosen segment reads without colour.
+            let y = rect.bottom() - 4.0;
+            painter.line_segment(
+                [
+                    egui::pos2(rect.center().x - 5.0, y),
+                    egui::pos2(rect.center().x + 5.0, y),
+                ],
+                Stroke::new(1.5, p.accent),
+            );
+        }
+        theme::paint_focus_ring(ui, &resp, r);
+    }
+    resp
 }
 
 #[cfg(test)]
@@ -673,9 +861,11 @@ pub(crate) mod tests {
     use camdeck_config::model::{CameraConfig, Config, Grid, Layout as GridLayout};
     use camdeck_config::paths::DataDir;
     use camdeck_core::caps::Capabilities;
+    use camdeck_core::caps::StreamId;
     use camdeck_core::frame::{DecodedFrame, TileSize};
     use camdeck_core::ids::{PresetKey, ProviderId};
     use camdeck_media::path::TileView;
+    use camdeck_media::session::StateKind;
 
     use super::*;
     use crate::state::{PlaybackState, PlaybackStatus};
@@ -914,7 +1104,7 @@ pub(crate) mod tests {
         got: &'a RefCell<Vec<Msg>>,
     ) -> impl FnMut(&mut egui::Ui) + 'a {
         move |ui| {
-            let msgs = in_rect(ui, header_rect(), |ui| content_header(ui, st));
+            let msgs = in_rect(ui, header_rect(), |ui| content_header(ui, st, None));
             got.borrow_mut().extend(msgs);
         }
     }
@@ -1125,6 +1315,7 @@ pub(crate) mod tests {
             let (sel, got) = (RefCell::new(None), RefCell::new(Vec::new()));
             let ls = RefCell::new(ListState {
                 query: query.to_owned(),
+                ..ListState::default()
             });
             let mut run = list_run(&st, &sel, &ls, &got);
             let d = Driver::default();
@@ -1215,6 +1406,31 @@ pub(crate) mod tests {
     // Content header
     // -----------------------------------------------------------------------------------------
 
+    /// A running tile in `kind`, for the refresh tests.
+    fn tile_view(kind: StateKind) -> TileView {
+        TileView {
+            state: kind,
+            path: None,
+            hint: None,
+            stream: StreamId::Main,
+        }
+    }
+
+    /// One frame with a key press and release carrying `modifiers`, then an empty frame.
+    fn chord(d: &Driver, key: egui::Key, run: &mut dyn FnMut(&mut egui::Ui)) {
+        for pressed in [true, false] {
+            let ev = egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            };
+            d.frame(vec![ev], run);
+        }
+        d.frame(Vec::new(), run);
+    }
+
     #[test]
     fn the_layout_switch_sends_set_grid_for_the_other_layouts_only() {
         let a = DeviceId::lan("cam-1");
@@ -1236,22 +1452,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_layout_switch_follows_the_header_from_left_to_right() {
+    fn the_header_tools_follow_the_switch_from_left_to_right() {
         let a = DeviceId::lan("cam-1");
         let st = state_with(&[(&a, "Front")], false);
         let got = RefCell::new(Vec::new());
         let mut run = header_run(&st, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        let stops = d.tab_walk(&mut run, 10);
-        assert_eq!(stops.len(), 4, "one page: no page buttons");
+        let stops = d.tab_walk(&mut run, 12);
+        assert_eq!(
+            stops.len(),
+            6,
+            "four layouts, Eco and fullscreen; refresh has nothing to do"
+        );
         assert!(
             stops.windows(2).all(|w| w[0].center().x < w[1].center().x),
             "{stops:?}"
         );
         assert!(
-            stops[3].right() <= header_rect().right(),
-            "the switch ends at the right edge"
+            stops[5].right() <= header_rect().right(),
+            "the tools end at the right edge"
         );
     }
 
@@ -1264,8 +1484,8 @@ pub(crate) mod tests {
             let mut run = header_run(&st, &got);
             let d = Driver::default();
             d.settle(&mut run);
-            let stops = d.tab_walk(&mut run, 10);
-            assert_eq!(stops.len(), 5, "next page and the four layouts");
+            let stops = d.tab_walk(&mut run, 12);
+            assert_eq!(stops.len(), 7, "next page, four layouts, Eco, fullscreen");
             assert!(stops.windows(2).all(|w| w[0].center().x < w[1].center().x));
             let msgs = enter_on(1, &mut run, &got);
             assert!(matches!(msgs.as_slice(), [Msg::NextPage]), "{msgs:?}");
@@ -1274,9 +1494,219 @@ pub(crate) mod tests {
         let mut run = header_run(&st, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        assert_eq!(d.tab_walk(&mut run, 10).len(), 5, "previous page and four");
+        assert_eq!(
+            d.tab_walk(&mut run, 12).len(),
+            7,
+            "previous page and the rest"
+        );
         let msgs = enter_on(1, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::PrevPage]), "{msgs:?}");
+    }
+
+    #[test]
+    fn the_eco_leaf_flips_the_saved_eco_setting_by_keyboard_and_by_click() {
+        let a = DeviceId::lan("cam-1");
+        for on in [false, true] {
+            let mut st = state_with(&[(&a, "Front")], false);
+            st.settings.eco = on;
+            let got = RefCell::new(Vec::new());
+            let mut run = header_run(&st, &got);
+            let msgs = enter_on(5, &mut run, &got);
+            assert!(
+                matches!(msgs.as_slice(), [Msg::SetEco(next)] if *next == !on),
+                "Enter with eco {on}: {msgs:?}"
+            );
+            let d = Driver::default();
+            d.settle(&mut run);
+            let leaf = d.tab_to(5, &mut run).expect("the leaf is a Tab stop");
+            assert_eq!(leaf.width(), size::ICON_BUTTON);
+            got.borrow_mut().clear();
+            d.click(leaf.center(), &mut run);
+            assert!(
+                matches!(got.borrow().as_slice(), [Msg::SetEco(next)] if *next == !on),
+                "click with eco {on}: {:?}",
+                got.borrow()
+            );
+        }
+    }
+
+    #[test]
+    fn screen_readers_hear_the_eco_leaf_as_a_checked_or_unchecked_check_box() {
+        use egui::accesskit::Toggled;
+        let a = DeviceId::lan("cam-1");
+        for on in [false, true] {
+            let mut st = state_with(&[(&a, "Front")], false);
+            st.settings.eco = on;
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.enable_accesskit();
+            let mut found = None;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                    ..egui::RawInput::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    in_rect(ui, header_rect(), |ui| content_header(ui, &st, None));
+                });
+                out.textures_delta.clear();
+                let update = out
+                    .platform_output
+                    .accesskit_update
+                    .expect("accesskit is on");
+                found = update
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == egui::Role::CheckBox)
+                    .map(|(_, n)| (n.label().map(str::to_owned), n.toggled()));
+            }
+            let (label, toggled) = found.expect("the leaf is a check box");
+            assert_eq!(label.as_deref(), Some(i18n::t(Key::SettingsEco)));
+            let want = if on { Toggled::True } else { Toggled::False };
+            assert_eq!(toggled, Some(want), "eco {on}");
+        }
+    }
+
+    #[test]
+    fn refresh_reconnects_only_the_failed_or_closed_cameras_on_this_page() {
+        let (a, b) = two_cameras();
+        let c = DeviceId::lan("cam-3");
+        let d = DeviceId::lan("cam-4");
+        let mut st = state_with(&[(&a, "A"), (&b, "B"), (&c, "C"), (&d, "D")], false);
+        st.tiles.insert(a.clone(), tile_view(StateKind::Closed));
+        st.tiles.insert(b.clone(), tile_view(StateKind::Live));
+        st.tiles.insert(c.clone(), tile_view(StateKind::AuthFailed));
+        // `d` has not started: there is nothing to reconnect yet.
+        assert_eq!(refresh_targets(&st), vec![a.clone(), c.clone()]);
+
+        let got = RefCell::new(Vec::new());
+        {
+            let mut run = header_run(&st, &got);
+            let msgs = enter_on(6, &mut run, &got);
+            assert!(
+                matches!(msgs.as_slice(), [Msg::Retry(x), Msg::Retry(y)] if *x == a && *y == c),
+                "{msgs:?}"
+            );
+        }
+
+        st.tiles.insert(a.clone(), tile_view(StateKind::Live));
+        st.tiles.insert(c.clone(), tile_view(StateKind::Live));
+        assert!(refresh_targets(&st).is_empty());
+    }
+
+    #[test]
+    fn the_fullscreen_button_picks_the_selected_tile_and_leaves_fullscreen() {
+        let (a, b) = two_cameras();
+        let mut st = state_with(&[(&a, "Front"), (&b, "Back")], false);
+        assert_eq!(fullscreen_slot(&st, None), Some(0));
+        assert_eq!(fullscreen_slot(&st, Some(&b)), Some(1));
+        assert_eq!(
+            fullscreen_slot(&st, Some(&DeviceId::lan("elsewhere"))),
+            Some(0),
+            "a camera that is not on this page falls back to the first tile"
+        );
+        let empty = state_with(&[], false);
+        assert_eq!(fullscreen_slot(&empty, None), None);
+
+        let got = RefCell::new(Vec::new());
+        {
+            let mut run = header_run(&st, &got);
+            let msgs = enter_on(6, &mut run, &got);
+            assert!(
+                matches!(msgs.as_slice(), [Msg::ToggleFullscreen(0)]),
+                "{msgs:?}"
+            );
+        }
+        st.fullscreen = Some(1);
+        assert_eq!(fullscreen_slot(&st, Some(&a)), Some(1));
+        let mut run = header_run(&st, &got);
+        let msgs = enter_on(6, &mut run, &got);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::ToggleFullscreen(1)]),
+            "{msgs:?}"
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Shortcuts
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn ctrl_e_flips_eco_and_ctrl_k_opens_the_list_search() {
+        let a = DeviceId::lan("cam-1");
+        for on in [false, true] {
+            let mut st = state_with(&[(&a, "Front")], false);
+            st.settings.eco = on;
+            let (open, ls, got) = (
+                RefCell::new(false),
+                RefCell::new(ListState::default()),
+                RefCell::new(Vec::new()),
+            );
+            let mut run = |ui: &mut egui::Ui| {
+                let msgs = shortcuts(ui.ctx(), &st, &mut open.borrow_mut(), &mut ls.borrow_mut());
+                got.borrow_mut().extend(msgs);
+            };
+            let d = Driver::default();
+            d.settle(&mut run);
+            chord(&d, egui::Key::E, &mut run);
+            assert!(
+                matches!(got.borrow().as_slice(), [Msg::SetEco(next)] if *next == !on),
+                "Ctrl+E with eco {on}: {:?}",
+                got.borrow()
+            );
+            got.borrow_mut().clear();
+            chord(&d, egui::Key::K, &mut run);
+            assert!(*open.borrow(), "Ctrl+K opens the list");
+            assert!(ls.borrow().focus_search, "and asks for the search focus");
+            assert!(got.borrow().is_empty());
+            d.key(egui::Key::E, &mut run);
+            assert!(got.borrow().is_empty(), "E alone is not the shortcut");
+        }
+    }
+
+    #[test]
+    fn the_shortcuts_stay_quiet_behind_a_dialog() {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        st.dialogs.open = Some(Dialog::About);
+        let (open, ls, got) = (
+            RefCell::new(false),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = |ui: &mut egui::Ui| {
+            let msgs = shortcuts(ui.ctx(), &st, &mut open.borrow_mut(), &mut ls.borrow_mut());
+            got.borrow_mut().extend(msgs);
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        chord(&d, egui::Key::E, &mut run);
+        chord(&d, egui::Key::K, &mut run);
+        assert!(got.borrow().is_empty());
+        assert!(!*open.borrow());
+        assert!(!ls.borrow().focus_search);
+    }
+
+    #[test]
+    fn a_search_request_puts_the_focus_in_the_list_search() {
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let search = d.tab_to(1, &mut run).expect("the search is the first stop");
+        let d = Driver::default();
+        d.settle(&mut run);
+        assert_eq!(d.focused_rect(), None);
+        ls.borrow_mut().focus_search = true;
+        d.settle(&mut run);
+        assert_eq!(d.focused_rect(), Some(search));
+        assert!(!ls.borrow().focus_search, "the request is used once");
     }
 
     // -----------------------------------------------------------------------------------------

@@ -101,6 +101,12 @@ pub enum Icon {
     Search,
     /// Crescent moon: a battery camera that sleeps and is waking.
     Moon,
+    /// A leaf: Eco mode, drawn as an outline when off.
+    Leaf,
+    /// The same leaf filled: Eco mode is on. The shape, not only the colour, tells the state.
+    LeafFilled,
+    /// A house: the app mark at the top of the rail.
+    Home,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -667,7 +673,64 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             });
             painter.add(egui::Shape::line(outer.chain(inner).collect(), st));
         }
+        Icon::Leaf | Icon::LeafFilled => {
+            // A leaf from the bottom left to the top right with a stem; the outline leaf also
+            // has a midrib, the filled one is solid.
+            let outline: Vec<Pos2> = leaf_outline().iter().map(|&(x, y)| p(x, y)).collect();
+            if icon == Icon::LeafFilled {
+                painter.add(egui::Shape::convex_polygon(
+                    outline.clone(),
+                    fg,
+                    Stroke::NONE,
+                ));
+            }
+            painter.add(egui::Shape::closed_line(outline, st));
+            line(&[(2.0, 14.0), (4.5, 11.5)]);
+            if icon == Icon::Leaf {
+                line(&[(4.5, 11.5), (11.0, 5.0)]);
+            }
+        }
+        Icon::Home => {
+            line(&[(1.5, 8.0), (8.0, 2.0), (14.5, 8.0)]);
+            line(&[(3.5, 6.5), (3.5, 14.0), (12.5, 14.0), (12.5, 6.5)]);
+            line(&[(6.5, 14.0), (6.5, 10.0), (9.5, 10.0), (9.5, 14.0)]);
+        }
     }
+}
+
+/// The leaf outline on the 16-unit grid: a lens from the stem (4.5,11.5) to the tip
+/// (14,2), bulging to the upper left and lower right. Convex, so it can be filled.
+fn leaf_outline() -> Vec<(f32, f32)> {
+    let (a, b) = ((4.5_f32, 11.5_f32), (14.0_f32, 2.0_f32));
+    let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    // The unit normal of the stem-to-tip axis and how far the sides bulge out.
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    let n = (-dy / len, dx / len);
+    let bulge = 3.6;
+    let mut pts = Vec::with_capacity(24);
+    for side in [1.0_f32, -1.0] {
+        for i in 0..=11 {
+            let t = if side > 0.0 {
+                i as f32 / 11.0
+            } else {
+                1.0 - i as f32 / 11.0
+            };
+            // A quadratic curve through the midpoint pushed out by `bulge`.
+            let ctrl = (
+                mid.0 + n.0 * bulge * 2.0 * side,
+                mid.1 + n.1 * bulge * 2.0 * side,
+            );
+            let u = 1.0 - t;
+            let x = u * u * a.0 + 2.0 * u * t * ctrl.0 + t * t * b.0;
+            let y = u * u * a.1 + 2.0 * u * t * ctrl.1 + t * t * b.1;
+            if side < 0.0 && (i == 0 || i == 11) {
+                continue;
+            }
+            pts.push((x, y));
+        }
+    }
+    pts
 }
 
 /// A point on the 16-unit icon grid.

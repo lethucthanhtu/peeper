@@ -642,12 +642,12 @@ mod tests {
         c.capture(Some(Action::Snapshot));
         let t = ctx(0);
         assert_eq!(
-            tap(&mut c, PadButton::RightStick, &t),
-            vec![Command::Bound(Action::Snapshot, PadButton::RightStick)]
+            tap(&mut c, PadButton::LeftStick, &t),
+            vec![Command::Bound(Action::Snapshot, PadButton::LeftStick)]
         );
         assert_eq!(c.capturing(), None);
         assert_eq!(
-            tap(&mut c, PadButton::RightStick, &t),
+            tap(&mut c, PadButton::LeftStick, &t),
             vec![Command::Action(Action::Snapshot)]
         );
         assert!(tap(&mut c, PadButton::West, &t).is_empty());

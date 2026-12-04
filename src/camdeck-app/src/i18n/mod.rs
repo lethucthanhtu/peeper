@@ -735,6 +735,15 @@ define_keys! {
     StateFailed,
     ContentTitle,
     ContentGridSummary,
+    // Hearth shell, wave 4: list title, search shortcut, header actions, Eco toggle
+    ListTitle,
+    ListSearchKeycap,
+    HeaderEcoOn,
+    HeaderEcoOff,
+    HeaderRefresh,
+    HeaderRefreshNone,
+    HeaderFullscreen,
+    PadActEco,
 }
 
 /// Looks up `key` in a specific language.

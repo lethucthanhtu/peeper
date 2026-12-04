@@ -684,5 +684,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::StateFailed => "Lỗi kết nối",
         Key::ContentTitle => "Tất cả camera",
         Key::ContentGridSummary => "Lưới {n}×{n}",
+        Key::ListTitle => "Nhà bạn",
+        Key::ListSearchKeycap => "Ctrl K",
+        Key::HeaderEcoOn => "Chế độ tiết kiệm đang bật. Bấm để tắt (Ctrl+E)",
+        Key::HeaderEcoOff => "Chế độ tiết kiệm đang tắt. Bấm để bật (Ctrl+E)",
+        Key::HeaderRefresh => "Kết nối lại các camera chưa phát trên trang này",
+        Key::HeaderRefreshNone => "Mọi camera trên trang này đang phát",
+        Key::HeaderFullscreen => "Toàn màn hình camera đang chọn",
+        Key::PadActEco => "Chế độ tiết kiệm",
     }
 }
