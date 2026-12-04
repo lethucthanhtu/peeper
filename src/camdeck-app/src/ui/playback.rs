@@ -254,9 +254,11 @@ fn timeline_height(style: &egui::Style) -> f32 {
     let header = style.spacing.interact_size.y;
     let scroll = &style.spacing.scroll;
     let gutter = scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin;
+    // The chips sit in a horizontal row, which is never shorter than `interact_size.y`.
+    let chips = CHIP_H.max(header);
     let gaps = 2.0 * space::XS;
     let margins = 2.0 * space::SM + 2.0;
-    header + TRACK_H + CHIP_H + gutter + gaps + margins
+    header + TRACK_H + chips + gutter + gaps + margins
 }
 
 /// Draws the recorded-video playback screen inside the central panel.
@@ -1587,8 +1589,14 @@ mod tests {
             },
             [(Rect::NOTHING, Rect::NOTHING); 2],
         );
-        for _ in 0..3 {
-            theme::run_headless(&ctx, input.clone(), |ui| {
+        // Several passes a second apart, so animated parts (the chips' scrollbar sliding in)
+        // reach their final size.
+        for pass in 0..6 {
+            let input = egui::RawInput {
+                time: Some(f64::from(pass)),
+                ..input.clone()
+            };
+            theme::run_headless(&ctx, input, |ui| {
                 let full = ui.available_rect_before_wrap();
                 let top = Rect::from_min_size(full.min, egui::vec2(full.width(), TOP_BAR_H));
                 let h = timeline_height(ui.style());
