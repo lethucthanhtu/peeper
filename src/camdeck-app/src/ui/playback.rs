@@ -1,14 +1,15 @@
 //! Owner: V2 UI. Recorded-video playback view.
 //!
 //! Replaces the live grid in the central panel while active: top bar with back/camera/date
-//! picker, centre video viewport with state overlays, and a 24-hour clickable timeline with
-//! segment chips at the bottom.
+//! picker, centre video viewport with state overlays, and a 24-hour clickable timeline at the
+//! bottom: recorded stretches, the day's alarms as markers, and jump-to-event chips.
 
 use eframe::egui::{self, Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke};
 use time::{
     Date, Duration as TimeDuration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset,
 };
 
+use camdeck_core::caps::EventKind;
 use camdeck_core::frame::TileSize;
 use camdeck_core::ids::DeviceId;
 
@@ -19,11 +20,26 @@ use super::theme::{self, color, radius, size, space, text};
 use super::tile::{self, TileAction};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
-use crate::state::{AppState, Msg, PlaybackState, PlaybackStatus};
+use crate::state::{AlarmView, AppState, Msg, PlaybackState, PlaybackStatus};
 
 const TOP_BAR_H: f32 = 40.0;
-const TRACK_H: f32 = 28.0;
-const RULER_H: f32 = 16.0;
+/// The 24-hour strip: hour labels inside along its bottom edge, recordings as a band in the
+/// middle, alarms as tall markers (Hearth `.tl`).
+const TRACK_H: f32 = 56.0;
+/// Height of the hour tick and its label at the bottom of the strip.
+const TICK_H: f32 = 14.0;
+/// The recorded band: `BAND_H` points tall, `BAND_TOP` below the strip's top edge.
+const BAND_TOP: f32 = 20.0;
+const BAND_H: f32 = 16.0;
+/// An alarm marker: `MARKER_W` x `MARKER_H` points, `MARKER_TOP` below the top edge.
+const MARKER_TOP: f32 = 8.0;
+const MARKER_W: f32 = 4.0;
+const MARKER_H: f32 = 40.0;
+/// The playhead's grip on top of the strip.
+const HANDLE_W: f32 = 12.0;
+const HANDLE_H: f32 = 8.0;
+/// Opacity of the recorded band (Hearth: accent at .55).
+const BAND_ALPHA: f32 = 0.55;
 const CHIP_H: f32 = 22.0;
 /// Below this width the playback bars swap their text buttons and legend for icons
 /// with tooltips.
@@ -35,13 +51,211 @@ const DAY_SECS: i64 = 86_400;
 const SNAP_SECS: i64 = 300;
 /// Minimum visual width of a segment bar on the 24-hour track, in points.
 const MIN_BAR_W: f32 = 3.0;
+/// Seconds the back and forward buttons (and the arrow keys) skip.
+pub const SKIP_SECS: i64 = 10;
+/// Height of the play bar above the strip (Hearth `.pctl`); also the round pause button.
+const PLAYBAR_H: f32 = 40.0;
+/// Below this width the play bar shows the selection actions as icons.
+const PLAYBAR_WIDE_W: f32 = 1000.0;
+/// A drag that starts this close to an edge of the selection moves that edge.
+const HANDLE_GRAB: f32 = 6.0;
+/// The selection's edge grips.
+const GRIP_W: f32 = 6.0;
+const GRIP_H: f32 = 24.0;
+/// The shortest selection kept, in seconds.
+const MIN_SELECTION_SECS: i64 = 1;
 
 #[derive(Default)]
 pub struct PlaybackUiState {
     textures: TileTextures,
     last_target: Option<TileSize>,
-    last_key: Option<(DeviceId, Option<(i64, i64)>)>,
+    /// The device and whether a range plays; the picture is dropped when it changes.
+    last_key: Option<(DeviceId, bool)>,
+    /// The playing range the viewport size was last sent for.
+    last_range: Option<(i64, i64)>,
     card_actions_width: f32,
+    clock: PlayClock,
+    /// The fixed end of the selection being dragged on the strip.
+    drag_anchor: Option<i64>,
+}
+
+/// Estimates where in the recording playback is. The stream carries no timestamps, so the
+/// position is the start of the playing range plus the time between its first and latest
+/// decoded frame. It moves only when frames arrive, so it never asks for a repaint itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlayClock {
+    range: Option<(i64, i64)>,
+    first: Option<f64>,
+    last: f64,
+}
+
+impl PlayClock {
+    /// Starts over when another range plays.
+    pub fn on_range(&mut self, playing: Option<(i64, i64)>) {
+        if self.range != playing {
+            *self = Self {
+                range: playing,
+                ..Self::default()
+            };
+        }
+    }
+
+    /// A frame of the playing range was decoded at `now` (seconds, the UI clock).
+    pub fn on_frame(&mut self, now: f64) {
+        if self.range.is_some() {
+            let first = *self.first.get_or_insert(now);
+            self.last = now.max(first);
+        }
+    }
+
+    /// The position in unix seconds: where the user paused, else the estimate within the
+    /// playing range. `None` when nothing plays.
+    pub fn position(&self, pb: &PlaybackState) -> Option<i64> {
+        if let Some(at) = pb.paused {
+            return Some(at);
+        }
+        let (from, to) = pb.playing?;
+        let elapsed = match self.first {
+            Some(first) if self.range == pb.playing => (self.last - first).max(0.0).floor() as i64,
+            _ => 0,
+        };
+        Some((from + elapsed).min(to))
+    }
+}
+
+/// The range [`SKIP_SECS`] before `pos`: from there to the end of its recording. Inside the
+/// first seconds of a recording it goes to that recording's start, at a recording's start to
+/// the last seconds of the one before. `None` when nothing is recorded before `pos`.
+pub fn skip_back(segments: &[(i64, i64)], pos: i64) -> Option<(i64, i64)> {
+    let t = pos - SKIP_SECS;
+    if let Some(&(_, e)) = segments.iter().find(|&&(s, e)| s <= t && t < e) {
+        return Some((t, e));
+    }
+    if let Some(&seg) = segments.iter().find(|&&(s, e)| s < pos && pos <= e) {
+        return Some(seg);
+    }
+    segments
+        .iter()
+        .filter(|&&(s, e)| s < e && e <= pos)
+        .max_by_key(|&&(_, e)| e)
+        .map(|&(s, e)| ((e - SKIP_SECS).max(s), e))
+}
+
+/// The range [`SKIP_SECS`] after `pos`, or the start of the next recording when the skip lands
+/// in a gap. `None` when nothing is recorded after `pos`.
+pub fn skip_forward(segments: &[(i64, i64)], pos: i64) -> Option<(i64, i64)> {
+    let t = pos + SKIP_SECS;
+    if let Some(&(_, e)) = segments.iter().find(|&&(s, e)| s <= t && t < e) {
+        return Some((t, e));
+    }
+    segments
+        .iter()
+        .filter(|&&(s, e)| s < e && s > pos)
+        .min_by_key(|&&(s, _)| s)
+        .copied()
+}
+
+/// What the play bar offers right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayBar {
+    /// Pause/resume works: a range is open and no clip is being saved.
+    pub toggle: bool,
+    /// The stream is paused, so the button resumes.
+    pub paused: bool,
+    /// What −10 s and +10 s play; `None` disables the button.
+    pub back: Option<(i64, i64)>,
+    pub forward: Option<(i64, i64)>,
+    /// The speed control works; otherwise it is greyed with a tooltip.
+    pub speed: bool,
+}
+
+impl PlayBar {
+    /// What the pause/resume button (or Space) sends.
+    pub fn toggle_msg(&self, position: Option<i64>) -> Option<Msg> {
+        if !self.toggle {
+            None
+        } else if self.paused {
+            Some(Msg::PlaybackResume)
+        } else {
+            position.map(Msg::PlaybackPause)
+        }
+    }
+}
+
+/// The play bar's enable rules. `rate_supported`: the source can change playback speed
+/// (none can today, see ADR 0036).
+pub fn play_bar(
+    pb: &PlaybackState,
+    clip_busy: bool,
+    position: Option<i64>,
+    rate_supported: bool,
+) -> PlayBar {
+    let live = pb.playing.is_some() && pb.status == PlaybackStatus::Ready && !clip_busy;
+    let pos = position.filter(|_| live);
+    PlayBar {
+        toggle: live,
+        paused: pb.paused.is_some(),
+        back: pos.and_then(|p| skip_back(&pb.segments, p)),
+        forward: pos.and_then(|p| skip_forward(&pb.segments, p)),
+        speed: live && rate_supported,
+    }
+}
+
+/// The instant under `x` on the 24-hour `track`.
+pub fn time_at_x(track: Rect, day_start_unix: i64, x: f32) -> i64 {
+    let f = ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+    day_start_unix + (f64::from(f) * DAY_SECS as f64).round() as i64
+}
+
+/// The recording that holds `t`, or the nearest one within [`SNAP_SECS`].
+fn segment_near(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
+    segments
+        .iter()
+        .filter(|&&(s, e)| s < e)
+        .map(|&(s, e)| {
+            let dist = if t < s { s - t } else { (t - e).max(0) };
+            (dist, (s, e))
+        })
+        .filter(|&(dist, _)| dist <= SNAP_SECS)
+        .min_by_key(|&(dist, _)| dist)
+        .map(|(_, seg)| seg)
+}
+
+/// The selection a drag from `anchor` to `t` makes: kept inside the recording at (or near)
+/// the anchor and at most [`crate::clip::MAX_CLIP_SECS`] long. `None` when there is no
+/// recording there or the drag is shorter than a second.
+pub fn drag_selection(segments: &[(i64, i64)], anchor: i64, t: i64) -> Option<(i64, i64)> {
+    let (s, e) = segment_near(segments, anchor)?;
+    let a = anchor.clamp(s, e);
+    let b = t.clamp(s, e);
+    let max = crate::clip::MAX_CLIP_SECS;
+    let (lo, hi) = if b < a {
+        (b.max(a - max), a)
+    } else {
+        (a, b.min(a + max))
+    };
+    (hi - lo >= MIN_SELECTION_SECS).then_some((lo, hi))
+}
+
+/// When `x` is within [`HANDLE_GRAB`] of an edge of `sel` on `track`, the other edge, which
+/// stays put while that edge is dragged.
+pub fn hit_handle(track: Rect, day_start_unix: i64, sel: (i64, i64), x: f32) -> Option<i64> {
+    let (x0, x1) = segment_bar_x(track, day_start_unix, sel.0, sel.1);
+    let (d0, d1) = ((x - x0).abs(), (x - x1).abs());
+    if d0.min(d1) > HANDLE_GRAB {
+        None
+    } else if d0 < d1 {
+        Some(sel.1)
+    } else {
+        Some(sel.0)
+    }
+}
+
+/// What "Play from start of selection" plays.
+pub fn play_selection(pb: &PlaybackState) -> Option<Msg> {
+    let (from, _) = pb.selection?;
+    target_at_time(&pb.segments, from)
+        .map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
 }
 
 fn playback_tex_id() -> DeviceId {
@@ -59,6 +273,41 @@ fn day_start_with_offset(day: (i32, u8, u8), offset: UtcOffset) -> i64 {
     PrimitiveDateTime::new(date, Time::MIDNIGHT)
         .assume_offset(offset)
         .unix_timestamp()
+}
+
+/// The local UTC offset in force at `unix`, the current one when the system cannot say.
+fn offset_at(unix: i64) -> UtcOffset {
+    OffsetDateTime::from_unix_timestamp(unix)
+        .ok()
+        .and_then(|t| UtcOffset::local_offset_at(t).ok())
+        .unwrap_or_else(local_offset)
+}
+
+/// The end of the local day that starts at `day_start_unix`: the local midnight of the next
+/// day, so a 23 h or 25 h day (clocks changing) is not cut or padded to 86 400 s
+/// (ADR-0035-events). The offset is the viewed day's own, not today's.
+pub fn day_end_unix(day_start_unix: i64) -> i64 {
+    day_end_with(day_start_unix, offset_at)
+}
+
+/// [`day_end_unix`] with the offset lookup injected: `offset_of(unix)` is the local offset
+/// in force at that instant.
+fn day_end_with(day_start_unix: i64, offset_of: impl Fn(i64) -> UtcOffset) -> i64 {
+    let Ok(start) = OffsetDateTime::from_unix_timestamp(day_start_unix) else {
+        return day_start_unix.saturating_add(DAY_SECS);
+    };
+    let date = start.to_offset(offset_of(day_start_unix)).date();
+    let Some(next) = date.next_day() else {
+        return day_start_unix.saturating_add(DAY_SECS);
+    };
+    let midnight = |offset| {
+        PrimitiveDateTime::new(next, Time::MIDNIGHT)
+            .assume_offset(offset)
+            .unix_timestamp()
+    };
+    // The next midnight can sit across a clock change, so ask for the offset it has.
+    let guess = midnight(offset_of(day_start_unix));
+    midnight(offset_of(guess))
 }
 
 /// Today's local calendar date `(year, month, day)` and local midnight in UTC unix seconds.
@@ -211,7 +460,7 @@ pub fn segment_bar_x(track: Rect, day_start_unix: i64, from: i64, to: i64) -> (f
 
 fn playback_action_msg(action: TileAction, device: &DeviceId) -> Msg {
     match action {
-        TileAction::Retry => Msg::PlaybackRetry,
+        TileAction::Retry | TileAction::RetryNow => Msg::PlaybackRetry,
         TileAction::EnterVerificationCode => Msg::OpenVerifyCode(device.clone()),
         TileAction::OpenBridges => Msg::OpenBridges,
         TileAction::AddCamera => Msg::OpenAddCamera,
@@ -235,12 +484,14 @@ pub fn ruler_step(width: f32) -> u32 {
 /// Height of the timeline panel: its rows, gaps, the chips' scroll bar gutter and the
 /// frame margins, so nothing spills out of it.
 fn timeline_height(style: &egui::Style) -> f32 {
-    let header = style.spacing.interact_size.y;
+    let header = PLAYBAR_H.max(style.spacing.interact_size.y);
     let scroll = &style.spacing.scroll;
     let gutter = scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin;
-    let gaps = 3.0 * space::XS;
+    // The chips sit in a horizontal row, which is never shorter than `interact_size.y`.
+    let chips = CHIP_H.max(style.spacing.interact_size.y);
+    let gaps = 2.0 * space::XS;
     let margins = 2.0 * space::SM + 2.0;
-    header + RULER_H + TRACK_H + CHIP_H + gutter + gaps + margins
+    header + TRACK_H + chips + gutter + gaps + margins
 }
 
 /// Draws the recorded-video playback screen inside the central panel.
@@ -254,13 +505,13 @@ pub fn show(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let ctx = ui.ctx().clone();
+    mem.clock.on_range(pb.playing);
 
-    if !ctx.egui_wants_keyboard_input()
+    let keys_free = !ctx.egui_wants_keyboard_input()
         && state.dialogs.open.is_none()
-        && !egui::Popup::is_any_open(&ctx)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-    {
-        msgs.push(Msg::ClosePlayback);
+        && !egui::Popup::is_any_open(&ctx);
+    if keys_free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        msgs.push(escape_msg(pb));
     }
 
     let full = ui.available_rect_before_wrap();
@@ -285,12 +536,69 @@ pub fn show(
 
     msgs.extend(top_bar(ui, top_rect, state, pb, tiles).0);
     msgs.extend(video_area(ui, frame, video_rect, pb, tiles, mem));
+    let position = mem.clock.position(pb);
+    // No source can change playback speed yet (ADR 0036).
+    let bar = play_bar(pb, state.clip.busy(), position, false);
+    if keys_free && ctx.memory(|m| m.focused().is_none()) {
+        msgs.extend(play_keys(&ctx, &bar, position));
+    }
     if show_timeline {
-        msgs.extend(timeline_panel(ui, bottom_rect, pb));
+        // The in-app history plus the camera's own alarm list for the day (ADR-0035-events).
+        let events = crate::day_events::merge(
+            day_events(&state.notifications.alarms, &pb.device, pb.day_start_unix),
+            state.day_events.get(&pb.device, pb.day_start_unix),
+        );
+        let tl = Timeline {
+            events: &events,
+            position,
+            bar,
+            clip_export: tiles.clip_export(&pb.device),
+            clip_busy: state.clip.busy(),
+            loading: state.day_events.load(&pb.device, pb.day_start_unix)
+                == crate::day_events::Load::Loading,
+        };
+        msgs.extend(timeline_panel(
+            ui,
+            bottom_rect,
+            pb,
+            &tl,
+            &mut mem.drag_anchor,
+        ));
     }
 
     ui.allocate_rect(full, Sense::hover());
     msgs
+}
+
+/// Esc drops the clip selection first, then leaves playback.
+pub fn escape_msg(pb: &PlaybackState) -> Msg {
+    if pb.selection.is_some() {
+        Msg::PlaybackSelect(None)
+    } else {
+        Msg::ClosePlayback
+    }
+}
+
+/// Space pauses or resumes, the left and right arrows skip [`SKIP_SECS`].
+fn play_keys(ctx: &egui::Context, bar: &PlayBar, position: Option<i64>) -> Vec<Msg> {
+    let none = egui::Modifiers::NONE;
+    let (space, left, right) = ctx.input_mut(|i| {
+        (
+            i.consume_key(none, egui::Key::Space),
+            i.consume_key(none, egui::Key::ArrowLeft),
+            i.consume_key(none, egui::Key::ArrowRight),
+        )
+    });
+    let mut out = Vec::new();
+    if space {
+        out.extend(bar.toggle_msg(position));
+    }
+    for (pressed, target) in [(left, bar.back), (right, bar.forward)] {
+        if pressed && let Some((from_unix, to_unix)) = target {
+            out.push(Msg::PlaybackPlay { from_unix, to_unix });
+        }
+    }
+    out
 }
 
 /// Which top-bar tools the playback view offers.
@@ -308,7 +616,7 @@ pub fn playback_tools(
     clip_export: bool,
 ) -> PlaybackTools {
     PlaybackTools {
-        snapshot: pb.playing.is_some(),
+        snapshot: pb.playing.is_some() && pb.paused.is_none(),
         export: clip_export.then_some(!pb.segments.is_empty() && !clip.busy()),
     }
 }
@@ -595,7 +903,9 @@ fn video_area(
 
     let gl = frame.gl().cloned();
     let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-    let key = (pb.device.clone(), pb.playing);
+    // A seek or a pause keeps the last picture up until the new range sends one; another
+    // camera or the end of playback drops it.
+    let key = (pb.device.clone(), pb.playing.is_some());
     if mem.last_key.as_ref() != Some(&key) {
         if let Some(gl) = &gl {
             mem.textures.retain(gl, |_| false);
@@ -603,19 +913,26 @@ fn video_area(
         mem.last_key = Some(key);
         mem.last_target = None;
     }
+    if mem.last_range != pb.playing {
+        mem.last_range = pb.playing;
+        mem.last_target = None;
+    }
 
     let tex_key = playback_tex_id();
-    if pb.playing.is_some() {
+    if pb.playing.is_some() && pb.paused.is_none() {
         let target = physical_size(rect, ctx.pixels_per_point());
         if mem.last_target != Some(target) {
             tiles.set_playback_target(target);
             mem.last_target = Some(target);
         }
-        if !minimized
-            && let (Some(gl), Some(f)) = (&gl, tiles.take_playback_frame())
-            && let Err(e) = mem.textures.upload(gl, frame, &tex_key, &f)
-        {
-            tracing::debug!("playback frame upload skipped: {e}");
+        if let Some(f) = tiles.take_playback_frame() {
+            mem.clock.on_frame(ctx.input(|i| i.time));
+            if !minimized
+                && let Some(gl) = &gl
+                && let Err(e) = mem.textures.upload(gl, frame, &tex_key, &f)
+            {
+                tracing::debug!("playback frame upload skipped: {e}");
+            }
         }
     }
 
@@ -635,6 +952,28 @@ fn video_area(
         painter.image(tex, tile::fit(rect, w, h), uv, color::IMAGE_TINT);
     }
 
+    msgs.extend(video_status(
+        ui,
+        rect,
+        pb,
+        tiles,
+        picture,
+        &mut mem.card_actions_width,
+    ));
+    msgs
+}
+
+/// The card or text over the video: what playback waits for, or why it can't play.
+fn video_status(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    pb: &PlaybackState,
+    tiles: &dyn TileSource,
+    picture: bool,
+    card_actions_width: &mut f32,
+) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let painter = ui.painter_at(rect);
     match &pb.status {
         PlaybackStatus::Unsupported => {
             msgs.extend(state_card(
@@ -651,7 +990,7 @@ fn video_area(
                         (i18n::open_bridges(), Msg::OpenBridges),
                     ],
                 },
-                &mut mem.card_actions_width,
+                card_actions_width,
             ));
         }
         PlaybackStatus::Loading => {
@@ -666,7 +1005,7 @@ fn video_area(
                     dim: false,
                     actions: Vec::new(),
                 },
-                &mut mem.card_actions_width,
+                card_actions_width,
             ));
         }
         PlaybackStatus::Failed(err) => {
@@ -684,7 +1023,7 @@ fn video_area(
                         (i18n::playback_back_to_live(), Msg::ClosePlayback),
                     ],
                 },
-                &mut mem.card_actions_width,
+                card_actions_width,
             ));
         }
         PlaybackStatus::Ready if pb.segments.is_empty() => {
@@ -699,7 +1038,7 @@ fn video_area(
                     dim: false,
                     actions: Vec::new(),
                 },
-                &mut mem.card_actions_width,
+                card_actions_width,
             ));
         }
         PlaybackStatus::Ready if pb.playing.is_none() => {
@@ -721,9 +1060,11 @@ fn video_area(
                     dim: false,
                     actions,
                 },
-                &mut mem.card_actions_width,
+                card_actions_width,
             ));
         }
+        // Paused: the stream is closed; a still badge, nothing that animates.
+        PlaybackStatus::Ready if pb.paused.is_some() => paused_badge(&painter, rect, picture),
         PlaybackStatus::Ready => {
             if let Some(v) = tiles.playback_view() {
                 if let Some(o) = tile::overlay_for(&v) {
@@ -743,7 +1084,7 @@ fn video_area(
                             dim: picture,
                             actions,
                         },
-                        &mut mem.card_actions_width,
+                        card_actions_width,
                     ));
                 } else if !picture {
                     painter.text(
@@ -766,13 +1107,41 @@ fn video_area(
                         dim: false,
                         actions: Vec::new(),
                     },
-                    &mut mem.card_actions_width,
+                    card_actions_width,
                 ));
             }
         }
     }
 
     msgs
+}
+
+/// "Paused" over the last picture, or centred when there is none. Static, so a paused view
+/// asks for no repaints.
+fn paused_badge(painter: &egui::Painter, rect: Rect, picture: bool) {
+    if !picture {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            i18n::playback_paused(),
+            theme::font(text::BODY),
+            color::TEXT_FAINT,
+        );
+        return;
+    }
+    let fg = theme::dark().text;
+    let galley = painter.layout_no_wrap(
+        i18n::playback_paused().to_owned(),
+        theme::font(text::BODY_SM),
+        fg,
+    );
+    let pad = egui::vec2(space::SM, space::XS);
+    let badge = Rect::from_min_size(
+        rect.min + egui::vec2(space::SM, space::SM),
+        galley.size() + 2.0 * pad,
+    );
+    painter.rect_filled(badge, egui::CornerRadius::same(radius::SM), color::SCRIM);
+    painter.galley(badge.min + pad, galley, fg);
 }
 
 struct CardSpec<'a> {
@@ -855,7 +1224,79 @@ fn state_card(
     msgs
 }
 
-fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg> {
+/// The day's alarms for `device` as `(unix seconds, kind)`, oldest first, from the
+/// in-app notification history (the camera's own list is merged in by the caller). One
+/// marker per second and kind.
+pub fn day_events(
+    alarms: &[AlarmView],
+    device: &DeviceId,
+    day_start_unix: i64,
+) -> Vec<(i64, EventKind)> {
+    let day_end = day_end_unix(day_start_unix);
+    let mut out: Vec<(i64, EventKind)> = alarms
+        .iter()
+        .filter(|a| &a.device_id == device)
+        .filter_map(|a| {
+            let t = a.at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+            let t = i64::try_from(t).ok()?;
+            (day_start_unix <= t && t < day_end).then(|| (t, a.kind.clone()))
+        })
+        .collect();
+    out.sort_by_key(|(t, _)| *t);
+    out.dedup();
+    out
+}
+
+/// People (and faces) are marked red, every other kind amber, as in the Hearth legend.
+pub fn event_is_person(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Person | EventKind::Face)
+}
+
+fn event_color(kind: &EventKind) -> Color32 {
+    let p = theme::palette();
+    if event_is_person(kind) {
+        p.danger
+    } else {
+        p.warning
+    }
+}
+
+/// What a jump-to-event chip sends: remember the alarm time (clip export starts there) and
+/// play the recording at it. Empty when nothing is recorded at or near that time.
+pub fn jump_to_event(pb: &PlaybackState, t: i64) -> Vec<Msg> {
+    match target_at_time(&pb.segments, t) {
+        Some((from_unix, to_unix)) => vec![
+            Msg::PlaybackAlarm(t),
+            Msg::PlaybackPlay { from_unix, to_unix },
+        ],
+        None => Vec::new(),
+    }
+}
+
+fn mono(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Monospace)
+}
+
+/// What the timeline panel needs besides the playback state.
+struct Timeline<'a> {
+    events: &'a [(i64, EventKind)],
+    /// The playhead: the paused or estimated position.
+    position: Option<i64>,
+    bar: PlayBar,
+    clip_export: bool,
+    clip_busy: bool,
+    /// The camera's alarm list for the day is being read (ADR-0035-events).
+    loading: bool,
+}
+
+fn timeline_panel(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    pb: &PlaybackState,
+    tl: &Timeline<'_>,
+    drag_anchor: &mut Option<i64>,
+) -> Vec<Msg> {
+    let events = tl.events;
     let p = theme::palette();
     let mut msgs = Vec::new();
     let compact = compact(rect.width());
@@ -870,60 +1311,19 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = space::XS;
 
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(i18n::playback_segments_count(pb.segments.len()))
-                            .font(theme::font(text::CAPTION))
-                            .color(p.text_muted),
-                    );
-                    if !pb.cloud_segments.is_empty() {
-                        let (sw, swatch) =
-                            ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
-                        ui.painter().rect_filled(
-                            sw,
-                            egui::CornerRadius::same(radius::SM),
-                            p.cloud_segment,
-                        );
-                        if compact {
-                            swatch.on_hover_text(format!(
-                                "{}\n{}",
-                                i18n::playback_cloud_legend(),
-                                i18n::playback_cloud_not_playable()
-                            ));
-                        } else {
-                            ui.label(
-                                RichText::new(i18n::playback_cloud_legend())
-                                    .font(theme::font(text::CAPTION))
-                                    .color(p.text_muted),
-                            )
-                            .on_hover_text(i18n::playback_cloud_not_playable());
-                        }
-                    }
-                    if let Some((from, to)) = pb.playing {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let range = format!(
-                                "{} – {}",
-                                format_hms(from, pb.day_start_unix),
-                                format_hms(to, pb.day_start_unix)
-                            );
-                            ui.label(
-                                RichText::new(range)
-                                    .font(theme::font(text::CAPTION))
-                                    .color(p.accent)
-                                    .strong(),
-                            );
-                        });
-                    }
-                });
+                play_bar_row(ui, pb, tl, &mut msgs);
 
                 let track_w = ui.available_width();
-                let (ruler_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(track_w, RULER_H), Sense::hover());
-                paint_ruler(&ui.painter_at(ruler_rect), ruler_rect);
-
                 let (track_rect, mut resp) =
-                    ui.allocate_exact_size(egui::vec2(track_w, TRACK_H), Sense::click());
-                paint_track(&ui.painter_at(track_rect), track_rect, pb);
+                    ui.allocate_exact_size(egui::vec2(track_w, TRACK_H), Sense::click_and_drag());
+                msgs.extend(track_drag(ui, &resp, track_rect, pb, drag_anchor));
+                paint_track(
+                    &ui.painter_at(track_rect),
+                    track_rect,
+                    pb,
+                    events,
+                    tl.position,
+                );
 
                 if let Some(pos) = resp.hover_pos() {
                     let frac =
@@ -952,50 +1352,452 @@ fn timeline_panel(ui: &mut egui::Ui, rect: Rect, pb: &PlaybackState) -> Vec<Msg>
                     msgs.extend(track_click(pb, frac));
                 }
 
-                egui::ScrollArea::horizontal()
-                    .id_salt("camdeck.playback.chips")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = space::XS;
-                            for &(s, e) in &pb.segments {
-                                let active = pb
-                                    .playing
-                                    .is_some_and(|(pf, pt)| pf >= s && pf < e && pt == e);
-                                let label = format!(
-                                    "{} – {}",
-                                    format_hm(s, pb.day_start_unix),
-                                    format_hm(e, pb.day_start_unix)
-                                );
-                                let fg = if active { p.on_accent } else { p.text };
-                                let bg = if active { p.accent_fill } else { p.bg_hover };
-                                let btn = egui::Button::new(
-                                    RichText::new(label)
-                                        .font(theme::font(text::CAPTION))
-                                        .color(fg),
-                                )
-                                .fill(bg)
-                                .stroke(if active {
-                                    Stroke::new(1.0, p.accent)
-                                } else {
-                                    Stroke::NONE
-                                })
-                                .corner_radius(radius::SM)
-                                .min_size(egui::vec2(0.0, CHIP_H));
-                                let chip_resp = ui.add(btn);
-                                theme::paint_focus_ring(ui, &chip_resp, radius::SM);
-                                if chip_resp.clicked() {
-                                    msgs.push(Msg::PlaybackPlay {
-                                        from_unix: s,
-                                        to_unix: e,
-                                    });
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        legend(ui, pb, compact);
+                        ui.add_space(space::SM);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if events.is_empty() {
+                                segment_chips(ui, pb, &mut msgs);
+                            } else {
+                                if !compact {
+                                    ui.label(
+                                        RichText::new(i18n::playback_jump_to_event())
+                                            .font(theme::font(text::CAPTION))
+                                            .color(p.text_faint),
+                                    );
                                 }
+                                event_chips(ui, pb, events, &mut msgs);
                             }
                         });
                     });
+                });
             });
     });
     msgs
+}
+
+/// Dragging on the strip selects a stretch of one recording for a clip; a drag that starts on
+/// an edge of the selection moves that edge.
+fn track_drag(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    track: Rect,
+    pb: &PlaybackState,
+    drag_anchor: &mut Option<i64>,
+) -> Option<Msg> {
+    let day = pb.day_start_unix;
+    let near_edge = |x: f32| pb.selection.and_then(|sel| hit_handle(track, day, sel, x));
+    if resp.dragged() || resp.hover_pos().is_some_and(|p| near_edge(p.x).is_some()) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if resp.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+    {
+        *drag_anchor = Some(near_edge(origin.x).unwrap_or_else(|| time_at_x(track, day, origin.x)));
+    }
+    let mut out = None;
+    if resp.dragged()
+        && let (Some(anchor), Some(pos)) = (*drag_anchor, resp.interact_pointer_pos())
+    {
+        let sel = drag_selection(&pb.segments, anchor, time_at_x(track, day, pos.x));
+        if sel != pb.selection {
+            out = Some(Msg::PlaybackSelect(sel));
+        }
+    }
+    if resp.drag_stopped() {
+        *drag_anchor = None;
+    }
+    out
+}
+
+/// The Hearth play bar: −10 s, the round pause/resume button, +10 s and the time on the
+/// left; the speed chips and, with a selection, its actions on the right.
+fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: &mut Vec<Msg>) {
+    let p = theme::palette();
+    let width = ui.available_width();
+    let wide = width >= PLAYBAR_WIDE_W;
+    let compact = compact(width);
+    let bar = tl.bar;
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, PLAYBAR_H),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_size(egui::vec2(width, PLAYBAR_H));
+            ui.spacing_mut().item_spacing.x = space::XS;
+            let skip = |ui: &mut egui::Ui, icon, tip, target: Option<(i64, i64)>| {
+                let clicked = icons::button(ui, icon, tip, target.is_some(), false).clicked();
+                target
+                    .filter(|_| clicked)
+                    .map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
+            };
+            msgs.extend(skip(
+                ui,
+                Icon::ChevronLeft,
+                i18n::playback_back_10(),
+                bar.back,
+            ));
+            if toggle_button(ui, &bar).clicked() {
+                msgs.extend(bar.toggle_msg(tl.position));
+            }
+            msgs.extend(skip(
+                ui,
+                Icon::ChevronRight,
+                i18n::playback_forward_10(),
+                bar.forward,
+            ));
+            ui.add_space(space::SM);
+            let readout = tl.position.map_or_else(
+                || "--:--:--".to_owned(),
+                |t| format_hms(t, pb.day_start_unix),
+            );
+            ui.label(
+                RichText::new(readout)
+                    .font(mono(text::TITLE))
+                    .color(if tl.position.is_some() {
+                        p.text
+                    } else {
+                        p.text_faint
+                    })
+                    .strong(),
+            )
+            .on_hover_text(i18n::playback_segments_count(pb.segments.len()));
+            if tl.loading {
+                // Quiet: a muted hint, no spinner, no popup.
+                ui.label(
+                    RichText::new(i18n::playback_events_loading())
+                        .font(theme::font(text::CAPTION))
+                        .color(p.text_faint),
+                );
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                speed_chips(ui, bar.speed, compact);
+                ui.add_space(space::MD);
+                if let Some((from, to)) = pb.selection {
+                    selection_actions(ui, pb, tl, wide, msgs);
+                    let range = format!(
+                        "{} – {}",
+                        format_hms(from, pb.day_start_unix),
+                        format_hms(to, pb.day_start_unix)
+                    );
+                    if !compact {
+                        ui.label(
+                            RichText::new(range)
+                                .font(mono(text::CAPTION))
+                                .color(p.accent)
+                                .strong(),
+                        );
+                    }
+                } else if wide && !pb.segments.is_empty() {
+                    ui.label(
+                        RichText::new(i18n::playback_select_hint())
+                            .font(theme::font(text::CAPTION))
+                            .color(p.text_faint),
+                    );
+                }
+            });
+        },
+    );
+}
+
+/// Clear, Save clip and Play from start for the selection, right to left; icons only when
+/// the bar is narrow.
+fn selection_actions(
+    ui: &mut egui::Ui,
+    pb: &PlaybackState,
+    tl: &Timeline<'_>,
+    wide: bool,
+    msgs: &mut Vec<Msg>,
+) {
+    if icons::button(
+        ui,
+        Icon::Close,
+        i18n::playback_clear_selection(),
+        true,
+        false,
+    )
+    .clicked()
+    {
+        msgs.push(Msg::PlaybackSelect(None));
+    }
+    let play = play_selection(pb);
+    let enabled = play.is_some() && !tl.clip_busy;
+    let mut action = |ui: &mut egui::Ui, kind, icon, label: &str, on: bool, msg: Option<Msg>| {
+        let clicked = if wide {
+            let resp = theme::add_kind(ui, kind, theme::button(kind, label), on);
+            theme::paint_focus_ring(ui, &resp, radius::MD);
+            resp.clicked()
+        } else {
+            icons::button(ui, icon, label, on, false).clicked()
+        };
+        if clicked {
+            msgs.extend(msg);
+        }
+    };
+    if tl.clip_export {
+        action(
+            ui,
+            theme::ButtonKind::Secondary,
+            Icon::Video,
+            i18n::clip_export(),
+            !tl.clip_busy,
+            Some(Msg::OpenClipExport),
+        );
+    }
+    action(
+        ui,
+        theme::ButtonKind::Primary,
+        Icon::Play,
+        i18n::playback_play_selection(),
+        enabled,
+        play,
+    );
+}
+
+/// The round pause/resume button (Hearth `.pp`).
+fn toggle_button(ui: &mut egui::Ui, bar: &PlayBar) -> egui::Response {
+    let p = theme::palette();
+    let sense = if bar.toggle {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(PLAYBAR_H, PLAYBAR_H), sense);
+    let tip = if bar.paused || !bar.toggle {
+        i18n::playback_resume()
+    } else {
+        i18n::playback_pause()
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, bar.toggle, tip));
+    if ui.is_rect_visible(rect) {
+        let (bg, fg) = match (bar.toggle, resp.hovered()) {
+            (true, true) => (p.accent, p.on_accent),
+            (true, false) => (p.accent_fill, p.on_accent),
+            (false, _) => (p.bg_hover, p.text_faint),
+        };
+        ui.painter()
+            .circle_filled(rect.center(), PLAYBAR_H / 2.0, bg);
+        let icon = if bar.toggle && !bar.paused {
+            Icon::Pause
+        } else {
+            Icon::Play
+        };
+        let icon_rect = Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
+        icons::paint(ui.painter(), icon_rect, icon, fg);
+    }
+    theme::paint_focus_ring(ui, &resp, (PLAYBAR_H / 2.0) as u8);
+    resp.on_hover_text(tip)
+}
+
+/// The speed chips 0,5× 1× 2× 4× (only 1× when compact), laid out right to left. Greyed with
+/// a tooltip while the source can't change speed.
+fn speed_chips(ui: &mut egui::Ui, enabled: bool, compact: bool) {
+    let p = theme::palette();
+    let all = [i18n::playback_speed_half(), "1×", "2×", "4×"];
+    let shown = if compact { &all[1..2] } else { &all[..] };
+    for &label in shown.iter().rev() {
+        let selected = label == "1×";
+        let fg = match (enabled, selected) {
+            (false, _) => p.text_faint,
+            (true, true) => p.on_accent,
+            (true, false) => p.text,
+        };
+        let bg = if selected && enabled {
+            p.accent_fill
+        } else if selected {
+            p.bg_active
+        } else {
+            p.bg_hover
+        };
+        let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
+            .fill(bg)
+            .stroke(Stroke::NONE)
+            .corner_radius(radius::SM)
+            .min_size(egui::vec2(0.0, CHIP_H));
+        ui.add_enabled(enabled, btn)
+            .on_disabled_hover_text(i18n::playback_speed_unsupported());
+    }
+}
+
+/// The recorded stretches as chips, the keyboard path to every recording when the day has
+/// no alarms to jump to.
+fn segment_chips(ui: &mut egui::Ui, pb: &PlaybackState, msgs: &mut Vec<Msg>) {
+    let p = theme::palette();
+    egui::ScrollArea::horizontal()
+        .id_salt("camdeck.playback.chips")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                for &(s, e) in &pb.segments {
+                    let active = pb
+                        .playing
+                        .is_some_and(|(pf, pt)| pf >= s && pf < e && pt == e);
+                    let label = format!(
+                        "{} – {}",
+                        format_hm(s, pb.day_start_unix),
+                        format_hm(e, pb.day_start_unix)
+                    );
+                    let fg = if active { p.on_accent } else { p.text };
+                    let bg = if active { p.accent_fill } else { p.bg_hover };
+                    let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
+                        .fill(bg)
+                        .stroke(if active {
+                            Stroke::new(1.0, p.accent)
+                        } else {
+                            Stroke::NONE
+                        })
+                        .corner_radius(radius::SM)
+                        .min_size(egui::vec2(0.0, CHIP_H));
+                    let chip_resp = ui.add(btn);
+                    theme::paint_focus_ring(ui, &chip_resp, radius::SM);
+                    if chip_resp.clicked() {
+                        msgs.push(Msg::PlaybackPlay {
+                            from_unix: s,
+                            to_unix: e,
+                        });
+                    }
+                }
+            });
+        });
+}
+
+/// One chip per alarm of the day: its kind's icon and time. The chip of the alarm being
+/// watched is highlighted; alarms with no recording near them are disabled.
+fn event_chips(
+    ui: &mut egui::Ui,
+    pb: &PlaybackState,
+    events: &[(i64, EventKind)],
+    msgs: &mut Vec<Msg>,
+) {
+    egui::ScrollArea::horizontal()
+        .id_salt("camdeck.playback.events")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                for (t, kind) in events {
+                    let jump = jump_to_event(pb, *t);
+                    let active = pb.alarm_unix == Some(*t);
+                    let time = format_hm(*t, pb.day_start_unix);
+                    let resp = event_chip(ui, kind, &time, active, !jump.is_empty());
+                    if resp.clicked() {
+                        msgs.extend(jump);
+                    }
+                }
+            });
+        });
+}
+
+fn event_chip(
+    ui: &mut egui::Ui,
+    kind: &EventKind,
+    time: &str,
+    active: bool,
+    enabled: bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let fg = if enabled { p.text } else { p.text_faint };
+    let galley = ui.painter().layout_no_wrap(time.to_owned(), mono(11.0), fg);
+    let icon_side = 12.0;
+    let pad = space::SM;
+    let size = egui::vec2(pad + icon_side + 4.0 + galley.size().x + pad, CHIP_H);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let label = format!("{} {time}", i18n::event_kind_label(kind));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
+    if ui.is_rect_visible(rect) {
+        let r = egui::CornerRadius::same(radius::SM);
+        let bg = if active {
+            p.accent_soft
+        } else if enabled && resp.hovered() {
+            p.bg_active
+        } else {
+            p.bg_hover
+        };
+        ui.painter().rect_filled(rect, r, bg);
+        if active {
+            ui.painter().rect_stroke(
+                rect,
+                r,
+                Stroke::new(1.0, p.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let icon_rect = Rect::from_center_size(
+            Pos2::new(rect.left() + pad + icon_side / 2.0, rect.center().y),
+            egui::vec2(icon_side, icon_side),
+        );
+        let icon_fg = if enabled {
+            event_color(kind)
+        } else {
+            p.text_faint
+        };
+        icons::paint(
+            ui.painter(),
+            icon_rect,
+            icons::event_kind_icon(kind),
+            icon_fg,
+        );
+        ui.painter().galley(
+            Pos2::new(
+                icon_rect.right() + 4.0,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            fg,
+        );
+    }
+    theme::paint_focus_ring(ui, &resp, radius::SM);
+    resp.on_hover_text(label)
+}
+
+/// Swatches for what the strip shows: recordings, people, other alarms and, when there are
+/// any, cloud-only recordings. Laid out right to left; text drops to tooltips when compact.
+fn legend(ui: &mut egui::Ui, pb: &PlaybackState, compact: bool) {
+    let p = theme::palette();
+    let mut items: Vec<(Color32, &str, Option<&str>)> = vec![
+        (
+            p.accent.gamma_multiply(BAND_ALPHA),
+            i18n::playback_legend_recorded(),
+            None,
+        ),
+        (p.danger, i18n::playback_legend_person(), None),
+        (p.warning, i18n::playback_legend_other(), None),
+    ];
+    if !pb.cloud_segments.is_empty() {
+        items.push((
+            p.cloud_segment,
+            i18n::playback_cloud_legend(),
+            Some(i18n::playback_cloud_not_playable()),
+        ));
+    }
+    ui.spacing_mut().item_spacing.x = space::XS;
+    for (fill, name, note) in items.into_iter().rev() {
+        let tip = note.map_or_else(|| name.to_owned(), |n| format!("{name}\n{n}"));
+        if !compact {
+            let label = ui.label(
+                RichText::new(name)
+                    .font(theme::font(text::CAPTION))
+                    .color(p.text_muted),
+            );
+            if note.is_some() {
+                label.on_hover_text(&tip);
+            }
+        }
+        let (sw, swatch) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+        ui.painter()
+            .rect_filled(sw, egui::CornerRadius::same(2), fill);
+        if compact || note.is_some() {
+            swatch.on_hover_text(tip);
+        }
+        ui.add_space(space::XS);
+    }
 }
 
 /// Second `t` has a cloud recording but no SD one.
@@ -1018,69 +1820,124 @@ pub fn track_click(pb: &PlaybackState, fraction: f32) -> Option<Msg> {
         .map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
 }
 
-fn paint_ruler(painter: &egui::Painter, rect: Rect) {
+/// Hour ticks inside the strip along its bottom edge: a short line and the label to its
+/// right, every [`ruler_step`] hours.
+fn paint_ticks(painter: &egui::Painter, track: Rect) {
     let p = theme::palette();
-    let step = ruler_step(rect.width());
+    let step = ruler_step(track.width());
     let mut h = 0;
-    while h <= 24 {
-        let frac = h as f32 / 24.0;
-        let x = rect.left() + frac * rect.width();
-        painter.vline(
-            x,
-            (rect.bottom() - 4.0)..=rect.bottom(),
-            Stroke::new(1.0, p.border_strong),
-        );
-        let align = if h == 0 {
-            Align2::LEFT_TOP
-        } else if h == 24 {
-            Align2::RIGHT_TOP
-        } else {
-            Align2::CENTER_TOP
-        };
+    while h < 24 {
+        let x = track.left() + h as f32 / 24.0 * track.width();
+        if h > 0 {
+            painter.vline(
+                x,
+                (track.bottom() - TICK_H)..=track.bottom(),
+                Stroke::new(1.0, p.border_strong),
+            );
+        }
         painter.text(
-            Pos2::new(x, rect.top()),
-            align,
+            Pos2::new(x + 4.0, track.bottom() - TICK_H / 2.0),
+            Align2::LEFT_CENTER,
             format!("{h:02}:00"),
-            theme::font(10.5),
-            p.text_faint,
+            mono(10.0),
+            p.text_muted,
         );
         h += step;
     }
 }
 
-fn paint_track(painter: &egui::Painter, track: Rect, pb: &PlaybackState) {
+/// Where an alarm at `t` is drawn on `track`: a [`MARKER_W`]-wide bar centred on its time.
+pub fn marker_rect(track: Rect, day_start_unix: i64, t: i64) -> Rect {
+    let f = ((t - day_start_unix) as f32 / DAY_SECS as f32).clamp(0.0, 1.0);
+    let x = (track.left() + f * track.width()).clamp(
+        track.left() + MARKER_W / 2.0,
+        track.right() - MARKER_W / 2.0,
+    );
+    Rect::from_center_size(
+        Pos2::new(x, track.top() + MARKER_TOP + MARKER_H / 2.0),
+        egui::vec2(MARKER_W, MARKER_H),
+    )
+}
+
+/// The recorded band for `[from, to]` on `track`.
+pub fn band_rect(track: Rect, day_start_unix: i64, from: i64, to: i64) -> Rect {
+    let (x0, x1) = segment_bar_x(track, day_start_unix, from, to);
+    Rect::from_min_max(
+        Pos2::new(x0, track.top() + BAND_TOP),
+        Pos2::new(x1, track.top() + BAND_TOP + BAND_H),
+    )
+}
+
+fn paint_track(
+    painter: &egui::Painter,
+    track: Rect,
+    pb: &PlaybackState,
+    events: &[(i64, EventKind)],
+    head: Option<i64>,
+) {
     let p = theme::palette();
     let r = egui::CornerRadius::same(radius::MD);
     painter.rect_filled(track, r, p.bg_input);
+
+    let bar_r = egui::CornerRadius::same(2);
+    for (s, e) in cloud_only(&pb.segments, &pb.cloud_segments) {
+        painter.rect_filled(
+            band_rect(track, pb.day_start_unix, s, e),
+            bar_r,
+            p.cloud_segment,
+        );
+    }
+    let band = p.accent.gamma_multiply(BAND_ALPHA);
+    for &(s, e) in &pb.segments {
+        painter.rect_filled(band_rect(track, pb.day_start_unix, s, e), bar_r, band);
+    }
+
+    // `.sel2`: the clip selection, else the playing range.
+    if let Some((sf, st)) = pb.selection.or(pb.playing) {
+        let (x0, x1) = segment_bar_x(track, pb.day_start_unix, sf, st);
+        let sel = Rect::from_x_y_ranges(x0..=x1, track.y_range());
+        painter.rect_filled(sel, 0.0, p.accent_soft);
+        let edge = Stroke::new(2.0, p.accent);
+        painter.vline(x0 + 1.0, track.y_range(), edge);
+        painter.vline(x1 - 1.0, track.y_range(), edge);
+        if pb.selection.is_some() {
+            for x in [x0 + 1.0, x1 - 1.0] {
+                let grip = Rect::from_center_size(
+                    Pos2::new(x, track.top() + BAND_TOP + BAND_H / 2.0),
+                    egui::vec2(GRIP_W, GRIP_H),
+                );
+                painter.rect_filled(grip, egui::CornerRadius::same(3), p.accent);
+            }
+        }
+    }
+
+    paint_ticks(painter, track);
+
+    for (t, kind) in events {
+        painter.rect_filled(
+            marker_rect(track, pb.day_start_unix, *t),
+            egui::CornerRadius::same(2),
+            event_color(kind),
+        );
+    }
+
+    if let Some(at) = head {
+        let head_f = ((at - pb.day_start_unix) as f32 / DAY_SECS as f32).clamp(0.0, 1.0);
+        let head_x = track.left() + head_f * track.width();
+        painter.vline(head_x, track.y_range(), Stroke::new(2.0, p.text));
+        let handle = Rect::from_center_size(
+            Pos2::new(head_x, track.top() + HANDLE_H / 2.0),
+            egui::vec2(HANDLE_W, HANDLE_H),
+        );
+        painter.rect_filled(handle, egui::CornerRadius::same(2), p.text);
+    }
+
     painter.rect_stroke(
         track,
         r,
         Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
     );
-
-    let inner = track.shrink2(egui::vec2(1.0, 3.0));
-    let bar_r = egui::CornerRadius::same(radius::SM);
-    for (s, e) in cloud_only(&pb.segments, &pb.cloud_segments) {
-        let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, s, e);
-        let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
-        painter.rect_filled(bar, bar_r, p.cloud_segment);
-    }
-    for &(s, e) in &pb.segments {
-        let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, s, e);
-        let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
-        painter.rect_filled(bar, bar_r, p.accent_fill);
-    }
-
-    if let Some((pf, pt)) = pb.playing {
-        let (x0, x1) = segment_bar_x(inner, pb.day_start_unix, pf, pt);
-        let bar = Rect::from_min_max(Pos2::new(x0, inner.top()), Pos2::new(x1, inner.bottom()));
-        painter.rect_filled(bar, bar_r, p.accent);
-
-        let head_f = ((pf - pb.day_start_unix) as f32 / DAY_SECS as f32).clamp(0.0, 1.0);
-        let head_x = inner.left() + head_f * inner.width();
-        painter.vline(head_x, track.y_range(), Stroke::new(2.0, p.text));
-    }
 }
 
 #[cfg(test)]
@@ -1098,6 +1955,8 @@ mod tests {
             request_id: 1,
             cloud_segments: cloud,
             alarm_unix: None,
+            paused: None,
+            selection: None,
         }
     }
 
@@ -1151,6 +2010,10 @@ mod tests {
         assert!(!playback_tools(&clip, &p, true).snapshot);
         p.playing = Some((0, 60));
         assert!(playback_tools(&clip, &p, true).snapshot);
+        // A paused stream has no picture to save.
+        p.paused = Some(20);
+        assert!(!playback_tools(&clip, &p, true).snapshot);
+        p.paused = None;
         clip.job = Some(crate::clip::ClipJob {
             seq: 1,
             device: DeviceId::new("cam"),
@@ -1162,6 +2025,95 @@ mod tests {
         clip.job = None;
         p.segments.clear();
         assert_eq!(playback_tools(&clip, &p, true).export, Some(false));
+    }
+
+    fn alarm(device: &str, at: i64, kind: EventKind) -> AlarmView {
+        AlarmView {
+            id: camdeck_core::ids::AlarmId::new(format!("a{at}")),
+            device_id: DeviceId::new(device),
+            camera_name: "Cam".into(),
+            kind,
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(at as u64),
+            has_picture: false,
+            read: false,
+            detail: None,
+        }
+    }
+
+    #[test]
+    fn day_events_keeps_this_camera_and_day_oldest_first() {
+        let (_, day) =
+            day_of_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000));
+        let alarms = vec![
+            // Newest first, as the notification centre keeps them.
+            alarm("cam", day + 7200, EventKind::Motion),
+            alarm("other", day + 5000, EventKind::Person),
+            alarm("cam", day + 3600, EventKind::Person),
+            alarm("cam", day + 3600, EventKind::Person),
+            alarm("cam", day_end_unix(day), EventKind::Motion),
+            alarm("cam", day - 1, EventKind::Motion),
+        ];
+        assert_eq!(
+            day_events(&alarms, &DeviceId::new("cam"), day),
+            vec![
+                (day + 3600, EventKind::Person),
+                (day + 7200, EventKind::Motion)
+            ]
+        );
+    }
+
+    #[test]
+    fn people_are_red_and_other_alarms_amber() {
+        assert!(event_is_person(&EventKind::Person));
+        assert!(event_is_person(&EventKind::Face));
+        assert!(!event_is_person(&EventKind::Motion));
+        assert!(!event_is_person(&EventKind::Vehicle));
+        let p = theme::palette();
+        assert_eq!(event_color(&EventKind::Person), p.danger);
+        assert_eq!(event_color(&EventKind::Pir), p.warning);
+    }
+
+    #[test]
+    fn jump_to_event_remembers_the_alarm_and_plays_its_recording() {
+        let p = pb(vec![(3600, 7200)], vec![]);
+        let msgs = jump_to_event(&p, 4000);
+        assert!(matches!(msgs[0], Msg::PlaybackAlarm(4000)));
+        assert!(matches!(
+            msgs[1],
+            Msg::PlaybackPlay {
+                from_unix: 4000,
+                to_unix: 7200
+            }
+        ));
+        // A gap within 5 minutes snaps to the recording; further away there is nothing.
+        assert!(matches!(
+            jump_to_event(&p, 3500)[1],
+            Msg::PlaybackPlay {
+                from_unix: 3600,
+                to_unix: 7200
+            }
+        ));
+        assert!(jump_to_event(&p, 20_000).is_empty());
+    }
+
+    #[test]
+    fn strip_geometry_follows_the_hearth_timeline() {
+        let track = Rect::from_min_size(Pos2::new(10.0, 100.0), egui::vec2(960.0, TRACK_H));
+        // Recorded band: 16 points tall, 20 below the top, from 01:00 to 02:00.
+        let band = band_rect(track, 0, 3600, 7200);
+        assert_eq!(band.top(), 120.0);
+        assert_eq!(band.height(), 16.0);
+        assert_eq!(band.left(), 50.0);
+        assert_eq!(band.right(), 90.0);
+        // Marker: 4 x 40 centred on 12:00, 8 below the top.
+        let m = marker_rect(track, 0, DAY_SECS / 2);
+        assert_eq!(m.center().x, 490.0);
+        assert_eq!((m.width(), m.height(), m.top()), (4.0, 40.0, 108.0));
+        // Markers at the day's edges stay inside the strip.
+        assert!(track.contains_rect(marker_rect(track, 0, 0)));
+        assert!(track.contains_rect(marker_rect(track, 0, DAY_SECS)));
+        // The band sits above the hour labels.
+        assert!(band.bottom() <= track.bottom() - TICK_H);
     }
 
     #[test]
@@ -1221,6 +2173,17 @@ mod tests {
         pb.device = id;
         pb.day = (2020, 1, 1);
         pb.playing = Some((3600, 7200));
+        pb.selection = Some((3900, 4500));
+        let events: Vec<(i64, EventKind)> = (0..40)
+            .map(|i| {
+                let kind = if i % 3 == 0 {
+                    EventKind::Person
+                } else {
+                    EventKind::Motion
+                };
+                (3600 + i * 900, kind)
+            })
+            .collect();
 
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -1240,8 +2203,14 @@ mod tests {
             },
             [(Rect::NOTHING, Rect::NOTHING); 2],
         );
-        for _ in 0..3 {
-            theme::run_headless(&ctx, input.clone(), |ui| {
+        // Several passes a second apart, so animated parts (the chips' scrollbar sliding in)
+        // reach their final size.
+        for pass in 0..6 {
+            let input = egui::RawInput {
+                time: Some(f64::from(pass)),
+                ..input.clone()
+            };
+            theme::run_headless(&ctx, input, |ui| {
                 let full = ui.available_rect_before_wrap();
                 let top = Rect::from_min_size(full.min, egui::vec2(full.width(), TOP_BAR_H));
                 let h = timeline_height(ui.style());
@@ -1255,7 +2224,15 @@ mod tests {
                     .rect;
                 let bottom_used = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
-                        timeline_panel(ui, bottom, &pb);
+                        let tl = Timeline {
+                            events: &events,
+                            position: Some(4000),
+                            bar: play_bar(&pb, false, Some(4000), false),
+                            clip_export: true,
+                            clip_busy: false,
+                            loading: false,
+                        };
+                        timeline_panel(ui, bottom, &pb, &tl, &mut None);
                     })
                     .response
                     .rect;
@@ -1269,7 +2246,7 @@ mod tests {
     #[test]
     fn playback_bars_fit_their_rects_from_narrow_to_4k() {
         for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
-            for width in [400.0, 3840.0] {
+            for width in [400.0, 800.0, 3840.0] {
                 let (bar, areas) = lay_out(width, mode);
                 for (rect, used) in areas {
                     assert!(
@@ -1291,6 +2268,262 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_clock_counts_decoded_frames_from_the_range_start() {
+        let mut p = pb(vec![(100, 200)], vec![]);
+        let mut clock = PlayClock::default();
+        assert_eq!(clock.position(&p), None);
+        p.playing = Some((100, 200));
+        clock.on_range(p.playing);
+        // No frame yet: the start of the range.
+        assert_eq!(clock.position(&p), Some(100));
+        clock.on_frame(50.0);
+        clock.on_frame(57.9);
+        assert_eq!(clock.position(&p), Some(107));
+        // Never past the end of the range.
+        clock.on_frame(500.0);
+        assert_eq!(clock.position(&p), Some(200));
+        // Paused: where the user paused, whatever the frames said.
+        p.paused = Some(130);
+        assert_eq!(clock.position(&p), Some(130));
+        p.paused = None;
+        // A seek starts the count over; the same range again keeps it.
+        p.playing = Some((150, 200));
+        clock.on_range(p.playing);
+        assert_eq!(clock.position(&p), Some(150));
+        clock.on_frame(600.0);
+        clock.on_range(p.playing);
+        clock.on_frame(602.0);
+        assert_eq!(clock.position(&p), Some(152));
+        // A frame of no range counts for nothing.
+        let mut idle = PlayClock::default();
+        idle.on_frame(1.0);
+        assert_eq!(idle, PlayClock::default());
+    }
+
+    #[test]
+    fn skips_stay_on_recorded_time() {
+        let segs = [(100, 200), (300, 400)];
+        assert_eq!(skip_back(&segs, 150), Some((140, 200)));
+        // In the first seconds of a recording: its start; at its start: the one before.
+        assert_eq!(skip_back(&segs, 305), Some((300, 400)));
+        assert_eq!(skip_back(&segs, 300), Some((190, 200)));
+        assert_eq!(skip_back(&segs, 250), Some((190, 200)));
+        assert_eq!(skip_back(&segs, 100), None);
+        assert_eq!(skip_back(&[(100, 105)], 300), Some((100, 105)));
+        assert_eq!(skip_forward(&segs, 150), Some((160, 200)));
+        // Into the gap: the next recording; past the last one: nothing.
+        assert_eq!(skip_forward(&segs, 195), Some((300, 400)));
+        assert_eq!(skip_forward(&segs, 395), None);
+        assert_eq!(skip_forward(&[], 0), None);
+    }
+
+    #[test]
+    fn the_play_bar_works_only_while_a_range_is_open() {
+        let mut p = pb(vec![(100, 200), (300, 400)], vec![]);
+        let idle = play_bar(&p, false, None, true);
+        assert_eq!(
+            idle,
+            PlayBar {
+                toggle: false,
+                paused: false,
+                back: None,
+                forward: None,
+                speed: false,
+            }
+        );
+        assert!(idle.toggle_msg(Some(150)).is_none());
+
+        p.playing = Some((150, 200));
+        let bar = play_bar(&p, false, Some(150), false);
+        assert!(bar.toggle && !bar.paused && !bar.speed);
+        assert_eq!(bar.back, Some((140, 200)));
+        assert_eq!(bar.forward, Some((160, 200)));
+        assert!(matches!(
+            bar.toggle_msg(Some(150)),
+            Some(Msg::PlaybackPause(150))
+        ));
+        assert!(bar.toggle_msg(None).is_none());
+        // Speed only when the source can change it.
+        assert!(play_bar(&p, false, Some(150), true).speed);
+
+        // Saving a clip or still loading: everything greyed.
+        let busy = play_bar(&p, true, Some(150), true);
+        assert!(!busy.toggle && busy.back.is_none() && busy.forward.is_none() && !busy.speed);
+        p.status = PlaybackStatus::Loading;
+        assert!(!play_bar(&p, false, Some(150), true).toggle);
+        p.status = PlaybackStatus::Ready;
+
+        // Paused: the button resumes, and the skips start from the paused position.
+        p.paused = Some(170);
+        let bar = play_bar(&p, false, Some(170), false);
+        assert!(bar.paused);
+        assert!(matches!(
+            bar.toggle_msg(Some(170)),
+            Some(Msg::PlaybackResume)
+        ));
+        assert_eq!(bar.forward, Some((180, 200)));
+    }
+
+    #[test]
+    fn pointer_x_maps_to_the_time_of_day() {
+        let track = Rect::from_min_size(Pos2::new(100.0, 0.0), egui::vec2(864.0, TRACK_H));
+        assert_eq!(time_at_x(track, 1000, 100.0), 1000);
+        assert_eq!(time_at_x(track, 1000, 532.0), 1000 + DAY_SECS / 2);
+        assert_eq!(time_at_x(track, 1000, 101.0), 1100);
+        // Outside the strip: clamped to the day.
+        assert_eq!(time_at_x(track, 1000, 0.0), 1000);
+        assert_eq!(time_at_x(track, 1000, 2000.0), 1000 + DAY_SECS);
+    }
+
+    #[test]
+    fn a_drag_selects_inside_one_recording() {
+        let segs = [(1000, 2000), (3000, 5000)];
+        assert_eq!(drag_selection(&segs, 1200, 1500), Some((1200, 1500)));
+        assert_eq!(drag_selection(&segs, 1500, 1200), Some((1200, 1500)));
+        // Clamped to the recording at the anchor, even when the pointer crosses a gap.
+        assert_eq!(drag_selection(&segs, 1800, 3500), Some((1800, 2000)));
+        // Starting just outside a recording snaps onto it.
+        assert_eq!(drag_selection(&segs, 990, 1100), Some((1000, 1100)));
+        // Far from any recording, or shorter than a second: nothing.
+        assert_eq!(drag_selection(&segs, 2500, 2600), None);
+        assert_eq!(drag_selection(&segs, 1200, 1200), None);
+        // At most one clip long, from the anchor.
+        let max = crate::clip::MAX_CLIP_SECS;
+        assert_eq!(drag_selection(&segs, 3100, 4900), Some((3100, 3100 + max)));
+        assert_eq!(drag_selection(&segs, 4900, 3100), Some((4900 - max, 4900)));
+    }
+
+    #[test]
+    fn a_press_on_an_edge_grabs_it() {
+        let track = Rect::from_min_size(Pos2::ZERO, egui::vec2(864.0, TRACK_H));
+        // 100 s per point: the selection spans x 10..20.
+        let sel = (1000, 2000);
+        assert_eq!(hit_handle(track, 0, sel, 11.0), Some(2000));
+        assert_eq!(hit_handle(track, 0, sel, 19.0), Some(1000));
+        assert_eq!(hit_handle(track, 0, sel, 40.0), None);
+    }
+
+    #[test]
+    fn esc_clears_the_selection_before_closing() {
+        let mut p = pb(vec![(0, 100)], vec![]);
+        assert!(matches!(escape_msg(&p), Msg::ClosePlayback));
+        p.selection = Some((10, 20));
+        assert!(matches!(escape_msg(&p), Msg::PlaybackSelect(None)));
+    }
+
+    #[test]
+    fn play_selection_starts_at_its_first_second() {
+        let mut p = pb(vec![(0, 100), (200, 300)], vec![]);
+        assert!(play_selection(&p).is_none());
+        p.selection = Some((210, 250));
+        assert!(matches!(
+            play_selection(&p),
+            Some(Msg::PlaybackPlay {
+                from_unix: 210,
+                to_unix: 300
+            })
+        ));
+    }
+
+    /// Drags on an 8640-point strip (10 s a point) from time `from` to time `to` and returns
+    /// the messages it sent.
+    fn drag_on_track(p: &PlaybackState, from: i64, to: i64) -> Vec<Msg> {
+        let ctx = egui::Context::default();
+        let width = 8640.0;
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(9000.0, 400.0));
+        let mut track = Rect::NOTHING;
+        let mut anchor = None;
+        let mut msgs = Vec::new();
+        let mut events: Vec<Vec<egui::Event>> = vec![vec![]];
+        let x = |t: i64, track: Rect| track.left() + t as f32 / 10.0;
+        for pass in 0..6 {
+            if pass == 1 {
+                let at = Pos2::new(x(from, track), track.center().y);
+                events.push(vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+                let mid = Pos2::new((x(from, track) + x(to, track)) / 2.0, at.y);
+                events.push(vec![egui::Event::PointerMoved(mid)]);
+                let end = Pos2::new(x(to, track), at.y);
+                events.push(vec![egui::Event::PointerMoved(end)]);
+                events.push(vec![egui::Event::PointerButton {
+                    pos: end,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                events.push(vec![]);
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(pass as f64 * 0.1),
+                events: events[pass].clone(),
+                ..Default::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(width, TRACK_H), Sense::click_and_drag());
+                track = rect;
+                msgs.extend(track_drag(ui, &resp, rect, p, &mut anchor));
+            });
+        }
+        assert_eq!(anchor, None, "the drag ended");
+        msgs
+    }
+
+    #[test]
+    fn dragging_on_the_strip_selects_and_moves_an_edge() {
+        let mut p = pb(vec![(3600, 7200)], vec![]);
+        let msgs = drag_on_track(&p, 4000, 4500);
+        assert!(
+            matches!(msgs.last(), Some(Msg::PlaybackSelect(Some((4000, 4500))))),
+            "{msgs:?}"
+        );
+        // A drag from the left edge moves it and keeps the right one.
+        p.selection = Some((4000, 4500));
+        let msgs = drag_on_track(&p, 4000, 4200);
+        assert!(
+            matches!(msgs.last(), Some(Msg::PlaybackSelect(Some((4200, 4500))))),
+            "{msgs:?}"
+        );
+    }
+
+    /// How long a frame of the video status asks to wait before the next one.
+    fn status_repaint_delay(p: &PlaybackState) -> std::time::Duration {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut delay = std::time::Duration::ZERO;
+        for _ in 0..6 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 360.0));
+                let mut w = 0.0;
+                video_status(ui, rect, p, &Fake, true, &mut w);
+            });
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        delay
+    }
+
+    #[test]
+    fn a_paused_view_asks_for_no_repaints() {
+        let mut p = pb(vec![(0, 100)], vec![]);
+        p.playing = Some((0, 100));
+        p.paused = Some(40);
+        assert_eq!(status_repaint_delay(&p), std::time::Duration::MAX);
+        // Opening the stream shows a spinner, which does ask.
+        p.paused = None;
+        p.status = PlaybackStatus::Loading;
+        assert!(status_repaint_delay(&p) < std::time::Duration::MAX);
     }
 
     #[test]
@@ -1317,6 +2550,60 @@ mod tests {
         let (_, ts_utc) = shift_day_with_offset((2026, 11, 24), 0, utc);
         let (_, ts_vn) = shift_day_with_offset((2026, 11, 24), 0, plus7);
         assert_eq!(ts_utc - ts_vn, 7 * 3600);
+    }
+
+    /// A fake zone like Paris: +01:00 until `change` (UTC unix), then +02:00, or the
+    /// reverse for a clock that goes back.
+    fn fake_zone(change: i64, before_h: i8, after_h: i8) -> impl Fn(i64) -> UtcOffset {
+        move |t| UtcOffset::from_hms(if t < change { before_h } else { after_h }, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn a_day_ends_at_the_next_local_midnight_even_when_it_has_23_or_25_hours() {
+        use time::macros::datetime;
+        // Plain day, fixed offset: 24 h.
+        let fixed = |_| UtcOffset::from_hms(7, 0, 0).unwrap();
+        let start = day_start_with_offset((2026, 11, 24), fixed(0));
+        assert_eq!(day_end_with(start, fixed), start + DAY_SECS);
+
+        // Clocks go forward at 01:00 UTC on 2026-03-29: that local day has 23 h.
+        let change = datetime!(2026-03-29 01:00 UTC).unix_timestamp();
+        let zone = fake_zone(change, 1, 2);
+        let start = day_start_with_offset((2026, 3, 29), zone(0));
+        assert_eq!(start, datetime!(2026-03-28 23:00 UTC).unix_timestamp());
+        let end = day_end_with(start, &zone);
+        assert_eq!(end, datetime!(2026-03-29 22:00 UTC).unix_timestamp());
+        assert_eq!(end - start, 23 * 3_600);
+        // The next day starts where this one ends.
+        assert_eq!(day_start_with_offset((2026, 3, 30), zone(end)), end);
+
+        // Clocks go back at 01:00 UTC on 2026-10-25: that local day has 25 h.
+        let change = datetime!(2026-10-25 01:00 UTC).unix_timestamp();
+        let zone = fake_zone(change, 2, 1);
+        let start = day_start_with_offset((2026, 10, 25), zone(0));
+        assert_eq!(start, datetime!(2026-10-24 22:00 UTC).unix_timestamp());
+        let end = day_end_with(start, &zone);
+        assert_eq!(end, datetime!(2026-10-25 23:00 UTC).unix_timestamp());
+        assert_eq!(end - start, 25 * 3_600);
+    }
+
+    #[test]
+    fn day_events_uses_the_days_real_bounds() {
+        let device = DeviceId::new("ezviz:cam");
+        let (_, start) =
+            day_of_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000));
+        let end = day_end_unix(start);
+        assert!((23 * 3_600..=25 * 3_600).contains(&(end - start)));
+        let alarms = [
+            alarm("ezviz:cam", start, EventKind::Motion),
+            alarm("ezviz:cam", end - 1, EventKind::Motion),
+            alarm("ezviz:cam", end, EventKind::Motion),
+            alarm("ezviz:cam", start - 1, EventKind::Motion),
+        ];
+        let got = day_events(&alarms, &device, start);
+        assert_eq!(got.len(), 2, "[start, end) only");
+        assert_eq!(got[0].0, start);
+        assert_eq!(got[1].0, end - 1);
     }
 
     #[test]

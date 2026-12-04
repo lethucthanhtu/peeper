@@ -176,7 +176,7 @@ stops the bridge but keeps the credentials.
 | **Running** | The bridge is running. Its cloud tiles open once the saved accounts have signed in (up to 20 s). |
 | **Incompatible** | The bridge speaks a protocol version Peeper does not support. Reinstall a matching build. |
 | **Crashed** | The bridge exited unexpectedly. |
-| **Retry in {s} s** | Peeper restarts the bridge after a delay. |
+| **Retry in {s} s** | Peeper restarts the bridge after a delay: 2, 5, 15 and 30 seconds, then every minute. |
 | **Disabled** | "Disabled after repeated errors." After 5 crashes in 10 minutes Peeper stops restarting the bridge. Hover the log tooltip for the log path, fix the cause, then click **Connect**. |
 
 A crashing bridge never takes the app down. Other cameras keep playing.
@@ -227,15 +227,15 @@ A tile shows its state in the middle of the picture:
 | Tile says | Meaning and what to do |
 |-----------|------------------------|
 | **Connecting** | Opening the stream. At startup a cloud tile stays here until its bridge has signed in and listed its cameras, then opens once. |
-| **Reconnecting** | The stream dropped. Peeper retries with backoff. |
+| **Reconnecting** | The stream dropped. Peeper retries by itself after 2, 5, 15 and 30 seconds, then every minute while the tile is on screen. The card shows **Retrying in N s**; click **Retry now** to skip the wait. |
 | **Paused** | The tile is paused. |
 | **Offline** | The camera is off or unreachable. |
 | **Waiting for video…** | Connected, no picture yet. |
 | **Opened elsewhere** | Another client took the cloud stream. |
-| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). |
+| **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). The tile shows this after three failures for the same reason, but it does not give up: an offline camera or a timeout is retried once a minute for as long as the tile is on screen, with the countdown. |
 | **Bridge unavailable** | The cloud bridge is not running. Open **Accounts & bridges**. |
 | **FFmpeg missing** | The FFmpeg libraries beside `peeper.exe` are missing. Reinstall. |
-| **Credential store unavailable** | Windows Credential Manager cannot be used. |
+| **Credential store unavailable** | Windows Credential Manager cannot be used. Peeper tries again every minute. |
 | **Missing or wrong verification code** | Enter the code again. See below. |
 
 ### Verification code prompt
@@ -312,13 +312,46 @@ whose bridge reports the playback capability.
    to refresh the list.
 3. The timeline covers 24 hours. The message "Select a segment on the timeline below to
    play" appears until you click a recorded segment. **Play latest** jumps to the newest.
-4. Click **Back to live** to return to the live picture.
+   - Recorded stretches are the blue band; the range that is playing is shaded with a line
+     at each end, and the playhead marks where it starts.
+   - The day's alarms for this camera are tall marks: red for a person or face, amber for
+     motion and everything else. They come from the notification history plus, for EZVIZ
+     cameras, the camera's own alarm list for that day, so alarms from before Peeper started
+     appear too. While the list loads, **Loading events…** shows quietly next to the segment
+     count; if it can't be read, the marks come from the notification history alone and no
+     error is shown. A day is read once when you open it (today again after a minute), and
+     never while Eco mode is on and the window is minimised or unfocused; it is read when you
+     come back.
+   - Under the timeline, **Jump to event** lists those alarms by time. Click one to play the
+     recording at that moment; an alarm with no recording near it is greyed out. Days
+     without alarms list the recorded segments instead.
+   - The legend on the right names the colours. Cloud-only recordings show in teal and
+     can't play in Peeper yet.
+4. The play bar between the picture and the timeline controls the recording that is playing:
+   - **Pause** stops the stream and keeps the last picture with a **Paused** badge; **Resume**
+     plays on from the same second. While paused Peeper uses no CPU for the picture.
+   - **Back 10 seconds** and **Forward 10 seconds** jump within the recording; they stop at
+     its start and end.
+   - The speed chips (0.5× to 4×) are greyed: SD card recordings play at normal speed only.
+     Hover them to see why.
+   - The time shows where the playback is now.
+   - With nothing else focused, **Space** pauses or resumes, and **Left** / **Right** jump 10
+     seconds.
+5. Drag on the timeline to select a stretch for a clip. The selection stays inside one
+   recording (a drag that starts in a gap up to 5 minutes from a recording snaps to it) and
+   is at most 10 minutes long. It is shaded with a grip at each end; drag a grip to move that
+   end. A short click still plays from that moment. With a selection the play bar shows:
+   - **Play from start of selection**, which plays it from its first second;
+   - **Save clip**, which opens the clip dialog with the selection's times;
+   - **Clear selection**. **Esc** clears it too; a second **Esc** leaves playback.
+6. Click **Back to live** to return to the live picture.
 
 ### Save a picture or a clip
 
 - **Save picture** saves the frame you see.
-- **Save clip** opens a dialog with **Start**, **End** and **Folder**. Enter times as
-  `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
+- **Save clip** opens a dialog with **Start**, **End** and **Folder**. With a selection on the
+  timeline the times are the selection's; otherwise the alarm or the playing range. Enter
+  times as `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
   **Save**. You see progress (**Saving clip… {percent}%**), then **Clip saved: {path}** and
   an **Open folder** button.
 
@@ -629,7 +662,9 @@ use the per-user MSI default or set `CAMDECK_HOME`.
    password.
 4. Check the RTSP port and the paths under **Advanced**.
 5. Wrong password or code shows "Wrong password or verification code. Update it and retry."
-   Enter it again.
+   Enter it again. Peeper does not retry a wrong password by itself.
+6. A tile hidden by Playback, a minimised window or Eco mode does not retry in the background.
+   It tries again as soon as it is on screen, and after the network changes or the PC wakes.
 
 ### Video glitches or colours are wrong
 

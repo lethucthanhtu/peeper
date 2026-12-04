@@ -424,7 +424,7 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `events.subscribe` | `{ deviceIds, kinds? }` → `{ subscriptionId }` | [v1] (ADR-0016, MINOR-compatible, 1.1) |
 | `events.unsubscribe` | `{ subscriptionId }` → `null` | [v1] |
 | `event.alarm` (notification, bridge → core) | `{ subscriptionId, alarm: Alarm }` | [v1] |
-| `events.list` | `{ deviceId, limit, before? }` → `{ alarms: Alarm[] }`, newest first | [v1] |
+| `events.list` | `{ deviceId, limit, before?, after? }` (with `after` and `before` a bridge MAY answer `after <= at < before` from the vendor's own list instead of its cache, ADR-0035-events; one that ignores `after` answers as before and the core filters by time) → `{ alarms: Alarm[] }`, newest first | [v1] |
 | `events.picture` | `{ deviceId, alarmId }` → `{ mime, data (base64, ≤ 2 MB decoded) }` or `{ mime, url, auth? }`, same shape as `snapshot.get`'s result | [v1] |
 | `audio.talk.open` | `{ deviceId, codec }` → descriptor like `stream.open` | [reserved]: `audio.talk` stays `false` in every bridge, so it is never called |
 | `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |

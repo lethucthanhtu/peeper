@@ -524,6 +524,9 @@ struct State {
     image_flip_iot: HashMap<String, bool>,
     /// Vendor code every control call fails with, when set.
     fail_controls: Option<String>,
+    /// How many more `alarms()` pages are served before the cloud throttles
+    /// (`RateLimited`); unlimited when absent.
+    alarm_budget: Option<u32>,
     /// Tap-to-point PTZ calls recorded as `(serial, x, y)`.
     ptz_points: Vec<(String, f64, f64)>,
 }
@@ -623,6 +626,7 @@ impl FakeApi {
                 smart_fill_light,
                 image_flip_iot,
                 fail_controls: None,
+                alarm_budget: None,
                 ptz_points: Vec::new(),
             }),
         }
@@ -666,6 +670,11 @@ impl FakeApi {
     /// vendor code.
     pub fn fail_controls(&self, code: &str) {
         self.st().fail_controls = Some(code.to_string());
+    }
+
+    /// Lets only the next `n` alarm pages through; later ones fail with `RateLimited`.
+    pub fn throttle_alarms_after(&self, n: u32) {
+        self.st().alarm_budget = Some(n);
     }
 
     /// Makes motion area writes succeed without changing the stored area.
@@ -993,6 +1002,12 @@ impl CloudApi for FakeApi {
                 end_time: end_time.map(str::to_string),
             });
             self.check(&st, s)?;
+            if let Some(left) = st.alarm_budget.as_mut() {
+                if *left == 0 {
+                    return Err(ApiError::RateLimited);
+                }
+                *left -= 1;
+            }
             let newest_first: Vec<&FakeAlarm> = self.fixture.alarms.iter().rev().collect();
             let start = match cursor {
                 None => 0,

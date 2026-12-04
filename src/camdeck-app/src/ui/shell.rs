@@ -930,6 +930,8 @@ pub(crate) mod tests {
             request_id: 1,
             cloud_segments: Vec::new(),
             alarm_unix: None,
+            paused: None,
+            selection: None,
         }
     }
 

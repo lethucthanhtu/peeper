@@ -335,6 +335,7 @@ pub fn ffmpeg_missing_view() -> TileView {
         path: None,
         hint: Some(Hint::FfmpegMissing),
         stream: StreamId::Main,
+        retry: None,
     }
 }
 
@@ -861,6 +862,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         });
         let mut tiles = Tiles::default();
         tiles.watches.insert(id.clone(), rx);
@@ -907,6 +909,7 @@ mod tests {
             path: None,
             hint: None,
             stream: StreamId::Main,
+            retry: None,
         });
         let mut tiles = Tiles::default();
         tiles.watches.insert(id.clone(), rx);

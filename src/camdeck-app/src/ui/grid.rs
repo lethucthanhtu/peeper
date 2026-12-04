@@ -193,6 +193,14 @@ impl GridMemory {
         self.visible.get(id).copied().unwrap_or(false)
     }
 
+    /// Playback owns the screen: hide every live tile, through the same memory the grid uses,
+    /// so the grid (or Eco's background pass) shows them again when playback closes.
+    pub fn hide_all(&mut self, tiles: &dyn TileSource, state: &AppState) {
+        for cam in &state.cameras {
+            self.set_visible(tiles, &cam.id, false);
+        }
+    }
+
     /// Tells the tile its visibility, only when it changed since the last call.
     fn set_visible(&mut self, tiles: &dyn TileSource, id: &DeviceId, visible: bool) {
         if self.visible.get(id) != Some(&visible) {
@@ -839,6 +847,22 @@ pub(crate) mod tests {
         st.settings.eco = false;
         background(&st, &tiles, &mut mem, HIDDEN);
         assert!(tiles.visible().is_empty() && tiles.taken().is_empty());
+    }
+
+    /// Regression: playback hid the tiles behind the grid memory's back, so closing it while
+    /// the Eco window was hidden left the detection camera stopped.
+    #[test]
+    fn closing_playback_in_a_hidden_eco_window_restarts_the_detection_camera() {
+        let (mut st, watched, plain) = eco_state();
+        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
+        background(&st, &tiles, &mut mem, HIDDEN);
+        st.playback = Some(super::super::shell::tests::playback_of(&watched));
+        mem.hide_all(&tiles, &st);
+        assert!(!mem.shown(&watched) && !mem.shown(&plain));
+        st.playback = None;
+        background(&st, &tiles, &mut mem, HIDDEN);
+        assert!(mem.shown(&watched), "the detection camera streams again");
+        assert_eq!(tiles.visible().last(), Some(&(watched, true)));
     }
 
     #[test]

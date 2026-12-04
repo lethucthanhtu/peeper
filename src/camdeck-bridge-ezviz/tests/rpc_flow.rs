@@ -412,6 +412,79 @@ async fn snapshot_and_stream_not_supported() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn events_list_with_a_range_reads_the_cloud_without_a_subscription() {
+    let mut fixture = FakeFixture::standard();
+    fixture.alarms = ["a1", "a2"]
+        .iter()
+        .zip(["08:00", "08:05"])
+        .map(|(id, hm)| camdeck_bridge_ezviz::api::fake::FakeAlarm {
+            id: (*id).into(),
+            serial: "FAKE0000001".into(),
+            raw_kind: "human".into(),
+            at: format!("2026-11-24T{hm}:00Z"),
+            has_picture: false,
+        })
+        .collect();
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let ranged = c
+        .call(
+            m::EVENTS_LIST,
+            json!({
+                "deviceId": PTZ_CAM,
+                "limit": 10,
+                "after": "2026-11-24T00:00:00Z",
+                "before": "2026-11-25T00:00:00Z"
+            }),
+        )
+        .await
+        .unwrap();
+    let alarms = ranged["alarms"].as_array().unwrap();
+    assert_eq!(alarms.len(), 2);
+    assert_eq!(alarms[0]["id"], "a2", "newest first");
+    assert_eq!(alarms[0]["kind"], "person");
+    assert_eq!(alarms[0]["at"], "2026-11-24T08:05:00Z");
+    assert!(
+        alarms[0].get("picUrl").is_none(),
+        "no picture url on the wire"
+    );
+
+    // An id that is not ours is refused, not a hang.
+    let other = c
+        .call(
+            m::EVENTS_LIST,
+            json!({"deviceId": "other:x", "limit": 1,
+                   "after": "2026-11-24T00:00:00Z", "before": "2026-11-25T00:00:00Z"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(other.0, NOT_SUPPORTED);
+
+    // `after` alone means the 24 h after it, read from the cloud (the cache is empty here).
+    let after_only = c
+        .call(
+            m::EVENTS_LIST,
+            json!({"deviceId": PTZ_CAM, "limit": 10, "after": "2026-11-24T08:02:00Z"}),
+        )
+        .await
+        .unwrap();
+    let alarms = after_only["alarms"].as_array().unwrap();
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0]["id"], "a2");
+    let past_window = c
+        .call(
+            m::EVENTS_LIST,
+            json!({"deviceId": PTZ_CAM, "limit": 10, "after": "2026-11-25T08:02:00Z"}),
+        )
+        .await
+        .unwrap();
+    assert!(past_window["alarms"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn events_subscribe_list_and_picture_round_trip() {
     use base64::Engine as _;
 

@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The Playback timeline also shows the camera's own alarm list for the day (ADR-0035-events),
+  so alarms from before Peeper started appear as markers and under **Jump to event**. The EZVIZ
+  bridge reads it with the same sign-in and rate-limit handling as alarm notifications (an
+  optional `after` on `events.list`, protocol still 1.x), at most 12 pages per day. It is read
+  once when you open a day, cached per camera and day, and skipped while Eco mode is on and the
+  window is away. If it can't be read, the markers come from the in-app history, with no error.
+- Automatic retry for failed tiles (ADR-0035): a tile that cannot connect tries again after 2,
+  5, 15 and 30 seconds, then every minute for as long as it is on screen, and its card shows
+  **Retrying in N s** with a **Retry now** button. Hidden tiles (Playback, minimised window,
+  Eco mode) pause and retry as soon as they are shown again; a network change or wake from
+  sleep retries at once. A wrong password, a missing verification code or an account that must
+  sign in again still waits for you instead of looping.
+
+- The Playback timeline shows the day's alarms for the camera as markers (red for a person,
+  amber for motion and other kinds) and lists them under **Jump to event**: click one to play
+ the recording at that time. Markers come from the in-app notification history and the
+  camera's own alarm list (see above).
+- A play bar under the Playback picture (ADR-0036): **Pause** / **Resume** (Space), **Back 10
+  seconds** / **Forward 10 seconds** (Left / Right) and the current time. The speed chips are
+  shown greyed with a tooltip because SD card recordings play at normal speed only.
+- Drag on the Playback timeline to select up to 10 minutes of one recording, then **Play from
+  start of selection** or **Save clip** with those times; drag a grip to move an end, **Esc**
+  clears the selection.
+
+### Changed
+- The Playback timeline follows the new design: one taller strip with the hour labels inside,
+  recordings as a band, the playing range shaded with a playhead grip, and a legend for
+  recordings, people, other alarms and cloud-only recordings.
+- A crashed cloud bridge restarts on the same schedule (2, 5, 15, 30 s, then every minute)
+  instead of doubling up to 5 minutes. Five crashes within 10 minutes still disable it until
+  you click **Connect**.
+
+### Fixed
+- A tile that failed while Playback was open (or failed before it) showed "Can't connect" after
+  Playback closed until its slow retry came due; it now reconnects at once. Closing Playback
+  while the window was hidden in Eco mode no longer leaves the detection camera stopped.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

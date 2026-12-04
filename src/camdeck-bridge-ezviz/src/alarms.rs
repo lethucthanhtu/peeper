@@ -33,6 +33,14 @@ pub const HISTORY_DAYS: i64 = 7;
 /// Most pages the history fetch makes: one per day plus a few for busy days.
 pub const MAX_HISTORY_PAGES: usize = 10;
 
+/// Most alarms one `events.list` range query returns, whatever `limit` asks (ADR-0035-events).
+pub const MAX_RANGE_ALARMS: usize = 500;
+/// Most `unifiedmsg/list` pages one range query reads: about 360 alarms of one account's
+/// day at [`PAGE_SIZE`], so a busy day is cut short instead of hammering the cloud.
+pub const MAX_RANGE_PAGES: usize = 12;
+/// Most local days one range query reads (a day, plus the neighbour a UTC offset can touch).
+pub const MAX_RANGE_DAYS: usize = 3;
+
 /// The interval to wait before the next poll: doubled after a failed poll (capped at
 /// [`POLL_MAX`]), reset to [`POLL_INITIAL`] after a successful one. Mirrors the backoff
 /// shape `devices.rs`'s `POLL_EVERY` comment describes (recon §3).
@@ -94,6 +102,17 @@ pub fn classify_kind(code: &str, title: &str) -> String {
         Some(kind) => kind.to_string(),
         None if GENERIC_CODES.contains(&code) => "motion".to_string(),
         None => code.to_string(),
+    }
+}
+
+/// The wire shape of a cloud alarm (the picture URL never leaves the bridge).
+pub fn to_wire(a: &CloudAlarm) -> WireAlarm {
+    WireAlarm {
+        id: a.id.clone(),
+        device_id: device_id(&a.serial),
+        kind: classify_kind(&a.raw_kind, a.title.as_deref().unwrap_or("")),
+        at: a.at.clone(),
+        has_picture: a.pic_url.is_some(),
     }
 }
 
@@ -208,13 +227,7 @@ impl AlarmBook {
                 continue;
             }
             let record = AlarmRecord {
-                wire: WireAlarm {
-                    id: a.id.clone(),
-                    device_id: device_id(&a.serial),
-                    kind: classify_kind(&a.raw_kind, a.title.as_deref().unwrap_or("")),
-                    at: a.at,
-                    has_picture: a.pic_url.is_some(),
-                },
+                wire: to_wire(&a),
                 pic_url: a.pic_url,
             };
             bucket.push_front(record.clone());

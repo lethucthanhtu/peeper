@@ -112,7 +112,7 @@ async fn start_supervisor(
 #[tokio::test(flavor = "multi_thread")]
 async fn crash_after_n_restarts_with_backoff() {
     // --crash-after 3: the fake counts inbound messages (initialize + initialized + 1 more)
-    // to trigger the crash. We expect: Running -> Crashed -> Backoff(1s) -> Starting -> Running.
+    // to trigger the crash. We expect: Running -> Crashed -> Backoff(2s) -> Starting -> Running.
     let tuning = SupervisorTuning {
         ping_every: Duration::from_millis(200),
         ping_timeout: Duration::from_millis(200),
@@ -153,7 +153,7 @@ async fn crash_after_n_restarts_with_backoff() {
         "Crashed not reached: {states:?}"
     );
 
-    // Then Backoff(1s).
+    // Then Backoff(2s), the first step of the retry schedule (ADR-0035).
     let states = wait_for_state(
         &mut rx,
         |s| matches!(s, BridgeState::Backoff(_)),
@@ -166,8 +166,8 @@ async fn crash_after_n_restarts_with_backoff() {
     };
     assert_eq!(
         backoff,
-        Duration::from_secs(1),
-        "backoff should be 1s with rand_unit=0.5"
+        Duration::from_secs(2),
+        "backoff should be 2s with rand_unit=0.5"
     );
 
     // Then Starting -> Running again.
