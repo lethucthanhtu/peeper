@@ -252,14 +252,17 @@ pub const LIGHT: Palette = Palette {
     popup_shadow: Color32::from_black_alpha(66),
 };
 
-static ACTIVE_MODE: AtomicU8 = AtomicU8::new(ThemeMode::Dark as u8);
+// The active mode and accent are per test thread under `cfg(test)` (see `crate::global`).
+ui_global! {
+    static ACTIVE_MODE: AtomicU8 = AtomicU8::new(ThemeMode::Dark as u8);
+}
 
 pub fn current_mode() -> ThemeMode {
-    ThemeMode::from_u8(ACTIVE_MODE.load(Ordering::Relaxed))
+    ThemeMode::from_u8(ACTIVE_MODE.with(|m| m.load(Ordering::Relaxed)))
 }
 
 pub fn set_mode(mode: ThemeMode) {
-    ACTIVE_MODE.store(mode as u8, Ordering::Relaxed);
+    ACTIVE_MODE.with(|m| m.store(mode as u8, Ordering::Relaxed));
 }
 
 /// The palette of `mode` with the user's accent colour. Blue is the built-in [`DARK`] / [`LIGHT`]
@@ -320,14 +323,23 @@ pub struct AccentTokens {
     pub on_accent: Color32,
 }
 
-static ACTIVE_ACCENT: AtomicU8 = AtomicU8::new(0);
-/// `0` = unknown; otherwise `0x0100_0000 | 0xRRGGBB`.
-static WINDOWS_ACCENT: AtomicU32 = AtomicU32::new(0);
-/// Accent seed last applied to egui's styles; `u32::MAX` = never applied.
-static APPLIED_ACCENT: AtomicU32 = AtomicU32::new(u32::MAX);
+ui_global! {
+    static ACTIVE_ACCENT: AtomicU8 = AtomicU8::new(0);
+}
+ui_global! {
+    /// `0` = unknown; otherwise `0x0100_0000 | 0xRRGGBB`.
+    static WINDOWS_ACCENT: AtomicU32 = AtomicU32::new(0);
+}
+ui_global! {
+    /// Accent seed last applied to egui's styles; `u32::MAX` = never applied.
+    static APPLIED_ACCENT: AtomicU32 = AtomicU32::new(u32::MAX);
+}
 type DerivedKey = (ThemeMode, [u8; 3]);
+/// Derived palettes by seed. Shared by every thread: the same seed always gives the same palette.
 static DERIVED: Mutex<Vec<(DerivedKey, &'static Palette)>> = Mutex::new(Vec::new());
-static WINDOWS_ACCENT_READ: Mutex<Option<Instant>> = Mutex::new(None);
+ui_global! {
+    static WINDOWS_ACCENT_READ: Mutex<Option<Instant>> = Mutex::new(None);
+}
 
 thread_local! {
     /// The derived palette this thread last used per [`ThemeMode`], with its packed seed key.
@@ -342,23 +354,25 @@ const WINDOWS_ACCENT_REFRESH: Duration = Duration::from_secs(2);
 
 pub fn current_accent() -> AccentPref {
     AccentPref::ALL
-        .get(usize::from(ACTIVE_ACCENT.load(Ordering::Relaxed)))
+        .get(usize::from(
+            ACTIVE_ACCENT.with(|a| a.load(Ordering::Relaxed)),
+        ))
         .copied()
         .unwrap_or_default()
 }
 
 pub fn set_accent(pref: AccentPref) {
     let index = AccentPref::ALL.iter().position(|p| *p == pref).unwrap_or(0);
-    ACTIVE_ACCENT.store(index as u8, Ordering::Relaxed);
+    ACTIVE_ACCENT.with(|a| a.store(index as u8, Ordering::Relaxed));
 }
 
 /// Records the Windows accent colour (`None` = never read, which falls back to blue).
 pub fn set_windows_accent(rgb: Option<[u8; 3]>) {
-    WINDOWS_ACCENT.store(rgb.map_or(0, pack_seed), Ordering::Relaxed);
+    WINDOWS_ACCENT.with(|a| a.store(rgb.map_or(0, pack_seed), Ordering::Relaxed));
 }
 
 fn windows_accent() -> Option<[u8; 3]> {
-    let v = WINDOWS_ACCENT.load(Ordering::Relaxed);
+    let v = WINDOWS_ACCENT.with(|a| a.load(Ordering::Relaxed));
     (v != 0).then_some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
@@ -506,14 +520,17 @@ fn refresh_windows_accent() {
 
 /// [`refresh_windows_accent`] with the clock and the registry read passed in, for tests.
 fn refresh_windows_accent_at(now: Instant, read: impl FnOnce() -> Option<[u8; 3]>) {
-    let mut last = WINDOWS_ACCENT_READ
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if last.is_some_and(|t| now.saturating_duration_since(t) < WINDOWS_ACCENT_REFRESH) {
-        return;
+    let due = WINDOWS_ACCENT_READ.with(|m| {
+        let mut last = m.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| now.saturating_duration_since(t) < WINDOWS_ACCENT_REFRESH) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    });
+    if due {
+        set_windows_accent(keep_last_good(read(), windows_accent()));
     }
-    *last = Some(now);
-    set_windows_accent(keep_last_good(read(), windows_accent()));
 }
 
 /// A failed read keeps the last colour that was read; blue is used only while none ever was.
@@ -541,7 +558,7 @@ pub fn sync_accent(ctx: &egui::Context, pref: AccentPref) {
     }
     set_accent(pref);
     let key = applied_accent_key();
-    if APPLIED_ACCENT.swap(key, Ordering::Relaxed) != key {
+    if APPLIED_ACCENT.with(|a| a.swap(key, Ordering::Relaxed)) != key {
         apply_styles(ctx);
         ctx.request_repaint();
     }
@@ -1291,7 +1308,7 @@ pub fn font(size: f32) -> FontId {
 /// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.
 pub fn install(ctx: &egui::Context) {
     apply_styles(ctx);
-    APPLIED_ACCENT.store(applied_accent_key(), Ordering::Relaxed);
+    APPLIED_ACCENT.with(|a| a.store(applied_accent_key(), Ordering::Relaxed));
     ctx.set_theme(egui::Theme::Dark);
     set_mode(ThemeMode::Dark);
 }
@@ -2070,9 +2087,7 @@ mod tests {
         fn drop(&mut self) {
             set_windows_accent(None);
             set_accent(AccentPref::Blue);
-            *WINDOWS_ACCENT_READ
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = None;
+            WINDOWS_ACCENT_READ.with(|m| *m.lock().unwrap_or_else(|e| e.into_inner()) = None);
         }
     }
 
@@ -2123,9 +2138,7 @@ mod tests {
     }
 
     fn windows_read_stamp() -> Option<Instant> {
-        *WINDOWS_ACCENT_READ
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        WINDOWS_ACCENT_READ.with(|m| *m.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     #[test]
@@ -2219,9 +2232,9 @@ mod tests {
         install(&ctx);
         // No registry read in this test.
         set_windows_accent(Some([200, 40, 90]));
-        *WINDOWS_ACCENT_READ
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        WINDOWS_ACCENT_READ.with(|m| {
+            *m.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        });
 
         // Let the first frames settle (applying the accent asks for an immediate repaint).
         for _ in 0..3 {

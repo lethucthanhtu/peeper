@@ -36,16 +36,19 @@ impl Lang {
     }
 }
 
-/// Active process language. Defaults to `Vi` so unit tests that do not configure a language
-/// remain deterministic; startup calls [`sync_lang`] before showing any UI.
-static CURRENT_LANG: AtomicU8 = AtomicU8::new(Lang::Vi as u8);
+ui_global! {
+    /// Active process language. Defaults to `Vi` so unit tests that do not configure a
+    /// language remain deterministic; startup calls [`sync_lang`] before showing any UI. Per
+    /// test thread under `cfg(test)` (see `crate::global`).
+    static CURRENT_LANG: AtomicU8 = AtomicU8::new(Lang::Vi as u8);
+}
 
 pub fn current() -> Lang {
-    Lang::from_u8(CURRENT_LANG.load(Ordering::Relaxed))
+    Lang::from_u8(CURRENT_LANG.with(|l| l.load(Ordering::Relaxed)))
 }
 
 pub fn set_lang(lang: Lang) {
-    CURRENT_LANG.store(lang as u8, Ordering::Relaxed);
+    CURRENT_LANG.with(|l| l.store(lang as u8, Ordering::Relaxed));
 }
 
 /// Resolves a user preference against whether the OS UI language is Vietnamese.
