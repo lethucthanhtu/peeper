@@ -306,8 +306,18 @@ mod tests {
         AppState::new(&dir, &cfg, Layout::default())
     }
 
+    /// Puts the process-wide language back when the test ends, also when an assertion panics.
+    struct RestoreLang(i18n::Lang);
+
+    impl Drop for RestoreLang {
+        fn drop(&mut self) {
+            i18n::set_lang(self.0);
+        }
+    }
+
     #[test]
     fn preset_schedule_editor_renders_headlessly() {
+        let _restore = RestoreLang(i18n::current());
         let id = DeviceId::lan("cam1");
         let state = test_state(&id);
         let mut mem = ScheduleEditorState::default();
