@@ -1,0 +1,593 @@
+//! The local pipe protocol between Peeper and `peeper-mcp` (ADR-0035).
+//!
+//! `peeper-mcp` is the stdio MCP server an AI client launches. It does not touch cameras itself:
+//! it forwards each tool call to the running Peeper over a named pipe that only the same Windows
+//! user can open. One JSON document per line in each direction, `\n` terminated:
+//!
+//! ```text
+//! -> {"id":1,"call":{"tool":"hello","args":{"client":"peeper-mcp 0.3.0","protocol":1}}}
+//! <- {"id":1,"status":"ok","reply":{"kind":"hello","app_version":"0.3.0",...}}
+//! -> {"id":2,"call":{"tool":"list_cameras"}}
+//! <- {"id":2,"status":"err","error":{"code":"disabled","message":"..."}}
+//! ```
+//!
+//! Nothing here carries a serial number, address, picture URL or credential: cameras are named by
+//! their display name and an opaque id ([`camera_id`]).
+#![forbid(unsafe_code)]
+
+use std::io;
+use std::path::Path;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
+};
+
+/// Version of this protocol. `hello` carries it; a newer peer is refused.
+pub const PROTOCOL: u32 = 1;
+
+/// The longest line either side accepts. A snapshot is a base64 JPEG, so this is generous.
+pub const MAX_LINE: usize = 24 * 1024 * 1024;
+
+/// The longest pan/tilt/zoom move an agent may ask for in one call.
+pub const MAX_PTZ_MS: u32 = 5_000;
+
+/// The pipe name for a data directory: `\\.\pipe\peeper-mcp-<hash16>`.
+///
+/// `hash16` is [`data_dir_hash16`] of the data directory, the same value `DataDir::canonical_hash16`
+/// gives Peeper, so a portable copy with its own `CAMDECK_HOME` gets its own pipe.
+pub fn pipe_name(hash16: &str) -> String {
+    format!(r"\\.\pipe\peeper-mcp-{hash16}")
+}
+
+/// First 16 hex characters of sha256 of the canonical, lowercased path (without a `\\?\` prefix).
+/// Must stay equal to `camdeck_config::paths::DataDir::canonical_hash16` (a test checks it).
+pub fn data_dir_hash16(root: &Path) -> String {
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let s = canonical.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase();
+    let mut hex = hex::encode(Sha256::digest(s.as_bytes()));
+    hex.truncate(16);
+    hex
+}
+
+/// The opaque id an agent uses for a camera: `cam-` and 10 hex characters of the sha256 of Peeper's
+/// internal device id. Stable across restarts, reveals nothing in the internal id.
+pub fn camera_id(internal_id: &str) -> String {
+    let mut hex = hex::encode(Sha256::digest(internal_id.as_bytes()));
+    hex.truncate(10);
+    format!("cam-{hex}")
+}
+
+/// One request: the id is echoed in the response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: u64,
+    pub call: Call,
+}
+
+/// A tool call. The serde tag is the MCP tool name (`hello` has no tool).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "tool", content = "args", rename_all = "snake_case")]
+pub enum Call {
+    /// First frame of a connection: who is calling. Answered even while agent access is off.
+    Hello { client: String, protocol: u32 },
+    AppStatus,
+    ListCameras,
+    Snapshot {
+        camera: String,
+    },
+    RecentAlarms {
+        limit: u32,
+        pictures: bool,
+    },
+    FocusCamera {
+        camera: String,
+    },
+    SetLayout {
+        /// 1, 4, 9 or 16 tiles per page.
+        grid: Option<u32>,
+        /// 1-based page number.
+        page: Option<u32>,
+    },
+    Recording {
+        camera: String,
+        on: bool,
+    },
+    GetEco,
+    SetEco {
+        on: bool,
+    },
+    SetDetection {
+        camera: String,
+        on: bool,
+    },
+    PtzMove {
+        camera: String,
+        pan: f32,
+        tilt: f32,
+        zoom: f32,
+        duration_ms: u32,
+    },
+    PtzGoto {
+        camera: String,
+        preset: String,
+    },
+    UpdateStatus,
+}
+
+impl Call {
+    /// The tool name, for the log. Never includes an argument.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Call::Hello { .. } => "hello",
+            Call::AppStatus => "app_status",
+            Call::ListCameras => "list_cameras",
+            Call::Snapshot { .. } => "snapshot",
+            Call::RecentAlarms { .. } => "recent_alarms",
+            Call::FocusCamera { .. } => "focus_camera",
+            Call::SetLayout { .. } => "set_layout",
+            Call::Recording { .. } => "recording",
+            Call::GetEco => "get_eco_mode",
+            Call::SetEco { .. } => "set_eco_mode",
+            Call::SetDetection { .. } => "set_detection",
+            Call::PtzMove { .. } => "ptz_move",
+            Call::PtzGoto { .. } => "ptz_goto_preset",
+            Call::UpdateStatus => "update_status",
+        }
+    }
+
+    /// Tools that change something need both switches: agent access and control actions.
+    pub fn needs_control(&self) -> bool {
+        matches!(
+            self,
+            Call::FocusCamera { .. }
+                | Call::SetLayout { .. }
+                | Call::Recording { .. }
+                | Call::SetEco { .. }
+                | Call::SetDetection { .. }
+                | Call::PtzMove { .. }
+                | Call::PtzGoto { .. }
+        )
+    }
+
+    /// `hello` is the only call answered while agent access is off.
+    pub fn is_hello(&self) -> bool {
+        matches!(self, Call::Hello { .. })
+    }
+
+    /// The two switches of Settings > Advanced decide what may run: read-only tools need
+    /// `allow`, tools that change something need `allow` and `control`. The refusal names the
+    /// switch to turn on, so the agent can tell the user.
+    pub fn check_gate(&self, allow: bool, control: bool) -> Result<(), Failure> {
+        if self.is_hello() {
+            return Ok(());
+        }
+        if !allow {
+            return Err(Failure::new(
+                ErrorCode::Disabled,
+                "AI agent access is off. In Peeper, open Settings > Advanced and turn on \"Allow AI agents (MCP)\".",
+            ));
+        }
+        if self.needs_control() && !control {
+            return Err(Failure::new(
+                ErrorCode::ControlDisabled,
+                "This tool changes something and control is off. In Peeper, open Settings > Advanced and turn on \"Let AI agents control Peeper\".",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Response {
+    pub id: u64,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Outcome {
+    Ok { reply: Reply },
+    Err { error: Failure },
+}
+
+impl Response {
+    pub fn ok(id: u64, reply: Reply) -> Self {
+        Response {
+            id,
+            outcome: Outcome::Ok { reply },
+        }
+    }
+
+    pub fn err(id: u64, error: Failure) -> Self {
+        Response {
+            id,
+            outcome: Outcome::Err { error },
+        }
+    }
+
+    pub fn into_result(self) -> Result<Reply, Failure> {
+        match self.outcome {
+            Outcome::Ok { reply } => Ok(reply),
+            Outcome::Err { error } => Err(error),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reply {
+    Hello {
+        app_version: String,
+        protocol: u32,
+        /// "Allow AI agents" is on.
+        allowed: bool,
+        /// "Allow AI agents to control Peeper" is on too.
+        control: bool,
+    },
+    Status(AppStatus),
+    Cameras {
+        cameras: Vec<CameraInfo>,
+    },
+    /// An encoded picture, base64.
+    Image {
+        mime: String,
+        base64: String,
+    },
+    Alarms {
+        alarms: Vec<AlarmInfo>,
+        pictures: Vec<AlarmPicture>,
+    },
+    /// An action was done (or was already so).
+    Done {
+        message: String,
+    },
+    Eco {
+        on: bool,
+    },
+    Update(UpdateInfo),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppStatus {
+    pub app: String,
+    pub version: String,
+    pub eco: bool,
+    pub cameras_total: usize,
+    pub cameras_live: usize,
+    pub recording: usize,
+    /// Tiles per page: 1, 4, 9 or 16.
+    pub grid: u32,
+    /// Current page, 1-based.
+    pub page: usize,
+    pub pages: usize,
+    /// How many AI agents are connected now.
+    pub agents: usize,
+    /// Whether "control" tools are allowed.
+    pub control: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraInfo {
+    /// Opaque, stable id; pass it back as `camera`.
+    pub id: String,
+    pub name: String,
+    /// `live`, `connecting`, `reconnecting`, `paused`, `sign_in_needed`, `unavailable`, `stopped`.
+    pub state: String,
+    pub recording: bool,
+    /// `off`, `motion` or `objects`.
+    pub detection: String,
+    pub ptz: bool,
+    /// Names of the saved PTZ presets (for `ptz_goto_preset`).
+    pub presets: Vec<String>,
+    /// Page of the main window the camera sits on, 1-based; absent when it is not in the layout.
+    pub page: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlarmInfo {
+    pub camera_id: Option<String>,
+    pub camera: String,
+    pub kind: String,
+    /// RFC 3339, UTC.
+    pub at: String,
+    pub has_picture: bool,
+    pub read: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlarmPicture {
+    /// Index into the `alarms` list this picture belongs to.
+    pub index: usize,
+    pub mime: String,
+    pub base64: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    /// `idle`, `checking`, `up_to_date`, `no_releases`, `available`, `downloading`, `installing`,
+    /// `failed`.
+    pub state: String,
+    pub current: String,
+    /// The newer version, when one is known.
+    pub available: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// "Allow AI agents" is off.
+    Disabled,
+    /// A control tool while "control" is off.
+    ControlDisabled,
+    NotFound,
+    /// The camera cannot do this.
+    Unsupported,
+    /// Not now: the camera is not live, or has no picture.
+    Unavailable,
+    Invalid,
+    Timeout,
+    Internal,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Failure {
+    pub code: ErrorCode,
+    /// Fit to show to the user and the agent: no serial, address or credential.
+    pub message: String,
+}
+
+impl Failure {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Failure {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// Reads one frame. `Ok(None)` is a clean end of the stream. A line longer than [`MAX_LINE`] or a
+/// document that does not parse is `InvalidData`.
+pub async fn read_frame<R, T>(reader: &mut R) -> io::Result<Option<T>>
+where
+    R: AsyncBufRead + Unpin,
+    T: DeserializeOwned,
+{
+    let mut line = Vec::new();
+    let limit = MAX_LINE as u64 + 1;
+    let n = (&mut *reader).take(limit).read_until(b'\n', &mut line).await?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if line.last() != Some(&b'\n') {
+        // Either the peer closed in the middle of a frame or the line is too long.
+        let kind = if line.len() > MAX_LINE {
+            "frame too long"
+        } else {
+            "frame cut short"
+        };
+        return Err(io::Error::new(io::ErrorKind::InvalidData, kind));
+    }
+    serde_json::from_slice(&line)
+        .map(Some)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "frame is not valid"))
+}
+
+/// Writes one frame and flushes.
+pub async fn write_frame<W, T>(writer: &mut W, value: &T) -> io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    let mut bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+    writer.write_all(&bytes).await?;
+    writer.flush().await
+}
+
+/// A bidirectional byte stream, so the same code runs over a named pipe and in memory.
+pub trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::BufReader;
+
+    #[test]
+    fn hash16_matches_the_data_dir_the_app_uses() {
+        let t = std::env::temp_dir();
+        let dir = camdeck_config::paths::DataDir::resolve(Some(t.clone().into()), Path::new("."));
+        assert_eq!(data_dir_hash16(&t), dir.canonical_hash16());
+        assert_eq!(data_dir_hash16(&t).len(), 16);
+    }
+
+    #[test]
+    fn pipe_name_is_in_the_pipe_namespace_and_names_no_path() {
+        let n = pipe_name("0123456789abcdef");
+        assert_eq!(n, r"\\.\pipe\peeper-mcp-0123456789abcdef");
+    }
+
+    #[test]
+    fn camera_ids_are_stable_opaque_and_distinct() {
+        let a = camera_id("lan:6f1c");
+        assert_eq!(a, camera_id("lan:6f1c"));
+        assert_ne!(a, camera_id("lan:6f1d"));
+        assert!(a.starts_with("cam-") && a.len() == 14, "{a}");
+        assert!(!a.contains("6f1c"));
+    }
+
+    #[test]
+    fn only_changing_tools_need_control() {
+        let reads = [
+            Call::AppStatus,
+            Call::ListCameras,
+            Call::Snapshot { camera: "x".into() },
+            Call::RecentAlarms {
+                limit: 5,
+                pictures: true,
+            },
+            Call::GetEco,
+            Call::UpdateStatus,
+        ];
+        assert!(reads.iter().all(|c| !c.needs_control()));
+        let actions = [
+            Call::FocusCamera { camera: "x".into() },
+            Call::SetLayout {
+                grid: Some(4),
+                page: None,
+            },
+            Call::Recording {
+                camera: "x".into(),
+                on: true,
+            },
+            Call::SetEco { on: true },
+            Call::SetDetection {
+                camera: "x".into(),
+                on: true,
+            },
+            Call::PtzMove {
+                camera: "x".into(),
+                pan: 0.0,
+                tilt: 0.0,
+                zoom: 0.0,
+                duration_ms: 100,
+            },
+            Call::PtzGoto {
+                camera: "x".into(),
+                preset: "Door".into(),
+            },
+        ];
+        assert!(actions.iter().all(Call::needs_control));
+        assert!(!Call::Hello {
+            client: String::new(),
+            protocol: PROTOCOL
+        }
+        .needs_control());
+    }
+
+    #[test]
+    fn the_gate_needs_allow_for_reads_and_both_switches_for_actions() {
+        let hello = Call::Hello {
+            client: String::new(),
+            protocol: PROTOCOL,
+        };
+        let read = Call::ListCameras;
+        let act = Call::SetEco { on: true };
+        // Everything off: only hello gets through.
+        assert!(hello.check_gate(false, false).is_ok());
+        assert_eq!(
+            read.check_gate(false, false).unwrap_err().code,
+            ErrorCode::Disabled
+        );
+        assert_eq!(
+            act.check_gate(false, false).unwrap_err().code,
+            ErrorCode::Disabled
+        );
+        // Control without allow is still off.
+        assert_eq!(
+            act.check_gate(false, true).unwrap_err().code,
+            ErrorCode::Disabled
+        );
+        // Allow alone: reads yes, actions no.
+        assert!(read.check_gate(true, false).is_ok());
+        assert_eq!(
+            act.check_gate(true, false).unwrap_err().code,
+            ErrorCode::ControlDisabled
+        );
+        assert!(act.check_gate(true, true).is_ok());
+    }
+
+    #[test]
+    fn a_request_is_one_line_with_the_tool_name() {
+        let r = Request {
+            id: 7,
+            call: Call::Snapshot {
+                camera: "cam-1".into(),
+            },
+        };
+        let s = serde_json::to_string(&r).unwrap();
+        assert_eq!(
+            s,
+            r#"{"id":7,"call":{"tool":"snapshot","args":{"camera":"cam-1"}}}"#
+        );
+        assert_eq!(serde_json::from_str::<Request>(&s).unwrap(), r);
+        let r = Request {
+            id: 8,
+            call: Call::AppStatus,
+        };
+        let s = serde_json::to_string(&r).unwrap();
+        assert_eq!(s, r#"{"id":8,"call":{"tool":"app_status"}}"#);
+        assert_eq!(serde_json::from_str::<Request>(&s).unwrap(), r);
+    }
+
+    #[test]
+    fn responses_round_trip_ok_and_err() {
+        for r in [
+            Response::ok(1, Reply::Eco { on: true }),
+            Response::err(2, Failure::new(ErrorCode::Disabled, "off")),
+            Response::ok(
+                3,
+                Reply::Cameras {
+                    cameras: Vec::new(),
+                },
+            ),
+        ] {
+            let s = serde_json::to_string(&r).unwrap();
+            assert_eq!(serde_json::from_str::<Response>(&s).unwrap(), r, "{s}");
+        }
+    }
+
+    #[tokio::test]
+    async fn frames_round_trip_and_end_cleanly() {
+        let (mut a, b) = tokio::io::duplex(1024);
+        write_frame(&mut a, &Request { id: 1, call: Call::GetEco })
+            .await
+            .unwrap();
+        drop(a);
+        let mut b = BufReader::new(b);
+        let got: Option<Request> = read_frame(&mut b).await.unwrap();
+        assert_eq!(got.unwrap().id, 1);
+        let end: Option<Request> = read_frame(&mut b).await.unwrap();
+        assert!(end.is_none());
+    }
+
+    #[tokio::test]
+    async fn garbage_and_cut_frames_are_invalid_data() {
+        let mut r = BufReader::new(&b"not json\n"[..]);
+        let e = read_frame::<_, Request>(&mut r).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        let mut r = BufReader::new(&br#"{"id":1"#[..]);
+        let e = read_frame::<_, Request>(&mut r).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn an_endless_line_is_refused_without_reading_it_all() {
+        struct Endless;
+        impl AsyncRead for Endless {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<io::Result<()>> {
+                let n = buf.remaining();
+                buf.put_slice(&vec![b'a'; n]);
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        let mut r = BufReader::new(Endless);
+        let e = read_frame::<_, Request>(&mut r).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    }
+}
