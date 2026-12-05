@@ -118,6 +118,7 @@ mod tests {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = server.local_addr().unwrap().port();
         let dns = PublicOnlyDns::with_lookup(|_| async { Ok(vec!["127.0.0.1".parse().unwrap()]) });
+        crate::api::install_crypto_provider();
         let client = reqwest::Client::builder()
             .tls_backend_rustls()
             .dns_resolver(dns)
