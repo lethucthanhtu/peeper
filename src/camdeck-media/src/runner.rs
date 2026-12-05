@@ -47,6 +47,10 @@ pub const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(1);
 /// Longest wait for a provider to say whether a failed tile's camera is online.
 const ONLINE_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a tile that waits as offline waits before it asks the provider again, after an
+/// answer that did not settle it (no answer, or the camera missing from the list). Spread by
+/// up to a quarter either way so a wall of tiles does not ask at once.
+const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 /// Background tries per live session for a stream other than the home stream.
 pub const UPGRADE_TRIES: u32 = 3;
 /// Pause between two background tries.
@@ -203,6 +207,7 @@ impl TileRunner {
             pending: None,
             ticks: Vec::new(),
             expires_tick: None,
+            recheck_at: None,
             hint: None,
             stream: StreamId::Main,
             home_stream: StreamId::Main,
@@ -458,6 +463,8 @@ struct Runner {
     pending: Option<Pending>,
     ticks: Vec<Instant>,
     expires_tick: Option<Instant>,
+    /// When a `DeviceOffline` tile asks the provider again; see [`OFFLINE_RECHECK`].
+    recheck_at: Option<Instant>,
     hint: Option<Hint>,
     /// The stream playing now (shown in the view).
     stream: StreamId,
@@ -535,6 +542,7 @@ impl Runner {
                 .iter()
                 .copied()
                 .chain(self.expires_tick)
+                .chain(self.recheck_at)
                 .chain(self.upgrade_at())
                 .min();
             let cur_rx = self
@@ -628,6 +636,12 @@ impl Runner {
                         self.queue.push_back(Event::ExpiresSoon);
                     }
                 }
+                if self.recheck_at.is_some_and(|t| t <= now) {
+                    self.recheck_at = None;
+                    if self.state == State::DeviceOffline {
+                        self.recheck_offline().await;
+                    }
+                }
             }
             Wake::Poll => self.on_poll(now),
         }
@@ -637,16 +651,30 @@ impl Runner {
     /// The provider's device list changed: a tile that waits in backoff stops when its camera is
     /// now listed offline, and one that stopped for that reopens when it is listed online again.
     async fn on_devices_changed(&mut self) {
-        let listed_as = match self.state {
-            State::Reconnecting { .. } | State::DeviceOffline => self.listed_online().await,
-            _ => return,
-        };
-        match (&self.state, listed_as) {
-            (State::Reconnecting { .. }, Some(false)) => {
-                self.queue.push_back(Event::DeviceOffline);
+        match self.state {
+            State::Reconnecting { .. } => {
+                if self.listed_online().await == Some(false) {
+                    self.queue.push_back(Event::DeviceOffline);
+                }
             }
-            (State::DeviceOffline, Some(true)) => self.queue.push_back(Event::DeviceOnline),
+            State::DeviceOffline => self.recheck_offline().await,
             _ => {}
+        }
+    }
+
+    /// Asks whether the camera of a `DeviceOffline` tile is listed online now. An answer that
+    /// does not say (no answer, or the camera missing from the list) arms a slow re-check, so
+    /// the tile does not wait for the user's Retry; a list that says offline waits for the next
+    /// list change.
+    async fn recheck_offline(&mut self) {
+        self.recheck_at = None;
+        match self.listed_online().await {
+            Some(true) => self.queue.push_back(Event::DeviceOnline),
+            Some(false) => {}
+            None => {
+                let wait = OFFLINE_RECHECK.mul_f64(0.75 + 0.5 * fastrand::f64());
+                self.recheck_at = Some(Instant::now() + wait);
+            }
         }
     }
 
@@ -670,6 +698,10 @@ impl Runner {
                     self.execute(Action::Open).await;
                 } else {
                     self.queue.push_back(Event::ProviderUp);
+                    // A restarted bridge may list the camera online now.
+                    if self.state == State::DeviceOffline {
+                        self.recheck_offline().await;
+                    }
                 }
             }
             // A provider that goes down while coming up fails the waiting tile like any outage.
@@ -2291,6 +2323,92 @@ mod tests {
         assert_eq!(opener.opens(), 2);
         // The camera is still listed offline, so it settles again.
         assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+    }
+
+    /// Waits for a tile to settle as offline: the camera is listed offline at first.
+    async fn offline_rig(opener: &Arc<ListedOpener>) -> (Rig, watch::Receiver<TileView>) {
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+        (rig, view)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unanswered_list_check_is_asked_again_until_the_camera_is_online() {
+        let opener = ListedOpener::new(Some(false));
+        let (rig, view) = offline_rig(&opener).await;
+
+        // The list changes, but the provider cannot say where the camera is.
+        opener.list_as(None);
+        rig._events.send(ProviderEvent::DevicesChanged).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+        assert_eq!(opener.opens(), 1);
+
+        // Still no answer a minute later: still waiting, and still asking.
+        tokio::time::sleep(Duration::from_secs(80)).await;
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+        assert_eq!(opener.opens(), 1);
+
+        // The camera is listed online; the next slow check reopens the tile with no event.
+        opener.list_as(Some(true));
+        tokio::time::sleep(Duration::from_secs(80)).await;
+        assert!(opener.opens() >= 2, "reopened by the slow check");
+        drop(rig);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_that_says_offline_arms_no_slow_check() {
+        let opener = ListedOpener::new(Some(false));
+        let (rig, _view) = offline_rig(&opener).await;
+        rig._events.send(ProviderEvent::DevicesChanged).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // The list only changes its answer silently: nothing asks, so nothing reopens.
+        opener.list_as(Some(true));
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(opener.opens(), 1);
+        drop(rig);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_provider_that_comes_back_reopens_an_offline_tile_listed_online() {
+        let opener = ListedOpener::new(Some(false));
+        let (rig, view) = offline_rig(&opener).await;
+
+        // The bridge restarts; the camera is listed online afterwards.
+        rig._health
+            .send(ProviderHealth::Unavailable {
+                reason: "restart".into(),
+            })
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        opener.list_as(Some(true));
+        rig._health.send(ProviderHealth::Running).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opener.opens(), 2, "ProviderUp asked the list and reopened");
+        assert_ne!(view.borrow().state, StateKind::ProviderUnavailable);
+        drop(rig);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_provider_that_comes_back_without_an_answer_keeps_asking() {
+        let opener = ListedOpener::new(Some(false));
+        let (rig, _view) = offline_rig(&opener).await;
+        rig._health
+            .send(ProviderHealth::Unavailable {
+                reason: "restart".into(),
+            })
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        opener.list_as(None);
+        rig._health.send(ProviderHealth::Running).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opener.opens(), 1, "no answer yet");
+        opener.list_as(Some(true));
+        tokio::time::sleep(Duration::from_secs(80)).await;
+        assert!(opener.opens() >= 2, "the slow check found it online");
+        drop(rig);
     }
 
     #[tokio::test(start_paused = true)]

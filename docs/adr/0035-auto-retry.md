@@ -60,6 +60,10 @@ the wait.
     polls every 120 s), or on Retry or Resume, with the backoff reset. `None` (a LAN camera,
     an unlisted device, a slow or failed list call) keeps the schedule above. A listed-offline
     camera also skips the waking grace of ADR-0028, since the cloud already says it is off.
+    A `DeviceOffline` tile that asks the list and gets no answer (`None`: a failed or slow
+    call, or the camera missing from the list) asks again after about a minute (45 to 75 s),
+    until the list answers; a bridge that comes back (`ProviderUp`) is asked at once. Without
+    this a tile would wait for Retry after one unlucky answer.
 
 ## Consequences
 
