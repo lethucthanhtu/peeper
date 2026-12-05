@@ -760,7 +760,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleToday => "{time} hôm nay",
         Key::PresetScheduleTomorrow => "{time} ngày mai",
         Key::PresetScheduleOnDay => "{time} vào {day}",
-        Key::PresetScheduleHoldHint => "Nếu bạn đang tự xoay camera, lịch chờ 5 phút rồi mới chạy.",
+        Key::PresetScheduleHoldHint => {
+            "Nếu bạn tự xoay camera, camera giữ nguyên vị trí đó đến lần đổi tiếp theo của lịch."
+        }
         Key::PresetScheduleRunNow => "Chạy thử",
         Key::PresetScheduleShadowed => {
             "Trùng với một lịch bên dưới vào {days}. Lịch bên dưới sẽ chạy thay."

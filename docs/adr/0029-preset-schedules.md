@@ -40,10 +40,13 @@ and without requiring a background service or new workspace dependencies.
   - **Same-minute collision:** when multiple enabled entries for one camera match the same
     `(day, HH:MM)`, the last-defined entry wins.
   - **Manual PTZ guard:** a manual move (a pan/tilt/zoom command, a preset goto, or a
-    pointer-aim "Point" move, which is treated as manual too) holds scheduled moves for that camera for
-    `MANUAL_HOLD_SECS` (300 s / 5 minutes). A move that falls inside the hold is deferred and
-    fires once when the hold ends, but only if the camera is still in the same local day and
-    the same schedule slot; otherwise it is dropped. A schedule never overrides someone who is
+    pointer-aim "Point" move, which is treated as manual too) holds that camera
+    until its next scheduled transition (owner decision, 2026-12-05; this replaced a fixed
+    5 minute `MANUAL_HOLD_SECS` window). The scheduler only moves a camera at a boundary, so
+    the hold needs no timer: nothing fires before the next boundary and that boundary fires
+    normally. A boundary crossed in the same tick as the manual move is dropped and never
+    fired later. With no boundary to come (nothing enabled) the choice stays until the
+    schedule is edited or the app restarts. A schedule never overrides someone who is
     steering the camera.
   - **Local clock failure:** if the system clock cannot provide a local UTC offset, the
     scheduler logs a single warning and skips the tick instead of guessing a time zone.

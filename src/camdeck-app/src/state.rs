@@ -3011,16 +3011,28 @@ mod tests {
             update(&mut st, manual).as_slice(),
             [Effect::Ptz(..)]
         ));
-        // 07:00 is crossed inside the hold window: nothing fires.
+        // 07:00 is crossed in the tick that saw the manual move: the manual choice wins.
         let fx = update(
             &mut st,
             Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
         );
         assert_eq!(scheduled_gotos(&fx), 0, "{fx:?}");
-        // The window ends 5 minutes after the first tick that saw the manual move.
+        // Nothing moves the camera back later (the old 5 minute mark, or hours on).
+        for at in [
+            datetime!(2026-12-04 07:05:10 +07:00),
+            datetime!(2026-12-04 13:00:00 +07:00),
+        ] {
+            let fx = update(&mut st, Msg::PresetScheduleTick(at));
+            assert_eq!(scheduled_gotos(&fx), 0, "{at}: {fx:?}");
+        }
+        // The next day's 07:00 is the next transition and fires again.
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-05 06:59:58 +07:00)),
+        );
         let fx = update(
             &mut st,
-            Msg::PresetScheduleTick(datetime!(2026-12-04 07:05:10 +07:00)),
+            Msg::PresetScheduleTick(datetime!(2026-12-05 07:00:03 +07:00)),
         );
         assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
     }

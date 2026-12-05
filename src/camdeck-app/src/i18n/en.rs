@@ -775,7 +775,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleTomorrow => "{time} tomorrow",
         Key::PresetScheduleOnDay => "{time} on {day}",
         Key::PresetScheduleHoldHint => {
-            "If you move the camera by hand, the schedule waits 5 minutes before running."
+            "If you move the camera by hand, it stays there until the schedule's next change."
         }
         Key::PresetScheduleRunNow => "Run now",
         Key::PresetScheduleShadowed => {

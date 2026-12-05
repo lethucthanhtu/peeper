@@ -419,9 +419,9 @@ The day strip: 30 high, hour ticks 14 high, `border_strong` ticks, labels 11.5 `
 Current time marker: 2 px `accent` line with a 6 px triangle on top. The pane refreshes every 30 s
 (existing). Rows are keyboard reachable in reading order; Enter on a row focuses its time field.
 
-Proposal, behaviour not visual: when a user picks a preset by hand while a schedule row is active,
-hold the manual choice for 5 minutes or until the next row boundary, whichever is first. Open
-question for the product owner (section 10).
+Behaviour, not visual (owner decision, 2026-12-05): when a user picks a preset by hand while a schedule
+row is active, the manual choice holds until that camera's next scheduled transition, which then runs
+normally. With no transition left to run, the choice stays until the schedule is edited or the app restarts.
 
 ### 5.7 Detection area editor (560 x 520, widths 360 to 640)
 
@@ -694,7 +694,7 @@ shadow [0,12] blur 28, hover fade, popup max height 85 %.
 ## 10. Open questions
 
 1. Weights: confirm whether Segoe UI Semibold may be loaded (changes button and label weight 700 to 600).
-2. Schedule override: does a manual preset choice hold for 5 minutes against an active schedule row? (5.6)
+2. Schedule override: decided. A manual preset choice holds until the camera's next scheduled transition (5.6).
 3. Toasts: is an in-app toast wanted, or only Windows notifications? (6.6 is ready if yes.)
 4. Notification panel (mockup 460 x 712, anchored right) and the playback dialog (1120 x 660) are mockup
    only here; this file does not respec them beyond the shared tokens.
