@@ -597,19 +597,36 @@ mod tests {
             !old.value.ui.popups_on_top,
             "popups are not pinned by default"
         );
+        assert!(
+            !old.value.ui.close_to_tray,
+            "close-to-tray is off by default"
+        );
+        assert!(
+            !old.value.ui.start_minimized,
+            "start-minimised is off by default"
+        );
         assert!(old.value.preset_names.is_empty());
 
-        // Round-trip every combination of language, theme, title bar and popup pinning.
-        for (language, theme, system_title_bar, popups_on_top) in [
-            (LanguagePref::System, ThemePref::System, false, false),
-            (LanguagePref::Vi, ThemePref::Light, true, true),
-            (LanguagePref::En, ThemePref::Dark, false, true),
+        // Round-trip every combination of language, theme, title bar, popup pinning and tray.
+        for (language, theme, system_title_bar, popups_on_top, close_to_tray, start_minimized) in [
+            (
+                LanguagePref::System,
+                ThemePref::System,
+                false,
+                false,
+                false,
+                false,
+            ),
+            (LanguagePref::Vi, ThemePref::Light, true, true, true, true),
+            (LanguagePref::En, ThemePref::Dark, false, true, true, false),
         ] {
             let ui = UiConfig {
                 language,
                 theme,
                 system_title_bar,
                 popups_on_top,
+                close_to_tray,
+                start_minimized,
                 ..UiConfig::default()
             };
             let c = Config {

@@ -221,7 +221,7 @@ impl eframe::App for PerfApp {
                 Err(e) => tracing::error!(error = %e, "perf report could not be written"),
             }
             self.written = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            self.inner.request_quit(ui.ctx());
         } else {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }

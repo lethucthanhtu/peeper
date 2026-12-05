@@ -242,6 +242,10 @@ pub struct SettingsView {
     pub system_title_bar: bool,
     /// Keep floating popups above every window (strict mode), not only on arrival.
     pub popups_on_top: bool,
+    /// Closing the window hides Peeper to the Windows tray instead of quitting.
+    pub close_to_tray: bool,
+    /// Launch Peeper minimised to the tray when Windows start-up runs it.
+    pub start_minimized: bool,
     pub decode: DecodeMode,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
@@ -526,6 +530,8 @@ pub enum Msg {
     SetAccent(AccentPref),
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
+    SetCloseToTray(bool),
+    SetStartMinimized(bool),
     /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
     SetEco(bool),
     /// Allow or forbid AI agents (read-only tools). Turning it off also turns control off.
@@ -918,6 +924,8 @@ impl AppState {
                 accent: config.ui.accent,
                 system_title_bar: config.ui.system_title_bar,
                 popups_on_top: config.ui.popups_on_top,
+                close_to_tray: config.ui.close_to_tray,
+                start_minimized: config.ui.start_minimized,
                 decode: config.media.decode,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
@@ -1006,6 +1014,8 @@ impl AppState {
         c.ui.accent = self.settings.accent;
         c.ui.system_title_bar = self.settings.system_title_bar;
         c.ui.popups_on_top = self.settings.popups_on_top;
+        c.ui.close_to_tray = self.settings.close_to_tray;
+        c.ui.start_minimized = self.settings.start_minimized;
         c.media.decode = self.settings.decode;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
@@ -1837,6 +1847,24 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SetPopupsOnTop(on_top) => {
             state.settings.popups_on_top = on_top;
             vec![Effect::SaveConfig]
+        }
+        Msg::SetCloseToTray(on) => {
+            if state.settings.close_to_tray == on {
+                return Vec::new();
+            }
+            state.settings.close_to_tray = on;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetStartMinimized(on) => {
+            if state.settings.start_minimized == on {
+                return Vec::new();
+            }
+            state.settings.start_minimized = on;
+            let mut fx = vec![Effect::SaveConfig];
+            if state.settings.run_on_startup {
+                fx.push(Effect::SetRunOnStartup(true));
+            }
+            fx
         }
         Msg::SetEco(on) => {
             if state.settings.eco == on {
@@ -4518,6 +4546,39 @@ mod tests {
         // The setting is never written to config.toml.
         let toml = serde_json::to_string(&st.to_config()).unwrap();
         assert!(!toml.contains("startup"), "{toml}");
+    }
+
+    #[test]
+    fn tray_settings_default_to_off_roundtrip_and_sync_autostart() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(!st.settings.close_to_tray);
+        assert!(!st.settings.start_minimized);
+
+        let fx = update(&mut st, Msg::SetCloseToTray(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetCloseToTray(true)).is_empty());
+
+        // Changing start_minimized while run_on_startup is off only saves config.
+        let fx = update(&mut st, Msg::SetStartMinimized(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetStartMinimized(true)).is_empty());
+
+        // Round-trip through Config.
+        let cfg = st.to_config();
+        assert!(cfg.ui.close_to_tray);
+        assert!(cfg.ui.start_minimized);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let again = AppState::new(&dir, &cfg, Layout::default());
+        assert!(again.settings.close_to_tray);
+        assert!(again.settings.start_minimized);
+
+        // Changing start_minimized while run_on_startup is on also rewrites the Run key.
+        st.settings.run_on_startup = true;
+        let fx = update(&mut st, Msg::SetStartMinimized(false));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::SetRunOnStartup(true)]
+        ));
     }
 
     #[test]

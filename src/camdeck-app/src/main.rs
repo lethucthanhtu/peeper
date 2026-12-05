@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context as _;
 use camdeck_app::app::CamDeckApp;
@@ -32,6 +33,9 @@ struct Args {
     /// window build has no console: pipe the output, e.g. `camdeck --probe-talk Gate | more`.
     #[arg(long, value_name = "DEVICE")]
     probe_talk: Option<String>,
+    /// Start hidden in the Windows notification area (system tray) without showing the window.
+    #[arg(long, alias = "background")]
+    minimized: bool,
 }
 
 fn main() -> ExitCode {
@@ -72,7 +76,9 @@ fn main() -> ExitCode {
     let shell = match single_instance::acquire(&hash16) {
         Instance::Primary(g) => g,
         Instance::Secondary => {
-            single_instance::signal_existing(&hash16);
+            if camdeck_app::tray::secondary_should_activate(args.minimized) {
+                single_instance::signal_existing(&hash16);
+            }
             return ExitCode::SUCCESS;
         }
     };
@@ -82,8 +88,12 @@ fn main() -> ExitCode {
     let loaded = store.load_config();
     i18n::sync_lang(loaded.value.ui.language);
     let _log = logging::init(&dir, loaded.value.log_level.as_deref());
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Peeper starting");
-    match run(dir, store, loaded, shell, args.perf_report) {
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        minimized = args.minimized,
+        "Peeper starting"
+    );
+    match run(dir, store, loaded, shell, args.perf_report, args.minimized) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "Peeper stopped with an error");
@@ -140,6 +150,7 @@ fn run(
     loaded: camdeck_config::store::LoadOutcome<camdeck_config::model::Config>,
     shell: single_instance::Guard,
     perf_report: Option<PathBuf>,
+    start_minimized: bool,
 ) -> anyhow::Result<()> {
     // 4. Config and layout.
     if loaded.read_only {
@@ -210,32 +221,59 @@ fn run(
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
+            if start_minimized {
+                camdeck_app::tray::minimize_hidden_window(cc);
+            }
             i18n::install_fonts(&ctx);
             camdeck_app::ui::theme::install(&ctx);
             camdeck_app::ui::theme::sync_theme(&ctx, state.settings.theme);
             camdeck_app::ui::theme::sync_accent(&ctx, state.settings.accent);
             let wake = ctx.clone();
             shell.set_wake(Box::new(move || wake.request_repaint()));
+            let hidden_to_tray = Arc::new(AtomicBool::new(start_minimized));
+            let explicit_quit = Arc::new(AtomicBool::new(false));
             let repaint = ctx.clone();
-            let eco_repaint = ctx.clone();
-            rt.repaint = camdeck_app::eco::throttled(
-                rt.eco.clone(),
-                move || repaint.request_repaint(),
-                move |wait| eco_repaint.request_repaint_after(wait),
-            );
+            let throttled_repaint = ctx.clone();
+            let eco_flag = rt.eco.clone();
+            let hidden_for_repaint = Arc::clone(&hidden_to_tray);
+            rt.repaint = Arc::new(move || {
+                if eco_flag.load(Ordering::Relaxed) || hidden_for_repaint.load(Ordering::Relaxed) {
+                    throttled_repaint.request_repaint_after(camdeck_app::eco::REPAINT_INTERVAL);
+                } else {
+                    repaint.request_repaint();
+                }
+            });
             let toast_repaint = ctx.clone();
             camdeck_app::notify_toast::set_wake_fn(Box::new(move || {
                 toast_repaint.request_repaint()
             }));
             let front = ctx.clone();
+            let hidden_for_activate = Arc::clone(&hidden_to_tray);
             rt.activate = Some(Box::new(move || {
+                hidden_for_activate.store(false, Ordering::Release);
+                front.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 front.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 front.send_viewport_cmd(egui::ViewportCommand::Focus);
+                front.request_repaint();
             }));
             let closer = ctx.clone();
+            let quit_flag = Arc::clone(&explicit_quit);
             rt.quit = Some(Box::new(move || {
+                quit_flag.store(true, Ordering::Release);
                 closer.send_viewport_cmd(egui::ViewportCommand::Close);
+                closer.request_repaint();
             }));
+            let tray_wake = ctx.clone();
+            let tray = match camdeck_app::tray::TrayIcon::spawn(
+                state.settings.notifications.enabled,
+                Box::new(move || tray_wake.request_repaint()),
+            ) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    tracing::warn!(error = %e, "Windows tray icon not created");
+                    None
+                }
+            };
             // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
             let mut app = CamDeckApp::new(
                 state,
@@ -245,6 +283,10 @@ fn run(
                 Some(shell),
                 exe_dir,
             );
+            app.set_tray_flags(hidden_to_tray, explicit_quit);
+            if let Some(tray) = tray {
+                app.attach_tray(tray);
+            }
             app.start_mcp();
             app.offer_import(&import::studio_roots());
             let pad_wake = ctx.clone();
@@ -253,6 +295,9 @@ fn run(
                     pad_wake.request_repaint()
                 }),
             ));
+            if start_minimized {
+                ctx.request_repaint();
+            }
             Ok(match perf_report {
                 Some(path) => Box::new(perf::start(path, app)),
                 None => Box::new(app),

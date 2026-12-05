@@ -260,6 +260,31 @@ pub(crate) fn background(
     mem.detect.poll(state)
 }
 
+/// Keeps local detection fed while the window is hidden in the tray and Eco is off (so `App::ui`
+/// does not run, and [`background`] returned early). Leaves tile visibility unchanged so live
+/// streams keep running for MCP snapshots and instant reopen.
+pub(crate) fn background_detect(
+    state: &AppState,
+    tiles: &dyn TileSource,
+    mem: &mut GridMemory,
+) -> Vec<Msg> {
+    if state.settings.eco || state.playback.is_some() {
+        return Vec::new();
+    }
+    let vis = visibility(&state.layout, state.page, state.fullscreen, false);
+    let hidden = hidden_bridge_cameras(state, tiles);
+    let cfg = &state.settings.detection;
+    for cam in &state.cameras {
+        let keep = super::detect_overlay::detecting(cfg, &cam.id)
+            && vis.get(&cam.id).copied().unwrap_or(false)
+            && !hidden.contains(&cam.id);
+        if keep && let Some(f) = tiles.take_frame(&cam.id) {
+            mem.detect.offer(cfg, state.settings.eco, &cam.id, f);
+        }
+    }
+    mem.detect.poll(state)
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     frame: &mut eframe::Frame,
@@ -984,6 +1009,12 @@ pub(crate) mod tests {
         st.settings.eco = false;
         background(&st, &tiles, &mut mem, HIDDEN);
         assert!(tiles.visible().is_empty() && tiles.taken().is_empty());
+
+        // `background_detect` feeds detecting cameras while hidden without pausing any tile.
+        let msgs = background_detect(&st, &tiles, &mut mem);
+        assert!(msgs.is_empty());
+        assert!(tiles.visible().is_empty(), "streams stay untouched");
+        assert_eq!(tiles.taken(), vec![watched]);
     }
 
     /// Regression: playback hid the tiles behind the grid memory's back, so closing it while

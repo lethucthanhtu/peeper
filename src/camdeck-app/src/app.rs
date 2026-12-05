@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui;
 
@@ -21,6 +22,7 @@ use camdeck_core::traits::Discovery;
 use crate::eco;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
+use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon, TrayOutcome};
 use crate::ui::{self, DialogContext, UiState, bridges, import};
 use crate::wiring::{Runtime, apply};
 
@@ -55,6 +57,12 @@ pub struct CamDeckApp {
     trimmer: eco::Trimmer,
     /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
+    /// Windows notification-area icon; `None` in headless tests or if creation failed.
+    tray: Option<TrayIcon>,
+    /// True while the window is hidden in the notification area.
+    hidden_to_tray: Arc<AtomicBool>,
+    /// True once an explicit quit (tray menu, update installer, perf report) was requested.
+    explicit_quit: Arc<AtomicBool>,
 }
 
 impl CamDeckApp {
@@ -81,8 +89,42 @@ impl CamDeckApp {
             phase: Phase::Skeleton,
             trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
+            tray: None,
+            hidden_to_tray: Arc::new(AtomicBool::new(false)),
+            explicit_quit: Arc::new(AtomicBool::new(false)),
         }
         .with_mcp_gates()
+    }
+
+    /// Attaches the Windows notification-area icon owned by this app.
+    pub fn attach_tray(&mut self, tray: TrayIcon) {
+        self.tray = Some(tray);
+        self.sync_tray_labels();
+    }
+
+    /// Shares the hidden-to-tray and explicit-quit flags with `main`'s repaint/activate/quit hooks.
+    pub fn set_tray_flags(
+        &mut self,
+        hidden_to_tray: Arc<AtomicBool>,
+        explicit_quit: Arc<AtomicBool>,
+    ) {
+        self.hidden_to_tray = hidden_to_tray;
+        self.explicit_quit = explicit_quit;
+    }
+
+    /// Requests an unconditional exit (bypasses "Close button keeps Peeper running in the tray").
+    pub fn request_quit(&self, ctx: &egui::Context) {
+        self.explicit_quit.store(true, Ordering::Release);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+    }
+
+    fn sync_tray_labels(&self) {
+        if let Some(tray) = &self.tray {
+            tray.set_labels(MenuLabels::current(
+                self.state.settings.notifications.enabled,
+            ));
+        }
     }
 
     fn with_mcp_gates(self) -> Self {
@@ -158,7 +200,11 @@ impl CamDeckApp {
     /// Once the window is up: fixes a Run value that points at an old exe path, shows how the
     /// last update install went, and starts the update ticker.
     fn after_start(&mut self) {
-        match crate::autostart::repair(&*self.rt.run_key, &self.rt.exe_path) {
+        match crate::autostart::repair_with_options(
+            &*self.rt.run_key,
+            &self.rt.exe_path,
+            self.state.settings.start_minimized,
+        ) {
             crate::autostart::Repair::Fixed => {
                 tracing::info!("start-up entry now points at this exe")
             }
@@ -212,6 +258,69 @@ impl CamDeckApp {
             std::sync::atomic::Ordering::Relaxed,
         );
         self.sync_mcp_gates();
+        self.sync_tray_labels();
+    }
+
+    /// Handles a root-viewport close request: either hides to the tray or allows the app to quit.
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let request = if self.explicit_quit.load(Ordering::Acquire) {
+            CloseRequest::ExplicitQuit
+        } else {
+            CloseRequest::WindowClose
+        };
+        if tray::decide_close(self.state.settings.close_to_tray, request) == CloseAction::HideToTray
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide_to_tray(ctx);
+        }
+    }
+
+    fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        self.hidden_to_tray.store(true, Ordering::Release);
+        let mut msgs = Vec::new();
+        if let Some(id) = self.state.audio.on.clone() {
+            msgs.push(Msg::StopAudio(id));
+        }
+        // Dismiss floating child viewports (dialogs, notification centre) so none stay on screen
+        // and eframe's `is_viewport_or_descendant_visible` drops to false (rendering idles).
+        if self.state.dialogs.open.is_some() {
+            msgs.push(Msg::CloseDialog);
+        }
+        if self.state.notifications.open {
+            msgs.push(Msg::CloseNotificationCenter);
+        }
+        if !msgs.is_empty() {
+            self.dispatch(msgs);
+        }
+        // Minimise first so eframe's `ViewportInfo::visible()` becomes `false` and skips `App::ui`
+        // and GL rendering, then hide so the window leaves the taskbar.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    /// Drains commands from the Windows notification-area icon and dispatches them.
+    fn drain_tray(&mut self, ctx: &egui::Context) {
+        let cmds: Vec<_> = match &self.tray {
+            Some(tray) => tray.commands().try_iter().collect(),
+            None => return,
+        };
+        let mut msgs = Vec::new();
+        let mut quit = false;
+        for cmd in cmds {
+            match tray::dispatch_command(&self.state, cmd) {
+                TrayOutcome::AppMsg(msg) => msgs.push(*msg),
+                TrayOutcome::Quit => quit = true,
+            }
+        }
+        if !msgs.is_empty() {
+            self.dispatch(msgs);
+        }
+        if quit {
+            self.request_quit(ctx);
+        }
     }
 }
 
@@ -252,22 +361,46 @@ impl eframe::App for CamDeckApp {
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.phase == Phase::Running {
-            let window = eco::Window::read(ctx);
-            // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
-            self.dispatch(vec![Msg::WindowAway(window.away())]);
-            self.serve_agents();
-            let incoming = self.incoming();
-            self.dispatch(incoming);
-            // Eco with the window hidden: `ui` does not run, so the streams and the detector
-            // feed are managed here.
-            let msgs = ui::grid::background(&self.state, &self.rt.tiles, &mut self.ui.grid, window);
-            self.dispatch(msgs);
-            self.trim_when_due(window);
+        self.handle_close_request(ctx);
+        self.drain_tray(ctx);
+        let hidden_to_tray = self.hidden_to_tray.load(Ordering::Acquire);
+        if self.phase != Phase::Running {
+            if hidden_to_tray {
+                // Starting hidden in the tray: `ui` will not run until the user opens the window,
+                // so advance startup here (tiles, bridges, update ticker, preset scheduler).
+                self.startup();
+                if self.phase != Phase::Running {
+                    ctx.request_repaint();
+                }
+            }
+            return;
         }
+        let mut window = eco::Window::read(ctx);
+        if hidden_to_tray {
+            window.hidden = true;
+            window.unfocused = true;
+        }
+        // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
+        self.dispatch(vec![Msg::WindowAway(window.away())]);
+        self.serve_agents();
+        let incoming = self.incoming();
+        self.dispatch(incoming);
+        // With the window hidden `ui` does not run, so streams and the detector feed are
+        // managed here (Eco pauses non-detection streams; non-Eco keeps streams live and
+        // still feeds local detection).
+        let msgs = if self.state.settings.eco {
+            ui::grid::background(&self.state, &self.rt.tiles, &mut self.ui.grid, window)
+        } else if window.hidden {
+            ui::grid::background_detect(&self.state, &self.rt.tiles, &mut self.ui.grid)
+        } else {
+            Vec::new()
+        };
+        self.dispatch(msgs);
+        self.trim_when_due(window);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.hidden_to_tray.store(false, Ordering::Release);
         let first = self.phase != Phase::Running;
         if !first {
             self.serve_agents();
@@ -300,6 +433,8 @@ impl eframe::App for CamDeckApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Remove the tray icon first so it never lingers while streams/bridges shut down.
+        self.tray.take();
         self.ui.grid.detect.shutdown();
         self.rt.shutdown();
     }
@@ -419,5 +554,107 @@ mod tests {
         let mut app = app(&tokio, home.path());
         app.offer_import(&[home.path().join("missing")]);
         assert_eq!(app.state.dialogs.open, None);
+    }
+
+    #[test]
+    fn single_instance_signal_wakes_and_shows_window_from_tray() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let hash = uuid::Uuid::new_v4().simple().to_string()[..16].to_owned();
+        let guard = match crate::single_instance::acquire(&hash) {
+            crate::single_instance::Instance::Primary(g) => g,
+            crate::single_instance::Instance::Secondary => panic!("expected primary"),
+        };
+        let (wake_tx, wake_rx) = mpsc::channel();
+        guard.set_wake(Box::new(move || {
+            let _ = wake_tx.send(());
+        }));
+
+        let hidden = Arc::new(AtomicBool::new(true));
+        let explicit_quit = Arc::new(AtomicBool::new(false));
+        let activated = Arc::new(AtomicBool::new(false));
+        let mut rt = runtime(&tokio, home.path());
+        let act_flag = Arc::clone(&activated);
+        let hidden_flag = Arc::clone(&hidden);
+        rt.activate = Some(Box::new(move || {
+            hidden_flag.store(false, Ordering::Release);
+            act_flag.store(true, Ordering::Release);
+        }));
+        let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
+        let mut app = CamDeckApp::new(
+            state,
+            rt,
+            None,
+            None,
+            Some(guard),
+            home.path().to_path_buf(),
+        );
+        app.set_tray_flags(Arc::clone(&hidden), explicit_quit);
+
+        assert!(crate::single_instance::signal_existing(&hash));
+        wake_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("single-instance wake callback fires");
+
+        let msgs = app.incoming();
+        assert!(msgs.iter().any(|m| matches!(m, Msg::ShellActivate)));
+        app.dispatch(msgs);
+        assert!(
+            activated.load(Ordering::Acquire),
+            "window activate hook ran"
+        );
+        assert!(
+            !hidden.load(Ordering::Acquire),
+            "hidden-to-tray flag cleared when window is shown"
+        );
+    }
+
+    #[test]
+    fn close_request_cancels_and_hides_to_tray_unless_disabled_or_explicit_quit() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app(&tokio, home.path());
+
+        let run_close = |app: &mut CamDeckApp| -> Vec<egui::ViewportCommand> {
+            let ctx = egui::Context::default();
+            let mut raw = egui::RawInput::default();
+            raw.viewports.insert(
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    events: vec![egui::ViewportEvent::Close],
+                    ..Default::default()
+                },
+            );
+            let out = ctx.run_logic(&raw, |ctx| app.handle_close_request(ctx));
+            out.viewport_commands
+                .get(&egui::ViewportId::ROOT)
+                .cloned()
+                .unwrap_or_default()
+        };
+
+        // Default (close_to_tray = false): close proceeds without CancelClose.
+        let cmds = run_close(&mut app);
+        assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!app.hidden_to_tray.load(Ordering::Acquire));
+
+        // close_to_tray = true: close is cancelled, open popups close, and the window hides.
+        app.state.settings.close_to_tray = true;
+        app.state.dialogs.open = Some(Dialog::Settings);
+        app.state.notifications.open = true;
+        let cmds = run_close(&mut app);
+        assert!(cmds.contains(&egui::ViewportCommand::CancelClose));
+        assert!(cmds.contains(&egui::ViewportCommand::Minimized(true)));
+        assert!(cmds.contains(&egui::ViewportCommand::Visible(false)));
+        assert!(app.hidden_to_tray.load(Ordering::Acquire));
+        assert_eq!(app.state.dialogs.open, None);
+        assert!(!app.state.notifications.open);
+
+        // Explicit quit bypasses close_to_tray and lets the app exit.
+        app.explicit_quit.store(true, Ordering::Release);
+        let cmds = run_close(&mut app);
+        assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
     }
 }
