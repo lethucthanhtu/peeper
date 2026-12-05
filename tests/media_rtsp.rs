@@ -8,7 +8,7 @@
 mod support;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use camdeck_core::caps::{Codec, DecodeMode};
 use camdeck_core::error::Error;
@@ -121,17 +121,18 @@ fn is_first_frame(e: &PipelineEvent) -> Option<FirstFrame> {
 }
 
 async fn wait_frame(slot: &FrameSlot) -> DecodedFrame {
-    let start = Instant::now();
-    loop {
-        if let Some(f) = slot.take() {
-            return f;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "no frame in the slot within 5 s"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let mut frame = None;
+    support::wait_until(
+        "frame in the slot",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            frame = slot.take();
+            frame.is_some()
+        },
+    )
+    .await;
+    frame.expect("frame waited")
 }
 
 fn expected_path() -> DecodePath {

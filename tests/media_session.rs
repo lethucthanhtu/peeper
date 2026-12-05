@@ -299,12 +299,8 @@ fn spawn_with_events(
     }
 }
 
-async fn wait_until(what: &str, within: Duration, mut cond: impl FnMut() -> bool) {
-    let deadline = Instant::now() + within;
-    while !cond() {
-        assert!(Instant::now() < deadline, "{what} not within {within:?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+async fn wait_until(what: &str, within: Duration, cond: impl FnMut() -> bool) {
+    support::wait_until(what, within, Duration::from_millis(20), cond).await;
 }
 
 #[tokio::test]

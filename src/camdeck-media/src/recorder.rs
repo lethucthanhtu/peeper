@@ -1108,10 +1108,12 @@ mod tests {
             rec.push_blocking_at(codec, au, Duration::from_millis(40 * i as u64));
         }
         // Wait until the writer has caught up with the queue.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while rec.written() < Duration::from_millis(1800) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        camdeck_core::test_support::wait_until(
+            "recorder caught up with queue",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || rec.written() >= Duration::from_millis(1800),
+        );
         assert_eq!(dir_names(dir.path()), ["clip.mp4.part"]);
         let state = rec.stop_and_join();
         assert!(matches!(state, RecordState::Done(Some(_))), "{state:?}");

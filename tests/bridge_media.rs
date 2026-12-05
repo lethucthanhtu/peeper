@@ -239,14 +239,10 @@ impl Rig {
 
     /// Waits until a decoded frame arrives in the slot.
     async fn wait_frame(&self, within: Duration) {
-        let deadline = Instant::now() + within;
-        loop {
-            if self.slot.take().is_some() {
-                return;
-            }
-            assert!(Instant::now() < deadline, "no frame within {within:?}");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        support::wait_until("frame", within, Duration::from_millis(20), || {
+            self.slot.take().is_some()
+        })
+        .await;
     }
 
     async fn shutdown(self) {

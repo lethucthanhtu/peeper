@@ -649,7 +649,6 @@ impl Cloud {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::Instant;
 
     use camdeck_bridge_ezviz::api::fake::{FakeApi as EzvizFake, FakeFixture as EzvizFixture};
     use camdeck_bridge_imou::api::fake::{FakeApi as ImouFake, FakeFixture as ImouFixture};
@@ -657,9 +656,9 @@ mod tests {
     use super::*;
     use crate::engine::{Engine, Options};
     use crate::error::EngineError;
+    use crate::test_support::{EndSink, poll_until};
     use crate::types::{
-        AccessUnit, CameraSource, CloudBrand, CloudSignInInput, CloudSignInResult, LiveQuality,
-        StreamEnd, VideoFormat, VideoSink,
+        CameraSource, CloudBrand, CloudSignInInput, CloudSignInResult, LiveQuality, StreamEnd,
     };
     use crate::vault::SecretVault;
     use crate::vault::fake::FakeVault;
@@ -729,20 +728,14 @@ mod tests {
 
     /// The camera list fills in from a background task, so poll for it.
     fn wait_cameras(engine: &Engine, source: CameraSource, n: usize) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if engine
+        poll_until(Duration::from_secs(10), Duration::from_millis(20), || {
+            engine
                 .cameras()
                 .iter()
                 .filter(|c| c.source == source)
                 .count()
                 == n
-            {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
+        })
     }
 
     #[test]
@@ -890,17 +883,6 @@ mod tests {
         assert!(wait_cameras(&engine, CameraSource::Imou, 2));
     }
 
-    #[derive(Default)]
-    struct EndSink(Mutex<Vec<StreamEnd>>);
-
-    impl VideoSink for EndSink {
-        fn on_format(&self, _format: VideoFormat) {}
-        fn on_access_unit(&self, _au: AccessUnit) {}
-        fn on_end(&self, reason: StreamEnd) {
-            self.0.lock().unwrap().push(reason);
-        }
-    }
-
     #[test]
     fn ezviz_cameras_cannot_stream_on_mobile() {
         let dir = tempfile::tempdir().unwrap();
@@ -916,16 +898,11 @@ mod tests {
         assert!(!cam.has_live, "EZVIZ video needs the Windows helper");
 
         let sink = Arc::new(EndSink::default());
-        match engine.start_live(cam.id.clone(), LiveQuality::Sub, sink.clone()) {
-            Err(e) => assert_eq!(e, EngineError::Unsupported),
-            Ok(stream) => {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while sink.0.lock().unwrap().is_empty() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                stream.stop();
-                assert_eq!(sink.0.lock().unwrap().as_slice(), [StreamEnd::Unsupported]);
-            }
-        }
+        let stream = engine
+            .start_live(cam.id.clone(), LiveQuality::Sub, sink.clone())
+            .expect("EZVIZ reports unsupported through on_end");
+        let ends = sink.wait_end();
+        stream.stop();
+        assert_eq!(ends, vec![StreamEnd::Unsupported]);
     }
 }

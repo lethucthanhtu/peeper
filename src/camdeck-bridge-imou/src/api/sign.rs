@@ -25,22 +25,8 @@ mod tests {
 
     #[test]
     fn signature_matches_expected_md5() {
-        // Test vector: time=1700000000, nonce="abc123nonce", appSecret="sec_xyz789"
-        // String: "time:1700000000,nonce:abc123nonce,appSecret:sec_xyz789"
+        // Test vector: md5("time:1700000000,nonce:abc123nonce,appSecret:sec_xyz789")
         let sign = sign_request(1700000000, "abc123nonce", "sec_xyz789");
-        let expected = format!(
-            "{:x}",
-            Md5::digest(b"time:1700000000,nonce:abc123nonce,appSecret:sec_xyz789")
-        );
-        assert_eq!(sign, expected);
-        assert_eq!(sign.len(), 32);
-        assert!(sign.chars().all(|c| c.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn signature_is_deterministic() {
-        let s1 = sign_request(1732500000, "unique-nonce-1", "my-app-secret");
-        let s2 = sign_request(1732500000, "unique-nonce-1", "my-app-secret");
-        assert_eq!(s1, s2);
+        assert_eq!(sign, "89073d6d66dc561abb13c3a42e9a87dc");
     }
 }

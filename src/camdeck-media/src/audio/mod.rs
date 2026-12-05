@@ -461,15 +461,12 @@ mod tests {
         }
     }
 
-    fn wait_for(mut cond: impl FnMut() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if cond() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        false
+    fn wait_for(cond: impl FnMut() -> bool) -> bool {
+        camdeck_core::test_support::poll_until(
+            Duration::from_secs(10),
+            Duration::from_millis(2),
+            cond,
+        )
     }
 
     #[test]

@@ -677,13 +677,14 @@ mod tests {
 
     fn wait_for(d: &Detector, n: usize) -> Vec<Outcome> {
         let mut got = Vec::new();
-        for _ in 0..500 {
-            got.extend(d.take());
-            if got.len() >= n {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        camdeck_core::test_support::poll_until(
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || {
+                got.extend(d.take());
+                got.len() >= n
+            },
+        );
         got
     }
 
@@ -863,13 +864,14 @@ mod tests {
         ));
         // Loading the network takes seconds in a debug build.
         let mut got = Vec::new();
-        for _ in 0..3000 {
-            got.extend(d.take());
-            if !got.is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        camdeck_core::test_support::poll_until(
+            Duration::from_secs(30),
+            Duration::from_millis(10),
+            || {
+                got.extend(d.take());
+                !got.is_empty()
+            },
+        );
         assert_eq!(got.len(), 1, "the frame was analysed");
         assert!(got[0].detections.is_empty(), "a flat picture holds nothing");
         assert_eq!(d.model_state(), ModelState::Ready);
@@ -936,13 +938,14 @@ mod tests {
             0.0
         ));
         let mut got = Vec::new();
-        for _ in 0..3000 {
-            got.extend(d.take());
-            if !got.is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        camdeck_core::test_support::poll_until(
+            Duration::from_secs(30),
+            Duration::from_millis(10),
+            || {
+                got.extend(d.take());
+                !got.is_empty()
+            },
+        );
         assert_eq!(got.len(), 1);
         assert_eq!(d.backend(), Backend::Cpu);
         assert!(
@@ -1099,13 +1102,12 @@ mod tests {
 
     /// Waits until the worker thread has ended: only the caller's handle to the state is left.
     fn wait_for_exit(shared: &Arc<Shared>) {
-        for _ in 0..1000 {
-            if Arc::strong_count(shared) == 1 {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("the worker thread did not end");
+        camdeck_core::test_support::wait_until(
+            "the worker thread did not end",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || Arc::strong_count(shared) == 1,
+        );
     }
 
     /// A fake model that counts its runs, so a test can tell how many frames were analysed.
@@ -1151,9 +1153,12 @@ mod tests {
         let shared = Arc::clone(&d.shared);
         // One frame in the model, a second one queued behind it.
         assert!(offer_object(&mut d, &pool, "a", 0.0));
-        while runs.load(Ordering::SeqCst) == 0 {
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        camdeck_core::test_support::wait_until(
+            "worker started frame",
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || runs.load(Ordering::SeqCst) > 0,
+        );
         assert!(offer_object(&mut d, &pool, "b", 0.0));
         let t = Instant::now();
         drop(d);
@@ -1184,9 +1189,12 @@ mod tests {
         .unwrap();
         let shared = Arc::clone(&d.shared);
         assert!(offer_object(&mut d, &pool, "a", 0.0));
-        while loaded.load(Ordering::SeqCst) == 0 {
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        camdeck_core::test_support::wait_until(
+            "worker started model load",
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || loaded.load(Ordering::SeqCst) > 0,
+        );
         let t = Instant::now();
         drop(d);
         assert!(
@@ -1238,9 +1246,12 @@ mod tests {
         let runs = Arc::new(AtomicUsize::new(0));
         let mut old = Detector::spawn(counting(300, &runs)).unwrap();
         assert!(offer_object(&mut old, &pool, "a", 0.0));
-        while runs.load(Ordering::SeqCst) == 0 {
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        camdeck_core::test_support::wait_until(
+            "old worker started frame",
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || runs.load(Ordering::SeqCst) > 0,
+        );
         let old_shared = Arc::clone(&old.shared);
         // Replace it while its frame is still in the model, as a device change does.
         let mut new = Detector::spawn(fake(0)).unwrap();
@@ -1272,9 +1283,12 @@ mod tests {
         let mut busy = Detector::spawn(counting(700, &runs)).unwrap();
         let shared = Arc::clone(&busy.shared);
         assert!(offer_object(&mut busy, &pool, "a", 0.0));
-        while runs.load(Ordering::SeqCst) == 0 {
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        camdeck_core::test_support::wait_until(
+            "busy worker started frame",
+            Duration::from_secs(5),
+            Duration::from_millis(2),
+            || runs.load(Ordering::SeqCst) > 0,
+        );
         let t = Instant::now();
         assert!(!busy.shutdown(Duration::from_millis(50)));
         assert!(
