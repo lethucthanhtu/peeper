@@ -355,8 +355,10 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                 // Escape on the focused close button closes the toast, like a dialog.
                 // egui drops the focus when Escape arrives, so ask whether the button had it
                 // a frame ago.
-                let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape))
-                    && ui.memory(|m| m.had_focus_last_frame(close.id));
+                // The key is consumed so it does not also leave fullscreen or close a dialog
+                // drawn later in the frame.
+                let escaped = ui.memory(|m| m.had_focus_last_frame(close.id))
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 if close.clicked() || escaped {
                     closed = true;
                 }
@@ -879,5 +881,81 @@ mod tests {
             1,
             "Escape on the focused close button closes it"
         );
+    }
+
+    #[test]
+    fn escape_that_closes_a_toast_is_consumed_and_not_seen_by_later_ui() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let banners = [(ToastKind::Error, "Stuck", false)];
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        settle(&ctx, &mut host, 0.0, &banners);
+        frame(
+            &ctx,
+            &mut host,
+            0.1,
+            &banners,
+            vec![key(egui::Key::Tab, true)],
+        );
+        frame(
+            &ctx,
+            &mut host,
+            0.2,
+            &banners,
+            vec![key(egui::Key::Tab, false)],
+        );
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            time: Some(0.3),
+            events: vec![key(egui::Key::Escape, true)],
+            ..egui::RawInput::default()
+        };
+        let mut removed = Vec::new();
+        let mut later_saw_escape = true;
+        let mut out = ctx.run_ui(input, |ui| {
+            removed = host.show(ui.ctx(), &banners);
+            // What the fullscreen grid, drawn after the toasts, would check.
+            later_saw_escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+        out.textures_delta.clear();
+        assert_eq!(removed.len(), 1, "the toast closed");
+        assert!(!later_saw_escape, "the Escape was consumed by the toast");
+    }
+
+    #[test]
+    fn escape_without_a_focused_toast_is_left_for_the_rest_of_the_ui() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let banners = [(ToastKind::Error, "Stuck", false)];
+        settle(&ctx, &mut host, 0.0, &banners);
+        let input = egui::RawInput {
+            time: Some(0.1),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let mut removed = Vec::new();
+        let mut later_saw_escape = false;
+        let mut out = ctx.run_ui(input, |ui| {
+            removed = host.show(ui.ctx(), &banners);
+            later_saw_escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+        out.textures_delta.clear();
+        assert!(removed.is_empty());
+        assert!(later_saw_escape);
     }
 }
