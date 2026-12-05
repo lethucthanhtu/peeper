@@ -97,7 +97,9 @@ Findings:
 Decisions:
 
 6. **Auto detection runs on the CPU in Eco** (`DetectionConfig::device_for(eco)`, used by the
-   detect overlay). It is a real saving: about 280 MB of working set and 340 MB of commit.
+   detect overlay). It is a real saving: private bytes drop from about 640 MB (Objects on Auto,
+   Eco on, before) to about 295 MB, so about 340 MB of commit; the working set saving is of the
+   same order (the DirectML model alone holds about 285 MB).
    It costs speed, not alarms: tract at 416 px takes about 43 to 72 ms a frame against 5 to 7 ms
    on the GPU, and Eco runs detection at the Saver speed (2 fps a camera, 8 in total). A
    device the owner chose (**GPU** or **CPU**) is respected, so an explicit GPU choice keeps the
@@ -116,6 +118,16 @@ detection too), private bytes 285 to 295 MB. The start-up peak stays at 198 to 2
 the trim waits until the app has settled. Committed memory stays above 200 MB; lowering it
 needs the decoder and the graphics driver to hold less, and is not changed here. With Eco off
 and detection on Auto nothing changed: about 500 MB working set, 533 MB at start.
+
+A 10-minute run (`perf_memory_matrix_two_streams_informational` with `CAMDECK_PERF_SAMPLE_SECS=600`) checked that the trim holds:
+
+| Scenario | WS at start / 600 s | Peak WS | Private bytes over the run | Peak private bytes |
+|---|---|---|---|---|
+| Eco on, no detection | 44 / 54 | 200 | 286 to 289 | 290 |
+| Eco on, Objects on CPU | 53 / 70 (57 to 70) | 224 | 295 to 304 | 310 |
+
+The working set grows back slowly as pages fault in again but stays far under 200 MB; private
+bytes stay flat, so nothing leaks.
 
 ## Not done
 
