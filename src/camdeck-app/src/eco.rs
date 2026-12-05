@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use camdeck_core::frame::RepaintFn;
 use eframe::egui;
@@ -67,6 +67,81 @@ impl Window {
 /// frames.
 pub fn idle(eco: bool, window: Window, detecting: bool) -> bool {
     eco && window.away() && !detecting
+}
+
+/// How long Eco runs before its first working-set trim: the decoders, the first textures and
+/// the font atlas have settled, and what the startup touched once is cold.
+pub const TRIM_SETTLE: Duration = Duration::from_secs(20);
+/// How long the window has to stay away before Eco trims again. The streams of cameras without
+/// detection stop 10 s after the window goes away, so by now their buffers are free.
+pub const TRIM_AWAY: Duration = Duration::from_secs(15);
+/// The shortest gap between two trims. Every trim costs page faults for whatever is still hot.
+pub const TRIM_MIN_GAP: Duration = Duration::from_secs(60);
+
+/// When Eco gives the process's cold pages back to Windows (ADR-0034 addendum): once after
+/// [`TRIM_SETTLE`] and once per spell with the window away for [`TRIM_AWAY`], never more often
+/// than [`TRIM_MIN_GAP`], and never with Eco off. This shrinks the working set only. The
+/// committed memory (private bytes) stays, and pages that are used again fault back in.
+#[derive(Debug, Default)]
+pub struct Trimmer {
+    eco_since: Option<Instant>,
+    settled: bool,
+    away_since: Option<Instant>,
+    away_done: bool,
+    last: Option<Instant>,
+}
+
+impl Trimmer {
+    /// Call once per frame (also while the window is hidden); true when to trim now.
+    pub fn due(&mut self, now: Instant, eco: bool, away: bool) -> bool {
+        if !eco {
+            *self = Self::default();
+            return false;
+        }
+        let since = *self.eco_since.get_or_insert(now);
+        if away {
+            self.away_since.get_or_insert(now);
+        } else {
+            self.away_since = None;
+            self.away_done = false;
+        }
+        let settle = !self.settled && now.duration_since(since) >= TRIM_SETTLE;
+        let away_spell = !self.away_done
+            && self
+                .away_since
+                .is_some_and(|t| now.duration_since(t) >= TRIM_AWAY);
+        if !(settle || away_spell) {
+            return false;
+        }
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < TRIM_MIN_GAP)
+        {
+            return false;
+        }
+        self.settled |= settle;
+        self.away_done |= away_spell;
+        self.last = Some(now);
+        true
+    }
+}
+
+/// Asks Windows to move this process's cold pages out of its working set (they stay in the
+/// standby list, and come back on the next touch). Returns whether the call succeeded.
+pub fn trim_working_set() -> bool {
+    os::empty_working_set()
+}
+
+#[allow(unsafe_code)]
+mod os {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    pub fn empty_working_set() -> bool {
+        // SAFETY: the pseudo-handle is always valid for this process and has the access
+        // `EmptyWorkingSet` needs (PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA).
+        unsafe { EmptyWorkingSet(GetCurrentProcess()) }.is_ok()
+    }
 }
 
 #[cfg(test)]
@@ -174,6 +249,82 @@ mod tests {
             move |d| l.lock().unwrap().push(d),
         );
         (f, flag, now, later)
+    }
+
+    fn at(secs: u64) -> Instant {
+        static BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *BASE.get_or_init(Instant::now) + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn eco_trims_once_after_it_settles() {
+        let mut t = Trimmer::default();
+        assert!(!t.due(at(0), true, false));
+        assert!(!t.due(at(19), true, false));
+        assert!(t.due(at(20), true, false));
+        for s in 21..600 {
+            assert!(!t.due(at(s), true, false), "no periodic trim at {s} s");
+        }
+    }
+
+    #[test]
+    fn eco_off_never_trims_and_forgets_its_state() {
+        let mut t = Trimmer::default();
+        for s in 0..200 {
+            assert!(!t.due(at(s), false, s > 50));
+        }
+        // Turning Eco on starts the settle time from that moment.
+        assert!(!t.due(at(200), true, false));
+        assert!(!t.due(at(219), true, false));
+        assert!(t.due(at(220), true, false));
+    }
+
+    #[test]
+    fn a_window_away_for_a_while_trims_once_per_spell() {
+        let mut t = Trimmer::default();
+        assert!(!t.due(at(0), true, false));
+        assert!(t.due(at(20), true, false)); // settle
+        assert!(!t.due(at(100), true, true));
+        assert!(!t.due(at(114), true, true));
+        assert!(t.due(at(115), true, true));
+        for s in 116..400 {
+            assert!(!t.due(at(s), true, true), "one trim per spell, not at {s} s");
+        }
+        // Back, then away again: a new spell.
+        assert!(!t.due(at(400), true, false));
+        assert!(!t.due(at(401), true, true));
+        assert!(t.due(at(416), true, true));
+    }
+
+    #[test]
+    fn a_short_blur_does_not_trim() {
+        let mut t = Trimmer::default();
+        assert!(!t.due(at(0), true, false));
+        assert!(t.due(at(20), true, false));
+        assert!(!t.due(at(100), true, true));
+        assert!(!t.due(at(110), true, true));
+        assert!(!t.due(at(111), true, false));
+        assert!(!t.due(at(112), true, true));
+        assert!(!t.due(at(126), true, true), "the spell restarted at 112 s");
+        assert!(t.due(at(127), true, true));
+    }
+
+    #[test]
+    fn trims_are_at_least_a_minute_apart() {
+        let mut t = Trimmer::default();
+        // Away from the start: the away trim fires first, the settle trim waits for the gap.
+        assert!(!t.due(at(0), true, true));
+        assert!(!t.due(at(14), true, true));
+        assert!(t.due(at(15), true, true));
+        assert!(!t.due(at(20), true, true), "settle is held back by the gap");
+        assert!(!t.due(at(74), true, true));
+        assert!(t.due(at(75), true, true), "settle fires once the gap has passed");
+        assert!(!t.due(at(76), true, true));
+    }
+
+    #[test]
+    fn trimming_the_working_set_of_the_test_process_works() {
+        assert!(trim_working_set());
     }
 
     #[test]

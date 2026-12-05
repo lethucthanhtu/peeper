@@ -51,6 +51,8 @@ pub struct CamDeckApp {
     shell: Option<Guard>,
     exe_dir: PathBuf,
     phase: Phase,
+    /// When Eco trims the working set (ADR-0034).
+    trimmer: eco::Trimmer,
     /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
 }
@@ -77,6 +79,7 @@ impl CamDeckApp {
             shell,
             exe_dir,
             phase: Phase::Skeleton,
+            trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
         }
         .with_mcp_gates()
@@ -222,6 +225,20 @@ fn toast_activation(launch: String) -> Msg {
     }
 }
 
+impl CamDeckApp {
+    /// Eco gives cold pages back to Windows after startup and while the window is away.
+    fn trim_when_due(&mut self, window: eco::Window) {
+        let eco = self.state.settings.eco;
+        if self
+            .trimmer
+            .due(std::time::Instant::now(), eco, window.away())
+        {
+            let ok = eco::trim_working_set();
+            tracing::debug!(ok, "eco trimmed the working set");
+        }
+    }
+}
+
 impl eframe::App for CamDeckApp {
     /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (for
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
@@ -242,6 +259,7 @@ impl eframe::App for CamDeckApp {
                 eco::Window::read(ctx),
             );
             self.dispatch(msgs);
+            self.trim_when_due(eco::Window::read(ctx));
         }
     }
 

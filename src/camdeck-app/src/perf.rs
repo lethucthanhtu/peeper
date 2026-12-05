@@ -158,6 +158,11 @@ impl PerfApp {
 }
 
 impl eframe::App for PerfApp {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // The real app does its background work here (ADR-0034 trim, hidden-window streams).
+        self.inner.logic(ctx, frame);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // eframe presents after `ui` returns, so the start of the second call is the
         // first moment the first frame is known to be on screen.
