@@ -535,7 +535,7 @@ impl Controls {
         let masks = want
             .to_row_masks()
             .ok_or_else(|| invalid_params("detectionArea is too wide"))?;
-        let area = motion_area_string(&masks);
+        let area = motion_area_string(&masks, before.width, before.encoding);
         self.write_area(accounts, serial, area).await?;
         // The camera kept something else, or the re-read failed and nobody knows what it
         // kept: put the original back so nothing is half-applied. If that write fails too,
@@ -560,7 +560,11 @@ impl Controls {
             }
         };
         match self
-            .write_area(accounts, serial, motion_area_string(&before.rows))
+            .write_area(
+                accounts,
+                serial,
+                motion_area_string(&before.rows, before.width, before.encoding),
+            )
             .await
         {
             Ok(()) => Err(rpc_err(&ApiError::Protocol(restored.into()))),

@@ -485,7 +485,7 @@ say what went wrong. These codes are additive (no version change); the app shows
 |---|---|
 | `area:noGrid` | holds no grid (width, height and area) |
 | `area:gridSize` | has a width or height that is missing, not a number or out of range |
-| `area:notMasks` | has an area that is not a list of decimal row masks |
+| `area:notMasks` | has an area that is neither decimal row masks nor base64 row words, or base64 words that two byte orders read differently |
 | `area:maskCount` | has a different number of row masks than the height |
 | `area:maskTooWide` | has a row mask with more bits than the width |
 

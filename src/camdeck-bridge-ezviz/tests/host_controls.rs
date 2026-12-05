@@ -513,3 +513,59 @@ async fn a_failed_re_read_after_an_area_write_restores_the_old_area() {
         );
     }
 }
+
+/// A camera that keeps its area as base64 words is read, written and restored in that form,
+/// whichever byte and bit order it uses.
+#[tokio::test]
+async fn a_base64_detection_area_round_trips_and_is_restored_in_its_own_form() {
+    use base64::Engine as _;
+    use camdeck_bridge_ezviz::api::{AreaEncoding, Packing};
+
+    for packing in Packing::ALL {
+        let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+        api.pack_motion_area("FAKE0000001", packing);
+        let root = tempfile::tempdir().unwrap();
+        let (_provider, ptz, _fixed) = signed_in(&api, root.path()).await;
+        let areas = ptz.detection_area().expect("the PTZ camera has an area");
+        let wire = |rows: &[u32]| {
+            base64::engine::general_purpose::STANDARD.encode(
+                rows.iter()
+                    .flat_map(|r| packing.pack(*r, 22))
+                    .collect::<Vec<u8>>(),
+            )
+        };
+
+        let now = areas.get().await.unwrap();
+        assert_eq!((now.rows(), now.cols(), now.active_count()), (18, 22, 396));
+
+        // Clear the left half of the top row; the camera keeps exactly that.
+        let mut want = now.clone();
+        for col in 0..11 {
+            want.set(0, col, false);
+        }
+        assert_eq!(areas.set(want.clone()).await.unwrap(), want);
+        let stored = api.motion_area_state("FAKE0000001").unwrap();
+        assert_eq!(stored.rows[0], (1 << 11) - 1, "{}", packing.name());
+        assert_eq!(stored.encoding, AreaEncoding::Packed(packing));
+        let written = |api: &FakeApi| {
+            api.calls()
+                .iter()
+                .filter_map(|c| match c {
+                    FakeCall::SetMotionArea { area, .. } => Some(area.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(written(&api).last().unwrap(), &wire(&stored.rows));
+
+        // The camera ignores a write: the old area goes back in the same form.
+        api.ignore_area_writes();
+        let mut other = want.clone();
+        other.fill(false);
+        assert!(areas.set(other).await.is_err());
+        let writes = written(&api);
+        assert_eq!(writes.len(), 3, "{}", packing.name());
+        assert_eq!(writes.last().unwrap(), &wire(&stored.rows));
+        assert_ne!(writes[1], writes[2]);
+    }
+}

@@ -156,6 +156,19 @@ pub(super) fn check_serial(serial: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Whether `area` is a form the area write sends: comma-separated decimal masks, or base64
+/// (the alphabet only, a multiple of four characters). Anything else is refused before the
+/// call, so a stray character never reaches the camera.
+fn is_area_text(area: &str) -> bool {
+    let decimal = !area.is_empty() && area.bytes().all(|b| b.is_ascii_digit() || b == b',');
+    let base64 = !area.is_empty()
+        && area.len().is_multiple_of(4)
+        && area
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+    decimal || base64
+}
+
 /// 2009 is "device not reachable" on the device calls.
 pub(super) fn device_call(result: Result<Value, ApiError>) -> Result<(), ApiError> {
     match result {
@@ -364,9 +377,9 @@ impl HttpApi {
         area: &str,
     ) -> Result<(), ApiError> {
         check_serial(serial)?;
-        if area.is_empty() || !area.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+        if !is_area_text(area) {
             return Err(ApiError::Protocol(
-                "motion area must be comma-separated masks".into(),
+                "motion area must be comma-separated masks or base64 row words".into(),
             ));
         }
         let host = Self::session_host(session)?;
@@ -594,6 +607,18 @@ impl HttpApi {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_area_write_takes_decimal_masks_or_base64_and_nothing_else() {
+        for ok in ["1,2,3", "7", "AAAAAAAAAAA=", "dGVzdA==", "+/+/", "a1b2"] {
+            assert!(is_area_text(ok), "{ok}");
+        }
+        for bad in [
+            "", "1,a", "1;2", "-1", "abc", "ab=", "AA AA", "AAA%", "a,b,c,d", "AAAA\n",
+        ] {
+            assert!(!is_area_text(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn support_ext_and_switch_rows_become_controls() {

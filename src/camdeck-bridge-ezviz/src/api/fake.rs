@@ -15,11 +15,12 @@ use camdeck_bridge_sdk::lock;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
-use super::wire::parse_motion_area;
+use super::wire::{motion_area_string, parse_motion_area};
 use super::{
-    AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudControls,
-    CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage, CloudStorageState,
-    CloudSwitch, CloudVideo, LoginOutcome, LoginRequest, PtzAction, PtzDirection, Session,
+    AlarmPicture, ApiError, AreaEncoding, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea,
+    CloudControls, CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage,
+    CloudStorageState, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest, Packing, PtzAction,
+    PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -568,6 +569,7 @@ impl FakeApi {
                             width: *w,
                             height: *h,
                             rows: rows.clone(),
+                            encoding: AreaEncoding::Decimal,
                         },
                     )
                 })
@@ -694,6 +696,14 @@ impl FakeApi {
     /// Lets only the next `n` motion area reads through; later ones fail with `code`.
     pub fn fail_area_reads_after(&self, n: u32, code: &str) {
         self.st().area_read_budget = Some((n, code.to_string()));
+    }
+
+    /// Makes a camera keep its motion area as base64 words laid out as `packing` says, as
+    /// newer cameras do. A write in any other form is refused, as such a camera would.
+    pub fn pack_motion_area(&self, serial: &str, packing: Packing) {
+        if let Some(a) = self.st().motion_area.get_mut(serial) {
+            a.encoding = AreaEncoding::Packed(packing);
+        }
     }
 
     /// The current motion area of a camera, if it has one.
@@ -1275,8 +1285,14 @@ impl CloudApi for FakeApi {
             let body = serde_json::json!({
                 "data": {"width": cur.width, "height": cur.height, "area": area}
             });
-            let new = parse_motion_area(&body)
+            let mut new = parse_motion_area(&body)
                 .map_err(|_| ApiError::Protocol("bad motion area".into()))?;
+            if matches!(cur.encoding, AreaEncoding::Packed(_)) {
+                if motion_area_string(&new.rows, new.width, cur.encoding) != area {
+                    return Err(ApiError::Protocol("bad motion area".into()));
+                }
+                new.encoding = cur.encoding;
+            }
             st.motion_area.insert(serial.to_string(), new);
             Ok(())
         })
