@@ -824,6 +824,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "skrifa",
  "tempfile",
  "time",
  "tokio",
@@ -944,6 +945,7 @@ dependencies = [
  "time",
  "toml",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "windows-native-keyring-store",
 ]

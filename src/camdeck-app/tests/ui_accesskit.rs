@@ -32,8 +32,15 @@ use eframe::egui::{self, Key as EguiKey};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-/// Restores process-global language and theme on drop so tests stay isolated even under `cargo test`.
-struct RestoreGlobals;
+/// Language and theme are process-global, and `cargo test` runs the tests of this file on
+/// parallel threads, so a test holds this lock for as long as it relies on them.
+static GLOBALS: Mutex<()> = Mutex::new(());
+
+/// Holds [`GLOBALS`] for one test and restores the process-global language and theme on drop,
+/// before the lock is released, so tests stay isolated even under `cargo test`.
+struct RestoreGlobals {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
 
 impl Drop for RestoreGlobals {
     fn drop(&mut self) {
@@ -50,9 +57,46 @@ fn install_app_look(ctx: &egui::Context) {
 }
 
 fn setup_english_dark() -> RestoreGlobals {
+    // A test that panicked still restored the globals on unwind, so a poisoned lock is safe.
+    let lock = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
     i18n::set_lang(Lang::En);
     theme::set_mode(ThemeMode::Dark);
-    RestoreGlobals
+    RestoreGlobals { _lock: lock }
+}
+
+#[test]
+fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
+    let restore = setup_english_dark();
+    assert!(matches!(
+        GLOBALS.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ));
+    drop(restore);
+    // Released, and the language is back to the default before anyone else can take it.
+    let _held = GLOBALS.try_lock().expect("released on drop");
+    assert_eq!(i18n::current(), Lang::Vi);
+}
+
+/// A folder path that the settings accept: absolute and on a drive that is neither C: nor
+/// `%SystemDrive%`. The check is pure path logic and nothing is created there, so the drive
+/// does not need to exist on the test machine.
+fn accepted_folder(name: &str) -> String {
+    let system = std::env::var("SystemDrive")
+        .ok()
+        .and_then(|v| v.bytes().next())
+        .map(|b| b.to_ascii_uppercase());
+    // At most one of D: and E: is the system drive.
+    let drive = if system == Some(b'D') { b'E' } else { b'D' };
+    format!(r"{}:\{name}", drive as char)
+}
+
+#[test]
+fn the_accepted_test_folder_is_never_on_the_system_drive() {
+    let path = accepted_folder("CustomSnaps");
+    assert!(
+        camdeck_app::ui::settings::accept_dir(Path::new(&path)).is_ok(),
+        "{path}"
+    );
 }
 
 fn test_data_dir(root: &Path) -> DataDir {
@@ -461,11 +505,12 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     );
 
     // 4. Edit the snapshots folder field via its labelled TextInput and click Apply.
+    let custom_snaps = accepted_folder("CustomSnaps");
     let snaps_label = i18n::t(Key::SettingsSnapshotsDir);
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
-        input.set_text_value_accesskit(r"E:\CustomSnaps");
+        input.set_text_value_accesskit(&custom_snaps);
     }
     harness.run();
     let apply_buttons: Vec<_> = harness
@@ -476,7 +521,7 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(
         harness.state().state.settings.snapshot_dir,
-        Some(PathBuf::from(r"E:\CustomSnaps"))
+        Some(PathBuf::from(&custom_snaps))
     );
 
     // 5. Reset snapshots folder back to default.
@@ -487,7 +532,9 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
 
-    // 6. Entering a path on C: is rejected with an accessible error message and leaves state unchanged.
+    // 6. Entering a path on C: is rejected with an accessible error message and leaves state
+    // unchanged. C: is rejected on every machine (whatever `%SystemDrive%` says), and the check
+    // never touches the disk, so this literal needs no particular drive layout.
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();

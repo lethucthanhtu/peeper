@@ -687,6 +687,8 @@ pub enum Msg {
     PresetScheduleTick(time::OffsetDateTime),
     /// A scheduled preset move reached the camera.
     ScheduledPresetReached(DeviceId, PresetId),
+    /// A manual preset goto did not reach the camera, so where it looks is unknown.
+    PtzGotoFailed(DeviceId, PresetId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
     SetPresetArea {
         device: DeviceId,
@@ -917,6 +919,9 @@ pub struct AppState {
     pub active_preset: HashMap<DeviceId, PresetId>,
     /// How many times each camera was moved; detection lets the picture settle after a change.
     pub ptz_moves: HashMap<DeviceId, u64>,
+    /// The camera's `ptz_moves` when its scheduled goto was sent: a late "reached" counts only
+    /// when no other move came in between.
+    pending_scheduled: HashMap<DeviceId, u64>,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -978,6 +983,7 @@ impl AppState {
             presets: HashMap::new(),
             active_preset: HashMap::new(),
             ptz_moves: HashMap::new(),
+            pending_scheduled: HashMap::new(),
             playback: None,
             recordings: HashMap::new(),
             audio: AudioState::default(),
@@ -2893,6 +2899,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 if state.camera(&due.device).is_none() {
                     continue;
                 }
+                let moves = state.ptz_moves.get(&due.device).copied().unwrap_or(0);
+                state.pending_scheduled.insert(due.device.clone(), moves);
                 fx.push(Effect::ScheduledGotoPreset {
                     device: due.device,
                     preset_number: due.preset,
@@ -2902,7 +2910,20 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx
         }
         Msg::ScheduledPresetReached(device, preset) => {
-            state.note_move(&device, Some(preset));
+            // A manual move after the goto was sent wins: the camera may no longer be there.
+            let sent_at = state.pending_scheduled.remove(&device);
+            let moves = state.ptz_moves.get(&device).copied().unwrap_or(0);
+            if sent_at == Some(moves) {
+                state.note_move(&device, Some(preset));
+            }
+            Vec::new()
+        }
+        Msg::PtzGotoFailed(device, preset) => {
+            // The goto was noted as reached when it was sent; a newer move keeps its preset.
+            if state.active_preset.get(&device) == Some(&preset) {
+                state.active_preset.remove(&device);
+            }
+            *state.ptz_moves.entry(device).or_default() += 1;
             Vec::new()
         }
         Msg::SetPresetArea {
@@ -2917,6 +2938,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             error,
             at,
         } => {
+            state.pending_scheduled.remove(&device);
             // One notification per (camera, schedule entry): a failing entry would otherwise add
             // a new row every day. A repeat replaces the older row, refreshed and unread.
             let id = AlarmId::new(format!(
@@ -3156,6 +3178,63 @@ mod tests {
         let _ = update(&mut st, failed(&id, 2, 7, 180_200));
         assert_eq!(st.notifications.alarms.len(), 3);
         assert_eq!(st.notifications.unread, 3);
+    }
+
+    /// Regression: a "reached" that arrived after a manual move set the scheduled preset (and
+    /// its detection area) although the camera had been moved away.
+    #[test]
+    fn a_late_scheduled_reached_does_not_undo_a_newer_manual_move() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        schedule_at_07(&id, &mut st);
+        let p1 = PresetId::new("1");
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:59:58 +07:00)),
+        );
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+        update(
+            &mut st,
+            Msg::Ptz(
+                id.clone(),
+                PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0)),
+            ),
+        );
+        update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
+        assert_eq!(st.active_preset.get(&id), None);
+        assert_eq!(st.detect_view(&id).moves, 1, "the late reply is not a move");
+        assert!(st.pending_scheduled.is_empty());
+
+        // Without a move in between, the reply sets the preset.
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-05 06:59:58 +07:00)),
+        );
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-05 07:00:05 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+        update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+
+        // A failure clears the record too.
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-06 06:59:58 +07:00)),
+        );
+        update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-06 07:00:05 +07:00)),
+        );
+        assert_eq!(st.pending_scheduled.len(), 1);
+        update(&mut st, failed(&id, 1, 7, 1_000));
+        assert!(st.pending_scheduled.is_empty());
     }
 
     #[test]
@@ -4714,6 +4793,7 @@ mod tests {
         assert_eq!(st.detect_view(&id).moves, 2);
 
         // The scheduler's move counts too.
+        st.pending_scheduled.insert(id.clone(), 2);
         update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
         assert!(st.detect_view(&id).area.is_some());
         assert_eq!(st.detect_view(&id).moves, 3);
@@ -4737,6 +4817,41 @@ mod tests {
             Msg::Ptz(id.clone(), PtzCmd::Point { x: 0.2, y: 0.3 }),
         );
         assert_eq!(st.detect_view(&id).area, None);
+    }
+
+    /// Regression: a manual goto that failed left its preset active, so the preset's area was
+    /// used on a picture that never got there.
+    #[test]
+    fn a_failed_goto_forgets_its_preset_but_not_a_newer_one() {
+        let id = DeviceId::lan("cam-1");
+        let other = DeviceId::lan("cam-2");
+        let mut st = state_with(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        update(&mut st, Msg::Ptz(other.clone(), PtzCmd::Goto(p1.clone())));
+        assert_eq!(st.detect_view(&id).moves, 1);
+
+        let fx = update(&mut st, Msg::PtzGotoFailed(id.clone(), p1.clone()));
+        assert!(fx.is_empty());
+        assert_eq!(st.active_preset.get(&id), None);
+        assert_eq!(st.detect_view(&id).area, None);
+        assert_eq!(
+            st.detect_view(&id).moves,
+            2,
+            "where it looks is unknown now"
+        );
+        assert_eq!(
+            st.active_preset.get(&other),
+            Some(&p1),
+            "other cameras keep theirs"
+        );
+
+        // A late failure of an older goto does not undo a newer one.
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2.clone())));
+        update(&mut st, Msg::PtzGotoFailed(id.clone(), p1));
+        assert_eq!(st.active_preset.get(&id), Some(&p2));
+        assert_eq!(st.detect_view(&id).moves, 4);
     }
 
     #[test]

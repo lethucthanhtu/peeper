@@ -59,8 +59,13 @@ pub struct CamDeckApp {
     pub(crate) mcp: crate::mcp::Mcp,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
+    /// True once a tray icon is attached; without one the window never hides to the tray.
+    tray_available: bool,
     /// True while the window is hidden in the notification area.
     hidden_to_tray: Arc<AtomicBool>,
+    /// True once the window was seen minimised while hidden to the tray, so a later
+    /// "not minimised" means the user brought it back rather than the hide not having landed yet.
+    seen_minimized: bool,
     /// True once an explicit quit (tray menu, update installer, perf report) was requested.
     explicit_quit: Arc<AtomicBool>,
 }
@@ -90,7 +95,9 @@ impl CamDeckApp {
             trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
             tray: None,
+            tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
+            seen_minimized: false,
             explicit_quit: Arc::new(AtomicBool::new(false)),
         }
         .with_mcp_gates()
@@ -99,6 +106,7 @@ impl CamDeckApp {
     /// Attaches the Windows notification-area icon owned by this app.
     pub fn attach_tray(&mut self, tray: TrayIcon) {
         self.tray = Some(tray);
+        self.tray_available = true;
         self.sync_tray_labels();
     }
 
@@ -271,7 +279,11 @@ impl CamDeckApp {
         } else {
             CloseRequest::WindowClose
         };
-        if tray::decide_close(self.state.settings.close_to_tray, request) == CloseAction::HideToTray
+        if tray::decide_close(
+            self.state.settings.close_to_tray,
+            self.tray_available,
+            request,
+        ) == CloseAction::HideToTray
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hide_to_tray(ctx);
@@ -280,6 +292,7 @@ impl CamDeckApp {
 
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
         self.hidden_to_tray.store(true, Ordering::Release);
+        self.seen_minimized = false;
         let mut msgs = Vec::new();
         if let Some(id) = self.state.audio.on.clone() {
             msgs.push(Msg::StopAudio(id));
@@ -302,6 +315,25 @@ impl CamDeckApp {
     }
 
     /// Drains commands from the Windows notification-area icon and dispatches them.
+    /// Clears the hidden-to-tray flag once the window is really back. Tray "Open" and a second
+    /// launch clear it through `rt.activate`; this covers a restore from elsewhere. `ui` can run
+    /// in the same pass in which `logic` hid the window (the minimise lands later), so only a
+    /// change from minimised to not minimised counts.
+    fn note_reshown(&mut self, ctx: &egui::Context) {
+        if !self.hidden_to_tray.load(Ordering::Acquire) {
+            self.seen_minimized = false;
+            return;
+        }
+        match ctx.input(|i| i.viewport().minimized) {
+            Some(true) => self.seen_minimized = true,
+            Some(false) if self.seen_minimized => {
+                self.hidden_to_tray.store(false, Ordering::Release);
+                self.seen_minimized = false;
+            }
+            _ => {}
+        }
+    }
+
     fn drain_tray(&mut self, ctx: &egui::Context) {
         let cmds: Vec<_> = match &self.tray {
             Some(tray) => tray.commands().try_iter().collect(),
@@ -363,6 +395,7 @@ impl eframe::App for CamDeckApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_close_request(ctx);
         self.drain_tray(ctx);
+        self.note_reshown(ctx);
         let hidden_to_tray = self.hidden_to_tray.load(Ordering::Acquire);
         if self.phase != Phase::Running {
             if hidden_to_tray {
@@ -400,7 +433,7 @@ impl eframe::App for CamDeckApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        self.hidden_to_tray.store(false, Ordering::Release);
+        self.note_reshown(ui.ctx());
         let first = self.phase != Phase::Running;
         if !first {
             self.serve_agents();
@@ -612,6 +645,48 @@ mod tests {
         );
     }
 
+    /// Regression: `ui` ran in the pass where `logic` hid the window and cleared the flag, so
+    /// the hidden app kept the foreground repaint rate and skipped background detection.
+    #[test]
+    fn hiding_in_logic_survives_the_ui_of_the_same_pass_until_a_real_restore() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app(&tokio, home.path());
+        app.state.settings.close_to_tray = true;
+        app.tray_available = true;
+        let ctx = egui::Context::default();
+        let pass = |app: &mut CamDeckApp, close: bool, minimized: bool| {
+            let mut raw = egui::RawInput::default();
+            raw.viewports.insert(
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    events: if close {
+                        vec![egui::ViewportEvent::Close]
+                    } else {
+                        Vec::new()
+                    },
+                    minimized: Some(minimized),
+                    ..Default::default()
+                },
+            );
+            let _ = ctx.run_logic(&raw, |ctx| {
+                app.handle_close_request(ctx); // what `logic` does
+                app.note_reshown(ctx); // what `ui` does in the same pass
+            });
+            app.hidden_to_tray.load(Ordering::Acquire)
+        };
+        assert!(
+            pass(&mut app, true, false),
+            "the hide survives its own pass"
+        );
+        assert!(
+            pass(&mut app, false, false),
+            "the minimise has not landed yet"
+        );
+        assert!(pass(&mut app, false, true), "minimised and hidden");
+        assert!(!pass(&mut app, false, false), "restored: the flag clears");
+    }
+
     #[test]
     fn close_request_cancels_and_hides_to_tray_unless_disabled_or_explicit_quit() {
         let tokio = tokio_rt();
@@ -639,6 +714,13 @@ mod tests {
         let cmds = run_close(&mut app);
         assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
         assert!(!app.hidden_to_tray.load(Ordering::Acquire));
+
+        // close_to_tray = true but no tray icon: the window closes instead of vanishing.
+        app.state.settings.close_to_tray = true;
+        let cmds = run_close(&mut app);
+        assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!app.hidden_to_tray.load(Ordering::Acquire));
+        app.tray_available = true;
 
         // close_to_tray = true: close is cancelled, open popups close, and the window hides.
         app.state.settings.close_to_tray = true;

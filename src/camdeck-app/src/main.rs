@@ -221,6 +221,19 @@ fn run(
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
+            // The tray icon comes first: without one a hidden window could not be reopened.
+            let tray_wake = ctx.clone();
+            let tray = match camdeck_app::tray::TrayIcon::spawn(
+                state.settings.notifications.enabled,
+                Box::new(move || tray_wake.request_repaint()),
+            ) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    tracing::warn!(error = %e, "Windows tray icon not created");
+                    None
+                }
+            };
+            let start_minimized = camdeck_app::tray::start_hidden(start_minimized, tray.is_some());
             if start_minimized {
                 camdeck_app::tray::minimize_hidden_window(cc);
             }
@@ -263,17 +276,6 @@ fn run(
                 closer.send_viewport_cmd(egui::ViewportCommand::Close);
                 closer.request_repaint();
             }));
-            let tray_wake = ctx.clone();
-            let tray = match camdeck_app::tray::TrayIcon::spawn(
-                state.settings.notifications.enabled,
-                Box::new(move || tray_wake.request_repaint()),
-            ) {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    tracing::warn!(error = %e, "Windows tray icon not created");
-                    None
-                }
-            };
             // 6. The first `ui` call paints the skeleton; tiles and bridges follow.
             let mut app = CamDeckApp::new(
                 state,

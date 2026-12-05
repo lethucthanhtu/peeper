@@ -2650,7 +2650,46 @@ fn fonts_from_dir(dir: &Path) -> Option<egui::FontDefinitions> {
     Some(build_fonts(regular, semibold))
 }
 
+/// True when egui can parse `bytes` as a font. egui parses with skrifa and panics on bytes
+/// it cannot read, so a corrupt or empty file must be rejected before it is handed over.
+fn font_parses(bytes: &[u8]) -> bool {
+    skrifa::FontRef::from_index(bytes, 0).is_ok()
+}
+
+/// egui's default fonts, with the Semibold family as an alias of the regular chain so the
+/// named family stays valid.
+fn default_fonts() -> egui::FontDefinitions {
+    let mut d = egui::FontDefinitions::default();
+    let chain = d
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    d.families
+        .insert(egui::FontFamily::Name(SEMIBOLD_FAMILY.into()), chain);
+    d
+}
+
+/// A regular file that does not parse leaves egui's default fonts; a Semibold file that does
+/// not parse is skipped, so the 600 weight falls back to the regular chain.
 fn build_fonts(regular: Vec<u8>, semibold: Option<Vec<u8>>) -> egui::FontDefinitions {
+    if !font_parses(&regular) {
+        tracing::warn!(
+            file = "segoeui.ttf",
+            "Segoe UI could not be read as a font; using default fonts"
+        );
+        return default_fonts();
+    }
+    let semibold = semibold.filter(|bytes| {
+        let ok = font_parses(bytes);
+        if !ok {
+            tracing::warn!(
+                file = "seguisb.ttf",
+                "Segoe UI Semibold could not be read as a font; using the regular weight"
+            );
+        }
+        ok
+    });
     let mut defs = egui::FontDefinitions::default();
     defs.font_data.insert(
         "segoeui".to_owned(),
@@ -2683,21 +2722,11 @@ fn build_fonts(regular: Vec<u8>, semibold: Option<Vec<u8>>) -> egui::FontDefinit
 }
 
 /// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render, plus Segoe UI
-/// Semibold for the 600 weight (buttons, field labels). If Segoe UI cannot be read, logs one
-/// warning and keeps egui's default fonts; a missing Semibold file is not an error.
+/// Semibold for the 600 weight (buttons, field labels). If Segoe UI cannot be read or parsed,
+/// logs one warning and keeps egui's default fonts; a missing or broken Semibold file is not
+/// an error.
 pub fn install_fonts(ctx: &egui::Context) {
-    let defs = fonts_from_dir(&windows_fonts_dir()).unwrap_or_else(|| {
-        // Keep the named family valid even with the default fonts.
-        let mut d = egui::FontDefinitions::default();
-        let chain = d
-            .families
-            .get(&egui::FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default();
-        d.families
-            .insert(egui::FontFamily::Name(SEMIBOLD_FAMILY.into()), chain);
-        d
-    });
+    let defs = fonts_from_dir(&windows_fonts_dir()).unwrap_or_else(default_fonts);
     ctx.set_fonts(defs);
 }
 /// "Hold {button} + D-pad: preset 1–4", with the mute button's glyph.
@@ -3169,6 +3198,61 @@ mod tests {
         assert!(defs.font_data.contains_key("seguisb"));
         // The regular family does not pick up the heavier face.
         assert!(!defs.families[&egui::FontFamily::Proportional].contains(&"seguisb".to_owned()));
+    }
+
+    /// Sets the fonts and lays out text in every family; egui panics here on a bad font.
+    fn lay_out_every_family(defs: egui::FontDefinitions) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(defs);
+        let families = [
+            egui::FontFamily::Proportional,
+            egui::FontFamily::Monospace,
+            egui::FontFamily::Name(SEMIBOLD_FAMILY.into()),
+        ];
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for family in &families {
+                let g = ui.painter().layout_no_wrap(
+                    "Lưu".to_owned(),
+                    egui::FontId::new(14.0, family.clone()),
+                    egui::Color32::WHITE,
+                );
+                assert!(g.size().x > 0.0);
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_corrupt_or_empty_regular_file_keeps_the_default_fonts() {
+        for bad in [Vec::new(), b"not a font at all, just bytes".to_vec()] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("segoeui.ttf"), &bad).unwrap();
+            std::fs::write(dir.path().join("seguisb.ttf"), fixture_font()).unwrap();
+            let defs = fonts_from_dir(dir.path()).unwrap();
+            assert!(!defs.font_data.contains_key("segoeui"));
+            assert!(!defs.font_data.contains_key("seguisb"));
+            assert_eq!(
+                semibold_chain(&defs),
+                defs.families[&egui::FontFamily::Proportional]
+            );
+            lay_out_every_family(defs);
+        }
+    }
+
+    #[test]
+    fn a_corrupt_or_empty_semibold_file_is_skipped_for_the_regular_chain() {
+        for bad in [Vec::new(), vec![0xFF; 64]] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("segoeui.ttf"), fixture_font()).unwrap();
+            std::fs::write(dir.path().join("seguisb.ttf"), &bad).unwrap();
+            let defs = fonts_from_dir(dir.path()).unwrap();
+            assert!(!defs.font_data.contains_key("seguisb"));
+            assert_eq!(
+                semibold_chain(&defs).first().map(String::as_str),
+                Some("segoeui")
+            );
+            lay_out_every_family(defs);
+        }
     }
 
     #[test]

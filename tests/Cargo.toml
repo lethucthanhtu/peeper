@@ -94,3 +94,7 @@ path = "support_harness.rs"
 [[test]]
 name = "helper_decode"
 path = "helper_decode.rs"
+
+[[test]]
+name = "check_script"
+path = "check_script.rs"

@@ -281,7 +281,9 @@ pub(crate) fn background_detect(
             && vis.get(&cam.id).copied().unwrap_or(false)
             && !hidden.contains(&cam.id);
         if keep && let Some(f) = tiles.take_frame(&cam.id) {
-            mem.detect.offer(cfg, state.settings.eco, &cam.id, f);
+            let view = state.detect_view(&cam.id);
+            mem.detect
+                .offer_in(cfg, state.settings.eco, &cam.id, f, view);
         }
     }
     mem.detect.poll(state)
@@ -931,6 +933,8 @@ pub(crate) mod tests {
     struct Rec {
         visible: std::sync::Mutex<Vec<(DeviceId, bool)>>,
         taken: std::sync::Mutex<Vec<DeviceId>>,
+        /// Hand out a small decoded frame from `take_frame` instead of none.
+        frames: bool,
     }
 
     impl Rec {
@@ -948,7 +952,19 @@ pub(crate) mod tests {
         }
         fn take_frame(&self, id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
             self.taken.lock().unwrap().push(id.clone());
-            None
+            self.frames.then(|| {
+                let pool = camdeck_core::frame::BufPool::new(2);
+                let (v, stride) = crate::detect::testutil::solid(64, 32, [9, 9, 9]);
+                let mut data = pool.get(v.len());
+                data.copy_from_slice(&v);
+                camdeck_core::frame::DecodedFrame {
+                    seq: 0,
+                    width: 64,
+                    height: 32,
+                    stride: stride as u32,
+                    data,
+                }
+            })
         }
         fn set_visible(&self, id: &DeviceId, visible: bool) {
             self.visible.lock().unwrap().push((id.clone(), visible));
@@ -1028,6 +1044,27 @@ pub(crate) mod tests {
         assert!(msgs.is_empty());
         assert!(tiles.visible().is_empty(), "streams stay untouched");
         assert_eq!(tiles.taken(), vec![watched]);
+    }
+
+    /// Regression: the hidden, non-Eco path offered frames without the camera's view, so the
+    /// preset's detection area and the settle after a move were ignored there.
+    #[test]
+    fn a_hidden_window_with_eco_off_offers_frames_with_the_camera_view() {
+        let (mut st, watched, _) = eco_state();
+        st.settings.eco = false;
+        st.ptz_moves.insert(watched.clone(), 7);
+        let tiles = Rec {
+            frames: true,
+            ..Rec::default()
+        };
+        let mut mem = GridMemory::default();
+        background_detect(&st, &tiles, &mut mem);
+        assert_eq!(tiles.taken(), vec![watched.clone()]);
+        assert_eq!(
+            mem.detect.settle_moves(&watched),
+            Some(7),
+            "the frame went in with `state.detect_view`, not a default view"
+        );
     }
 
     /// Regression: playback hid the tiles behind the grid memory's back, so closing it while

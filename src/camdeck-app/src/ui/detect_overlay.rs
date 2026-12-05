@@ -577,6 +577,12 @@ impl DetectUi {
         taken
     }
 
+    /// The move count the camera's settle state last saw (tests only).
+    #[cfg(test)]
+    pub(crate) fn settle_moves(&self, id: &DeviceId) -> Option<u64> {
+        self.moves.get(id).map(|s| s.moves)
+    }
+
     /// Collects finished results once per frame. Stops the worker when nothing needs it.
     /// Returns notification-centre entries when they are on.
     pub fn poll(&mut self, state: &AppState) -> Vec<Msg> {
