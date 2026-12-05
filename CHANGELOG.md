@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-05
+
 ### Fixed
 - The live picture no longer shakes in some tiles (a regression in 0.5.1).
 
