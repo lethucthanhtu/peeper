@@ -17,6 +17,41 @@ type Lookup = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> + Send + Sync,
 >;
 
+/// The resolver's refusal of a non-public answer. The fetch code recognises it (see
+/// [`is_refusal`]) and reports the same error as an unusable picture URL, not a network
+/// failure: retrying cannot help, and a network error might make the host retry.
+#[derive(Debug)]
+struct NonPublicAnswer;
+
+impl std::fmt::Display for NonPublicAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("host resolves to a non-public address")
+    }
+}
+
+impl std::error::Error for NonPublicAnswer {}
+
+/// Whether `e`, or something in its source chain, is the resolver refusing a non-public
+/// answer (reqwest wraps the resolver's error a few layers deep).
+pub(super) fn is_refusal(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(e);
+    while let Some(err) = cur {
+        if err.is::<NonPublicAnswer>() {
+            return true;
+        }
+        // `io::Error::source` skips the error it wraps, so look inside it.
+        if let Some(io) = err.downcast_ref::<io::Error>()
+            && io
+                .get_ref()
+                .is_some_and(|inner| inner.is::<NonPublicAnswer>())
+        {
+            return true;
+        }
+        cur = err.source();
+    }
+    false
+}
+
 /// A reqwest DNS resolver that answers only with public addresses.
 pub(super) struct PublicOnlyDns {
     lookup: Lookup,
@@ -50,8 +85,7 @@ impl Resolve for PublicOnlyDns {
             let ips = lookup(name.as_str().to_string()).await?;
             // Fixed text: it ends up in an error that is logged, and a name from the cloud
             // may carry a signed token.
-            let ips = only_public_ips(ips)
-                .ok_or_else(|| io::Error::other("host resolves to a non-public address"))?;
+            let ips = only_public_ips(ips).ok_or_else(|| io::Error::other(NonPublicAnswer))?;
             // Port 0: reqwest puts the URL's port in.
             let addrs: Addrs = Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)));
             Ok(addrs)

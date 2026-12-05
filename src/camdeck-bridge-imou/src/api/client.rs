@@ -45,7 +45,10 @@ fn picture_url_unusable() -> ApiError {
 
 /// A failed picture fetch, with fixed text for the same reason as [`picture_url_unusable`].
 fn picture_transport_error(e: reqwest::Error) -> ApiError {
-    if e.is_timeout() {
+    if super::dns::is_refusal(&e) {
+        // The resolver refused a non-public answer: same error as a refused URL.
+        picture_url_unusable()
+    } else if e.is_timeout() {
         ApiError::Timeout
     } else {
         ApiError::Offline("alarm picture fetch failed".into())
@@ -115,7 +118,10 @@ impl HttpApi {
         let unbuilt = |_| ApiError::Protocol("HTTP client could not be built".into());
         let client = builder().build().map_err(unbuilt)?;
         let picture_client = match base {
+            // `no_proxy` is load-bearing: with a system proxy the proxy resolves the target
+            // itself, so `PublicOnlyDns` would never see the name.
             BaseHost::Cloud => builder()
+                .no_proxy()
                 .dns_resolver(picture_dns)
                 .build()
                 .map_err(unbuilt)?,
@@ -895,7 +901,9 @@ mod tests {
         let api = cloud_resolving_to("127.0.0.1");
         let url = reqwest::Url::parse(&format!("http://rebind.example.com:{port}/p.jpg")).unwrap();
         let err = api.fetch_picture(url).await.unwrap_err();
-        assert_eq!(err.to_string(), FETCH_FAILED);
+        // Same error as a refused URL, not a network failure the host might retry.
+        assert_eq!(err.to_string(), UNUSABLE);
+        assert!(matches!(err, ApiError::Protocol(_)), "{err}");
         let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
         assert!(accepted.is_err(), "the listener was reached");
     }

@@ -153,7 +153,10 @@ impl HttpApi {
         let unbuilt = |_| ApiError::Protocol("HTTP client could not be built".into());
         let client = builder().build().map_err(unbuilt)?;
         let picture_client = match base {
+            // `no_proxy` is load-bearing: with a system proxy the proxy resolves the target
+            // itself, so `PublicOnlyDns` would never see the name.
             Base::Cloud => builder()
+                .no_proxy()
                 .dns_resolver(picture_dns)
                 .build()
                 .map_err(unbuilt)?,
@@ -1242,7 +1245,10 @@ fn unreadable(what: &'static str, reply: &Reply) -> ApiError {
 
 /// Maps a reqwest error without its Display text, which contains the URL.
 fn transport_error(e: reqwest::Error) -> ApiError {
-    if e.is_timeout() {
+    if super::dns::is_refusal(&e) {
+        // The picture resolver refused a non-public answer: same error as a refused URL.
+        picture_url_unusable()
+    } else if e.is_timeout() {
         ApiError::Timeout
     } else if e.is_connect() {
         ApiError::Offline("connection failed".into())
@@ -1670,6 +1676,7 @@ mod tests {
         let api = cloud_resolving_to("127.0.0.1");
         let url = reqwest::Url::parse(&format!("http://rebind.example.com:{port}/p.jpg")).unwrap();
         let err = api.fetch_picture_urls(vec![url]).await.err().unwrap();
+        assert!(is_unusable(&err), "{err}");
         assert!(!err.to_string().contains("rebind.example.com"), "{err}");
         let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
         assert!(accepted.is_err(), "the listener was reached");
