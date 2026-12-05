@@ -185,7 +185,13 @@ fn run_scenario(n: usize, grid: Grid, scenario: Scenario) -> Option<Report> {
         .spawn()
         .expect("spawn camdeck");
 
-    let deadline = Instant::now() + APP_TIMEOUT;
+    // `CAMDECK_PERF_SAMPLE_SECS` (inherited by the app) makes the run longer on purpose.
+    let timeout = APP_TIMEOUT
+        + std::env::var("CAMDECK_PERF_SAMPLE_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map_or(Duration::ZERO, Duration::from_secs);
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait().expect("poll camdeck") {
             break status;
@@ -193,7 +199,7 @@ fn run_scenario(n: usize, grid: Grid, scenario: Scenario) -> Option<Report> {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("camdeck did not exit within {APP_TIMEOUT:?}");
+            panic!("camdeck did not exit within {timeout:?}");
         }
         std::thread::sleep(POLL);
     };
@@ -204,6 +210,7 @@ fn run_scenario(n: usize, grid: Grid, scenario: Scenario) -> Option<Report> {
     if !report.decode_paths.iter().any(|p| p == "hw") {
         print_problems(&home.path().join("logs"));
     }
+    print_log_lines(&home.path().join("logs"), &["perf memory"]);
     if scenario.detect.is_some() {
         print_log_lines(
             &home.path().join("logs"),

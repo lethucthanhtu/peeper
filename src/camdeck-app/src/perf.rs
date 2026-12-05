@@ -17,8 +17,24 @@ use crate::app::CamDeckApp;
 /// How long the app runs before the report is written.
 pub const SAMPLE_AFTER: Duration = Duration::from_secs(60);
 
-/// When the early memory sample is taken: Task Manager is usually read about this long after
-/// start, and the startup peak has not settled yet.
+/// Environment variable that replaces [`SAMPLE_AFTER`] (whole seconds), for long runs that
+/// show whether the working set regrows. The report fields keep their `_60s` names.
+pub const SAMPLE_SECS_ENV: &str = "CAMDECK_PERF_SAMPLE_SECS";
+
+/// Seconds between two "perf memory" log lines.
+const LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// [`SAMPLE_AFTER`], or `value` (the [`SAMPLE_SECS_ENV`] text) when it is a positive number.
+fn sample_after_from(value: Option<&str>) -> Duration {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map_or(SAMPLE_AFTER, Duration::from_secs)
+}
+
+/// The earliest the early memory sample is taken: the first drawn frame at or after this long
+/// since start. Task Manager is usually read about this long after start; the app has not
+/// settled yet (the Eco trim waits 20 s).
 pub const EARLY_SAMPLE: Duration = Duration::from_secs(30);
 
 /// Seconds between 1601-01-01 (FILETIME epoch) and 1970-01-01 (Unix epoch).
@@ -36,10 +52,11 @@ pub struct Report {
     pub working_set_mb_60s: f64,
     /// Committed private bytes after [`SAMPLE_AFTER`], in MiB.
     pub private_bytes_mb_60s: f64,
-    /// Working set [`EARLY_SAMPLE`] after start, in MiB: the startup peak (decoder init, model
-    /// load, first texture uploads) before the app settles.
+    /// Working set at the first drawn frame [`EARLY_SAMPLE`] or later after start, in MiB: a
+    /// point reading while decoder init, model load and the first texture uploads may still be
+    /// resident. The highest value ever reached is `peak_working_set_mb`.
     pub working_set_mb_30s: f64,
-    /// Committed private bytes [`EARLY_SAMPLE`] after start, in MiB.
+    /// Committed private bytes at the same early sample, in MiB.
     pub private_bytes_mb_30s: f64,
     /// Highest working set the process reached up to [`SAMPLE_AFTER`], in MiB.
     pub peak_working_set_mb: f64,
@@ -114,6 +131,8 @@ pub fn start(path: PathBuf, app: CamDeckApp) -> PerfApp {
         frames: 0,
         first_present_ms: None,
         early: None,
+        sample_after: sample_after_from(std::env::var(SAMPLE_SECS_ENV).ok().as_deref()),
+        logged: 0,
         written: false,
     }
 }
@@ -126,6 +145,10 @@ pub struct PerfApp {
     first_present_ms: Option<f64>,
     /// Memory at [`EARLY_SAMPLE`].
     early: Option<win::Memory>,
+    /// When the report is written; [`SAMPLE_AFTER`] unless [`SAMPLE_SECS_ENV`] says otherwise.
+    sample_after: Duration,
+    /// How many "perf memory" lines were logged.
+    logged: u64,
     written: bool,
 }
 
@@ -142,9 +165,7 @@ impl PerfApp {
         let mem = win::memory();
         Report {
             first_present_ms: self.first_present_ms.unwrap_or(f64::NAN),
-            private_ws_mb_60s: win::private_working_set()
-                .map(bytes_to_mb)
-                .unwrap_or(f64::NAN),
+            private_ws_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.private_working_set)),
             working_set_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.working_set)),
             private_bytes_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.private_bytes)),
             working_set_mb_30s: self.early.map_or(f64::NAN, |m| bytes_to_mb(m.working_set)),
@@ -181,7 +202,19 @@ impl eframe::App for PerfApp {
         if self.written {
             return;
         }
-        if self.started.elapsed() >= SAMPLE_AFTER {
+        let elapsed = self.started.elapsed();
+        if elapsed >= LOG_EVERY * (self.logged as u32 + 1)
+            && let Some(m) = win::memory()
+        {
+            self.logged += 1;
+            tracing::info!(
+                seconds = elapsed.as_secs(),
+                working_set_mb = bytes_to_mb(m.working_set),
+                private_bytes_mb = bytes_to_mb(m.private_bytes),
+                "perf memory"
+            );
+        }
+        if elapsed >= self.sample_after {
             let report = self.sample();
             match write_report(&self.path, &report) {
                 Ok(()) => tracing::info!(?report, "perf report written"),
@@ -259,7 +292,8 @@ pub(crate) mod win {
         })
     }
 
-    /// Private working set of this process in bytes.
+    /// Private working set of this process in bytes (test probes only).
+    #[cfg(test)]
     pub fn private_working_set() -> Option<u64> {
         memory().map(|m| m.private_working_set)
     }
@@ -321,6 +355,16 @@ mod tests {
             1_500.0
         );
         assert_eq!(filetime_delta_ms(10, 5), 0.0);
+    }
+
+    #[test]
+    fn the_sample_time_is_sixty_seconds_unless_the_environment_says_otherwise() {
+        assert_eq!(sample_after_from(None), SAMPLE_AFTER);
+        assert_eq!(sample_after_from(Some("600")), Duration::from_secs(600));
+        assert_eq!(sample_after_from(Some(" 90 ")), Duration::from_secs(90));
+        for bad in ["", "0", "-5", "ten"] {
+            assert_eq!(sample_after_from(Some(bad)), SAMPLE_AFTER, "{bad:?}");
+        }
     }
 
     #[test]

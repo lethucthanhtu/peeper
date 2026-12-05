@@ -233,8 +233,16 @@ impl CamDeckApp {
             .trimmer
             .due(std::time::Instant::now(), eco, window.away())
         {
-            let ok = eco::trim_working_set();
-            tracing::debug!(ok, "eco trimmed the working set");
+            // The call can take tens of milliseconds on a large working set: not on the UI thread.
+            let spawned = std::thread::Builder::new()
+                .name("eco-trim".into())
+                .spawn(|| {
+                    let ok = eco::trim_working_set();
+                    tracing::debug!(ok, "eco trimmed the working set");
+                });
+            if let Err(e) = spawned {
+                tracing::debug!("eco trim thread did not start: {e}");
+            }
         }
     }
 }
@@ -245,21 +253,17 @@ impl eframe::App for CamDeckApp {
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
+            let window = eco::Window::read(ctx);
             // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
-            self.dispatch(vec![Msg::WindowAway(eco::Window::read(ctx).away())]);
+            self.dispatch(vec![Msg::WindowAway(window.away())]);
             self.serve_agents();
             let incoming = self.incoming();
             self.dispatch(incoming);
             // Eco with the window hidden: `ui` does not run, so the streams and the detector
             // feed are managed here.
-            let msgs = ui::grid::background(
-                &self.state,
-                &self.rt.tiles,
-                &mut self.ui.grid,
-                eco::Window::read(ctx),
-            );
+            let msgs = ui::grid::background(&self.state, &self.rt.tiles, &mut self.ui.grid, window);
             self.dispatch(msgs);
-            self.trim_when_due(eco::Window::read(ctx));
+            self.trim_when_due(window);
         }
     }
 

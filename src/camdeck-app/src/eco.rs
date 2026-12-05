@@ -95,7 +95,11 @@ impl Trimmer {
     /// Call once per frame (also while the window is hidden); true when to trim now.
     pub fn due(&mut self, now: Instant, eco: bool, away: bool) -> bool {
         if !eco {
-            *self = Self::default();
+            // Forget the spell, keep `last`: toggling Eco must not be a way around the gap.
+            *self = Self {
+                last: self.last,
+                ..Self::default()
+            };
             return false;
         }
         let since = *self.eco_since.get_or_insert(now);
@@ -119,7 +123,8 @@ impl Trimmer {
         {
             return false;
         }
-        self.settled |= settle;
+        // Any trim is the settle trim as well: a second one right after is wasted faults.
+        self.settled = true;
         self.away_done |= away_spell;
         self.last = Some(now);
         true
@@ -280,6 +285,24 @@ mod tests {
     }
 
     #[test]
+    fn toggling_eco_off_and_on_does_not_beat_the_minimum_gap() {
+        let mut t = Trimmer::default();
+        assert!(!t.due(at(0), true, false));
+        assert!(t.due(at(20), true, false));
+        assert!(!t.due(at(30), false, false)); // Eco off
+        assert!(!t.due(at(31), true, false)); // Eco on again: the settle time restarts
+        assert!(
+            !t.due(at(51), true, false),
+            "settled again, but 31 s after the last trim"
+        );
+        assert!(!t.due(at(79), true, false));
+        assert!(
+            t.due(at(80), true, false),
+            "the gap ends 60 s after the first trim"
+        );
+    }
+
+    #[test]
     fn a_window_away_for_a_while_trims_once_per_spell() {
         let mut t = Trimmer::default();
         assert!(!t.due(at(0), true, false));
@@ -313,19 +336,32 @@ mod tests {
     }
 
     #[test]
-    fn trims_are_at_least_a_minute_apart() {
+    fn an_away_trim_also_counts_as_the_settle_trim() {
         let mut t = Trimmer::default();
-        // Away from the start: the away trim fires first, the settle trim waits for the gap.
+        // Away from the start: the away trim fires at 15 s, and the settle point at 20 s finds
+        // the work done. No second trim at 75 s when the gap ends.
         assert!(!t.due(at(0), true, true));
         assert!(!t.due(at(14), true, true));
         assert!(t.due(at(15), true, true));
-        assert!(!t.due(at(20), true, true), "settle is held back by the gap");
-        assert!(!t.due(at(74), true, true));
+        for s in 16..300 {
+            assert!(!t.due(at(s), true, true), "no redundant trim at {s} s");
+        }
+    }
+
+    #[test]
+    fn trims_are_at_least_a_minute_apart() {
+        let mut t = Trimmer::default();
+        assert!(!t.due(at(0), true, false));
+        assert!(t.due(at(20), true, false));
+        // A new away spell 40 s later is due at 55 s of its own, but the gap holds it to 80 s.
+        assert!(!t.due(at(40), true, false));
+        assert!(!t.due(at(41), true, true));
         assert!(
-            t.due(at(75), true, true),
-            "settle fires once the gap has passed"
+            !t.due(at(56), true, true),
+            "15 s away, 36 s after the last trim"
         );
-        assert!(!t.due(at(76), true, true));
+        assert!(!t.due(at(79), true, true));
+        assert!(t.due(at(80), true, true));
     }
 
     #[test]
