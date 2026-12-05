@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Windows notification-area (system tray) icon and background mode: double-click or choose
+  **Open Peeper** to restore the window, **Pause all alerts** / **Resume all alerts** to toggle
+  notifications, and **Quit** to exit. **Settings** -> **Start-up and updates** adds **Close
+  button keeps Peeper running in the tray** (off by default) and **Start minimised to tray**
+  (`--minimized` / `--background`) so streams, local detection, preset schedules and MCP keep
+  running with the window hidden while rendering idles. Launching Peeper again brings the
+  tray-hidden window back to the front.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed

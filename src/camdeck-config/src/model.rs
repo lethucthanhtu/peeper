@@ -435,6 +435,12 @@ pub struct UiConfig {
     /// Strict mode: floating popups stay above every window. Off by default, which raises a
     /// popup above other windows only when it opens (ADR-0026).
     pub popups_on_top: bool,
+    /// When `true`, closing the window hides Peeper to the Windows notification area (tray)
+    /// instead of quitting, so detection, schedules and MCP keep running. Default `false`.
+    pub close_to_tray: bool,
+    /// When `true` and Windows start-up is enabled, launch Peeper minimised to the tray
+    /// (`--minimized`). Default `false`.
+    pub start_minimized: bool,
 }
 
 fn default_rtsp_port() -> u16 {
@@ -1451,5 +1457,26 @@ time = "06:00"
         assert_eq!(sched.entries[0].time, ScheduleTime::new(18, 30).unwrap());
         assert_eq!(sched.entries[0].preset, 4);
         assert_eq!(c.preset_schedules["lan:cafe"].entries.len(), 1);
+    }
+
+    #[test]
+    fn tray_settings_default_to_off_and_round_trip() {
+        let def = Config::default();
+        assert!(!def.ui.close_to_tray);
+        assert!(!def.ui.start_minimized);
+
+        // Older config files without tray keys keep both off.
+        let old: Config = toml::from_str("[ui]\nlanguage = \"en\"\n").unwrap();
+        assert!(!old.ui.close_to_tray);
+        assert!(!old.ui.start_minimized);
+
+        // Explicit values round-trip cleanly.
+        let mut cfg = Config::default();
+        cfg.ui.close_to_tray = true;
+        cfg.ui.start_minimized = true;
+        let text = toml::to_string(&cfg).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.ui.close_to_tray);
+        assert!(back.ui.start_minimized);
     }
 }

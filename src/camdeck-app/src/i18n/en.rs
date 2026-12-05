@@ -647,6 +647,18 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStartup => "Start-up and updates",
         Key::SettingsRunOnStartup => "Start Peeper when I sign in to Windows",
         Key::SettingsRunOnStartupFailed => "Could not change the Windows start-up setting.",
+        Key::SettingsStartMinimized => "Start minimised to tray",
+        Key::SettingsStartMinimizedHint => {
+            "Opens hidden in the notification area when Windows starts."
+        }
+        Key::SettingsCloseToTray => "Close button keeps Peeper running in the tray",
+        Key::SettingsCloseToTrayHint => {
+            "Hides the window instead of quitting so detection, schedules and MCP keep running."
+        }
+        Key::TrayOpen => "Open Peeper",
+        Key::TrayPauseAlerts => "Pause all alerts",
+        Key::TrayResumeAlerts => "Resume all alerts",
+        Key::TrayQuit => "Quit",
         Key::SettingsAutoUpdates => "Check for updates automatically",
         Key::SettingsAutoDownload => "Download updates in the background",
         Key::SettingsAbout => "About Peeper...",

@@ -36,6 +36,7 @@ pub mod single_instance;
 pub mod snap_layouts;
 pub mod state;
 pub mod talk;
+pub mod tray;
 pub mod ui;
 pub mod update;
 /// The old name of [`composition`], kept so existing callers compile.

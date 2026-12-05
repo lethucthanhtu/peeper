@@ -18,6 +18,8 @@ use camdeck_core::sync::lock;
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// The value Peeper owns under [`RUN_KEY`]. The MSI removes it on uninstall.
 pub const VALUE_NAME: &str = "Peeper";
+/// Command-line flag appended when "Start minimised to tray" is enabled.
+pub const MINIMIZED_ARG: &str = "--minimized";
 
 /// A failed registry call. The text carries no secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +48,15 @@ pub fn command_for(exe: &Path) -> String {
     format!("\"{}\"", exe.display())
 }
 
+/// The command line Windows runs at sign-in, optionally starting minimised to the tray.
+pub fn command_for_options(exe: &Path, minimized: bool) -> String {
+    if minimized {
+        format!("\"{}\" {MINIMIZED_ARG}", exe.display())
+    } else {
+        command_for(exe)
+    }
+}
+
 /// Whether Peeper starts at sign-in. A registry error counts as "no".
 pub fn is_enabled(key: &dyn RunKey) -> bool {
     matches!(key.get(VALUE_NAME), Ok(Some(_)))
@@ -53,8 +64,18 @@ pub fn is_enabled(key: &dyn RunKey) -> bool {
 
 /// Turns start-at-sign-in on (pointing at `exe`) or off.
 pub fn set_enabled(key: &dyn RunKey, exe: &Path, on: bool) -> Result<(), RunKeyError> {
+    set_enabled_with_options(key, exe, on, false)
+}
+
+/// Turns start-at-sign-in on (pointing at `exe`, optionally with `--minimized`) or off.
+pub fn set_enabled_with_options(
+    key: &dyn RunKey,
+    exe: &Path,
+    on: bool,
+    minimized: bool,
+) -> Result<(), RunKeyError> {
     if on {
-        key.set(VALUE_NAME, &command_for(exe))
+        key.set(VALUE_NAME, &command_for_options(exe, minimized))
     } else {
         key.remove(VALUE_NAME)
     }
@@ -76,7 +97,12 @@ pub enum Repair {
 /// When start-at-sign-in is on but points somewhere else than `exe`, rewrites it. Never turns
 /// the setting on by itself.
 pub fn repair(key: &dyn RunKey, exe: &Path) -> Repair {
-    let want = command_for(exe);
+    repair_with_options(key, exe, false)
+}
+
+/// Like [`repair`], also keeping the `--minimized` argument in sync with `minimized`.
+pub fn repair_with_options(key: &dyn RunKey, exe: &Path, minimized: bool) -> Repair {
+    let want = command_for_options(exe, minimized);
     match key.get(VALUE_NAME) {
         Ok(None) | Err(_) => Repair::NotEnabled,
         Ok(Some(have)) if have.trim().eq_ignore_ascii_case(&want) => Repair::Current,
@@ -422,5 +448,30 @@ mod tests {
         key.set(VALUE_NAME, r#""E:\Old\peeper.exe""#).unwrap();
         assert_eq!(repair(&key, &exe()), Repair::Fixed);
         assert_eq!(key.get(VALUE_NAME).unwrap().unwrap(), command_for(&exe()));
+    }
+
+    #[test]
+    fn minimized_option_appends_flag_and_repair_keeps_it_in_sync() {
+        assert_eq!(
+            command_for_options(&exe(), false),
+            r#""E:\Apps\Peeper Cam\peeper.exe""#
+        );
+        assert_eq!(
+            command_for_options(&exe(), true),
+            r#""E:\Apps\Peeper Cam\peeper.exe" --minimized"#
+        );
+
+        let key = MemoryRunKey::default();
+        set_enabled_with_options(&key, &exe(), true, true).unwrap();
+        assert_eq!(
+            key.get(VALUE_NAME).unwrap().as_deref(),
+            Some(r#""E:\Apps\Peeper Cam\peeper.exe" --minimized"#)
+        );
+        assert_eq!(repair_with_options(&key, &exe(), true), Repair::Current);
+        assert_eq!(repair_with_options(&key, &exe(), false), Repair::Fixed);
+        assert_eq!(
+            key.get(VALUE_NAME).unwrap().as_deref(),
+            Some(r#""E:\Apps\Peeper Cam\peeper.exe""#)
+        );
     }
 }

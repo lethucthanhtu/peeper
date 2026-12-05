@@ -748,6 +748,33 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         {
             msgs.push(Msg::SetRunOnStartup(run_on_startup));
         }
+        theme::settings_divider(ui);
+        let mut start_minimized = state.settings.start_minimized;
+        // Minimised start-up applies to the Windows Run key, so the switch is inert while that is off.
+        ui.add_enabled_ui(state.settings.run_on_startup, |ui| {
+            if theme::toggle_row(
+                ui,
+                i18n::t(Key::SettingsStartMinimized),
+                Some(i18n::t(Key::SettingsStartMinimizedHint)),
+                &mut start_minimized,
+            )
+            .changed()
+            {
+                msgs.push(Msg::SetStartMinimized(start_minimized));
+            }
+        });
+        theme::settings_divider(ui);
+        let mut close_to_tray = state.settings.close_to_tray;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsCloseToTray),
+            Some(i18n::t(Key::SettingsCloseToTrayHint)),
+            &mut close_to_tray,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetCloseToTray(close_to_tray));
+        }
     });
 
     ui.add_space(space::MD);

@@ -639,6 +639,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStartup => "Khởi động và cập nhật",
         Key::SettingsRunOnStartup => "Mở Peeper khi tôi đăng nhập Windows",
         Key::SettingsRunOnStartupFailed => "Không đổi được cài đặt khởi động cùng Windows.",
+        Key::SettingsStartMinimized => "Khởi động thu nhỏ vào khay hệ thống",
+        Key::SettingsStartMinimizedHint => "Mở ẩn trong khay hệ thống khi Windows khởi động.",
+        Key::SettingsCloseToTray => "Nút đóng thu Peeper vào khay hệ thống",
+        Key::SettingsCloseToTrayHint => {
+            "Ẩn cửa sổ thay vì thoát để nhận diện, lịch hẹn và MCP tiếp tục chạy."
+        }
+        Key::TrayOpen => "Mở Peeper",
+        Key::TrayPauseAlerts => "Tạm dừng mọi thông báo",
+        Key::TrayResumeAlerts => "Tiếp tục nhận thông báo",
+        Key::TrayQuit => "Thoát",
         Key::SettingsAutoUpdates => "Tự động kiểm tra cập nhật",
         Key::SettingsAutoDownload => "Tải bản cập nhật trong nền",
         Key::SettingsAbout => "Giới thiệu Peeper...",

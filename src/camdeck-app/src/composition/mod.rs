@@ -587,7 +587,12 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             )));
         }
         Effect::SetRunOnStartup(on) => {
-            if let Err(e) = crate::autostart::set_enabled(&*rt.run_key, &rt.exe_path, on) {
+            if let Err(e) = crate::autostart::set_enabled_with_options(
+                &*rt.run_key,
+                &rt.exe_path,
+                on,
+                state.settings.start_minimized,
+            ) {
                 tracing::warn!(error = %e, "changing the Windows start-up setting failed");
                 n.banner(
                     BannerKind::Warning,
@@ -1559,6 +1564,15 @@ mod startup_update_tests {
         apply(Effect::SetRunOnStartup(false), &f.state, &mut f.rt);
         assert!(matches!(next_msg(&f), Msg::RunOnStartupIs(false)));
         assert_eq!(key.get(autostart::VALUE_NAME).unwrap(), None);
+
+        // With start_minimized enabled, the Run value carries `--minimized`.
+        f.state.settings.start_minimized = true;
+        apply(Effect::SetRunOnStartup(true), &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::RunOnStartupIs(true)));
+        assert_eq!(
+            key.get(autostart::VALUE_NAME).unwrap().as_deref(),
+            Some(r#""E:\Apps\Peeper\peeper.exe" --minimized"#)
+        );
     }
 
     #[test]
