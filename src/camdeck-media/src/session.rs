@@ -1163,9 +1163,8 @@ mod tests {
         // Run the schedule up so that a leftover backoff would show.
         let mut st = State::Opening { since: t0 };
         for _ in 0..4 {
-            let (s, _) = mc.next(st, Event::OpenErr(Error::Offline { device: None }), t0, 0.5);
+            let _ = mc.next(st, Event::OpenErr(Error::Offline { device: None }), t0, 0.5);
             st = State::Opening { since: t0 };
-            let _ = s;
         }
         let (s, _) = mc.next(st, Event::DeviceOffline, t0, 0.5);
         let (s, a) = mc.next(s, Event::DeviceOnline, t0, 0.5);

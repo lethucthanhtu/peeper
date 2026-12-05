@@ -22,10 +22,14 @@ const SERVER_NAME: &str = "peeper";
 const HOME_VAR: &str = "CAMDECK_HOME";
 
 /// The path of `peeper-mcp` for Peeper running from `exe_dir`: it is installed next to
-/// `peeper.exe`. A `\\?\` prefix is dropped, as clients and people do not expect it.
+/// `peeper.exe`. A `\\?\` prefix is dropped, as clients and people do not expect it; a
+/// `\\?\UNC\server\share` path becomes `\\server\share`, not a path with a lost drive.
 pub fn server_path(exe_dir: &Path) -> String {
     let path = exe_dir.join(format!("peeper-mcp{}", std::env::consts::EXE_SUFFIX));
     let shown = path.to_string_lossy().into_owned();
+    if let Some(unc) = shown.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    }
     shown
         .strip_prefix(r"\\?\")
         .map(str::to_owned)
@@ -69,7 +73,8 @@ impl Setup {
         let env = self
             .home
             .as_ref()
-            .map(|h| format!(" --env \"{HOME_VAR}={h}\""))
+            // A backslash right before the closing quote would escape it.
+            .map(|h| format!(" --env \"{HOME_VAR}={}\"", h.trim_end_matches('\\')))
             .unwrap_or_default();
         format!("claude mcp add {SERVER_NAME}{env} -- \"{}\"", self.command)
     }
@@ -203,6 +208,16 @@ mod tests {
     }
 
     #[test]
+    fn a_verbatim_unc_prefix_becomes_a_plain_unc_path() {
+        let path = server_path(Path::new(r"\\?\UNC\nas\share\Peeper"));
+        assert!(path.starts_with(r"\\nas\share\Peeper"), "{path}");
+        assert!(!path.contains('?'), "{path}");
+        // A path that only starts with the letters UNC is a normal verbatim path.
+        let path = server_path(Path::new(r"\\?\C:\UNCLE"));
+        assert!(path.starts_with(r"C:\UNCLE"), "{path}");
+    }
+
+    #[test]
     fn claude_code_gets_one_quoted_command_after_the_dashes() {
         assert_eq!(
             setup(None).claude_code(),
@@ -217,6 +232,19 @@ mod tests {
             cmd,
             format!("claude mcp add peeper --env \"CAMDECK_HOME=D:\\Peeper data\" -- \"{EXE}\"")
         );
+    }
+
+    #[test]
+    fn a_trailing_backslash_of_the_data_folder_does_not_escape_the_closing_quote() {
+        for home in [r"D:\Peeper data\", r"D:\Peeper data\\"] {
+            assert_eq!(
+                setup(Some(home)).claude_code(),
+                format!(
+                    "claude mcp add peeper --env \"CAMDECK_HOME=D:\\Peeper data\" -- \"{EXE}\""
+                ),
+                "{home}"
+            );
+        }
     }
 
     #[test]
