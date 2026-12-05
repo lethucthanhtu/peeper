@@ -43,6 +43,7 @@ const ROW_GAP: f32 = 4.0;
 const CONTROL_H: f32 = 28.0;
 const TIME_W: f32 = 72.0;
 /// Width the preset field needs at least: the number and the start of its name.
+#[cfg(test)]
 const PRESET_MIN_W: f32 = 120.0;
 const STRIP_H: f32 = 30.0;
 const TICK_H: f32 = 14.0;
@@ -79,6 +80,7 @@ fn days_w() -> f32 {
 
 /// Row width needed for one line: switch, time, preset, weekdays, run now, remove, the gaps
 /// between them and the card's padding and border.
+#[cfg(test)]
 fn single_line_min_w() -> f32 {
     let controls =
         size::TOGGLE_W + TIME_W + PRESET_MIN_W + days_w() + 2.0 * ICON_BTN + 5.0 * space::SM;
