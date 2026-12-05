@@ -5,8 +5,9 @@ can only read it. This is read-only research: no real account, camera or cloud e
 called. Every test uses wiremock, the bridge fakes or synthetic SOAP.
 
 Legend: **verified** means checked against code we have (EZVIZ Studio's own calls, published
-API docs or the ONVIF specification) and covered by tests. **Assumed** means inferred, not seen
-working against a real camera. The owner must confirm assumed items on real hardware (see the
+API docs or the ONVIF specification) and covered by tests. **Confirmed by static analysis**
+means read out of the vendor client's code, not seen on a live camera. **Assumed** means
+inferred, not seen working against a real camera. The owner must confirm assumed items on real hardware (see the
 end of this note).
 
 ## Model
@@ -25,14 +26,40 @@ partial on our side.
 | Item | Status |
 |---|---|
 | Read: `POST /api/device/queryMotionDetectArea`, form `subSerial`, `channelNo=1` | taken from EZVIZ Studio's legacy call; the owner's camera answers it with success (2026-12-04 log, HTTP 200, logged `code=200`) |
-| Reply: `data.{width, height, area}`, where `area` is `height` comma-separated decimal row masks (older cameras) or base64 of one 4-byte word per row (the owner's camera) | **shape confirmed, values not.** On 2026-12-04 the owner's install logged the reply shape `{data:{area:string,height:int,width:int},resultCode:string,resultDes:string}` at HTTP 200 with a success result code (logged as `code=200`). The parser finds that shape (a test uses it). The read still failed, so the parser refused the values. The log has no values, so the check that failed is unknown: a grid size outside 1-32, an area that is not decimal masks (for example hex), a mask count other than `height`, or a mask wider than `width` (for example a left-aligned 32-bit mask). A JSON-quoted `area` string is also accepted, but nothing shows the camera sends one. A second log of the owner's install (build with the stats line) showed `grid:true`, `width:22`, `height:18`, `areaType:string`, `areaLen:96`, `areaChars:other`, `masks:null` and the refusal `area:notMasks`. 96 characters of base64 decode to 72 bytes, which is exactly 18 rows of one 4-byte word (22 columns fit in 32 bits). That is the working explanation, and the parser now reads that form. |
-| Base64 `area`: one 4-byte word per row | **size confirmed, byte and bit order not.** Four layouts are possible: little- or big-endian, with the left column at bit `width - 1` (right-aligned) or at bit 31 (left-aligned). No camera value is known, so the reader tries all four and accepts the one whose words all fit the grid (no cell outside `width`). A reply that two layouts read into different rows is refused as `area:notMasks`, never guessed; one that no layout fits is `area:maskTooWide`. An area every layout reads the same (an empty one) is taken as little-endian, right-aligned, the most likely layout. A write uses the layout the read found, and the host reads the area back and restores the old one when it does not match, so a wrong guess cannot stay on the camera. The read-back decodes with the same guess, so it cannot prove the layout: only a non-empty area that exactly one layout fits **confirms** it. The bridge keeps the confirmed layout per camera in memory and uses it for later empty reads. While none is confirmed it still writes, logs a warn `writing the detection area` with `packing: unconfirmed` (layout name, rows and columns only), and answers `settings.set` with `unverified: true` (bridge protocol §8.1). A later read that confirms another layout than the one written is logged and replaces the cached one. Static analysis of EZVIZ Studio found only the call names, not the packing. |
-| Unreadable reply | The bridge answers −32050 with `vendorCode` `area:<check>` (bridge protocol §8.1) and the app names the reason. The bridge log (`logs/bridge-ezviz.log`) gets an info `motion area reply` line for every reply, with the HTTP status, the result code, the shape and counts only: `width`, `height`, `areaType`, `areaLen`, `areaChars` (`digits`, `digitsAndSeparators`, `base64`, `hex` or `other`), `masks` and `maxMaskBits`. A base64 area adds `packedBytes` and `packing`, the names of the layouts that fit (`le-right`, `be-right`, `be-left`, `le-left`). A refused reply also gets a warn `unreadable cloud response` with `issue`. A cloud refusal gets `cloud call refused`. No line holds a value. |
+| Reply: `data.{width, height, area}`, where `area` is `height` comma-separated decimal row masks (older cameras) or base64 of one 4-byte word per row (the owner's camera) | **confirmed.** The shape was seen in the owner's install log (2026-12-04): `{data:{area:string,height:int,width:int},resultCode:string,resultDes:string}` at HTTP 200 with a success result code. A second log with the stats line showed `grid:true`, `width:22`, `height:18`, `areaType:string`, `areaLen:96`, `areaChars:other`, `masks:null`. 96 base64 characters are 72 bytes, exactly 18 rows of one 4-byte word, which the layout below explains. A JSON-quoted `area` string is also accepted, but nothing shows the camera sends one. |
+| Base64 `area`: one 4-byte word per row | **confirmed by static analysis of the vendor's desktop client** (see "How the packed layout was found" below). The `area` is base64 of exactly `height * 4` bytes; the vendor ignores it otherwise. Row `i` (0 = the top row) is bytes `4i..4i+4` read **big-endian**. Cell (row `i`, column `j`), `j = 0` being the leftmost column, is watched when `(word >> j) & 1` is 1, so the **left column is bit 0**. The encoder is the exact inverse (`word \|= 1 << j`). Peeper keeps the left column in bit `width - 1` of its row masks, so reading and writing reverse the low `width` bits of each word. The reader refuses a length other than `height * 4` (`area:maskCount`) and a word with a set bit at position `width` or above (`area:maskTooWide`); an empty area is fine. A write uses the form the camera answered in (packed or decimal), and the host reads the area back and restores the old one when it does not match. Packed reads and writes are always full confidence: the bridge no longer guesses a layout, keeps one per camera or answers `unverified`. |
+| Unreadable reply | The bridge answers −32050 with `vendorCode` `area:<check>` (bridge protocol §8.1) and the app names the reason. The bridge log (`logs/bridge-ezviz.log`) gets an info `motion area reply` line for every reply, with the HTTP status, the result code, the shape and counts only: `width`, `height`, `areaType`, `areaLen`, `areaChars` (`digits`, `digitsAndSeparators`, `base64`, `hex` or `other`), `masks` and `maxMaskBits`. A base64 area adds `packedBytes`, which must be `height * 4`. A refused reply also gets a warn `unreadable cloud response` with `issue`. A cloud refusal gets `cloud call refused`. No line holds a value. |
 | Write: `POST /api/device/configMotionDetectArea`, form `subSerial`, `channelNo=1`, `area` | verified (Studio) |
-| The left column is the most significant bit of each row mask | assumed (it matches Imou and the ONVIF bit order) |
+| The left column is the most significant bit of each decimal row mask | assumed (it matches Imou and the ONVIF bit order); the packed form is the opposite, left column in bit 0, and is converted on read and write |
 | Typical grid is 22 x 18 | **assumed** (seen in Studio's UI; not confirmed by a real reply) |
 | Offered when `supportExt` key 61 (sensitivity) is present | assumed (no separate area key has been found) |
 | Error 2009 means the device is offline | verified (same code as the other legacy calls) |
+
+### How the packed layout was found
+
+The layout comes from static analysis of the vendor's desktop client (EZVIZ Studio): reading its
+code without running it, calling any cloud or touching any camera. Four routines hold all of it:
+
+- **The slot that takes the cloud reply.** It decodes the base64 `area` and checks that the byte
+  count equals `height * 4`; on any other length the area is dropped. This is why a wrong length
+  is `area:maskCount` here and not a guess.
+- **The decoder.** For each row it reads four bytes as one big-endian 32-bit word, then loops over
+  32 bits with `push(word & 1); word >>= 1`. The first value pushed is bit 0, and it is the first
+  cell of the row, so cell `j` is `(word >> j) & 1`. The result is a row of cells, one row per word.
+- **The painter.** It draws cell `j` of a row at `x = cellWidth * j` and row `i` at the matching
+  `y`. Column 0 is therefore the left edge and row 0 is the top, which fixes the meaning of the bit
+  order on screen.
+- **The encoder.** It walks the same grid and does `word |= 1 << j` for each watched cell, then
+  writes the word big-endian. It is the exact inverse of the decoder.
+
+Together they give the layout in the table above. The 22 x 18 grid of the owner's camera fits:
+22 columns use bits 0 to 21 of a 32-bit word, and 18 rows make 72 bytes.
+
+This replaces an earlier approach that tried four layouts (little- or big-endian, left column at
+bit `width - 1` or at bit 31) and refused or marked `unverified` any reply it could not settle.
+The tests cover the owner's shape (a 22 x 18 area, 72 bytes, word `0x003FFC00` per row, columns 10
+to 21), a single left and a single right column, a hand-built vector (cells 0, 2 and 21 give the
+bytes `00 20 00 05`), round trips at widths 1, 22 and 32, and the error cases.
 
 ## Imou / Dahua
 
@@ -77,7 +104,7 @@ an EZVIZ or Imou account, matched by serial) when there is one.
 
 1. **EZVIZ:** open **More → Show detection area** and compare the overlay with the EZVIZ
    app. Edit a few cells, save, then check the EZVIZ app shows the same cells and that alerts
-   follow them. Confirm the bit order: mark only the top-left cell and check where it appears.
+   follow them.
 2. **Imou:** the same steps in the Imou Life app.
 3. **ONVIF LAN camera with no cloud twin:** the overlay shows (if the firmware has a cell
    motion rule) and the menu says the area is read only.

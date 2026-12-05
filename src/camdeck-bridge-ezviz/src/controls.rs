@@ -27,8 +27,8 @@ use tokio::time::Instant;
 
 use crate::api::wire::motion_area_string;
 use crate::api::{
-    ALARM_LIGHT, ApiError, AreaEncoding, BoxFut, CloudApi, CloudArea, CloudNightVision,
-    CloudOptionals, CloudSwitch, IR_SWITCH, PRIVACY, Packing, STATUS_LED, Session, TRACKING, pick,
+    ALARM_LIGHT, ApiError, BoxFut, CloudApi, CloudArea, CloudNightVision, CloudOptionals,
+    CloudSwitch, IR_SWITCH, PRIVACY, STATUS_LED, Session, TRACKING, pick,
 };
 use crate::errors::rpc_err;
 use crate::session::Accounts;
@@ -66,9 +66,6 @@ struct Latched {
     /// When set and still in the future, the siren is considered sounding.
     siren_until: Option<Instant>,
     flipped: bool,
-    /// The packed motion area layout a non-empty read confirmed for this camera. Kept in
-    /// memory only: it is learned again from the next read after a restart.
-    packing: Option<Packing>,
 }
 
 /// Settings handlers plus per-camera siren timer and flip fallback state.
@@ -123,16 +120,11 @@ fn area_value(a: &CloudArea) -> Result<DetectionAreaValue, RpcError> {
     )
 }
 
-/// Whether `a` is a packed area whose layout is still a guess.
-fn layout_unconfirmed(a: &CloudArea) -> bool {
-    matches!(a.encoding, AreaEncoding::Packed(_)) && !a.packing_confirmed
-}
-
-fn area_result(a: &CloudArea, unverified: bool) -> Result<SettingResult, RpcError> {
+fn area_result(a: &CloudArea) -> Result<SettingResult, RpcError> {
     Ok(SettingResult {
         key: SettingKey::DetectionArea,
         value: SettingValue::Area(area_value(a)?),
-        unverified,
+        unverified: false,
     })
 }
 
@@ -233,35 +225,6 @@ impl Controls {
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Latched>> {
         lock(&self.latched)
-    }
-
-    /// Reads the motion area and keeps what is known about its packed layout. A non-empty read
-    /// that one layout fits confirms it for this camera; a later read that confirms another
-    /// layout replaces it. An area every layout reads alike (an empty one) is then taken in
-    /// the confirmed layout instead of the first guess.
-    async fn read_area(&self, accounts: &Accounts, serial: &str) -> Result<CloudArea, RpcError> {
-        let mut area = motion_area(accounts, serial).await?;
-        let AreaEncoding::Packed(read) = area.encoding else {
-            return Ok(area);
-        };
-        let mut map = self.lock();
-        let slot = map.entry(serial.to_string()).or_default();
-        if area.packing_confirmed {
-            if let Some(was) = slot.packing.filter(|p| *p != read) {
-                crate::log::log(
-                    "warn",
-                    "the detection area layout differs from the confirmed one; using the new one",
-                    json!({"was": was.name(), "now": read.name()}),
-                );
-            }
-            slot.packing = Some(read);
-        } else if let Some(known) = slot.packing
-            && area.rows.iter().all(|r| *r == 0)
-        {
-            area.encoding = AreaEncoding::Packed(known);
-            area.packing_confirmed = true;
-        }
-        Ok(area)
     }
 
     fn siren_active(&self, serial: &str, now: Instant) -> bool {
@@ -365,8 +328,8 @@ impl Controls {
                 })
             }
             SettingKey::DetectionArea => {
-                let area = self.read_area(accounts, serial).await?;
-                area_result(&area, layout_unconfirmed(&area))
+                let area = motion_area(accounts, serial).await?;
+                area_result(&area)
             }
             SettingKey::DefenceMode => {
                 // Not readable from device-level APIs (group based), so it always reads Off.
@@ -572,7 +535,7 @@ impl Controls {
         if !want.is_valid() {
             return Err(invalid_params("detectionArea size or cells are invalid"));
         }
-        let before = self.read_area(accounts, serial).await?;
+        let before = motion_area(accounts, serial).await?;
         if (want.rows, want.cols) != (before.height, before.width) {
             return Err(invalid_params(format!(
                 "detectionArea must be {} rows by {} columns on this camera",
@@ -582,46 +545,21 @@ impl Controls {
         let masks = want
             .to_row_masks()
             .ok_or_else(|| invalid_params("detectionArea is too wide"))?;
-        // The write goes ahead with the layout that is only a guess; the owner decides from
-        // the result whether the camera took it, and the log names the guess, never the cells.
-        let unverified = layout_unconfirmed(&before);
-        if let (true, AreaEncoding::Packed(guess)) = (unverified, before.encoding) {
-            crate::log::log(
-                "warn",
-                "writing the detection area",
-                json!({
-                    "packing": "unconfirmed",
-                    "guess": guess.name(),
-                    "rows": before.height,
-                    "cols": before.width,
-                }),
-            );
-        }
         let area = motion_area_string(&masks, before.width, before.encoding);
         self.write_area(accounts, serial, area).await?;
         // The camera kept something else, or the re-read failed and nobody knows what it
         // kept: put the original back so nothing is half-applied. If that write fails too,
         // say so instead of claiming the old area is back. The old masks go back in the
         // same canonical form as every other write.
-        let restored = match self.read_area(accounts, serial).await {
+        let restored = match motion_area(accounts, serial).await {
             Ok(after)
                 if after.rows == masks
                     && after.width == before.width
                     && after.height == before.height =>
             {
-                return area_result(&after, unverified);
+                return area_result(&after);
             }
-            Ok(after) => {
-                if after.packing_confirmed && after.encoding != before.encoding {
-                    // `read_area` already keeps the confirmed layout for the next write.
-                    crate::log::log(
-                        "warn",
-                        "the camera reads the detection area in another layout than the one written",
-                        json!({"packing": "confirmed"}),
-                    );
-                }
-                AREA_RESTORED
-            }
+            Ok(_) => AREA_RESTORED,
             Err(e) => {
                 crate::log::log(
                     "warn",
@@ -728,7 +666,6 @@ mod tests {
             Latched {
                 siren_until: Some(t0 + Duration::from_secs(30)),
                 flipped: false,
-                ..Latched::default()
             },
         );
         assert!(controls.siren_active("S1", t0 + Duration::from_secs(10)));

@@ -1088,39 +1088,33 @@ fn area_params(rows: &[u32]) -> Value {
 }
 
 #[tokio::test]
-async fn a_packed_area_write_is_unverified_until_a_non_empty_read_confirms_the_layout() {
-    use camdeck_bridge_ezviz::api::{AreaEncoding, Packing};
+async fn a_packed_area_is_read_and_written_in_the_vendor_layout_and_is_never_unverified() {
+    use camdeck_bridge_ezviz::api::AreaEncoding;
 
     let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
-    // The camera uses the layout the client guesses first, and its area is empty.
-    let layout = Packing::ALL[0];
-    api.pack_motion_area("FAKE0000001", layout);
+    // The camera keeps its area packed, and the area is empty to begin with.
+    api.pack_motion_area("FAKE0000001");
     api.set_motion_area_rows("FAKE0000001", vec![0; 18]);
     let (mut c, _) = start(&api);
     let done = c.sign_in().await;
     c.connect(&done).await;
     let get = json!({"deviceId": PTZ_CAM, "key": "detectionArea"});
 
-    // An empty area reads the same in every layout: nothing is confirmed.
+    // The layout is known, so even an empty area is a confirmed reading.
     let r = c.call(m::SETTINGS_GET, get.clone()).await.unwrap();
-    assert_eq!(r["unverified"], true);
+    assert!(r.get("unverified").is_none(), "{r}");
 
-    // The write still goes ahead, and says its layout was a guess.
+    // A write to it is confirmed too, and the camera keeps the packed form.
     let mut rows = vec![0; 18];
     rows[0] = 0x3F_FFFF;
+    rows[3] = 1;
     let r = c.call(m::SETTINGS_SET, area_params(&rows)).await.unwrap();
-    assert_eq!(r["unverified"], true);
+    assert!(r.get("unverified").is_none(), "{r}");
     let stored = api.motion_area_state("FAKE0000001").unwrap();
     assert_eq!(stored.rows, rows);
-    assert_eq!(stored.encoding, AreaEncoding::Packed(layout));
+    assert_eq!(stored.encoding, AreaEncoding::Packed);
 
-    // The area is not empty now and one layout fits it: the layout is confirmed.
-    let r = c.call(m::SETTINGS_GET, get.clone()).await.unwrap();
-    assert!(r.get("unverified").is_none(), "{r}");
-    let r = c.call(m::SETTINGS_SET, area_params(&rows)).await.unwrap();
-    assert!(r.get("unverified").is_none(), "{r}");
-
-    // Clearing the area leaves nothing to read a layout from, but the confirmed one is kept.
+    // Clearing the area keeps the form, and reading it back is confirmed as well.
     let r = c
         .call(m::SETTINGS_SET, area_params(&[0; 18]))
         .await
@@ -1128,31 +1122,6 @@ async fn a_packed_area_write_is_unverified_until_a_non_empty_read_confirms_the_l
     assert!(r.get("unverified").is_none(), "{r}");
     let r = c.call(m::SETTINGS_GET, get).await.unwrap();
     assert!(r.get("unverified").is_none(), "{r}");
-}
-
-#[tokio::test]
-async fn a_confirmed_layout_is_used_for_a_write_to_an_area_that_is_empty_again() {
-    use camdeck_bridge_ezviz::api::{AreaEncoding, Packing};
-
-    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
-    // A layout other than the first guess, with a non-empty area that confirms it.
-    let layout = Packing::ALL[2];
-    api.pack_motion_area("FAKE0000001", layout);
-    let (mut c, _) = start(&api);
-    let done = c.sign_in().await;
-    c.connect(&done).await;
-    let get = json!({"deviceId": PTZ_CAM, "key": "detectionArea"});
-    let r = c.call(m::SETTINGS_GET, get).await.unwrap();
-    assert!(r.get("unverified").is_none(), "{r}");
-
-    // The camera is cleared outside the bridge. An empty read alone would fall back to the
-    // first layout and write the area in the wrong one.
-    api.set_motion_area_rows("FAKE0000001", vec![0; 18]);
-    let mut rows = vec![0; 18];
-    rows[3] = 0x3F_FFFF;
-    let r = c.call(m::SETTINGS_SET, area_params(&rows)).await.unwrap();
-    assert!(r.get("unverified").is_none(), "{r}");
     let stored = api.motion_area_state("FAKE0000001").unwrap();
-    assert_eq!(stored.rows, rows);
-    assert_eq!(stored.encoding, AreaEncoding::Packed(layout));
+    assert_eq!(stored.encoding, AreaEncoding::Packed);
 }

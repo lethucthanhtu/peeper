@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-03
-- Updated: 2026-12-04 (wave 4 lane detect-area)
+- Updated: 2026-12-05 (EZVIZ packed layout confirmed)
 
 ## Context
 
@@ -37,8 +37,8 @@ verified/assumed split are in `docs/recon/detection-area.md`.
 - Editing needs a cloud bridge; a LAN-only camera can only show its area.
 - Only the motion zone is edited for now. `Human` exists in the model for cameras that report a
   separate human zone.
-- The grid size, bit order and capability flags marked "assumed" in the recon note need a
-  check on real cameras. If one is wrong, the strict parsers fail closed (the area is shown as
+- The grid size and capability flags marked "assumed" in the recon note need a check on real
+  cameras. The EZVIZ packed bit order is confirmed by static analysis of the vendor client. If one is wrong, the strict parsers fail closed (the area is shown as
   unreadable) rather than writing a wrong area.
 
 ## 2026-12-04 Update: EZVIZ area read failures
@@ -77,9 +77,24 @@ counts only, and they name the failing check.
 
 **Update: base64 area.** That line came back with `areaType:string`, `areaLen:96`,
 `areaChars:other` and a 22 x 18 grid: 96 base64 characters are 72 bytes, 18 rows of one
-4-byte word. The parser now reads that form beside the decimal one (`AreaEncoding`), and a
-write sends the form the read found. The byte and bit order are not confirmed, so the reader
-accepts the one layout that fits the grid and refuses a reply two layouts read differently
-(`area:notMasks`), in keeping with "still fail closed". The log line gains `packedBytes`
-and `packing` for such an area, so the next log settles the order. The canonical restore is in
-the form the camera used.
+4-byte word. The parser reads that form beside the decimal one (`AreaEncoding`), and a
+write sends the form the read found. The canonical restore is in the form the camera used.
+
+**Update: the packed layout is confirmed (2026-12-05).** Static analysis of the vendor's desktop
+client settled what the first base64 fix had to guess (`docs/recon/detection-area.md`, "How the
+packed layout was found"): the area is base64 of exactly `height * 4` bytes, one big-endian
+32-bit word per row, the top row first, and cell `j` of a row (0 = leftmost) is bit `j`. The
+decoder shifts the word right and takes bit 0 first, the painter draws column `j` at
+`cellWidth * j`, and the encoder is the exact inverse. Decisions:
+
+- **One layout, no guessing.** The reader requires `height * 4` bytes (`area:maskCount`),
+  refuses a bit at `width` or above (`area:maskTooWide`) and reverses the low `width` bits to
+  get Peeper's row mask, whose left column is bit `width - 1`. The write is the inverse.
+- **The guessing is removed.** `Packing` and its four variants, the per-camera remembered
+  layout, the `packing` log field and the "unverified" area result are gone. `AreaEncoding` is
+  `Decimal | Packed`. A packed area is always full confidence.
+- **Wire items stay.** `area:notMasks` is still sent for text that is neither form. The
+  `unverified` field on a settings result is additive protocol and stays, marked legacy, with no
+  bridge setting it for the area. Removing either would change the contract for no gain.
+- **Still fail closed.** A reply of the wrong length or with a cell outside the grid is refused,
+  never reshaped.

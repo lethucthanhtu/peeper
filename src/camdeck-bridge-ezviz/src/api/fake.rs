@@ -19,7 +19,7 @@ use super::wire::{motion_area_string, parse_motion_area};
 use super::{
     AlarmPicture, ApiError, AreaEncoding, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea,
     CloudControls, CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage,
-    CloudStorageState, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest, Packing, PtzAction,
+    CloudStorageState, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest, PtzAction,
     PtzDirection, Session,
 };
 
@@ -543,21 +543,6 @@ pub struct FakeApi {
     state: Mutex<State>,
 }
 
-/// What the client makes of a camera's motion area. A packed area comes back as text, and
-/// the client works the layout out from it: an empty area reads in the most likely layout and
-/// confirms nothing, whatever layout the camera really uses.
-fn as_read_by_the_client(area: CloudArea) -> CloudArea {
-    if !matches!(area.encoding, AreaEncoding::Packed(_)) {
-        return area;
-    }
-    let body = serde_json::json!({"data": {
-        "width": area.width,
-        "height": area.height,
-        "area": motion_area_string(&area.rows, area.width, area.encoding),
-    }});
-    parse_motion_area(&body).unwrap_or(area)
-}
-
 impl FakeApi {
     /// Builds the fake from a fixture.
     pub fn from_fixture(fixture: FakeFixture) -> Self {
@@ -585,7 +570,6 @@ impl FakeApi {
                             height: *h,
                             rows: rows.clone(),
                             encoding: AreaEncoding::Decimal,
-                            packing_confirmed: false,
                         },
                     )
                 })
@@ -714,11 +698,12 @@ impl FakeApi {
         self.st().area_read_budget = Some((n, code.to_string()));
     }
 
-    /// Makes a camera keep its motion area as base64 words laid out as `packing` says, as
-    /// newer cameras do. A write in any other form is refused, as such a camera would.
-    pub fn pack_motion_area(&self, serial: &str, packing: Packing) {
+    /// Makes a camera keep its motion area as base64 words, one 4-byte big-endian word per row
+    /// with the left column in bit 0, as newer cameras do. A write in any other form is
+    /// refused, as such a camera would.
+    pub fn pack_motion_area(&self, serial: &str) {
         if let Some(a) = self.st().motion_area.get_mut(serial) {
-            a.encoding = AreaEncoding::Packed(packing);
+            a.encoding = AreaEncoding::Packed;
         }
     }
 
@@ -1271,12 +1256,10 @@ impl CloudApi for FakeApi {
                 }
                 *left -= 1;
             }
-            let area = st
-                .motion_area
+            st.motion_area
                 .get(serial)
                 .cloned()
-                .ok_or(ApiError::NotSupported)?;
-            Ok(as_read_by_the_client(area))
+                .ok_or(ApiError::NotSupported)
         })
     }
 
@@ -1312,7 +1295,7 @@ impl CloudApi for FakeApi {
             });
             let mut new = parse_motion_area(&body)
                 .map_err(|_| ApiError::Protocol("bad motion area".into()))?;
-            if matches!(cur.encoding, AreaEncoding::Packed(_)) {
+            if cur.encoding == AreaEncoding::Packed {
                 if motion_area_string(&new.rows, new.width, cur.encoding) != area {
                     return Err(ApiError::Protocol("bad motion area".into()));
                 }
