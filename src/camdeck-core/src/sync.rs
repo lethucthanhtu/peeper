@@ -1,4 +1,4 @@
-//! Shared mutex helper (SD-02): every crate that locks a `std::sync::Mutex`
+//! Shared mutex helper: every crate that locks a `std::sync::Mutex`
 //! recovers the data if another thread panicked while holding it, instead of propagating
 //! the poison.
 

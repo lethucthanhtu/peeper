@@ -1,8 +1,8 @@
-//! Owner: V2 UI. Recorded-video playback view.
+//! Recorded-video playback view.
 //!
 //! Replaces the live grid in the central panel while active: the Hearth header (back,
-//! camera, date picker, recording source; see [`playback_header`]), centre video viewport with state overlays, and a 24-hour clickable timeline at the
-//! bottom: recorded stretches, the day's alarms as markers, and jump-to-event chips.
+//! camera, date picker, recording source; see [`playback_header`]), centre video viewport
+//! with state overlays, and a 24-hour clickable timeline at the bottom: recorded stretches, the day's alarms as markers, and jump-to-event chips.
 
 use eframe::egui::{self, Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke};
 use time::{

@@ -53,8 +53,8 @@ pub struct ServeOpts {
     pub fake: bool,
     /// The per-bridge data directory the core passed; the bridge keeps no files in it.
     pub data_dir: Option<PathBuf>,
-    /// The media helper to spawn for live and playback (none: those methods fail with an
-    /// internal error).
+    /// The media helper to spawn for live and playback (none: those methods answer
+    /// `NOT_SUPPORTED`).
     pub helper: Option<HelperCmd>,
 }
 

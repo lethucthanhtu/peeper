@@ -59,7 +59,7 @@ fn win(context: &str, e: &windows::core::Error) -> String {
 }
 
 /// D3D11 decoder profile GUID and output format for a codec profile (same table as
-/// `d3d::D3d11Probe`, whose helper is private to T11).
+/// `d3d::D3d11Probe`, whose helper is private to that module).
 fn decoder_profile(codec: Codec, profile: Profile) -> Option<(GUID, DXGI_FORMAT)> {
     match (codec, profile) {
         (Codec::H264, Profile::H264High | Profile::Other) => {

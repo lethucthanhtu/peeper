@@ -1,4 +1,4 @@
-//! Owner: V2 UI. Vector icons painted with the egui painter.
+//! Vector icons painted with the egui painter.
 //!
 //! No icon font and no Unicode glyphs: every icon is a few strokes on a 16-unit grid,
 //! scaled to the rect it is painted in. Costs nothing at startup and nothing in RAM.

@@ -161,8 +161,8 @@ impl DialogsState {
     /// On a change, the dialog that was open is left first: the verification code, preset
     /// schedule and camera group editors clear their state, every other dialog keeps what was
     /// typed. Then the new dialog is set up: the preset schedule and camera group editors start
-    /// from a clean state, the preset name dialogs start from their initial text, and the others
-    /// ask for focus on their first field.
+    /// from a clean state, the save preset dialog starts empty and the rename dialog from the
+    /// current name (both focus their field), and the others ask for focus on their first field.
     pub fn sync_open(&mut self, current: Option<&Dialog>) {
         if self.last_open.as_ref() == current {
             return;

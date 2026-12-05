@@ -2,8 +2,9 @@
 //!
 //! Free tier quota: 30,000 requests/month across all API calls.
 //! To keep polling well under that quota, the poll interval starts at 120 s, grows by 30 s
-//! (up to 300 s) after each poll that brings no new alarms or fails, and returns to 120 s
-//! when new alarms arrive.
+//! (up to 300 s) after each poll whose replies hold no alarm or that fails, and returns to
+//! 120 s when a reply holds any alarm. Each poll asks for the last hour, so an alarm stays
+//! in the replies for an hour after it is first seen.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;

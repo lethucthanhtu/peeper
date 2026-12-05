@@ -51,9 +51,9 @@ const REFRESH_EVERY: Duration = Duration::from_secs(60);
 const MAX_PENDING: usize = 16;
 const MAX_FIELD_CHARS: usize = 256;
 
-/// Names of the login-form fields the bridges ask for. `sign_in` fills them from the account,
-/// secret and region the user typed: Imou asks for an app id and an app secret, EZVIZ for an
-/// account, a password and a region.
+// Names of the login-form fields the bridges ask for. `sign_in` fills them from the account,
+// secret and region the user typed: Imou asks for an app id and an app secret, EZVIZ for an
+// account, a password and a region.
 const IMOU_ID: &str = "appId";
 const IMOU_SECRET: &str = "appSecret";
 const EZVIZ_ACCOUNT: &str = "account";

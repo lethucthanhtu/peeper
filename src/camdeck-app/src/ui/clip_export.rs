@@ -1,5 +1,4 @@
-//! Owner: V3.1 batch E. Clip export UI: the range dialog, the progress card and the
-//! "clip saved" notice. The state lives in [`crate::clip::ClipState`].
+//! Clip export UI: the range dialog, the progress card and the "clip saved" notice. The state lives in [`crate::clip::ClipState`].
 
 use eframe::egui::{self, Align2, RichText, Stroke};
 

@@ -1,7 +1,7 @@
 //! Fault injection and diagnostic switches for the fake bridge.
 //!
-//! Every switch the later host and supervisor tests need lives here, so those tasks never
-//! edit the testkit (plan T8).
+//! Every switch the host and supervisor tests need lives here, so those tests never need
+//! to edit the testkit.
 
 use std::ffi::OsString;
 use std::io::{self, Write};

@@ -1,4 +1,4 @@
-//! Owner: V3 UI. Hearth Notification Center (picture cards) and full-viewport picture lightbox.
+//! Hearth Notification Center (picture cards) and full-viewport picture lightbox.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

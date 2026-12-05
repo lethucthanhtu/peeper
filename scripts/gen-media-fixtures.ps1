@@ -1,4 +1,4 @@
-# Regenerates the committed test media in tests/fixtures/media (Task 16).
+# Regenerates the committed test media in tests/fixtures/media.
 # Run once by a developer; tests never encode. Needs an NVIDIA GPU for hevc_nvenc.
 # Windows PowerShell 5.1 syntax. Dot-source scripts\env.ps1 first (it sets FFMPEG_DIR).
 $ErrorActionPreference = 'Stop'

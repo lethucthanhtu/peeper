@@ -8,10 +8,12 @@
 //! - [`alarms`]: alarm caching, classification, and budget-aware polling.
 //! - [`api`]: Imou Open Platform API abstraction (signing, HTTP client, and fake fixture).
 //! - [`devices`]: device discovery and capability v2 mapping.
+//! - [`maintenance`]: `device.reboot` and `device.storage`.
+//! - [`playback`]: `playback.list` for cloud recordings.
 //! - [`ptz`]: continuous PTZ operations, safety auto-stop, and collection points.
 //! - [`rpc`]: protocol 1.3 handlers on top of `camdeck-bridge-sdk`.
 //! - [`session`]: account credentials, token caching, retry, and lifecycle.
-//! - [`settings`]: quick settings via protocol 1.2 `settings.get` and `settings.set`.
+//! - [`settings`]: quick settings via `settings.get` and `settings.set`.
 //! - [`stream`]: RTSP stream descriptor resolution.
 
 pub mod alarms;

@@ -1,4 +1,4 @@
-//! One-time smoke checks for `support`'s helpers (TF-03).
+//! One-time smoke checks for `support`'s helpers.
 //!
 //! `support::tool` and `support::mediamtx`'s hand-rolled base64/sha256 are used by every other
 //! integration test binary; each used to carry its own copy of these two checks, running them

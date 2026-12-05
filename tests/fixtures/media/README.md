@@ -1,4 +1,4 @@
-# Test media (Task 16)
+# Test media
 
 Synthetic `testsrc2` clips, 10 s at 25 fps, one keyframe per second, no B-frames, no audio,
 plus three one-second audio tones (V3).

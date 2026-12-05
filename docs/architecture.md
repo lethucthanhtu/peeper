@@ -81,7 +81,7 @@ Nine packages; the cuts from the first draft are recorded in ADR-0011, and the n
 | `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring-core`, `windows-native-keyring-store`, `quick-xml`, `tracing` |
 | `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single instance (named mutex plus hidden top-level window). The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
 | `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
-| `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). One of the crates with a TLS stack (ADR-0012, ADR-0043). `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`) | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
+| `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). One of the crates with a TLS stack (ADR-0012, ADR-0043). `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`), bridge-sdk | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
 | `camdeck-mobile` (`src/camdeck-mobile`) | lib + `cdylib`/`staticlib` | The headless phone engine (ADR-0042): one camera list, LAN cameras, the EZVIZ and Imou bridges in-process, live access units for the phone's own decoder, snapshot, PTZ, notifications, exposed to Kotlin and Swift with UniFFI. Never part of `camdeck.exe`. | core, config, lan, media, bridge, bridge-ezviz, bridge-imou | `uniffi`, `rustls` (ring), `tokio`, `thiserror`, `tracing` |
 | `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, device-loss fault injection, perf probes). | all | `wiremock`, `tokio` |
 
@@ -146,7 +146,7 @@ Inside the crate:
 | `fake_helper` | Stand-in for the helper, used by `--fake` and the tests. |
 | `rpc` | The stdio JSON-RPC loop that dispatches protocol methods to the modules above. |
 
-**TLS boundary.** In this crate TLS exists only below `api::HttpApi` (policy in §2.3);
+**TLS boundary.** In this crate TLS exists only below `api::http::HttpApi` (policy in §2.3);
 nothing above it links a TLS library. Among the other crates only the cloud bridges and
 `camdeck-mobile` may. `scripts/check-deps.ps1` and `cargo deny` enforce this (ADR-0012,
 ADR-0043).

@@ -858,7 +858,7 @@ pub struct StreamManager {
 }
 
 impl StreamManager {
-    /// A manager that spawns `helper` (none: every open fails with an internal error).
+    /// A manager that spawns `helper` (none: every open answers `NOT_SUPPORTED`).
     pub fn new(
         accounts: Arc<Accounts>,
         notify: Arc<dyn Notify>,
