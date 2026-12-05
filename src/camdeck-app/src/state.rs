@@ -130,6 +130,8 @@ impl From<&CameraView> for CameraConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerKind {
     Info,
+    /// Something the user asked for is done (saved, copied, signed in).
+    Success,
     Warning,
     Error,
 }
@@ -1619,7 +1621,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 RecordEvent::Saved(path) => {
                     state.recordings.remove(&id);
-                    path.map(|p| (BannerKind::Info, crate::i18n::recording_saved(&p)))
+                    path.map(|p| (BannerKind::Success, crate::i18n::recording_saved(&p)))
                 }
                 RecordEvent::Failed(e) => {
                     state.recordings.remove(&id);
@@ -4093,9 +4095,10 @@ mod tests {
             Msg::Recording(id.clone(), RecordEvent::Saved(Some(saved.clone()))),
         );
         assert!(st.recordings.is_empty());
-        assert!(st.banners.iter().any(
-            |b| b.kind == BannerKind::Info && b.text.contains("Front_2026-11-24_10-00-00.mp4")
-        ));
+        assert!(
+            st.banners.iter().any(|b| b.kind == BannerKind::Success
+                && b.text.contains("Front_2026-11-24_10-00-00.mp4"))
+        );
 
         update(
             &mut st,
@@ -4939,7 +4942,7 @@ mod tests {
         update(&mut st, Msg::UpdateInstalled(ok.clone()));
         update(&mut st, Msg::UpdateInstalled(ok));
         assert_eq!(st.banners.len(), 1);
-        assert_eq!(st.banners[0].kind, BannerKind::Info);
+        assert_eq!(st.banners[0].kind, BannerKind::Success);
 
         let mut st = state_with(&DeviceId::lan("a"));
         update(

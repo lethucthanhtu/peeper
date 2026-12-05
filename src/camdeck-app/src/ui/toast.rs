@@ -1,0 +1,767 @@
+//! In-app toasts (blueprint 6.6): a short message stack in the bottom-right corner of the root
+//! window.
+//!
+//! The logic lives in [`ToastQueue`] and takes elapsed time as an argument, so tests drive it with
+//! fake time. [`ToastHost`] adds the egui side: it draws the stack, pauses the countdown while a
+//! toast is hovered or focused, and exposes each toast to screen readers as a live region
+//! (`Status`, polite; errors are an `Alert`, assertive).
+//!
+//! Two kinds of source feed the queue:
+//! - the banners in [`crate::state::AppState`] (snapshot saved, quick action failed, ...). They are
+//!   mirrored in, and the host reports which of them were dismissed or ran out so the caller can
+//!   remove them from the state;
+//! - messages that belong to one screen only ("copied"), which any UI code can send with
+//!   [`notify`] without touching application state.
+//!
+//! Native Windows toasts are separate (`notify_toast.rs`).
+
+use std::time::Duration;
+
+use eframe::egui::{self, Align, Align2, Color32, CornerRadius, Layout, Margin, Sense, Stroke};
+
+use super::icons::{self, Icon};
+use super::theme::{self, radius, size, space, text};
+use crate::i18n;
+
+/// How long an info, success or warning toast stays.
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// How many toasts are drawn at once; the rest wait their turn.
+pub const MAX_VISIBLE: usize = 3;
+/// The longest time one frame may count against the timers, so a window that was asleep does not
+/// find its toasts already gone.
+const MAX_FRAME_STEP: Duration = Duration::from_secs(1);
+
+/// What a toast says, which sets its glyph and colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl ToastKind {
+    /// How long the toast stays on its own. Errors stay until the user closes them.
+    pub fn timeout(self) -> Option<Duration> {
+        match self {
+            ToastKind::Error => None,
+            _ => Some(TIMEOUT),
+        }
+    }
+}
+
+/// Identifies one toast while it is in the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ToastId(u64);
+
+/// One message in the queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub id: ToastId,
+    pub kind: ToastKind,
+    pub text: String,
+    /// Mirrors a banner in the application state, which the caller removes when this goes away.
+    pub banner: bool,
+    /// Time left before it goes away; `None` stays until closed.
+    remaining: Option<Duration>,
+}
+
+/// The ordered list of toasts and their countdowns. Pure logic, no egui.
+#[derive(Debug)]
+pub struct ToastQueue {
+    /// Oldest first.
+    items: Vec<Toast>,
+    next_id: u64,
+    max_visible: usize,
+}
+
+impl Default for ToastQueue {
+    fn default() -> Self {
+        ToastQueue::new(MAX_VISIBLE)
+    }
+}
+
+impl ToastQueue {
+    pub fn new(max_visible: usize) -> Self {
+        ToastQueue {
+            items: Vec::new(),
+            next_id: 0,
+            max_visible: max_visible.max(1),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Adds a message. The same message that is already queued is not stacked twice; its
+    /// countdown starts over.
+    pub fn push(&mut self, kind: ToastKind, text: impl Into<String>) -> ToastId {
+        self.push_from(kind, text.into(), false)
+    }
+
+    fn push_from(&mut self, kind: ToastKind, text: String, banner: bool) -> ToastId {
+        if let Some(t) = self
+            .items
+            .iter_mut()
+            .find(|t| t.banner == banner && t.kind == kind && t.text == text)
+        {
+            t.remaining = kind.timeout();
+            return t.id;
+        }
+        let id = ToastId(self.next_id);
+        self.next_id += 1;
+        self.items.push(Toast {
+            id,
+            kind,
+            text,
+            banner,
+            remaining: kind.timeout(),
+        });
+        id
+    }
+
+    /// Makes the banner-backed toasts match `banners` (in order): new banners are added, banners
+    /// that no longer exist are dropped. Toasts from [`ToastQueue::push`] are left alone.
+    pub fn sync_banners(&mut self, banners: &[(ToastKind, &str)]) {
+        self.items.retain(|t| {
+            !t.banner
+                || banners
+                    .iter()
+                    .any(|(k, s)| *k == t.kind && *s == t.text.as_str())
+        });
+        for (kind, text) in banners {
+            let known = self
+                .items
+                .iter()
+                .any(|t| t.banner && t.kind == *kind && t.text == *text);
+            if !known {
+                self.push_from(*kind, (*text).to_owned(), true);
+            }
+        }
+    }
+
+    /// The toasts to draw, newest first. Older ones wait until there is room.
+    pub fn visible(&self) -> impl Iterator<Item = &Toast> {
+        self.items.iter().rev().take(self.max_visible)
+    }
+
+    /// Removes a toast the user closed.
+    pub fn dismiss(&mut self, id: ToastId) -> Option<Toast> {
+        let at = self.items.iter().position(|t| t.id == id)?;
+        Some(self.items.remove(at))
+    }
+
+    /// Counts `dt` against the visible toasts, except those in `held` (hovered or focused), and
+    /// removes the ones that ran out. Toasts that wait for room do not count down.
+    pub fn tick(&mut self, dt: Duration, held: &[ToastId]) -> Vec<Toast> {
+        let first_visible = self.items.len().saturating_sub(self.max_visible);
+        for t in &mut self.items[first_visible..] {
+            if held.contains(&t.id) {
+                continue;
+            }
+            if let Some(left) = &mut t.remaining {
+                *left = left.saturating_sub(dt);
+            }
+        }
+        let (gone, kept): (Vec<Toast>, Vec<Toast>) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|t| t.remaining == Some(Duration::ZERO));
+        self.items = kept;
+        gone
+    }
+
+    /// The shortest time left among the visible toasts that count down, for scheduling a repaint.
+    pub fn next_expiry(&self) -> Option<Duration> {
+        self.visible().filter_map(|t| t.remaining).min()
+    }
+}
+
+/// What the screens that have no application state send, see [`notify`].
+#[derive(Clone, Default)]
+struct Pending(Vec<(ToastKind, String)>);
+
+fn pending_id() -> egui::Id {
+    egui::Id::unique("camdeck.toast.pending")
+}
+
+/// Shows a toast from UI code that has only the egui context, for example "copied". It appears
+/// on the next frame.
+pub fn notify(ctx: &egui::Context, kind: ToastKind, message: impl Into<String>) {
+    let message = message.into();
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Pending>(pending_id())
+            .0
+            .push((kind, message));
+    });
+    ctx.request_repaint();
+}
+
+/// The toast queue plus the clock it counts against. Lives in the UI state.
+#[derive(Debug, Default)]
+pub struct ToastHost {
+    queue: ToastQueue,
+    last_time: Option<f64>,
+}
+
+impl ToastHost {
+    pub fn queue(&self) -> &ToastQueue {
+        &self.queue
+    }
+
+    /// Draws the stack and advances the countdowns. Returns the banner-backed toasts that were
+    /// closed or ran out this frame; the caller removes those banners from the state.
+    pub fn show(&mut self, ctx: &egui::Context, banners: &[(ToastKind, &str)]) -> Vec<Toast> {
+        let now = ctx.input(|i| i.time);
+        let step = self
+            .last_time
+            .map(|last| Duration::from_secs_f64((now - last).max(0.0)).min(MAX_FRAME_STEP))
+            .unwrap_or_default();
+        self.last_time = Some(now);
+
+        let pending = ctx.data_mut(|d| {
+            std::mem::take(&mut d.get_temp_mut_or_default::<Pending>(pending_id()).0)
+        });
+        for (kind, message) in pending {
+            self.queue.push(kind, message);
+        }
+        self.queue.sync_banners(banners);
+        if self.queue.is_empty() {
+            self.last_time = None;
+            return Vec::new();
+        }
+
+        let mut held = Vec::new();
+        let mut closed = Vec::new();
+        let width = size::TOAST_W.min(ctx.content_rect().width() * 0.92);
+        egui::Area::new(egui::Id::unique("camdeck.toasts"))
+            .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-space::LG, -space::LG))
+            .order(egui::Order::Foreground)
+            .interactable(true)
+            .show(ctx, |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = size::TOAST_GAP;
+                for toast in self.queue.visible() {
+                    let state = draw_toast(ui, toast, width);
+                    if state.held {
+                        held.push(toast.id);
+                    }
+                    if state.closed {
+                        closed.push(toast.id);
+                    }
+                }
+            });
+
+        let mut removed = Vec::new();
+        for id in closed {
+            removed.extend(self.queue.dismiss(id));
+        }
+        removed.extend(self.queue.tick(step, &held));
+        if let Some(left) = self.queue.next_expiry() {
+            ctx.request_repaint_after(left.min(MAX_FRAME_STEP).max(Duration::from_millis(16)));
+        }
+        removed.retain(|t| t.banner);
+        removed
+    }
+}
+
+/// What one drawn toast reports back.
+struct Drawn {
+    /// The pointer is over it or its close button has the keyboard focus: do not count down.
+    held: bool,
+    closed: bool,
+}
+
+fn glyph(kind: ToastKind) -> (Icon, Color32) {
+    let p = theme::palette();
+    match kind {
+        ToastKind::Info => (Icon::Info, p.info),
+        ToastKind::Success => (Icon::Check, p.online),
+        ToastKind::Warning => (Icon::Warning, p.warning),
+        // There is no separate error glyph; the danger colour and the left border tell it apart.
+        ToastKind::Error => (Icon::Warning, p.danger),
+    }
+}
+
+fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
+    let p = theme::palette();
+    let (icon, tone) = glyph(toast.kind);
+    let margin = Margin::symmetric(space::MD as i8, space::S10 as i8);
+    // The frame adds its margin and a 1 px border to the width and height we set here.
+    let content_w = width - 2.0 * space::MD - 2.0;
+    let glyph_side = 16.0;
+    let gap = space::SM;
+    let text_w = content_w - glyph_side - size::TOAST_CLOSE - 2.0 * gap;
+    let mut closed = false;
+    let mut close_focused = false;
+
+    let framed = egui::Frame::new()
+        .fill(theme::toast_surface())
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(radius::TOAST)
+        .shadow(theme::toast_shadow())
+        .inner_margin(margin)
+        .show(ui, |ui| {
+            ui.set_width(content_w);
+            ui.set_min_height(size::TOAST_MIN_H - 2.0 * space::S10 - 2.0);
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.horizontal(|ui| {
+                let (g, _) =
+                    ui.allocate_exact_size(egui::vec2(glyph_side, glyph_side), Sense::hover());
+                icons::paint(ui.painter(), g, icon, tone);
+
+                let mut job = egui::text::LayoutJob::simple(
+                    toast.text.clone(),
+                    theme::font(text::BODY_SM),
+                    p.text,
+                    text_w,
+                );
+                job.wrap.max_rows = 2;
+                let galley = ui.painter().layout_job(job);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(text_w, 0.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_width(text_w);
+                        let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                        ui.painter().galley(rect.min, galley, p.text);
+                    },
+                );
+
+                let close = icons::button_sized(
+                    ui,
+                    Icon::Close,
+                    i18n::dismiss(),
+                    true,
+                    false,
+                    size::TOAST_CLOSE,
+                );
+                close_focused = close.has_focus();
+                // Escape on the focused close button closes the toast, like a dialog.
+                // egui drops the focus when Escape arrives, so ask whether the button had it
+                // a frame ago.
+                let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    && ui.memory(|m| m.had_focus_last_frame(close.id));
+                if close.clicked() || escaped {
+                    closed = true;
+                }
+            });
+        });
+    let rect = framed.response.rect;
+
+    // Warning and error carry a 4 px left border, so the variant reads without colour.
+    if matches!(toast.kind, ToastKind::Warning | ToastKind::Error) {
+        let strip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + 4.0, rect.max.y));
+        ui.painter().with_clip_rect(strip).rect_filled(
+            rect,
+            CornerRadius::same(radius::TOAST),
+            tone,
+        );
+    }
+
+    let region = ui.interact(
+        rect,
+        egui::Id::unique(("camdeck.toast", toast.id.0)),
+        Sense::hover(),
+    );
+    let alert = toast.kind == ToastKind::Error;
+    ui.ctx().accesskit_node_builder(region.id, |node| {
+        node.set_role(if alert {
+            egui::accesskit::Role::Alert
+        } else {
+            egui::accesskit::Role::Status
+        });
+        node.set_label(toast.text.clone());
+        node.set_live(if alert {
+            egui::accesskit::Live::Assertive
+        } else {
+            egui::accesskit::Live::Polite
+        });
+    });
+
+    Drawn {
+        held: close_focused || ui.rect_contains_pointer(rect),
+        closed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEC: Duration = Duration::from_secs(1);
+
+    fn texts(q: &ToastQueue) -> Vec<&str> {
+        q.visible().map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn the_newest_toast_is_listed_first() {
+        let mut q = ToastQueue::default();
+        q.push(ToastKind::Info, "one");
+        q.push(ToastKind::Success, "two");
+        assert_eq!(texts(&q), ["two", "one"]);
+    }
+
+    #[test]
+    fn the_same_message_is_not_stacked_twice_and_restarts_its_countdown() {
+        let mut q = ToastQueue::default();
+        let a = q.push(ToastKind::Info, "saved");
+        q.tick(4 * SEC, &[]);
+        let b = q.push(ToastKind::Info, "saved");
+        assert_eq!(a, b);
+        assert_eq!(q.len(), 1);
+        // The countdown restarted: 4 s after the second push it is still there.
+        assert!(q.tick(4 * SEC, &[]).is_empty());
+        assert_eq!(q.tick(SEC, &[]).len(), 1);
+    }
+
+    #[test]
+    fn info_success_and_warning_expire_after_five_seconds() {
+        for kind in [ToastKind::Info, ToastKind::Success, ToastKind::Warning] {
+            let mut q = ToastQueue::default();
+            q.push(kind, "x");
+            assert!(
+                q.tick(Duration::from_millis(4_900), &[]).is_empty(),
+                "{kind:?}"
+            );
+            let gone = q.tick(Duration::from_millis(100), &[]);
+            assert_eq!(gone.len(), 1, "{kind:?}");
+            assert!(q.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_error_stays_until_it_is_closed() {
+        let mut q = ToastQueue::default();
+        let id = q.push(ToastKind::Error, "it broke");
+        assert!(q.tick(Duration::from_secs(3600), &[]).is_empty());
+        assert_eq!(q.next_expiry(), None);
+        assert_eq!(q.dismiss(id).map(|t| t.text), Some("it broke".to_owned()));
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn a_held_toast_does_not_count_down() {
+        let mut q = ToastQueue::default();
+        let held = q.push(ToastKind::Info, "held");
+        q.push(ToastKind::Info, "free");
+        let gone = q.tick(10 * SEC, &[held]);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].text, "free");
+        assert_eq!(texts(&q), ["held"]);
+        // Released, it counts from where it was paused: the full five seconds.
+        assert!(q.tick(4 * SEC, &[]).is_empty());
+        assert_eq!(q.tick(SEC, &[]).len(), 1);
+    }
+
+    #[test]
+    fn only_the_newest_three_are_visible_and_the_rest_wait_without_counting_down() {
+        let mut q = ToastQueue::default();
+        for n in 0..5 {
+            q.push(ToastKind::Info, format!("m{n}"));
+        }
+        assert_eq!(texts(&q), ["m4", "m3", "m2"]);
+        // Three seconds pass: the hidden m0 and m1 have not started.
+        q.tick(3 * SEC, &[]);
+        // m4..m2 run out at 5 s; the hidden pair then takes its turn with a full countdown.
+        let gone = q.tick(2 * SEC, &[]);
+        assert_eq!(gone.len(), 3);
+        assert_eq!(texts(&q), ["m1", "m0"]);
+        assert!(q.tick(4 * SEC, &[]).is_empty());
+        assert_eq!(q.tick(SEC, &[]).len(), 2);
+    }
+
+    #[test]
+    fn dismissing_a_visible_toast_lets_a_waiting_one_in() {
+        let mut q = ToastQueue::new(2);
+        let first = q.push(ToastKind::Error, "a");
+        q.push(ToastKind::Error, "b");
+        q.push(ToastKind::Error, "c");
+        assert_eq!(texts(&q), ["c", "b"]);
+        // `first` is not visible, so dismissing it by id still works and changes nothing shown.
+        assert!(q.dismiss(first).is_some());
+        assert_eq!(texts(&q), ["c", "b"]);
+        assert!(q.dismiss(ToastId(999)).is_none());
+    }
+
+    #[test]
+    fn banners_are_mirrored_and_removed_when_the_state_drops_them() {
+        let mut q = ToastQueue::default();
+        q.push(ToastKind::Success, "local");
+        q.sync_banners(&[(ToastKind::Error, "e"), (ToastKind::Info, "i")]);
+        assert_eq!(texts(&q), ["i", "e", "local"]);
+        // Syncing again adds nothing.
+        q.sync_banners(&[(ToastKind::Error, "e"), (ToastKind::Info, "i")]);
+        assert_eq!(q.len(), 3);
+        q.sync_banners(&[(ToastKind::Info, "i")]);
+        assert_eq!(texts(&q), ["i", "local"]);
+    }
+
+    // ---- egui side ----
+
+    fn frame(
+        ctx: &egui::Context,
+        host: &mut ToastHost,
+        time: f64,
+        banners: &[(ToastKind, &str)],
+        events: Vec<egui::Event>,
+    ) -> (Vec<Toast>, egui::FullOutput) {
+        let mut removed = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            time: Some(time),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            removed = host.show(ui.ctx(), banners);
+        });
+        out.textures_delta.clear();
+        (removed, out)
+    }
+
+    /// Two frames at the same time: egui hides an `Area` on its first frame (the sizing pass).
+    fn settle(
+        ctx: &egui::Context,
+        host: &mut ToastHost,
+        time: f64,
+        banners: &[(ToastKind, &str)],
+    ) -> egui::FullOutput {
+        let (_, _) = frame(ctx, host, time, banners, vec![]);
+        frame(ctx, host, time, banners, vec![]).1
+    }
+
+    fn setup() -> egui::Context {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::set_mode(theme::ThemeMode::Dark);
+        ctx.enable_accesskit();
+        ctx
+    }
+
+    fn node_named(
+        out: &egui::FullOutput,
+        label: &str,
+    ) -> Option<(
+        egui::accesskit::Role,
+        Option<egui::accesskit::Live>,
+        egui::accesskit::Rect,
+    )> {
+        let update = out.platform_output.accesskit_update.as_ref()?;
+        update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .map(|(_, n)| (n.role(), n.live(), n.bounds().unwrap_or_default()))
+    }
+
+    #[test]
+    fn a_toast_is_a_polite_status_region_in_the_accessibility_tree() {
+        use egui::accesskit::{Live, Role};
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Success, "Snapshot saved");
+        // The message is queued during the frame that drains it and drawn in the same frame.
+        let out = settle(&ctx, &mut host, 0.0, &[]);
+        let (role, live, _) = node_named(&out, "Snapshot saved").expect("the toast has a node");
+        assert_eq!(role, Role::Status);
+        assert_eq!(live, Some(Live::Polite));
+        // Its close button is a named, focusable button.
+        let (role, _, _) = node_named(&out, i18n::dismiss()).expect("the close button has a node");
+        assert_eq!(role, Role::Button);
+    }
+
+    #[test]
+    fn an_error_toast_is_an_assertive_alert() {
+        use egui::accesskit::{Live, Role};
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let out = settle(
+            &ctx,
+            &mut host,
+            0.0,
+            &[(ToastKind::Error, "Sign-in failed")],
+        );
+        let (role, live, _) = node_named(&out, "Sign-in failed").expect("the toast has a node");
+        assert_eq!(role, Role::Alert);
+        assert_eq!(live, Some(Live::Assertive));
+    }
+
+    #[test]
+    fn a_toast_sits_in_the_bottom_right_corner() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let out = settle(&ctx, &mut host, 0.0, &[(ToastKind::Info, "Hello")]);
+        // The close button is the right-most control of the toast.
+        let (_, _, b) = node_named(&out, i18n::dismiss()).expect("node");
+        assert!(
+            b.x1 > 800.0 - 40.0 && b.x1 <= 800.0 - 16.0,
+            "right edge {}",
+            b.x1
+        );
+        assert!(
+            b.y1 > 600.0 - 40.0 && b.y1 <= 600.0 - 16.0,
+            "bottom edge {}",
+            b.y1
+        );
+    }
+
+    #[test]
+    fn a_local_toast_goes_away_on_its_own_after_five_seconds_of_frame_time() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Info, "Copied");
+        let mut t = 0.0;
+        let (_, _out) = frame(&ctx, &mut host, t, &[], vec![]);
+        assert_eq!(host.queue().len(), 1);
+        // Frames a second apart (the step per frame is capped at one second).
+        for _ in 0..4 {
+            t += 1.0;
+            frame(&ctx, &mut host, t, &[], vec![]);
+        }
+        assert_eq!(host.queue().len(), 1, "4 s in");
+        t += 1.0;
+        frame(&ctx, &mut host, t, &[], vec![]);
+        assert!(host.queue().is_empty(), "5 s in");
+    }
+
+    #[test]
+    fn a_banner_toast_that_runs_out_is_reported_so_the_state_can_drop_it() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let banners = [(ToastKind::Warning, "Check the cable")];
+        let mut reported = Vec::new();
+        let mut t = 0.0;
+        for _ in 0..7 {
+            let (removed, _) = frame(&ctx, &mut host, t, &banners, vec![]);
+            reported.extend(removed);
+            t += 1.0;
+        }
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].text, "Check the cable");
+        assert!(reported[0].banner);
+    }
+
+    fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ]
+    }
+
+    #[test]
+    fn the_close_button_dismisses_a_banner_toast() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let banners = [(ToastKind::Error, "Quick action failed")];
+        let out = settle(&ctx, &mut host, 0.0, &banners);
+        let (_, _, b) = node_named(&out, i18n::dismiss()).expect("close button");
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let mut reported = Vec::new();
+        for (n, events) in click(at).into_iter().enumerate() {
+            let (removed, _) = frame(&ctx, &mut host, 0.1 * (n + 1) as f64, &banners, events);
+            reported.extend(removed);
+        }
+        assert_eq!(
+            reported.len(),
+            1,
+            "the click on the close button reaches it"
+        );
+        assert_eq!(reported[0].text, "Quick action failed");
+    }
+
+    #[test]
+    fn hovering_a_toast_pauses_its_countdown() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Info, "Hover me");
+        let out = settle(&ctx, &mut host, 0.0, &[]);
+        // The node of the region has no bounds; the close button sits inside the toast.
+        let (_, _, b) = node_named(&out, i18n::dismiss()).expect("node");
+        let over = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        frame(
+            &ctx,
+            &mut host,
+            0.1,
+            &[],
+            vec![egui::Event::PointerMoved(over)],
+        );
+        // A minute of frames with the pointer still on it: the toast stays.
+        let mut t = 0.1;
+        for _ in 0..60 {
+            t += 1.0;
+            frame(&ctx, &mut host, t, &[], vec![]);
+        }
+        assert_eq!(host.queue().len(), 1, "paused while hovered");
+        // The pointer leaves; five more seconds and it is gone.
+        frame(
+            &ctx,
+            &mut host,
+            t + 0.1,
+            &[],
+            vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))],
+        );
+        t += 0.1;
+        for _ in 0..6 {
+            t += 1.0;
+            frame(&ctx, &mut host, t, &[], vec![]);
+        }
+        assert!(host.queue().is_empty());
+    }
+
+    #[test]
+    fn tab_reaches_the_close_button_and_escape_closes_the_toast() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let banners = [(ToastKind::Error, "Stuck")];
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        settle(&ctx, &mut host, 0.0, &banners);
+        frame(
+            &ctx,
+            &mut host,
+            0.1,
+            &banners,
+            vec![key(egui::Key::Tab, true)],
+        );
+        frame(
+            &ctx,
+            &mut host,
+            0.2,
+            &banners,
+            vec![key(egui::Key::Tab, false)],
+        );
+        let (removed, _) = frame(
+            &ctx,
+            &mut host,
+            0.3,
+            &banners,
+            vec![key(egui::Key::Escape, true)],
+        );
+        assert_eq!(
+            removed.len(),
+            1,
+            "Escape on the focused close button closes it"
+        );
+    }
+}

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- In-app toasts (blueprint 6.6): messages such as **Snapshot saved**, **Video saved**, **Signed in** and **Copied** now appear as a stack in the bottom-right corner. They close on their own after 5 s, stay while the pointer is over them, have a close button and are announced to screen readers. Errors stay until closed. At most three show at once.
+
+### Changed
+- Buttons and field labels use Segoe UI Semibold (the 600 weight) when Windows has it. The font is read from your Windows fonts folder, not shipped with Peeper; without it the text looks as before.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed

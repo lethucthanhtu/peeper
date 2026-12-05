@@ -159,7 +159,7 @@ fn folder_field(
     ui.add_space(space::XS);
     let label = ui.label(
         RichText::new(label)
-            .font(theme::font(text::BODY))
+            .font(theme::font_semibold(text::BODY))
             .color(p.text),
     );
     ui.add_space(space::XS);

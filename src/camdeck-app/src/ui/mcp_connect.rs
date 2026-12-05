@@ -147,6 +147,13 @@ fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
     {
         ui.ctx().copy_text(body.to_owned());
         ui.data_mut(|d| d.insert_temp(copied_id(), index));
+        // The button label changes too, but a toast reaches a screen reader and shows after the
+        // pointer has left the button.
+        super::toast::notify(
+            ui.ctx(),
+            super::toast::ToastKind::Success,
+            i18n::t(Key::SettingsMcpCopied),
+        );
     }
 }
 

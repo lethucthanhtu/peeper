@@ -618,7 +618,7 @@ pub(super) fn on_login_step(
         Ok(LoginStep::Complete { .. }) => {
             maps.forget(bridge_id);
             n.send(Msg::CloseDialog);
-            n.banner(BannerKind::Info, i18n::login_done(bridge_id));
+            n.banner(BannerKind::Success, i18n::login_done(bridge_id));
         }
         Ok(_) => maps.forget(bridge_id),
         Err(e) => {
