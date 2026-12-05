@@ -612,12 +612,13 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
         return resp;
     }
     let pal = theme::palette();
+    let hover = hover_fade(ui, resp.id, resp.hovered());
     let p = ui.painter();
-    if resp.hovered() {
+    if hover > 0.0 {
         p.rect_filled(
             rect,
             egui::CornerRadius::same(radius::CONTROL),
-            pal.bg_hover,
+            pal.bg_hover.gamma_multiply(hover),
         );
     }
     let cy = rect.center().y;
@@ -665,6 +666,15 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
     );
     theme::paint_focus_ring(ui, &resp, radius::CONTROL);
     resp
+}
+
+/// How long a list row's hover tint takes to fade in or out (Beeper uses 0.1 s).
+const HOVER_FADE_SECS: f32 = 0.1;
+
+/// The strength of a row's hover tint, 0 to 1, eased over [`HOVER_FADE_SECS`].
+fn hover_fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
+    ui.ctx()
+        .animate_bool_with_time(id.with("hover"), hovered, HOVER_FADE_SECS)
 }
 
 /// Where a group header's count starts: right after the name and a small gap.
@@ -716,15 +726,18 @@ fn camera_row(
     let pal = theme::palette();
     let p = ui.painter();
     let r = egui::CornerRadius::same(radius::CONTROL);
+    // The hover tint fades in over HOVER_FADE_SECS, as Beeper's list rows do, instead of snapping.
+    let hover = hover_fade(ui, resp.id, resp.hovered());
     if selected {
         p.rect_filled(rect, r, pal.accent_soft);
+        // The bar sits inside the rounded row, so the corner never cuts it.
         p.rect_filled(
-            egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 12.0), egui::vec2(3.0, 22.0)),
+            egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 12.0), egui::vec2(3.0, 22.0)),
             1,
             pal.accent,
         );
-    } else if resp.hovered() {
-        p.rect_filled(rect, r, pal.bg_hover);
+    } else if hover > 0.0 {
+        p.rect_filled(rect, r, pal.bg_hover.gamma_multiply(hover));
     }
     if resp.has_focus() {
         p.rect_stroke(
@@ -2353,5 +2366,19 @@ pub(crate) mod tests {
             "an idle rail, list and header must not schedule frames"
         );
         assert!(got.borrow().is_empty(), "idle frames send nothing");
+    }
+
+    #[test]
+    fn the_hover_tint_starts_at_zero_and_stays_within_the_unit_range() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut seen = Vec::new();
+        for hovered in [false, true, true, false] {
+            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                seen.push(hover_fade(ui, ui.scope_id(), hovered));
+            });
+        }
+        assert_eq!(seen[0], 0.0, "a row that was never hovered has no tint");
+        assert!(seen.iter().all(|v| (0.0..=1.0).contains(v)), "{seen:?}");
     }
 }
