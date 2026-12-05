@@ -94,6 +94,9 @@ pub enum State {
         retry_at: Instant,
     },
     ProviderUnavailable,
+    /// The provider or its cloud says the camera itself is offline: no retries until the device
+    /// list reports it online again or the user retries.
+    DeviceOffline,
     DeviceLost,
     Paused,
     Closed,
@@ -109,6 +112,7 @@ pub enum StateKind {
     AuthFailed,
     SecretStoreUnavailable,
     ProviderUnavailable,
+    DeviceOffline,
     DeviceLost,
     Paused,
     Closed,
@@ -124,6 +128,7 @@ impl State {
             State::AuthFailed => StateKind::AuthFailed,
             State::SecretStoreUnavailable { .. } => StateKind::SecretStoreUnavailable,
             State::ProviderUnavailable => StateKind::ProviderUnavailable,
+            State::DeviceOffline => StateKind::DeviceOffline,
             State::DeviceLost => StateKind::DeviceLost,
             State::Paused => StateKind::Paused,
             State::Closed => StateKind::Closed,
@@ -145,6 +150,10 @@ pub enum Event {
     ExpiresSoon,
     ProviderDown,
     ProviderUp,
+    /// The provider reports the camera offline: stop retrying until [`Event::DeviceOnline`].
+    DeviceOffline,
+    /// The provider reports the camera online again: reopen now.
+    DeviceOnline,
     GpuLost,
     GpuRestored,
     Hidden,
@@ -153,6 +162,18 @@ pub enum Event {
     Resume,
     Close,
     Tick,
+}
+
+impl Event {
+    /// A failure that a tile retries on a timer; when the provider says the camera is offline,
+    /// the runner turns it into [`Event::DeviceOffline`] instead.
+    pub fn is_retryable_failure(&self) -> bool {
+        match self {
+            Event::OpenErr(e) => Reason::of(e).is_some(),
+            Event::Stall | Event::StreamEnded(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// User-facing hints the tile shows next to its state.
@@ -164,6 +185,8 @@ pub enum Hint {
     EnterPassword,
     SecretStoreUnavailable,
     ProviderUnavailable,
+    /// The provider says the camera is offline; the tile waits instead of retrying.
+    DeviceOffline,
     /// The provider cannot stream live video at all (e.g. a cloud bridge without remote live).
     LiveNotSupported,
     FfmpegMissing,
@@ -372,6 +395,20 @@ impl Machine {
             _ => {}
         }
 
+        // A camera the provider reports offline is not retried on a timer. Only the states that
+        // can fail or sit in backoff take it; a live tile ends by its own stream failure.
+        if ev == Event::DeviceOffline
+            && matches!(
+                state,
+                State::Opening { .. }
+                    | State::Live { .. }
+                    | State::Refreshing { .. }
+                    | State::Reconnecting { .. }
+            )
+        {
+            return self.device_offline(&state, now);
+        }
+
         match state {
             State::Opening { .. } => match ev {
                 Event::OpenErr(e) => self.fail(&e, false, now, rnd),
@@ -499,6 +536,11 @@ impl Machine {
                 Event::Close => (State::Closed, vec![Action::CloseSession]),
                 _ => (state, vec![]),
             },
+            State::DeviceOffline => match ev {
+                Event::DeviceOnline | Event::UserRetry | Event::Resume => self.retry(now),
+                Event::Close => (State::Closed, vec![Action::CloseSession]),
+                _ => (state, vec![]),
+            },
             State::AuthFailed => match ev {
                 Event::UserRetry => self.retry(now),
                 Event::Close => (State::Closed, vec![]),
@@ -585,6 +627,23 @@ impl Machine {
         self.clear_streak();
         self.lived = false;
         self.open(now)
+    }
+
+    /// The provider says the camera is offline: close what is open, say so and wait.
+    fn device_offline(&mut self, from: &State, now: Instant) -> (State, Vec<Action>) {
+        let mut actions = vec![];
+        match from {
+            State::Refreshing { healthy_since, .. } => {
+                self.leave_live(*healthy_since, now);
+                actions.push(Action::AbortRefresh);
+            }
+            State::Live { healthy_since, .. } => self.leave_live(*healthy_since, now),
+            _ => {}
+        }
+        self.clear_streak();
+        actions.push(Action::CloseSession);
+        actions.push(Action::ShowHint(Hint::DeviceOffline));
+        (State::DeviceOffline, actions)
     }
 
     fn clear_streak(&mut self) {
@@ -773,6 +832,7 @@ mod tests {
                 retry_at: t0 + SECRET_RETRY,
             },
             State::ProviderUnavailable,
+            State::DeviceOffline,
             State::DeviceLost,
             State::Paused,
             State::Closed,
@@ -790,6 +850,8 @@ mod tests {
             Event::ExpiresSoon,
             Event::ProviderDown,
             Event::ProviderUp,
+            Event::DeviceOffline,
+            Event::DeviceOnline,
             Event::GpuLost,
             Event::GpuRestored,
             Event::Hidden,
@@ -812,6 +874,8 @@ mod tests {
             Event::ExpiresSoon => "ExpiresSoon",
             Event::ProviderDown => "ProviderDown",
             Event::ProviderUp => "ProviderUp",
+            Event::DeviceOffline => "DeviceOffline",
+            Event::DeviceOnline => "DeviceOnline",
             Event::GpuLost => "GpuLost",
             Event::GpuRestored => "GpuRestored",
             Event::Hidden => "Hidden",
@@ -845,7 +909,42 @@ mod tests {
         let pu = ShowHint(Hint::ProviderUnavailable);
         let offline = ShowHint(Hint::Retrying(Reason::Offline));
         let broke = ShowHint(Hint::Retrying(Reason::Stream));
+        let off = State::DeviceOffline;
+        let gone = ShowHint(Hint::DeviceOffline);
         vec![
+            (
+                K::Opening,
+                "DeviceOffline",
+                off.clone(),
+                vec![CloseSession, gone.clone()],
+            ),
+            (
+                K::Live,
+                "DeviceOffline",
+                off.clone(),
+                vec![CloseSession, gone.clone()],
+            ),
+            (
+                K::Refreshing,
+                "DeviceOffline",
+                off.clone(),
+                vec![AbortRefresh, CloseSession, gone.clone()],
+            ),
+            (
+                K::Reconnecting,
+                "DeviceOffline",
+                off.clone(),
+                vec![CloseSession, gone.clone()],
+            ),
+            (
+                K::DeviceOffline,
+                "DeviceOnline",
+                opening.clone(),
+                vec![Open],
+            ),
+            (K::DeviceOffline, "UserRetry", opening.clone(), vec![Open]),
+            (K::DeviceOffline, "Resume", opening.clone(), vec![Open]),
+            (K::DeviceOffline, "Close", State::Closed, vec![CloseSession]),
             (
                 K::Opening,
                 "OpenErr",
@@ -1042,6 +1141,52 @@ mod tests {
             since: t,
             healthy_since: t,
         }
+    }
+
+    #[test]
+    fn a_device_offline_tile_schedules_no_retry_and_ignores_ticks() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        let (s, a) = mc.next(State::Opening { since: t0 }, Event::DeviceOffline, t0, 0.5);
+        assert_eq!(s, State::DeviceOffline);
+        assert!(!a.iter().any(|x| matches!(x, ScheduleTick(_))));
+        // However late a stale tick arrives, it does not reopen.
+        let (s, a) = mc.next(s, Event::Tick, t0 + secs(3600), 0.5);
+        assert_eq!(s, State::DeviceOffline);
+        assert!(a.is_empty());
+    }
+
+    #[test]
+    fn device_online_after_offline_restarts_the_backoff() {
+        let t0 = Instant::now();
+        let mut mc = m();
+        // Run the schedule up so that a leftover backoff would show.
+        let mut st = State::Opening { since: t0 };
+        for _ in 0..4 {
+            let _ = mc.next(st, Event::OpenErr(Error::Offline { device: None }), t0, 0.5);
+            st = State::Opening { since: t0 };
+        }
+        let (s, _) = mc.next(st, Event::DeviceOffline, t0, 0.5);
+        let (s, a) = mc.next(s, Event::DeviceOnline, t0, 0.5);
+        assert_eq!(s, State::Opening { since: t0 });
+        assert_eq!(a, vec![Open]);
+        let (_, a) = mc.next(s, Event::OpenErr(Error::Offline { device: None }), t0, 0.5);
+        assert!(a.contains(&ScheduleTick(t0 + S)), "{a:?}");
+        assert!(
+            a.contains(&ShowHint(Hint::Retrying(Reason::Offline))),
+            "{a:?}"
+        );
+    }
+
+    #[test]
+    fn only_timer_retried_failures_can_become_device_offline() {
+        assert!(Event::OpenErr(Error::Offline { device: None }).is_retryable_failure());
+        assert!(Event::OpenErr(Error::Timeout).is_retryable_failure());
+        assert!(Event::Stall.is_retryable_failure());
+        assert!(Event::StreamEnded(Some(Reason::Offline)).is_retryable_failure());
+        assert!(!Event::OpenErr(Error::Auth { user_action: true }).is_retryable_failure());
+        assert!(!Event::OpenErr(Error::Media(MediaError::InvalidData)).is_retryable_failure());
+        assert!(!Event::Tick.is_retryable_failure());
     }
 
     #[test]

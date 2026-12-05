@@ -52,6 +52,18 @@ the wait.
    helper after 0.5, 1 and 2 s, and ends the stream when it fails more than that within a
    minute or the cloud answers with a final code. That fast path hides short glitches; when
    it gives up, the tile's schedule above takes over.
+10. **A camera the provider lists offline is not retried.** When a retryable failure
+    (offline, timeout, stall, stream ended) arrives and `SourceOpener::device_online` says
+    `Some(false)`, the tile enters `State::DeviceOffline`: it closes the session, shows the
+    "Camera offline" card with **Retry**, and schedules nothing. It restarts when the device
+    list reports the camera online again (`DevicesChanged` / `DeviceUpdated`, the EZVIZ bridge
+    polls every 120 s), or on Retry or Resume, with the backoff reset. `None` (a LAN camera,
+    an unlisted device, a slow or failed list call) keeps the schedule above. A listed-offline
+    camera also skips the waking grace of ADR-0028, since the cloud already says it is off.
+    A `DeviceOffline` tile that asks the list and gets no answer (`None`: a failed or slow
+    call, or the camera missing from the list) asks again after about a minute (45 to 75 s),
+    until the list answers; a bridge that comes back (`ProviderUp`) is asked at once. Without
+    this a tile would wait for Retry after one unlucky answer.
 
 ## Consequences
 

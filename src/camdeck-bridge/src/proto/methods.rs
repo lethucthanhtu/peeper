@@ -1407,6 +1407,11 @@ pub struct SettingResult {
     pub key: SettingKey,
     /// The value now in effect.
     pub value: SettingValue,
+    /// The change was made, but the bridge could not confirm how the camera reads what it
+    /// wrote (an area layout no camera has confirmed yet). A UI may show a non-blocking hint.
+    /// Absent means confirmed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unverified: bool,
 }
 
 #[cfg(test)]
@@ -1524,6 +1529,15 @@ mod tests {
         assert_eq!(p.value.value_type(), p.key.value_type());
         let s: SettingResult = serde_json::from_str(r#"{"key":"privacy","value":true}"#).unwrap();
         assert_eq!(s.value, SettingValue::Switch(true));
+        assert!(!s.unverified, "absent means confirmed");
+        assert_eq!(
+            serde_json::to_value(&s).unwrap(),
+            serde_json::json!({"key":"privacy","value":true}),
+            "a confirmed result keeps the 1.2 wire shape"
+        );
+        let u: SettingResult =
+            serde_json::from_str(r#"{"key":"privacy","value":true,"unverified":true}"#).unwrap();
+        assert!(u.unverified);
         let m: SettingResult =
             serde_json::from_str(r#"{"key":"nightVision","value":"auto"}"#).unwrap();
         assert_eq!(m.value, SettingValue::Mode("auto".into()));

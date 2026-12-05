@@ -757,6 +757,10 @@ impl BridgeDevice {
             value,
         };
         let r: SettingResult = self.call(m::SETTINGS_SET, params).await?;
+        if r.unverified {
+            // The bridge could not check the way it wrote the value; the key is all it says.
+            tracing::warn!(key = ?r.key, "setting written but not verified by the bridge");
+        }
         Ok(r.value)
     }
 

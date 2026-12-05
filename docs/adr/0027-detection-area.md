@@ -74,3 +74,12 @@ that; the quote handling stays because it is harmless, but it is not the fix.
 **To confirm.** On a build with this change, the owner opens **More** -> **Show detection area**
 once and sends the `motion area reply` line from `logs/bridge-ezviz.log`. The line holds
 counts only, and they name the failing check.
+
+**Update: base64 area.** That line came back with `areaType:string`, `areaLen:96`,
+`areaChars:other` and a 22 x 18 grid: 96 base64 characters are 72 bytes, 18 rows of one
+4-byte word. The parser now reads that form beside the decimal one (`AreaEncoding`), and a
+write sends the form the read found. The byte and bit order are not confirmed, so the reader
+accepts the one layout that fits the grid and refuses a reply two layouts read differently
+(`area:notMasks`), in keeping with "still fail closed". The log line gains `packedBytes`
+and `packing` for such an area, so the next log settles the order. The canonical restore is in
+the form the camera used.

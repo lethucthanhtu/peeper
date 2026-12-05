@@ -217,6 +217,13 @@ pub trait SourceOpener: Send + Sync {
     fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>>;
     /// Best effort; errors are logged by the implementor.
     fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()>;
+
+    /// Whether the provider currently lists the camera as online. `None` when it cannot say
+    /// (a LAN camera has no such status). A tile does not retry a camera that is `Some(false)`
+    /// on a timer; it waits for the list to say `Some(true)` or for the user to retry.
+    fn device_online(&self) -> BoxFuture<'_, Option<bool>> {
+        Box::pin(async { None })
+    }
 }
 
 /// Continuous PTZ velocity, each axis in `-1.0..=1.0`.

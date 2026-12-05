@@ -1769,6 +1769,10 @@
           "$ref": "#/$defs/SettingKey",
           "description": "The setting."
         },
+        "unverified": {
+          "description": "The change was made, but the bridge could not confirm how the camera reads what it\nwrote (an area layout no camera has confirmed yet). A UI may show a non-blocking hint.\nAbsent means confirmed.",
+          "type": "boolean"
+        },
         "value": {
           "$ref": "#/$defs/SettingValue",
           "description": "The value now in effect."

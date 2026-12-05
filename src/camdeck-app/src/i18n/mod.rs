@@ -115,6 +115,7 @@ define_keys! {
     TileReasonOffline,
     TileWaking,
     TileWakingDetail,
+    TileDeviceOfflineDetail,
     TileReasonCloud,
     TileReasonStream,
     TileReasonKicked,
@@ -490,6 +491,14 @@ define_keys! {
     SettingsMcpControl,
     SettingsMcpControlHint,
     SettingsMcpConnected,
+    SettingsMcpConnectTitle,
+    SettingsMcpConnectHint,
+    SettingsMcpProgram,
+    SettingsMcpClaudeCode,
+    SettingsMcpClaudeDesktop,
+    SettingsMcpGeneric,
+    SettingsMcpCopy,
+    SettingsMcpCopied,
     McpEcoStopped,
     SettingsDecode,
     SettingsDecodeAuto,
@@ -911,6 +920,7 @@ pub fn tile_text_in(lang: Lang, view: &TileView) -> &'static str {
         Some(Hint::SecretStoreUnavailable) => return tr(lang, Key::TileHintSecretStoreUnavailable),
         Some(Hint::ProviderUnavailable) => return tr(lang, Key::TileHintProviderUnavailable),
         Some(Hint::LiveNotSupported) => return tr(lang, Key::TileHintLiveNotSupported),
+        Some(Hint::DeviceOffline) => return tr(lang, Key::TileReasonOffline),
         // A failure reason only speaks while the tile is still trying to connect.
         Some(Hint::Retrying(r)) if trying(view.state) => return reason_in(lang, r),
         Some(Hint::Unreachable(_)) if view.state == StateKind::Reconnecting => {
@@ -929,6 +939,7 @@ pub fn tile_text_in(lang: Lang, view: &TileView) -> &'static str {
         StateKind::SecretStoreUnavailable => tr(lang, Key::TileHintSecretStoreUnavailable),
         StateKind::ProviderUnavailable => tr(lang, Key::TileHintProviderUnavailable),
         StateKind::Paused => tr(lang, Key::TileStatePaused),
+        StateKind::DeviceOffline => tr(lang, Key::TileReasonOffline),
         StateKind::Closed => tr(lang, Key::TileStateClosed),
     }
 }

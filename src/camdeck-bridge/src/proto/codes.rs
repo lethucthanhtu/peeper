@@ -33,7 +33,8 @@ pub enum AreaReadIssue {
     NoGrid,
     /// The width or height is missing, not a number or outside the supported range.
     GridSize,
-    /// The area is not a list of decimal row masks.
+    /// The area is neither a list of decimal row masks nor base64 row words, or two byte
+    /// orders read its base64 words into different rows.
     NotMasks,
     /// The number of row masks differs from the height.
     MaskCount,
@@ -99,7 +100,7 @@ impl std::fmt::Display for AreaReadIssue {
         f.write_str(match self {
             Self::NoGrid => "the reply holds no area grid",
             Self::GridSize => "the grid size is missing or out of range",
-            Self::NotMasks => "the area is not a list of decimal row masks",
+            Self::NotMasks => "the area is not a list of row masks the bridge can read",
             Self::MaskCount => "the number of row masks differs from the grid height",
             Self::MaskTooWide => "a row mask is wider than the grid",
         })

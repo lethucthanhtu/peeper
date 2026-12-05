@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
-use camdeck_bridge_ezviz::api::{ApiError, CloudApi, CloudNightVision, CloudSwitch, Session};
+use camdeck_bridge_ezviz::api::{
+    ApiError, AreaEncoding, CloudApi, CloudNightVision, CloudSwitch, Packing, Session,
+};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, body_string, header, method, path, query_param};
@@ -1007,6 +1009,61 @@ async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
         api.set_motion_area(&s, "FAKE0001", "1,2,3").await,
         Err(ApiError::DeviceOffline)
     ));
+}
+
+/// Newer cameras answer the area as base64 of one 4-byte word per row, and take it back the
+/// same way. Synthetic 4 x 2 grid: rows 3 and 5, little-endian, right-aligned.
+#[tokio::test]
+async fn a_base64_motion_area_is_read_and_written_in_the_same_form() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/device/queryMotionDetectArea"))
+        .respond_with(reply(json!({
+            "resultCode": "0",
+            "data": {"width": 4, "height": 2, "area": "AwAAAAUAAAA="}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/device/configMotionDetectArea"))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_string(
+            "subSerial=FAKE0001&channelNo=1&area=AwAAAAUAAAA%3D",
+        ))
+        .respond_with(reply(json!({"resultCode": "0"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let area = api.motion_area(&s, "FAKE0001").await.unwrap();
+    assert_eq!(
+        (area.width, area.height, area.rows.clone()),
+        (4, 2, vec![3, 5])
+    );
+    assert_eq!(
+        area.encoding,
+        AreaEncoding::Packed(Packing {
+            little_endian: true,
+            left_aligned: false
+        })
+    );
+    api.set_motion_area(&s, "FAKE0001", "AwAAAAUAAAA=")
+        .await
+        .unwrap();
+    server.verify().await;
+
+    // Text that is neither form is still refused before the network.
+    server.reset().await;
+    for bad in ["AwAAAAUAAAA", "Aw AA", "AwAA,AUAA"] {
+        assert!(matches!(
+            api.set_motion_area(&s, "FAKE0001", bad).await,
+            Err(ApiError::Protocol(_))
+        ));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

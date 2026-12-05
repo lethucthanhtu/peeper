@@ -790,6 +790,7 @@ fn camera_info(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> Camer
             Some(StateKind::AuthFailed | StateKind::SecretStoreUnavailable) => "sign_in_needed",
             Some(StateKind::ProviderUnavailable | StateKind::DeviceLost) => "unavailable",
             Some(StateKind::Paused) => "paused",
+            Some(StateKind::DeviceOffline) => "offline",
             Some(StateKind::Closed) | None => "stopped",
         }
         .to_owned(),
@@ -978,6 +979,18 @@ mod tests {
         let json = serde_json::to_string(&cameras).unwrap();
         assert!(!json.contains("SERIAL-0001"), "{json}");
         assert!(!json.contains("192.0.2.10"), "{json}");
+    }
+
+    #[test]
+    fn a_camera_the_cloud_lists_offline_is_reported_offline_not_stopped() {
+        let mut st = state();
+        live(&mut st);
+        st.tiles.get_mut(&dev()).unwrap().state = StateKind::DeviceOffline;
+        let Plan::Now(Ok(Reply::Cameras { cameras })) = plan(&st, &no_ptz(), Call::ListCameras)
+        else {
+            panic!("expected cameras");
+        };
+        assert_eq!(cameras[0].state, "offline");
     }
 
     #[test]

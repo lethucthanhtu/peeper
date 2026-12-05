@@ -335,6 +335,105 @@ pub struct CloudArea {
     pub height: u8,
     /// One mask per row, top row first.
     pub rows: Vec<u32>,
+    /// How the camera wrote `area`; a write uses the same form.
+    pub encoding: AreaEncoding,
+    /// A packed area was read with a layout nothing else could explain: the area is not
+    /// empty and exactly one [`Packing`] fits it. False for a decimal area (it has no layout)
+    /// and for a packed one that fits several layouts, such as an empty area, where
+    /// `encoding` is only the most likely layout.
+    pub packing_confirmed: bool,
+}
+
+/// The text form of the `area` field of the legacy motion area calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AreaEncoding {
+    /// Decimal row masks separated by commas (`"15,0,9"`).
+    #[default]
+    Decimal,
+    /// Base64 of one 4-byte word per row, laid out as the [`Packing`] says.
+    Packed(Packing),
+}
+
+/// The layout of one 4-byte row word in a [`AreaEncoding::Packed`] area. The byte and bit
+/// order are not confirmed against a camera (`docs/recon/detection-area.md`), so a reader
+/// accepts the one layout that fits the reply and refuses a reply that two layouts read
+/// differently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Packing {
+    /// The least significant byte comes first.
+    pub little_endian: bool,
+    /// The row is shifted up so that the left column is bit 31, not bit `width - 1`.
+    pub left_aligned: bool,
+}
+
+impl Packing {
+    /// Every layout, most likely first (the decimal form is the same word, as text).
+    pub const ALL: [Self; 4] = [
+        Self {
+            little_endian: true,
+            left_aligned: false,
+        },
+        Self {
+            little_endian: false,
+            left_aligned: false,
+        },
+        Self {
+            little_endian: false,
+            left_aligned: true,
+        },
+        Self {
+            little_endian: true,
+            left_aligned: true,
+        },
+    ];
+
+    /// A short name for the diagnostic log.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match (self.little_endian, self.left_aligned) {
+            (true, false) => "le-right",
+            (false, false) => "be-right",
+            (false, true) => "be-left",
+            (true, true) => "le-left",
+        }
+    }
+
+    /// The row mask in `word`, or `None` when it has a cell outside the `width` columns.
+    #[must_use]
+    pub fn unpack(self, word: [u8; 4], width: u8) -> Option<u32> {
+        let raw = if self.little_endian {
+            u32::from_le_bytes(word)
+        } else {
+            u32::from_be_bytes(word)
+        };
+        let width = u32::from(width);
+        if !(1..=32).contains(&width) {
+            return None;
+        }
+        let shift = 32 - width;
+        let raw = u64::from(raw);
+        if self.left_aligned {
+            (raw & ((1 << shift) - 1) == 0)
+                .then(|| u32::try_from(raw >> shift).ok())
+                .flatten()
+        } else {
+            (raw >> width == 0)
+                .then(|| u32::try_from(raw).ok())
+                .flatten()
+        }
+    }
+
+    /// The word for a row mask of at most `width` bits (the inverse of [`Self::unpack`]).
+    #[must_use]
+    pub fn pack(self, row: u32, width: u8) -> [u8; 4] {
+        let shift = 32u32.saturating_sub(u32::from(width)).min(31);
+        let raw = if self.left_aligned { row << shift } else { row };
+        if self.little_endian {
+            raw.to_le_bytes()
+        } else {
+            raw.to_be_bytes()
+        }
+    }
 }
 
 /// A PTZ direction the cloud understands.
