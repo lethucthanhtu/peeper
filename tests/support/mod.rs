@@ -4,6 +4,30 @@
 pub mod mediamtx;
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+/// Polls `cond` every `step` on a Tokio runtime until it returns `true` or `within` elapses.
+pub async fn poll_until(within: Duration, step: Duration, mut cond: impl FnMut() -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        if cond() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(step).await;
+    }
+}
+
+/// Polls `cond` every `step` on a Tokio runtime until it returns `true`, panicking with `what`
+/// if `within` elapses.
+pub async fn wait_until(what: &str, within: Duration, step: Duration, cond: impl FnMut() -> bool) {
+    assert!(
+        poll_until(within, step, cond).await,
+        "{what} not within {within:?}"
+    );
+}
 
 /// Returns `$CAMDECK_TOOLS/<name>` when that folder exists.
 pub fn tool(name: &str) -> Option<PathBuf> {

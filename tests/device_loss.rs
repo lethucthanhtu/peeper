@@ -1,25 +1,19 @@
 //! Integration tests: device_loss.
 //!
 //! GPU device loss while a tile decodes on the hardware path: the tile shows `DeviceLost`
-//! and is live again within 5 s of it, and no D3D11 objects leak. Needs the `fault-injection`
-//! feature of this crate (`--features fault-injection`), a hardware D3D11 adapter and
-//! MediaMTX; otherwise it prints `SKIPPED` and passes. The leak check also needs the D3D11
-//! debug layer (Windows optional feature "Graphics Tools") and is skipped without it.
+//! and is live again within 5 s of it, and no D3D11 objects leak. Compiled only with the
+//! `fault-injection` feature of this crate (`--features fault-injection`); needs a hardware
+//! D3D11 adapter and MediaMTX (otherwise prints `SKIPPED` and passes). The leak check also
+//! needs the D3D11 debug layer (Windows optional feature "Graphics Tools") and is skipped
+//! without it.
 //!
 //! The decoder reports each hardware frame through `d3d::fault_tick()`; the factory from
 //! `D3d11Factory::with_fault_after` makes the first device fail after that many frames.
 #![forbid(unsafe_code)]
+#![cfg(feature = "fault-injection")]
 
-#[cfg(not(feature = "fault-injection"))]
-#[test]
-fn device_lost_recovers_live_within_5s() {
-    println!("SKIPPED: build camdeck-tests with --features fault-injection");
-}
-
-#[cfg(feature = "fault-injection")]
 mod support;
 
-#[cfg(feature = "fault-injection")]
 mod fault {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -173,11 +167,13 @@ mod fault {
         // A loss from `Live` resumes the decoder on the new device, same provider session.
         assert_eq!(back.path, Some(DecodePath::Hw), "recovered on the hw path");
         let _ = slot.take();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while slot.take().is_none() {
-            assert!(Instant::now() < deadline, "no frame after recovery");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::support::wait_until(
+            "frame after recovery",
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || slot.take().is_some(),
+        )
+        .await;
         assert_eq!(opener.opens.load(Ordering::SeqCst), 1, "no provider reopen");
         assert!(fault_frames() >= FRAMES, "the decoder reported its frames");
 
@@ -195,12 +191,12 @@ mod fault {
             return;
         };
         // FFmpeg and the recovery task release their references shortly after the runner.
-        let deadline = Instant::now() + Duration::from_secs(5);
         let mut after = live_object_count();
-        while after != Some(before) && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        crate::support::poll_until(Duration::from_secs(5), Duration::from_millis(100), || {
             after = live_object_count();
-        }
+            after == Some(before)
+        })
+        .await;
         assert_eq!(after, Some(before), "live D3D11 objects before vs after");
     }
 }

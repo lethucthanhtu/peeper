@@ -278,15 +278,8 @@ impl Rig {
 }
 
 /// Polls `f` until it is true or `WAIT` passes.
-async fn eventually(mut f: impl FnMut() -> bool) -> bool {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while tokio::time::Instant::now() < deadline {
-        if f() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    f()
+async fn eventually(f: impl FnMut() -> bool) -> bool {
+    support::poll_until(WAIT, Duration::from_millis(20), f).await
 }
 
 // ---- Tests ------------------------------------------------------------------------------
