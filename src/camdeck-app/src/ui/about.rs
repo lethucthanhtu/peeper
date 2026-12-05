@@ -244,7 +244,7 @@ fn action_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
             {
                 msgs.push(Msg::CheckForUpdates);
             }
-            if icon_link(ui, notices_label).clicked() {
+            if icon_link(ui, NOTICES_ICON, notices_label).clicked() {
                 msgs.push(Msg::OpenNotices);
             }
         },
@@ -265,7 +265,7 @@ fn action_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         egui::vec2(license_w.min(ui.available_width()), 22.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            if icon_link(ui, license_label).clicked() {
+            if icon_link(ui, LICENCE_ICON, license_label).clicked() {
                 ui.ctx()
                     .open_url(egui::OpenUrl::new_tab(LICENSE_URL.to_owned()));
             }
@@ -273,7 +273,12 @@ fn action_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     );
 }
 
-fn icon_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
+/// "Third-party notices" opens a local file: an info glyph.
+const NOTICES_ICON: Icon = Icon::Info;
+/// "Licences" opens the licence page on the web: the link glyph.
+const LICENCE_ICON: Icon = Icon::Link;
+
+fn icon_link(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     let p = theme::palette();
     let galley =
         ui.painter()
@@ -294,7 +299,7 @@ fn icon_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
             egui::pos2(rect.left() + 7.0, rect.center().y),
             egui::vec2(13.0, 13.0),
         );
-        icons::paint(ui.painter(), ic_rect, Icon::Link, fg);
+        icons::paint(ui.painter(), ic_rect, icon, fg);
         let text_pos = egui::pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(text_pos, galley, fg);
         if resp.hovered() {
@@ -537,6 +542,11 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notices_and_licence_links_use_different_glyphs() {
+        assert_ne!(NOTICES_ICON, LICENCE_ICON);
+    }
 
     #[test]
     fn the_credit_links_are_the_ones_the_owner_gave() {

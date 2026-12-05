@@ -1065,12 +1065,7 @@ pub fn toggle_switch(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui
 pub fn section_heading(ui: &mut egui::Ui, title: &str) {
     let p = palette();
     let (size, color) = section_heading_style(p);
-    ui.label(
-        RichText::new(title)
-            .font(font(size))
-            .color(color)
-            .strong(),
-    );
+    ui.label(RichText::new(title).font(font(size)).color(color).strong());
     ui.add_space(space::XS);
 }
 
@@ -1099,6 +1094,24 @@ pub const ERROR_NOTICE_MARGIN: Margin = Margin::symmetric(12, 10);
 
 /// The corner radius of the focus ring round a dialog footer button: the button's own radius.
 pub const DIALOG_ACTION_RING: u8 = radius::CONTROL;
+
+/// A horizontal fade over `rect` from clear to `bg`, solid on the right when `solid_right`
+/// (else on the left): the "more this way" edge of a clipped strip.
+pub fn paint_edge_fade(painter: &egui::Painter, rect: egui::Rect, bg: Color32, solid_right: bool) {
+    let (lc, rc) = if solid_right {
+        (Color32::TRANSPARENT, bg)
+    } else {
+        (bg, Color32::TRANSPARENT)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), lc);
+    mesh.colored_vertex(rect.right_top(), rc);
+    mesh.colored_vertex(rect.right_bottom(), rc);
+    mesh.colored_vertex(rect.left_bottom(), lc);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
 
 /// The 3 px `accent` bar at the left of a selected list row (camera list, settings nav): 22
 /// high, centred, 4 px in from the edge so the rounded corner never cuts it.

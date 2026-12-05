@@ -1,6 +1,8 @@
 //! Header of the playback screen, after the Hearth mockup's playback dialog bar
-//! (`docs/design/redesign/a-hearth.html`, `.pop .ph`): back, camera name, the day picker, the
-//! SD/cloud source chips and close, on one 52-point row.
+//! (`docs/design/redesign/a-hearth.html`, `.pop .ph`): camera name, the day picker, the
+//! SD/cloud source chips and close, on one 52-point row. Close is the header's only way
+//! back to live (the title bar's Playback toggle is the other); a back chevron beside it
+//! did the same thing twice (inspection item 15).
 //!
 //! The header takes plain inputs and returns [`HeaderAction`]s, so the screen that owns the
 //! timeline and the player decides what each action does. [`HeaderAction::msg`] maps the
@@ -53,8 +55,6 @@ pub struct HeaderInput<'a> {
 /// What the user did in the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeaderAction {
-    /// The back chevron: return to live.
-    Back,
     /// The close button (the caller also maps Esc to this).
     Close,
     /// Show another day; `day_start_unix` is its local midnight.
@@ -70,7 +70,7 @@ impl HeaderAction {
     /// The existing message for this action. `Source` has none yet: the caller wires it.
     pub fn msg(self) -> Option<Msg> {
         match self {
-            Self::Back | Self::Close => Some(Msg::ClosePlayback),
+            Self::Close => Some(Msg::ClosePlayback),
             Self::SelectDay {
                 day,
                 day_start_unix,
@@ -102,7 +102,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
             rect.bottom() - 0.5,
             Stroke::new(1.0, p.border),
         );
-        // Mockup padding: 0 8px 0 16px; the back chevron sits in the left padding.
+        // Mockup padding: 0 8px 0 16px.
         let inner = Rect::from_min_max(
             Pos2::new(rect.left() + space::SM, rect.top()),
             Pos2::new(rect.right() - space::SM, rect.bottom() - 1.0),
@@ -142,16 +142,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
             |ui| {
                 ui.set_clip_rect(left.intersect(ui.clip_rect()));
                 ui.spacing_mut().item_spacing.x = space::SM;
-                let back = icons::button(
-                    ui,
-                    Icon::ChevronLeft,
-                    i18n::playback_back_to_live(),
-                    true,
-                    false,
-                );
-                if back.clicked() {
-                    actions.push(HeaderAction::Back);
-                }
+                ui.add_space(space::SM);
                 icons::glyph(ui, Icon::Playback, 16.0, p.accent);
                 let title = if compact {
                     input.camera.to_owned()
@@ -459,20 +450,19 @@ mod tests {
     }
 
     #[test]
-    fn header_shows_back_title_picker_chips_and_close_in_that_order() {
+    fn header_shows_title_picker_chips_and_close_in_that_order() {
         let (actions, nodes) = render(&input((2026, 3, 9), Source::Sd, true, true), 1280.0, None);
         assert!(actions.is_empty());
-        let back = node(&nodes, i18n::playback_back_to_live()).1;
         let prev = node(&nodes, i18n::playback_prev_day()).1;
         let next = node(&nodes, i18n::playback_next_day()).1;
         let today = node(&nodes, i18n::playback_today()).1;
         let sd = node(&nodes, &sd_label()).1;
         let cloud = node(&nodes, &cloud_label()).1;
         let close = node(&nodes, i18n::pb_header_close()).1;
-        let xs = [back, prev, next, today, sd, cloud, close].map(|r| r.center().x);
+        let xs = [prev, next, today, sd, cloud, close].map(|r| r.center().x);
         assert!(xs.windows(2).all(|w| w[0] < w[1]), "left to right: {xs:?}");
         // Every control sits inside the 52-point row.
-        for r in [back, prev, next, today, sd, cloud, close] {
+        for r in [prev, next, today, sd, cloud, close] {
             assert!(r.top() >= 0.0 && r.bottom() <= HEADER_H, "{r:?}");
         }
         assert!((sd.height() - CHIP_H).abs() < 0.5);
@@ -481,13 +471,17 @@ mod tests {
     }
 
     #[test]
-    fn back_and_close_both_map_to_close_playback() {
+    fn close_is_the_one_way_back_to_live_in_the_header() {
         let i = input(TODAY, Source::Sd, true, false);
-        let (a, _) = render(&i, 1280.0, Some(i18n::playback_back_to_live()));
-        assert_eq!(a, vec![HeaderAction::Back]);
+        let (_, nodes) = render(&i, 1280.0, None);
+        assert!(
+            nodes
+                .iter()
+                .all(|(l, _, _)| l != i18n::playback_back_to_live()),
+            "{nodes:?}"
+        );
         let (a, _) = render(&i, 1280.0, Some(i18n::pb_header_close()));
         assert_eq!(a, vec![HeaderAction::Close]);
-        assert!(matches!(HeaderAction::Back.msg(), Some(Msg::ClosePlayback)));
         assert!(matches!(
             HeaderAction::Close.msg(),
             Some(Msg::ClosePlayback)
@@ -571,7 +565,6 @@ mod tests {
             [HeaderAction::SelectDay { day: TODAY, .. }]
         ));
         for label in [
-            i18n::playback_back_to_live().to_owned(),
             i18n::playback_prev_day().to_owned(),
             i18n::playback_next_day().to_owned(),
             sd_label(),
