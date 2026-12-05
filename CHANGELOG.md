@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.2] - 2026-12-05
 
+### Changed
+- When a camera's chosen live quality cannot be played, the log now says why each try failed.
+
 ### Fixed
 - The live picture no longer shakes in some tiles (a regression in 0.5.1).
 

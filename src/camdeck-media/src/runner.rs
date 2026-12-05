@@ -420,6 +420,8 @@ struct Want {
     tries: u32,
     /// When the next try may start, after a failed one.
     next_at: Option<Instant>,
+    /// Why the last try failed (secret-free, see [`Error`]'s `Display`), for the log.
+    last_error: Option<String>,
 }
 
 enum Wake {
@@ -828,6 +830,7 @@ impl Runner {
                 stream,
                 tries: 0,
                 next_at: None,
+                last_error: None,
             });
             return;
         }
@@ -890,16 +893,26 @@ impl Runner {
                 });
             }
             Err(None) => {}
-            Err(Some(_)) => self.upgrade_failed(),
+            Err(Some(Event::OpenErr(e))) => self.upgrade_failed(log_reason(&e)),
+            Err(Some(_)) => self.upgrade_failed("provider down".to_owned()),
         }
         true
     }
 
     /// A background try failed: wait before the next one, or give up for this live session.
-    fn upgrade_failed(&mut self) {
+    /// Each failure is logged with its reason, so a stream that never comes up can be told
+    /// apart (a wrong path, refused credentials, a timeout) from the log alone.
+    fn upgrade_failed(&mut self, why: String) {
         if let Some(w) = self.want.as_mut() {
+            tracing::info!(stream = ?w.stream, attempt = w.tries, error = %why, "wanted stream try failed");
+            w.last_error = Some(why);
             if w.tries >= UPGRADE_TRIES {
-                tracing::info!(stream = ?w.stream, tries = w.tries, "wanted stream failed; staying on the home stream");
+                tracing::warn!(
+                    stream = ?w.stream,
+                    tries = w.tries,
+                    error = w.last_error.as_deref().unwrap_or_default(),
+                    "wanted stream failed; staying on the home stream"
+                );
                 w.next_at = None;
             } else {
                 w.next_at = Some(Instant::now() + UPGRADE_PAUSE);
@@ -982,7 +995,7 @@ impl Runner {
                 if let Some(p) = self.pending.take() {
                     close_session(p.s);
                 }
-                self.upgrade_failed();
+                self.upgrade_failed(log_reason(&e));
             }
             None => {}
         }
@@ -1358,6 +1371,15 @@ impl Runner {
                 true
             }
         });
+    }
+}
+
+/// Why a try failed, for an info-level log line. [`Error`]'s `Display` carries no URL or
+/// secret, but `Offline` names the device, and device ids (serials) stay out of the log.
+fn log_reason(e: &Error) -> String {
+    match e {
+        Error::Offline { .. } => Error::Offline { device: None }.to_string(),
+        e => e.to_string(),
     }
 }
 
@@ -1900,6 +1922,38 @@ mod tests {
         assert_eq!(runner.stream, StreamId::Main);
         assert!(matches!(runner.state, State::Live { .. }));
         assert!(runner.cur.is_some(), "the main stream kept playing");
+        assert_eq!(
+            runner.want.as_ref().and_then(|w| w.last_error.as_deref()),
+            Some("device offline"),
+            "the reason the wanted stream failed is kept for the log"
+        );
+    }
+
+    #[test]
+    fn the_logged_reason_never_names_the_device() {
+        let e = Error::Offline {
+            device: Some(camdeck_core::ids::DeviceId::lan("SERIAL123")),
+        };
+        assert_eq!(log_reason(&e), "device offline");
+        assert_eq!(log_reason(&Error::Timeout), "timed out");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wanted_stream_that_fails_before_its_first_frame_keeps_the_reason() {
+        let (mut runner, _handle, _rig, _id) = live_runner().await;
+        let sub = QuickOpener::new(false);
+        runner.switch(sub.clone(), Some(StreamId::Sub)).await;
+        runner.settle().await;
+        assert!(runner.pending.is_some());
+
+        runner.on_pending_event(PipelineEvent::RtspStatus(404));
+        assert!(runner.pending.is_none(), "the failed pipeline is closed");
+        assert_eq!(runner.stream, StreamId::Main);
+        assert_eq!(
+            runner.want.as_ref().and_then(|w| w.last_error.as_deref()),
+            Some("media error: RTSP status 404")
+        );
+        assert!(runner.upgrade_at().is_some(), "another try waits");
     }
 
     #[tokio::test(start_paused = true)]
