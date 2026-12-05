@@ -430,8 +430,9 @@ impl DetectUi {
     /// the new choice. The old worker is not waited for: it ends after the frame or model load
     /// in hand and publishes nothing.
     fn sync_device(&mut self, cfg: &DetectionConfig) {
-        if self.detector.is_some() && self.device != cfg.device {
-            tracing::info!(device = ?cfg.device, "detection device changed; restarting the worker");
+        let device = cfg.device_for(self.eco);
+        if self.detector.is_some() && self.device != device {
+            tracing::info!(?device, "detection device changed; restarting the worker");
             self.detector = None;
             self.progress = None;
         }
@@ -495,9 +496,10 @@ impl DetectUi {
         }
         self.sync_device(cfg);
         if self.detector.is_none() && !self.spawn_failed {
-            match Detector::spawn(file_loader(cfg.device, self.marker.clone())) {
+            let device = cfg.device_for(self.eco);
+            match Detector::spawn(file_loader(device, self.marker.clone())) {
                 Ok(d) => {
-                    self.device = cfg.device;
+                    self.device = device;
                     self.detector = Some(d);
                 }
                 Err(e) => {
@@ -1486,6 +1488,37 @@ mod tests {
         assert_eq!(d.device, DetectDevice::Cpu);
         d.poll(&st);
         assert!(d.running());
+    }
+
+    /// ADR-0034: Eco loads the model on the CPU when the device is Auto, so the Windows ML engine
+    /// is never built; turning Eco off or on restarts the worker once for the new device.
+    #[test]
+    fn eco_runs_an_auto_device_on_the_cpu_and_toggling_it_restarts_the_worker() {
+        let clock = Clock::default();
+        let (mut d, mut st, id) = motion_ui(&clock);
+        assert_eq!(st.settings.detection.device, DetectDevice::Auto);
+        d.poll(&st);
+        d.offer(&st.settings.detection, &id, test_frame());
+        assert!(d.running());
+        assert_eq!(d.device, DetectDevice::Auto, "Eco off: Auto");
+        st.settings.eco = true;
+        d.poll(&st);
+        assert!(!d.running(), "Eco on stops the worker that may hold the GPU");
+        d.offer(&st.settings.detection, &id, test_frame());
+        assert!(d.running());
+        assert_eq!(d.device, DetectDevice::Cpu, "Eco on: the CPU");
+        d.poll(&st);
+        assert!(d.running(), "the same Eco state keeps the worker");
+        assert_eq!(
+            st.settings.detection.device,
+            DetectDevice::Auto,
+            "the saved choice is kept"
+        );
+        st.settings.eco = false;
+        d.poll(&st);
+        assert!(!d.running(), "Eco off restarts for the saved device");
+        d.offer(&st.settings.detection, &id, test_frame());
+        assert_eq!(d.device, DetectDevice::Auto);
     }
 
     /// ADR-0030: a marker left by a crash survives the start and the same setting, and goes when
