@@ -730,6 +730,11 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::AreaHumanZone => "This area is used for human detection.",
         Key::AreaCells => "{on} of {total} cells marked",
+        Key::AreaGridName => "Detection area grid",
+        Key::AreaGridCell => "Row {row}, column {col}",
+        Key::AreaHelpKeys => {
+            "With the keyboard: Tab to the picture, arrow keys move between cells, Space marks or unmarks a cell, A marks all."
+        }
         Key::AreaSelectAll => "Select all",
         Key::AreaClear => "Clear",
         Key::AreaLoading => "Reading the area from the camera…",

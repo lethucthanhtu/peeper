@@ -716,6 +716,11 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::AreaHumanZone => "Vùng này dùng cho phát hiện người.",
         Key::AreaCells => "Đã đánh dấu {on} / {total} ô",
+        Key::AreaGridName => "Lưới vùng phát hiện",
+        Key::AreaGridCell => "Hàng {row}, cột {col}",
+        Key::AreaHelpKeys => {
+            "Bằng bàn phím: Tab tới hình, phím mũi tên di chuyển giữa các ô, Space đánh dấu hoặc bỏ đánh dấu ô, A đánh dấu tất cả."
+        }
         Key::AreaSelectAll => "Chọn tất cả",
         Key::AreaClear => "Xóa hết",
         Key::AreaLoading => "Đang đọc vùng từ camera…",

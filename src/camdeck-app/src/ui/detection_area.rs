@@ -68,6 +68,118 @@ pub fn cell_at(pos: Pos2, rect: Rect, rows: u8, cols: u8) -> Option<(u8, u8)> {
     Some((pick(fy, rows), pick(fx, cols)))
 }
 
+/// A key the picture of the editor answers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridKey {
+    Left,
+    Right,
+    Up,
+    Down,
+    /// Marks or unmarks the cell under the cursor.
+    Toggle,
+    SelectAll,
+}
+
+impl GridKey {
+    /// The keys pressed this frame, in the order they were pressed.
+    fn pressed(input: &egui::InputState) -> Vec<Self> {
+        const KEYS: [(egui::Key, GridKey); 6] = [
+            (egui::Key::ArrowLeft, GridKey::Left),
+            (egui::Key::ArrowRight, GridKey::Right),
+            (egui::Key::ArrowUp, GridKey::Up),
+            (egui::Key::ArrowDown, GridKey::Down),
+            (egui::Key::Space, GridKey::Toggle),
+            (egui::Key::A, GridKey::SelectAll),
+        ];
+        input
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.alt => KEYS.iter().find(|(k, _)| k == key).map(|(_, g)| *g),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// The cell the keyboard works on. It stops at the edges instead of wrapping.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellCursor {
+    pub row: u8,
+    pub col: u8,
+}
+
+impl CellCursor {
+    /// This cursor moved inside a `rows` x `cols` grid (a smaller grid pulls it back in).
+    fn clamped(self, rows: u8, cols: u8) -> Self {
+        Self {
+            row: self.row.min(rows.saturating_sub(1)),
+            col: self.col.min(cols.saturating_sub(1)),
+        }
+    }
+
+    /// The cursor after `key`; Toggle and SelectAll leave it where it is.
+    pub fn step(self, key: GridKey, rows: u8, cols: u8) -> Self {
+        let at = self.clamped(rows, cols);
+        match key {
+            GridKey::Left => Self {
+                col: at.col.saturating_sub(1),
+                ..at
+            },
+            GridKey::Right => Self {
+                col: (at.col + 1).min(cols.saturating_sub(1)),
+                ..at
+            },
+            GridKey::Up => Self {
+                row: at.row.saturating_sub(1),
+                ..at
+            },
+            GridKey::Down => Self {
+                row: (at.row + 1).min(rows.saturating_sub(1)),
+                ..at
+            },
+            GridKey::Toggle | GridKey::SelectAll => at,
+        }
+    }
+}
+
+/// Applies `keys` in order to `area`'s editor: the new cursor and what to ask of the editor.
+pub fn apply_keys(
+    mut cursor: CellCursor,
+    keys: &[GridKey],
+    area: &DetectionArea,
+) -> (CellCursor, Vec<AreaMsg>) {
+    let (rows, cols) = (area.rows(), area.cols());
+    let mut out = Vec::new();
+    // A cell marked by an earlier key of the same frame is not yet in `area`.
+    let mut toggled: Option<(u8, u8, bool)> = None;
+    for &key in keys {
+        cursor = cursor.step(key, rows, cols);
+        match key {
+            GridKey::Toggle if rows > 0 && cols > 0 => {
+                let was = match toggled {
+                    Some((r, c, v)) if (r, c) == (cursor.row, cursor.col) => v,
+                    _ => area.get(cursor.row, cursor.col),
+                };
+                toggled = Some((cursor.row, cursor.col, !was));
+                out.push(AreaMsg::Paint {
+                    row: cursor.row,
+                    col: cursor.col,
+                    on: !was,
+                });
+            }
+            GridKey::SelectAll => out.push(AreaMsg::Fill(true)),
+            _ => {}
+        }
+    }
+    (cursor, out)
+}
+
 fn fill_color() -> Color32 {
     theme::palette().accent.gamma_multiply(0.38)
 }
@@ -90,7 +202,8 @@ pub fn paint_overlay(painter: &egui::Painter, video: Rect, zoom: TileZoom, area:
 /// The editor's picture: active cells plus faint grid lines.
 fn paint_grid(painter: &egui::Painter, video: Rect, area: &DetectionArea) {
     paint_overlay(painter, video, TileZoom::default(), area);
-    let line = Stroke::new(1.0, theme::palette().text.gamma_multiply(0.2));
+    // 1.4.11: grid lines are part of the picture's meaning, so they need 3:1 against it.
+    let line = Stroke::new(1.0, theme::palette().text.gamma_multiply(0.45));
     let (rows, cols) = (area.rows(), area.cols());
     for c in 1..cols {
         let x = video.left() + video.width() * f32::from(c) / f32::from(cols);
@@ -192,6 +305,13 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
                 .color(p.text_muted),
         );
     }
+    if ed.editable() {
+        ui.label(
+            RichText::new(i18n::t(Key::AreaHelpKeys))
+                .size(text::CAPTION)
+                .color(p.text_muted),
+        );
+    }
     ui.add_space(space::XS);
     let tex = textures
         .get(&ed.id)
@@ -204,11 +324,87 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
                 .color(p.text_muted),
         );
     }
+    editor_canvas(ui, area, ed.editable(), tex, out);
+    ui.add_space(space::XS);
+    let total = usize::from(area.rows()) * usize::from(area.cols());
+    let on = area.active_count();
+    ui.label(
+        RichText::new(i18n::area_cells(on, total))
+            .size(text::CAPTION)
+            .color(p.text_muted),
+    );
+    if on == 0 {
+        ui.label(
+            RichText::new(i18n::t(Key::AreaEmptyWarn))
+                .size(text::CAPTION)
+                .color(p.warning),
+        );
+    }
+}
+
+/// Where the keyboard cursor of the picture is kept between frames.
+fn cursor_id(grid: egui::Id) -> egui::Id {
+    grid.with("cursor")
+}
+
+/// Id of the picture of the editor, inside the `ui` it is drawn in.
+fn grid_id(ui: &egui::Ui) -> egui::Id {
+    ui.scope_id().with("camdeck.area.grid")
+}
+
+/// The picture with its cells: drawn, named for screen readers, and worked by mouse and keyboard.
+/// `tex` is the camera picture (texture and size) when there is one.
+fn editor_canvas(
+    ui: &mut egui::Ui,
+    area: &DetectionArea,
+    editable: bool,
+    tex: Option<(egui::TextureId, (u32, u32))>,
+    out: &mut Vec<Msg>,
+) {
     let (w, h) = tex.map_or((16, 9), |(_, s)| s);
     let width = ui.available_width().max(160.0);
     #[allow(clippy::cast_precision_loss)]
     let height = (width * h as f32 / w as f32).min(420.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let grid = grid_id(ui);
+    let resp = ui.interact(rect, grid, Sense::click_and_drag());
+    let (rows, cols) = (area.rows(), area.cols());
+    let total = usize::from(rows) * usize::from(cols);
+    let mut cursor: CellCursor = ui.data(|d| d.get_temp(cursor_id(grid))).unwrap_or_default();
+    cursor = cursor.clamped(rows, cols);
+    // The arrows belong to the picture while it has focus, they must not move focus away.
+    if resp.has_focus() && editable {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                grid,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let keys = ui.input(GridKey::pressed);
+        let (next, msgs) = apply_keys(cursor, &keys, area);
+        cursor = next;
+        out.extend(msgs.into_iter().map(Msg::Area));
+    }
+    ui.data_mut(|d| d.insert_temp(cursor_id(grid), cursor));
+    // The picture reads as one check box: the cell under the cursor, with the totals in its name.
+    let cell_on = rows > 0 && cols > 0 && area.get(cursor.row, cursor.col);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::CheckBox,
+            editable,
+            cell_on,
+            i18n::area_grid_label(
+                cursor.row.saturating_add(1),
+                cursor.col.saturating_add(1),
+                area.active_count(),
+                total,
+            ),
+        )
+    });
     let video = super::zoom::fit(rect, w, h);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::color::BG_TILE);
@@ -221,7 +417,24 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
         );
     }
     paint_grid(&painter, video, area);
-    if ed.editable() {
+    if resp.has_focus()
+        && let Some(cell) = cell_rect(
+            cursor.row,
+            cursor.col,
+            rows,
+            cols,
+            video,
+            TileZoom::default(),
+        )
+    {
+        painter.rect_stroke(
+            cell.shrink(1.0),
+            0.0,
+            Stroke::new(2.0, theme::palette().accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if editable {
         let pointer = resp.interact_pointer_pos();
         let cell = pointer.and_then(|pos| cell_at(pos, video, area.rows(), area.cols()));
         // The first cell decides: a drag that starts on a marked cell unmarks.
@@ -240,21 +453,12 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
         if resp.drag_stopped() || resp.clicked() {
             ui.data_mut(|d| d.remove::<bool>(drag_mode_id()));
         }
-    }
-    ui.add_space(space::XS);
-    let total = usize::from(area.rows()) * usize::from(area.cols());
-    let on = area.active_count();
-    ui.label(
-        RichText::new(i18n::area_cells(on, total))
-            .size(text::CAPTION)
-            .color(p.text_muted),
-    );
-    if on == 0 {
-        ui.label(
-            RichText::new(i18n::t(Key::AreaEmptyWarn))
-                .size(text::CAPTION)
-                .color(p.warning),
-        );
+        // A click puts the keyboard cursor where the pointer is.
+        if resp.clicked()
+            && let Some((r, c)) = cell
+        {
+            ui.data_mut(|d| d.insert_temp(cursor_id(grid), CellCursor { row: r, col: c }));
+        }
     }
 }
 
@@ -386,6 +590,218 @@ mod tests {
         assert_eq!(cell_at(egui::pos2(250.0, 160.0), v, 2, 4), Some((1, 1)));
         assert_eq!(cell_at(egui::pos2(99.0, 60.0), v, 2, 4), None);
         assert_eq!(cell_at(egui::pos2(200.0, 60.0), v, 0, 4), None);
+    }
+
+    fn grid(rows: u8, cols: u8, marked: &[(u8, u8)]) -> DetectionArea {
+        let mut a = DetectionArea::new(DetectionZone::Motion, rows, cols).unwrap();
+        for &(r, c) in marked {
+            a.set(r, c, true);
+        }
+        a
+    }
+
+    #[test]
+    fn arrows_move_the_cursor_and_stop_at_the_edges() {
+        let at = |row, col| CellCursor { row, col };
+        let c = at(1, 1);
+        assert_eq!(c.step(GridKey::Left, 3, 4), at(1, 0));
+        assert_eq!(c.step(GridKey::Right, 3, 4), at(1, 2));
+        assert_eq!(c.step(GridKey::Up, 3, 4), at(0, 1));
+        assert_eq!(c.step(GridKey::Down, 3, 4), at(2, 1));
+        // No wrapping.
+        assert_eq!(at(0, 0).step(GridKey::Left, 3, 4), at(0, 0));
+        assert_eq!(at(0, 0).step(GridKey::Up, 3, 4), at(0, 0));
+        assert_eq!(at(2, 3).step(GridKey::Right, 3, 4), at(2, 3));
+        assert_eq!(at(2, 3).step(GridKey::Down, 3, 4), at(2, 3));
+        // The other keys leave it, and a smaller grid pulls it back in.
+        assert_eq!(c.step(GridKey::Toggle, 3, 4), c);
+        assert_eq!(at(9, 9).step(GridKey::Toggle, 3, 4), at(2, 3));
+        assert_eq!(at(0, 0).step(GridKey::Down, 0, 0), at(0, 0));
+    }
+
+    #[test]
+    fn space_toggles_the_cell_under_the_cursor_and_a_marks_all() {
+        let a = grid(2, 2, &[(0, 1)]);
+        let (cur, out) = apply_keys(CellCursor::default(), &[GridKey::Toggle], &a);
+        assert_eq!(cur, CellCursor { row: 0, col: 0 });
+        assert_eq!(
+            out,
+            vec![AreaMsg::Paint {
+                row: 0,
+                col: 0,
+                on: true
+            }]
+        );
+        // On a marked cell it unmarks.
+        let (cur, out) = apply_keys(cur, &[GridKey::Right, GridKey::Toggle], &a);
+        assert_eq!(cur, CellCursor { row: 0, col: 1 });
+        assert_eq!(
+            out,
+            vec![AreaMsg::Paint {
+                row: 0,
+                col: 1,
+                on: false
+            }]
+        );
+        // Two presses in one frame on the same cell undo each other.
+        let (_, out) = apply_keys(
+            CellCursor::default(),
+            &[GridKey::Toggle, GridKey::Toggle],
+            &a,
+        );
+        assert_eq!(
+            out,
+            vec![
+                AreaMsg::Paint {
+                    row: 0,
+                    col: 0,
+                    on: true
+                },
+                AreaMsg::Paint {
+                    row: 0,
+                    col: 0,
+                    on: false
+                },
+            ]
+        );
+        let (cur, out) = apply_keys(CellCursor::default(), &[GridKey::SelectAll], &a);
+        assert_eq!(cur, CellCursor::default());
+        assert_eq!(out, vec![AreaMsg::Fill(true)]);
+    }
+
+    /// Draws the editor picture for `frames` frames; `keys_on` is the frame that gets `keys`.
+    /// Returns the messages, the accessibility node of the picture (role, label, toggled).
+    fn drive_canvas(
+        area: &DetectionArea,
+        editable: bool,
+        keys: &[egui::Key],
+        keys_on: usize,
+    ) -> (
+        Vec<AreaMsg>,
+        Option<(egui::Role, String, Option<egui::accesskit::Toggled>)>,
+    ) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut msgs = Vec::new();
+        let mut node = None;
+        for frame in 0..4 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))),
+                ..egui::RawInput::default()
+            };
+            if frame == keys_on {
+                for &key in keys {
+                    input.events.push(egui::Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                let id = grid_id(ui);
+                if frame == 1 {
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+                let mut sink = Vec::new();
+                editor_canvas(ui, area, editable, None, &mut sink);
+                if frame == keys_on {
+                    msgs = sink
+                        .into_iter()
+                        .filter_map(|m| match m {
+                            Msg::Area(a) => Some(a),
+                            _ => None,
+                        })
+                        .collect();
+                }
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                node = update
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| {
+                        n.label()
+                            .is_some_and(|l| l.starts_with(i18n::t(Key::AreaGridName)))
+                    })
+                    .map(|(_, n)| {
+                        (
+                            n.role(),
+                            n.label().unwrap_or_default().to_owned(),
+                            n.toggled(),
+                        )
+                    });
+            }
+        }
+        (msgs, node)
+    }
+
+    #[test]
+    fn the_picture_is_named_for_screen_readers_with_its_totals() {
+        use egui::accesskit::Toggled;
+        i18n::set_lang(i18n::Lang::En);
+        let a = grid(3, 4, &[(0, 0), (0, 1), (2, 3)]);
+        let (_, node) = drive_canvas(&a, true, &[], 99);
+        let (role, label, toggled) = node.expect("the picture is in the accessibility tree");
+        assert_eq!(role, egui::Role::CheckBox);
+        assert_eq!(
+            label,
+            "Detection area grid. 3 of 12 cells marked. Row 1, column 1"
+        );
+        assert_eq!(toggled, Some(Toggled::True), "cell (1, 1) is marked");
+        // A cell that is off reads as unchecked.
+        let off = grid(3, 4, &[(2, 3)]);
+        let (_, node) = drive_canvas(&off, true, &[], 99);
+        assert_eq!(node.unwrap().2, Some(Toggled::False));
+    }
+
+    #[test]
+    fn the_same_name_exists_in_vietnamese() {
+        assert_eq!(
+            i18n::area_grid_label_in(i18n::Lang::Vi, 2, 3, 5, 12),
+            "Lưới vùng phát hiện. Đã đánh dấu 5 / 12 ô. Hàng 2, cột 3"
+        );
+    }
+
+    #[test]
+    fn keys_on_the_focused_picture_reach_the_editor() {
+        i18n::set_lang(i18n::Lang::En);
+        let a = grid(3, 4, &[]);
+        let (msgs, _) = drive_canvas(&a, true, &[egui::Key::ArrowRight, egui::Key::Space], 2);
+        assert_eq!(
+            msgs,
+            vec![AreaMsg::Paint {
+                row: 0,
+                col: 1,
+                on: true
+            }]
+        );
+        let (msgs, _) = drive_canvas(&a, true, &[egui::Key::A], 2);
+        assert_eq!(msgs, vec![AreaMsg::Fill(true)]);
+        // The cursor is where the arrows left it, and the name follows it.
+        let (_, node) = drive_canvas(&a, true, &[egui::Key::ArrowDown, egui::Key::ArrowRight], 2);
+        assert!(
+            node.unwrap().1.ends_with("Row 2, column 2"),
+            "name follows the cursor"
+        );
+    }
+
+    #[test]
+    fn a_read_only_picture_ignores_keys() {
+        let a = grid(3, 4, &[]);
+        let (msgs, node) = drive_canvas(&a, false, &[egui::Key::Space, egui::Key::A], 2);
+        assert!(msgs.is_empty(), "{msgs:?}");
+        assert!(node.is_some(), "it is still named");
+    }
+
+    #[test]
+    fn the_grid_lines_are_clearly_visible() {
+        // The contrast fix: the lines draw at 45% of the text colour, not the old 20%.
+        let line = theme::palette().text.gamma_multiply(0.45);
+        assert!(line.a() >= 100, "alpha {}", line.a());
     }
 
     #[test]

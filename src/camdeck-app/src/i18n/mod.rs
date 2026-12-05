@@ -746,6 +746,9 @@ define_keys! {
     AreaHelp,
     AreaHumanZone,
     AreaCells,
+    AreaGridName,
+    AreaGridCell,
+    AreaHelpKeys,
     AreaSelectAll,
     AreaClear,
     AreaLoading,
@@ -1026,6 +1029,29 @@ pub fn area_cells_in(lang: Lang, on: usize, total: usize) -> String {
 
 pub fn area_cells(on: usize, total: usize) -> String {
     area_cells_in(current(), on, total)
+}
+
+/// What a screen reader says for the detection area picture: its name, how many cells are marked
+/// and which cell the keyboard cursor is on (`row` and `col` count from 1).
+pub fn area_grid_label_in(lang: Lang, row: u8, col: u8, on: usize, total: usize) -> String {
+    let cell = fmt2(
+        lang,
+        Key::AreaGridCell,
+        "{row}",
+        &row.to_string(),
+        "{col}",
+        &col.to_string(),
+    );
+    format!(
+        "{}. {}. {}",
+        tr(lang, Key::AreaGridName),
+        area_cells_in(lang, on, total),
+        cell
+    )
+}
+
+pub fn area_grid_label(row: u8, col: u8, on: usize, total: usize) -> String {
+    area_grid_label_in(current(), row, col, on, total)
 }
 
 /// The tile badge for a camera the `Cameras at once` limit left out.
