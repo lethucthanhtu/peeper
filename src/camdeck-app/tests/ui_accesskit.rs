@@ -42,6 +42,13 @@ impl Drop for RestoreGlobals {
     }
 }
 
+/// The app's startup order (`main.rs`): fonts first (registers the Semibold family that
+/// `theme::font_semibold` names, else egui panics), then the styles.
+fn install_app_look(ctx: &egui::Context) {
+    i18n::install_fonts(ctx);
+    theme::install(ctx);
+}
+
 fn setup_english_dark() -> RestoreGlobals {
     i18n::set_lang(Lang::En);
     theme::set_mode(ThemeMode::Dark);
@@ -138,7 +145,7 @@ fn preset_schedule_row_controls_work_via_accesskit() {
 
     let mut harness = Harness::builder()
         .with_size(egui::vec2(820.0, 520.0))
-        .with_context_setup(theme::install)
+        .with_context_setup(install_app_look)
         // `preset_schedule::show_body` schedules a 30 s clock refresh each frame; step explicitly.
         .build_ui_state(
             |ui, hs: &mut ScheduleHarnessState| {
@@ -247,7 +254,7 @@ fn detection_area_editor_keyboard_path_works_via_accesskit() {
 
     let mut harness = Harness::builder()
         .with_size(egui::vec2(720.0, 620.0))
-        .with_context_setup(theme::install)
+        .with_context_setup(install_app_look)
         .build_ui_state(
             |ui, hs: &mut AreaHarnessState| {
                 let msgs = camdeck_app::ui::detection_area::show(
@@ -391,7 +398,7 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
         // Headless `egui::Context` only ships Ubuntu-Light (no `eframe` system_fonts),
         // which lacks Vietnamese diacritics such as `"Tiếng Việt"` in Appearance.
         .allow_missing_glyphs()
-        .with_context_setup(theme::install)
+        .with_context_setup(install_app_look)
         .build_ui_state(
             |ui, hs: &mut SettingsHarnessState| {
                 let dialogs = DialogContext {
