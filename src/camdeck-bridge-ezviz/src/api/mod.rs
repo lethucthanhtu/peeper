@@ -336,6 +336,11 @@ pub struct CloudArea {
     pub rows: Vec<u32>,
     /// How the camera wrote `area`; a write uses the same form.
     pub encoding: AreaEncoding,
+    /// A packed area was read with a layout nothing else could explain: the area is not
+    /// empty and exactly one [`Packing`] fits it. False for a decimal area (it has no layout)
+    /// and for a packed one that fits several layouts, such as an empty area, where
+    /// `encoding` is only the most likely layout.
+    pub packing_confirmed: bool,
 }
 
 /// The text form of the `area` field of the legacy motion area calls.

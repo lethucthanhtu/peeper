@@ -644,6 +644,11 @@ fn area_masks(v: &Value) -> Option<Vec<u64>> {
 /// way (a 22 x 18 grid is 72 bytes, 96 characters).
 fn packed_bytes(v: &Value) -> Option<Vec<u8>> {
     let text = v.as_str()?.trim();
+    // A reply that wraps the whole text in quotes (a JSON string inside the string).
+    let text = text
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .map_or(text, str::trim);
     if text.len() < 4
         || text.len() % 4 != 0
         || text.chars().all(|c| c.is_ascii_digit())
@@ -678,20 +683,26 @@ fn packed_readings(bytes: &[u8], width: u8) -> Vec<(Packing, Vec<u32>)> {
 /// different rows is refused rather than guessed (`NotMasks`), and one that no layout fits
 /// is `MaskTooWide`. An area every layout reads the same (an empty one) takes the first,
 /// most likely, layout; a write is read back and undone when it does not match.
+///
+/// The last value says whether the layout is confirmed: the area is not empty and exactly one
+/// layout fits it. Decoding with a guessed layout cannot tell a right guess from a wrong one,
+/// so an empty area, which every layout reads the same, confirms nothing.
 fn decode_packed(
     bytes: &[u8],
     width: u8,
     height: u8,
-) -> Result<(Vec<u32>, AreaEncoding), AreaReadIssue> {
+) -> Result<(Vec<u32>, AreaEncoding, bool), AreaReadIssue> {
     if bytes.len() != usize::from(height) * 4 {
         return Err(AreaReadIssue::MaskCount);
     }
     let mut fits = packed_readings(bytes, width).into_iter();
     let (first, rows) = fits.next().ok_or(AreaReadIssue::MaskTooWide)?;
-    if fits.any(|(_, other)| other != rows) {
+    let others = fits.collect::<Vec<_>>();
+    if others.iter().any(|(_, other)| *other != rows) {
         return Err(AreaReadIssue::NotMasks);
     }
-    Ok((rows, AreaEncoding::Packed(first)))
+    let confirmed = others.is_empty() && rows.iter().any(|r| *r != 0);
+    Ok((rows, AreaEncoding::Packed(first), confirmed))
 }
 
 /// Parses the grid from `queryMotionDetectArea`: `width`, `height` and `area` (the row
@@ -712,12 +723,13 @@ pub(crate) fn parse_motion_area(body: &Value) -> Result<super::CloudArea, AreaRe
     let area = key_ci(&data, &AREA_KEYS).ok_or(AreaReadIssue::NoGrid)?;
     let Some(masks) = area_masks(area) else {
         let bytes = packed_bytes(area).ok_or(AreaReadIssue::NotMasks)?;
-        let (rows, encoding) = decode_packed(&bytes, width, height)?;
+        let (rows, encoding, packing_confirmed) = decode_packed(&bytes, width, height)?;
         return Ok(super::CloudArea {
             width,
             height,
             rows,
             encoding,
+            packing_confirmed,
         });
     };
     if masks.len() != usize::from(height) {
@@ -734,6 +746,7 @@ pub(crate) fn parse_motion_area(body: &Value) -> Result<super::CloudArea, AreaRe
         height,
         rows,
         encoding: AreaEncoding::Decimal,
+        packing_confirmed: false,
     })
 }
 
@@ -1348,6 +1361,58 @@ mod tests {
         let empty = packed_area(&[0; 18], Packing::ALL[0]);
         let got = parse_motion_area(&grid(&empty)).unwrap();
         assert_eq!(got.rows, vec![0; 18]);
+    }
+
+    #[test]
+    fn an_empty_packed_area_confirms_no_layout() {
+        // Every layout reads zeros as zeros, so the guessed layout is only a guess.
+        for packing in Packing::ALL {
+            let got = parse_motion_area(&grid(&packed_area(&[0; 18], packing))).unwrap();
+            assert_eq!(got.encoding, AreaEncoding::Packed(Packing::ALL[0]));
+            assert!(!got.packing_confirmed, "{}", packing.name());
+        }
+    }
+
+    #[test]
+    fn a_non_empty_packed_area_that_one_layout_fits_confirms_it() {
+        let rows = synthetic_rows();
+        for packing in Packing::ALL {
+            let got = parse_motion_area(&grid(&packed_area(&rows, packing))).unwrap();
+            assert_eq!(got.encoding, AreaEncoding::Packed(packing));
+            assert!(got.packing_confirmed, "{}", packing.name());
+        }
+        // A decimal area has no layout to confirm.
+        let decimal = json!({"data": {"width": 4, "height": 2, "area": "15,1"}});
+        assert!(!parse_motion_area(&decimal).unwrap().packing_confirmed);
+    }
+
+    #[test]
+    fn a_packed_area_that_two_layouts_read_alike_confirms_none() {
+        // Palindromic words: the same value read in either byte order, and it fits.
+        let mut bytes = Vec::new();
+        for _ in 0..18 {
+            bytes.extend_from_slice(&[0x00, 0x05, 0x05, 0x00]);
+        }
+        use base64::Engine as _;
+        let area = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let got = parse_motion_area(&grid(&area)).unwrap();
+        assert_eq!(got.rows.len(), 18);
+        assert!(!got.packing_confirmed);
+    }
+
+    #[test]
+    fn a_packed_area_inside_quotes_is_read() {
+        let rows = synthetic_rows();
+        let area = packed_area(&rows, Packing::ALL[0]);
+        let got = parse_motion_area(&grid(&format!("\"{area}\""))).unwrap();
+        assert_eq!(got.rows, rows);
+        assert_eq!(
+            packed_bytes(&json!(format!(" \"{area}\" "))).map(|b| b.len()),
+            Some(72)
+        );
+        // A lone quote, or quotes around nothing, is not an area.
+        assert_eq!(packed_bytes(&json!("\"")), None);
+        assert_eq!(packed_bytes(&json!("\"\"")), None);
     }
 
     #[test]

@@ -430,7 +430,7 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `playback.list` | `{ deviceId, from, to, source? }` → `{ segments: [{ from, to }] }` | [v1] |
 | `playback.open` | `{ deviceId, from, to, source?, prefer, pipeName?, key? }` → descriptor like `stream.open` | [v1] |
 | `settings.get` | `{ deviceId, key }` → `{ key, value }` | [v1] (1.2, §8.1) |
-| `settings.set` | `{ deviceId, key, value }` → `{ key, value }`, the value now in effect | [v1] (1.2, §8.1) |
+| `settings.set` | `{ deviceId, key, value }` → `{ key, value, unverified? }`, the value now in effect | [v1] (1.2, §8.1) |
 | `device.reboot` | `{ deviceId }` → `null` | [v1] (1.2, §8.2) |
 | `device.storage` | `{ deviceId }` → `{ cards: StorageCard[] }` | [v1] (1.2, §8.2) |
 
@@ -475,6 +475,12 @@ key whose flag the device does not report, nor a value of the wrong
 JSON type; it checks both before sending. A bridge answers −32010 for a key it does not
 support on that device and −32602 for a wrong value. `settings.set` returns the value the
 camera now uses, which MAY differ from the one sent (for example a clamped level).
+
+A result MAY carry `unverified: true` (additive, omitted when false): the bridge wrote the value
+but could not check the way it wrote it, so the read-back that matched is no proof the camera
+reads the value the same way. A bridge sets it for a `detectionArea` whose packed layout was only
+a guess (the area it read was empty, or more than one layout read it alike). The core logs it
+and the app MAY show a non-blocking hint; the write is not refused or undone because of it.
 
 When a bridge gets a `detectionArea` reply from the camera or cloud that it cannot turn into a
 valid area, it answers −32050 with `vendorCode` naming the check that refused it, so the app can

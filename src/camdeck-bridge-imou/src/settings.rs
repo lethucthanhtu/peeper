@@ -87,7 +87,11 @@ pub fn ensure_type(key: SettingKey, value: &SettingValue) -> Result<(), RpcError
 /// Helper creating a successful [`SettingResult`].
 #[must_use]
 pub fn result(key: SettingKey, value: SettingValue) -> SettingResult {
-    SettingResult { key, value }
+    SettingResult {
+        key,
+        value,
+        unverified: false,
+    }
 }
 
 #[cfg(test)]

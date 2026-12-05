@@ -543,6 +543,21 @@ pub struct FakeApi {
     state: Mutex<State>,
 }
 
+/// What the client makes of a camera's motion area. A packed area comes back as text, and
+/// the client works the layout out from it: an empty area reads in the most likely layout and
+/// confirms nothing, whatever layout the camera really uses.
+fn as_read_by_the_client(area: CloudArea) -> CloudArea {
+    if !matches!(area.encoding, AreaEncoding::Packed(_)) {
+        return area;
+    }
+    let body = serde_json::json!({"data": {
+        "width": area.width,
+        "height": area.height,
+        "area": motion_area_string(&area.rows, area.width, area.encoding),
+    }});
+    parse_motion_area(&body).unwrap_or(area)
+}
+
 impl FakeApi {
     /// Builds the fake from a fixture.
     pub fn from_fixture(fixture: FakeFixture) -> Self {
@@ -570,6 +585,7 @@ impl FakeApi {
                             height: *h,
                             rows: rows.clone(),
                             encoding: AreaEncoding::Decimal,
+                            packing_confirmed: false,
                         },
                     )
                 })
@@ -703,6 +719,13 @@ impl FakeApi {
     pub fn pack_motion_area(&self, serial: &str, packing: Packing) {
         if let Some(a) = self.st().motion_area.get_mut(serial) {
             a.encoding = AreaEncoding::Packed(packing);
+        }
+    }
+
+    /// Replaces the rows of a camera's motion area, keeping its grid and form.
+    pub fn set_motion_area_rows(&self, serial: &str, rows: Vec<u32>) {
+        if let Some(a) = self.st().motion_area.get_mut(serial) {
+            a.rows = rows;
         }
     }
 
@@ -1248,10 +1271,12 @@ impl CloudApi for FakeApi {
                 }
                 *left -= 1;
             }
-            st.motion_area
+            let area = st
+                .motion_area
                 .get(serial)
                 .cloned()
-                .ok_or(ApiError::NotSupported)
+                .ok_or(ApiError::NotSupported)?;
+            Ok(as_read_by_the_client(area))
         })
     }
 

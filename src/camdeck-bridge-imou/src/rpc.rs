@@ -278,6 +278,7 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
             to_json(&SettingResult {
                 key: p.key,
                 value: val,
+                unverified: false,
             })
         }
         m::SETTINGS_SET => {
@@ -309,6 +310,7 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
             to_json(&SettingResult {
                 key: p.key,
                 value: val,
+                unverified: false,
             })
         }
         m::STREAM_OPEN => ctx.streams.open(params, ctx.accounts.device_book()).await,
