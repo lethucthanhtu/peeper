@@ -443,6 +443,18 @@ pub fn lookup(key: Key) -> &'static str {
             "Also lets them open a camera, change the layout, start or stop recording, switch Eco mode and detection, and move PTZ cameras. Needs the switch above."
         }
         Key::SettingsMcpConnected => "An AI agent is connected.",
+        Key::SettingsMcpConnectTitle => "Connect an AI app",
+        Key::SettingsMcpConnectHint => {
+            "The AI app starts peeper-mcp when it needs it; you do not run it yourself. Peeper must be running. Copy the setup for your app."
+        }
+        Key::SettingsMcpProgram => "The program (next to peeper.exe)",
+        Key::SettingsMcpClaudeCode => "Claude Code: run this in a terminal",
+        Key::SettingsMcpClaudeDesktop => {
+            "Claude Desktop: add this to claude_desktop_config.json (Settings > Developer > Edit Config), then restart it. Cursor takes the same block in mcp.json."
+        }
+        Key::SettingsMcpGeneric => "Any other MCP app: a local (stdio) server with these values",
+        Key::SettingsMcpCopy => "Copy",
+        Key::SettingsMcpCopied => "Copied",
         Key::McpEcoStopped => {
             "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
         }

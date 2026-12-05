@@ -25,6 +25,14 @@ Settings shows "An AI agent is connected." while one is. Every tool call is writ
 `C:\Program Files\Peeper\peeper-mcp.exe`). The AI app starts it when it needs it; you do not run
 it yourself. Peeper must be running, because the server only relays calls to the open app.
 
+You do not have to type the path. While **Allow AI agents (MCP)** is on, **Settings > Advanced**
+shows **Connect an AI app** under the two switches: the exact path of `peeper-mcp.exe` for the
+Peeper that is running, the `claude mcp add` command for Claude Code, the `mcpServers` block for
+Claude Desktop, and the plain values (stdio, command, no arguments) for any other MCP app. Each has
+a **Copy** button. If Peeper was started with `CAMDECK_HOME` set, the same variable is added to
+each setup, because the AI app does not inherit Peeper's environment and the pipe name depends on
+the data folder. The examples below are what the panel gives for a default install.
+
 ### Claude Code
 
 ```powershell
@@ -51,6 +59,11 @@ Claude Desktop:
 ### Cursor
 
 Add the same `mcpServers` block to `%USERPROFILE%\.cursor\mcp.json`.
+
+### Any other MCP app
+
+Add a local server that talks over stdio, with the command `C:\Program Files\Peeper\peeper-mcp.exe`
+and no arguments.
 
 ## Tools
 

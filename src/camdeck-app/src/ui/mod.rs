@@ -16,6 +16,7 @@ pub mod grid;
 pub mod icons;
 pub mod import;
 pub mod live_quality;
+pub mod mcp_connect;
 pub mod menu;
 pub mod modal;
 pub mod notifications;

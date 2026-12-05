@@ -437,6 +437,18 @@ pub fn lookup(key: Key) -> &'static str {
             "Cho phép thêm việc mở camera, đổi bố cục, bắt đầu hoặc dừng ghi hình, bật tắt chế độ tiết kiệm và nhận diện, và xoay camera PTZ. Cần bật mục ở trên."
         }
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
+        Key::SettingsMcpConnectTitle => "Kết nối ứng dụng AI",
+        Key::SettingsMcpConnectHint => {
+            "Ứng dụng AI tự chạy peeper-mcp khi cần; bạn không cần tự chạy. Peeper phải đang mở. Hãy sao chép cấu hình cho ứng dụng của bạn."
+        }
+        Key::SettingsMcpProgram => "Chương trình (nằm cạnh peeper.exe)",
+        Key::SettingsMcpClaudeCode => "Claude Code: chạy lệnh này trong terminal",
+        Key::SettingsMcpClaudeDesktop => {
+            "Claude Desktop: thêm đoạn này vào claude_desktop_config.json (Settings > Developer > Edit Config), rồi khởi động lại. Cursor dùng cùng đoạn này trong mcp.json."
+        }
+        Key::SettingsMcpGeneric => "Ứng dụng MCP khác: máy chủ cục bộ (stdio) với các giá trị này",
+        Key::SettingsMcpCopy => "Sao chép",
+        Key::SettingsMcpCopied => "Đã sao chép",
         Key::McpEcoStopped => {
             "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
         }

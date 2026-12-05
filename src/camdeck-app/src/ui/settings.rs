@@ -17,7 +17,7 @@ use camdeck_core::caps::DecodeMode;
 
 use super::icons::{self, Icon};
 use super::theme::{self, size, space, text};
-use super::{DialogContext, modal};
+use super::{DialogContext, mcp_connect, modal};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -846,6 +846,11 @@ fn advanced_section(
                 msgs.push(Msg::SetMcpControl(control));
             }
         });
+        // With agent access on, say how to connect an AI app: the program and a setup to copy.
+        if state.settings.mcp_allow {
+            static SETUP: std::sync::OnceLock<mcp_connect::Setup> = std::sync::OnceLock::new();
+            mcp_connect::panel(ui, SETUP.get_or_init(mcp_connect::Setup::current));
+        }
         theme::settings_divider(ui);
         let decode_w = theme::segmented_width(
             ui,
@@ -1394,6 +1399,53 @@ mod tests {
                 .any(|(t, _)| t.starts_with("Lets an AI app")),
             "the hint says what agents can read"
         );
+    }
+
+    #[test]
+    fn the_connect_help_shows_only_while_agent_access_is_on() {
+        let _restore = RestoreVi;
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
+            crate::i18n::set_lang(lang);
+            let (mut state, _home) = empty_state();
+            let off = paint_section(&state, SettingsSection::Advanced);
+            let title = i18n::t(Key::SettingsMcpConnectTitle);
+            assert!(
+                off.texts.iter().all(|(t, _)| t != title),
+                "no connect help while access is off"
+            );
+
+            state.settings.mcp_allow = true;
+            let on = paint_section(&state, SettingsSection::Advanced);
+            let at = |text: &str| on.texts.iter().find(|(t, _)| t.starts_with(text));
+            let title_rect = at(title).expect("the connect help is titled").1;
+            let control = text_rect(&on, i18n::t(Key::SettingsMcpControl));
+            let hint = text_rect(&on, i18n::t(Key::SettingsMcpControlHint));
+            assert!(
+                control.top() < title_rect.top(),
+                "it sits under the switches"
+            );
+            assert!(hint.top() < title_rect.top());
+            assert!(
+                at("claude mcp add peeper").is_some(),
+                "the Claude Code command is on screen"
+            );
+            assert!(
+                on.texts.iter().any(|(t, _)| t.contains("mcpServers")),
+                "the Claude Desktop block is on screen"
+            );
+            assert!(
+                on.texts
+                    .iter()
+                    .any(|(t, _)| t.starts_with("transport: stdio")),
+                "the generic setup is on screen"
+            );
+            let copies = on
+                .texts
+                .iter()
+                .filter(|(t, _)| t == i18n::t(Key::SettingsMcpCopy))
+                .count();
+            assert_eq!(copies, 4, "the program and each setup have a copy button");
+        }
     }
 
     #[test]

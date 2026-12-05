@@ -973,11 +973,7 @@ mod tests {
         // Cache the device, then let the cloud say it went offline.
         dev.get().await.unwrap();
         *lock(&provider.listed) = vec![(id.clone(), false)];
-        assert_eq!(
-            dev.cached().unwrap().info().online,
-            true,
-            "the cache is stale"
-        );
+        assert!(dev.cached().unwrap().info().online, "the cache is stale");
         assert_eq!(dev.online().await, Some(false));
         // A device the provider does not list says nothing either way.
         *lock(&provider.listed) = vec![(other, true)];
