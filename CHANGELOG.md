@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
 ### Added
+- A tray icon: closing or starting minimised can keep Peeper running in the background,
+  and the tray menu shows the window again or quits.
+- A detection area per PTZ preset: local detection only checks the area you drew for the
+  preset the camera is at, and the area editor lets you pick the preset and move to it.
+- In-app notices (toasts) for errors, warnings and updates.
+
 ### Changed
 - A preset schedule no longer moves a camera back 5 minutes after you moved it by hand (UI, gamepad or MCP): your choice now stays until that camera's next scheduled change, and a move that came due during that time is not run late.
 - Buttons and field labels use Segoe UI Semibold (the 600 weight) when Windows has it. The font is read from your Windows fonts folder, not shipped with Peeper; without it the text looks as before.
