@@ -842,11 +842,13 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
             .stroke(Stroke::new(1.0, p.danger))
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::DangerSolid => egui::Button::new(RichText::new(label).color(p.on_danger).strong())
-            .fill(p.danger_fill)
-            .stroke(Stroke::NONE)
-            .corner_radius(radius::CONTROL)
-            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::DangerSolid => {
+            egui::Button::new(RichText::new(label).color(p.on_danger).strong())
+                .fill(p.danger_fill)
+                .stroke(Stroke::NONE)
+                .corner_radius(radius::CONTROL)
+                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
+        }
     }
 }
 
@@ -1002,7 +1004,12 @@ pub fn add_button(
 /// reads as a control on both themes; hovering it deepens the track to `bg_active`. On is the
 /// solid `accent_fill` with the `toggle_knob` knob and no rim. Disabled keeps the shape but
 /// drops to the faint knob.
-pub fn toggle_colors(p: &Palette, on: bool, hovered: bool, enabled: bool) -> (Color32, Stroke, Color32) {
+pub fn toggle_colors(
+    p: &Palette,
+    on: bool,
+    hovered: bool,
+    enabled: bool,
+) -> (Color32, Stroke, Color32) {
     if !enabled {
         let knob = p.text_faint;
         return if on {
@@ -1517,11 +1524,7 @@ pub fn icon_text_button(
                 (fill, Stroke::new(1.0, edge))
             }
             ButtonKind::DangerSolid => {
-                let fill = if !enabled {
-                    p.bg_hover
-                } else {
-                    p.danger_fill
-                };
+                let fill = if !enabled { p.bg_hover } else { p.danger_fill };
                 (fill, Stroke::NONE)
             }
         };
@@ -2487,7 +2490,10 @@ mod tests {
     #[test]
     fn a_disabled_primary_is_drawn_neutral() {
         assert_eq!(shown_kind(ButtonKind::Primary, true), ButtonKind::Primary);
-        assert_eq!(shown_kind(ButtonKind::Primary, false), ButtonKind::Secondary);
+        assert_eq!(
+            shown_kind(ButtonKind::Primary, false),
+            ButtonKind::Secondary
+        );
         for k in [ButtonKind::Secondary, ButtonKind::Ghost, ButtonKind::Danger] {
             assert_eq!(shown_kind(k, false), k);
         }
@@ -3348,9 +3354,15 @@ mod tests {
     fn ghost_and_danger_outline_wash_on_hover_never_bg_active() {
         for p in [&DARK, &LIGHT] {
             let (rest, hover, press) = weak_fills(p, ButtonKind::Ghost).unwrap();
-            assert_eq!((rest, hover, press), (p.transparent, p.accent_soft, p.accent_soft));
+            assert_eq!(
+                (rest, hover, press),
+                (p.transparent, p.accent_soft, p.accent_soft)
+            );
             let (rest, hover, press) = weak_fills(p, ButtonKind::Danger).unwrap();
-            assert_eq!((rest, hover, press), (p.transparent, p.danger_bg, p.danger_bg));
+            assert_eq!(
+                (rest, hover, press),
+                (p.transparent, p.danger_bg, p.danger_bg)
+            );
             // The other kinds keep egui's own fills (their explicit `.fill()` is constant).
             assert!(weak_fills(p, ButtonKind::Primary).is_none());
             assert!(weak_fills(p, ButtonKind::Secondary).is_none());

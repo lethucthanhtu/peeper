@@ -251,8 +251,8 @@ impl ImportState {
 
 fn open(mem: &mut ImportState, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
     mem.opened = true;
-    mem.previous = read_import_done(dialogs.data_dir)
-        .map(|d| i18n::format_local_datetime(&d.imported_at));
+    mem.previous =
+        read_import_done(dialogs.data_dir).map(|d| i18n::format_local_datetime(&d.imported_at));
     let loaded = load_studio(&studio_roots());
     if let Loaded::Ready { result, .. } = &loaded {
         mem.ips = vec![String::new(); result.cameras.len()];
@@ -832,8 +832,14 @@ mod tests {
     #[test]
     fn the_serial_is_printed_once() {
         assert!(shows_serial(&cam("Cổng trước", "FAKESN0001")));
-        assert!(!shows_serial(&cam("", "FAKESN0001")), "no name: the title is the serial");
-        assert!(!shows_serial(&cam("  fakesn0001 ", "FAKESN0001")), "named like its serial");
+        assert!(
+            !shows_serial(&cam("", "FAKESN0001")),
+            "no name: the title is the serial"
+        );
+        assert!(
+            !shows_serial(&cam("  fakesn0001 ", "FAKESN0001")),
+            "named like its serial"
+        );
         assert!(!shows_serial(&cam("Sân sau", " ")), "nothing to print");
         assert_eq!(camera_title(&cam("", " SN9 ")), "SN9");
         assert_eq!(camera_title(&cam(" Sân sau ", "SN9")), "Sân sau");

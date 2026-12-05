@@ -486,10 +486,10 @@ fn day_chips(ui: &mut egui::Ui, row: &mut EditorRow) {
             label = label.strong();
         }
         let btn = egui::Button::new(label)
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(radius::MD))
-        .min_size(vec2(DAY_BTN_W, DAY_BTN_H));
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(radius::MD))
+            .min_size(vec2(DAY_BTN_W, DAY_BTN_H));
         let day_name = i18n::weekday_full(wd);
         let resp = ui.add(btn).on_hover_text(day_name);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, day_name));
@@ -599,7 +599,11 @@ fn schedule_row(
                     .flatten();
                 // What the buttons on the right need, so the name takes the rest.
                 let trailing = 2.0 * ICON_BTN
-                    + if single { days_w() + 2.0 * space::SM } else { space::SM };
+                    + if single {
+                        days_w() + 2.0 * space::SM
+                    } else {
+                        space::SM
+                    };
                 if let Some(name) = name {
                     let max_w = (ui.available_width() - trailing - space::SM).max(0.0);
                     if max_w > 16.0 {
@@ -1219,7 +1223,11 @@ mod tests {
         assert_eq!(ROW_H, 32.0);
         assert_eq!(ROW_H + ROW_GAP, 36.0, "rows sit 36 px apart");
         assert_eq!(row_height(false), 32.0);
-        assert_eq!(row_height(true), 64.0, "32 + 4 + 24 + 4 when the weekdays wrap");
+        assert_eq!(
+            row_height(true),
+            64.0,
+            "32 + 4 + 24 + 4 when the weekdays wrap"
+        );
         assert_eq!((DAY_BTN_W, DAY_BTN_H), (24.0, 24.0));
         assert_eq!(days_w(), 180.0, "seven 24 px buttons with 2 px gaps");
         assert_eq!((CAMERA_ROW_H, THUMB_W, THUMB_H), (40.0, 40.0, 24.0));
@@ -1264,7 +1272,10 @@ mod tests {
         assert_eq!(stroke, Stroke::new(1.0, p.border_strong));
         // At 0.62 opacity muted text is too faint, so an off row draws its letters in `text`.
         assert_eq!(day_chip_look(p, false, true).1, p.text);
-        assert_eq!(day_chip_look(&theme::LIGHT, false, true).1, theme::LIGHT.text);
+        assert_eq!(
+            day_chip_look(&theme::LIGHT, false, true).1,
+            theme::LIGHT.text
+        );
     }
 
     #[test]

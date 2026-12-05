@@ -844,8 +844,14 @@ mod tests {
             // Cameras listed earlier do not make a dead bridge connected.
             assert_eq!(account_link(down, true), AccountLink::BridgeDown);
         }
-        assert_eq!(account_actions(AccountLink::Connected), [Disconnect, Logout]);
-        assert_eq!(account_actions(AccountLink::NotConnected), [Connect, Logout]);
+        assert_eq!(
+            account_actions(AccountLink::Connected),
+            [Disconnect, Logout]
+        );
+        assert_eq!(
+            account_actions(AccountLink::NotConnected),
+            [Connect, Logout]
+        );
         assert_eq!(account_actions(AccountLink::BridgeDown), [Logout]);
         for link in [
             AccountLink::Connected,

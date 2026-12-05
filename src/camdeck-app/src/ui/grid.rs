@@ -1177,7 +1177,10 @@ pub(crate) mod tests {
         assert!((r[0].1.min.x - (1204.0 - block) / 2.0).abs() < 1e-3);
         assert_eq!(r[0].1.min.y, 0.0);
         assert!((r[3].1.min.y - (h + GAP)).abs() < 1e-3);
-        assert!(r.iter().all(|(_, t)| t.max.x <= 1204.0 && t.max.y <= 604.0 + 1e-3));
+        assert!(
+            r.iter()
+                .all(|(_, t)| t.max.x <= 1204.0 && t.max.y <= 604.0 + 1e-3)
+        );
         assert_eq!(tile_rects(area, Grid::G4, Some(1)), vec![(1, area)]);
     }
 

@@ -745,12 +745,7 @@ fn chip_look(kind: ChipKind) -> (Option<Color32>, Option<Icon>, Color32, Color32
             d.on_danger,
             d.danger_fill,
         ),
-        ChipKind::State(s) => (
-            Some(s.tone().color()),
-            Some(s.icon()),
-            d.text,
-            d.scrim_soft,
-        ),
+        ChipKind::State(s) => (Some(s.tone().color()), Some(s.icon()), d.text, d.scrim_soft),
     }
 }
 
@@ -1795,7 +1790,10 @@ mod tests {
         assert_eq!(rings[0], (Stroke::new(2.0, p.accent), 0.0));
         assert_eq!(rings[1], (Stroke::new(2.0, color::TEXT), 2.0));
         // Selected: the 3 px selection ring is the accent one, so only the white ring is added.
-        assert_eq!(focus_rings(true), vec![(Stroke::new(2.0, color::TEXT), 3.0)]);
+        assert_eq!(
+            focus_rings(true),
+            vec![(Stroke::new(2.0, color::TEXT), 3.0)]
+        );
     }
 
     #[test]
@@ -1805,7 +1803,11 @@ mod tests {
         assert_eq!(row.width(), 168.0);
         assert_eq!(row.height(), 34.0);
         assert_eq!(row.top(), 50.0);
-        assert_eq!(row.center().x, avail.center().x, "centred, not at the left edge");
+        assert_eq!(
+            row.center().x,
+            avail.center().x,
+            "centred, not at the left edge"
+        );
         // One button is centred too.
         let one = centered_row_rect(avail, &[120.0], 8.0, 34.0);
         assert_eq!(one.center().x, avail.center().x);
