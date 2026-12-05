@@ -332,8 +332,14 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.set_width(text_w);
-                        let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                        let elided = galley.elided;
+                        let (rect, text) = ui.allocate_exact_size(galley.size(), Sense::hover());
                         ui.painter().galley(rect.min, galley, p.text);
+                        // Two lines at most: a longer message is cut with an ellipsis, so the
+                        // whole of it shows on hover (screen readers get it from the region).
+                        if elided {
+                            text.on_hover_text(toast.text.clone());
+                        }
                     },
                 );
 
@@ -761,6 +767,77 @@ mod tests {
             frame(&ctx, &mut host, t, &[], vec![]);
         }
         assert!(host.queue().is_empty());
+    }
+
+    /// Text shown in a tooltip: egui exposes a tooltip's label with the text as its value.
+    fn tooltips_saying(out: &egui::FullOutput, message: &str) -> usize {
+        out.platform_output
+            .accesskit_update
+            .as_ref()
+            .map_or(0, |u| {
+                u.nodes
+                    .iter()
+                    .filter(|(_, n)| {
+                        n.role() == egui::accesskit::Role::Label && n.value() == Some(message)
+                    })
+                    .count()
+            })
+    }
+
+    fn nodes_named(out: &egui::FullOutput, label: &str) -> usize {
+        out.platform_output
+            .accesskit_update
+            .as_ref()
+            .map_or(0, |u| {
+                u.nodes
+                    .iter()
+                    .filter(|(_, n)| n.label() == Some(label))
+                    .count()
+            })
+    }
+
+    /// Hovers the toast text (just left of the close button) long enough for a tooltip.
+    fn hover_text(ctx: &egui::Context, host: &mut ToastHost, message: &str) -> egui::FullOutput {
+        notify(ctx, ToastKind::Error, message);
+        let out = settle(ctx, host, 0.0, &[]);
+        assert_eq!(
+            nodes_named(&out, message),
+            1,
+            "the region carries the full text"
+        );
+        let (_, _, b) = node_named(&out, i18n::dismiss()).expect("close button");
+        let over = egui::pos2(b.x0 as f32 - 30.0, ((b.y0 + b.y1) / 2.0) as f32);
+        frame(ctx, host, 0.1, &[], vec![egui::Event::PointerMoved(over)]);
+        let mut out = None;
+        for n in 1..=10 {
+            out = Some(frame(ctx, host, 0.1 + 0.2 * f64::from(n), &[], vec![]).1);
+        }
+        out.expect("frames ran")
+    }
+
+    #[test]
+    fn a_message_cut_to_two_lines_shows_in_full_on_hover() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let long =
+            "The recording could not be saved because the folder is not writable. ".repeat(4);
+        let out = hover_text(&ctx, &mut host, long.trim());
+        // The region keeps the full text for screen readers, and the tooltip shows it too.
+        assert_eq!(nodes_named(&out, long.trim()), 1);
+        assert_eq!(
+            tooltips_saying(&out, long.trim()),
+            1,
+            "the hover text has the whole message"
+        );
+    }
+
+    #[test]
+    fn a_short_message_has_no_tooltip() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        let out = hover_text(&ctx, &mut host, "Saved");
+        assert_eq!(nodes_named(&out, "Saved"), 1);
+        assert_eq!(tooltips_saying(&out, "Saved"), 0);
     }
 
     #[test]
