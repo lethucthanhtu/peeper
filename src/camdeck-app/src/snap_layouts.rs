@@ -7,7 +7,10 @@
 //! - `WM_NCHITTEST` over the rect returns `HTMAXBUTTON`, which makes Windows show the flyout.
 //! - Once the pointer is over a non-client hit-test result, egui receives no mouse events, so the
 //!   hover and pressed state are tracked here ([`NonClientState`]) and drawn by the button.
-//! - `WM_NCLBUTTONDOWN` / `WM_NCLBUTTONUP` over the button maximize or restore the window.
+//! - `WM_NCLBUTTONDOWN` (or `WM_NCLBUTTONDBLCLK`) then `WM_NCLBUTTONUP` over the button maximize
+//!   or restore the window.
+//! - While no rect is published (the system title bar is on) every message goes to Windows
+//!   unchanged, so its own Maximize button works.
 //!
 //! The UI publishes the button's rect in physical pixels every frame with [`publish`], and
 //! withdraws it with [`withdraw`] when the system title bar is on, since then Windows draws the
@@ -25,7 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     HTMAXBUTTON, IsZoomed, SW_MAXIMIZE, SW_RESTORE, ShowWindow, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
 };
 
 /// A rectangle in physical pixels, relative to the window's client area.
@@ -38,14 +41,15 @@ pub struct PxRect {
 }
 
 impl PxRect {
-    /// `rect` (egui points) scaled to physical pixels, rounded outwards to whole pixels.
+    /// `rect` (egui points) scaled to physical pixels, rounded outwards to whole pixels: left and
+    /// top down, right and bottom up, so the rect never loses a partly covered pixel.
     pub fn from_points(rect: egui::Rect, pixels_per_point: f32) -> Self {
-        let px = |v: f32| (v * pixels_per_point).round() as i32;
+        let scale = |v: f32| v * pixels_per_point;
         Self {
-            left: px(rect.left()),
-            top: px(rect.top()),
-            right: px(rect.right()),
-            bottom: px(rect.bottom()),
+            left: scale(rect.left()).floor() as i32,
+            top: scale(rect.top()).floor() as i32,
+            right: scale(rect.right()).ceil() as i32,
+            bottom: scale(rect.bottom()).ceil() as i32,
         }
     }
 
@@ -206,6 +210,69 @@ fn over_button(hwnd: HWND, lparam: LPARAM) -> bool {
     hits_max_button((point.x, point.y), rect, TOP_INSET.get())
 }
 
+/// What the window procedure does with a message after [`on_message`] has updated the state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reply {
+    /// Hand the message to Windows.
+    Default,
+    /// Hand it to Windows and ask for `WM_NCMOUSELEAVE`.
+    DefaultAndTrackLeave,
+    /// Answer it here, so Windows runs no caption-button tracking loop of its own.
+    Swallow,
+    /// Answer it here and maximize or restore the window.
+    SwallowAndToggle,
+}
+
+/// The new button state and the reply for a non-client mouse message. `on_button` is whether the
+/// hit-test code in `wparam` is `HTMAXBUTTON`; `active` is whether a rect is published. Plain
+/// data in and out, so the message handling is tested without a window.
+fn on_message(
+    msg: u32,
+    on_button: bool,
+    active: bool,
+    state: NonClientState,
+) -> (NonClientState, Reply) {
+    if msg == WM_NCMOUSELEAVE {
+        return (NonClientState::default(), Reply::Default);
+    }
+    if !active {
+        return (state, Reply::Default);
+    }
+    match msg {
+        WM_NCMOUSEMOVE if on_button => (
+            NonClientState {
+                hovered: true,
+                ..state
+            },
+            Reply::DefaultAndTrackLeave,
+        ),
+        // Moving off the button cancels a press, as a native caption button does.
+        WM_NCMOUSEMOVE => (NonClientState::default(), Reply::Default),
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if on_button => (
+            NonClientState {
+                pressed: true,
+                ..state
+            },
+            Reply::Swallow,
+        ),
+        WM_NCLBUTTONUP if on_button => {
+            let reply = if state.pressed {
+                Reply::SwallowAndToggle
+            } else {
+                Reply::Swallow
+            };
+            (
+                NonClientState {
+                    pressed: false,
+                    ..state
+                },
+                reply,
+            )
+        }
+        _ => (state, Reply::Default),
+    }
+}
+
 /// The window procedure of the subclass.
 unsafe extern "system" fn subclass_proc(
     hwnd: HWND,
@@ -215,37 +282,33 @@ unsafe extern "system" fn subclass_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    let on_button = wparam.0 == HTMAXBUTTON as usize;
     match msg {
         WM_NCHITTEST if over_button(hwnd, lparam) => return LRESULT(HTMAXBUTTON as isize),
-        WM_NCMOUSEMOVE if on_button => {
-            update_state(|s| s.hovered = true);
-            track_leave(hwnd);
-        }
-        WM_NCMOUSEMOVE => update_state(|s| s.hovered = false),
-        WM_NCMOUSELEAVE => {
-            TRACKING.set(false);
-            update_state(|s| *s = NonClientState::default());
-        }
-        WM_NCLBUTTONDOWN if on_button => {
-            update_state(|s| s.pressed = true);
-            // Swallowed: the default handler would run a modal caption-button tracking loop.
-            return LRESULT(0);
-        }
-        WM_NCLBUTTONUP if on_button => {
-            let was_pressed = non_client_state().pressed;
-            update_state(|s| s.pressed = false);
-            if was_pressed {
-                // SAFETY: `hwnd` is the window this procedure runs for.
-                let cmd = if unsafe { IsZoomed(hwnd) }.as_bool() {
-                    SW_RESTORE
-                } else {
-                    SW_MAXIMIZE
-                };
-                // SAFETY: as above; ShowWindow only changes the window's show state.
-                let _ = unsafe { ShowWindow(hwnd, cmd) };
+        WM_NCMOUSEMOVE | WM_NCMOUSELEAVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK
+        | WM_NCLBUTTONUP => {
+            if msg == WM_NCMOUSELEAVE {
+                TRACKING.set(false);
             }
-            return LRESULT(0);
+            let on_button = wparam.0 == HTMAXBUTTON as usize;
+            let active = !published().is_empty();
+            let (state, reply) = on_message(msg, on_button, active, non_client_state());
+            update_state(|s| *s = state);
+            match reply {
+                Reply::Default => {}
+                Reply::DefaultAndTrackLeave => track_leave(hwnd),
+                Reply::Swallow => return LRESULT(0),
+                Reply::SwallowAndToggle => {
+                    // SAFETY: `hwnd` is the window this procedure runs for.
+                    let cmd = if unsafe { IsZoomed(hwnd) }.as_bool() {
+                        SW_RESTORE
+                    } else {
+                        SW_MAXIMIZE
+                    };
+                    // SAFETY: as above; ShowWindow only changes the window's show state.
+                    let _ = unsafe { ShowWindow(hwnd, cmd) };
+                    return LRESULT(0);
+                }
+            }
         }
         WM_NCDESTROY => {
             // SAFETY: removes the subclass installed by `install` with the same proc and id.
@@ -291,6 +354,105 @@ mod tests {
             }
         );
         assert_eq!(PxRect::from_points(points, 1.0).right, 546);
+        // At 125 % the edges fall inside pixels: the rect grows outwards to cover them.
+        let odd = egui::Rect::from_min_max(egui::pos2(500.3, 0.3), egui::pos2(546.3, 44.3));
+        assert_eq!(
+            PxRect::from_points(odd, 1.25),
+            PxRect {
+                left: 625,
+                top: 0,
+                right: 683,
+                bottom: 56
+            }
+        );
+    }
+
+    const IDLE: NonClientState = NonClientState {
+        hovered: false,
+        pressed: false,
+    };
+    const HOVER: NonClientState = NonClientState {
+        hovered: true,
+        pressed: false,
+    };
+    const PRESSED: NonClientState = NonClientState {
+        hovered: true,
+        pressed: true,
+    };
+
+    #[test]
+    fn with_no_published_button_windows_gets_every_message() {
+        // The system title bar is on: its own Maximize button must work, so nothing is swallowed.
+        for msg in [
+            WM_NCMOUSEMOVE,
+            WM_NCLBUTTONDOWN,
+            WM_NCLBUTTONDBLCLK,
+            WM_NCLBUTTONUP,
+        ] {
+            assert_eq!(
+                on_message(msg, true, false, IDLE),
+                (IDLE, Reply::Default),
+                "message {msg:#x}"
+            );
+        }
+        assert_eq!(
+            on_message(WM_NCMOUSELEAVE, false, false, PRESSED),
+            (IDLE, Reply::Default)
+        );
+    }
+
+    #[test]
+    fn a_click_on_the_button_toggles_once() {
+        let (s, r) = on_message(WM_NCMOUSEMOVE, true, true, IDLE);
+        assert_eq!((s, r), (HOVER, Reply::DefaultAndTrackLeave));
+        let (s, r) = on_message(WM_NCLBUTTONDOWN, true, true, s);
+        assert_eq!((s, r), (PRESSED, Reply::Swallow));
+        let (s, r) = on_message(WM_NCLBUTTONUP, true, true, s);
+        assert_eq!((s, r), (HOVER, Reply::SwallowAndToggle));
+        // A stray button-up with no press first does nothing.
+        assert_eq!(
+            on_message(WM_NCLBUTTONUP, true, true, s),
+            (HOVER, Reply::Swallow)
+        );
+    }
+
+    #[test]
+    fn a_double_click_toggles_twice_like_the_native_button() {
+        let mut state = HOVER;
+        let mut toggles = 0;
+        for msg in [
+            WM_NCLBUTTONDOWN,
+            WM_NCLBUTTONUP,
+            WM_NCLBUTTONDBLCLK,
+            WM_NCLBUTTONUP,
+        ] {
+            let (s, r) = on_message(msg, true, true, state);
+            assert_ne!(r, Reply::Default, "message {msg:#x} reaches Windows");
+            toggles += usize::from(r == Reply::SwallowAndToggle);
+            state = s;
+        }
+        assert_eq!(toggles, 2);
+    }
+
+    #[test]
+    fn moving_off_the_button_cancels_the_press() {
+        let (s, r) = on_message(WM_NCMOUSEMOVE, false, true, PRESSED);
+        assert_eq!((s, r), (IDLE, Reply::Default));
+        // Releasing back over the button after that does not toggle.
+        let (_, r) = on_message(WM_NCLBUTTONUP, true, true, s);
+        assert_eq!(r, Reply::Swallow);
+    }
+
+    #[test]
+    fn clicks_elsewhere_in_the_caption_go_to_windows() {
+        assert_eq!(
+            on_message(WM_NCLBUTTONDOWN, false, true, HOVER),
+            (HOVER, Reply::Default)
+        );
+        assert_eq!(
+            on_message(WM_NCLBUTTONUP, false, true, HOVER),
+            (HOVER, Reply::Default)
+        );
     }
 
     #[test]
