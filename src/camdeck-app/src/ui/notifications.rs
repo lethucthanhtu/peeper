@@ -85,6 +85,35 @@ impl NotifCategory {
     }
 }
 
+/// Gap between the filter controls.
+const SELECTOR_GAP: f32 = 6.0;
+
+/// Width of each of the two selectors on their line of `avail` px. A lone selector keeps the same
+/// width, so it does not jump when the other one appears.
+fn selector_width(avail: f32) -> f32 {
+    ((avail - SELECTOR_GAP) / 2.0).floor().max(80.0)
+}
+
+/// The category chips on a single line (no wrapping). `active` is `None` while a single-kind
+/// filter overrides the categories. Returns the chip that was clicked.
+fn category_chips(
+    ui: &mut egui::Ui,
+    active: Option<NotifCategory>,
+    total: usize,
+) -> Option<NotifCategory> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = SELECTOR_GAP;
+        for cat in NotifCategory::ALL {
+            let label = cat.label(total);
+            if theme::chip(ui, cat.icon(), &label, active == Some(cat)).clicked() {
+                picked = Some(cat);
+            }
+        }
+    });
+    picked
+}
+
 /// The kinds the filter offers: those present in the list, named kinds in
 /// their fixed order first, then each unknown vendor code once.
 fn filter_kinds(alarms: &[AlarmView]) -> Vec<EventKind> {
@@ -1156,97 +1185,107 @@ pub fn show_panel(
                     .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                            for cat in NotifCategory::ALL {
-                                let active = state.notifications.filter_kind.is_none()
-                                    && ui_state.category == cat;
-                                let label = cat.label(total_in_cam);
-                                if theme::chip(ui, cat.icon(), &label, active).clicked() {
-                                    ui_state.category = cat;
-                                    if state.notifications.filter_kind.is_some() {
-                                        msgs.push(Msg::FilterAlarmsKind(None));
-                                    }
+                        // The chips stay on one line; the two selectors get a line of their own
+                        // and share it, so no control falls alone onto a second line.
+                        let active_cat = state
+                            .notifications
+                            .filter_kind
+                            .is_none()
+                            .then_some(ui_state.category);
+                        if let Some(cat) = category_chips(ui, active_cat, total_in_cam) {
+                            ui_state.category = cat;
+                            if state.notifications.filter_kind.is_some() {
+                                msgs.push(Msg::FilterAlarmsKind(None));
+                            }
+                        }
+                        let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
+                        let cams = camera_choices(state, tiles);
+                        let kinds = filter_kinds(&state.notifications.alarms);
+                        let show_cam =
+                            cams.len() > 1 || state.notifications.filter_camera.is_some();
+                        let show_kind =
+                            !kinds.is_empty() || state.notifications.filter_kind.is_some();
+                        if show_cam || show_kind {
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = SELECTOR_GAP;
+                                let combo_w = selector_width(ui.available_width());
+                                if show_cam {
+                                    let current_cam = state.notifications.filter_camera.as_ref();
+                                    let cam_label = match current_cam {
+                                        Some(id) => state.display_name(id),
+                                        None => i18n::t(Key::NotificationsFilterCamera).to_owned(),
+                                    };
+                                    ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
+                                        ui.set_max_width(combo_w);
+                                        egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
+                                            .selected_text(cam_label)
+                                            .width(combo_w)
+                                            .truncate()
+                                            .height(popup_h)
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        current_cam.is_none(),
+                                                        i18n::t(Key::NotificationsFilterAllCameras),
+                                                    )
+                                                    .clicked()
+                                                    && current_cam.is_some()
+                                                {
+                                                    msgs.push(Msg::FilterAlarmsCamera(None));
+                                                }
+                                                for id in cams {
+                                                    let is_sel = current_cam == Some(&id);
+                                                    let name = state.display_name(&id);
+                                                    if ui.selectable_label(is_sel, name).clicked()
+                                                        && !is_sel
+                                                    {
+                                                        msgs.push(Msg::FilterAlarmsCamera(Some(
+                                                            id,
+                                                        )));
+                                                    }
+                                                }
+                                            });
+                                    });
                                 }
-                            }
-                            let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
-                            let cams = camera_choices(state, tiles);
-                            if cams.len() > 1 || state.notifications.filter_camera.is_some() {
-                                let current_cam = state.notifications.filter_camera.as_ref();
-                                let cam_label = match current_cam {
-                                    Some(id) => state.display_name(id),
-                                    None => i18n::t(Key::NotificationsFilterCamera).to_owned(),
-                                };
-                                let combo_w = 112.0;
-                                ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
-                                    ui.set_max_width(combo_w);
-                                    egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
-                                        .selected_text(cam_label)
-                                        .width(combo_w)
-                                        .truncate()
-                                        .height(popup_h)
-                                        .show_ui(ui, |ui| {
-                                            if ui
-                                                .selectable_label(
-                                                    current_cam.is_none(),
-                                                    i18n::t(Key::NotificationsFilterAllCameras),
-                                                )
-                                                .clicked()
-                                                && current_cam.is_some()
-                                            {
-                                                msgs.push(Msg::FilterAlarmsCamera(None));
-                                            }
-                                            for id in cams {
-                                                let is_sel = current_cam == Some(&id);
-                                                let name = state.display_name(&id);
-                                                if ui.selectable_label(is_sel, name).clicked()
-                                                    && !is_sel
+                                if show_kind {
+                                    let current_kind = state.notifications.filter_kind.as_ref();
+                                    let kind_label = match current_kind {
+                                        Some(k) => i18n::event_kind_label(k).to_owned(),
+                                        None => i18n::t(Key::NotificationsFilterKind).to_owned(),
+                                    };
+                                    ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
+                                        ui.set_max_width(combo_w);
+                                        egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
+                                            .selected_text(kind_label)
+                                            .width(combo_w)
+                                            .truncate()
+                                            .height(popup_h)
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        current_kind.is_none(),
+                                                        i18n::t(Key::NotificationsFilterAllKinds),
+                                                    )
+                                                    .clicked()
+                                                    && current_kind.is_some()
                                                 {
-                                                    msgs.push(Msg::FilterAlarmsCamera(Some(id)));
+                                                    msgs.push(Msg::FilterAlarmsKind(None));
                                                 }
-                                            }
-                                        });
-                                });
-                            }
-                            let kinds = filter_kinds(&state.notifications.alarms);
-                            if !kinds.is_empty() || state.notifications.filter_kind.is_some() {
-                                let current_kind = state.notifications.filter_kind.as_ref();
-                                let kind_label = match current_kind {
-                                    Some(k) => i18n::event_kind_label(k).to_owned(),
-                                    None => i18n::t(Key::NotificationsFilterKind).to_owned(),
-                                };
-                                let combo_w = 118.0;
-                                ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
-                                    ui.set_max_width(combo_w);
-                                    egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
-                                        .selected_text(kind_label)
-                                        .width(combo_w)
-                                        .truncate()
-                                        .height(popup_h)
-                                        .show_ui(ui, |ui| {
-                                            if ui
-                                                .selectable_label(
-                                                    current_kind.is_none(),
-                                                    i18n::t(Key::NotificationsFilterAllKinds),
-                                                )
-                                                .clicked()
-                                                && current_kind.is_some()
-                                            {
-                                                msgs.push(Msg::FilterAlarmsKind(None));
-                                            }
-                                            for k in kinds {
-                                                let is_sel = current_kind == Some(&k);
-                                                let label = i18n::event_kind_label(&k);
-                                                if ui.selectable_label(is_sel, label).clicked()
-                                                    && !is_sel
-                                                {
-                                                    msgs.push(Msg::FilterAlarmsKind(Some(k)));
+                                                for k in kinds {
+                                                    let is_sel = current_kind == Some(&k);
+                                                    let label = i18n::event_kind_label(&k);
+                                                    if ui.selectable_label(is_sel, label).clicked()
+                                                        && !is_sel
+                                                    {
+                                                        msgs.push(Msg::FilterAlarmsKind(Some(k)));
+                                                    }
                                                 }
-                                            }
-                                        });
-                                });
-                            }
-                        });
+                                            });
+                                    });
+                                }
+                            });
+                        }
                     });
                 let w = ui.available_width();
                 let (sep, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
@@ -1364,6 +1403,58 @@ mod tests {
         fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
             None
         }
+    }
+
+    /// Size of the chip strip drawn into `width` px, with `total` alarms.
+    fn chips_size(width: f32, total: usize) -> egui::Vec2 {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width + 40.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut size = egui::Vec2::ZERO;
+        theme::run_headless(&ctx, input, |ui| {
+            let shown = ui.scope(|ui| {
+                ui.set_width(width);
+                category_chips(ui, Some(NotifCategory::All), total)
+            });
+            size = shown.response.rect.size();
+        });
+        size
+    }
+
+    #[test]
+    fn the_category_chips_fit_one_line_in_the_default_panel() {
+        // The panel is 460 wide and its filter strip has 14 px of padding each side.
+        let strip_w = 460.0 - 2.0 * 14.0;
+        let restore = i18n::current();
+        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
+            i18n::set_lang(lang);
+            for total in [0, 266, 12_345] {
+                let size = chips_size(strip_w, total);
+                assert!(size.y <= 28.5, "{lang:?} {total}: chips take {} px", size.y);
+                assert!(
+                    size.x <= strip_w + 0.5,
+                    "{lang:?} {total}: {} px wide",
+                    size.x
+                );
+            }
+        }
+        i18n::set_lang(restore);
+    }
+
+    #[test]
+    fn two_selectors_share_a_line_without_overflowing() {
+        let strip_w = 460.0 - 2.0 * 14.0;
+        let w = selector_width(strip_w);
+        assert!(2.0 * w + SELECTOR_GAP <= strip_w, "{w} px each");
+        assert!(w >= 120.0, "wide enough for a camera name: {w}");
+        // Never collapses below a usable width.
+        assert_eq!(selector_width(10.0), 80.0);
     }
 
     #[test]
