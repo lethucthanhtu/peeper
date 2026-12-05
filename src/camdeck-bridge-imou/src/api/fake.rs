@@ -89,6 +89,16 @@ pub struct FakeApi {
     collections: Mutex<HashMap<String, Vec<CloudPreset>>>,
     alarms: Mutex<Vec<CloudAlarm>>,
     reboots: Mutex<Vec<String>>,
+    /// The `appId` of the session behind each reboot, in the same order as `reboots`.
+    reboot_apps: Mutex<Vec<String>>,
+    /// Per `appId`, the only serials that account lists (an account not in here lists all).
+    devices_by_app: Mutex<HashMap<String, Vec<String>>>,
+    /// How many times the device list was requested.
+    devices_calls: AtomicU32,
+    /// When set, listing devices fails with an offline error.
+    fail_devices: AtomicBool,
+    /// How long listing devices takes, in milliseconds, so calls can overlap.
+    devices_delay_ms: AtomicU32,
     /// `region` strings sent to the alarm region write, in order.
     area_writes: Mutex<Vec<String>>,
     /// When set, area writes succeed but the camera keeps its old area.
@@ -147,6 +157,11 @@ impl FakeApi {
             collections: Mutex::new(collections),
             alarms: Mutex::new(alarms),
             reboots: Mutex::new(Vec::new()),
+            reboot_apps: Mutex::new(Vec::new()),
+            devices_by_app: Mutex::new(HashMap::new()),
+            devices_calls: AtomicU32::new(0),
+            fail_devices: AtomicBool::new(false),
+            devices_delay_ms: AtomicU32::new(0),
             area_writes: Mutex::new(Vec::new()),
             ignore_area_writes: AtomicBool::new(false),
             fail_area_reads: AtomicBool::new(false),
@@ -180,6 +195,38 @@ impl FakeApi {
     #[must_use]
     pub fn reboots(&self) -> Vec<String> {
         lock(&self.reboots).clone()
+    }
+
+    /// `appId`s of the sessions that sent a reboot, oldest first (pairs with
+    /// [`FakeApi::reboots`]).
+    #[must_use]
+    pub fn reboot_apps(&self) -> Vec<String> {
+        lock(&self.reboot_apps).clone()
+    }
+
+    /// Makes the account that logged in with `app_id` list only `serials`, so a test can
+    /// give two accounts different cameras.
+    pub fn list_only(&self, app_id: &str, serials: &[&str]) {
+        lock(&self.devices_by_app).insert(
+            app_id.to_string(),
+            serials.iter().map(|s| (*s).to_string()).collect(),
+        );
+    }
+
+    /// How many times the device list was requested, failed calls included.
+    #[must_use]
+    pub fn devices_calls(&self) -> u32 {
+        self.devices_calls.load(Ordering::SeqCst)
+    }
+
+    /// Makes listing devices fail with an offline error (or work again).
+    pub fn fail_devices(&self, fail: bool) {
+        self.fail_devices.store(fail, Ordering::SeqCst);
+    }
+
+    /// Makes every device listing take `ms` milliseconds, so concurrent calls overlap.
+    pub fn delay_devices(&self, ms: u32) {
+        self.devices_delay_ms.store(ms, Ordering::SeqCst);
     }
 
     /// Builds with the standard test fixture.
@@ -232,8 +279,16 @@ impl CloudApi for FakeApi {
         })
     }
 
-    fn devices<'a>(&'a self, _s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>> {
+    fn devices<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>> {
         Box::pin(async move {
+            self.devices_calls.fetch_add(1, Ordering::SeqCst);
+            let delay = self.devices_delay_ms.load(Ordering::SeqCst);
+            if delay > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(u64::from(delay))).await;
+            }
+            if self.fail_devices.load(Ordering::SeqCst) {
+                return Err(ApiError::Offline("fake device list failure".into()));
+            }
             let d1 = CloudDevice {
                 serial: "9H03FA9PAZ5E821".into(),
                 name: "Living Room Cruiser".into(),
@@ -266,7 +321,11 @@ impl CloudApi for FakeApi {
                 local_ip: Some("192.168.1.101".into()),
             };
 
-            Ok(vec![d1, d2])
+            let mut all = vec![d1, d2];
+            if let Some(only) = lock(&self.devices_by_app).get(&s.app_id) {
+                all.retain(|d| only.contains(&d.serial));
+            }
+            Ok(all)
         })
     }
 
@@ -443,9 +502,10 @@ impl CloudApi for FakeApi {
         })
     }
 
-    fn reboot<'a>(&'a self, _s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
+    fn reboot<'a>(&'a self, s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
             lock(&self.reboots).push(serial.to_string());
+            lock(&self.reboot_apps).push(s.app_id.clone());
             Ok(())
         })
     }
