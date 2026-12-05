@@ -105,8 +105,6 @@ pub enum Icon {
     Leaf,
     /// The same leaf filled: Eco mode is on. The shape, not only the colour, tells the state.
     LeafFilled,
-    /// A house: the app mark at the top of the rail.
-    Home,
     /// Filled triangle: resume playback.
     Play,
     /// Two bars: pause playback.
@@ -726,11 +724,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             if icon == Icon::Leaf {
                 line(&[(4.5, 11.5), (11.0, 5.0)]);
             }
-        }
-        Icon::Home => {
-            line(&[(1.5, 8.0), (8.0, 2.0), (14.5, 8.0)]);
-            line(&[(3.5, 6.5), (3.5, 14.0), (12.5, 14.0), (12.5, 6.5)]);
-            line(&[(6.5, 14.0), (6.5, 10.0), (9.5, 10.0), (9.5, 14.0)]);
         }
         Icon::Sun => {
             painter.circle_stroke(p(8.0, 8.0), 3.0 * s, st);

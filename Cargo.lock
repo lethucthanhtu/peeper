@@ -818,6 +818,7 @@ dependencies = [
  "gilrs",
  "hex",
  "image",
+ "raw-window-handle",
  "secrecy",
  "serde",
  "serde_json",

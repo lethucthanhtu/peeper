@@ -1042,6 +1042,85 @@ pub fn settings_divider(ui: &mut egui::Ui) {
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
 }
 
+/// How a state reads at a glance: the colour of a [`status_dot`] or [`status_chip`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusTone {
+    /// Working: green.
+    Good,
+    /// Coming up or backing off: amber.
+    Warn,
+    /// Failed: red.
+    Bad,
+    /// Off or not started: grey.
+    Idle,
+}
+
+impl StatusTone {
+    /// The palette colour of the tone.
+    pub fn color(self) -> Color32 {
+        let p = palette();
+        match self {
+            Self::Good => p.online,
+            Self::Warn => p.warning,
+            Self::Bad => p.danger,
+            Self::Idle => p.text_faint,
+        }
+    }
+}
+
+/// A filled dot 8 px across, in the colour of `tone`, laid out inline with text.
+pub fn status_dot(ui: &mut egui::Ui, tone: StatusTone) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.0, tone.color());
+    resp
+}
+
+/// A pill with a status dot and a short label (the state of a bridge, say).
+pub fn status_chip(ui: &mut egui::Ui, tone: StatusTone, label: &str) -> egui::Response {
+    let p = palette();
+    egui::Frame::new()
+        .fill(if tone == StatusTone::Bad {
+            p.danger_bg
+        } else {
+            p.bg_input
+        })
+        .corner_radius(radius::PILL)
+        .inner_margin(Margin::symmetric(10, 3))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = space::SM;
+            ui.horizontal(|ui| {
+                status_dot(ui, tone);
+                ui.label(
+                    RichText::new(label)
+                        .font(font(text::CAPTION))
+                        .color(p.text_muted),
+                );
+            });
+        })
+        .response
+}
+
+/// A red notice box with `message` wrapped inside, for a failure the user can read and act on.
+pub fn error_notice(ui: &mut egui::Ui, message: &str) {
+    let p = palette();
+    egui::Frame::new()
+        .fill(p.danger_bg)
+        .stroke(Stroke::new(1.0, p.danger))
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(message)
+                        .font(font(text::BODY_SM))
+                        .color(p.text),
+                )
+                .wrap(),
+            );
+        });
+}
+
 /// The label column of a settings row: the title and the optional muted subtitle. Both wrap at the
 /// width of the column they are placed in.
 fn row_label(ui: &mut egui::Ui, label: &str, subtitle: Option<&str>) {
