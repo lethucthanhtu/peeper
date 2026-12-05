@@ -596,6 +596,19 @@ pub fn outline(selected: bool, hovered: bool, alarm: bool) -> Option<(Stroke, f3
     }
 }
 
+/// The keyboard focus rings of a video tile, outer first: a 2 px accent ring on the edge and a
+/// 2 px white ring inside it (blueprint 2.3), so focus reads on any picture in both themes. A
+/// selected tile already has its 3 px accent ring on the edge; the white ring then sits inside it.
+pub fn focus_rings(selected: bool) -> Vec<(Stroke, f32)> {
+    let p = theme::palette();
+    let white = Stroke::new(2.0, color::TEXT);
+    if selected {
+        vec![(white, 3.0)]
+    } else {
+        vec![(Stroke::new(2.0, p.accent), 0.0), (white, 2.0)]
+    }
+}
+
 /// The corner radii of `inner` (a picture inside `rect`): the tile's radius for each corner
 /// that touches a tile corner, square for the others (a letterboxed picture).
 fn corners_touching(rect: Rect, inner: Rect, r: u8) -> egui::CornerRadius {
@@ -646,7 +659,7 @@ pub fn resolution_label(w: u32, h: u32) -> Option<String> {
 }
 
 /// The chips of a tile, in display order: recording, resolution (when a picture shows), the
-/// source and, at the right edge, the state. The state is always there.
+/// source and, at the right edge, the state unless it is Live (then the header shows a dot).
 pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
     let mut out = Vec::new();
     if let Some(elapsed) = input.recording {
@@ -670,11 +683,13 @@ pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
         tip: input.source.label().to_owned(),
     });
     let state = TileState::of(input.view, input.alarm);
-    out.push(Chip {
-        kind: ChipKind::State(state),
-        text: state.label().to_owned(),
-        tip: state.label().to_owned(),
-    });
+    if shows_state_chip(state) {
+        out.push(Chip {
+            kind: ChipKind::State(state),
+            text: state.label().to_owned(),
+            tip: state.label().to_owned(),
+        });
+    }
     out
 }
 
@@ -721,16 +736,21 @@ const NAME_MIN_W: f32 = 56.0;
 fn chip_look(kind: ChipKind) -> (Option<Color32>, Option<Icon>, Color32, Color32) {
     let d = theme::dark();
     match kind {
-        ChipKind::Rec => (Some(d.danger), None, d.text, d.scrim),
-        ChipKind::Resolution => (None, None, d.text, d.scrim),
-        ChipKind::Source => (None, None, d.text, d.scrim),
+        ChipKind::Rec => (Some(d.danger), None, d.text, d.scrim_soft),
+        ChipKind::Resolution => (None, None, d.text, d.scrim_soft),
+        ChipKind::Source => (None, None, d.text, d.scrim_soft),
         ChipKind::State(TileState::Alarm) => (
             Some(d.on_danger),
             Some(TileState::Alarm.icon()),
             d.on_danger,
             d.danger_fill,
         ),
-        ChipKind::State(s) => (Some(s.tone().color()), Some(s.icon()), d.text, d.scrim),
+        ChipKind::State(s) => (
+            Some(s.tone().color()),
+            Some(s.icon()),
+            d.text,
+            d.scrim_soft,
+        ),
     }
 }
 
@@ -914,39 +934,23 @@ fn theme_font(size: f32) -> egui::FontId {
     super::theme::font(size)
 }
 
-/// A dark-to-clear gradient over `rect`, dark at the top, whose top corners follow the tile's
-/// rounded corners (radius `r`), so it never pokes out of them.
-fn top_scrim(painter: &egui::Painter, rect: Rect, r: f32, dark: Color32) {
-    const STEPS: usize = 6;
-    let r = r.min(rect.height()).min(rect.width() / 2.0);
-    let quarter = std::f32::consts::FRAC_PI_2;
-    let mut pts = Vec::with_capacity(2 * (STEPS + 1) + 2);
-    for i in 0..=STEPS {
-        let a = quarter * i as f32 / STEPS as f32;
-        pts.push(egui::pos2(
-            rect.left() + r - r * a.cos(),
-            rect.top() + r - r * a.sin(),
-        ));
-    }
-    for i in 0..=STEPS {
-        let a = quarter * i as f32 / STEPS as f32;
-        pts.push(egui::pos2(
-            rect.right() - r + r * a.sin(),
-            rect.top() + r - r * a.cos(),
-        ));
-    }
-    pts.push(rect.right_bottom());
-    pts.push(rect.left_bottom());
-    let mut mesh = egui::Mesh::default();
-    for p in &pts {
-        // Colour is an affine function of y, so the interpolation across the fan is exact.
-        let t = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-        mesh.colored_vertex(*p, dark.gamma_multiply(1.0 - t));
-    }
-    for i in 1..pts.len() as u32 - 1 {
-        mesh.add_triangle(0, i, i + 1);
-    }
-    painter.add(egui::Shape::mesh(mesh));
+/// The caption bar: a flat black scrim (alpha 140) over the top of the picture, `TILE_BAR_H`
+/// high. Its top corners follow the tile's rounded corners (radius `r`), so it never pokes out.
+fn caption_bar(painter: &egui::Painter, rect: Rect, r: u8, scrim: Color32) {
+    let corners = egui::CornerRadius {
+        nw: r,
+        ne: r,
+        sw: 0,
+        se: 0,
+    };
+    painter.rect_filled(rect, corners, scrim);
+}
+
+/// Whether the header names the state in a chip. A live tile shows only the green dot (the
+/// state is "fine", so it needs no word); every other state is a chip with icon and word and
+/// no dot, so the state is shown once (inspection 2026-12-05, item 7).
+pub fn shows_state_chip(state: TileState) -> bool {
+    state != TileState::Live
 }
 
 /// What a tile's speaker is doing.
@@ -1193,17 +1197,22 @@ pub fn show(
     }
     over_picture(&painter);
 
-    // Header: status dot and name at the left, chips (state, REC, resolution, source) at the
-    // right. It is always there: it is how you tell tiles apart and what they are doing.
+    // Header: a 30 px caption bar over the picture. The name sits at the left behind a green dot
+    // when the tile is live; any other state is a chip at the right instead, never both. The other
+    // chips are REC, resolution and source. It is always there: it is how you tell tiles apart
+    // and what they are doing.
     // The fullscreen view shows the name and chips in its own top bar instead.
     if input.header {
-        let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H + 10.0));
-        top_scrim(&painter, bar, f32::from(radius::TILE), color::SCRIM_SOFT);
+        let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H));
+        caption_bar(&painter, bar, radius::TILE, color::SCRIM_SOFT);
         let mid = rect.min.y + size::TILE_BAR_H / 2.0;
-        let tone = TileState::of(input.view, input.alarm).tone();
-        let dot = egui::pos2(rect.min.x + space::MD, mid);
-        painter.circle_filled(dot, 4.0, tone.color());
-        let name_x = dot.x + space::SM + 2.0;
+        let state = TileState::of(input.view, input.alarm);
+        let mut name_x = rect.min.x + space::MD;
+        if !shows_state_chip(state) {
+            let dot = egui::pos2(name_x + CHIP_DOT / 2.0, mid);
+            painter.circle_filled(dot, CHIP_DOT / 2.0, state.tone().color());
+            name_x = dot.x + CHIP_DOT / 2.0 + space::SM;
+        }
         let chips_right = rect.max.x - space::MD;
         let chip_painter = {
             let mut p = painter.clone();
@@ -1289,13 +1298,14 @@ pub fn show(
         painter.rect_stroke(rect.shrink(inset), radius, stroke, egui::StrokeKind::Inside);
     }
     if input.focused {
-        // Keyboard focus: a white line inside the ring, visible on any picture and in both themes.
-        painter.rect_stroke(
-            rect.shrink(3.0),
-            egui::CornerRadius::same(radius::TILE - 3),
-            Stroke::new(2.0, color::TEXT),
-            egui::StrokeKind::Inside,
-        );
+        for (stroke, inset) in focus_rings(input.selected) {
+            painter.rect_stroke(
+                rect.shrink(inset),
+                egui::CornerRadius::same(radius::TILE - inset as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
     }
     (msgs, stack_bottom)
 }
@@ -1448,7 +1458,31 @@ fn card(
                 });
             }
             if !o.actions.is_empty() {
-                ui.horizontal(|ui| {
+                // `ui.horizontal` hugs the left edge of a centred column, so the row is measured
+                // and placed by hand.
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let pad = ui.spacing().button_padding.x;
+                let min_w = ui.spacing().interact_size.x;
+                let widths: Vec<f32> = o
+                    .actions
+                    .iter()
+                    .map(|a| {
+                        let galley = ui.painter().layout_no_wrap(
+                            a.label().to_owned(),
+                            font.clone(),
+                            color::TEXT,
+                        );
+                        (galley.size().x + 2.0 * pad).max(min_w)
+                    })
+                    .collect();
+                let row = centered_row_rect(
+                    ui.available_rect_before_wrap(),
+                    &widths,
+                    ui.spacing().item_spacing.x,
+                    size::DIALOG_BUTTON_H,
+                );
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(layout), |ui| {
                     for (i, a) in o.actions.iter().enumerate() {
                         let kind = if i == 0 {
                             theme::ButtonKind::Primary
@@ -1465,6 +1499,14 @@ fn card(
         });
     });
     msgs
+}
+
+/// Where a row of buttons of the given `widths` goes so it is centred in `avail`, flush with the
+/// top of it. A row wider than `avail` starts at the left edge instead of sticking out of it.
+fn centered_row_rect(avail: Rect, widths: &[f32], gap: f32, height: f32) -> Rect {
+    let total = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    let left = (avail.center().x - total / 2.0).max(avail.left());
+    Rect::from_min_size(egui::pos2(left, avail.top()), egui::vec2(total, height))
 }
 
 #[cfg(test)]
@@ -1743,6 +1785,55 @@ mod tests {
         assert_eq!(resolution_label(640, 360).as_deref(), Some("360p"));
         assert_eq!(resolution_label(2560, 1440).as_deref(), Some("2K"));
         assert_eq!(resolution_label(3840, 2160).as_deref(), Some("4K"));
+    }
+
+    #[test]
+    fn keyboard_focus_is_a_white_ring_inside_an_accent_ring() {
+        let p = theme::palette();
+        let rings = focus_rings(false);
+        assert_eq!(rings.len(), 2);
+        assert_eq!(rings[0], (Stroke::new(2.0, p.accent), 0.0));
+        assert_eq!(rings[1], (Stroke::new(2.0, color::TEXT), 2.0));
+        // Selected: the 3 px selection ring is the accent one, so only the white ring is added.
+        assert_eq!(focus_rings(true), vec![(Stroke::new(2.0, color::TEXT), 3.0)]);
+    }
+
+    #[test]
+    fn a_row_of_buttons_is_centred_in_the_card() {
+        let avail = Rect::from_min_size(egui::pos2(10.0, 50.0), egui::vec2(300.0, 100.0));
+        let row = centered_row_rect(avail, &[100.0, 60.0], 8.0, 34.0);
+        assert_eq!(row.width(), 168.0);
+        assert_eq!(row.height(), 34.0);
+        assert_eq!(row.top(), 50.0);
+        assert_eq!(row.center().x, avail.center().x, "centred, not at the left edge");
+        // One button is centred too.
+        let one = centered_row_rect(avail, &[120.0], 8.0, 34.0);
+        assert_eq!(one.center().x, avail.center().x);
+        // A row wider than the card never starts left of it.
+        let wide = centered_row_rect(avail, &[200.0, 200.0], 8.0, 34.0);
+        assert_eq!(wide.left(), avail.left());
+        // No buttons: an empty row at the centre.
+        assert_eq!(centered_row_rect(avail, &[], 8.0, 34.0).width(), 0.0);
+    }
+
+    #[test]
+    fn the_state_is_shown_once_a_dot_when_live_a_chip_otherwise() {
+        for st in TileState::ALL {
+            assert_eq!(shows_state_chip(st), st != TileState::Live, "{st:?}");
+        }
+        let id = DeviceId::lan("cam-1");
+        let mut input = idle_input(&id);
+        let live = view(StateKind::Live);
+        input.view = Some(&live);
+        let kinds: Vec<_> = header_chips(&input).iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [ChipKind::Source], "a live tile has no state chip");
+        input.alarm = true;
+        assert!(
+            header_chips(&input)
+                .iter()
+                .any(|c| c.kind == ChipKind::State(TileState::Alarm)),
+            "an alarm is a chip and the dot is gone"
+        );
     }
 
     #[test]

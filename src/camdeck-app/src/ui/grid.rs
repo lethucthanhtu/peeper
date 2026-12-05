@@ -62,7 +62,14 @@ pub(super) fn cols(tiles: usize) -> usize {
     (1..=tiles).find(|c| c * c >= tiles).unwrap_or(1)
 }
 
+/// Width over height of a grid cell. Tiles hug the 16:9 picture, so no black strip is left
+/// under it; a camera with another aspect is letterboxed inside its tile (blueprint 5.1).
+pub(super) const TILE_ASPECT: f32 = 16.0 / 9.0;
+
 /// Screen rect of every drawn slot: the whole grid, or only the fullscreen slot.
+///
+/// Cells are 16:9 and as large as fit `area`. The block is centred horizontally and sits at the
+/// top, so a window taller or wider than the grid never stretches a tile away from its picture.
 pub fn tile_rects(
     area: egui::Rect,
     grid: Grid,
@@ -74,12 +81,19 @@ pub fn tile_rects(
     }
     let cols = cols(n);
     let rows = n.div_ceil(cols);
-    let w = ((area.width() - GAP * (cols as f32 - 1.0)) / cols as f32).max(0.0);
-    let h = ((area.height() - GAP * (rows as f32 - 1.0)) / rows as f32).max(0.0);
+    let fit_w = ((area.width() - GAP * (cols as f32 - 1.0)) / cols as f32).max(0.0);
+    let fit_h = ((area.height() - GAP * (rows as f32 - 1.0)) / rows as f32).max(0.0);
+    let w = fit_w.min(fit_h * TILE_ASPECT);
+    let h = w / TILE_ASPECT;
+    let block_w = cols as f32 * w + GAP * (cols as f32 - 1.0);
+    let left = area.min.x + ((area.width() - block_w) / 2.0).max(0.0);
     (0..n)
         .map(|i| {
             let (r, c) = (i / cols, i % cols);
-            let min = area.min + egui::vec2(c as f32 * (w + GAP), r as f32 * (h + GAP));
+            let min = egui::pos2(
+                left + c as f32 * (w + GAP),
+                area.min.y + r as f32 * (h + GAP),
+            );
             (i, egui::Rect::from_min_size(min, egui::vec2(w, h)))
         })
         .collect()
@@ -1148,14 +1162,35 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tile_rects_cover_grid_or_fullscreen_slot() {
-        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(804.0, 604.0));
+    fn tile_rects_hug_a_16_9_picture_or_fill_the_fullscreen_slot() {
+        // Height-bound: the 604 px area allows 298 px high cells, so 16:9 of that is the width.
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1204.0, 604.0));
         let r = tile_rects(area, Grid::G4, None);
         assert_eq!(r.len(), 4);
-        let (w, h) = ((804.0 - GAP) / 2.0, (604.0 - GAP) / 2.0);
-        assert_eq!(r[3].1.min, egui::pos2(w + GAP, h + GAP));
-        assert_eq!(r[3].1.size(), egui::vec2(w, h));
+        let h = (604.0 - GAP) / 2.0;
+        let w = h * TILE_ASPECT;
+        for (_, rect) in &r {
+            assert!((rect.width() / rect.height() - TILE_ASPECT).abs() < 1e-3);
+        }
+        // Centred horizontally, top aligned, never wider than the area.
+        let block = 2.0 * w + GAP;
+        assert!((r[0].1.min.x - (1204.0 - block) / 2.0).abs() < 1e-3);
+        assert_eq!(r[0].1.min.y, 0.0);
+        assert!((r[3].1.min.y - (h + GAP)).abs() < 1e-3);
+        assert!(r.iter().all(|(_, t)| t.max.x <= 1204.0 && t.max.y <= 604.0 + 1e-3));
         assert_eq!(tile_rects(area, Grid::G4, Some(1)), vec![(1, area)]);
+    }
+
+    #[test]
+    fn tile_rects_are_width_bound_in_a_tall_window() {
+        // 928 wide, tall window: three columns of (928 - 12) / 3 as in blueprint 5.1.
+        let area = egui::Rect::from_min_size(egui::pos2(10.0, 8.0), egui::vec2(928.0, 2000.0));
+        let r = tile_rects(area, Grid::G9, None);
+        let w = (928.0 - 2.0 * GAP) / 3.0;
+        assert!((r[0].1.width() - w).abs() < 1e-3);
+        assert!((r[0].1.height() - w / TILE_ASPECT).abs() < 1e-3);
+        assert_eq!(r[0].1.min, egui::pos2(10.0, 8.0));
+        assert!((r[1].1.min.x - r[0].1.max.x - GAP).abs() < 1e-3);
     }
 
     #[test]
