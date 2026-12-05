@@ -69,3 +69,13 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
 - `docs/architecture.md` — module boundaries and provider contracts.
 - `docs/superpowers/specs/` — design docs; `docs/superpowers/plans/` — plans.
 - `src/` — production code; `tests/` — unit and integration tests.
+
+## Finding code fast (graphify)
+A code knowledge graph lives in `graphify-out/graph.json` in the main checkout
+`E:/lethu/LETU/projects/camdeck` (gitignored, about 15k nodes). Query it before
+reading files by hand; it saves tokens and points straight at the right file and line:
+- `graphify query "<question>" --budget 800` — run from that folder (worktrees pass
+  `--graph E:/lethu/LETU/projects/camdeck/graphify-out/graph.json`).
+- `graphify explain "<Symbol>"`, `graphify path "<A>" "<B>"` — one node, or how two connect.
+- The graph can lag behind the branch; always confirm a hit in the file itself.
+- Refresh after large merges: `graphify update .` (code only, no LLM).
