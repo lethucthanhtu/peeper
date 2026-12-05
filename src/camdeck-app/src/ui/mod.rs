@@ -1557,8 +1557,8 @@ fn dialog(
             i18n::t(Key::PresetScheduleTitle),
         )
         .icon(Icon::Calendar)
-        .widths(620.0, 820.0)
-        .default_size(760.0, 560.0)
+        .widths(620.0, 880.0)
+        .default_size(880.0, 620.0)
         .min_size(620.0, 420.0)
         .body_padding(false)
         .resizable(true),
