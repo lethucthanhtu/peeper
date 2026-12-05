@@ -3,7 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use camdeck_bridge::proto::codes::{INVALID_PARAMS, OFFLINE};
 use camdeck_bridge::proto::methods::{LoginValue, SecretValue};
@@ -17,6 +18,17 @@ struct NoNotify;
 
 impl Notify for NoNotify {
     fn notify<'a>(&'a self, _method: &'static str, _params: Value) -> BoxFut<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// Records every notification as (method, params).
+#[derive(Default)]
+struct Recorder(Mutex<Vec<(String, Value)>>);
+
+impl Notify for Recorder {
+    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
+        self.0.lock().unwrap().push((method.to_string(), params));
         Box::pin(async {})
     }
 }
@@ -120,4 +132,99 @@ async fn a_fresh_account_is_not_unknown_before_its_first_device_fetch_finishes()
     accounts.reboot(SECOND).await.unwrap();
     assert_eq!(api.reboot_apps(), vec!["app-b".to_string()]);
     drop(first_fetch);
+}
+
+/// A connected account whose first device fetch has not run, so its list is still stale.
+/// Returns the unpolled fetch, which the caller must keep alive.
+async fn stale_account(
+    api: &Arc<FakeApi>,
+    notify: Arc<dyn Notify>,
+) -> (Arc<Accounts>, BoxFut<'static, ()>) {
+    let accounts = Accounts::new(api.clone(), notify);
+    let first_fetch = start_connect(&accounts, "fake-app-id").await;
+    (accounts, first_fetch)
+}
+
+#[tokio::test]
+async fn a_failed_refresh_is_returned_not_unknown_device() {
+    let api = Arc::new(FakeApi::standard());
+    api.fail_devices(true);
+    let (accounts, _first_fetch) = stale_account(&api, Arc::new(NoNotify)).await;
+
+    let err = accounts.reboot(KNOWN).await.unwrap_err();
+    assert!(matches!(err, ApiError::Offline(_)), "{err}");
+    assert_eq!(err.rpc_code(), OFFLINE);
+    assert!(api.reboots().is_empty());
+}
+
+#[tokio::test]
+async fn a_fresh_account_is_not_fetched_again_for_a_miss() {
+    let (api, accounts) = connected().await;
+    assert_eq!(api.devices_calls(), 1);
+
+    for _ in 0..3 {
+        let err = accounts.reboot("NOT-A-LISTED-SERIAL").await.unwrap_err();
+        assert!(matches!(err, ApiError::UnknownDevice), "{err}");
+    }
+    assert_eq!(api.devices_calls(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_misses_share_one_device_call() {
+    let api = Arc::new(FakeApi::standard());
+    api.delay_devices(50);
+    let (accounts, _first_fetch) = stale_account(&api, Arc::new(NoNotify)).await;
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let accounts = accounts.clone();
+        tasks.spawn(async move { accounts.reboot(KNOWN).await });
+    }
+    while let Some(done) = tasks.join_next().await {
+        done.unwrap().unwrap();
+    }
+    assert_eq!(api.devices_calls(), 1);
+    assert_eq!(api.reboots().len(), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_failed_refresh_the_cloud_is_left_alone_for_a_while() {
+    let api = Arc::new(FakeApi::standard());
+    api.fail_devices(true);
+    let (accounts, _first_fetch) = stale_account(&api, Arc::new(NoNotify)).await;
+
+    for _ in 0..3 {
+        let err = accounts.reboot(KNOWN).await.unwrap_err();
+        assert!(matches!(err, ApiError::Offline(_)), "{err}");
+    }
+    assert_eq!(api.devices_calls(), 1, "the failure was not remembered");
+
+    // Once the window has passed, and the cloud is back, the next miss asks again.
+    tokio::time::advance(Duration::from_secs(31)).await;
+    api.fail_devices(false);
+    accounts.reboot(KNOWN).await.unwrap();
+    assert_eq!(api.devices_calls(), 2);
+}
+
+#[tokio::test]
+async fn a_camera_found_by_a_miss_is_announced_to_the_host() {
+    let api = Arc::new(FakeApi::standard());
+    let recorder = Arc::new(Recorder::default());
+    let (accounts, _first_fetch) = stale_account(&api, recorder.clone()).await;
+
+    accounts.reboot(KNOWN).await.unwrap();
+
+    let seen = recorder.0.lock().unwrap();
+    let changed: Vec<&Value> = seen
+        .iter()
+        .filter(|(m, _)| m == "devices.changed")
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(changed.len(), 1, "{seen:?}");
+    let added = changed[0]["added"].as_array().unwrap();
+    assert!(
+        added
+            .iter()
+            .any(|d| d["id"].as_str().is_some_and(|id| id.contains(KNOWN)))
+    );
 }

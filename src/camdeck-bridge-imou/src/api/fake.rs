@@ -93,6 +93,12 @@ pub struct FakeApi {
     reboot_apps: Mutex<Vec<String>>,
     /// Per `appId`, the only serials that account lists (an account not in here lists all).
     devices_by_app: Mutex<HashMap<String, Vec<String>>>,
+    /// How many times the device list was requested.
+    devices_calls: AtomicU32,
+    /// When set, listing devices fails with an offline error.
+    fail_devices: AtomicBool,
+    /// How long listing devices takes, in milliseconds, so calls can overlap.
+    devices_delay_ms: AtomicU32,
     /// `region` strings sent to the alarm region write, in order.
     area_writes: Mutex<Vec<String>>,
     /// When set, area writes succeed but the camera keeps its old area.
@@ -153,6 +159,9 @@ impl FakeApi {
             reboots: Mutex::new(Vec::new()),
             reboot_apps: Mutex::new(Vec::new()),
             devices_by_app: Mutex::new(HashMap::new()),
+            devices_calls: AtomicU32::new(0),
+            fail_devices: AtomicBool::new(false),
+            devices_delay_ms: AtomicU32::new(0),
             area_writes: Mutex::new(Vec::new()),
             ignore_area_writes: AtomicBool::new(false),
             fail_area_reads: AtomicBool::new(false),
@@ -202,6 +211,22 @@ impl FakeApi {
             app_id.to_string(),
             serials.iter().map(|s| (*s).to_string()).collect(),
         );
+    }
+
+    /// How many times the device list was requested, failed calls included.
+    #[must_use]
+    pub fn devices_calls(&self) -> u32 {
+        self.devices_calls.load(Ordering::SeqCst)
+    }
+
+    /// Makes listing devices fail with an offline error (or work again).
+    pub fn fail_devices(&self, fail: bool) {
+        self.fail_devices.store(fail, Ordering::SeqCst);
+    }
+
+    /// Makes every device listing take `ms` milliseconds, so concurrent calls overlap.
+    pub fn delay_devices(&self, ms: u32) {
+        self.devices_delay_ms.store(ms, Ordering::SeqCst);
     }
 
     /// Builds with the standard test fixture.
@@ -256,6 +281,14 @@ impl CloudApi for FakeApi {
 
     fn devices<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>> {
         Box::pin(async move {
+            self.devices_calls.fetch_add(1, Ordering::SeqCst);
+            let delay = self.devices_delay_ms.load(Ordering::SeqCst);
+            if delay > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(u64::from(delay))).await;
+            }
+            if self.fail_devices.load(Ordering::SeqCst) {
+                return Err(ApiError::Offline("fake device list failure".into()));
+            }
             let d1 = CloudDevice {
                 serial: "9H03FA9PAZ5E821".into(),
                 name: "Living Room Cruiser".into(),

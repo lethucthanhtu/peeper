@@ -190,7 +190,7 @@ impl std::fmt::Debug for AlarmPicture {
 }
 
 /// Everything that can go wrong talking to the Imou cloud.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("appId or appSecret rejected")]
     Auth,

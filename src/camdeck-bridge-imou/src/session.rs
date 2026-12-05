@@ -27,11 +27,12 @@ pub use camdeck_bridge_sdk::Notify;
 use camdeck_bridge_sdk::{RpcError, invalid_params, lock, wire};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::alarms::{AlarmBook, AlarmRecord, POLL_INITIAL, next_interval};
 use crate::api::{ApiError, BoxFut, CloudApi, CloudPreset, CloudRecord, Session, mask_app_id};
-use crate::devices::{Delta, DeviceBook, POLL_EVERY, device_id, serial_of};
+use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id, serial_of};
 use crate::log::log;
 use crate::ptz::PtzSink;
 
@@ -44,6 +45,9 @@ struct Account {
     id: String,
     session: tokio::sync::Mutex<Session>,
     state: StdMutex<Option<AccountStateKind>>,
+    /// Serialises list refreshes started by a miss in `account_for_serial`, and remembers
+    /// the last failure so a broken cloud is not asked again for [`FRESH_FOR`].
+    refresh: tokio::sync::Mutex<Option<(Instant, ApiError)>>,
 }
 
 impl Account {
@@ -194,6 +198,7 @@ impl Accounts {
                 id: account_id.clone(),
                 session: tokio::sync::Mutex::new(session),
                 state: StdMutex::new(None),
+                refresh: tokio::sync::Mutex::new(None),
             });
             lock(&self.accounts).insert(account_id.clone(), account.clone());
             lock(&self.book).connect(&account_id);
@@ -578,6 +583,34 @@ impl Accounts {
     /// before giving up, every account whose list is stale is refreshed once. If one of those
     /// refreshes fails the list may be incomplete, so its error is returned, not
     /// `UnknownDevice`.
+    /// Refreshes the account's device list if it is stale, one caller at a time: callers
+    /// that arrive while a refresh runs wait for it and then see a fresh list. A failed
+    /// refresh is remembered for [`FRESH_FOR`] and returned to later callers without
+    /// asking the cloud again. A refresh that changes the list is announced to the host.
+    async fn refresh_if_stale(&self, account: &Arc<Account>) -> Result<(), ApiError> {
+        let mut gate = account.refresh.lock().await;
+        if !lock(&self.book).is_stale(&account.id) {
+            return Ok(());
+        }
+        if let Some((at, err)) = gate.as_ref()
+            && at.elapsed() < FRESH_FOR
+        {
+            return Err(err.clone());
+        }
+        match self.refresh_account(account).await {
+            Ok(delta) => {
+                *gate = None;
+                drop(gate);
+                self.emit_delta(delta).await;
+                Ok(())
+            }
+            Err(e) => {
+                *gate = Some((Instant::now(), e.clone()));
+                Err(e)
+            }
+        }
+    }
+
     async fn account_for_serial(&self, serial: &str) -> Result<Arc<Account>, ApiError> {
         let id = device_id(serial);
         let accounts = self.snapshot();
@@ -596,15 +629,15 @@ impl Accounts {
         }
         let mut refresh_error = None;
         for acc in &accounts {
-            let stale = lock(&self.book).is_stale(&acc.id);
-            if stale && let Err(e) = self.refresh_account(acc).await {
+            if let Err(e) = self.refresh_if_stale(acc).await {
                 refresh_error.get_or_insert(e);
             }
+            // Stop at the first account that turns out to list the camera.
+            if let Some(found) = listing(&accounts) {
+                return Ok(found);
+            }
         }
-        match listing(&accounts) {
-            Some(acc) => Ok(acc),
-            None => Err(refresh_error.unwrap_or(ApiError::UnknownDevice)),
-        }
+        Err(refresh_error.unwrap_or(ApiError::UnknownDevice))
     }
 
     pub async fn presets(&self, serial: &str) -> Result<Vec<CloudPreset>, ApiError> {
