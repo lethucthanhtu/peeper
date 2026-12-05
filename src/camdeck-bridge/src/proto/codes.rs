@@ -33,8 +33,7 @@ pub enum AreaReadIssue {
     NoGrid,
     /// The width or height is missing, not a number or outside the supported range.
     GridSize,
-    /// The area is neither a list of decimal row masks nor base64 row words, or two byte
-    /// orders read its base64 words into different rows.
+    /// The area is neither a list of decimal row masks nor base64 row words.
     NotMasks,
     /// The number of row masks differs from the height.
     MaskCount,

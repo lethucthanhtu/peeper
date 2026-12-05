@@ -1770,7 +1770,7 @@
           "description": "The setting."
         },
         "unverified": {
-          "description": "The change was made, but the bridge could not confirm how the camera reads what it\nwrote (an area layout no camera has confirmed yet). A UI may show a non-blocking hint.\nAbsent means confirmed.",
+          "description": "The change was made, but the bridge could not confirm how the camera reads what it\nwrote. A UI may show a non-blocking hint. Absent means confirmed. Legacy: no bridge\nsets it now, since the EZVIZ packed area layout it was added for is confirmed.",
           "type": "boolean"
         },
         "value": {

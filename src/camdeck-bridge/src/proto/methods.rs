@@ -1408,8 +1408,8 @@ pub struct SettingResult {
     /// The value now in effect.
     pub value: SettingValue,
     /// The change was made, but the bridge could not confirm how the camera reads what it
-    /// wrote (an area layout no camera has confirmed yet). A UI may show a non-blocking hint.
-    /// Absent means confirmed.
+    /// wrote. A UI may show a non-blocking hint. Absent means confirmed. Legacy: no bridge
+    /// sets it now, since the EZVIZ packed area layout it was added for is confirmed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unverified: bool,
 }
