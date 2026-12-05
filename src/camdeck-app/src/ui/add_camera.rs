@@ -1476,7 +1476,7 @@ fn connection_fields_card(
         if editing {
             ui.label(
                 RichText::new(i18n::t(Key::AddCamName))
-                    .font(theme::font(theme::text::CAPTION))
+                    .font(theme::font_semibold(theme::text::CAPTION))
                     .color(p.text_muted),
             );
             let name_resp = ui.add(
@@ -1496,7 +1496,7 @@ fn connection_fields_card(
                 |ui| {
                     let lbl = ui.label(
                         RichText::new(i18n::t(Key::AddCamIp))
-                            .font(theme::font(theme::text::CAPTION))
+                            .font(theme::font_semibold(theme::text::CAPTION))
                             .color(p.text_muted),
                     );
                     let resp = ui
@@ -1518,7 +1518,7 @@ fn connection_fields_card(
                 |ui| {
                     let lbl = ui.label(
                         RichText::new(i18n::t(Key::AddCamBrand))
-                            .font(theme::font(theme::text::CAPTION))
+                            .font(theme::font_semibold(theme::text::CAPTION))
                             .color(p.text_muted),
                     );
                     let combo = egui::ComboBox::from_id_salt("camdeck.add_camera.preset")
@@ -1552,7 +1552,7 @@ fn connection_fields_card(
                 |ui| {
                     let lbl = ui.label(
                         RichText::new(i18n::t(Key::AddCamUsername))
-                            .font(theme::font(theme::text::CAPTION))
+                            .font(theme::font_semibold(theme::text::CAPTION))
                             .color(p.text_muted),
                     );
                     let resp = ui
@@ -1572,7 +1572,7 @@ fn connection_fields_card(
                     |ui| {
                         let lbl = ui.label(
                             RichText::new(i18n::t(Key::AddCamPassword))
-                                .font(theme::font(theme::text::CAPTION))
+                                .font(theme::font_semibold(theme::text::CAPTION))
                                 .color(p.text_muted),
                         );
                         ui.horizontal(|ui| {
@@ -1626,7 +1626,7 @@ fn connection_fields_card(
                     |ui| {
                         let lbl = ui.label(
                             RichText::new(i18n::t(Key::AddCamRtspPort))
-                                .font(theme::font(theme::text::CAPTION))
+                                .font(theme::font_semibold(theme::text::CAPTION))
                                 .color(p.text_muted),
                         );
                         let r = ui
@@ -1645,7 +1645,7 @@ fn connection_fields_card(
                     |ui| {
                         let lbl = ui.label(
                             RichText::new(i18n::t(Key::AddCamOnvifPort))
-                                .font(theme::font(theme::text::CAPTION))
+                                .font(theme::font_semibold(theme::text::CAPTION))
                                 .color(p.text_muted),
                         );
                         let r = ui
@@ -1669,7 +1669,7 @@ fn connection_fields_card(
                         |ui| {
                             let lbl = ui.label(
                                 RichText::new(i18n::t(Key::AddCamMainPath))
-                                    .font(theme::font(theme::text::CAPTION))
+                                    .font(theme::font_semibold(theme::text::CAPTION))
                                     .color(p.text_muted),
                             );
                             let r = ui
@@ -1687,7 +1687,7 @@ fn connection_fields_card(
                         |ui| {
                             let lbl = ui.label(
                                 RichText::new(i18n::t(Key::AddCamSubPath))
-                                    .font(theme::font(theme::text::CAPTION))
+                                    .font(theme::font_semibold(theme::text::CAPTION))
                                     .color(p.text_muted),
                             );
                             let r = ui
@@ -1859,8 +1859,7 @@ fn step_finish(
     theme::settings_group(ui, |ui| {
         let lbl = ui.label(
             RichText::new(i18n::t(Key::AddCamName))
-                .font(theme::font(theme::text::BODY_SM))
-                .strong()
+                .font(theme::font_semibold(theme::text::BODY_SM))
                 .color(p.text),
         );
         ui.add_space(4.0);

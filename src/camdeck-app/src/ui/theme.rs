@@ -702,6 +702,8 @@ pub mod radius {
     pub const TILE: u8 = 12;
     /// Popup menus and floating panels (Hearth).
     pub const POPUP: u8 = 16;
+    /// In-app toasts: R3, the same 16 as popups (blueprint 6.6).
+    pub const TOAST: u8 = 16;
     /// Full pill (toggle tracks, circular icon buttons).
     pub const PILL: u8 = 255;
 }
@@ -740,6 +742,14 @@ pub mod size {
     pub const SETTINGS_NAV_W: f32 = 216.0;
     pub const TOGGLE_W: f32 = 40.0;
     pub const TOGGLE_H: f32 = 22.0;
+    /// In-app toast width (blueprint 6.6); it shrinks to 92 % of a narrower window.
+    pub const TOAST_W: f32 = 360.0;
+    /// In-app toast minimum height.
+    pub const TOAST_MIN_H: f32 = 44.0;
+    /// Gap between stacked toasts.
+    pub const TOAST_GAP: f32 = 8.0;
+    /// The toast close button.
+    pub const TOAST_CLOSE: f32 = 24.0;
     /// Round accent swatch in Settings; above the 24 px minimum target.
     pub const ACCENT_SWATCH: f32 = 26.0;
     pub const TILE_BAR_H: f32 = 30.0;
@@ -821,34 +831,37 @@ pub fn button(kind: ButtonKind, label: &str) -> egui::Button<'_> {
     button_with_palette(palette(), kind, label)
 }
 
+/// A button caption in the 600 weight.
+fn button_label(label: &str) -> RichText {
+    RichText::new(label).font(font_semibold(text::BODY))
+}
+
 /// Builds a themed button using an explicit palette (e.g. `&theme::DARK` over video tiles).
 pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) -> egui::Button<'a> {
     match kind {
-        ButtonKind::Primary => egui::Button::new(RichText::new(label).color(p.on_accent).strong())
+        ButtonKind::Primary => egui::Button::new(button_label(label).color(p.on_accent))
             .fill(p.accent_fill)
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Secondary => egui::Button::new(RichText::new(label).color(p.text))
+        ButtonKind::Secondary => egui::Button::new(button_label(label).color(p.text))
             .fill(p.bg_hover)
             .stroke(Stroke::new(1.0, p.border_strong))
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Ghost => egui::Button::new(RichText::new(label).color(p.accent))
+        ButtonKind::Ghost => egui::Button::new(button_label(label).color(p.accent))
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.danger))
+        ButtonKind::Danger => egui::Button::new(button_label(label).color(p.danger))
             .stroke(Stroke::new(1.0, p.danger))
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::DangerSolid => {
-            egui::Button::new(RichText::new(label).color(p.on_danger).strong())
-                .fill(p.danger_fill)
-                .stroke(Stroke::NONE)
-                .corner_radius(radius::CONTROL)
-                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
-        }
+        ButtonKind::DangerSolid => egui::Button::new(button_label(label).color(p.on_danger))
+            .fill(p.danger_fill)
+            .stroke(Stroke::NONE)
+            .corner_radius(radius::CONTROL)
+            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
     }
 }
 
@@ -1455,7 +1468,7 @@ pub fn icon_text_button(
     enabled: bool,
 ) -> egui::Response {
     let p = palette();
-    let font_id = font(if small { text::BODY_SM } else { text::BODY });
+    let font_id = font_semibold(if small { text::BODY_SM } else { text::BODY });
     let h = if small {
         size::BUTTON_H_SM
     } else {
@@ -1968,7 +1981,7 @@ pub fn dialog_button_order(kinds: &[ButtonKind]) -> Vec<usize> {
 }
 
 fn action_width(ui: &egui::Ui, label: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
+    let font = font_semibold(text::BODY);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, palette().text);
@@ -2068,8 +2081,33 @@ pub(crate) fn run_headless(
     out.textures_delta.clear();
 }
 
+/// The toast surface: `bg_raised` in dark, `bg_panel` in light (blueprint 6.6).
+pub fn toast_surface() -> Color32 {
+    let p = palette();
+    match current_mode() {
+        ThemeMode::Dark => p.bg_raised,
+        ThemeMode::Light => p.bg_panel,
+    }
+}
+
+/// The E1 shadow (blueprint 4.3) under a toast: [0, 6], blur 18, the palette's popup shadow colour.
+pub fn toast_shadow() -> Shadow {
+    Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: palette().popup_shadow,
+    }
+}
+
 pub fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
+}
+
+/// The 600 weight of the blueprint (buttons, field labels): Segoe UI Semibold when
+/// [`crate::i18n::install_fonts`] found it, the regular face otherwise.
+pub fn font_semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(crate::i18n::SEMIBOLD_FAMILY.into()))
 }
 
 /// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.

@@ -1515,7 +1515,7 @@ pub fn update_installed(
     let version = report.version.to_string();
     match report.result {
         R::Installed if report.version == running => (
-            BannerKind::Info,
+            BannerKind::Success,
             fmt1(current(), Key::UpdateInstalled, "{version}", &version),
         ),
         // msiexec said yes but the old version still runs: treat it as a failure.
@@ -2609,24 +2609,38 @@ pub fn import_action_count(count: usize) -> String {
     )
 }
 
-/// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render. If it cannot be
-/// read, logs one warning and keeps egui's default fonts.
-pub fn install_fonts(ctx: &egui::Context) {
+/// Name of the egui font family that carries the 600 weight (Segoe UI Semibold).
+pub const SEMIBOLD_FAMILY: &str = "semibold";
+
+/// The `%WINDIR%\Fonts` folder.
+fn windows_fonts_dir() -> std::path::PathBuf {
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
-    let path = std::path::Path::new(&windir)
-        .join("Fonts")
-        .join("segoeui.ttf");
-    let bytes = match std::fs::read(&path) {
+    std::path::Path::new(&windir).join("Fonts")
+}
+
+/// Builds the font set from the Segoe UI files in `dir`. The Semibold family is always
+/// registered, because egui panics on a named family it does not know: without `seguisb.ttf`
+/// it is an alias of the regular chain, so the 600 weight silently renders as regular.
+/// Returns `None` when `segoeui.ttf` cannot be read (egui's default fonts stay).
+fn fonts_from_dir(dir: &Path) -> Option<egui::FontDefinitions> {
+    let regular_path = dir.join("segoeui.ttf");
+    let regular = match std::fs::read(&regular_path) {
         Ok(b) => b,
         Err(e) => {
-            tracing::warn!(path = %path.display(), error = %e, "Segoe UI not found; using default fonts");
-            return;
+            tracing::warn!(path = %regular_path.display(), error = %e, "Segoe UI not found; using default fonts");
+            return None;
         }
     };
+    // Loaded at runtime from the user's own Windows install; the file is never bundled.
+    let semibold = std::fs::read(dir.join("seguisb.ttf")).ok();
+    Some(build_fonts(regular, semibold))
+}
+
+fn build_fonts(regular: Vec<u8>, semibold: Option<Vec<u8>>) -> egui::FontDefinitions {
     let mut defs = egui::FontDefinitions::default();
     defs.font_data.insert(
         "segoeui".to_owned(),
-        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        std::sync::Arc::new(egui::FontData::from_owned(regular)),
     );
     defs.families
         .entry(egui::FontFamily::Proportional)
@@ -2637,9 +2651,41 @@ pub fn install_fonts(ctx: &egui::Context) {
         .entry(egui::FontFamily::Monospace)
         .or_default()
         .push("segoeui".to_owned());
-    ctx.set_fonts(defs);
+    let mut chain = defs
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(bytes) = semibold {
+        defs.font_data.insert(
+            "seguisb".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        chain.insert(0, "seguisb".to_owned());
+    }
+    defs.families
+        .insert(egui::FontFamily::Name(SEMIBOLD_FAMILY.into()), chain);
+    defs
 }
 
+/// Uses Segoe UI from `%WINDIR%\Fonts` so Vietnamese diacritics render, plus Segoe UI
+/// Semibold for the 600 weight (buttons, field labels). If Segoe UI cannot be read, logs one
+/// warning and keeps egui's default fonts; a missing Semibold file is not an error.
+pub fn install_fonts(ctx: &egui::Context) {
+    let defs = fonts_from_dir(&windows_fonts_dir()).unwrap_or_else(|| {
+        // Keep the named family valid even with the default fonts.
+        let mut d = egui::FontDefinitions::default();
+        let chain = d
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        d.families
+            .insert(egui::FontFamily::Name(SEMIBOLD_FAMILY.into()), chain);
+        d
+    });
+    ctx.set_fonts(defs);
+}
 /// "Hold {button} + D-pad: preset 1–4", with the mute button's glyph.
 pub fn pad_preset_hint(button: &str) -> String {
     fmt1(current(), Key::PadPresetHint, "{button}", button)
@@ -3069,5 +3115,68 @@ mod tests {
             tile_text_in(Lang::En, &make(StateKind::Paused, gave_up)),
             "Paused"
         );
+    }
+
+    /// A real TTF without shipping Segoe: egui's own bundled default font.
+    fn fixture_font() -> Vec<u8> {
+        let defs = egui::FontDefinitions::default();
+        let data = defs.font_data.values().next().unwrap();
+        data.bytes().to_vec()
+    }
+
+    fn semibold_chain(defs: &egui::FontDefinitions) -> Vec<String> {
+        defs.families[&egui::FontFamily::Name(SEMIBOLD_FAMILY.into())].clone()
+    }
+
+    #[test]
+    fn fonts_without_segoe_are_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(fonts_from_dir(dir.path()).is_none());
+    }
+
+    #[test]
+    fn a_missing_semibold_file_falls_back_to_the_regular_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("segoeui.ttf"), fixture_font()).unwrap();
+        let defs = fonts_from_dir(dir.path()).unwrap();
+        let chain = semibold_chain(&defs);
+        assert_eq!(chain.first().map(String::as_str), Some("segoeui"));
+        assert!(!defs.font_data.contains_key("seguisb"));
+    }
+
+    #[test]
+    fn the_semibold_family_is_registered_when_the_file_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("segoeui.ttf"), fixture_font()).unwrap();
+        std::fs::write(dir.path().join("seguisb.ttf"), fixture_font()).unwrap();
+        let defs = fonts_from_dir(dir.path()).unwrap();
+        let chain = semibold_chain(&defs);
+        assert_eq!(chain[..2], ["seguisb", "segoeui"]);
+        assert!(defs.font_data.contains_key("seguisb"));
+        // The regular family does not pick up the heavier face.
+        assert!(!defs.families[&egui::FontFamily::Proportional].contains(&"seguisb".to_owned()));
+    }
+
+    #[test]
+    fn text_in_the_semibold_family_lays_out_with_or_without_the_file() {
+        for with_file in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("segoeui.ttf"), fixture_font()).unwrap();
+            if with_file {
+                std::fs::write(dir.path().join("seguisb.ttf"), fixture_font()).unwrap();
+            }
+            let ctx = egui::Context::default();
+            ctx.set_fonts(fonts_from_dir(dir.path()).unwrap());
+            let font = egui::FontId::new(14.0, egui::FontFamily::Name(SEMIBOLD_FAMILY.into()));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let g = ui.painter().layout_no_wrap(
+                    "Save".to_owned(),
+                    font.clone(),
+                    egui::Color32::WHITE,
+                );
+                assert!(g.size().x > 0.0);
+            });
+            out.textures_delta.clear();
+        }
     }
 }

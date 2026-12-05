@@ -560,7 +560,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let name = state.display_name(&id);
             rt.handle.spawn(async move {
                 match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(BannerKind::Info, i18n::snapshot_saved(&path)),
+                    Ok(path) => n.banner(BannerKind::Success, i18n::snapshot_saved(&path)),
                     Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
                 }
             });
@@ -834,7 +834,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let name = state.display_name(&pb.device);
             rt.handle.spawn(async move {
                 match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(BannerKind::Info, i18n::snapshot_saved(&path)),
+                    Ok(path) => n.banner(BannerKind::Success, i18n::snapshot_saved(&path)),
                     Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
                 }
             });
@@ -918,7 +918,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 .await;
                 match saved {
                     Ok(Ok(())) => {
-                        n.banner(BannerKind::Info, i18n::verify_code_saved());
+                        n.banner(BannerKind::Success, i18n::verify_code_saved());
                         if let Some(h) = live_handle {
                             h.retry();
                         }

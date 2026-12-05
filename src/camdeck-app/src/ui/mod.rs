@@ -1,7 +1,7 @@
 //! egui UI: `ui::draw` and the screens.
 //!
 //! Hearth shell (ADR-0033): a title bar on top, a 64 px rail and a 260 px camera list on the
-//! left, the grid with its header in the centre, toasts bottom-right and dialogs centred.
+//! left, the grid with its header in the centre, toasts bottom-centre and dialogs centred.
 
 pub mod about;
 pub mod add_camera;
@@ -35,6 +35,7 @@ pub mod talk;
 pub mod theme;
 pub mod tile;
 pub mod titlebar;
+pub mod toast;
 pub mod update_dialog;
 pub mod zoom;
 
@@ -42,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke};
 
 use camdeck_bridge::host::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
@@ -210,6 +211,8 @@ pub struct UiState {
     pub popups: modal::PopupManager,
     pub notifications: notifications::NotificationsUiState,
     pub pad: pad::PadUi,
+    /// The in-app toast stack and its timers.
+    pub toasts: toast::ToastHost,
 }
 
 impl Default for UiState {
@@ -227,6 +230,7 @@ impl Default for UiState {
             popups: modal::PopupManager::default(),
             notifications: notifications::NotificationsUiState::default(),
             pad: pad::PadUi::default(),
+            toasts: toast::ToastHost::default(),
         }
     }
 }
@@ -477,7 +481,7 @@ pub fn draw(
         &mut ui_state.notifications,
         &mut ui_state.popups,
     ));
-    msgs.extend(toasts(&ctx, state));
+    msgs.extend(toasts(&ctx, state, &mut ui_state.toasts));
 
     let mut talk_held: Option<DeviceId> = None;
     egui::CentralPanel::no_frame()
@@ -1166,67 +1170,38 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg
     msgs
 }
 
-/// Banners as toasts, newest at the bottom, in the bottom-right corner.
-fn toasts(ctx: &egui::Context, state: &AppState) -> Vec<Msg> {
-    let mut msgs = Vec::new();
-    if state.banners.is_empty() {
-        return msgs;
-    }
-    let pal = theme::palette();
-    egui::Area::new(egui::Id::unique("camdeck.toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-space::LG, -space::LG))
-        .order(egui::Order::Foreground)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_max_width(380.0);
-            ui.spacing_mut().item_spacing.y = space::SM;
-            for (i, b) in state.banners.iter().enumerate() {
-                let (bg, edge) = toast_colors(b.kind);
-                egui::Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(1.0, edge))
-                    .corner_radius(radius::LG)
-                    .inner_margin(egui::Margin::symmetric(space::MD as i8, space::SM as i8))
-                    .show(ui, |ui| {
-                        ui.set_width(356.0);
-                        ui.horizontal(|ui| {
-                            let (dot, _) =
-                                ui.allocate_exact_size(egui::vec2(8.0, 16.0), Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 4.0, edge);
-                            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                                let close = ui.add(
-                                    egui::Button::new(
-                                        RichText::new(i18n::dismiss()).color(pal.text),
-                                    )
-                                    .small(),
-                                );
-                                theme::paint_focus_ring(ui, &close, radius::MD);
-                                if close.clicked() {
-                                    msgs.push(Msg::DismissBanner(i));
-                                }
-                                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&b.text).color(pal.text))
-                                            .wrap(),
-                                    );
-                                });
-                            });
-                        });
-                    });
-            }
-        });
-    msgs
+/// Banners as toasts (blueprint 6.6, [`toast`]), at the bottom centre. A banner that the
+/// user closed, or that timed out, is removed from the state with `Msg::DismissBanner`.
+fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) -> Vec<Msg> {
+    let banners: Vec<(toast::ToastKind, &str)> = state
+        .banners
+        .iter()
+        .map(|b| (toast_kind(b.kind), b.text.as_str()))
+        .collect();
+    let gone = host.show(ctx, &banners);
+    let mut indexes: Vec<usize> = gone
+        .iter()
+        .filter_map(|t| {
+            state
+                .banners
+                .iter()
+                .position(|b| toast_kind(b.kind) == t.kind && b.text == t.text)
+        })
+        .collect();
+    // Highest first, so each removal leaves the lower indexes valid.
+    indexes.sort_unstable_by(|a, b| b.cmp(a));
+    indexes.dedup();
+    indexes.into_iter().map(Msg::DismissBanner).collect()
 }
 
-fn toast_colors(kind: BannerKind) -> (Color32, Color32) {
-    let p = theme::palette();
+fn toast_kind(kind: BannerKind) -> toast::ToastKind {
     match kind {
-        BannerKind::Info => (p.info_bg, p.info),
-        BannerKind::Warning => (p.warning_bg, p.warning),
-        BannerKind::Error => (p.danger_bg, p.danger),
+        BannerKind::Info => toast::ToastKind::Info,
+        BannerKind::Success => toast::ToastKind::Success,
+        BannerKind::Warning => toast::ToastKind::Warning,
+        BannerKind::Error => toast::ToastKind::Error,
     }
 }
-
 /// Moves the typed verification code into a message, clearing `buf` immediately.
 fn submit_verify_code(id: &DeviceId, buf: &mut String) -> Option<Msg> {
     let typed = std::mem::take(buf);
@@ -1847,19 +1822,49 @@ mod tests {
     }
 
     #[test]
-    fn toasts_use_the_status_palette() {
-        theme::set_mode(theme::ThemeMode::Dark);
-        assert_eq!(toast_colors(BannerKind::Error).1, theme::DARK.danger);
-        assert_eq!(toast_colors(BannerKind::Warning).1, theme::DARK.warning);
-        assert_eq!(toast_colors(BannerKind::Info).1, theme::DARK.info);
-
-        theme::set_mode(theme::ThemeMode::Light);
-        assert_eq!(toast_colors(BannerKind::Error).1, theme::LIGHT.danger);
-        assert_eq!(toast_colors(BannerKind::Warning).1, theme::LIGHT.warning);
-        assert_eq!(toast_colors(BannerKind::Info).1, theme::LIGHT.info);
-        theme::set_mode(theme::ThemeMode::Dark);
+    fn banner_kinds_map_to_toast_kinds() {
+        use toast::ToastKind as T;
+        assert_eq!(toast_kind(BannerKind::Info), T::Info);
+        assert_eq!(toast_kind(BannerKind::Success), T::Success);
+        assert_eq!(toast_kind(BannerKind::Warning), T::Warning);
+        assert_eq!(toast_kind(BannerKind::Error), T::Error);
     }
 
+    #[test]
+    fn a_banner_that_times_out_is_dismissed_in_the_state() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(
+            &data_dir,
+            &camdeck_config::model::Config::default(),
+            GridLayout::default(),
+        );
+        state.banners.push(crate::state::Banner {
+            kind: BannerKind::Success,
+            text: "Snapshot saved".to_owned(),
+        });
+        state.banners.push(crate::state::Banner {
+            kind: BannerKind::Error,
+            text: "Stays".to_owned(),
+        });
+        let mut host = toast::ToastHost::default();
+        let mut dismissed = Vec::new();
+        for n in 0..7 {
+            let input = egui::RawInput {
+                time: Some(f64::from(n)),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                dismissed.extend(toasts(ui.ctx(), &state, &mut host));
+            });
+            out.textures_delta.clear();
+        }
+        // Only the success banner (index 0) timed out; the error waits for the user.
+        assert_eq!(dismissed.len(), 1);
+        assert!(matches!(dismissed[0], Msg::DismissBanner(0)));
+    }
     #[test]
     fn submit_verify_code_trims_and_clears_buffer() {
         use secrecy::ExposeSecret;
