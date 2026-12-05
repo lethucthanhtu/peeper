@@ -270,18 +270,19 @@ async fn run_scheduled_goto(
                     .ok_or_else(|| {
                         Error::Protocol(format!("preset #{preset_number} not found on the camera"))
                     })?;
-                p.goto_preset(&preset_id).await
+                p.goto_preset(&preset_id).await.map(|()| preset_id)
             }
             .await
         }
     };
     match res {
-        Ok(()) => {
+        Ok(preset_id) => {
             tracing::info!(
                 preset = preset_number,
                 scheduled = %scheduled,
                 "scheduled PTZ preset moved"
             );
+            n.send(Msg::ScheduledPresetReached(device, preset_id));
         }
         Err(e) => {
             ptz_fallback::warn_failed("scheduled PTZ preset failed", &e, "schedule");
@@ -2297,6 +2298,17 @@ mod preset_schedule_tests {
             })
         });
         tokio.block_on(async { server.verify().await });
+        // The reducer learns where the camera now looks (per-preset detection area).
+        camdeck_core::test_support::wait_until(
+            "preset reached",
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || {
+                rt.drain_msgs().iter().any(|m| {
+                    matches!(m, Msg::ScheduledPresetReached(d, p) if *d == id && p.as_str() == "2")
+                })
+            },
+        );
     }
 
     #[test]

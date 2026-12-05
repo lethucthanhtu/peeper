@@ -6,6 +6,8 @@
 //! sensitivity-dependent minimum are noise. A change over most of the picture is a lighting or
 //! day/night switch, not motion, and is ignored.
 
+use camdeck_core::area::DetectionArea;
+
 use super::{Bgra, Class, Detection, NormRect};
 
 /// Cells on the long side of the grey grid.
@@ -124,6 +126,17 @@ impl MotionDetector {
     /// [`Class::Motion`] detections. The first frame, a size change and a global lighting
     /// change return nothing.
     pub fn detect(&mut self, frame: &Bgra<'_>, sensitivity: f32) -> Vec<Detection> {
+        self.detect_in(frame, sensitivity, None)
+    }
+
+    /// Like [`Self::detect`], but only cells whose centre lies on an active cell of `area`
+    /// count. The lighting check still looks at the whole picture.
+    pub fn detect_in(
+        &mut self,
+        frame: &Bgra<'_>,
+        sensitivity: f32,
+        area: Option<&DetectionArea>,
+    ) -> Vec<Detection> {
         let Some(cur) = downscale(frame, GRID) else {
             return Vec::new();
         };
@@ -135,7 +148,7 @@ impl MotionDetector {
             return Vec::new();
         }
         let t = threshold(sensitivity);
-        let mask: Vec<bool> = prev
+        let mut mask: Vec<bool> = prev
             .px
             .iter()
             .zip(&cur.px)
@@ -146,6 +159,12 @@ impl MotionDetector {
             return Vec::new();
         }
         let (w, h) = (cur.w as f32, cur.h as f32);
+        if let Some(area) = area {
+            for (i, m) in mask.iter_mut().enumerate() {
+                let (x, y) = (i % cur.w, i / cur.w);
+                *m &= area.covers((x as f32 + 0.5) / w, (y as f32 + 0.5) / h);
+            }
+        }
         regions(&mask, cur.w, cur.h, min_cells(sensitivity))
             .into_iter()
             .map(|(x0, y0, x1, y1, n)| Detection {
@@ -238,6 +257,45 @@ mod tests {
             NormRect::new(40.0 / 64.0, 8.0 / 32.0, 48.0 / 64.0, 16.0 / 32.0)
         );
         assert!((d[0].score - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn motion_outside_the_area_is_ignored() {
+        use camdeck_core::area::DetectionZone;
+        let (a, stride) = testutil::solid(64, 32, [40, 40, 40]);
+        let mut b = a.clone();
+        // A block in the right half, rows 8..16.
+        testutil::fill(&mut b, stride, (40, 8, 48, 16), [220, 220, 220]);
+        let run = |area: &DetectionArea| {
+            let mut m = MotionDetector::new();
+            m.detect_in(&frame(&a, 64, 32, stride), 0.5, Some(area));
+            m.detect_in(&frame(&b, 64, 32, stride), 0.5, Some(area))
+        };
+        // 1 x 2 grid: left half only, right half only.
+        let left = DetectionArea::from_cells(DetectionZone::Motion, 1, 2, "10").unwrap();
+        let right = DetectionArea::from_cells(DetectionZone::Motion, 1, 2, "01").unwrap();
+        assert!(run(&left).is_empty());
+        let d = run(&right);
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            d[0].rect,
+            NormRect::new(40.0 / 64.0, 8.0 / 32.0, 48.0 / 64.0, 16.0 / 32.0)
+        );
+        // An area edge through the block keeps only the covered part: of 16 columns (4 px
+        // each), 0..=10 are active, up to x = 44.
+        let mut cut = DetectionArea::new(DetectionZone::Motion, 1, 16).unwrap();
+        for c in 0..11 {
+            cut.set(0, c, true);
+        }
+        let d = run(&cut);
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            d[0].rect,
+            NormRect::new(40.0 / 64.0, 8.0 / 32.0, 44.0 / 64.0, 16.0 / 32.0)
+        );
+        // An empty area sees nothing.
+        let none = DetectionArea::new(DetectionZone::Motion, 1, 2).unwrap();
+        assert!(run(&none).is_empty());
     }
 
     #[test]

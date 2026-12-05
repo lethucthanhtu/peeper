@@ -170,6 +170,19 @@ impl DetectionArea {
         self.cells.iter().filter(|&&c| c).count()
     }
 
+    /// Whether the cell under the normalised picture point (`x`, `y`) is active: `0..=1` from
+    /// the left / top edge. `1.0` belongs to the last cell; points outside the picture (and
+    /// NaN) are not covered.
+    #[must_use]
+    pub fn covers(&self, x: f32, y: f32) -> bool {
+        if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            return false;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let pick = |f: f32, n: u8| ((f * f32::from(n)).floor() as u8).min(n - 1);
+        self.get(pick(y, self.rows), pick(x, self.cols))
+    }
+
     fn index(&self, row: u8, col: u8) -> Option<usize> {
         (row < self.rows && col < self.cols)
             .then(|| usize::from(row) * usize::from(self.cols) + usize::from(col))
@@ -179,6 +192,21 @@ impl DetectionArea {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covers_maps_picture_points_to_cells_including_edges() {
+        // 2 x 3: only the top-left and the bottom-right cells are active.
+        let a = DetectionArea::from_cells(DetectionZone::Motion, 2, 3, "100001").unwrap();
+        assert!(a.covers(0.0, 0.0));
+        assert!(a.covers(0.33, 0.49));
+        assert!(!a.covers(0.34, 0.49), "second column");
+        assert!(!a.covers(0.1, 0.5), "second row starts at 0.5");
+        assert!(a.covers(1.0, 1.0), "the far edge belongs to the last cell");
+        assert!(a.covers(0.67, 0.5));
+        assert!(!a.covers(-0.01, 0.0));
+        assert!(!a.covers(0.0, 1.01));
+        assert!(!a.covers(f32::NAN, 0.5));
+    }
 
     #[test]
     fn cells_round_trip_and_indexing() {

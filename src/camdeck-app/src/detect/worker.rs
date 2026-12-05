@@ -21,6 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use camdeck_config::model::{DetectDevice, DetectMode, DetectionConfig};
+use camdeck_core::area::DetectionArea;
 use camdeck_core::frame::DecodedFrame;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::sync::lock;
@@ -229,6 +230,16 @@ struct Job {
     mode: DetectMode,
     sensitivity: f32,
     at: f64,
+    scope: Scope,
+}
+
+/// Where in the picture a frame is analysed, and whether its camera just moved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    /// Only these cells count (the active preset's area); `None` is the whole picture.
+    pub area: Option<Arc<DetectionArea>>,
+    /// The camera moved since the last analysed frame: motion starts from a new reference.
+    pub fresh: bool,
 }
 
 #[derive(Default)]
@@ -291,6 +302,21 @@ impl Detector {
         lim: &Limits,
         now: f64,
     ) -> bool {
+        self.offer_in(id, frame, mode, sensitivity, lim, now, Scope::default())
+    }
+
+    /// [`Self::offer`] limited to `scope`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn offer_in(
+        &mut self,
+        id: &DeviceId,
+        frame: DecodedFrame,
+        mode: DetectMode,
+        sensitivity: f32,
+        lim: &Limits,
+        now: f64,
+        scope: Scope,
+    ) -> bool {
         let prev = self.gate.last_sample(id);
         if mode == DetectMode::Off || !self.gate.admit(id, now, lim) {
             return false;
@@ -302,6 +328,7 @@ impl Detector {
             mode,
             sensitivity,
             at: now,
+            scope,
         };
         match tx.try_send(job) {
             Ok(()) => true,
@@ -406,11 +433,11 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             DetectMode::Off => Vec::new(),
             DetectMode::Motion => {
                 let (m, last) = motion.entry(job.id.clone()).or_default();
-                if job.at - *last > MOTION_STALE {
+                if job.scope.fresh || job.at - *last > MOTION_STALE {
                     m.reset();
                 }
                 *last = job.at;
-                m.detect(&frame, job.sensitivity)
+                m.detect_in(&frame, job.sensitivity, job.scope.area.as_deref())
             }
             DetectMode::Objects => {
                 if model.is_none()
@@ -435,9 +462,12 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                 }
                 match model.as_mut() {
                     Some(m) => match objects(m.as_mut(), &frame, &mut input) {
-                        Ok(d) => {
+                        Ok(mut d) => {
                             // The model may have dropped from the GPU to the CPU on this frame.
                             *lock(&shared.backend) = m.backend();
+                            if let Some(area) = &job.scope.area {
+                                d.retain(|det| det.rect.in_area(area));
+                            }
                             d
                         }
                         Err(e) => {
@@ -794,6 +824,76 @@ mod tests {
         assert_eq!(got[0].detections[0].class, Class::Motion);
         // The model was never needed.
         assert_eq!(d.model_state(), ModelState::Idle);
+    }
+
+    fn area(cells: &str) -> Option<Arc<DetectionArea>> {
+        use camdeck_core::area::DetectionZone;
+        Some(Arc::new(
+            DetectionArea::from_cells(DetectionZone::Motion, 2, 2, cells).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn object_boxes_outside_the_preset_area_are_dropped() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(fake(0)).unwrap();
+        let id = DeviceId::new("cam");
+        let l = lim(4, 5.0, 10.0);
+        // The fake's person sits in the top-left corner of the picture.
+        let mut run = |cells: &str, now: f64| {
+            let scope = Scope {
+                area: area(cells),
+                fresh: false,
+            };
+            let f = frame(&pool, [9, 9, 9]);
+            assert!(d.offer_in(&id, f, DetectMode::Objects, 0.5, &l, now, scope));
+            let got = wait_for(&d, 1);
+            got[0].detections.len()
+        };
+        assert_eq!(run("1000", 0.0), 1, "top-left cell active");
+        assert_eq!(run("0111", 1.0), 0, "top-left cell inactive");
+    }
+
+    fn motion_frame(pool: &BufPool, block: bool) -> DecodedFrame {
+        let (mut v, stride) = testutil::solid(64, 32, [20, 20, 20]);
+        if block {
+            // Top-left quarter of the picture.
+            testutil::fill(&mut v, stride, (8, 4, 24, 12), [250, 250, 250]);
+        }
+        let mut data = pool.get(v.len());
+        data.copy_from_slice(&v);
+        DecodedFrame {
+            seq: 0,
+            width: 64,
+            height: 32,
+            stride: stride as u32,
+            data,
+        }
+    }
+
+    #[test]
+    fn motion_follows_the_area_and_a_fresh_frame_starts_a_new_reference() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
+        let id = DeviceId::new("cam");
+        let l = lim(4, 5.0, 20.0);
+        let mut run = |block: bool, cells: &str, fresh: bool, now: f64| {
+            let scope = Scope {
+                area: area(cells),
+                fresh,
+            };
+            let f = motion_frame(&pool, block);
+            assert!(d.offer_in(&id, f, DetectMode::Motion, 0.5, &l, now, scope));
+            wait_for(&d, 1)[0].detections.len()
+        };
+        assert_eq!(run(false, "1111", false, 0.0), 0);
+        // The block appears in the top-left: seen when that cell is watched...
+        assert_eq!(run(true, "1000", false, 0.5), 1);
+        // ...and not when it is not.
+        assert_eq!(run(false, "0111", false, 1.0), 0);
+        // After a camera move the first frame is only a new reference, even inside the area.
+        assert_eq!(run(true, "1111", true, 1.5), 0);
+        assert_eq!(run(true, "1111", false, 2.0), 0, "nothing changed since");
     }
 
     #[test]

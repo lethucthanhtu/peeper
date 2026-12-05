@@ -16,6 +16,7 @@ pub mod worker;
 pub mod yolox;
 
 use camdeck_config::model::CameraDetection;
+use camdeck_core::area::DetectionArea;
 
 /// What a box marks. Each class has its own colour in the theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -68,6 +69,13 @@ impl NormRect {
         let inter = w * h;
         let union = self.area() + other.area() - inter;
         if union <= 0.0 { 0.0 } else { inter / union }
+    }
+
+    /// Whether a box counts as inside `area`: its centre or its bottom centre (where a person
+    /// or vehicle stands) is on an active cell.
+    pub fn in_area(&self, area: &DetectionArea) -> bool {
+        let cx = (self.x0 + self.x1) / 2.0;
+        area.covers(cx, (self.y0 + self.y1) / 2.0) || area.covers(cx, self.y1)
     }
 }
 
@@ -139,7 +147,26 @@ pub(crate) mod testutil {
 
 #[cfg(test)]
 mod tests {
+    use camdeck_core::area::DetectionZone;
+
     use super::*;
+
+    #[test]
+    fn a_box_is_in_the_area_by_its_centre_or_its_bottom_centre() {
+        // 2 x 2 grid, only the bottom-left cell is active.
+        let area = DetectionArea::from_cells(DetectionZone::Motion, 2, 2, "0010").unwrap();
+        // Centre in the active cell.
+        assert!(NormRect::new(0.1, 0.6, 0.3, 0.8).in_area(&area));
+        // Centre above it (top-left), feet inside: a person walking in.
+        assert!(NormRect::new(0.1, 0.1, 0.3, 0.7).in_area(&area));
+        // Feet on the picture's bottom edge still hit the last row.
+        assert!(NormRect::new(0.0, 0.5, 0.4, 1.0).in_area(&area));
+        // Wholly in inactive cells.
+        assert!(!NormRect::new(0.6, 0.6, 0.9, 0.9).in_area(&area));
+        assert!(!NormRect::new(0.1, 0.1, 0.3, 0.4).in_area(&area));
+        // Centre column on the boundary goes to the right cell (inactive).
+        assert!(!NormRect::new(0.4, 0.6, 0.6, 0.9).in_area(&area));
+    }
 
     #[test]
     fn iou_of_identical_disjoint_and_half_overlapping_rects() {
