@@ -103,15 +103,30 @@ pub fn picture_rect(cell: egui::Rect, frame: Option<(u32, u32)>) -> egui::Rect {
     }
 }
 
-/// The size in physical pixels to ask a stream for: that of `rect`, which is the fitted picture
-/// (see [`picture_rect`]) so the stream choice follows the pixels actually shown, not the black
-/// bars around them.
+/// The size of `rect` in physical pixels, never below the smallest stream target.
 pub fn physical_size(rect: egui::Rect, pixels_per_point: f32) -> TileSize {
     let px = |v: f32| ((v * pixels_per_point).round().max(0.0) as u32).max(MIN_TARGET_PX);
     TileSize {
         w: px(rect.width()),
         h: px(rect.height()),
     }
+}
+
+/// What a tile in `cell` asks of its stream, given the decoded `texture` size: the decoder target
+/// and the height in physical pixels of the picture shown.
+///
+/// The target is the whole cell. The decoder already fits the frame inside it keeping the aspect,
+/// so the decoded picture is the fitted one. A target taken from the fitted picture would follow
+/// the decoded size, which the decoder rounds a pixel differently from frame to frame, and the
+/// picture would shake. The stream choice uses the shown height, not the black bars around it.
+pub fn stream_sizes(
+    cell: egui::Rect,
+    texture: Option<(u32, u32)>,
+    pixels_per_point: f32,
+) -> (TileSize, u32) {
+    let target = physical_size(cell, pixels_per_point);
+    let shown = physical_size(picture_rect(cell, texture), pixels_per_point).h;
+    (target, shown)
 }
 
 /// The stream a tile should play now. Capabilities win over the camera config when known.
@@ -487,11 +502,12 @@ pub fn show_with(
             mem.detect
                 .offer_in(&state.settings.detection, state.settings.eco, &id, f, view);
         }
-        // The picture sits fitted inside the cell; the stream is sized to it, not to the bars.
+        // The picture sits fitted inside the cell. The decoder is sized to the cell (stable), the
+        // stream choice to the picture shown.
         let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
         let picture = matches!(texture, Some((_, (w, h))) if w > 1 && h > 1);
         let video_rect = picture.then(|| picture_rect(rect, texture.map(|(_, s)| s)));
-        let size = physical_size(video_rect.unwrap_or(rect), ppp);
+        let (size, shown_h) = stream_sizes(rect, texture.map(|(_, s)| s), ppp);
         if mem.targets.get(&id) != Some(&size) {
             tiles.set_target(&id, size);
             mem.targets.insert(id.clone(), size);
@@ -503,7 +519,7 @@ pub fn show_with(
         let quality = state.live_quality(&id);
         let want = want_stream(
             kind,
-            size.h,
+            shown_h,
             view.as_ref(),
             caps.as_ref(),
             camera,
@@ -1368,13 +1384,30 @@ pub(crate) mod tests {
         assert_eq!(full, Some(pic));
     }
 
+    /// Regression (0.5.1): the decoder target was the fitted picture, which follows the decoded
+    /// size. The decoder rounds that size a pixel differently from frame to frame, so the target
+    /// and the picture went back and forth and the live picture shook.
     #[test]
-    fn the_stream_target_is_the_fitted_picture_size() {
+    fn the_decoder_target_does_not_follow_the_decoded_size() {
+        let cell = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(160.0, 150.0));
+        let (first, _) = stream_sizes(cell, None, 1.25);
+        for texture in [(199, 112), (200, 112), (1920, 1080), (704, 576)] {
+            let (target, _) = stream_sizes(cell, Some(texture), 1.25);
+            assert_eq!(target, first, "texture {texture:?}");
+        }
+        assert_eq!(first, physical_size(cell, 1.25));
+    }
+
+    #[test]
+    fn the_stream_choice_follows_the_shown_picture_not_the_bars() {
         // A 16:9 picture in a tall 400x600 cell is 400x225 points, not 400x600.
         let cell = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 600.0));
-        let pic = picture_rect(cell, Some((1920, 1080)));
-        assert_eq!(physical_size(pic, 1.0), TileSize { w: 400, h: 225 });
-        assert_eq!(physical_size(cell, 1.0), TileSize { w: 400, h: 600 });
+        assert_eq!(stream_sizes(cell, Some((1920, 1080)), 1.0).1, 225);
+        assert_eq!(stream_sizes(cell, None, 1.0).1, 600);
+        assert_eq!(
+            stream_sizes(cell, Some((1920, 1080)), 1.0).0,
+            TileSize { w: 400, h: 600 }
+        );
     }
 
     #[test]
