@@ -211,6 +211,9 @@ pub enum ApiError {
     RateLimited,
     #[error("not supported by this camera")]
     NotSupported,
+    /// No connected account lists the camera.
+    #[error("unknown device")]
+    UnknownDevice,
     #[error("cloud error {code}: {msg}")]
     Vendor { code: String, msg: String },
     #[error("unexpected cloud response: {0}")]
@@ -229,6 +232,7 @@ impl ApiError {
             Self::Offline(_) | Self::DeviceOffline => codes::OFFLINE,
             Self::Timeout => codes::TIMEOUT,
             Self::NotSupported => codes::NOT_SUPPORTED,
+            Self::UnknownDevice => codes::INVALID_PARAMS,
             Self::DeviceLimitExceeded | Self::Vendor { .. } | Self::Protocol(_) => codes::VENDOR,
         }
     }
@@ -298,7 +302,8 @@ pub trait CloudApi: Send + Sync + 'static {
         cursor_time: Option<i64>,
     ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>>;
 
-    /// Fetches an alarm picture, capped at 2 MB.
+    /// Fetches an alarm picture, capped at 2 MB. The URL must be `https` on a public host, at
+    /// most three redirects are followed (each re-checked) and no credentials are sent.
     fn alarm_picture<'a>(
         &'a self,
         s: &'a Session,

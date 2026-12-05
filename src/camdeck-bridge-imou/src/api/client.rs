@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageCard};
-use camdeck_bridge_sdk::http::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, fixed_base_url};
+use camdeck_bridge_sdk::http::{
+    CONNECT_TIMEOUT, MAX_PICTURE_HOPS, REQUEST_TIMEOUT, fixed_base_url, public_host,
+};
 use camdeck_bridge_sdk::lock;
 use secrecy::ExposeSecret;
 use serde::de::DeserializeOwned;
@@ -31,6 +33,23 @@ mod cloud;
 mod maintenance;
 
 const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024; // the `events.picture` cap in docs/bridge-protocol.md
+
+/// Sent on every request; the open platform needs no particular client name.
+const USER_AGENT: &str = concat!("camdeck-bridge-imou/", env!("CARGO_PKG_VERSION"));
+
+/// Fixed text: a reqwest error's text carries the URL, which for a picture is a signed one.
+fn picture_url_unusable() -> ApiError {
+    ApiError::Protocol("alarm picture URL is not usable".into())
+}
+
+/// A failed picture fetch, with fixed text for the same reason as [`picture_url_unusable`].
+fn picture_transport_error(e: reqwest::Error) -> ApiError {
+    if e.is_timeout() {
+        ApiError::Timeout
+    } else {
+        ApiError::Offline("alarm picture fetch failed".into())
+    }
+}
 
 /// Installs rustls's `ring` crypto provider. Idempotent.
 pub fn install_crypto_provider() {
@@ -67,13 +86,89 @@ impl HttpApi {
         Self::build(BaseHost::Fixed(base), timeout)
     }
 
+    /// The client never follows a redirect: API calls get none, and an alarm picture follows
+    /// its own, each one re-checked (see [`HttpApi::fetch_picture`]).
     fn build(base: BaseHost, timeout: Duration) -> Result<Self, ApiError> {
+        install_crypto_provider();
         let client = reqwest::Client::builder()
+            .tls_backend_rustls()
+            .user_agent(USER_AGENT)
             .timeout(timeout)
             .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|e| ApiError::Offline(e.to_string()))?;
+            .map_err(|_| ApiError::Protocol("HTTP client could not be built".into()))?;
         Ok(Self { client, base })
+    }
+
+    /// A picture URL must be `https` on a public host. Only a fixed base URL (tests, wiremock)
+    /// may also use `http` and a local host. The error never names the URL or its host.
+    fn check_picture_url(&self, url: &str) -> Result<reqwest::Url, ApiError> {
+        let url = reqwest::Url::parse(url.trim()).map_err(|_| picture_url_unusable())?;
+        let ok = match self.base {
+            BaseHost::Fixed(_) => matches!(url.scheme(), "http" | "https") && url.has_host(),
+            BaseHost::Cloud => url.scheme() == "https" && url.host_str().is_some_and(public_host),
+        };
+        if ok {
+            Ok(url)
+        } else {
+            Err(picture_url_unusable())
+        }
+    }
+
+    /// The URL a redirect from `from` points to, held to the same rules as the first one.
+    fn redirect_target(
+        &self,
+        from: &reqwest::Url,
+        location: &str,
+    ) -> Result<reqwest::Url, ApiError> {
+        let next = from.join(location).map_err(|_| picture_url_unusable())?;
+        self.check_picture_url(next.as_str())
+    }
+
+    /// Fetches a picture with no credentials, following at most [`MAX_PICTURE_HOPS`]
+    /// redirects. The body is read in chunks and the read stops as soon as it passes
+    /// [`MAX_PICTURE_BYTES`], so an oversized or endless reply is never buffered.
+    async fn fetch_picture(&self, mut url: reqwest::Url) -> Result<Vec<u8>, ApiError> {
+        let too_large = || ApiError::Protocol("alarm picture exceeds 2 MB".into());
+        for _ in 0..=MAX_PICTURE_HOPS {
+            let mut resp = self
+                .client
+                .get(url.clone())
+                .send()
+                .await
+                .map_err(picture_transport_error)?;
+            let status = resp.status();
+            if status.is_redirection() {
+                let location = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(picture_url_unusable)?;
+                url = self.redirect_target(&url, location)?;
+                continue;
+            }
+            if !status.is_success() {
+                return Err(ApiError::Offline(format!("HTTP status {status}")));
+            }
+            if resp
+                .content_length()
+                .is_some_and(|len| len > MAX_PICTURE_BYTES as u64)
+            {
+                return Err(too_large());
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(picture_transport_error)? {
+                if body.len() + chunk.len() > MAX_PICTURE_BYTES {
+                    return Err(too_large());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            return Ok(body);
+        }
+        Err(ApiError::Protocol(
+            "alarm picture redirected too many times".into(),
+        ))
     }
 
     fn resolve_url(&self, session_domain: &str, endpoint: &str) -> String {
@@ -662,36 +757,14 @@ impl CloudApi for HttpApi {
         url: &'a str,
     ) -> BoxFut<'a, Result<AlarmPicture, ApiError>> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .get(url)
-                .send()
-                .await
-                .map_err(|e| ApiError::Offline(e.to_string()))?;
-
-            if !resp.status().is_success() {
-                return Err(ApiError::Offline(format!("HTTP status {}", resp.status())));
-            }
-
-            let mime = if url.ends_with(".png") {
+            let parsed = self.check_picture_url(url)?;
+            let mime = if parsed.path().to_ascii_lowercase().ends_with(".png") {
                 "image/png"
             } else {
                 "image/jpeg"
             };
-
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| ApiError::Offline(e.to_string()))?;
-
-            if bytes.len() > MAX_PICTURE_BYTES {
-                return Err(ApiError::Protocol("alarm picture exceeds 2 MB".into()));
-            }
-
-            Ok(AlarmPicture {
-                mime,
-                bytes: bytes.to_vec(),
-            })
+            let bytes = self.fetch_picture(parsed).await?;
+            Ok(AlarmPicture { mime, bytes })
         })
     }
 
@@ -715,5 +788,50 @@ impl CloudApi for HttpApi {
         end: i64,
     ) -> BoxFut<'a, Result<Vec<CloudRecord>, ApiError>> {
         Box::pin(self.cloud_records_impl(s, serial, begin, end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code")]
+    use super::*;
+
+    fn cloud() -> HttpApi {
+        HttpApi::new().unwrap()
+    }
+
+    #[test]
+    fn a_redirect_is_held_to_the_same_rules_as_the_first_url() {
+        let api = cloud();
+        let from = reqwest::Url::parse("https://pic.example.com/a.jpg").unwrap();
+        let ok = api.redirect_target(&from, "/b.jpg?sig=1").unwrap();
+        assert_eq!(ok.as_str(), "https://pic.example.com/b.jpg?sig=1");
+        for bad in [
+            "http://pic.example.com/b.jpg",
+            "https://127.0.0.1/b.jpg",
+            "https://192.168.0.10/b.jpg",
+            "https://169.254.169.254/",
+            "https://localhost/b.jpg",
+            "//[::1]/b.jpg",
+        ] {
+            let err = api.redirect_target(&from, bad).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "unexpected cloud response: alarm picture URL is not usable",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_public_https_picture_url_is_accepted() {
+        let api = cloud();
+        for good in [
+            "https://pic.example.com/a.jpg?sig=1",
+            "https://8.8.8.8/a.jpg",
+            "https://[2606:4700::1111]/a.png",
+        ] {
+            assert!(api.check_picture_url(good).is_ok(), "{good}");
+        }
     }
 }

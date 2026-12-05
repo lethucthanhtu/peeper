@@ -568,19 +568,16 @@ impl Accounts {
 
     // ---- Settings & Presets --------------------------------------------------------
 
+    /// The account whose device list holds `serial`. A serial no account lists is
+    /// [`ApiError::UnknownDevice`]: it is never sent through some other account's session.
     fn account_for_serial(&self, serial: &str) -> Result<Arc<Account>, ApiError> {
         let id = device_id(serial);
         let accounts = self.snapshot();
-        for acc in accounts {
-            let devices = lock(&self.book).list(Some(&acc.id));
-            if devices.iter().any(|d| d.id == id) {
-                return Ok(acc);
-            }
-        }
-        self.snapshot()
+        let book = lock(&self.book);
+        accounts
             .into_iter()
-            .next()
-            .ok_or_else(|| ApiError::Offline("no account connected".into()))
+            .find(|acc| book.list(Some(&acc.id)).iter().any(|d| d.id == id))
+            .ok_or(ApiError::UnknownDevice)
     }
 
     pub async fn presets(&self, serial: &str) -> Result<Vec<CloudPreset>, ApiError> {
