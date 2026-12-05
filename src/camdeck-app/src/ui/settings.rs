@@ -262,6 +262,12 @@ pub fn show_footer(ui: &mut egui::Ui) -> Vec<Msg> {
     }
 }
 
+/// The side padding of the Settings content pane: 28 when the pane is wide, 18 when it is narrow
+/// (blueprint 9.1). The top and bottom padding stays 18.
+fn settings_pane_pad_x(content_w: f32) -> i8 {
+    if content_w >= 540.0 { 28 } else { 18 }
+}
+
 pub fn show_body(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -314,7 +320,7 @@ pub fn show_body(
         );
 
         // Right scrollable content pane (Hearth surface 1)
-        let pane_pad_x: i8 = if content_w >= 540.0 { 26 } else { 18 };
+        let pane_pad_x: i8 = settings_pane_pad_x(content_w);
         let right_size = egui::vec2(content_w, avail_h);
         ui.allocate_ui_with_layout(right_size, Layout::top_down(Align::Min), |ui| {
             ui.set_min_size(right_size);
@@ -938,6 +944,13 @@ mod layout_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_pane_pads_28_when_wide_and_18_when_narrow() {
+        assert_eq!(settings_pane_pad_x(700.0), 28);
+        assert_eq!(settings_pane_pad_x(540.0), 28);
+        assert_eq!(settings_pane_pad_x(539.0), 18);
+    }
 
     #[cfg(windows)]
     #[test]

@@ -806,28 +806,6 @@ impl BarLayout {
     }
 }
 
-/// The "Eco" pill beside the app name while Eco mode is on. A click turns the mode off, so the
-/// state is visible and one step away from anywhere. The word says it; colour only supports it.
-fn eco_badge(ui: &mut egui::Ui) -> egui::Response {
-    let p = theme::palette();
-    let tip = i18n::t(Key::EcoBadgeTip);
-    let resp = ui.add(
-        egui::Button::new(
-            RichText::new(i18n::t(Key::EcoBadge))
-                .font(theme::font(text::CAPTION))
-                .color(p.text)
-                .strong(),
-        )
-        .fill(p.accent_soft)
-        .stroke(Stroke::new(1.0, p.accent))
-        .corner_radius(radius::PILL)
-        .min_size(egui::vec2(0.0, size::ICON_BUTTON - 8.0)),
-    );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-    theme::paint_focus_ring(ui, &resp, radius::PILL);
-    resp.on_hover_text(tip)
-}
-
 /// The width the title bar search pill takes when `room` is free: the full pill, a narrower one,
 /// or none when there is not enough space for it to stay readable.
 fn search_pill_width(room: f32) -> Option<f32> {
@@ -909,7 +887,7 @@ fn badged_button(
     resp
 }
 
-/// The title bar. At the left the app name, the Eco pill and a search pill; at the right the
+/// The title bar. At the left the app name and a search pill; at the right the
 /// snapshot, record and playback buttons of the selected camera, the notification and schedule
 /// buttons and, when frameless, the window buttons. The list toggle lives at the top of the rail.
 /// Everything is laid out left to right (the right-hand groups in rects of known width), so the
@@ -943,14 +921,6 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
                     )
                     .rect
                     .right();
-                if state.settings.eco {
-                    ui.add_space(space::XS);
-                    let badge = eco_badge(ui);
-                    if badge.clicked() {
-                        msgs.push(Msg::SetEco(false));
-                    }
-                    right = badge.rect.right();
-                }
                 ui.add_space(space::MD);
                 let room = actions.left() - space::XL - ui.cursor().left();
                 if let Some(w) = search_pill_width(room) {
@@ -1447,28 +1417,18 @@ fn camera_group_footer(
     }
 }
 
-fn dialog(
-    ctx: &egui::Context,
-    state: &AppState,
-    tiles: &dyn TileSource,
-    dialogs: &DialogContext<'_>,
-    dialogs_state: &mut DialogsState,
-    popups: &mut modal::PopupManager,
-) -> Vec<Msg> {
-    dialogs_state.sync_open(state.dialogs.open.as_ref());
-    let mut msgs = Vec::new();
-    let Some(which) = state.dialogs.open.clone() else {
-        return msgs;
-    };
-    let spec = match &which {
+/// The window spec of each dialog: its kind key, title and the sizes of the blueprint
+/// (section 9.1).
+fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
+    match which {
         Dialog::Settings => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "settings")),
             "settings",
             i18n::settings(),
         )
         .icon(Icon::Sliders)
-        .widths(540.0, 880.0)
-        .default_size(880.0, 640.0)
+        .widths(540.0, 940.0)
+        .default_size(940.0, 680.0)
         .min_size(540.0, 400.0)
         .resizable(true)
         .body_padding(false)
@@ -1480,7 +1440,7 @@ fn dialog(
         )
         .icon(Icon::Info)
         .widths(380.0, 460.0)
-        .default_size(440.0, 560.0)
+        .default_size(440.0, 580.0)
         .min_size(380.0, 420.0)
         .resizable(true)
         .show_footer(false),
@@ -1571,7 +1531,23 @@ fn dialog(
         .default_size(380.0, 240.0)
         .min_size(320.0, 200.0)
         .resizable(false),
+    }
+}
+
+fn dialog(
+    ctx: &egui::Context,
+    state: &AppState,
+    tiles: &dyn TileSource,
+    dialogs: &DialogContext<'_>,
+    dialogs_state: &mut DialogsState,
+    popups: &mut modal::PopupManager,
+) -> Vec<Msg> {
+    dialogs_state.sync_open(state.dialogs.open.as_ref());
+    let mut msgs = Vec::new();
+    let Some(which) = state.dialogs.open.clone() else {
+        return msgs;
     };
+    let spec = dialog_spec(&which);
 
     let closed = match &which {
         Dialog::Settings => {
@@ -2582,16 +2558,34 @@ mod tests {
     }
 
     #[test]
-    fn the_title_bar_shows_the_eco_badge_only_while_eco_is_on() {
+    fn the_title_bar_has_no_eco_control_of_its_own() {
+        // The leaf in the grid header is the one Eco control; the title bar does not change.
         let mut st = shell_state();
         let off = title_bar_stops(&st);
         st.settings.eco = true;
         let on = title_bar_stops(&st);
-        assert_eq!(on.len(), off.len() + 1, "one more Tab stop: the badge");
-        // The badge is the first stop: right after the app name, before the search pill.
-        assert!(on[1].center().x > on[0].center().x);
-        assert!(on[0].center().x < 200.0);
-        assert!(on[0].width() < on[1].width(), "the badge is the small one");
+        assert_eq!(on.len(), off.len(), "no extra Tab stop while Eco is on");
+    }
+
+    #[test]
+    fn the_ctrl_k_keycap_shows_once_on_the_title_bar_pill() {
+        let mut st = shell_state();
+        st.settings.eco = true;
+        let mut ui_state = UiState::default();
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        let cap = i18n::t(Key::ListSearchKeycap);
+        let caps: Vec<egui::Rect> = d
+            .texts(&mut run)
+            .into_iter()
+            .filter(|(t, _)| t == cap)
+            .map(|(_, r)| r)
+            .collect();
+        assert_eq!(caps.len(), 1, "one keycap: {caps:?}");
+        assert!(caps[0].center().y < size::TOOLBAR_H, "on the title bar pill");
     }
 
     #[test]
@@ -2627,6 +2621,14 @@ mod tests {
             .expect("a divider before the window buttons");
         assert!((own.global.right()..=own.caption.left()).contains(&x));
         assert!(own.global.right() < sys.global.right());
+    }
+
+    #[test]
+    fn dialogs_open_at_the_blueprint_default_sizes() {
+        let settings = dialog_spec(&Dialog::Settings);
+        assert_eq!(settings.default_size, egui::vec2(940.0, 680.0));
+        assert!(settings.max_width >= settings.default_size.x, "940 fits the width range");
+        assert_eq!(dialog_spec(&Dialog::About).default_size, egui::vec2(440.0, 580.0));
     }
 
     #[test]
@@ -2718,25 +2720,6 @@ mod tests {
             (size::RAIL_W..size::RAIL_W + size::LIST_W).contains(&focus.center().x)
                 && focus.center().y > size::TOOLBAR_H,
             "the search field of the list has the focus: {focus:?}"
-        );
-    }
-
-    #[test]
-    fn clicking_the_eco_badge_turns_eco_off() {
-        let mut st = shell_state();
-        st.settings.eco = true;
-        let badge = title_bar_stops(&st)[0];
-        let mut ui_state = UiState::default();
-        let mut msgs = Vec::new();
-        let mut run = |ui: &mut egui::Ui| {
-            msgs.extend(shell_frame(ui, &st, &mut ui_state));
-        };
-        let d = shell::tests::Driver::default();
-        d.settle(&mut run);
-        d.click(badge.center(), &mut run);
-        assert!(
-            msgs.iter().any(|m| matches!(m, Msg::SetEco(false))),
-            "the click must ask to turn Eco off"
         );
     }
 

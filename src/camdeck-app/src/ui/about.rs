@@ -604,7 +604,7 @@ mod tests {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(440.0, 560.0),
+                egui::vec2(440.0, 580.0),
             )),
             ..Default::default()
         };

@@ -1061,16 +1061,52 @@ pub fn toggle_switch(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui
     resp
 }
 
-/// Muted group caption rendered above a [`settings_group`] card.
+/// Muted group caption rendered above a [`settings_group`] card: 12.5 bold `text_muted`.
 pub fn section_heading(ui: &mut egui::Ui, title: &str) {
     let p = palette();
+    let (size, color) = section_heading_style(p);
     ui.label(
         RichText::new(title)
-            .font(font(text::CAPTION))
-            .color(p.text_faint)
+            .font(font(size))
+            .color(color)
             .strong(),
     );
     ui.add_space(space::XS);
+}
+
+/// The size and colour of a [`section_heading`] in palette `p` (bold in both).
+fn section_heading_style(p: &Palette) -> (f32, Color32) {
+    (text::BODY_SM, p.text_muted)
+}
+
+/// The inner margin of a [`settings_group`] card: 16 at the sides. The blueprint puts the 12 px
+/// vertical room on the rows; free content in a card (a button, a list) still needs a little
+/// room from the edge, so the card keeps 6 and each row adds [`SETTINGS_ROW_PAD`].
+pub const SETTINGS_GROUP_MARGIN: Margin = Margin::symmetric(16, 6);
+
+/// The space above and below a [`settings_row`]; with [`SETTINGS_GROUP_MARGIN`] a row is 12 px
+/// from the card edge.
+pub const SETTINGS_ROW_PAD: f32 = space::S6;
+
+/// The inner margin of a [`status_chip`]: 10 x 5, 26 high with a caption line.
+pub const STATUS_CHIP_MARGIN: Margin = Margin::symmetric(10, 5);
+
+/// The line height inside a [`status_chip`].
+const STATUS_CHIP_LINE: f32 = 16.0;
+
+/// The inner margin of an [`error_notice`].
+pub const ERROR_NOTICE_MARGIN: Margin = Margin::symmetric(12, 10);
+
+/// The corner radius of the focus ring round a dialog footer button: the button's own radius.
+pub const DIALOG_ACTION_RING: u8 = radius::CONTROL;
+
+/// The 3 px `accent` bar at the left of a selected list row (camera list, settings nav): 22
+/// high, centred, 4 px in from the edge so the rounded corner never cuts it.
+pub fn selected_row_bar(row: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(
+        egui::pos2(row.left() + 4.0 + 1.5, row.center().y),
+        egui::vec2(3.0, 22.0),
+    )
 }
 
 /// Rounded card surface grouping related rows inside settings and dialogs.
@@ -1080,7 +1116,7 @@ pub fn settings_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R
         .fill(p.bg_card)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(radius::MODAL)
-        .inner_margin(Margin::symmetric(14, 6))
+        .inner_margin(SETTINGS_GROUP_MARGIN)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -1106,7 +1142,7 @@ pub enum StatusTone {
     Warn,
     /// Failed: red.
     Bad,
-    /// Off or not started: grey.
+    /// Off or not started: the `offline` grey.
     Idle,
 }
 
@@ -1118,7 +1154,7 @@ impl StatusTone {
             Self::Good => p.online,
             Self::Warn => p.warning,
             Self::Bad => p.danger,
-            Self::Idle => p.text_faint,
+            Self::Idle => p.offline,
         }
     }
 }
@@ -1140,9 +1176,11 @@ pub fn status_chip(ui: &mut egui::Ui, tone: StatusTone, label: &str) -> egui::Re
             p.bg_input
         })
         .corner_radius(radius::PILL)
-        .inner_margin(Margin::symmetric(10, 3))
+        .inner_margin(STATUS_CHIP_MARGIN)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = space::SM;
+            // A 16 px line, not the 28 px control row, so the chip is 26 high.
+            ui.spacing_mut().interact_size.y = STATUS_CHIP_LINE;
             ui.horizontal(|ui| {
                 status_dot(ui, tone);
                 ui.label(
@@ -1162,7 +1200,7 @@ pub fn error_notice(ui: &mut egui::Ui, message: &str) {
         .fill(p.danger_bg)
         .stroke(Stroke::new(1.0, p.danger))
         .corner_radius(radius::CONTROL)
-        .inner_margin(Margin::symmetric(12, 8))
+        .inner_margin(ERROR_NOTICE_MARGIN)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(
@@ -1202,7 +1240,7 @@ pub fn settings_row<R>(
     subtitle: Option<&str>,
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    ui.add_space(space::XS);
+    ui.add_space(SETTINGS_ROW_PAD);
     let out = ui
         .horizontal(|ui| {
             ui.set_min_height(30.0);
@@ -1219,7 +1257,7 @@ pub fn settings_row<R>(
             .inner
         })
         .inner;
-    ui.add_space(space::XS);
+    ui.add_space(SETTINGS_ROW_PAD);
     out
 }
 
@@ -1232,11 +1270,11 @@ pub fn settings_row_stacked<R>(
     subtitle: Option<&str>,
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    ui.add_space(space::XS);
+    ui.add_space(SETTINGS_ROW_PAD);
     ui.vertical(|ui| row_label(ui, label, subtitle));
     ui.add_space(space::XS);
     let out = ui.horizontal_wrapped(control).inner;
-    ui.add_space(space::XS);
+    ui.add_space(SETTINGS_ROW_PAD);
     out
 }
 
@@ -1304,6 +1342,8 @@ pub fn nav_item(
         let r = CornerRadius::same(radius::CONTROL);
         if selected {
             ui.painter().rect_filled(rect, r, p.accent_soft);
+            ui.painter()
+                .rect_filled(selected_row_bar(rect), 1, p.accent);
         } else if resp.hovered() {
             ui.painter().rect_filled(rect, r, p.bg_active);
         }
@@ -2022,7 +2062,7 @@ pub fn dialog_actions_with_focus(
                 focus_if(ui, &resp, true);
                 focused_any = true;
             }
-            paint_focus_ring(ui, &resp, radius::MD);
+            paint_focus_ring(ui, &resp, DIALOG_ACTION_RING);
             if resp.clicked() {
                 clicked = Some(idx);
             }
@@ -3391,5 +3431,107 @@ mod tests {
         assert_eq!(sh.color.a(), 90);
         apply_palette(&mut style, ThemeMode::Light);
         assert_eq!(style.visuals.popup_shadow.color.a(), 36);
+    }
+
+    /// Runs `add` once in a 600 x 400 screen and returns what it gave back.
+    fn in_ui<R>(add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut add = Some(add);
+        let mut out = None;
+        run_headless(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                if let Some(f) = add.take() {
+                    out = Some(f(ui));
+                }
+            },
+        );
+        out.expect("the frame ran")
+    }
+
+    #[test]
+    fn section_headings_are_body_sm_in_text_muted() {
+        for p in [&LIGHT, &DARK] {
+            assert_eq!(section_heading_style(p), (text::BODY_SM, p.text_muted));
+        }
+    }
+
+    #[test]
+    fn the_idle_status_tone_uses_the_offline_grey() {
+        assert_eq!(StatusTone::Idle.color(), palette().offline);
+        assert_ne!(StatusTone::Idle.color(), palette().text_faint);
+    }
+
+    #[test]
+    fn a_status_chip_pads_10_by_5_round_its_line() {
+        assert_eq!(STATUS_CHIP_MARGIN, Margin::symmetric(10, 5));
+        let chip = in_ui(|ui| status_chip(ui, StatusTone::Good, "Running").rect);
+        assert_eq!(chip.height(), 26.0, "{chip:?}");
+    }
+
+    #[test]
+    fn an_error_notice_pads_12_by_10() {
+        assert_eq!(ERROR_NOTICE_MARGIN, Margin::symmetric(12, 10));
+        let (outer, line) = in_ui(|ui| {
+            let line = ui.fonts_mut(|f| f.row_height(&font(text::BODY_SM)));
+            let outer = ui.scope(|ui| error_notice(ui, "Failed")).response.rect;
+            (outer, line)
+        });
+        // One line, 10 above and below, inside a 1 px border.
+        assert!(
+            (outer.height() - (line + 20.0 + 2.0)).abs() < 0.5,
+            "notice {} high for a {line} line",
+            outer.height()
+        );
+    }
+
+    #[test]
+    fn a_settings_row_sits_12_from_the_card_edge() {
+        assert_eq!(SETTINGS_GROUP_MARGIN, Margin::symmetric(16, 6));
+        let (card, start, end) = in_ui(|ui| {
+            let mut start = egui::Pos2::ZERO;
+            let mut end = egui::Pos2::ZERO;
+            let card = ui
+                .scope(|ui| {
+                    settings_group(ui, |ui| {
+                        start = ui.cursor().min;
+                        settings_row(ui, "Label", None, |ui| ui.label("x"));
+                        end = ui.cursor().min;
+                    });
+                })
+                .response
+                .rect;
+            (card, start, end)
+        });
+        // Inside the 1 px border: the card's 6 plus the row's own 6 make the blueprint's 12.
+        assert_eq!(start.y - card.top(), 1.0 + 6.0);
+        assert_eq!(start.x - card.left(), 1.0 + 16.0);
+        assert_eq!(SETTINGS_ROW_PAD + 6.0, 12.0);
+        assert!(end.y - start.y >= 2.0 * SETTINGS_ROW_PAD + 30.0);
+    }
+
+    #[test]
+    fn the_selected_row_bar_is_3_by_22_centred_4_in() {
+        for h in [38.0, 46.0, 60.0] {
+            let row = egui::Rect::from_min_size(egui::pos2(10.0, 100.0), egui::vec2(240.0, h));
+            let bar = selected_row_bar(row);
+            assert_eq!(bar.size(), egui::vec2(3.0, 22.0));
+            assert_eq!(bar.left(), row.left() + 4.0);
+            assert_eq!(bar.center().y, row.center().y);
+            assert!(row.contains_rect(bar));
+        }
+    }
+
+    #[test]
+    fn dialog_footer_focus_rings_follow_the_control_radius() {
+        assert_eq!(DIALOG_ACTION_RING, radius::CONTROL);
     }
 }

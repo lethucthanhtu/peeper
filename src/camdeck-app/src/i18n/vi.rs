@@ -427,8 +427,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsEcoHint => {
             "Dùng ít CPU và điện nhất có thể. Cảnh báo vẫn đến. Chất lượng Tự động phát luồng phụ, số lần vẽ lại bị giới hạn, nhận diện cục bộ chạy ở tốc độ Tiết kiệm, và camera không có nhận diện sẽ dừng khi cửa sổ bị ẩn hoặc không được chọn."
         }
-        Key::EcoBadge => "Tiết kiệm",
-        Key::EcoBadgeTip => "Chế độ tiết kiệm đang bật. Bấm để tắt.",
         Key::SettingsMcpAllow => "Cho phép tác nhân AI (MCP)",
         Key::SettingsMcpAllowHint => {
             "Cho một ứng dụng AI chạy trên máy này, như Claude, đọc danh sách camera, ảnh chụp, cảnh báo gần đây và tình trạng cập nhật qua peeper-mcp. Chỉ tài khoản Windows của bạn kết nối được. Mặc định tắt."
