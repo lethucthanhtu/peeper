@@ -393,6 +393,13 @@ fn target_row(ui: &mut egui::Ui, state: &AppState, ed: &Editor, out: &mut Vec<Ms
                 .size(text::CAPTION)
                 .color(p.text_muted),
         );
+        let was = state.settings.preset_area_sync.contains(ed.id.as_str());
+        let mut on = was;
+        theme::toggle_row(ui, i18n::t(Key::AreaPresetSync), None, &mut on)
+            .on_hover_text(i18n::t(Key::AreaPresetSyncTip));
+        if on != was {
+            out.push(Msg::SetPresetAreaSync(ed.id.clone(), on));
+        }
         if state.quick.get(&ed.id, QuickControl::Tracking) == Some(true) {
             ui.label(
                 RichText::new(i18n::t(Key::AreaTrackingNote))

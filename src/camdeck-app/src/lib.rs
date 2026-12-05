@@ -5,6 +5,7 @@
 #[macro_use]
 mod global;
 pub mod app;
+pub mod area_sync;
 pub mod autostart;
 pub mod brand;
 pub mod cam_settings;

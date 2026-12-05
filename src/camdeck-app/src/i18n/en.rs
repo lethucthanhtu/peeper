@@ -773,6 +773,12 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::AreaPresetSaved => "Saved for this preset.",
         Key::AreaPresetEmptyWarn => "No cells marked: local detection ignores this preset.",
+        Key::AreaPresetSync => "Also set the camera's own area",
+        Key::AreaPresetSyncTip => {
+            "After each move to a preset, Peeper writes that preset's area into the camera, so the camera's own alerts follow it too. Pushes are spaced at least 30 seconds apart."
+        }
+        Key::AreaPresetSyncTitle => "Preset area",
+        Key::AreaPresetSyncFailed => "Could not set the camera's area for this preset: {error}",
 
         // Preset schedules
         Key::PresetScheduleTitle => "Preset schedule",

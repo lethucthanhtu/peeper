@@ -7,7 +7,7 @@ use std::sync::Arc;
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;
 use camdeck_core::ids::DeviceId;
-use camdeck_core::traits::Device;
+use camdeck_core::traits::{DetectionAreas, Device};
 
 use super::ptz_routing::serials_match;
 use super::runtime::{Notifier, Runtime};
@@ -117,11 +117,78 @@ pub(super) fn set(
     });
 }
 
+/// Sends [`Msg::AreaSyncDue`] for move count `moves` of tile `id` after `delay`.
+pub(super) fn sync_after(
+    rt: &Runtime,
+    id: DeviceId,
+    moves: u64,
+    delay: std::time::Duration,
+    n: Notifier,
+) {
+    rt.handle.spawn(async move {
+        tokio::time::sleep(delay).await;
+        n.send(Msg::AreaSyncDue {
+            device: id,
+            moves,
+            at: std::time::Instant::now(),
+        });
+    });
+}
+
+/// Makes the camera's own area of tile `id` equal to `target` (a preset's area) and reports
+/// push `seq`'s outcome. A read-only device is never written to.
+pub(super) fn push(
+    rt: &Runtime,
+    id: DeviceId,
+    target: camdeck_core::area::DetectionArea,
+    seq: u64,
+    n: Notifier,
+) {
+    let Some((dev, AreaOffer::Editable)) = rt.tiles.area_device(&id) else {
+        n.send(Msg::AreaSynced(id, seq, Err(not_supported())));
+        return;
+    };
+    rt.handle.spawn(async move {
+        let result = match dev.detection_area() {
+            Some(a) => sync_area(a, target).await,
+            None => Err(not_supported()),
+        };
+        if let Err(e) = &result {
+            tracing::warn!(error = %e, "pushing the preset area to the camera failed");
+        }
+        n.send(Msg::AreaSynced(id, seq, result));
+    });
+}
+
+/// Reads the camera's area and writes `target` only when it differs. A grid of another size
+/// or zone is an error: the area is never resampled.
+async fn sync_area(
+    areas: &dyn DetectionAreas,
+    target: camdeck_core::area::DetectionArea,
+) -> Result<camdeck_core::area::DetectionArea, Error> {
+    let current = areas.get().await?;
+    if (current.zone(), current.rows(), current.cols())
+        != (target.zone(), target.rows(), target.cols())
+    {
+        return Err(Error::Protocol(format!(
+            "preset area grid {}x{} does not match the camera's {}x{}",
+            target.rows(),
+            target.cols(),
+            current.rows(),
+            current.cols()
+        )));
+    }
+    if current == target {
+        return Ok(current);
+    }
+    areas.set(target).await
+}
+
 #[cfg(test)]
 mod tests {
     use camdeck_core::area::{DetectionArea, DetectionZone};
     use camdeck_core::caps::{Capabilities, ControlCaps, DeviceInfo};
-    use camdeck_core::traits::{BoxFuture, DetectionAreas};
+    use camdeck_core::traits::BoxFuture;
 
     use super::*;
 
@@ -227,5 +294,58 @@ mod tests {
         let cloud = vec![twin("bridge:x:twin", "FAKE0001", true)];
         let (d, o) = pick(Some(own), Some("FAKE0001"), &cloud).unwrap();
         assert_eq!((d.id().as_str(), o), ("bridge:x:own", AreaOffer::Editable));
+    }
+
+    struct Camera {
+        area: std::sync::Mutex<DetectionArea>,
+        writes: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Camera {
+        fn new(area: DetectionArea) -> Camera {
+            Camera {
+                area: std::sync::Mutex::new(area),
+                writes: Default::default(),
+            }
+        }
+        fn writes(&self) -> usize {
+            self.writes.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl DetectionAreas for Camera {
+        fn get(&self) -> BoxFuture<'_, Result<DetectionArea, Error>> {
+            let a = self.area.lock().unwrap().clone();
+            Box::pin(async move { Ok(a) })
+        }
+        fn set(&self, area: DetectionArea) -> BoxFuture<'_, Result<DetectionArea, Error>> {
+            self.writes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            *self.area.lock().unwrap() = area.clone();
+            Box::pin(async move { Ok(area) })
+        }
+    }
+
+    fn grid(rows: u8, cols: u8, cells: &str) -> DetectionArea {
+        DetectionArea::from_cells(DetectionZone::Motion, rows, cols, cells).unwrap()
+    }
+
+    #[tokio::test]
+    async fn sync_writes_a_different_area_once() {
+        let cam = Camera::new(grid(2, 2, "1111"));
+        let target = grid(2, 2, "1100");
+        assert_eq!(sync_area(&cam, target.clone()).await.unwrap(), target);
+        assert_eq!(cam.writes(), 1);
+        // Already there: nothing is written.
+        assert_eq!(sync_area(&cam, target.clone()).await.unwrap(), target);
+        assert_eq!(cam.writes(), 1);
+    }
+
+    #[tokio::test]
+    async fn sync_refuses_another_grid_size() {
+        let cam = Camera::new(grid(2, 2, "1111"));
+        let err = sync_area(&cam, grid(1, 4, "1100")).await.unwrap_err();
+        assert!(matches!(err, Error::Protocol(_)));
+        assert_eq!(cam.writes(), 0);
     }
 }

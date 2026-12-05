@@ -777,6 +777,10 @@ define_keys! {
     AreaTrackingNote,
     AreaPresetSaved,
     AreaPresetEmptyWarn,
+    AreaPresetSync,
+    AreaPresetSyncTip,
+    AreaPresetSyncTitle,
+    AreaPresetSyncFailed,
 
     // Preset schedules
     PresetScheduleTitle,
@@ -1250,6 +1254,7 @@ pub fn event_kind_label(kind: &camdeck_core::caps::EventKind) -> &'static str {
         K::Other(s) if s.as_ref() == crate::preset_schedule::EVENT_KIND => {
             t(Key::PresetScheduleTitle)
         }
+        K::Other(s) if s.as_ref() == crate::area_sync::EVENT_KIND => t(Key::AreaPresetSyncTitle),
         K::Other(_) => t(Key::EventKindOther),
     }
 }
@@ -2394,6 +2399,12 @@ pub fn preset_schedule_failed(
         .replace("{preset}", &preset.to_string())
         .replace("{time}", &time.to_string())
         .replace("{error}", error_kind_in(lang, e))
+}
+
+/// The notification detail of a failed preset-area push to a camera.
+pub fn preset_area_sync_failed(e: &Error) -> String {
+    let lang = current();
+    tr(lang, Key::AreaPresetSyncFailed).replace("{error}", error_kind_in(lang, e))
 }
 
 /// "3 schedules", "1 schedule" or "No schedule" under a camera of the schedule dialog.

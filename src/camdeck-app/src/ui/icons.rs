@@ -909,7 +909,10 @@ pub fn event_kind_chip(
         })
         .response;
     match kind.raw() {
-        Some(code) if code != crate::preset_schedule::EVENT_KIND => {
+        Some(code)
+            if code != crate::preset_schedule::EVENT_KIND
+                && code != crate::area_sync::EVENT_KIND =>
+        {
             resp.on_hover_text(crate::i18n::event_kind_raw_code(code))
         }
         _ => resp,

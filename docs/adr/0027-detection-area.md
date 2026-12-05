@@ -98,3 +98,31 @@ decoder shifts the word right and takes bit 0 first, the painter draws column `j
   bridge setting it for the area. Removing either would change the contract for no gain.
 - **Still fail closed.** A reply of the wrong length or with a cell outside the grid is refused,
   never reshaped.
+
+## 2026-12-06 Update: push the preset's area to the camera (P3)
+
+**Context.** Peeper keeps a detection area per preset (P1/P2), but the camera's own area, which
+drives its alerts, stayed whatever was set last. The owner confirmed the area read from the real
+H8c is correct and asked for the camera's area to follow the preset.
+
+**Decisions.**
+
+- **Opt-in, per camera.** A toggle in the area editor (shown when a preset is selected) turns the
+  push on. Off by default, because it writes into the real camera.
+- **When.** After a preset move (manual goto or schedule), and when the active preset's area is
+  edited, the app waits `SETTLE` (1.5 s) and drops the push if the camera moved again
+  (`ptz_moves` changed). Pushes to one camera are at least `COOLDOWN` (30 s) apart and one is in
+  flight at a time; a push that is not allowed yet is retried later, not dropped, so the camera
+  ends with the area of the preset it rests on. Pacing is the pure `area_sync::AreaSync`.
+- **Read, compare, write.** The composition reads the camera's area first and writes only if it
+  differs. A different grid size or zone kind is refused (`Protocol`), never resampled. The
+  bridge's fail-safe write (read back, restore on mismatch) still applies.
+- **Editable devices only.** A read-only (ONVIF) area is never written; the push answers
+  `NotSupported`, which is silent.
+- **Skipped while Tracking is on.** Tracking already turns the preset area off.
+- **Failures are visible once.** Any other error is one notification per camera (a new failure
+  replaces the old row), under the kind `preset_area_sync`.
+- **Where the flag lives.** The flag is a top-level `preset_area_sync` set of camera ids in the
+  config, not a field of `[detection.cameras]`. UI code builds `CameraDetection` values as
+  struct literals, and a new field there would be easy to drop on save; a separate set has one
+  owner. Removing a camera clears its entry.

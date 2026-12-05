@@ -755,6 +755,12 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::AreaPresetSaved => "Đã lưu cho vị trí này.",
         Key::AreaPresetEmptyWarn => "Chưa đánh dấu ô nào: phát hiện cục bộ bỏ qua vị trí này.",
+        Key::AreaPresetSync => "Đặt luôn vùng của camera",
+        Key::AreaPresetSyncTip => {
+            "Mỗi lần xoay tới một vị trí, Peeper ghi vùng của vị trí đó vào camera để cảnh báo của chính camera cũng theo vùng này. Hai lần ghi cách nhau ít nhất 30 giây."
+        }
+        Key::AreaPresetSyncTitle => "Vùng theo vị trí",
+        Key::AreaPresetSyncFailed => "Không đặt được vùng của camera cho vị trí này: {error}",
 
         // Preset schedules
         Key::PresetScheduleTitle => "Lịch vị trí",

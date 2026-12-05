@@ -545,6 +545,10 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::CamSettingsRead(id) => quick::read_settings(rt, id, n),
         Effect::AreaRead(id) => detection_area::read(rt, id, n),
         Effect::AreaSet(id, area, seq) => detection_area::set(rt, id, area, seq, n),
+        Effect::AreaSyncAfter(id, moves, delay) => {
+            detection_area::sync_after(rt, id, moves, delay, n)
+        }
+        Effect::AreaSyncPush(id, area, seq) => detection_area::push(rt, id, area, seq, n),
         Effect::MaintStorage(id) => maintenance::read_storage(rt, id, n),
         Effect::MaintReboot(id) => maintenance::reboot(rt, id, n),
         Effect::MaintSchedule(id, seq, d) => maintenance::schedule(rt, id, seq, d, n),

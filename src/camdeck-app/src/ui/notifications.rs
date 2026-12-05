@@ -999,6 +999,7 @@ fn show_alarm_card(
                                         );
                                         if let Some(code) = alarm.kind.raw()
                                             && code != crate::preset_schedule::EVENT_KIND
+                                            && code != crate::area_sync::EVENT_KIND
                                         {
                                             lbl.on_hover_text(i18n::event_kind_raw_code(code));
                                         }

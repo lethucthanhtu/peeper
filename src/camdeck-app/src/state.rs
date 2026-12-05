@@ -4,7 +4,7 @@
 //! composition root (`wiring::apply`) executes. It does no I/O. Secrets pass through
 //! as effects only and are never stored in the state.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -276,6 +276,8 @@ pub struct SettingsView {
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
     /// Local detection areas per PTZ preset: `device_id -> (preset_id -> area)`.
     pub preset_areas: BTreeMap<String, BTreeMap<String, PresetArea>>,
+    /// Cameras whose own detection area follows the active preset's area (ADR-0027, opt-in).
+    pub preset_area_sync: BTreeSet<String>,
     /// Per-camera live quality; a camera without an entry plays on `Auto`.
     pub live_quality: BTreeMap<String, LiveQuality>,
     /// Per-camera scheduled PTZ presets: `device_id -> schedule`.
@@ -703,6 +705,20 @@ pub enum Msg {
         error: camdeck_core::error::Error,
         at: std::time::SystemTime,
     },
+    /// Turns on or off pushing the preset areas of a camera to the camera itself.
+    SetPresetAreaSync(DeviceId, bool),
+    /// A camera's preset-area push is due; `moves` is its `ptz_moves` when it was scheduled.
+    AreaSyncDue {
+        device: DeviceId,
+        moves: u64,
+        at: Instant,
+    },
+    /// The camera's area after push `u64`, or why the push failed.
+    AreaSynced(
+        DeviceId,
+        u64,
+        Result<DetectionArea, camdeck_core::error::Error>,
+    ),
 }
 
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
@@ -749,6 +765,11 @@ pub enum Effect {
     AreaRead(DeviceId),
     /// Write a whole detection area; `u64` tags the result.
     AreaSet(DeviceId, camdeck_core::area::DetectionArea, u64),
+    /// Send [`Msg::AreaSyncDue`] for the camera's move count `u64` after `Duration`.
+    AreaSyncAfter(DeviceId, u64, Duration),
+    /// Make the camera's own detection area equal to this one; `u64` tags the reply
+    /// ([`Msg::AreaSynced`]). Writes nothing when the camera already has it.
+    AreaSyncPush(DeviceId, camdeck_core::area::DetectionArea, u64),
     /// Read the storage cards of a device.
     MaintStorage(DeviceId),
     /// Restart a device.
@@ -901,6 +922,8 @@ pub struct AppState {
     pub quick: crate::quick::QuickState,
     pub cam_settings: crate::cam_settings::CamSettingsState,
     pub area: crate::detection_area::AreaState,
+    /// Pacing of preset-area pushes to the cameras (ADR-0027).
+    pub area_sync: crate::area_sync::AreaSync,
     pub maint: crate::maintenance::MaintState,
     pub clip: crate::clip::ClipState,
     pub notifications: NotificationCenter,
@@ -974,6 +997,7 @@ impl AppState {
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
                 preset_areas: config.preset_areas.clone(),
+                preset_area_sync: config.preset_area_sync.clone(),
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
                 snapshots_default: dir.snapshots_default(),
@@ -991,6 +1015,7 @@ impl AppState {
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),
             area: crate::detection_area::AreaState::default(),
+            area_sync: crate::area_sync::AreaSync::default(),
             maint: crate::maintenance::MaintState::default(),
             clip: crate::clip::ClipState::default(),
             notifications: NotificationCenter::default(),
@@ -1064,6 +1089,7 @@ impl AppState {
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.preset_areas = self.settings.preset_areas.clone();
+        c.preset_area_sync = self.settings.preset_area_sync.clone();
         c.live_quality = self.settings.live_quality.clone();
         c.preset_schedules = self.settings.preset_schedules.clone();
         c
@@ -1321,11 +1347,42 @@ fn set_preset_area(
         }
         None => clear_preset_name(&mut state.settings.preset_areas, device, preset),
     };
-    if changed {
-        vec![Effect::SaveConfig]
-    } else {
-        Vec::new()
+    if !changed {
+        return Vec::new();
     }
+    let mut fx = vec![Effect::SaveConfig];
+    if state.active_preset.get(device) == Some(preset) {
+        fx.extend(area_sync_schedule(state, device));
+    }
+    fx
+}
+
+/// The area to push to camera `id`: its active preset's saved area, when the camera follows
+/// preset areas and does not track on its own.
+fn area_sync_target(state: &AppState, id: &DeviceId) -> Option<DetectionArea> {
+    if !state.settings.preset_area_sync.contains(id.as_str())
+        || state.camera(id).is_none()
+        || state.quick.get(id, QuickControl::Tracking) == Some(true)
+    {
+        return None;
+    }
+    state
+        .active_preset
+        .get(id)
+        .and_then(|p| state.preset_area(id, p))
+}
+
+/// Schedules a preset-area push to camera `id` once it has settled on its preset.
+fn area_sync_schedule(state: &AppState, id: &DeviceId) -> Vec<Effect> {
+    if area_sync_target(state, id).is_none() {
+        return Vec::new();
+    }
+    let moves = state.ptz_moves.get(id).copied().unwrap_or(0);
+    vec![Effect::AreaSyncAfter(
+        id.clone(),
+        moves,
+        crate::area_sync::SETTLE,
+    )]
 }
 
 fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
@@ -1550,6 +1607,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.presets.remove(&id);
             state.settings.preset_names.remove(id.as_str());
             state.settings.preset_areas.remove(id.as_str());
+            state.settings.preset_area_sync.remove(id.as_str());
+            state.area_sync.forget(&id);
             state.active_preset.remove(&id);
             state.ptz_moves.remove(&id);
             state.settings.live_quality.remove(id.as_str());
@@ -1721,7 +1780,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 PtzCmd::Move(_) | PtzCmd::Point { .. } => state.note_move(&id, None),
                 PtzCmd::Stop | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => {}
             }
-            vec![Effect::Ptz(id, cmd)]
+            let mut fx = area_sync_schedule(state, &id);
+            fx.push(Effect::Ptz(id, cmd));
+            fx
         }
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
@@ -2915,6 +2976,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let moves = state.ptz_moves.get(&device).copied().unwrap_or(0);
             if sent_at == Some(moves) {
                 state.note_move(&device, Some(preset));
+                return area_sync_schedule(state, &device);
             }
             Vec::new()
         }
@@ -2931,6 +2993,63 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             preset,
             area,
         } => set_preset_area(state, &device, &preset, area),
+        Msg::SetPresetAreaSync(device, on) => {
+            if state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            let key = device.as_str().to_owned();
+            let changed = if on {
+                state.settings.preset_area_sync.insert(key)
+            } else {
+                state.settings.preset_area_sync.remove(&key)
+            };
+            if !changed {
+                return Vec::new();
+            }
+            let mut fx = vec![Effect::SaveConfig];
+            fx.extend(area_sync_schedule(state, &device));
+            fx
+        }
+        Msg::AreaSyncDue { device, moves, at } => {
+            if state.ptz_moves.get(&device).copied().unwrap_or(0) != moves {
+                return Vec::new();
+            }
+            let Some(area) = area_sync_target(state, &device) else {
+                return Vec::new();
+            };
+            match state.area_sync.due(&device, at) {
+                crate::area_sync::Due::Wait(d) => vec![Effect::AreaSyncAfter(device, moves, d)],
+                crate::area_sync::Due::Push(seq) => vec![Effect::AreaSyncPush(device, area, seq)],
+            }
+        }
+        Msg::AreaSynced(device, seq, result) => {
+            if !state.area_sync.done(&device, seq) || state.camera(&device).is_none() {
+                return Vec::new();
+            }
+            match result {
+                Ok(a) => {
+                    let out = state.area.update(AreaMsg::Read(device, Ok(a)));
+                    area_effects(state, out)
+                }
+                Err(camdeck_core::error::Error::NotSupported { .. }) => Vec::new(),
+                Err(e) => {
+                    let id = AlarmId::new(format!("preset-area-sync-fail-{}", device.as_str()));
+                    state.notifications.alarms.retain(|a| a.id != id);
+                    let cam_name = state.display_name(&device);
+                    state.notifications.push(AlarmView {
+                        id,
+                        device_id: device,
+                        camera_name: cam_name,
+                        kind: EventKind::Other(crate::area_sync::EVENT_KIND.into()),
+                        at: std::time::SystemTime::now(),
+                        has_picture: false,
+                        read: false,
+                        detail: Some(crate::i18n::preset_area_sync_failed(&e)),
+                    });
+                    Vec::new()
+                }
+            }
+        }
         Msg::PresetScheduleFailed {
             device,
             preset,
@@ -4852,6 +4971,214 @@ mod tests {
         update(&mut st, Msg::PtzGotoFailed(id.clone(), p1));
         assert_eq!(st.active_preset.get(&id), Some(&p2));
         assert_eq!(st.detect_view(&id).moves, 4);
+    }
+
+    /// A camera with preset 1's area saved and preset-area sync on.
+    fn syncing(id: &DeviceId) -> (AppState, PresetId) {
+        let mut st = state_with(id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, id, &p1);
+        let fx = update(&mut st, Msg::SetPresetAreaSync(id.clone(), true));
+        assert!(
+            matches!(fx.as_slice(), [Effect::SaveConfig]),
+            "no active preset yet: only the flag is saved"
+        );
+        (st, p1)
+    }
+
+    fn sync_due(st: &mut AppState, id: &DeviceId, at: Instant) -> Vec<Effect> {
+        let moves = st.ptz_moves.get(id).copied().unwrap_or(0);
+        update(
+            st,
+            Msg::AreaSyncDue {
+                device: id.clone(),
+                moves,
+                at,
+            },
+        )
+    }
+
+    #[test]
+    fn preset_area_sync_is_off_unless_turned_on_and_survives_a_round_trip() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        let fx = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        assert!(matches!(fx.as_slice(), [Effect::Ptz(..)]), "off: no push");
+        assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
+
+        let fx = update(&mut st, Msg::SetPresetAreaSync(id.clone(), true));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::AreaSyncAfter(d, 1, _)] if d == &id
+        ));
+        assert!(update(&mut st, Msg::SetPresetAreaSync(id.clone(), true)).is_empty());
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert!(reloaded.settings.preset_area_sync.contains(id.as_str()));
+
+        let fx = update(&mut st, Msg::SetPresetAreaSync(id.clone(), false));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.preset_area_sync.is_empty());
+        // An unknown camera is ignored.
+        let ghost = DeviceId::lan("ghost");
+        assert!(update(&mut st, Msg::SetPresetAreaSync(ghost, true)).is_empty());
+    }
+
+    #[test]
+    fn a_goto_pushes_the_preset_area_after_it_settles() {
+        let id = DeviceId::lan("cam-1");
+        let (mut st, p1) = syncing(&id);
+        let fx = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::AreaSyncAfter(d, 1, delay), Effect::Ptz(..)]
+                if d == &id && *delay == crate::area_sync::SETTLE
+        ));
+        let fx = sync_due(&mut st, &id, Instant::now());
+        let [Effect::AreaSyncPush(d, area, seq)] = fx.as_slice() else {
+            panic!("expected a push, got {fx:?}");
+        };
+        assert_eq!((d, area), (&id, &left_half()));
+
+        // The camera's reply updates the overlay and ends the push.
+        let seq = *seq;
+        update(&mut st, Msg::AreaSynced(id.clone(), seq, Ok(left_half())));
+        assert!(
+            update(&mut st, Msg::AreaSynced(id.clone(), seq, Ok(left_half()))).is_empty(),
+            "a reply counts once"
+        );
+    }
+
+    #[test]
+    fn a_push_is_dropped_when_the_camera_moved_again_or_has_no_area() {
+        let id = DeviceId::lan("cam-1");
+        let (mut st, p1) = syncing(&id);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let stale = st.ptz_moves[&id];
+        update(
+            &mut st,
+            Msg::Ptz(
+                id.clone(),
+                PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0)),
+            ),
+        );
+        let fx = update(
+            &mut st,
+            Msg::AreaSyncDue {
+                device: id.clone(),
+                moves: stale,
+                at: Instant::now(),
+            },
+        );
+        assert!(fx.is_empty(), "moved since: stale");
+        // A manual move leaves no active preset, so nothing to push even when current.
+        assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
+        // A preset without a saved area pushes nothing.
+        let fx = update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
+        );
+        assert!(matches!(fx.as_slice(), [Effect::Ptz(..)]));
+        assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn pushes_wait_for_the_cooldown_and_tracking_stops_them() {
+        let id = DeviceId::lan("cam-1");
+        let (mut st, p1) = syncing(&id);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let t = Instant::now();
+        let fx = sync_due(&mut st, &id, t);
+        let [Effect::AreaSyncPush(_, _, seq)] = fx.as_slice() else {
+            panic!("expected a push, got {fx:?}");
+        };
+        let seq = *seq;
+        update(&mut st, Msg::AreaSynced(id.clone(), seq, Ok(left_half())));
+        let fx = sync_due(&mut st, &id, t + Duration::from_secs(5));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::AreaSyncAfter(_, 1, d)] if *d == Duration::from_secs(25)
+        ));
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Read(
+                id.clone(),
+                QuickControl::Tracking,
+                Some(true),
+            )),
+        );
+        assert!(sync_due(&mut st, &id, t + Duration::from_secs(60)).is_empty());
+    }
+
+    #[test]
+    fn a_failed_push_is_one_notification_and_not_supported_is_silent() {
+        let id = DeviceId::lan("cam-1");
+        let (mut st, p1) = syncing(&id);
+        let push = |st: &mut AppState, at: Instant| -> u64 {
+            update(st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+            match sync_due(st, &id, at).as_slice() {
+                [Effect::AreaSyncPush(_, _, seq)] => *seq,
+                other => panic!("expected a push, got {other:?}"),
+            }
+        };
+        let t = Instant::now();
+        let seq = push(&mut st, t);
+        let not_supported = camdeck_core::error::Error::NotSupported {
+            capability: camdeck_core::caps::CapabilityKind::Other,
+        };
+        update(
+            &mut st,
+            Msg::AreaSynced(id.clone(), seq, Err(not_supported)),
+        );
+        assert!(st.notifications.alarms.is_empty());
+
+        for i in 1..=2u64 {
+            let seq = push(
+                &mut st,
+                t + crate::area_sync::COOLDOWN * u32::try_from(i).unwrap(),
+            );
+            update(
+                &mut st,
+                Msg::AreaSynced(
+                    id.clone(),
+                    seq,
+                    Err(camdeck_core::error::Error::Offline { device: None }),
+                ),
+            );
+        }
+        assert_eq!(
+            st.notifications.alarms.len(),
+            1,
+            "a repeat replaces the row"
+        );
+        assert_eq!(
+            st.notifications.alarms[0].kind,
+            EventKind::Other(crate::area_sync::EVENT_KIND.into())
+        );
+    }
+
+    #[test]
+    fn changing_the_active_presets_area_pushes_it_again() {
+        let id = DeviceId::lan("cam-1");
+        let (mut st, p1) = syncing(&id);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let mut top = left_half();
+        top.fill(false);
+        top.set(0, 1, true);
+        let fx = update(
+            &mut st,
+            Msg::SetPresetArea {
+                device: id.clone(),
+                preset: p1.clone(),
+                area: Some(top),
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::AreaSyncAfter(d, 1, _)] if d == &id
+        ));
     }
 
     #[test]

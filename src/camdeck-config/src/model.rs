@@ -3,7 +3,7 @@
 //! No field holds a secret: secrets live only in Windows Credential Manager (arch §6.2).
 //! Unknown keys are tolerated (no `deny_unknown_fields`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use camdeck_core::area::{DetectionArea, DetectionZone};
@@ -57,6 +57,10 @@ pub struct Config {
         deserialize_with = "lenient_preset_areas"
     )]
     pub preset_areas: BTreeMap<String, BTreeMap<String, PresetArea>>,
+    /// Cameras whose own detection area follows the preset area after a preset move
+    /// (ADR-0027, opt-in). Off for every camera not listed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub preset_area_sync: BTreeSet<String>,
 }
 
 impl Default for Config {
@@ -80,6 +84,7 @@ impl Default for Config {
             live_quality: BTreeMap::new(),
             preset_schedules: BTreeMap::new(),
             preset_areas: BTreeMap::new(),
+            preset_area_sync: BTreeSet::new(),
         }
     }
 }
@@ -1435,6 +1440,22 @@ kinds = [\"person\"]
             425
         );
         assert_eq!(ScheduleTime { hour: 7, minute: 5 }.to_string(), "07:05");
+    }
+
+    #[test]
+    fn preset_area_sync_is_off_by_default_and_round_trips() {
+        let old: Config = toml::from_str(
+            "version = 1
+",
+        )
+        .unwrap();
+        assert!(old.preset_area_sync.is_empty());
+        assert!(!toml::to_string(&old).unwrap().contains("preset_area_sync"));
+
+        let mut c = Config::default();
+        c.preset_area_sync.insert("bridge:ezviz:fake".into());
+        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.preset_area_sync, c.preset_area_sync);
     }
 
     #[test]
