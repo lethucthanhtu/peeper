@@ -802,8 +802,39 @@ pub fn show_body(
     msgs
 }
 
-/// Renders the footer: the note on the left, "Done" (save and close) on the right. `msgs` are the
-/// body's messages, passed on.
+/// The footer's buttons, in the order [`theme::dialog_actions`] reports clicks.
+const FOOTER_CANCEL: usize = 0;
+const FOOTER_DONE: usize = 1;
+
+/// What a click on footer button `clicked` does. Cancel drops the edits and closes, the same as
+/// the title bar's X and Esc (which clear the editor when the dialog closes). Done saves when
+/// every row is valid; the dialog closes once the save is applied.
+fn footer_click(
+    clicked: Option<usize>,
+    device: &DeviceId,
+    mem: &mut ScheduleEditorState,
+    msgs: &mut Vec<Msg>,
+) {
+    match clicked {
+        Some(FOOTER_CANCEL) => {
+            mem.clear();
+            msgs.push(Msg::CloseDialog);
+        }
+        Some(FOOTER_DONE) if mem.can_save() => {
+            if let Some(schedule) = mem.to_schedule() {
+                msgs.push(Msg::SavePresetSchedule {
+                    device: device.clone(),
+                    schedule,
+                });
+                mem.clear();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Renders the footer: the note on the left, "Cancel" and "Done" (save and close) on the right.
+/// `msgs` are the body's messages, passed on.
 pub fn show_footer(
     ui: &mut egui::Ui,
     device: &DeviceId,
@@ -812,9 +843,13 @@ pub fn show_footer(
 ) -> Vec<Msg> {
     let p = theme::palette();
     let can_save = mem.can_save();
-    let done = DialogAction::primary(i18n::t(Key::PresetScheduleDone)).enabled(can_save);
+    let actions = [
+        DialogAction::ghost(i18n::cancel()),
+        DialogAction::primary(i18n::t(Key::PresetScheduleDone)).enabled(can_save),
+    ];
     ui.horizontal(|ui| {
-        let note_w = (ui.available_width() - size::DIALOG_BUTTON_MIN_W - 32.0 - space::MD).max(0.0);
+        let buttons_w = 2.0 * (size::DIALOG_BUTTON_MIN_W + 32.0) + space::SM;
+        let note_w = (ui.available_width() - buttons_w - space::MD).max(0.0);
         ui.scope(|ui| {
             ui.set_max_width(note_w);
             ui.label(
@@ -823,16 +858,8 @@ pub fn show_footer(
                     .color(p.text_muted),
             );
         });
-        if theme::dialog_actions(ui, &[done]) == Some(0)
-            && can_save
-            && let Some(schedule) = mem.to_schedule()
-        {
-            msgs.push(Msg::SavePresetSchedule {
-                device: device.clone(),
-                schedule,
-            });
-            mem.clear();
-        }
+        let clicked = theme::dialog_actions(ui, &actions);
+        footer_click(clicked, device, mem, &mut msgs);
     });
     msgs
 }
@@ -1077,6 +1104,45 @@ mod tests {
             out = show_footer(ui, id, mem, body.inner);
         });
         (used, out)
+    }
+
+    #[test]
+    fn cancel_drops_the_edits_and_closes_without_saving() {
+        let (state, a, _) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        mem.add_row();
+        let mut msgs = Vec::new();
+        footer_click(Some(FOOTER_CANCEL), &a, &mut mem, &mut msgs);
+        assert!(matches!(msgs.as_slice(), [Msg::CloseDialog]));
+        assert_eq!(mem, {
+            let mut cleared = ScheduleEditorState::default();
+            cleared.clear();
+            cleared
+        });
+    }
+
+    #[test]
+    fn done_saves_only_valid_rows_and_no_click_does_nothing() {
+        let (state, a, _) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        mem.add_row();
+        let mut msgs = Vec::new();
+        footer_click(None, &a, &mut mem, &mut msgs);
+        assert!(msgs.is_empty());
+        assert_eq!(mem.rows.len(), 1, "nothing clicked keeps the edits");
+
+        mem.rows[0].preset = 0;
+        assert!(!mem.can_save());
+        footer_click(Some(FOOTER_DONE), &a, &mut mem, &mut msgs);
+        assert!(msgs.is_empty(), "an invalid row is not saved");
+
+        mem.rows[0].preset = 3;
+        footer_click(Some(FOOTER_DONE), &a, &mut mem, &mut msgs);
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::SavePresetSchedule { device, .. }] if *device == a
+        ));
+        assert!(mem.device.is_none(), "saving clears the editor");
     }
 
     #[test]
