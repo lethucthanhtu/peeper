@@ -488,7 +488,13 @@ fn objects(
 }
 
 /// Runs the worker below normal priority so decoding and painting win any CPU contention.
+///
+/// Unit tests keep normal priority: when the test runner fills every core, Windows only boosts
+/// a starved below-normal thread after about four seconds, which made the worker tests time out.
 fn lower_priority() {
+    if cfg!(test) {
+        return;
+    }
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
     };
