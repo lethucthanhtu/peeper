@@ -592,6 +592,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::BridgeDisconnect => "Ngắt",
         Key::BridgeSignOut => "Đăng xuất",
         Key::BridgeSignIn => "Đăng nhập",
+        Key::BridgeAddAccount => "Thêm tài khoản",
         Key::CloudOnline => "Trực tuyến",
         Key::CloudOffline => "Ngoại tuyến",
         Key::CloudHasPtz => "PTZ",

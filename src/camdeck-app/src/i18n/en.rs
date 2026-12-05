@@ -600,6 +600,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::BridgeDisconnect => "Disconnect",
         Key::BridgeSignOut => "Sign out",
         Key::BridgeSignIn => "Sign in",
+        Key::BridgeAddAccount => "Add account",
         Key::CloudOnline => "Online",
         Key::CloudOffline => "Offline",
         Key::CloudHasPtz => "PTZ",

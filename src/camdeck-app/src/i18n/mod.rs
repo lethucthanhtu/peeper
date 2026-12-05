@@ -636,6 +636,7 @@ define_keys! {
     BridgeDisconnect,
     BridgeSignOut,
     BridgeSignIn,
+    BridgeAddAccount,
     CloudOnline,
     CloudOffline,
     CloudHasPtz,
