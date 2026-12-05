@@ -223,16 +223,17 @@ pub(crate) fn options(creds: Option<Credentials>, lenient: bool) -> (SessionOpti
     let mut session = SessionOptions::default()
         .creds(creds)
         .user_agent(USER_AGENT.to_owned());
-    let mut play = PlayOptions::default();
+    // Some cameras (EZVIZ H8c sub stream) send first packets older than the RTP-Info `seq` of
+    // the PLAY reply, and retina then fails the whole session. Over TCP no stale packet of an
+    // earlier session can arrive, so the first packet seen is the right start.
+    let mut play = PlayOptions::default().initial_seq(InitialSequenceNumberPolicy::Ignore);
     if lenient {
         session = session
             .session_id(SessionIdPolicy::UseFirst)
             .unassigned_channel_data(UnassignedChannelDataPolicy::Ignore);
         play = play
             .initial_timestamp(InitialTimestampPolicy::Permissive)
-            .unknown_rtcp_ssrc(UnknownRtcpSsrcPolicy::DropPackets)
-            // The non-deprecated spelling of `ignore_zero_seq(true)`.
-            .initial_seq(InitialSequenceNumberPolicy::IgnoreSuspiciousValues);
+            .unknown_rtcp_ssrc(UnknownRtcpSsrcPolicy::DropPackets);
     }
     (session, play)
 }
@@ -586,5 +587,128 @@ mod tests {
         assert_eq!(rtp_pts_us(ts(6_000)), Some(66_667));
         assert_eq!(rtp_pts_us(ts(-3_600)), Some(-40_000));
         assert_eq!(rtp_pts_us(ts(i64::MAX)), None);
+    }
+
+    /// The loopback camera of the RTP-Info tests: one H.264 stream, a PLAY reply that
+    /// announces `seq=play_seq`, then SPS, PPS and an IDR slice (one access unit) whose RTP
+    /// sequence numbers start at `first_seq`. Holds the connection open afterwards.
+    async fn camera_with_rtp_info(play_seq: u16, first_seq: u16) -> Url {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const SDP: &str = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Media\r\nt=0 0\r\n\
+                           m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n\
+                           a=control:trackID=1\r\n";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!(
+            "rtsp://{}/Streaming/Channels/102",
+            listener.local_addr().unwrap()
+        );
+        let url = Url::parse(&base).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            loop {
+                let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    let mut chunk = [0u8; 4096];
+                    match s.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                buf.drain(..end + 4);
+                let method = head.split(' ').next().unwrap_or_default().to_owned();
+                let cseq = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("CSeq: "))
+                    .unwrap_or("1")
+                    .to_owned();
+                let reply = match method.as_str() {
+                    "DESCRIBE" => format!(
+                        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nContent-Base: {base}/\r\n\
+                         Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{SDP}",
+                        SDP.len()
+                    ),
+                    "SETUP" => format!(
+                        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n\
+                         Transport: RTP/AVP/TCP;unicast;interleaved=0-1;ssrc=1234ABCD\r\n\
+                         Session: 12345678;timeout=60\r\n\r\n"
+                    ),
+                    "PLAY" => format!(
+                        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: 12345678\r\n\
+                         RTP-Info: url={base}/trackID=1;seq={play_seq};rtptime=0\r\n\r\n"
+                    ),
+                    _ => format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nSession: 12345678\r\n\r\n"),
+                };
+                s.write_all(reply.as_bytes()).await.unwrap();
+                if method == "PLAY" {
+                    break;
+                }
+            }
+            // A complete SPS/PPS pair (retina parses the SPS fully).
+            let sps = [
+                0x67, 0x64, 0x00, 0x33, 0xAC, 0x15, 0x14, 0xA0, 0xA0, 0x2F, 0xF9, 0x50,
+            ];
+            let pps = [0x68, 0xEE, 0x3C, 0xB0];
+            let idr = [0x65, 0x88, 0x84];
+            let nals: [&[u8]; 3] = [&sps, &pps, &idr];
+            for (i, nal) in nals.iter().enumerate() {
+                let last = i + 1 == nals.len();
+                let seq = first_seq.wrapping_add(i as u16);
+                let mut rtp = vec![0x80, 96 | if last { 0x80 } else { 0 }];
+                rtp.extend_from_slice(&seq.to_be_bytes());
+                rtp.extend_from_slice(&0u32.to_be_bytes());
+                rtp.extend_from_slice(&0x1234_ABCDu32.to_be_bytes());
+                rtp.extend_from_slice(nal);
+                let mut frame = vec![b'$', 0];
+                frame.extend_from_slice(&(rtp.len() as u16).to_be_bytes());
+                frame.extend_from_slice(&rtp);
+                s.write_all(&frame).await.unwrap();
+            }
+            // Keep the session up; the test ends it by dropping the client.
+            let mut sink = [0u8; 1024];
+            while matches!(s.read(&mut sink).await, Ok(n) if n > 0) {}
+        });
+        url
+    }
+
+    /// Runs `pump` until the first access unit arrives, or reports how it ended.
+    async fn first_frame(url: Url, lenient: bool) -> Result<AccessUnit, String> {
+        struct NoTap;
+        impl Tap for NoTap {}
+        let stream = RtspStream::connect(url, None, None, lenient)
+            .await
+            .map_err(|e| format!("connect: {e:?}"))?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE_DEPTH);
+        let pump = tokio::spawn(async move { stream.pump(tx, &NoTap).await });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Ok(au) = rx.try_recv() {
+                pump.abort();
+                return Ok(au);
+            }
+            if pump.is_finished() {
+                return Err(format!("pump ended: {:?}", pump.await.unwrap()));
+            }
+            if tokio::time::Instant::now() > deadline {
+                pump.abort();
+                return Err("no frame in 5 s".into());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_first_packet_behind_the_play_seq_still_plays() {
+        // Seen on an EZVIZ H8c sub stream: PLAY says seq=10796, the first packet is older.
+        for lenient in [false, true] {
+            let url = camera_with_rtp_info(10_796, 10_790).await;
+            let au = first_frame(url, lenient).await;
+            assert!(
+                matches!(&au, Ok(au) if au.is_key),
+                "lenient={lenient}: {au:?}"
+            );
+        }
     }
 }
