@@ -362,9 +362,10 @@ fn target_row(ui: &mut egui::Ui, state: &AppState, ed: &Editor, out: &mut Vec<Ms
         .find(|(t, _)| t.as_ref() == ed.preset.as_ref())
         .map_or_else(String::new, |(_, label)| label.clone());
     ui.horizontal(|ui| {
-        ui.label(RichText::new(i18n::t(Key::AreaTarget)).size(text::BODY));
+        let lbl = ui.label(RichText::new(i18n::t(Key::AreaTarget)).size(text::BODY));
         ui.add_enabled_ui(!ed.busy(), |ui| {
-            egui::ComboBox::from_id_salt("camdeck.area.target")
+            // Named by the label beside it, so screen readers announce what the picker is for.
+            let combo = egui::ComboBox::from_id_salt("camdeck.area.target")
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for (target, label) in &choices {
@@ -374,6 +375,7 @@ fn target_row(ui: &mut egui::Ui, state: &AppState, ed: &Editor, out: &mut Vec<Ms
                         }
                     }
                 });
+            let _ = combo.response.labelled_by(lbl.id);
         });
         if let Some(preset) = &ed.preset {
             let kind = theme::ButtonKind::Secondary;
