@@ -4836,8 +4836,16 @@ mod tests {
         assert!(fx.is_empty());
         assert_eq!(st.active_preset.get(&id), None);
         assert_eq!(st.detect_view(&id).area, None);
-        assert_eq!(st.detect_view(&id).moves, 2, "where it looks is unknown now");
-        assert_eq!(st.active_preset.get(&other), Some(&p1), "other cameras keep theirs");
+        assert_eq!(
+            st.detect_view(&id).moves,
+            2,
+            "where it looks is unknown now"
+        );
+        assert_eq!(
+            st.active_preset.get(&other),
+            Some(&p1),
+            "other cameras keep theirs"
+        );
 
         // A late failure of an older goto does not undo a newer one.
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2.clone())));
