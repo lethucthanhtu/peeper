@@ -62,7 +62,8 @@ deny = [
     { crate = "egui-wgpu", reason = "UI renders with glow only" },
     # The UI stack may only be used by camdeck-app (and eframe's own crates).
     { crate = "eframe", wrappers = ["camdeck-app"] },
-    { crate = "egui", wrappers = ["eframe", "egui_glow", "egui-winit"] },
+    { crate = "egui", wrappers = ["eframe", "egui_glow", "egui-winit", "egui_kittest"] },
+    { crate = "egui_kittest", wrappers = ["camdeck-app"] },
     { crate = "glow", wrappers = ["eframe", "egui_glow"] },
 ]
 
