@@ -47,6 +47,9 @@ secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# Already in the tree through epaint (same version); used to check a font file before egui
+# parses it, because egui panics on bytes it cannot parse.
+skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 time.workspace = true
 tract-onnx.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
