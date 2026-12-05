@@ -687,6 +687,8 @@ pub enum Msg {
     PresetScheduleTick(time::OffsetDateTime),
     /// A scheduled preset move reached the camera.
     ScheduledPresetReached(DeviceId, PresetId),
+    /// A manual preset goto did not reach the camera, so where it looks is unknown.
+    PtzGotoFailed(DeviceId, PresetId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
     SetPresetArea {
         device: DeviceId,
@@ -2905,6 +2907,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.note_move(&device, Some(preset));
             Vec::new()
         }
+        Msg::PtzGotoFailed(device, preset) => {
+            // The goto was noted as reached when it was sent; a newer move keeps its preset.
+            if state.active_preset.get(&device) == Some(&preset) {
+                state.active_preset.remove(&device);
+            }
+            *state.ptz_moves.entry(device).or_default() += 1;
+            Vec::new()
+        }
         Msg::SetPresetArea {
             device,
             preset,
@@ -4737,6 +4747,33 @@ mod tests {
             Msg::Ptz(id.clone(), PtzCmd::Point { x: 0.2, y: 0.3 }),
         );
         assert_eq!(st.detect_view(&id).area, None);
+    }
+
+    /// Regression: a manual goto that failed left its preset active, so the preset's area was
+    /// used on a picture that never got there.
+    #[test]
+    fn a_failed_goto_forgets_its_preset_but_not_a_newer_one() {
+        let id = DeviceId::lan("cam-1");
+        let other = DeviceId::lan("cam-2");
+        let mut st = state_with(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        update(&mut st, Msg::Ptz(other.clone(), PtzCmd::Goto(p1.clone())));
+        assert_eq!(st.detect_view(&id).moves, 1);
+
+        let fx = update(&mut st, Msg::PtzGotoFailed(id.clone(), p1.clone()));
+        assert!(fx.is_empty());
+        assert_eq!(st.active_preset.get(&id), None);
+        assert_eq!(st.detect_view(&id).area, None);
+        assert_eq!(st.detect_view(&id).moves, 2, "where it looks is unknown now");
+        assert_eq!(st.active_preset.get(&other), Some(&p1), "other cameras keep theirs");
+
+        // A late failure of an older goto does not undo a newer one.
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2.clone())));
+        update(&mut st, Msg::PtzGotoFailed(id.clone(), p1));
+        assert_eq!(st.active_preset.get(&id), Some(&p2));
+        assert_eq!(st.detect_view(&id).moves, 4);
     }
 
     #[test]

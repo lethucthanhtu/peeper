@@ -483,7 +483,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             cmd => {
                 if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
                     let fallback = rt.tiles.ptz_fallback(&id, &dev, n.clone());
-                    rt.handle.spawn(ptz(dev, cmd, fallback));
+                    rt.handle.spawn(ptz(id, dev, cmd, n.clone(), fallback));
                 }
             }
         },
@@ -1277,6 +1277,8 @@ mod ptz_login_tests {
         id: DeviceId,
         presets: bool,
         timeouts: Mutex<Vec<Duration>>,
+        /// Every preset goto fails with a timeout.
+        goto_fails: bool,
     }
 
     impl FakePtz {
@@ -1285,8 +1287,18 @@ mod ptz_login_tests {
                 id: DeviceId::new("lan:fake-ptz"),
                 presets,
                 timeouts: Mutex::new(Vec::new()),
+                goto_fails: false,
             })
         }
+    }
+
+    fn test_notifier() -> (Notifier, mpsc::Receiver<Msg>) {
+        let (tx, rx) = mpsc::channel();
+        let n = Notifier {
+            tx,
+            repaint: Arc::new(|| {}),
+        };
+        (n, rx)
     }
 
     impl Device for FakePtz {
@@ -1343,7 +1355,8 @@ mod ptz_login_tests {
             })
         }
         fn goto_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
-            Box::pin(async { Ok(()) })
+            let fails = self.goto_fails;
+            Box::pin(async move { if fails { Err(Error::Timeout) } else { Ok(()) } })
         }
     }
 
@@ -1364,12 +1377,46 @@ mod ptz_login_tests {
             tilt: 0.0,
             zoom: 0.0,
         };
+        let (n, _rx) = test_notifier();
         block_on(ptz(
+            cam.id.clone(),
             TileDevice::ready(cam.clone()),
             crate::state::PtzCmd::Move(v),
+            n,
             None,
         ));
         assert_eq!(*lock(&cam.timeouts), vec![Duration::from_secs(1)]);
+    }
+
+    /// Regression: a manual goto marks its preset reached when sent; a goto that fails must
+    /// tell the state, also without a cloud fallback.
+    #[test]
+    fn a_failed_preset_goto_is_reported_to_the_state() {
+        let goto = |fails: bool| {
+            let cam = Arc::new(FakePtz {
+                id: DeviceId::new("lan:fake-ptz"),
+                presets: true,
+                timeouts: Mutex::new(Vec::new()),
+                goto_fails: fails,
+            });
+            let (n, rx) = test_notifier();
+            let p = PresetId::new("1");
+            block_on(ptz(
+                cam.id.clone(),
+                TileDevice::ready(cam.clone()),
+                crate::state::PtzCmd::Goto(p),
+                n,
+                None,
+            ));
+            rx.try_iter().collect::<Vec<_>>()
+        };
+        let failed = goto(true);
+        assert!(
+            matches!(failed.as_slice(), [Msg::PtzGotoFailed(d, p)]
+                if d.as_str() == "lan:fake-ptz" && p.as_str() == "1"),
+            "{failed:?}"
+        );
+        assert!(goto(false).is_empty(), "a goto that worked reports nothing");
     }
 
     #[test]
