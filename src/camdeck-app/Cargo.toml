@@ -90,6 +90,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 camdeck-core = { workspace = true, features = ["test-support"] }
+egui_kittest = "0.37.0"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true

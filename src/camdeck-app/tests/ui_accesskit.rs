@@ -1,0 +1,497 @@
+//! Headless egui UI tests driven through the AccessKit tree via `egui_kittest`.
+//!
+//! Each test renders real `camdeck_app::ui` screens without a window or GPU, queries widgets by
+//! AccessKit role and accessible name (`kittest::Queryable`), drives clicks / focus / keyboard /
+//! text input, and asserts both application state and updated accessibility tree state.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use camdeck_app::detection_area::{AreaMsg, EditorPhase};
+use camdeck_app::gl_upload::TileTextures;
+use camdeck_app::i18n::{self, Key, Lang};
+use camdeck_app::preset_schedule::ScheduleEditorState;
+use camdeck_app::state::{AppState, Msg, PtzCmd, update};
+use camdeck_app::ui::detection_area::AreaOffer;
+use camdeck_app::ui::modal::PopupManager;
+use camdeck_app::ui::settings::{SettingsSection, SettingsState};
+use camdeck_app::ui::theme::{self, ThemeMode};
+use camdeck_app::ui::{DialogContext, TileSource};
+use camdeck_config::model::{CameraConfig, Config, Layout, Weekday};
+use camdeck_config::paths::DataDir;
+use camdeck_core::area::{DetectionArea, DetectionZone};
+use camdeck_core::caps::Capabilities;
+use camdeck_core::frame::{DecodedFrame, TileSize};
+use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
+use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+use camdeck_core::traits::Preset;
+use camdeck_media::path::TileView;
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{self, Key as EguiKey};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+/// Restores process-global language and theme on drop so tests stay isolated even under `cargo test`.
+struct RestoreGlobals;
+
+impl Drop for RestoreGlobals {
+    fn drop(&mut self) {
+        i18n::set_lang(Lang::Vi);
+        theme::set_mode(ThemeMode::Dark);
+    }
+}
+
+fn setup_english_dark() -> RestoreGlobals {
+    i18n::set_lang(Lang::En);
+    theme::set_mode(ThemeMode::Dark);
+    RestoreGlobals
+}
+
+fn test_data_dir(root: &Path) -> DataDir {
+    DataDir::resolve(Some(root.join("data").into()), root)
+}
+
+fn sample_camera(id: &DeviceId, name: &str) -> CameraConfig {
+    CameraConfig::new(
+        id.clone(),
+        name,
+        ProviderId::lan(),
+        PresetKey::new("ezviz-h8c"),
+        "192.0.2.10",
+    )
+}
+
+fn state_with_camera(root: &Path) -> (AppState, DeviceId) {
+    let id = DeviceId::lan("cam1");
+    let mut cfg = Config::default();
+    cfg.camera.push(sample_camera(&id, "Front Gate"));
+    let mut state = AppState::new(&test_data_dir(root), &cfg, Layout::default());
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Driveway".into(),
+                },
+                Preset {
+                    id: PresetId::new("2"),
+                    name: "Porch".into(),
+                },
+            ],
+        ),
+    );
+    (state, id)
+}
+
+struct EditableAreaTiles;
+
+impl TileSource for EditableAreaTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        None
+    }
+
+    fn detection_area(&self, _id: &DeviceId) -> Option<AreaOffer> {
+        Some(AreaOffer::Editable)
+    }
+}
+
+#[test]
+fn preset_schedule_row_controls_work_via_accesskit() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+
+    struct ScheduleHarnessState {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+        emitted: Vec<Msg>,
+    }
+
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(&id));
+    mem.add_row();
+    assert_eq!(mem.rows.len(), 1);
+    assert!(mem.rows[0].enabled);
+
+    let initial = ScheduleHarnessState {
+        state,
+        device: id.clone(),
+        mem,
+        emitted: Vec::new(),
+    };
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(820.0, 520.0))
+        .with_context_setup(theme::install)
+        // `preset_schedule::show_body` schedules a 30 s clock refresh each frame; step explicitly.
+        .build_ui_state(
+            |ui, hs: &mut ScheduleHarnessState| {
+                let msgs = camdeck_app::ui::preset_schedule::show_body(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                hs.emitted.extend(msgs);
+            },
+            initial,
+        );
+    harness.run_steps(2);
+    harness.check_accessibility();
+
+    // 1. Toggle the row's enabled switch by AccessKit role + label.
+    let row_switch_label = i18n::t(Key::PresetScheduleRowEnabled);
+    {
+        let switch = harness.get_by_role_and_label(Role::Switch, row_switch_label);
+        assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::True));
+        switch.click();
+    }
+    harness.run_steps(2);
+    assert!(!harness.state().mem.rows[0].enabled);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Switch, row_switch_label)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+
+    // 2. Toggle a weekday chip by full weekday accessible name.
+    let was_mon = harness.state().mem.rows[0].days[0];
+    harness
+        .get_by_role_and_label(Role::Button, i18n::weekday_full(Weekday::Mon))
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().mem.rows[0].days[0], !was_mon);
+
+    // 3. Edit the schedule time field via AccessKit text input.
+    {
+        let time_input = harness.get_by_role(Role::TextInput);
+        time_input.focus();
+        time_input.set_text_value_accesskit("09:30");
+    }
+    harness.run_steps(2);
+    assert_eq!(harness.state().mem.rows[0].time_text, "09:30");
+    assert!(harness.state().mem.rows[0].parsed_time().is_some());
+
+    // 4. Click "Run now" and verify a PTZ Goto message is emitted for preset #1.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRunNow))
+        .click();
+    harness.run_steps(2);
+    assert!(
+        harness
+            .state()
+            .emitted
+            .iter()
+            .any(|m| matches!(m, Msg::Ptz(dev, PtzCmd::Goto(p)) if dev == &id && p == &PresetId::new("1"))),
+        "expected Ptz Goto #1 in {:?}",
+        harness.state().emitted
+    );
+
+    // 5. Click "Add schedule" to add a second row, then remove one via "Remove".
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleAdd))
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().mem.rows.len(), 2);
+
+    let remove_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRemove))
+        .collect();
+    assert_eq!(remove_buttons.len(), 2);
+    remove_buttons[0].click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().mem.rows.len(), 1);
+}
+
+#[test]
+fn detection_area_editor_keyboard_path_works_via_accesskit() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (mut state, id) = state_with_camera(home.path());
+    let area = DetectionArea::new(DetectionZone::Motion, 3, 4).expect("3x4 area");
+    let _ = update(&mut state, Msg::Area(AreaMsg::Edit(id.clone())));
+    let _ = update(&mut state, Msg::Area(AreaMsg::Read(id.clone(), Ok(area))));
+
+    struct AreaHarnessState {
+        state: AppState,
+        popups: PopupManager,
+        tiles: EditableAreaTiles,
+        textures: TileTextures,
+    }
+
+    let initial = AreaHarnessState {
+        state,
+        popups: PopupManager::default(),
+        tiles: EditableAreaTiles,
+        textures: TileTextures::default(),
+    };
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 620.0))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, hs: &mut AreaHarnessState| {
+                let msgs = camdeck_app::ui::detection_area::show(
+                    ui.ctx(),
+                    &mut hs.popups,
+                    &hs.state,
+                    &hs.tiles,
+                    &hs.textures,
+                );
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+            },
+            initial,
+        );
+    harness.run();
+
+    // Locate the grid canvas by its AccessKit CheckBox role and verify initial label/state.
+    {
+        let grid = harness.get_by_role(Role::CheckBox);
+        assert_eq!(
+            grid.accesskit_node().label().as_deref(),
+            Some("Detection area grid. 0 of 12 cells marked. Row 1, column 1")
+        );
+        assert_eq!(grid.accesskit_node().toggled(), Some(Toggled::False));
+        grid.focus();
+    }
+    harness.run();
+
+    // Move to row 2, column 2 with arrows and toggle the cell with Space.
+    harness.key_press(EguiKey::ArrowRight);
+    harness.key_press(EguiKey::ArrowDown);
+    harness.key_press(EguiKey::Space);
+    harness.run();
+
+    let draft = harness
+        .state()
+        .state
+        .area
+        .editor()
+        .expect("editor open")
+        .draft
+        .as_ref()
+        .expect("draft loaded");
+    assert_eq!(draft.active_count(), 1);
+    assert!(draft.get(1, 1));
+    {
+        let grid = harness.get_by_role(Role::CheckBox);
+        assert_eq!(
+            grid.accesskit_node().label().as_deref(),
+            Some("Detection area grid. 1 of 12 cells marked. Row 2, column 2")
+        );
+        assert_eq!(grid.accesskit_node().toggled(), Some(Toggled::True));
+    }
+
+    // Press A to select all cells.
+    harness.key_press(EguiKey::A);
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .state
+            .area
+            .editor()
+            .expect("editor open")
+            .draft
+            .as_ref()
+            .expect("draft")
+            .active_count(),
+        12
+    );
+
+    // Click Clear, then Select all, then Save via AccessKit button names.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreaClear))
+        .click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .state
+            .area
+            .editor()
+            .expect("editor open")
+            .draft
+            .as_ref()
+            .expect("draft")
+            .active_count(),
+        0
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreaSelectAll))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+        .click();
+    harness.run();
+    assert!(matches!(
+        harness
+            .state()
+            .state
+            .area
+            .editor()
+            .expect("editor open")
+            .phase,
+        EditorPhase::Saving(_)
+    ));
+}
+
+#[test]
+fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct SettingsHarnessState {
+        state: AppState,
+        mem: SettingsState,
+    }
+
+    let initial = SettingsHarnessState {
+        state,
+        mem: SettingsState::default(),
+    };
+    assert!(!initial.state.settings.popups_on_top);
+    assert!(!initial.state.settings.system_title_bar);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 560.0))
+        // Headless `egui::Context` only ships Ubuntu-Light (no `eframe` system_fonts),
+        // which lacks Vietnamese diacritics such as `"Tiếng Việt"` in Appearance.
+        .allow_missing_glyphs()
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, hs: &mut SettingsHarnessState| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+            },
+            initial,
+        );
+    harness.run();
+
+    // 1. Toggle "Keep floating windows on top" switch in Appearance.
+    let on_top_label = i18n::t(Key::SettingsPopupsOnTop);
+    {
+        let toggle = harness.get_by_role_and_label(Role::Switch, on_top_label);
+        assert_eq!(toggle.accesskit_node().toggled(), Some(Toggled::False));
+        toggle.click();
+    }
+    harness.run();
+    assert!(harness.state().state.settings.popups_on_top);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Switch, on_top_label)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+
+    // 2. Toggle "Use system title bar" switch.
+    let title_bar_label = i18n::t(Key::SettingsSystemTitleBar);
+    harness
+        .get_by_role_and_label(Role::Switch, title_bar_label)
+        .click();
+    harness.run();
+    assert!(harness.state().state.settings.system_title_bar);
+
+    // 3. Switch to the Storage section via its navigation rail Tab.
+    let storage_label = i18n::t(Key::SettingsStorage);
+    harness
+        .get_by_role_and_label(Role::Tab, storage_label)
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.section, SettingsSection::Storage);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Tab, storage_label)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+
+    // 4. Edit the snapshots folder field via its labelled TextInput and click Apply.
+    let snaps_label = i18n::t(Key::SettingsSnapshotsDir);
+    {
+        let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
+        input.focus();
+        input.set_text_value_accesskit(r"E:\CustomSnaps");
+    }
+    harness.run();
+    let apply_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
+        .collect();
+    assert!(!apply_buttons.is_empty());
+    apply_buttons[0].click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.snapshot_dir,
+        Some(PathBuf::from(r"E:\CustomSnaps"))
+    );
+
+    // 5. Reset snapshots folder back to default.
+    let reset_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::ResetDefault))
+        .collect();
+    reset_buttons[0].click();
+    harness.run();
+    assert_eq!(harness.state().state.settings.snapshot_dir, None);
+
+    // 6. Entering a path on C: is rejected with an accessible error message and leaves state unchanged.
+    {
+        let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
+        input.focus();
+        input.set_text_value_accesskit(r"C:\ForbiddenSnaps");
+    }
+    harness.run();
+    let apply_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
+        .collect();
+    apply_buttons[0].click();
+    harness.run();
+    assert_eq!(harness.state().state.settings.snapshot_dir, None);
+    let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
+}
