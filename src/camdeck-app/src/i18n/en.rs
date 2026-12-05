@@ -433,8 +433,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsEcoHint => {
             "Uses as little CPU and power as possible. Alarms still arrive. Auto quality plays the sub stream, redraws are capped, local detection runs at the Saver speed, and cameras without detection stop while the window is hidden or not in focus."
         }
-        Key::EcoBadge => "Eco",
-        Key::EcoBadgeTip => "Eco mode is on. Click to turn it off.",
         Key::SettingsMcpAllow => "Allow AI agents (MCP)",
         Key::SettingsMcpAllowHint => {
             "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alarms and the update status through peeper-mcp. Only your Windows user can connect. Off by default."

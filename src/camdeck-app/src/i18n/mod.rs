@@ -485,8 +485,6 @@ define_keys! {
     SettingsDirTooltip,
     SettingsEco,
     SettingsEcoHint,
-    EcoBadge,
-    EcoBadgeTip,
     SettingsMcpAllow,
     SettingsMcpAllowHint,
     SettingsMcpControl,

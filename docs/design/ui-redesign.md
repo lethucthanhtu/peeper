@@ -85,15 +85,21 @@ that existed before; reducer, wiring and media code are untouched.
 
 | Token | Value | Use |
 |---|---|---|
-| BG_APP / BG_PANEL / BG_RAISED | #0E1013 / #15181C / #1C2026 | window, toolbar+sidebar, dialogs/menus |
-| BG_TILE | #090A0C | video background |
-| BG_HOVER / BG_ACTIVE | #262B33 / #2E353F | hovered / pressed controls |
-| BORDER / BORDER_STRONG | #2A2F36 / #404853 | dividers / focus-free outlines |
-| TEXT / TEXT_MUTED / TEXT_FAINT | #E6E8EB / #A3AAB3 / #848C96 | body / secondary / captions |
+| BG_APP / BG_PANEL / BG_RAISED / BG_CARD | #141517 / #1C1E21 / #25282C / #2A2D32 | window, toolbar+sidebar, dialogs/menus, settings cards |
+| BG_INPUT / BG_TILE | #141517 / #090A0C | inset fields / video background |
+| BG_HOVER / BG_ACTIVE | #2E3238 / #383D44 | hovered / pressed controls |
+| BORDER / BORDER_STRONG | #2F3338 / #7E8590 | dividers / control outlines |
+| TEXT / TEXT_MUTED / TEXT_FAINT | #ECEAE6 / #B4B1AA / #9C998F | body / secondary / captions |
 | ACCENT / ACCENT_FILL / ACCENT_FILL_HOVER | #5B9BFF / #2868D6 / #215CC4 | selection, focus / primary button |
-| ONLINE / WARNING / DANGER / OFFLINE | #3DD68C / #F5B544 / #F06A6A / #6B7280 | state only |
+| ONLINE / WARNING / DANGER / OFFLINE | #3DD68C / #F5B544 / #F27B7B / #9AA3B1 | state only |
+| RECORDING / DANGER_FILL | #F27B7B / #B82A2E | REC dot and fullscreen REC tool / destructive button |
 
-Spacing 4/8/12/16/24, radius 4/6/10, text 11.5/13.5/15/18/22. Unit tests in `theme.rs` keep text
+The light palette and the reasoning behind every value are in `docs/design/blueprint.md` §2;
+`theme.rs` is the source of truth when the two disagree.
+
+Spacing 2/4/6/8/10/12/14/16/20/24 (`space::XXS`..`XL`), radius 6/10/12/16/pill (`MD`, `CONTROL` =
+`CARD` = `LG`, `TILE`, `MODAL` = `POPUP`, `PILL`), text 11.5/12.5/14/16/20/26 (`CAPTION`, `BODY_SM`,
+`BODY`, `TITLE`, `HEADING`, `DISPLAY`). Unit tests in `theme.rs` keep text
 on its backgrounds at WCAG AA (4.5:1) and white on the accent fills at 4.5:1. Icons are vector
 paths drawn by the painter (`ui/icons.rs`), so no icon font or new dependency.
 

@@ -411,7 +411,7 @@ pub fn list(
             .desired_width(f32::INFINITY)
             .margin(egui::Margin {
                 left: 30,
-                right: KEYCAP_ROOM as i8,
+                right: 10,
                 top: 6,
                 bottom: 6,
             }),
@@ -430,7 +430,6 @@ pub fn list(
             Icon::Search,
             p.text_faint,
         );
-        search_keycap(ui, search.rect);
     }
     ui.add_space(space::SM);
 
@@ -551,11 +550,8 @@ pub fn list(
     msgs
 }
 
-/// The room the search field leaves at its right for the Ctrl K keycap.
-const KEYCAP_ROOM: f32 = 62.0;
-
-/// The "Ctrl K" keycap inside the right end of the list search: it tells that Ctrl+K jumps
-/// here. Painted only, so the field stays one Tab stop.
+/// The "Ctrl K" keycap inside the right end of the title bar search pill: it tells that Ctrl+K
+/// jumps to the list search. Painted only; it shows once, on the pill, not in the list field.
 pub(super) fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
     let p = theme::palette();
     let galley = ui.painter().layout_no_wrap(
@@ -731,11 +727,7 @@ fn camera_row(
     if selected {
         p.rect_filled(rect, r, pal.accent_soft);
         // The bar sits inside the rounded row, so the corner never cuts it.
-        p.rect_filled(
-            egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 12.0), egui::vec2(3.0, 22.0)),
-            1,
-            pal.accent,
-        );
+        p.rect_filled(theme::selected_row_bar(rect), 1, pal.accent);
     } else if hover > 0.0 {
         p.rect_filled(rect, r, pal.bg_hover.gamma_multiply(hover));
     }

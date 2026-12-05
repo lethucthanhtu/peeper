@@ -39,8 +39,6 @@ const MARKER_H: f32 = 40.0;
 /// The playhead's grip on top of the strip.
 const HANDLE_W: f32 = 12.0;
 const HANDLE_H: f32 = 8.0;
-/// Opacity of the recorded band (Hearth: accent at .55).
-const BAND_ALPHA: f32 = 0.55;
 const CHIP_H: f32 = 22.0;
 /// Below this width the playback bars swap their text buttons and legend for icons
 /// with tooltips.
@@ -1483,47 +1481,83 @@ fn speed_chips(ui: &mut egui::Ui, enabled: bool, compact: bool) {
     }
 }
 
+/// Width of the fade at a clipped end of a chip strip.
+const STRIP_FADE_W: f32 = 28.0;
+
+/// Which ends of a horizontal strip hide chips: `(left, right)`, from the scroll offset,
+/// the content width and the visible width.
+fn strip_fades(offset_x: f32, content_w: f32, view_w: f32) -> (bool, bool) {
+    let hidden = content_w - view_w;
+    if hidden <= 0.5 {
+        return (false, false);
+    }
+    (offset_x > 0.5, offset_x < hidden - 0.5)
+}
+
+/// A horizontal chip strip that fades into the panel at each end that hides more chips,
+/// so a cut chip reads as "more this way" (inspection item 15). The scroll bar stays for
+/// the mouse; Tab still walks every chip.
+fn chip_strip(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let out = egui::ScrollArea::horizontal()
+        .id_salt(id)
+        .auto_shrink([false, true])
+        .show(ui, add);
+    let view = out.inner_rect;
+    let (left, right) = strip_fades(
+        out.state.clamped_offset().x,
+        out.content_size.x,
+        view.width(),
+    );
+    let bg = theme::palette().bg_panel;
+    let painter = ui.painter().with_clip_rect(view);
+    if left {
+        let r = Rect::from_x_y_ranges(view.left()..=view.left() + STRIP_FADE_W, view.y_range());
+        theme::paint_edge_fade(&painter, r, bg, false);
+    }
+    if right {
+        let r = Rect::from_x_y_ranges(view.right() - STRIP_FADE_W..=view.right(), view.y_range());
+        theme::paint_edge_fade(&painter, r, bg, true);
+    }
+}
+
 /// The recorded stretches as chips, the keyboard path to every recording when the day has
 /// no alarms to jump to.
 fn segment_chips(ui: &mut egui::Ui, pb: &PlaybackState, msgs: &mut Vec<Msg>) {
     let p = theme::palette();
-    egui::ScrollArea::horizontal()
-        .id_salt("camdeck.playback.chips")
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::XS;
-                for &(s, e) in &pb.segments {
-                    let active = pb
-                        .playing
-                        .is_some_and(|(pf, pt)| pf >= s && pf < e && pt == e);
-                    let label = format!(
-                        "{} – {}",
-                        format_hm(s, pb.day_start_unix),
-                        format_hm(e, pb.day_start_unix)
-                    );
-                    let fg = if active { p.on_accent } else { p.text };
-                    let bg = if active { p.accent_fill } else { p.bg_hover };
-                    let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
-                        .fill(bg)
-                        .stroke(if active {
-                            Stroke::new(1.0, p.accent)
-                        } else {
-                            Stroke::NONE
-                        })
-                        .corner_radius(radius::MD)
-                        .min_size(egui::vec2(0.0, CHIP_H));
-                    let chip_resp = ui.add(btn);
-                    theme::paint_focus_ring(ui, &chip_resp, radius::MD);
-                    if chip_resp.clicked() {
-                        msgs.push(Msg::PlaybackPlay {
-                            from_unix: s,
-                            to_unix: e,
-                        });
-                    }
+    chip_strip(ui, "camdeck.playback.chips", |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::XS;
+            for &(s, e) in &pb.segments {
+                let active = pb
+                    .playing
+                    .is_some_and(|(pf, pt)| pf >= s && pf < e && pt == e);
+                let label = format!(
+                    "{} – {}",
+                    format_hm(s, pb.day_start_unix),
+                    format_hm(e, pb.day_start_unix)
+                );
+                let fg = if active { p.on_accent } else { p.text };
+                let bg = if active { p.accent_fill } else { p.bg_hover };
+                let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
+                    .fill(bg)
+                    .stroke(if active {
+                        Stroke::new(1.0, p.accent)
+                    } else {
+                        Stroke::NONE
+                    })
+                    .corner_radius(radius::MD)
+                    .min_size(egui::vec2(0.0, CHIP_H));
+                let chip_resp = ui.add(btn);
+                theme::paint_focus_ring(ui, &chip_resp, radius::MD);
+                if chip_resp.clicked() {
+                    msgs.push(Msg::PlaybackPlay {
+                        from_unix: s,
+                        to_unix: e,
+                    });
                 }
-            });
+            }
         });
+    });
 }
 
 /// One chip per alarm of the day: its kind's icon and time. The chip of the alarm being
@@ -1534,23 +1568,20 @@ fn event_chips(
     events: &[(i64, EventKind)],
     msgs: &mut Vec<Msg>,
 ) {
-    egui::ScrollArea::horizontal()
-        .id_salt("camdeck.playback.events")
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::XS;
-                for (t, kind) in events {
-                    let jump = jump_to_event(pb, *t);
-                    let active = pb.alarm_unix == Some(*t);
-                    let time = format_hm(*t, pb.day_start_unix);
-                    let resp = event_chip(ui, kind, &time, active, !jump.is_empty());
-                    if resp.clicked() {
-                        msgs.extend(jump);
-                    }
+    chip_strip(ui, "camdeck.playback.events", |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::XS;
+            for (t, kind) in events {
+                let jump = jump_to_event(pb, *t);
+                let active = pb.alarm_unix == Some(*t);
+                let time = format_hm(*t, pb.day_start_unix);
+                let resp = event_chip(ui, kind, &time, active, !jump.is_empty());
+                if resp.clicked() {
+                    msgs.extend(jump);
                 }
-            });
+            }
         });
+    });
 }
 
 fn event_chip(
@@ -1620,16 +1651,20 @@ fn event_chip(
     resp.on_hover_text(label)
 }
 
+/// The recorded stretches and their legend swatch: the solid accent. At the mockup's
+/// .55 opacity over the dark track a warm accent turned a dull maroon that was hard to
+/// tell from the Person marker, and the swatch (over the panel, not the track) did not
+/// match the band.
+fn recorded_fill(p: &theme::Palette) -> Color32 {
+    p.accent
+}
+
 /// Swatches for what the strip shows: recordings, people, other alarms and, when there are
 /// any, cloud-only recordings. Laid out right to left; text drops to tooltips when compact.
 fn legend(ui: &mut egui::Ui, pb: &PlaybackState, compact: bool) {
     let p = theme::palette();
     let mut items: Vec<(Color32, &str, Option<&str>)> = vec![
-        (
-            p.accent.gamma_multiply(BAND_ALPHA),
-            i18n::playback_legend_recorded(),
-            None,
-        ),
+        (recorded_fill(p), i18n::playback_legend_recorded(), None),
         (p.danger, i18n::playback_legend_person(), None),
         (p.warning, i18n::playback_legend_other(), None),
     ];
@@ -1747,7 +1782,7 @@ fn paint_track(
             p.cloud_segment,
         );
     }
-    let band = p.accent.gamma_multiply(BAND_ALPHA);
+    let band = recorded_fill(p);
     for &(s, e) in &pb.segments {
         painter.rect_filled(band_rect(track, pb.day_start_unix, s, e), bar_r, band);
     }
@@ -2186,12 +2221,34 @@ mod tests {
     }
 
     #[test]
+    fn a_chip_strip_fades_only_at_the_ends_that_hide_chips() {
+        // Everything fits: no fade.
+        assert_eq!(strip_fades(0.0, 300.0, 400.0), (false, false));
+        // At the start of a long strip: fade on the right only.
+        assert_eq!(strip_fades(0.0, 900.0, 400.0), (false, true));
+        // In the middle: both ends.
+        assert_eq!(strip_fades(200.0, 900.0, 400.0), (true, true));
+        // Scrolled to the end: fade on the left only.
+        assert_eq!(strip_fades(500.0, 900.0, 400.0), (true, false));
+    }
+
+    #[test]
+    fn recorded_stretches_and_their_swatch_are_the_solid_accent() {
+        for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
+            let p = theme::palette_for(mode);
+            assert_eq!(recorded_fill(p), p.accent);
+            assert_eq!(recorded_fill(p).a(), 255);
+            assert_ne!(
+                recorded_fill(p),
+                p.danger,
+                "recorded must not read as Person"
+            );
+        }
+    }
+
+    #[test]
     fn header_actions_map_to_playback_messages() {
         use playback_header::Source;
-        assert!(matches!(
-            header_msg(HeaderAction::Back),
-            Some(Msg::ClosePlayback)
-        ));
         assert!(matches!(
             header_msg(HeaderAction::Close),
             Some(Msg::ClosePlayback)

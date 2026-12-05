@@ -1,14 +1,15 @@
 //! The fullscreen view (ADR-0041, mockup `#screen=full`).
 //!
-//! When a tile is fullscreen the grid splits its area in three: a top bar ("Back to grid", the
-//! camera's name, its state, resolution and REC chips, a clock and the exit button), the tile
-//! itself, and a bottom strip with the tool bar (snapshot, record, talk, speaker, playback,
-//! preset schedule) at the left and a filmstrip of the page's other cameras at the right. The
-//! bars fade out after [`HIDE_AFTER_SECS`] without pointer movement and come back with it. The
-//! tile keeps its own hover actions and PTZ pad, untouched (ADR-0033).
+//! When a tile is fullscreen its picture fills the whole area and two bars float over it on
+//! dark scrims: a top bar ("Back to grid", the camera's name, its state, resolution and REC
+//! chips, a clock and the exit button) and a bottom strip with the tool pill (snapshot, record,
+//! talk, speaker, playback, preset schedule) in the middle and a filmstrip of the page's other
+//! cameras at the right. The bars fade out after [`HIDE_AFTER_SECS`] without pointer movement
+//! and come back with it. The tile's hover actions and PTZ pad sit on the video between the
+//! bars ([`Parts::safe`], ADR-0033).
 //!
-//! The strips keep their space when hidden, so the picture does not change size (and the stream
-//! choice stays put) each time the bars fade.
+//! The bars overlay the picture, so it never changes size (and the stream choice stays put)
+//! when they fade.
 
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use camdeck_core::ids::DeviceId;
 
 use super::audio::SpeakerButton;
 use super::icons::{self, Icon};
+use super::record::RecordButton;
 use super::theme::{self, color, radius, space, text};
 use super::tile::{self, TileState};
 use crate::i18n::{self, Key};
@@ -30,8 +32,10 @@ pub const BOTTOM_H: f32 = THUMB_H + 2.0 * space::MD;
 /// Filmstrip thumbnail size (16:9).
 pub const THUMB_W: f32 = 128.0;
 pub const THUMB_H: f32 = 72.0;
-/// Side of a tool bar button.
-pub const TOOL: f32 = 40.0;
+/// Side of a tool pill button (round).
+pub const TOOL: f32 = 42.0;
+/// Padding inside the tool pill.
+pub const PILL_PAD: f32 = space::S6;
 /// The bars hide after this long without pointer movement.
 pub const HIDE_AFTER_SECS: f64 = 3.0;
 /// The bars fade in and out over this long.
@@ -102,16 +106,22 @@ pub fn chrome_shown(last_activity: f64, now: f64, pinned: bool) -> bool {
     pinned || now - last_activity < HIDE_AFTER_SECS
 }
 
-/// The three parts of the fullscreen area.
+/// The parts of the fullscreen area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
+    /// The top bar, over the top of the picture.
     pub top: Rect,
+    /// The picture: the whole area.
     pub tile: Rect,
+    /// The bottom strip, over the bottom of the picture.
     pub bottom: Rect,
+    /// The picture between the bars, where the tile's own controls (PTZ pad, presets, hover
+    /// actions, badges) go so the bars never cover them.
+    pub safe: Rect,
 }
 
-/// Splits `area` into the top bar, the tile and the bottom strip. On a window too short for
-/// both bars, the tile keeps at least half the height and the bars share the rest.
+/// Lays the bars over `area`: the tile is all of it, the top bar and the bottom strip float on
+/// its edges. On a window too short for both bars, they share at most half the height.
 pub fn parts(area: Rect) -> Parts {
     let want = TOP_H + BOTTOM_H;
     let room = (area.height() * 0.5).min(want).max(0.0);
@@ -119,11 +129,61 @@ pub fn parts(area: Rect) -> Parts {
     let (top_h, bottom_h) = (TOP_H * scale, BOTTOM_H * scale);
     let top = Rect::from_min_max(area.min, egui::pos2(area.max.x, area.min.y + top_h));
     let bottom = Rect::from_min_max(egui::pos2(area.min.x, area.max.y - bottom_h), area.max);
-    let tile = Rect::from_min_max(
+    let safe = Rect::from_min_max(
         egui::pos2(area.min.x, top.max.y),
         egui::pos2(area.max.x, bottom.min.y),
     );
-    Parts { top, tile, bottom }
+    Parts {
+        top,
+        tile: area,
+        bottom,
+        safe,
+    }
+}
+
+/// The scrim behind the top bar: the bar and as much again below it, as the mockup's
+/// gradient runs past the bar's content.
+pub fn top_scrim(p: &Parts) -> Rect {
+    Rect::from_min_max(
+        p.top.min,
+        egui::pos2(
+            p.top.max.x,
+            (p.top.max.y + p.top.height() * 0.5).min(p.safe.center().y),
+        ),
+    )
+}
+
+/// The scrim behind the bottom strip, likewise reaching a little above it.
+pub fn bottom_scrim(p: &Parts) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(
+            p.bottom.min.x,
+            (p.bottom.min.y - p.bottom.height() * 0.5).max(p.safe.center().y),
+        ),
+        p.bottom.max,
+    )
+}
+
+/// The tool pill for `n` tools in `strip`: centred in it, or at its left edge when the strip is
+/// too narrow to centre it.
+pub fn pill_rect(strip: Rect, n: usize) -> Rect {
+    let n = n as f32;
+    let gap = space::XS;
+    let w = n * TOOL + (n - 1.0).max(0.0) * gap + RULE_W + 2.0 * PILL_PAD;
+    let h = TOOL + 2.0 * PILL_PAD;
+    let x = (strip.center().x - w / 2.0).max(strip.min.x);
+    Rect::from_min_size(egui::pos2(x, strip.center().y - h / 2.0), egui::vec2(w, h))
+}
+
+/// Width of the line between the live tools and playback, with its margins.
+const RULE_W: f32 = space::MD;
+
+/// The fill of a tool while it is on: REC turns red, the others a light glass.
+pub fn tool_on_fill(t: Tool) -> egui::Color32 {
+    match t {
+        Tool::Record => color::RECORDING,
+        _ => color::FULLSCREEN_TOOL_ON,
+    }
 }
 
 /// The filmstrip: the other filled slots of the page, in slot order, without hidden cameras.
@@ -248,6 +308,20 @@ pub fn show(
     }
     // The clock and the REC timer tick.
     ctx.request_repaint_after(Duration::from_millis(500));
+    let fade = |c: egui::Color32| c.gamma_multiply(opacity);
+    let painter = ui.painter();
+    theme::paint_vertical_fade(
+        painter,
+        top_scrim(&parts),
+        fade(color::FULLSCREEN_SCRIM_TOP),
+        false,
+    );
+    theme::paint_vertical_fade(
+        painter,
+        bottom_scrim(&parts),
+        fade(color::FULLSCREEN_SCRIM_BOTTOM),
+        true,
+    );
     ui.scope_builder(egui::UiBuilder::new().max_rect(parts.top), |ui| {
         ui.set_opacity(opacity);
         msgs.extend(top_bar(ui, parts.top, top));
@@ -413,7 +487,8 @@ fn chip(ui: &mut egui::Ui, c: &TopChip) {
     );
 }
 
-/// The tool bar pill at the bottom left. Returns its rect.
+/// The tool pill in the middle of the bottom strip: round buttons, REC red while recording.
+/// Each says what it does in its tooltip and accessible name. Returns the pill's rect.
 fn tool_bar(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -424,22 +499,18 @@ fn tool_bar(
 ) -> Rect {
     let set = tools(info.can_talk, info.speaker, info.presets);
     let gap = space::XS;
-    let rule_w = space::MD;
-    let n = set.len() as f32;
-    let w = n * TOOL + (n - 1.0).max(0.0) * gap + rule_w + 2.0 * space::SM;
-    let h = TOOL + 2.0 * space::SM;
-    let bar = Rect::from_min_size(
-        egui::pos2(area.min.x, area.center().y - h / 2.0),
-        egui::vec2(w, h),
-    );
+    let bar = pill_rect(area, set.len());
     ui.painter().rect_filled(
         bar,
-        egui::CornerRadius::same(radius::POPUP),
+        egui::CornerRadius::same(radius::PILL),
         color::FULLSCREEN_GLASS,
     );
+    let round = |ui: &mut egui::Ui, t: Tool, icon: Icon, tip: &str, enabled: bool, on: bool| {
+        icons::round_on_dark(ui, icon, tip, enabled, on, tool_on_fill(t), TOOL)
+    };
     ui.scope_builder(
         egui::UiBuilder::new()
-            .max_rect(bar.shrink(space::SM))
+            .max_rect(bar.shrink(PILL_PAD))
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -447,7 +518,7 @@ fn tool_bar(
             for t in set {
                 if t == Tool::Playback {
                     let (r, _) = ui
-                        .allocate_exact_size(egui::vec2(rule_w - gap, TOOL), egui::Sense::hover());
+                        .allocate_exact_size(egui::vec2(RULE_W - gap, TOOL), egui::Sense::hover());
                     ui.painter().vline(
                         r.center().x,
                         (r.top() + 8.0)..=(r.bottom() - 8.0),
@@ -456,11 +527,31 @@ fn tool_bar(
                 }
                 match t {
                     Tool::Snapshot => {
-                        msgs.extend(super::snapshot::show_on_dark(ui, state, id, TOOL))
+                        let enabled = super::snapshot::snapshot_enabled(state.tiles.get(id));
+                        let tip = if enabled {
+                            i18n::snapshot()
+                        } else {
+                            i18n::snapshot_needs_live()
+                        };
+                        if round(ui, t, Icon::Camera, tip, enabled, false).clicked() {
+                            msgs.push(Msg::Snapshot(id.clone()));
+                        }
                     }
-                    Tool::Record => msgs.extend(super::record::show_on_dark(ui, state, id, TOOL)),
+                    Tool::Record => {
+                        let (tip, enabled, on) = match super::record::record_button(state, id) {
+                            RecordButton::Stop => (i18n::record_stop(), true, true),
+                            RecordButton::Start => (i18n::record(), true, false),
+                            RecordButton::Disabled => (i18n::record_needs_live(), false, false),
+                        };
+                        if round(ui, t, Icon::Record, tip, enabled, on).clicked() {
+                            msgs.push(Msg::ToggleRecord(id.clone()));
+                        }
+                    }
                     Tool::Mic => {
-                        if super::talk::button(ui, state, id, TOOL) {
+                        let on = state.talk.is_on(id);
+                        let held = round(ui, t, Icon::Mic, i18n::talk_hold(), true, on)
+                            .is_pointer_button_down_on();
+                        if held {
                             mem.mic = Some(id.clone());
                         }
                     }
@@ -470,15 +561,13 @@ fn tool_bar(
                             SpeakerButton::Failed => (Icon::Warning, i18n::audio_failed(), true),
                             _ => (Icon::SpeakerMuted, i18n::audio_unmute(), false),
                         };
-                        if icons::button_on_dark(ui, icon, tip, true, on, TOOL).clicked() {
+                        if round(ui, t, icon, tip, true, on).clicked() {
                             msgs.push(Msg::ToggleAudio(id.clone()));
                         }
                     }
                     Tool::Playback => {
                         let tip = i18n::playback();
-                        if icons::button_on_dark(ui, Icon::Playback, tip, true, false, TOOL)
-                            .clicked()
-                        {
+                        if round(ui, t, Icon::Playback, tip, true, false).clicked() {
                             let (day, day_start_unix) = super::playback::today_local();
                             msgs.push(Msg::OpenPlayback {
                                 device: id.clone(),
@@ -489,9 +578,7 @@ fn tool_bar(
                     }
                     Tool::Schedule => {
                         let tip = i18n::t(Key::FsSchedule);
-                        if icons::button_on_dark(ui, Icon::Calendar, tip, true, false, TOOL)
-                            .clicked()
-                        {
+                        if round(ui, t, Icon::Calendar, tip, true, false).clicked() {
                             msgs.push(Msg::OpenPresetSchedule(id.clone()));
                         }
                     }
@@ -669,21 +756,97 @@ mod tests {
     }
 
     #[test]
-    fn parts_stack_top_tile_bottom() {
+    fn the_bars_float_over_a_full_bleed_picture() {
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 700.0));
         let p = parts(area);
+        assert_eq!(p.tile, area, "the picture fills the window");
         assert_eq!(p.top.height(), TOP_H);
         assert_eq!(p.bottom.height(), BOTTOM_H);
-        assert_eq!(p.tile.min.y, TOP_H);
-        assert_eq!(p.tile.max.y, 700.0 - BOTTOM_H);
-        assert_eq!(p.tile.width(), 1200.0);
-        // A short window keeps half its height for the picture.
+        assert_eq!(p.top.min, area.min);
+        assert_eq!(p.bottom.max, area.max);
+        assert!(p.tile.contains_rect(p.top) && p.tile.contains_rect(p.bottom));
+        // The tile's own controls go between the bars.
+        assert_eq!(p.safe.min.y, TOP_H);
+        assert_eq!(p.safe.max.y, 700.0 - BOTTOM_H);
+        assert_eq!(p.safe.width(), 1200.0);
+        // A short window: the bars share at most half its height.
         let short = parts(Rect::from_min_size(
             egui::pos2(0.0, 0.0),
             egui::vec2(800.0, 200.0),
         ));
-        assert!((short.tile.height() - 100.0).abs() < 1e-3);
+        assert_eq!(short.tile.height(), 200.0);
+        assert!((short.safe.height() - 100.0).abs() < 1e-3);
         assert!(short.top.height() > 0.0 && short.bottom.height() > 0.0);
+    }
+
+    #[test]
+    fn the_scrims_cover_their_bar_and_reach_a_little_onto_the_picture() {
+        let p = parts(Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 720.0),
+        ));
+        let (t, b) = (top_scrim(&p), bottom_scrim(&p));
+        assert!(t.contains_rect(p.top) && t.max.y > p.top.max.y);
+        assert!(b.contains_rect(p.bottom) && b.min.y < p.bottom.min.y);
+        assert!(t.max.y < b.min.y, "the middle of the picture stays clear");
+    }
+
+    #[test]
+    fn the_tool_pill_is_centred_in_the_strip_or_kept_at_its_left_edge() {
+        let strip = Rect::from_min_max(egui::pos2(12.0, 636.0), egui::pos2(1268.0, 708.0));
+        let pill = pill_rect(strip, 6);
+        assert!(
+            (pill.center().x - strip.center().x).abs() < 1e-3,
+            "{pill:?}"
+        );
+        assert!((pill.center().y - strip.center().y).abs() < 1e-3);
+        assert_eq!(pill.height(), TOOL + 2.0 * PILL_PAD);
+        let want_w = 6.0 * TOOL + 5.0 * space::XS + RULE_W + 2.0 * PILL_PAD;
+        assert!((pill.width() - want_w).abs() < 1e-3);
+        let narrow = Rect::from_min_max(egui::pos2(12.0, 0.0), egui::pos2(200.0, 72.0));
+        assert_eq!(
+            pill_rect(narrow, 6).min.x,
+            12.0,
+            "never off the strip's left edge"
+        );
+    }
+
+    #[test]
+    fn rec_turns_red_while_recording_and_the_other_tools_a_light_glass() {
+        assert_eq!(tool_on_fill(Tool::Record), color::RECORDING);
+        for t in [
+            Tool::Snapshot,
+            Tool::Mic,
+            Tool::Speaker,
+            Tool::Playback,
+            Tool::Schedule,
+        ] {
+            assert_eq!(tool_on_fill(t), color::FULLSCREEN_TOOL_ON, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn the_rendered_tool_pill_is_centred_under_the_picture() {
+        let a = dev(0);
+        let state = super::super::shell::tests::state_with(&[(&a, "Gate")], false);
+        let (_, nodes) = render_nodes(&state, &a, None, &[]);
+        let bounds = |want: &str| {
+            nodes
+                .iter()
+                .find(|(l, _)| l == want)
+                .and_then(|(_, r)| *r)
+                .unwrap_or_else(|| panic!("{want} has bounds"))
+        };
+        let first = bounds(i18n::snapshot_needs_live());
+        let last = bounds(i18n::t(Key::FsSchedule));
+        assert_eq!(first.width(), TOOL);
+        let mid = (first.min.x + last.max.x) / 2.0;
+        assert!((mid - 640.0).abs() < 1.0, "pill middle {mid}");
+        let p = parts(Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 720.0),
+        ));
+        assert!(p.bottom.contains_rect(first) && p.bottom.contains_rect(last));
     }
 
     #[test]

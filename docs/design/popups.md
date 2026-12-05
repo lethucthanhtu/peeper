@@ -60,12 +60,15 @@ a quiet window canvas, a slightly elevated grouped card surface, and inset input
 
 | Token | Value | Use |
 |---|---|---|
-| `SM` | `4 px` | Tiny badges, compact focus rings, progress tracks |
-| `MD` | `6 px` | Inline compact controls, small menu items |
-| `CONTROL` | `8 px` | Buttons, text inputs, combo boxes, sidebar nav pills |
+| `MD` | `6 px` | Inline compact controls, small menu items, badges |
+| `CONTROL` | `10 px` | Buttons, text inputs, combo boxes, sidebar nav pills |
 | `CARD` | `10 px` | Grouped settings cards (`.prefs-group`), toast banners |
-| `LG` | `12 px` | Embedded modal windows, floating panels, Settings right pane |
-| `PILL` | `999 px` (`255` in `CornerRadius`) | Toggle switch tracks, status pills, circular close buttons |
+| `LG` | `10 px` | Floating panels, Settings right pane |
+| `TILE` | `12 px` | Camera tiles in the grid |
+| `MODAL` / `POPUP` | `16 px` | Embedded modal windows and OS popup windows |
+| `PILL` | `999 px` (`255` in `CornerRadius`) | Toggle switch tracks, status pills, circular close buttons, the fullscreen tool pill |
+
+There is no `SM` (4 px) token any more; the blueprint folded it into `MD`.
 
 ### Shadows (`theme::apply_palette`)
 
@@ -80,14 +83,19 @@ a quiet window canvas, a slightly elevated grouped card surface, and inset input
 
 ## 3. Spacing Scale (`theme::space`)
 
-All popup spacing stays on a 4 px grid:
+All popup spacing stays on a 2 px grid:
 
 | Token | Value | Use |
 |---|---|---|
+| `XXS` | `2 px` | Blueprint step, no caller yet |
 | `XS` | `4 px` | Label-to-input gap, tight icon-to-label gap |
+| `S6` | `6 px` | Settings row vertical padding (`SETTINGS_ROW_PAD`), fullscreen tool pill padding |
 | `SM` | `8 px` | Button bar gap, sibling control spacing, nav item vertical gap |
-| `MD` | `12 px` | Grouped card row vertical padding, inner panel margins |
+| `S10` | `10 px` | Blueprint step, no caller yet |
+| `MD` | `12 px` | Grouped card row padding, inner panel margins |
+| `S14` | `14 px` | Blueprint step, no caller yet |
 | `LG` | `16 px` | Dialog outer content padding, card-to-card section spacing |
+| `S20` | `20 px` | Modal header and footer horizontal padding, window margin |
 | `XL` | `24 px` | Major section breaks inside wide panes |
 
 ---
@@ -99,9 +107,10 @@ Font family: Windows system **Segoe UI** with Vietnamese glyph coverage (already
 
 | Role | Token | Size | Weight | Colour |
 |---|---|---|---|---|
-| Window / section heading | `HEADING` | `18.0 pt` | Semibold (`strong`) | `text` |
-| Dialog header title | `TITLE` | `15.5 pt` | Semibold (`strong`) | `text` |
-| Row label / body copy | `BODY` | `13.5 pt` | Regular (or `strong` for emphasis) | `text` |
+| Empty-state / About headline | `DISPLAY` | `26.0 pt` | Semibold (`strong`) | `text` |
+| Window / section heading | `HEADING` | `20.0 pt` | Semibold (`strong`) | `text` |
+| Dialog header title | `TITLE` | `16.0 pt` | Semibold (`strong`) | `text` |
+| Row label / body copy | `BODY` | `14.0 pt` | Regular (or `strong` for emphasis) | `text` |
 | Secondary / helper text | `BODY_SM` | `12.5 pt` | Regular | `text_muted` |
 | Group heading / caption / badge | `CAPTION` | `11.5 pt` | Semibold (group titles) / Regular | `text_faint` / `text_muted` |
 
@@ -162,6 +171,11 @@ The Settings popup uses a two-pane master-detail layout (`720 × 540` default, `
     horizontal / `10 px` vertical padding, label (+ optional muted subtitle) on the left, control
     (toggle switch, dropdown, slider, or action button) right-aligned, separated by `1 px` hairline
     dividers inside the card.
+- **Group margin (known deviation)**: blueprint §9.1 asks for a `16 x 0` group inner margin with
+  `12 px` vertical row padding. The code keeps `SETTINGS_GROUP_MARGIN = Margin::symmetric(16, 6)`
+  and each `settings_row` adds `SETTINGS_ROW_PAD` (`6 px`) above and below, so a row still sits
+  `12 px` from the card edge. The split exists because free content in a card (a button, a list)
+  also needs a little room from the edge, which a `16 x 0` margin would not give it.
 
 ---
 
@@ -183,8 +197,8 @@ border width across states (no hover jump), and a `2 px` `accent` keyboard focus
 
 Replaces raw checkboxes for binary preferences inside grouped settings rows:
 
-- **Dimensions**: `36 × 20 px` pill track, `14 px` circular knob (`3 px` inset).
-- **Off**: track `toggle_off`, knob `toggle_knob` (white/light).
+- **Dimensions**: `40 × 22 px` pill track (`size::TOGGLE_W` × `size::TOGGLE_H`), circular knob.
+- **Off**: track `bg_hover` (`bg_active` on hover) with a `1 px` `border_strong` outline, knob `border_strong`.
 - **On**: track `accent_fill`, knob `on_accent` (white).
 - **Disabled**: dimmed neutral fill, non-interactive.
 - **Focus**: `2 px` `accent` focus ring around the track.
@@ -206,23 +220,26 @@ components).
 
 | Token | Dark (`#RRGGBB`) | Light (`#RRGGBB`) | Role |
 |---|---|---|---|
-| `bg_app` | `#0E1013` | `#EEF1F5` | Main window canvas |
-| `bg_panel` | `#15181C` | `#F4F6F9` | Settings left nav, toolbar, sidebar, footer strip |
-| `bg_raised` | `#1C2026` | `#FFFFFF` | Popup window background |
-| `bg_card` | `#22272F` | `#F7F8FA` | Grouped settings cards inside popups |
-| `bg_input` | `#121417` | `#EEF1F5` | Text inputs, combo boxes, inset wells |
-| `bg_hover` | `#282E37` | `#E6EBF1` | Hover fill, secondary button fill |
-| `bg_active` | `#303844` | `#DCE3EC` | Active nav pill, pressed state |
-| `border` | `#2A2F36` | `#DDE2EA` | Hairline dividers, card borders |
-| `border_strong` | `#404853` | `#BAC4D2` | Frameless window outline, secondary button border |
-| `text` | `#E6E8EB` | `#14181F` | Primary text |
-| `text_muted` | `#A3AAB3` | `#424A57` | Secondary text, row descriptions |
-| `text_faint` | `#8A929C` | `#596270` | Group headings, hints, placeholders |
+| `bg_app` | `#141517` | `#F6F3EE` | Main window canvas |
+| `bg_panel` | `#1C1E21` | `#FFFFFF` | Settings left nav, toolbar, sidebar, footer strip |
+| `bg_raised` | `#25282C` | `#FFFFFF` | Popup window background |
+| `bg_card` | `#2A2D32` | `#F9F7F3` | Grouped settings cards inside popups |
+| `bg_input` | `#141517` | `#F6F3EE` | Text inputs, combo boxes, inset wells |
+| `bg_hover` | `#2E3238` | `#EFEBE4` | Hover fill, secondary button fill |
+| `bg_active` | `#383D44` | `#E5E0D6` | Active nav pill, pressed state |
+| `border` | `#2F3338` | `#E2DDD3` | Hairline dividers, card borders |
+| `border_strong` | `#7E8590` | `#837C70` | Frameless window outline, secondary button border, toggle off outline and knob |
+| `text` | `#ECEAE6` | `#1F1D1A` | Primary text |
+| `text_muted` | `#B4B1AA` | `#58534A` | Secondary text, row descriptions |
+| `text_faint` | `#9C998F` | `#665F55` | Group headings, hints, placeholders |
 | `accent` / `accent_fill` | `#5B9BFF` / `#2868D6` | `#1A5FCC` / `#2060CE` | Focus ring, active icon / Primary fill, active toggle. Values shown are the default Blue; see ADR-0031 for the other presets |
-| `danger` / `danger_fill` | `#F06A6A` / `#B82A2E` | `#BA2428` / `#B8262A` | Error text / Destructive button fill |
-| `toggle_off` | `#3A424E` | `#C5CDD8` | Unchecked toggle switch track |
+| `danger` / `danger_fill` | `#F27B7B` / `#B82A2E` | `#AE2A2A` / `#B8262A` | Error text / Destructive button fill |
+| `recording` | `#F27B7B` | `#AE2A2A` | REC dot, fullscreen REC tool while recording |
 | `toggle_knob` | `#FFFFFF` | `#FFFFFF` | Toggle switch thumb |
-| `scrim_modal` | `rgba(0, 0, 0, 0.44)` | `rgba(15, 23, 42, 0.24)` | Main-window backdrop while a modal is open |
+| `scrim_modal` | `rgba(0, 0, 0, 0.55)` | `rgba(0, 0, 0, 0.47)` | Main-window backdrop while a modal is open |
+
+The separate `toggle_off` token is gone (blueprint §9.1): an off toggle is a `bg_hover` track
+(`bg_active` on hover) with a `border_strong` outline and knob (`theme::toggle_colors`).
 
 ---
 

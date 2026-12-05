@@ -180,8 +180,38 @@ pub fn apply_keys(
     (cursor, out)
 }
 
+/// Blueprint 5.7: a selected cell is the accent at alpha 96.
+const SELECTED_ALPHA: u8 = 96;
+/// Blueprint 5.7: the selected cell's border (1.4.1: not shown by colour alone).
+const SELECTED_BORDER: f32 = 2.0;
+/// Blueprint 5.7: the check glyph in the selected cell's corner.
+const SELECTED_CHECK: f32 = 12.0;
+/// Gap between the check glyph and the cell's corner, inside the border.
+const SELECTED_CHECK_INSET: f32 = 4.0;
+
 fn fill_color() -> Color32 {
-    theme::palette().accent.gamma_multiply(0.38)
+    theme::palette()
+        .accent
+        .gamma_multiply(f32::from(SELECTED_ALPHA) / 255.0)
+}
+
+/// Where the editor marks a selected `cell`: the border rect (the stroke sits
+/// inside the cell, so neighbours never overlap) and the check glyph at the
+/// top-right corner, left out when the cell is too small to hold it.
+fn selected_cell_marks(cell: Rect) -> (Rect, Option<Rect>) {
+    let border = cell.shrink(SELECTED_BORDER / 2.0);
+    let need = SELECTED_CHECK + 2.0 * SELECTED_CHECK_INSET + SELECTED_BORDER;
+    let check = (cell.width() >= need && cell.height() >= need).then(|| {
+        let corner = egui::pos2(
+            cell.right() - SELECTED_BORDER - SELECTED_CHECK_INSET,
+            cell.top() + SELECTED_BORDER + SELECTED_CHECK_INSET,
+        );
+        Rect::from_min_max(
+            egui::pos2(corner.x - SELECTED_CHECK, corner.y),
+            egui::pos2(corner.x, corner.y + SELECTED_CHECK),
+        )
+    });
+    (border, check)
 }
 
 /// Fills the active cells of `area` over the picture at `video`, through `zoom`.
@@ -218,6 +248,32 @@ fn paint_grid(painter: &egui::Painter, video: Rect, area: &DetectionArea) {
             [egui::pos2(video.left(), y), egui::pos2(video.right(), y)],
             line,
         );
+    }
+    // 1.4.1: selected cells also get a border and a check, not only a tint.
+    let pal = theme::palette();
+    for r in 0..rows {
+        for c in 0..cols {
+            if area.get(r, c)
+                && let Some(cell) = cell_rect(r, c, rows, cols, video, TileZoom::default())
+            {
+                let (border, check) = selected_cell_marks(cell);
+                painter.rect_stroke(
+                    border,
+                    0.0,
+                    Stroke::new(SELECTED_BORDER, pal.accent),
+                    egui::StrokeKind::Middle,
+                );
+                if let Some(check) = check {
+                    painter.circle_filled(check.center(), SELECTED_CHECK / 2.0, pal.accent);
+                    super::icons::paint(
+                        painter,
+                        check.shrink(2.0),
+                        super::icons::Icon::Check,
+                        pal.on_accent,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -516,7 +572,7 @@ pub fn show(
         &title,
     )
     .widths(360.0, 640.0)
-    .default_size(560.0, 520.0);
+    .default_size(560.0, 560.0);
     let mut out = Vec::new();
     let outcome = modal::show_window(
         ctx,
@@ -542,6 +598,32 @@ mod tests {
 
     fn close(a: Rect, b: Rect) -> bool {
         (a.min - b.min).length() < 1e-3 && (a.max - b.max).length() < 1e-3
+    }
+
+    #[test]
+    fn a_selected_cell_gets_a_2px_border_and_a_12px_corner_check() {
+        let cell = Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(100.0, 60.0));
+        let (border, check) = selected_cell_marks(cell);
+        // The 2 px stroke is centred on `border`, so its outer edge is the cell edge.
+        assert!(close(border.expand(SELECTED_BORDER / 2.0), cell));
+        let check = check.expect("a 100x60 cell holds the check");
+        assert_eq!(check.size(), egui::vec2(12.0, 12.0));
+        assert!((cell.right() - check.right() - 6.0).abs() < 1e-3);
+        assert!((check.top() - cell.top() - 6.0).abs() < 1e-3);
+        assert!(cell.contains_rect(check));
+    }
+
+    #[test]
+    fn a_tiny_selected_cell_keeps_its_border_but_drops_the_check() {
+        let cell = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(18.0, 40.0));
+        let (border, check) = selected_cell_marks(cell);
+        assert!(close(border.expand(SELECTED_BORDER / 2.0), cell));
+        assert!(check.is_none());
+    }
+
+    #[test]
+    fn the_selected_fill_is_the_accent_at_alpha_96() {
+        assert_eq!(fill_color().a(), SELECTED_ALPHA);
     }
 
     #[test]
