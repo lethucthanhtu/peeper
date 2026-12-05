@@ -414,6 +414,7 @@ define_keys! {
     DetectBackendGpu,
     DetectBackendCpu,
     DetectBackendCpuFallback,
+    DetectBackendCpuEco,
     DetectStatusDevice,
     DetectMaxCameras,
     DetectSensitivity,

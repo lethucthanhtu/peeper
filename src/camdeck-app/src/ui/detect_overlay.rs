@@ -488,8 +488,11 @@ impl DetectUi {
     }
 
     /// Offers a decoded frame of camera `id`. Frames of cameras in Off mode, and frames the
-    /// worker is too busy for, are dropped at once.
-    pub fn offer(&mut self, cfg: &DetectionConfig, id: &DeviceId, frame: DecodedFrame) {
+    /// worker is too busy for, are dropped at once. `eco` is the current Eco setting: the hidden
+    /// window offers frames before its first `poll`, and the worker must start on the right
+    /// device then (an Auto worker would load the GPU model first).
+    pub fn offer(&mut self, cfg: &DetectionConfig, eco: bool, id: &DeviceId, frame: DecodedFrame) {
+        self.eco = eco;
         let mode = mode_of(cfg, id);
         if mode == DetectMode::Off || !active(cfg) {
             return;
@@ -894,9 +897,14 @@ pub fn settings_section(
             p.text_muted
         };
         ui.label(
-            egui::RichText::new(status_line(status, saved.device, backend))
-                .font(theme::font(theme::text::CAPTION))
-                .color(color),
+            egui::RichText::new(status_line(
+                status,
+                saved.device,
+                backend,
+                state.settings.eco,
+            ))
+            .font(theme::font(theme::text::CAPTION))
+            .color(color),
         );
     }
     caption(ui, i18n::t(Key::DetectPerCameraHint));
@@ -959,23 +967,29 @@ fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig) {
 }
 
 /// What the loaded model runs on, for the status line. A CPU engine under Auto or GPU means the
-/// GPU did not work.
-pub fn backend_text(device: DetectDevice, backend: Backend) -> &'static str {
+/// GPU did not work, except in Eco mode, which runs Auto on the CPU on purpose.
+pub fn backend_text(device: DetectDevice, backend: Backend, eco: bool) -> &'static str {
     i18n::t(match (backend, device) {
         (Backend::Gpu, _) => Key::DetectBackendGpu,
         (Backend::Cpu, DetectDevice::Cpu) => Key::DetectBackendCpu,
+        (Backend::Cpu, DetectDevice::Auto) if eco => Key::DetectBackendCpuEco,
         (Backend::Cpu, DetectDevice::Auto | DetectDevice::Gpu) => Key::DetectBackendCpuFallback,
     })
 }
 
 /// The status sentence, with the device appended while detection works and the model is loaded.
-pub fn status_line(status: &Status, device: DetectDevice, backend: Option<Backend>) -> String {
+pub fn status_line(
+    status: &Status,
+    device: DetectDevice,
+    backend: Option<Backend>,
+    eco: bool,
+) -> String {
     match backend {
         Some(b) if !status.is_problem() && *status != Status::Off => format!(
             "{} {} {}",
             status.text(),
             i18n::t(Key::DetectStatusDevice),
-            backend_text(device, b)
+            backend_text(device, b, eco)
         ),
         _ => status.text().to_owned(),
     }
@@ -1413,7 +1427,7 @@ mod tests {
         let clock = Clock::default();
         let (mut d, st, id) = motion_ui(&clock);
         let cfg = &st.settings.detection;
-        d.offer(cfg, &id, test_frame());
+        d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 1);
         d.poll(&st);
         assert_eq!(d.status(cfg, 1), Status::Running);
@@ -1439,7 +1453,7 @@ mod tests {
         }
         assert_eq!(d.warnings, 1, "warned once, not once per frame");
         // A new frame is progress again.
-        d.offer(cfg, &id, test_frame());
+        d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 2);
         clock.set(21.0);
         d.poll(&st);
@@ -1453,7 +1467,7 @@ mod tests {
         let clock = Clock::default();
         let (mut d, st, id) = motion_ui(&clock);
         let cfg = &st.settings.detection;
-        d.offer(cfg, &id, test_frame());
+        d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 1);
         d.poll(&st);
         clock.set(300.0);
@@ -1483,7 +1497,7 @@ mod tests {
         d.poll(&st);
         assert!(!d.running(), "the worker was stopped for the new device");
         assert_eq!(d.progress, None);
-        d.offer(&st.settings.detection, &id, test_frame());
+        d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert!(d.running(), "the next frame starts a worker");
         assert_eq!(d.device, DetectDevice::Cpu);
         d.poll(&st);
@@ -1498,7 +1512,7 @@ mod tests {
         let (mut d, mut st, id) = motion_ui(&clock);
         assert_eq!(st.settings.detection.device, DetectDevice::Auto);
         d.poll(&st);
-        d.offer(&st.settings.detection, &id, test_frame());
+        d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert!(d.running());
         assert_eq!(d.device, DetectDevice::Auto, "Eco off: Auto");
         st.settings.eco = true;
@@ -1507,7 +1521,7 @@ mod tests {
             !d.running(),
             "Eco on stops the worker that may hold the GPU"
         );
-        d.offer(&st.settings.detection, &id, test_frame());
+        d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert!(d.running());
         assert_eq!(d.device, DetectDevice::Cpu, "Eco on: the CPU");
         d.poll(&st);
@@ -1520,8 +1534,25 @@ mod tests {
         st.settings.eco = false;
         d.poll(&st);
         assert!(!d.running(), "Eco off restarts for the saved device");
-        d.offer(&st.settings.detection, &id, test_frame());
+        d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert_eq!(d.device, DetectDevice::Auto);
+    }
+
+    /// The hidden Eco window offers frames before its first `poll` (`grid::background`), so a
+    /// fresh `DetectUi` must not start an Auto worker, which loads the GPU model and sets the
+    /// crash marker.
+    #[test]
+    fn an_offer_before_the_first_poll_starts_the_eco_device() {
+        let clock = Clock::default();
+        let (st, id) = state_with(motion(), true);
+        assert_eq!(st.settings.detection.device, DetectDevice::Auto);
+        let mut d = clock.ui();
+        d.offer(&st.settings.detection, true, &id, test_frame());
+        assert!(d.running());
+        assert_eq!(d.device, DetectDevice::Cpu);
+        let mut plain = clock.ui();
+        plain.offer(&st.settings.detection, false, &id, test_frame());
+        assert_eq!(plain.device, DetectDevice::Auto, "Eco off keeps Auto");
     }
 
     /// ADR-0030: a marker left by a crash survives the start and the same setting, and goes when
@@ -1621,7 +1652,7 @@ mod tests {
         assert_eq!(d.backend(), None, "no model yet");
         assert_eq!(DetectUi::default().backend(), None, "no worker");
         // A Motion camera never loads the model.
-        d.offer(&st.settings.detection, &id, test_frame());
+        d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         wait_analysed(&d, 1);
         assert_eq!(d.backend(), None);
     }
@@ -1631,15 +1662,47 @@ mod tests {
         let _restore = RestoreVi;
         i18n::set_lang(i18n::Lang::En);
         use DetectDevice::{Auto, Cpu, Gpu};
-        assert_eq!(backend_text(Auto, Backend::Gpu), "GPU (DirectML)");
-        assert_eq!(backend_text(Gpu, Backend::Gpu), "GPU (DirectML)");
-        assert_eq!(backend_text(Cpu, Backend::Cpu), "CPU");
-        assert_eq!(backend_text(Auto, Backend::Cpu), "CPU (GPU unavailable)");
-        assert_eq!(backend_text(Gpu, Backend::Cpu), "CPU (GPU unavailable)");
+        assert_eq!(backend_text(Auto, Backend::Gpu, false), "GPU (DirectML)");
+        assert_eq!(backend_text(Gpu, Backend::Gpu, false), "GPU (DirectML)");
+        assert_eq!(backend_text(Cpu, Backend::Cpu, false), "CPU");
+        assert_eq!(
+            backend_text(Auto, Backend::Cpu, false),
+            "CPU (GPU unavailable)"
+        );
+        assert_eq!(
+            backend_text(Gpu, Backend::Cpu, false),
+            "CPU (GPU unavailable)"
+        );
         i18n::set_lang(i18n::Lang::Vi);
         assert_eq!(
-            backend_text(Auto, Backend::Cpu),
+            backend_text(Auto, Backend::Cpu, false),
             "CPU (không dùng được GPU)"
+        );
+    }
+
+    /// Eco runs Auto on the CPU on purpose, so the status must not say the GPU is unavailable.
+    #[test]
+    fn eco_says_the_cpu_is_chosen_not_that_the_gpu_failed() {
+        let _restore = RestoreVi;
+        use DetectDevice::{Auto, Cpu, Gpu};
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(backend_text(Auto, Backend::Cpu, true), "CPU (Eco)");
+        let line = status_line(&Status::Running, Auto, Some(Backend::Cpu), true);
+        assert_eq!(
+            line,
+            format!("{} Device: CPU (Eco)", Status::Running.text())
+        );
+        // An explicit choice keeps its own wording, and a GPU engine is always called a GPU.
+        assert_eq!(backend_text(Cpu, Backend::Cpu, true), "CPU");
+        assert_eq!(
+            backend_text(Gpu, Backend::Cpu, true),
+            "CPU (GPU unavailable)"
+        );
+        assert_eq!(backend_text(Auto, Backend::Gpu, true), "GPU (DirectML)");
+        i18n::set_lang(i18n::Lang::Vi);
+        assert_eq!(
+            backend_text(Auto, Backend::Cpu, true),
+            "CPU (chế độ tiết kiệm)"
         );
     }
 
@@ -1647,22 +1710,32 @@ mod tests {
     fn the_status_line_names_the_device_only_while_detection_works() {
         let _restore = RestoreVi;
         i18n::set_lang(i18n::Lang::En);
-        let line = status_line(&Status::Running, DetectDevice::Auto, Some(Backend::Gpu));
+        let line = status_line(
+            &Status::Running,
+            DetectDevice::Auto,
+            Some(Backend::Gpu),
+            false,
+        );
         assert_eq!(
             line,
             format!("{} Device: GPU (DirectML)", Status::Running.text())
         );
         // Without a loaded model, or when something is wrong, it is the plain sentence.
         assert_eq!(
-            status_line(&Status::Running, DetectDevice::Auto, None),
+            status_line(&Status::Running, DetectDevice::Auto, None, false),
             Status::Running.text()
         );
         assert_eq!(
-            status_line(&Status::ModelFailed, DetectDevice::Auto, Some(Backend::Cpu)),
+            status_line(
+                &Status::ModelFailed,
+                DetectDevice::Auto,
+                Some(Backend::Cpu),
+                false
+            ),
             Status::ModelFailed.text()
         );
         assert_eq!(
-            status_line(&Status::Off, DetectDevice::Auto, Some(Backend::Cpu)),
+            status_line(&Status::Off, DetectDevice::Auto, Some(Backend::Cpu), false),
             Status::Off.text()
         );
     }
@@ -1679,7 +1752,7 @@ mod tests {
             d.poll(&st);
         }
         assert_eq!(d.status(cfg, 1), Status::Starting, "no stream yet");
-        d.offer(cfg, &id, test_frame());
+        d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 1);
         assert_eq!(d.status(cfg, 1), Status::Running);
         assert_eq!(d.warnings, 0);
@@ -1782,8 +1855,8 @@ mod tests {
         let clock = Clock::default();
         let mut d = clock.ui();
         d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
-        d.offer(&cfg, &a, test_frame());
-        d.offer(&cfg, &b, test_frame());
+        d.offer(&cfg, false, &a, test_frame());
+        d.offer(&cfg, false, &b, test_frame());
         assert_eq!(d.tile_problem(&cfg, &a), None, "a has the slot");
         assert_eq!(d.tile_problem(&cfg, &b), Some(TileProblem::Limit(1)));
         assert!(TileProblem::Limit(1).text().contains('1'));
