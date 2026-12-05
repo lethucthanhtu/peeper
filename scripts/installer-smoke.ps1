@@ -75,19 +75,39 @@ function Get-BumpedVersion([string]$Version, [int]$By) {
 }
 
 # Copies the MSI to $Path with ProductVersion $Version and new codes; returns the ProductCode.
+# MajorUpgrade bakes the build's version into the Upgrade table (VersionMax of the upgrade row,
+# VersionMin of the downgrade row), so those move too; otherwise a later copy sees an earlier
+# copy as a newer version. They are key columns, so the rows are deleted and inserted again.
+# COM calls are voided so the function returns only the code.
 function New-UpgradeMsi([string]$Path, [string]$Version) {
     Copy-Item -LiteralPath $Msi -Destination $Path -Force
     $db = $msiApi.OpenDatabase($Path, 1)
     $newCode = '{' + [guid]::NewGuid().ToString().ToUpper() + '}'
-    foreach ($set in @(@('ProductCode', $newCode), @('ProductVersion', $Version))) {
-        $view = $db.OpenView("UPDATE ``Property`` SET ``Value`` = '$($set[1])' WHERE ``Property`` = '$($set[0])'")
-        $view.Execute(); $view.Close()
+    function Invoke-Sql([string]$Query, $Params) {
+        $view = $db.OpenView($Query)
+        if ($Params) { [void]$view.Execute($Params) } else { [void]$view.Execute() }
+        $rows = if ($Query -like 'SELECT*') { @(while ($r = $view.Fetch()) { $r }) } else { @() }
+        [void]$view.Close()
         [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+        return , $rows
     }
+    $columns = '`UpgradeCode`, `VersionMin`, `VersionMax`, `Language`, `Attributes`, `Remove`, `ActionProperty`'
+    $upgradeRows = Invoke-Sql "SELECT $columns FROM ``Upgrade``"
+    [void](Invoke-Sql 'DELETE FROM `Upgrade`')
+    foreach ($row in $upgradeRows) {
+        foreach ($field in 2, 3) {
+            if ($row.StringData($field) -eq $script:version) {
+                [void][System.__ComObject].InvokeMember('StringData', 'SetProperty', $null, $row, @($field, $Version))
+            }
+        }
+        [void](Invoke-Sql "INSERT INTO ``Upgrade`` ($columns) VALUES (?, ?, ?, ?, ?, ?, ?)" $row)
+    }
+    [void](Invoke-Sql "UPDATE ``Property`` SET ``Value`` = '$newCode' WHERE ``Property`` = 'ProductCode'")
+    [void](Invoke-Sql "UPDATE ``Property`` SET ``Value`` = '$Version' WHERE ``Property`` = 'ProductVersion'")
     $info = $db.SummaryInformation(1)
     [void][System.__ComObject].InvokeMember('Property', 'SetProperty', $null, $info, @(9, ('{' + [guid]::NewGuid().ToString().ToUpper() + '}')))
-    $info.Persist()
-    $db.Commit()
+    [void]$info.Persist()
+    [void]$db.Commit()
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($info)
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
     return $newCode
