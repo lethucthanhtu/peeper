@@ -866,9 +866,10 @@ fn lenient_preset_areas<'de, D: Deserializer<'de>>(
 ) -> Result<BTreeMap<String, BTreeMap<String, PresetArea>>, D::Error> {
     let raw = BTreeMap::<String, toml::Value>::deserialize(d)?;
     let mut out = BTreeMap::new();
-    for (device, v) in raw {
+    // The device key can hold a camera serial, so the log names the camera by its position.
+    for (camera, (device, v)) in raw.into_iter().enumerate() {
         let Ok(presets) = v.try_into::<BTreeMap<String, toml::Value>>() else {
-            tracing::warn!("preset detection areas ignored: invalid value");
+            tracing::warn!(camera, "preset detection areas ignored: invalid value");
             continue;
         };
         let areas: BTreeMap<String, PresetArea> = presets
@@ -876,11 +877,11 @@ fn lenient_preset_areas<'de, D: Deserializer<'de>>(
             .filter_map(|(preset, v)| match v.try_into::<PresetArea>() {
                 Ok(a) if a.to_area().is_some() => Some((preset, a)),
                 Ok(_) => {
-                    tracing::warn!("preset detection area ignored: invalid grid");
+                    tracing::warn!(camera, preset = %preset, "preset detection area ignored: invalid grid");
                     None
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e.message(), "preset detection area ignored: invalid value");
+                    tracing::warn!(camera, preset = %preset, error = %e.message(), "preset detection area ignored: invalid value");
                     None
                 }
             })
@@ -1470,6 +1471,49 @@ cells = \"01\"
         let a = minimal.preset_areas["lan:6f1c"]["1"].to_area().unwrap();
         assert_eq!(a.zone(), DetectionZone::Motion);
         assert!(a.get(0, 1));
+    }
+
+    #[test]
+    fn a_dropped_preset_area_is_logged_with_its_preset_but_not_the_device_key() {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let w = buf.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || w.clone())
+            .finish();
+        let c: Config = tracing::subscriber::with_default(sub, || {
+            toml::from_str(
+                r#"
+[preset_areas."lan:6f1c"."7"]
+rows = 1
+cols = 2
+cells = "1"
+"#,
+            )
+            .unwrap()
+        });
+        assert!(c.preset_areas.is_empty());
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.matches("ignored").count(), 1, "{log}");
+        assert!(
+            log.contains("preset=7") && log.contains("camera=0"),
+            "{log}"
+        );
+        assert!(
+            !log.contains("6f1c"),
+            "the device key stays out of the log: {log}"
+        );
     }
 
     #[test]

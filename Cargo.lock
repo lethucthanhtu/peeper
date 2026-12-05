@@ -944,6 +944,7 @@ dependencies = [
  "time",
  "toml",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "windows-native-keyring-store",
 ]
