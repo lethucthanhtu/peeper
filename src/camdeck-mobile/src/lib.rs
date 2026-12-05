@@ -9,6 +9,8 @@ pub mod engine;
 pub mod error;
 pub mod live;
 pub mod notifications;
+#[cfg(test)]
+mod test_support;
 pub mod tile;
 pub mod types;
 pub mod vault;

@@ -1204,6 +1204,7 @@ mod tests {
     use camdeck_core::traits::{BoxFuture, DiscoveredDevice};
 
     use super::*;
+    use crate::test_support::{EndSink, poll_until};
     use crate::types::NotificationKind;
     use crate::vault::fake::FakeVault;
 
@@ -1221,13 +1222,9 @@ mod tests {
 
         /// Callbacks arrive on another thread, so poll briefly.
         fn wait_for(&self, pred: impl Fn(&[String]) -> bool) -> bool {
-            for _ in 0..200 {
-                if pred(&self.seen()) {
-                    return true;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            false
+            poll_until(Duration::from_secs(2), Duration::from_millis(10), || {
+                pred(&self.seen())
+            })
         }
     }
 
@@ -1638,7 +1635,10 @@ mod tests {
     fn tls_provider_install_is_idempotent() {
         install_tls_provider();
         install_tls_provider();
-        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        let installed = rustls::crypto::CryptoProvider::get_default()
+            .expect("ring TLS provider should be installed");
+        let ring = rustls::crypto::ring::default_provider();
+        assert_eq!(installed.cipher_suites, ring.cipher_suites);
     }
 
     #[test]
@@ -1656,31 +1656,6 @@ mod tests {
         assert_eq!(model_label(&info(Some("Acme"), Some("Acme C1"))), "Acme C1");
         assert_eq!(model_label(&info(None, Some("C1"))), "C1");
         assert_eq!(model_label(&info(Some(" "), None)), "ONVIF");
-    }
-    #[derive(Default)]
-    struct EndSink {
-        ends: Mutex<Vec<StreamEnd>>,
-    }
-
-    impl VideoSink for EndSink {
-        fn on_format(&self, _format: crate::types::VideoFormat) {}
-        fn on_access_unit(&self, _au: crate::types::AccessUnit) {}
-        fn on_end(&self, reason: StreamEnd) {
-            self.ends.lock().unwrap().push(reason);
-        }
-    }
-
-    impl EndSink {
-        fn wait_end(&self) -> Vec<StreamEnd> {
-            for _ in 0..500 {
-                let ends = self.ends.lock().unwrap().clone();
-                if !ends.is_empty() {
-                    return ends;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Vec::new()
-        }
     }
 
     /// A loopback RTSP server that answers every request with `status`, and the number of
@@ -1732,12 +1707,9 @@ mod tests {
 
     /// Callbacks and stream reports arrive on other threads, so poll briefly.
     fn wait_tile(engine: &Engine, id: &str, want: TileState) {
-        for _ in 0..500 {
-            if tile_of(engine, id) == want {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        poll_until(Duration::from_secs(5), Duration::from_millis(10), || {
+            tile_of(engine, id) == want
+        });
         assert_eq!(tile_of(engine, id), want);
     }
 
@@ -1811,7 +1783,7 @@ mod tests {
             // Already over: stop changes nothing and is harmless twice.
             stream.stop();
             stream.stop();
-            assert_eq!(sink.ends.lock().unwrap().len(), 1);
+            assert_eq!(sink.ends().len(), 1);
         }
     }
 
