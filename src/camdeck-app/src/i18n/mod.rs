@@ -659,6 +659,7 @@ define_keys! {
     ImportColName,
     ImportColSerial,
     ImportColIp,
+    ImportIpLabel,
     ImportIpFoundTip,
     ImportIpInvalid,
     ImportScanning,
@@ -2182,6 +2183,35 @@ pub fn format_clock_hhmm(at: std::time::SystemTime) -> String {
     format!("{:02}:{:02}", dt.hour(), dt.minute())
 }
 
+/// An RFC 3339 timestamp as local `DD/MM/YYYY HH:MM`, the way the rest of the app writes dates.
+/// Text that is not a timestamp comes back unchanged, so nothing is lost.
+pub fn format_local_datetime(rfc3339: &str) -> String {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    format_datetime_at(rfc3339, offset)
+}
+
+/// [`format_local_datetime`] for a given UTC offset.
+pub fn format_datetime_at(rfc3339: &str, offset: time::UtcOffset) -> String {
+    let parsed = time::OffsetDateTime::parse(
+        rfc3339.trim(),
+        &time::format_description::well_known::Rfc3339,
+    );
+    match parsed {
+        Ok(at) => {
+            let at = at.to_offset(offset);
+            format!(
+                "{:02}/{:02}/{} {:02}:{:02}",
+                at.day(),
+                at.month() as u8,
+                at.year(),
+                at.hour(),
+                at.minute()
+            )
+        }
+        Err(_) => rfc3339.to_owned(),
+    }
+}
+
 /// Formats the day group heading for an alarm: `TODAY` / `HÔM NAY`, `YESTERDAY` / `HÔM QUA`,
 /// or `DD/MM/YYYY` for older dates.
 pub fn alarm_day_heading(at: std::time::SystemTime, now: std::time::SystemTime) -> String {
@@ -2606,6 +2636,37 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn a_stored_timestamp_reads_as_local_date_and_time() {
+        let plus7 = time::UtcOffset::from_hms(7, 0, 0).unwrap();
+        // The raw form the import writes, 7 fraction digits and a Z.
+        assert_eq!(
+            format_datetime_at("2026-11-22T10:05:41.1234567Z", plus7),
+            "22/11/2026 17:05"
+        );
+        // The local day can differ from the UTC day.
+        assert_eq!(
+            format_datetime_at("2026-11-22T20:30:00Z", plus7),
+            "23/11/2026 03:30"
+        );
+        assert_eq!(
+            format_datetime_at("2026-11-22T10:00:00+02:00", time::UtcOffset::UTC),
+            "22/11/2026 08:00"
+        );
+        // Not a timestamp: shown as stored.
+        assert_eq!(format_datetime_at("last Tuesday", plus7), "last Tuesday");
+        assert_eq!(format_datetime_at("", plus7), "");
+    }
+
+    #[test]
+    fn the_found_count_names_the_network() {
+        set_lang(Lang::En);
+        assert_eq!(import_found_devices(0), "Found 0 on the network");
+        set_lang(Lang::Vi);
+        assert_eq!(import_found_devices(3), "Tìm thấy 3 trên mạng");
+        set_lang(Lang::En);
+    }
 
     fn placeholders(s: &str) -> BTreeSet<String> {
         let mut out = BTreeSet::new();

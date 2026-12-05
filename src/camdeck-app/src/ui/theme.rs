@@ -1936,6 +1936,16 @@ impl<'a> DialogAction<'a> {
     }
 }
 
+/// The look a footer button gets. A disabled primary is drawn as a neutral secondary: egui only
+/// fades the accent fill, which on a red accent reads as a danger button that cannot be pressed.
+pub fn shown_kind(kind: ButtonKind, enabled: bool) -> ButtonKind {
+    if enabled || kind != ButtonKind::Primary {
+        kind
+    } else {
+        ButtonKind::Secondary
+    }
+}
+
 /// Canonical order for dialog footer buttons: non-primary left (preserving order), primary right.
 pub fn dialog_button_order(kinds: &[ButtonKind]) -> Vec<usize> {
     let mut order: Vec<usize> = kinds
@@ -1998,9 +2008,10 @@ pub fn dialog_actions_with_focus(
         }
         for &idx in &order {
             let act = &actions[idx];
-            let btn = button(act.kind, act.label)
+            let kind = shown_kind(act.kind, act.enabled);
+            let btn = button(kind, act.label)
                 .min_size(egui::vec2(size::DIALOG_BUTTON_MIN_W, size::DIALOG_BUTTON_H));
-            let mut resp = add_kind(ui, act.kind, btn, act.enabled);
+            let mut resp = add_kind(ui, kind, btn, act.enabled);
             if let Some(tip) = act.disabled_tip {
                 resp = resp.on_disabled_hover_text(tip);
             }
@@ -2471,6 +2482,15 @@ mod tests {
         assert_eq!(ctx.theme(), egui::Theme::Dark);
         assert_eq!(palette().bg_app, DARK.bg_app);
         assert_eq!(ctx.global_style().visuals.panel_fill, DARK.bg_app);
+    }
+
+    #[test]
+    fn a_disabled_primary_is_drawn_neutral() {
+        assert_eq!(shown_kind(ButtonKind::Primary, true), ButtonKind::Primary);
+        assert_eq!(shown_kind(ButtonKind::Primary, false), ButtonKind::Secondary);
+        for k in [ButtonKind::Secondary, ButtonKind::Ghost, ButtonKind::Danger] {
+            assert_eq!(shown_kind(k, false), k);
+        }
     }
 
     #[test]
