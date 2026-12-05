@@ -166,8 +166,9 @@ pub struct DetectionConfig {
     pub device: DetectDevice,
     /// How many cameras are analysed at once, within [`DetectionConfig::MAX_CAMERAS`].
     pub max_cameras: u8,
-    /// Frames analysed per second per camera, within [`DetectionConfig::FPS`]. The Settings page offers the three
-    /// [`DetectSpeed`] pairs; other values (a hand-edited file) are kept and shown as custom.
+    /// Frames analysed per second per camera, within [`DetectionConfig::FPS`]. The Settings
+    /// page offers the three [`DetectSpeed`] pairs; other values (a hand-edited file) are kept
+    /// and shown as custom.
     pub fps: f32,
     /// Frames analysed per second across all cameras, within [`DetectionConfig::BUDGET_FPS`].
     pub budget_fps: f32,

@@ -1183,7 +1183,7 @@ impl Runner {
         let session = match opened {
             Ok(s) => s,
             Err(e) => {
-                // T10: while the provider is down an open error is a provider outage.
+                // While the provider is down an open error is a provider outage.
                 return Err(Some(if Level::of(&self.health.borrow()) == Level::Up {
                     Event::OpenErr(e)
                 } else {

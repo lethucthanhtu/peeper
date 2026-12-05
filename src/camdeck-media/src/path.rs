@@ -21,7 +21,7 @@ pub enum DecodePath {
     Cpu,
 }
 
-/// Read-only per-tile view that the runner (T17) publishes and the UI draws.
+/// Read-only per-tile view that the runner publishes and the UI draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TileView {
     pub state: StateKind,

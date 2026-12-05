@@ -32,8 +32,9 @@ pub fn next_interval(current: Duration, had_new_alarms: bool) -> Duration {
 }
 
 /// Maps an Imou alarm type (`humanDetect`, `videoMotion`, `crossLine`, …) to the wire
-/// `EventKind` string through the brand-agnostic text hints. Empty means plain motion; anything unrecognised keeps its raw spelling so the
-/// core shows a generic alert with the code instead of dropping it.
+/// `EventKind` string through the brand-agnostic text hints. Empty means plain motion;
+/// anything unrecognised keeps its raw spelling so the core shows a generic alert with the
+/// code instead of dropping it.
 #[must_use]
 pub fn classify_kind(raw: &str) -> String {
     let raw = raw.trim();
@@ -84,7 +85,8 @@ impl AlarmBook {
         }
     }
 
-    /// Ingests fresh alarms, returning previously unseen alarms in chronological order (oldest first).
+    /// Ingests fresh alarms, returning previously unseen alarms in chronological order
+    /// (oldest first).
     pub fn ingest(&mut self, account_id: &str, alarms: Vec<CloudAlarm>) -> Vec<AlarmRecord> {
         let mut fresh = Vec::new();
 

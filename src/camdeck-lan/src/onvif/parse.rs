@@ -440,8 +440,8 @@ pub fn parse_stream_uri(xml: &[u8]) -> Result<(RtspUrl, Option<String>), Error> 
     Ok((RtspUrl::parse(url.as_str())?, user))
 }
 
-/// A PTZ preset as reported by the device. Local stand-in for `camdeck_core::Preset` (T5),
-/// which is not on main yet; T14 maps it one to one.
+/// A PTZ preset as reported by the device. `OnvifClient::get_presets` maps it one to
+/// one to `camdeck_core::traits::Preset`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PtzPreset {
     pub id: PresetId,
@@ -527,8 +527,8 @@ pub fn parse_fault(xml: &[u8]) -> Option<Error> {
     })
 }
 
-/// Validates a service address. HTTPS is not supported in v1, so it maps to the same
-/// `NotSupported { Live }` T14 uses; the UI shows the "use HTTP" hint for it.
+/// Validates a service address. HTTPS is not supported in v1, so it maps to
+/// `NotSupported { Live }`; the UI shows the "use HTTP" hint for it.
 pub fn check_xaddr(xaddr: &str) -> Result<Url, Error> {
     let url = Url::parse(xaddr.trim())
         .map_err(|_| Error::Protocol("service address is invalid".into()))?;

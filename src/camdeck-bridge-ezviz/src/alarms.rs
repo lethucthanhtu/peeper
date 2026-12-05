@@ -33,7 +33,8 @@ pub const MAX_HISTORY_PAGES: usize = 10;
 /// Most alarms one `events.list` range query returns, whatever `limit` asks (ADR-0037).
 pub const MAX_RANGE_ALARMS: usize = 500;
 /// Most `unifiedmsg/list` pages one range query reads: about 360 alarms of one account's
-/// day at [`PAGE_SIZE`](crate::api::PAGE_SIZE), so a busy day is cut short instead of hammering the cloud.
+/// day at [`PAGE_SIZE`](crate::api::PAGE_SIZE), so a busy day is cut short instead of
+/// hammering the cloud.
 pub const MAX_RANGE_PAGES: usize = 12;
 /// Most local days one range query reads (a day, plus the neighbour a UTC offset can touch).
 pub const MAX_RANGE_DAYS: usize = 3;

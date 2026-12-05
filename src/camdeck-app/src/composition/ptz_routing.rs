@@ -110,16 +110,6 @@ pub struct PlaybackCandidate {
     pub playback: bool,
 }
 
-/// Where playback for a camera goes.
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlaybackRoute {
-    /// The device itself supports playback.
-    Own,
-    /// A matching cloud twin provides playback for this LAN camera.
-    Cloud(DeviceId),
-}
-
 /// The first cloud device with playback whose serial matches `serial`.
 pub fn match_cloud_playback_by_serial(
     serial: &str,
@@ -134,22 +124,6 @@ pub fn match_cloud_playback_by_serial(
                     .is_some_and(|s| serials_match(s, serial))
         })
         .map(|c| c.id.clone())
-}
-
-/// The camera's own device when it supports playback, else the matching cloud twin by
-/// serial, else `None` (unsupported).
-#[cfg(test)]
-pub fn playback_route(
-    own_playback: bool,
-    lan_serial: Option<&str>,
-    cloud: &[PlaybackCandidate],
-) -> Option<PlaybackRoute> {
-    if own_playback {
-        return Some(PlaybackRoute::Own);
-    }
-    lan_serial
-        .and_then(|s| match_cloud_playback_by_serial(s, cloud))
-        .map(PlaybackRoute::Cloud)
 }
 
 /// The device each moving tile is pinned to, with the time of its last move.
@@ -196,6 +170,30 @@ mod tests {
     use camdeck_core::traits::PtzVelocity;
 
     use super::*;
+
+    /// Where playback for a camera goes.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum PlaybackRoute {
+        /// The device itself supports playback.
+        Own,
+        /// A matching cloud twin provides playback for this LAN camera.
+        Cloud(DeviceId),
+    }
+
+    /// The camera's own device when it supports playback, else the matching cloud twin by
+    /// serial, else `None` (unsupported).
+    fn playback_route(
+        own_playback: bool,
+        lan_serial: Option<&str>,
+        cloud: &[PlaybackCandidate],
+    ) -> Option<PlaybackRoute> {
+        if own_playback {
+            return Some(PlaybackRoute::Own);
+        }
+        lan_serial
+            .and_then(|s| match_cloud_playback_by_serial(s, cloud))
+            .map(PlaybackRoute::Cloud)
+    }
 
     fn candidate(vendor: &str, serial: Option<&str>, ptz: bool) -> CloudCandidate {
         CloudCandidate {

@@ -15,7 +15,7 @@ dbg_macro = "warn"
 todo = "warn"
 undocumented_unsafe_blocks = "warn"
 
-# Task 1 pre-declares the dependencies that T20a-T23 fill in; drop this once they land.
+# Some dependencies are declared before the code that uses them.
 [lints.cargo]
 unused_dependencies = "allow"
 
@@ -91,6 +91,6 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true
 
-# Pre-declared by Task 1 like lints.cargo above; drop once the code uses them.
+# Declared ahead of use, like lints.cargo above.
 [package.metadata.cargo-machete]
 ignored = ["hex", "sha2"]

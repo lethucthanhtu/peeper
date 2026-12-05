@@ -1,8 +1,7 @@
 //! FFmpeg n9.0.2 DLLs are delay-loaded so the app can start and show "Thiếu FFmpeg"
 //! when they are missing. avformat-63.dll is linked for local recording (MP4 remux only;
 //! retina still demuxes); swresample-7.dll is loaded by avcodec-63.dll, so packaging ships
-//! all five next to peeper.exe
-//! (T16 ffmpeg_check).
+//! all five next to peeper.exe (see `ffmpeg_check`).
 //!
 //! The flags apply to bins only, not test binaries, because test runs have FFmpeg on PATH.
 //!
@@ -24,7 +23,7 @@ fn main() {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
         }
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
-        // LNK4199 "no imports found" until the bin calls into FFmpeg (T16).
+        // LNK4199 "no imports found" for DLLs the bin does not call into directly.
         println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
         embed_icon_and_version();
     }

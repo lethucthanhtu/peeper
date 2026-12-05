@@ -1,7 +1,7 @@
 //! Tile session state machine (arch section 4.9) with reconnect backoff (4.5).
 //!
 //! [`Machine::next`] is a pure transition function: it never reads the clock and never does
-//! I/O. The runner (T17) feeds it events with the current time and a random number for
+//! I/O. The runner feeds it events with the current time and a random number for
 //! jitter, and executes the returned [`Action`]s.
 
 use std::time::{Duration, Instant};
@@ -19,7 +19,9 @@ pub const HEALTHY_RESET: Duration = Duration::from_secs(60);
 pub const REFRESH_LEAD: Duration = Duration::from_secs(30);
 /// A make-before-break refresh that shows no first frame within this time is abandoned.
 pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
+/// A tile hidden for this long pauses its stream.
 pub const HIDDEN_PAUSE: Duration = Duration::from_secs(10);
+/// Retry interval while the secret store is unavailable.
 pub const SECRET_RETRY: Duration = Duration::from_secs(60);
 /// Consecutive invalid-data decode errors before the Image Encryption hint.
 pub const INVALID_DATA_HINT: u32 = 5;

@@ -792,7 +792,7 @@ mod tests {
         assert_eq!(c.spec.rtsp_port, 554);
     }
 
-    /// Regression (T24): the UI thread is not a tokio thread, and `DeviceManager::new` needs
+    /// Regression: the UI thread is not a tokio thread, and `DeviceManager::new` needs
     /// a runtime context. Without a D3D11 device the manager falls back to the CPU path
     /// instead of failing, so this runs on any machine.
     #[test]
