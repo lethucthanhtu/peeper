@@ -622,7 +622,7 @@ fn encrypt_jpeg_with_key(key: &str) -> Vec<u8> {
     data.extend(std::iter::repeat_n(pad as u8, pad));
     let mut out = b"hikencodepicture".to_vec();
     out.extend(md5_hex(md5_hex(key.as_bytes()).as_bytes()).as_bytes());
-    let mut prev: [u8; 16] = *b"01234567        ";
+    let mut prev: [u8; 16] = *b"01234567\0\0\0\0\0\0\0\0";
     for chunk in data.as_chunks::<16>().0 {
         let mut block = GenericArray::clone_from_slice(chunk);
         for (b, p) in block.iter_mut().zip(prev.iter()) {

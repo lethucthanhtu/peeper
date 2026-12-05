@@ -221,11 +221,11 @@ async fn wrong_password_reprompts_step_one() {
     assert_eq!(again["error"], "Sai tài khoản hoặc mật khẩu");
     assert_eq!(field_names(&again), ["account", "password", "region"]);
 
-    // The same loginId still works with the right password.
+    // The failed attempt did not consume the sign-in.
     let done = c.submit(&first["loginId"], good_password()).await;
     assert_eq!(done["step"], "complete");
 
-    // A finished sign-in is gone.
+    // Completing a sign-in consumes it.
     let gone = c
         .call(
             m::LOGIN_SUBMIT,

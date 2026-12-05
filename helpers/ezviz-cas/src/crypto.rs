@@ -100,55 +100,6 @@ fn h264_plausible(b: u8) -> bool {
     b & 0x80 == 0 && (1..=23).contains(&(b & 0x1f))
 }
 
-fn h264_score(t: u8) -> u32 {
-    match t {
-        1 | 5 | 7 | 8 => 4,
-        2..=4 => 2,
-        _ => 1,
-    }
-}
-
-fn hevc_score(t: u8) -> u32 {
-    match t {
-        32..=34 => 4,
-        0..=31 => 2,
-        _ => 1,
-    }
-}
-
-/// Header-mode evidence, accumulated over access units (port of pyEzvizApi
-/// `detect_hikvision_ps_video_nalu_header_size`, Apache-2.0).
-#[derive(Default, Debug, Clone, Copy)]
-pub struct ModeScores {
-    hevc: u32,
-    hevc_enc: u32,
-    h264_clear: u32,
-    h264_enc: u32,
-}
-
-impl ModeScores {
-    pub fn total(&self) -> u32 {
-        self.hevc + self.hevc_enc + self.h264_clear + self.h264_enc
-    }
-
-    pub fn decide(&self) -> Option<HeaderMode> {
-        let s = self;
-        if s.total() == 0 {
-            return None;
-        }
-        if s.hevc_enc > s.hevc && s.hevc_enc >= s.h264_enc && s.hevc_enc >= s.h264_clear {
-            return Some(HeaderMode::Encrypted);
-        }
-        if s.h264_enc > s.hevc && s.h264_enc > s.h264_clear {
-            return Some(HeaderMode::Encrypted);
-        }
-        if s.h264_clear > s.hevc {
-            return Some(HeaderMode::H264Clear);
-        }
-        Some(HeaderMode::H265Clear)
-    }
-}
-
 impl StreamKey {
     fn dec16(&self, b: &[u8]) -> [u8; 16] {
         let mut x = [0u8; 16];
@@ -156,28 +107,6 @@ impl StreamKey {
         self.cipher
             .decrypt_block(GenericArray::from_mut_slice(&mut x));
         x
-    }
-
-    /// Adds header-mode evidence from one video access unit.
-    pub fn score_au(&self, au: &[u8], s: &mut ModeScores) {
-        for (p, l) in start_codes(au) {
-            let h = p + l;
-            if h + 1 < au.len() && hevc_plausible(&au[h..h + 2]) {
-                s.hevc += hevc_score((au[h] >> 1) & 0x3f);
-            }
-            if h < au.len() && h264_plausible(au[h]) {
-                s.h264_clear += h264_score(au[h] & 0x1f);
-            }
-            if h + 16 <= au.len() {
-                let d = self.dec16(&au[h..]);
-                if hevc_plausible(&d[..2]) {
-                    s.hevc_enc += hevc_score((d[0] >> 1) & 0x3f);
-                }
-                if h264_plausible(d[0]) {
-                    s.h264_enc += h264_score(d[0] & 0x1f);
-                }
-            }
-        }
     }
 
     /// Start codes that can be real NAL boundaries (ciphertext can contain `00 00 01`).
@@ -261,47 +190,6 @@ impl StreamKey {
     }
 }
 
-/// Stateful video decryptor: detects the header mode from the first access units that carry
-/// enough evidence, then keeps it.
-pub struct VideoDecryptor {
-    key: StreamKey,
-    scores: ModeScores,
-    mode: Option<HeaderMode>,
-}
-
-impl VideoDecryptor {
-    pub fn new(key: StreamKey, mode: Option<HeaderMode>) -> Self {
-        Self {
-            key,
-            scores: ModeScores::default(),
-            mode,
-        }
-    }
-
-    pub fn mode(&self) -> Option<HeaderMode> {
-        self.mode
-    }
-
-    pub fn video(&mut self, au: &mut [u8]) {
-        if self.mode.is_none() {
-            self.key.score_au(au, &mut self.scores);
-            // A keyframe AU (parameter sets + IRAP) scores at least 8 in every mode.
-            if self.scores.total() >= 8 {
-                self.mode = self.scores.decide();
-            }
-        }
-        let mode = self
-            .mode
-            .or_else(|| self.scores.decide())
-            .unwrap_or(HeaderMode::H265Clear);
-        self.key.decrypt_video_au(au, mode);
-    }
-
-    pub fn aac(&self, au: &mut [u8]) {
-        self.key.decrypt_aac_au(au);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn hevc_clear_header_roundtrip_and_detection() {
+    fn hevc_clear_header_roundtrip() {
         let k = key();
         let plain = hevc_au();
         let mut enc = plain.clone();
@@ -385,31 +273,23 @@ mod tests {
             plain[plain.len() - 100..],
             "tail past 4096 is clear"
         );
-        let mut s = ModeScores::default();
-        k.score_au(&enc, &mut s);
-        assert_eq!(s.decide(), Some(HeaderMode::H265Clear));
         assert_eq!(
             start_codes(&enc).len(),
             start_codes(&plain).len(),
             "fixture has no fake start code"
         );
-        let mut d = VideoDecryptor::new(key(), None);
-        let mut x = enc.clone();
-        d.video(&mut x);
-        assert_eq!(d.mode(), Some(HeaderMode::H265Clear));
+        let mut x = enc;
+        k.decrypt_video_au(&mut x, HeaderMode::H265Clear);
         assert_eq!(x, plain);
     }
 
     #[test]
-    fn h264_encrypted_header_roundtrip_and_detection() {
+    fn h264_encrypted_header_roundtrip() {
         let k = key();
         let plain = h264_au();
         let mut enc = plain.clone();
         k.encrypt_video_au(&mut enc, HeaderMode::Encrypted);
         assert_ne!(enc[4], plain[4], "header byte is encrypted");
-        let mut s = ModeScores::default();
-        k.score_au(&enc, &mut s);
-        assert_eq!(s.decide(), Some(HeaderMode::Encrypted));
         let mut x = enc.clone();
         k.decrypt_video_au(&mut x, HeaderMode::Encrypted);
         assert_eq!(x, plain);
@@ -421,9 +301,6 @@ mod tests {
         let plain = h264_au();
         let mut enc = plain.clone();
         k.encrypt_video_au(&mut enc, HeaderMode::H264Clear);
-        let mut s = ModeScores::default();
-        k.score_au(&enc, &mut s);
-        assert_eq!(s.decide(), Some(HeaderMode::H264Clear));
         let mut x = enc;
         k.decrypt_video_au(&mut x, HeaderMode::H264Clear);
         assert_eq!(x, plain);

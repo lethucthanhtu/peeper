@@ -1106,10 +1106,6 @@ impl StreamManager {
     /// Stops every session and waits for its helper (shutdown, stdin EOF).
     pub async fn stop_all(&self) {
         let all: Vec<Running> = lock(&self.live).drain().map(|(_, r)| r).collect();
-        for r in &all {
-            // Ask them all first so the helpers die in parallel.
-            let _ = r.stop.is_closed();
-        }
         let mut waits = Vec::with_capacity(all.len());
         for r in all {
             waits.push(tokio::spawn(r.shutdown()));

@@ -1,5 +1,5 @@
 //! libCASClient loaded in place from `<studio>\hplugin\netstream`. Only the calls whose ABI is
-//! verified live are bound here; struct-carrying calls live in [`crate::casabi`].
+//! verified live are bound here.
 //!
 //! Never bound, by policy: `PtzCtrl`, `PtzPresetCtrl`, `FormatDisk`, `DevUpgrade`,
 //! `DevDefence`, `DisplayCtrl` and every other call that moves a camera or changes a device.

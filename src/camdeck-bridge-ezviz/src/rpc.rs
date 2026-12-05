@@ -39,8 +39,8 @@ use crate::ptz::{PtzController, clamp_timeout, plan};
 use crate::session::{Accounts, Notify, default_before, rpc_err};
 use crate::stream::{HelperCmd, StreamManager};
 
-/// The newest protocol version this bridge speaks. 1.1 adds the `audio` capability; a core
-/// that offers only 1.0 is answered with 1.0 and ignores the extra field.
+/// The newest protocol version this bridge speaks (1.3: adds the `detectionArea` setting). A core
+/// that offers only an older version is answered with the newest version both sides know.
 pub const PROTOCOL_VERSION: &str = "1.3";
 /// The only login flow this bridge offers.
 const LOGIN_FLOW: &str = "user_input";

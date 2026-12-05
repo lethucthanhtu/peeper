@@ -382,10 +382,8 @@ impl Controls {
             }
             SettingKey::DetectionArea => area_result(&motion_area(accounts, serial).await?),
             SettingKey::DefenceMode => {
-                // Defence mode is not readable from device-level APIs; it's group-based
-                // Return the last set value or default to Off
-                let _latched = self.latched(serial);
-                Ok(switch_result(key, false)) // Placeholder; actual state comes from group
+                // Not readable from device-level APIs (group based), so it always reads Off.
+                Ok(switch_result(key, false))
             }
             _ => Err(not_supported("setting")),
         }

@@ -127,8 +127,6 @@ pub fn request(
     }
 }
 
-pub use crate::urlenc::{enc, form};
-
 /// The real transport for [`crate::cloud::Cloud`].
 pub struct WinHttp;
 

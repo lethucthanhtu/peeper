@@ -38,7 +38,7 @@ use crate::api::{
     ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudPreset, LoginOutcome, LoginRequest,
     PtzAction, PtzDirection, Session, account_id_for, mask_account,
 };
-use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id, serial_of};
+use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, serial_of};
 use crate::log::log;
 use crate::ptz::PtzSink;
 
@@ -1154,11 +1154,6 @@ fn complete(login_id: &str, account: &str, session: &Session) -> LoginStep {
         display_name: Some(mask_account(account)),
         credentials: session.to_credentials(),
     }
-}
-
-/// The device id of a serial, for callers that only have the cloud view.
-pub fn wire_id(serial: &str) -> String {
-    device_id(serial)
 }
 
 #[cfg(test)]
