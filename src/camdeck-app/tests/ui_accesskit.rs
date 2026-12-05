@@ -85,9 +85,8 @@ fn accepted_folder(name: &str) -> String {
         .ok()
         .and_then(|v| v.bytes().next())
         .map(|b| b.to_ascii_uppercase());
-    let drive = (b'D'..=b'Z')
-        .find(|d| Some(*d) != system)
-        .expect("a non-system drive letter");
+    // At most one of D: and E: is the system drive.
+    let drive = if system == Some(b'D') { b'E' } else { b'D' };
     format!(r"{}:\{name}", drive as char)
 }
 
