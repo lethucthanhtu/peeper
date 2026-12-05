@@ -1142,11 +1142,19 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg
 
 /// Banners as toasts (blueprint 6.6, [`toast`]), at the bottom centre. A banner that the
 /// user closed, or that timed out, is removed from the state with `Msg::DismissBanner`.
+/// Banners that need the user stay until closed (WCAG 2.2.1): warnings and errors by their kind,
+/// and the update banners, see [`banner_stays`].
 fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) -> Vec<Msg> {
-    let banners: Vec<(toast::ToastKind, &str)> = state
+    let banners: Vec<(toast::ToastKind, &str, bool)> = state
         .banners
         .iter()
-        .map(|b| (toast_kind(b.kind), b.text.as_str()))
+        .map(|b| {
+            (
+                toast_kind(b.kind),
+                b.text.as_str(),
+                banner_stays(state, &b.text),
+            )
+        })
         .collect();
     let gone = host.show(ctx, &banners);
     let mut indexes: Vec<usize> = gone
@@ -1162,6 +1170,20 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
     indexes.sort_unstable_by(|a, b| b.cmp(a));
     indexes.dedup();
     indexes.into_iter().map(Msg::DismissBanner).collect()
+}
+
+/// `true` for an info banner that asks the user to act: "update available" and "update ready to
+/// install" for the release the updater holds. They must not go away on a timer.
+fn banner_stays(state: &AppState, text: &str) -> bool {
+    use crate::state::UpdateStatus;
+    let release = match &state.update {
+        UpdateStatus::Available(r)
+        | UpdateStatus::Downloading { release: r, .. }
+        | UpdateStatus::Ready(r, _) => r,
+        _ => return false,
+    };
+    let version = release.version.to_string();
+    text == i18n::update_banner(&version) || text == i18n::update_ready(&version)
 }
 
 fn toast_kind(kind: BannerKind) -> toast::ToastKind {
@@ -1840,6 +1862,62 @@ mod tests {
         // Only the success banner (index 0) timed out; the error waits for the user.
         assert_eq!(dismissed.len(), 1);
         assert!(matches!(dismissed[0], Msg::DismissBanner(0)));
+    }
+
+    #[test]
+    fn banners_that_need_the_user_do_not_time_out_and_only_plain_ones_do() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(
+            &data_dir,
+            &camdeck_config::model::Config::default(),
+            GridLayout::default(),
+        );
+        let asset = |name: &str| crate::update::Asset {
+            name: name.to_owned(),
+            url: format!("https://example.invalid/{name}"),
+            size: 10,
+        };
+        state.update = crate::state::UpdateStatus::Available(crate::update::Release {
+            version: crate::update::Version::parse("9.9.9").unwrap().0,
+            notes: String::new(),
+            page_url: "https://example.invalid/".to_owned(),
+            msi: asset("a.msi"),
+            sha256: asset("a.msi.sha256"),
+        });
+        for (kind, text) in [
+            (BannerKind::Info, i18n::update_banner("9.9.9")),
+            (BannerKind::Success, "Snapshot saved".to_owned()),
+            (BannerKind::Warning, "Settings were not saved".to_owned()),
+            (BannerKind::Info, "Plain info".to_owned()),
+        ] {
+            state.banners.push(crate::state::Banner { kind, text });
+        }
+        let mut host = toast::ToastHost::default();
+        let mut dismissed = Vec::new();
+        for n in 0..60 {
+            let input = egui::RawInput {
+                time: Some(f64::from(n)),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                dismissed.extend(toasts(ui.ctx(), &state, &mut host));
+            });
+            out.textures_delta.clear();
+        }
+        // Only the success (1) and the plain info (3) ran out; the update banner and the warning
+        // wait for the user. (The state here never drops them, so they come back and run out
+        // again; only which ones matters.)
+        let gone: std::collections::BTreeSet<usize> = dismissed
+            .iter()
+            .map(|m| match m {
+                Msg::DismissBanner(i) => *i,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(gone.into_iter().collect::<Vec<_>>(), [1, 3]);
     }
     #[test]
     fn submit_verify_code_trims_and_clears_buffer() {
