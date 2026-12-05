@@ -669,17 +669,17 @@ mod tests {
         assert_eq!(out, vec![AreaMsg::Fill(true)]);
     }
 
-    /// Draws the editor picture for `frames` frames; `keys_on` is the frame that gets `keys`.
-    /// Returns the messages, the accessibility node of the picture (role, label, toggled).
+    /// Accessibility node of the picture: role, label, toggled.
+    type PictureNode = (egui::Role, String, Option<egui::accesskit::Toggled>);
+
+    /// Draws the editor picture for a few frames; `keys_on` is the frame that gets `keys`.
+    /// Returns the messages and the accessibility node of the picture.
     fn drive_canvas(
         area: &DetectionArea,
         editable: bool,
         keys: &[egui::Key],
         keys_on: usize,
-    ) -> (
-        Vec<AreaMsg>,
-        Option<(egui::Role, String, Option<egui::accesskit::Toggled>)>,
-    ) {
+    ) -> (Vec<AreaMsg>, Option<PictureNode>) {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         ctx.enable_accesskit();
