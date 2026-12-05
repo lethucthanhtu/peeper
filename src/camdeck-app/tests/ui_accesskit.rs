@@ -77,6 +77,29 @@ fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
     assert_eq!(i18n::current(), Lang::Vi);
 }
 
+/// A folder path that the settings accept: absolute and on a drive that is neither C: nor
+/// `%SystemDrive%`. The check is pure path logic and nothing is created there, so the drive
+/// does not need to exist on the test machine.
+fn accepted_folder(name: &str) -> String {
+    let system = std::env::var("SystemDrive")
+        .ok()
+        .and_then(|v| v.bytes().next())
+        .map(|b| b.to_ascii_uppercase());
+    let drive = (b'D'..=b'Z')
+        .find(|d| Some(*d) != system)
+        .expect("a non-system drive letter");
+    format!(r"{}:\{name}", drive as char)
+}
+
+#[test]
+fn the_accepted_test_folder_is_never_on_the_system_drive() {
+    let path = accepted_folder("CustomSnaps");
+    assert!(
+        camdeck_app::ui::settings::accept_dir(Path::new(&path)).is_ok(),
+        "{path}"
+    );
+}
+
 fn test_data_dir(root: &Path) -> DataDir {
     DataDir::resolve(Some(root.join("data").into()), root)
 }
@@ -483,11 +506,12 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     );
 
     // 4. Edit the snapshots folder field via its labelled TextInput and click Apply.
+    let custom_snaps = accepted_folder("CustomSnaps");
     let snaps_label = i18n::t(Key::SettingsSnapshotsDir);
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
-        input.set_text_value_accesskit(r"E:\CustomSnaps");
+        input.set_text_value_accesskit(&custom_snaps);
     }
     harness.run();
     let apply_buttons: Vec<_> = harness
@@ -498,7 +522,7 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(
         harness.state().state.settings.snapshot_dir,
-        Some(PathBuf::from(r"E:\CustomSnaps"))
+        Some(PathBuf::from(&custom_snaps))
     );
 
     // 5. Reset snapshots folder back to default.
@@ -509,7 +533,9 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
 
-    // 6. Entering a path on C: is rejected with an accessible error message and leaves state unchanged.
+    // 6. Entering a path on C: is rejected with an accessible error message and leaves state
+    // unchanged. C: is rejected on every machine (whatever `%SystemDrive%` says), and the check
+    // never touches the disk, so this literal needs no particular drive layout.
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
