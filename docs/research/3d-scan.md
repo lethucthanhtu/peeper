@@ -11,7 +11,7 @@ A garden has several cameras (some fixed, some PTZ). The owner wants Peeper to c
 - **PTZ traits & providers (`src/camdeck-core/src/caps.rs`, `src/camdeck-core/src/traits.rs`, `src/camdeck-lan/src/onvif/ptz.rs`, `src/camdeck-lan/src/onvif/soap.rs`):** `PtzCaps` already reserves `absolute: bool` and `relative: bool`, but the `Ptz` trait only implements `continuous_move`, `stop`, `presets`, `goto_preset`, `set_preset`, `remove_preset`, and `point(x, y)` (cloud tap-to-point). **No `AbsoluteMove`, `RelativeMove`, or `GetStatus` (pan/tilt/zoom telemetry) exist** in `camdeck-core`, `camdeck-lan`, or the bridges (`src/camdeck-bridge-ezviz/src/ptz.rs`, `src/camdeck-bridge-imou/src/ptz.rs`).
 - **Snapshot & frame capture (`src/camdeck-media/src/snapshot.rs`, `src/camdeck-media/src/runner.rs`):** Peeper already captures full-resolution JPEGs (ONVIF `GetSnapshotUri` with decoded-frame fallback) and raw decoded BGRA frames.
 - **Local ML runtime (`src/camdeck-app/src/detect/model.rs`, `winml.rs`, `sentinel.rs`, `docs/adr/0030-gpu-detection.md`):** Runs ONNX models via `tract-onnx` (CPU) and WinML/DirectML (GPU) with crash-marker protection.
-- **PTZ safety primitives (`src/camdeck-app/src/preset_schedule.rs`, `src/camdeck-app/src/mcp.rs`, `src/camdeck-bridge-ezviz/src/ptz.rs`):** Already enforce bounded move durations, `stop_all()` on shutdown, and a 5-minute `MANUAL_HOLD_SECS` guard whenever the user moves a camera by hand.
+- **PTZ safety primitives (`src/camdeck-app/src/preset_schedule.rs`, `src/camdeck-app/src/mcp.rs`, `src/camdeck-bridge-ezviz/src/ptz.rs`):** Already enforce bounded move durations, `stop_all()` on shutdown, and a manual-move hold in `PresetScheduler` (a manual move keeps that camera where the user put it until its next scheduled transition) whenever the user moves a camera by hand.
 - **Resource & crate boundaries (`docs/architecture.md` §2, §4.6, `docs/adr/0005-decode-render-path.md`):** `camdeck.exe` enforces a 125 MB RAM cap and bans `wgpu` inside the desktop app. Any 3D reconstruction engine must run as an **on-demand out-of-process worker/sidecar**, never inside the always-on viewer.
 
 ## 3. Core Geometric Reality & PTZ Calibration
@@ -45,7 +45,7 @@ Before comparing algorithms, one fundamental constraint shapes everything:
 ### Hard Safety Limits on Camera Movement
 - **Explicit user start only:** Never run autonomous scanning in the background or on a schedule in v1.
 - **Hard budgets:** Cap moves per camera (e.g., max 15 moves/camera, 40 total), max wall-clock time (5 min), and minimum dwell/cooldown (3 s between moves) to prevent gear/motor overheating.
-- **Mandatory user priority:** Hook into `PresetScheduler`'s `MANUAL_HOLD_SECS` signal—any manual PTZ input, gamepad move, or MCP PTZ call **immediately aborts** the scan and releases control.
+- **Mandatory user priority:** Hook into `PresetScheduler::note_manual` signal—any manual PTZ input, gamepad move, or MCP PTZ call **immediately aborts** the scan and releases control.
 - **Guaranteed park & `stop_all`:** Record starting preset/home before scanning; return cameras to their home preset on completion, cancel, error, or crash recovery.
 - **Alert suppression:** Pause local motion detection (`MotionDetector::reset`) and tag scan window in Notification Centre so deliberate camera sweeps do not flood alerts.
 

@@ -20,7 +20,7 @@ Product context was inferred from the brief and the repo docs (`docs/design/*`).
 2. State is never colour only. Live, connecting, waking, failed and alarm each have an icon, a word and a dot. This matters most for amber (looks like the warning colour) and coral (looks like the danger red).
 3. Notification pictures. The picture opens the lightbox, the rest of the card opens playback (two buttons also exist for keyboard and gamepad). Lightbox: Esc closes, arrows go to the previous or next picture.
 4. Waking is a first-class tile state for battery cameras (moon icon, progress bar, "5 to 10 s", battery percent), so a slow wake no longer looks like a failure.
-5. Preset schedule (new): per camera, rows of time, preset and weekdays, a row enable switch, a 24 h strip showing which preset the camera holds, an overlap warning, "run now" per row. Proposal, not in the app today: a manual PTZ move pauses the schedule for 5 minutes (stated in the editor). Needs a product decision.
+5. Preset schedule (new): per camera, rows of time, preset and weekdays, a row enable switch, a 24 h strip showing which preset the camera holds, an overlap warning, "run now" per row. A manual PTZ move holds the camera where the user put it until its next scheduled transition (stated in the editor; owner decision 2026-12-05).
 6. Update dialog: release notes first, one primary action, SHA-256 verification notice, a progress state.
 7. Vietnamese first. All strings were laid out in Vietnamese with diacritics and checked in English. Rows wrap or ellipsise; nothing relies on short labels.
 
@@ -129,7 +129,7 @@ egui feasibility:
 
 ## Decision (2026-12-04)
 
-The owner approved the recommendation below. A. Hearth is the base. It borrows C's sentence-style status and big-card add flow, and B's status bar, which comes later as an option. Default accent: blue. The 5-minute manual-override rule for preset schedules is still an open question.
+The owner approved the recommendation below. A. Hearth is the base. It borrows C's sentence-style status and big-card add flow, and B's status bar, which comes later as an option. Default accent: blue. The manual-override rule for preset schedules (hold until the next scheduled transition) is decided.
 
 ## Recommendation
 
@@ -146,7 +146,7 @@ Pick A as the base, with two ideas borrowed from the others.
 - Amber accent next to the warning colour, coral next to the danger red: state must always carry an icon and a label (already done in the mocks).
 - Animations (spinner, progress bar, hover fades) need egui repaint requests; keep the idle app at zero repaint.
 - No blur: scrims are flat 50 to 55 % black.
-- The 5-minute manual-override rule for the preset schedule is a proposal.
+- The manual-override rule for the preset schedule is decided: hold until the next scheduled transition.
 - Mock fonts are system fonts; real rendering in egui uses the bundled font set (Vietnamese glyph coverage must be checked, as today).
 - The Playwright MCP could not run (no Chrome installed), so the screenshots were produced with headless Chromium through `build/shots.js`. Browser rendering differs from egui in text hinting and sub-pixel layout; treat spacing as intent.
 
