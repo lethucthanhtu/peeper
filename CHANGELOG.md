@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-06
+
 ### Fixed
 - The detection area editor now fits the whole grid in its dialog. Before, the bottom rows could sit hidden under the buttons, so a preset area kept its last two rows selected after Clear or painting.
 
