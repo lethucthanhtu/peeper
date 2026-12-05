@@ -494,7 +494,7 @@ impl Accounts {
             .picture_url(device_id_str, alarm_id)
             .ok_or(ApiError::NotSupported)?;
         let serial = serial_of(device_id_str).ok_or(ApiError::NotSupported)?;
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
 
         let pic = self
             .with_session(&account, move |api, s| {
@@ -568,20 +568,47 @@ impl Accounts {
 
     // ---- Settings & Presets --------------------------------------------------------
 
-    /// The account whose device list holds `serial`. A serial no account lists is
-    /// [`ApiError::UnknownDevice`]: it is never sent through some other account's session.
-    fn account_for_serial(&self, serial: &str) -> Result<Arc<Account>, ApiError> {
+    /// The account whose device list holds `serial`. It is never sent through some other
+    /// account's session:
+    /// - no account connected is [`ApiError::Offline`], as before;
+    /// - accounts connected but none lists the serial is [`ApiError::UnknownDevice`].
+    ///
+    /// A freshly connected account lists its devices only after its first fetch, which may
+    /// still be running, and a camera added in the cloud shows up only on the next fetch. So
+    /// before giving up, every account whose list is stale is refreshed once. If one of those
+    /// refreshes fails the list may be incomplete, so its error is returned, not
+    /// `UnknownDevice`.
+    async fn account_for_serial(&self, serial: &str) -> Result<Arc<Account>, ApiError> {
         let id = device_id(serial);
         let accounts = self.snapshot();
-        let book = lock(&self.book);
-        accounts
-            .into_iter()
-            .find(|acc| book.list(Some(&acc.id)).iter().any(|d| d.id == id))
-            .ok_or(ApiError::UnknownDevice)
+        if accounts.is_empty() {
+            return Err(ApiError::Offline("no account connected".into()));
+        }
+        let listing = |accounts: &[Arc<Account>]| {
+            let book = lock(&self.book);
+            accounts
+                .iter()
+                .find(|acc| book.list(Some(&acc.id)).iter().any(|d| d.id == id))
+                .cloned()
+        };
+        if let Some(acc) = listing(&accounts) {
+            return Ok(acc);
+        }
+        let mut refresh_error = None;
+        for acc in &accounts {
+            let stale = lock(&self.book).is_stale(&acc.id);
+            if stale && let Err(e) = self.refresh_account(acc).await {
+                refresh_error.get_or_insert(e);
+            }
+        }
+        match listing(&accounts) {
+            Some(acc) => Ok(acc),
+            None => Err(refresh_error.unwrap_or(ApiError::UnknownDevice)),
+        }
     }
 
     pub async fn presets(&self, serial: &str) -> Result<Vec<CloudPreset>, ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
@@ -591,7 +618,7 @@ impl Accounts {
     }
 
     pub async fn goto_preset(&self, serial: &str, collection_id: u32) -> Result<(), ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
@@ -601,7 +628,7 @@ impl Accounts {
     }
 
     pub async fn reboot(&self, serial: &str) -> Result<(), ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
@@ -611,7 +638,7 @@ impl Accounts {
     }
 
     pub async fn storage(&self, serial: &str) -> Result<Vec<StorageCard>, ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
@@ -626,7 +653,7 @@ impl Accounts {
         begin: i64,
         end: i64,
     ) -> Result<Vec<CloudRecord>, ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
@@ -640,7 +667,7 @@ impl Accounts {
         serial: &str,
         key: SettingKey,
     ) -> Result<SettingValue, ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         self.with_session(&account, move |api, s| {
             let serial = serial.clone();
@@ -655,7 +682,7 @@ impl Accounts {
         key: SettingKey,
         value: &SettingValue,
     ) -> Result<SettingValue, ApiError> {
-        let account = self.account_for_serial(serial)?;
+        let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();
         let value = value.clone();
         self.with_session(&account, move |api, s| {
@@ -675,7 +702,7 @@ impl PtzSink for Accounts {
         duration_ms: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let account = self.account_for_serial(serial)?;
+            let account = self.account_for_serial(serial).await?;
             let serial = serial.to_string();
             self.with_session(&account, move |api, s| {
                 let serial = serial.clone();
