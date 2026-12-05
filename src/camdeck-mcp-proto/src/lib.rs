@@ -78,7 +78,7 @@ pub struct Request {
     pub call: Call,
 }
 
-/// A tool call. The serde tag is the MCP tool name (`hello` has no tool).
+/// A tool call. Use `name()` for the MCP tool name; the serde tag is the variant name in snake_case.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tool", content = "args", rename_all = "snake_case")]
 pub enum Call {

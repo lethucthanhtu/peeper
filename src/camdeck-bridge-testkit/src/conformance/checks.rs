@@ -131,11 +131,7 @@ struct Session {
 }
 
 /// `initialize`, login with the fixture values, `account.connect`, `devices.list`.
-async fn session(
-    ctx: &Ctx,
-    mut bridge: BridgeUnderTest,
-    fields: &Value,
-) -> Result<Session, String> {
+async fn session(mut bridge: BridgeUnderTest, fields: &Value) -> Result<Session, String> {
     let init = bridge.initialize().await?;
     let bridge_id = init
         .pointer("/bridge/id")
@@ -146,7 +142,6 @@ async fn session(
         .get("capabilities")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let _ = ctx;
     let complete = login(&mut bridge, fields).await?;
     let account_id = complete
         .get("accountId")
@@ -224,7 +219,7 @@ async fn login(bridge: &mut BridgeUnderTest, fields: &Value) -> Result<Value, St
 
 async fn logged_in(ctx: &Ctx) -> Result<Session, String> {
     let fields = ctx.fixture_json.get("fields").cloned().unwrap_or_default();
-    session(ctx, ctx.spawn()?, &fields).await
+    session(ctx.spawn()?, &fields).await
 }
 
 /// Sends `shutdown` and `exit`, then waits for the process to end and reads stdout to EOF.
@@ -709,7 +704,7 @@ async fn no_leak(ctx: &Ctx) -> CheckResult {
     std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
 
     let fields = fixture["fields"].clone();
-    let mut s = session(ctx, ctx.spawn_with_fixture(&path)?, &fields).await?;
+    let mut s = session(ctx.spawn_with_fixture(&path)?, &fields).await?;
     if let Some(device) = s
         .devices
         .iter()

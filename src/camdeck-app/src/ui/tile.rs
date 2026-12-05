@@ -1765,7 +1765,7 @@ mod tests {
     }
 
     #[test]
-    fn every_tile_state_has_a_word_an_icon_and_a_tone() {
+    fn tile_states_have_distinct_labels_and_follow_the_stream_state() {
         let mut words = std::collections::HashSet::new();
         for st in TileState::ALL {
             assert!(!st.label().is_empty(), "{st:?} has no word");

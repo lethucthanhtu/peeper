@@ -571,12 +571,6 @@ fn clear_dir_except(dir: &Path, keep: &[&str]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Empties the staging folder (at start-up, when no update is pending any more). Files that
-/// are still in use are left alone.
-pub fn clear_staging(dir: &Path) {
-    let _ = clear_dir_except(dir, &[]);
-}
-
 /// The folder downloads go to: `<data dir>\updates`.
 pub fn updates_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("updates")

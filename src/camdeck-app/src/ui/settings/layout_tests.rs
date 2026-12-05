@@ -145,7 +145,7 @@ fn render(s: &Setup, section: SettingsSection, width: f32, lang: Lang, mode: The
 }
 
 /// Every layout defect of one render, as human-readable lines.
-fn defects(f: &Frame, section: SettingsSection, width: f32) -> Vec<String> {
+fn defects(f: &Frame, width: f32) -> Vec<String> {
     let mut bad = Vec::new();
     let nav_w = size::SETTINGS_NAV_W.min((width * 0.34).max(132.0));
     // The rail frame has a 10 px inner margin.
@@ -212,7 +212,6 @@ fn defects(f: &Frame, section: SettingsSection, width: f32) -> Vec<String> {
             }
         }
     }
-    let _ = section;
     bad
 }
 
@@ -225,7 +224,7 @@ fn check(section: SettingsSection, status: Status) {
             for width in [MIN_W, DEFAULT_W] {
                 let f = render(&s, section, width, lang, mode);
                 assert!(!f.texts.is_empty(), "nothing painted");
-                for d in defects(&f, section, width) {
+                for d in defects(&f, width) {
                     all.push(format!("[{lang:?} {mode:?} {width}] {d}"));
                 }
             }

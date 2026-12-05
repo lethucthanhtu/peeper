@@ -468,7 +468,13 @@ impl Shared {
             .provider
             .device(&alarm.device_id)
             .map(|d| d.spec().name)
-            .or_else(|| self.cloud.camera(&alarm.device_id).map(|c| c.name))
+            .or_else(|| {
+                self.cloud
+                    .cameras()
+                    .into_iter()
+                    .find(|c| c.id == alarm.device_id)
+                    .map(|c| c.name)
+            })
             .unwrap_or_else(|| alarm.device_id.to_string());
         let item = item_from_alarm(alarm, name);
         if !self.notifications.push(item.clone()) {
