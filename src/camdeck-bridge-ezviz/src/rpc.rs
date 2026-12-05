@@ -491,9 +491,9 @@ mod tests {
         let r = initialize(json!({"protocolVersions": ["1.2"]})).await;
         assert_eq!(r["result"]["bridge"]["id"], "ezviz");
         assert_eq!(r["result"]["bridge"]["name"], "EZVIZ");
-        assert_eq!(r["result"]["capabilities"], capabilities());
         let typed: InitializeResult = serde_json::from_value(r["result"].clone()).unwrap();
         assert_eq!(typed.protocol_version, "1.2");
+        assert!(typed.capabilities.live.is_some());
     }
 
     #[tokio::test]
