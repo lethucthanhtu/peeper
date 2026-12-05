@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 . (Join-Path $PSScriptRoot 'bridges.ps1')
+. (Join-Path $PSScriptRoot 'web.ps1')
 
 $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel).Trim()
 Set-Location $repo
@@ -28,6 +29,11 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
     } finally {
         $ErrorActionPreference = $prev
     }
+}
+
+# Fail at once, not after the whole run: -E2E must not skip the browser tests.
+if ($E2E) {
+    Invoke-Step 'web e2e prerequisites' { Assert-CamDeckE2E $repo }
 }
 
 Invoke-Step 'fmt' { cargo fmt --all -- --check }
@@ -108,8 +114,7 @@ Invoke-Step 'third-party notices' {
     $global:LASTEXITCODE = 0
 }
 
-$webPkg = Join-Path $repo 'web\package.json'
-$hasWeb = (Test-Path -LiteralPath $webPkg -PathType Leaf) -and [bool](Get-Command pnpm -ErrorAction SilentlyContinue)
+$hasWeb = Test-CamDeckWeb $repo
 Invoke-Step 'web' {
     if (-not $hasWeb) {
         Write-Host 'skip: web (no web/ or no pnpm)'
@@ -122,8 +127,11 @@ Invoke-Step 'web' {
     if ($LASTEXITCODE -ne 0) { return }
     pnpm -C web build
 }
-if ($E2E -and $hasWeb) {
-    Invoke-Step 'web e2e' { pnpm -C web e2e }
+if ($E2E) {
+    Invoke-Step 'web e2e' {
+        Assert-CamDeckE2E $repo
+        pnpm -C web e2e
+    }
 }
 
 Write-Host 'All checks passed.'
