@@ -27,3 +27,5 @@ ba = "ba"
 caf = "caf"
 # Vietnamese UI copy ("thay đổi" = change).
 thay = "thay"
+# Win32 TrackMouseEvent flag prefix (TME_LEAVE, TME_NONCLIENT).
+tme = "tme"
