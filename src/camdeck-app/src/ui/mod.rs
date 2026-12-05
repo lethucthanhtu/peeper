@@ -54,6 +54,7 @@ use camdeck_core::traits::Discovery;
 use camdeck_media::path::TileView;
 
 use crate::i18n::{self, Key};
+use crate::snap_layouts;
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
 use modal::ModalSpec;
@@ -350,6 +351,12 @@ pub fn draw(
         state.settings.system_title_bar,
         &mut ui_state.last_system_title_bar,
     );
+    // The Maximize button re-publishes its rect while the title bar draws it; with the system
+    // title bar, or a frame without the bar, nothing answers for it (the Snap Layouts flyout).
+    snap_layouts::publish(snap_layouts::PxRect::default(), 0);
+    if !state.settings.system_title_bar {
+        snap_layouts::install_for(frame, &ctx);
+    }
     let p = theme::palette();
 
     let mut msgs = shell::shortcuts(&ctx, state, &mut ui_state.sidebar_open, &mut ui_state.list);

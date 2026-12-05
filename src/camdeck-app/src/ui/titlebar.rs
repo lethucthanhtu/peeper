@@ -11,10 +11,12 @@
 //! - Keyboard snapping (`Win+Left`, `Win+Right`, `Win+Up`, `Win+Down`) works normally because the
 //!   window stays resizable.
 //! - Double-clicking the title bar toggles maximize/restore.
-//! - **Limit:** Windows 11's hover-over-Maximize *Snap Layouts* flyout requires returning
-//!   `HTMAXBUTTON` from a native `WM_NCHITTEST` hook, which `eframe`/`winit` does not expose for
-//!   egui-drawn buttons (`Win+Z` still opens Snap Layouts). Enable "Use system title bar" in
-//!   Settings if native Snap Layouts hover is required.
+//! - Hovering the Maximize button shows Windows 11's *Snap Layouts* flyout. Windows only shows it
+//!   over an `HTMAXBUTTON` hit-test result, so [`crate::snap_layouts`] subclasses the window and
+//!   answers `WM_NCHITTEST` for the button's rect, which this module publishes every frame. Over a
+//!   non-client result egui gets no mouse events, so that module also reports the hover and
+//!   pressed state (drawn here) and handles the click itself. With the system title bar Windows
+//!   draws the buttons and the rect is withdrawn.
 //! - **Limit:** Some Windows builds omit the native DWM drop shadow on undecorated windows, so
 //!   CamDeck paints a 1 px themed outer border while unmaximized.
 
@@ -23,6 +25,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, ResizeDirection, Sense, Stroke};
 use super::icons::{self, Icon};
 use super::theme::{self, Palette};
 use crate::i18n::{self, Key};
+use crate::snap_layouts::{self, NonClientState, PxRect};
 
 /// Standard Windows 10/11 caption button width (46 px).
 pub const CAPTION_BTN_W: f32 = 46.0;
@@ -197,6 +200,7 @@ pub fn caption_buttons_ltr(ui: &mut egui::Ui, height: f32) {
             i18n::t(Key::WindowMinimize),
             height,
             false,
+            NonClientState::default(),
         )
         .clicked()
         {
@@ -207,13 +211,49 @@ pub fn caption_buttons_ltr(ui: &mut egui::Ui, height: f32) {
         } else {
             (Icon::WindowMaximize, i18n::t(Key::WindowMaximize))
         };
-        if caption_button(ui, max_icon, max_tip, height, false).clicked() {
+        let max = caption_button(
+            ui,
+            max_icon,
+            max_tip,
+            height,
+            false,
+            snap_layouts::non_client_state(),
+        );
+        if max.clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
-        if caption_button(ui, Icon::Close, i18n::t(Key::WindowClose), height, true).clicked() {
+        let ppp = ctx.pixels_per_point();
+        snap_layouts::publish(
+            PxRect::from_points(max.rect, ppp),
+            snap_layouts::top_inset(RESIZE_BORDER, ppp, maximized),
+        );
+        if caption_button(
+            ui,
+            Icon::Close,
+            i18n::t(Key::WindowClose),
+            height,
+            true,
+            NonClientState::default(),
+        )
+        .clicked()
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     });
+}
+
+/// Whether a caption button looks hovered and pressed: from egui's own pointer events, or from
+/// the non-client messages `native` that stand in for them over the Maximize button.
+fn caption_look(
+    hovered: bool,
+    focused: bool,
+    pressed: bool,
+    native: NonClientState,
+) -> (bool, bool) {
+    (
+        hovered || focused || native.hovered,
+        pressed || native.pressed,
+    )
 }
 
 fn caption_button(
@@ -222,18 +262,20 @@ fn caption_button(
     tip: &str,
     height: f32,
     close: bool,
+    native: NonClientState,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(CAPTION_BTN_W, height), Sense::click());
     let resp = resp.on_hover_text(tip);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     if ui.is_rect_visible(rect) {
         let p = theme::palette();
-        let (bg, fg) = caption_button_colors(
-            p,
-            close,
-            resp.hovered() || resp.has_focus(),
+        let (hovered, pressed) = caption_look(
+            resp.hovered(),
+            resp.has_focus(),
             resp.is_pointer_button_down_on(),
+            native,
         );
+        let (bg, fg) = caption_button_colors(p, close, hovered, pressed);
         ui.painter().rect_filled(rect, 0.0, bg);
         if resp.has_focus() {
             ui.painter().rect_stroke(
@@ -288,6 +330,75 @@ mod tests {
             assert_eq!(min_fg, p.text);
             assert!(theme::contrast(min_fg, min_bg) >= 7.0);
         }
+    }
+
+    #[test]
+    fn the_native_maximize_state_stands_in_for_pointer_events() {
+        let none = NonClientState::default();
+        assert_eq!(caption_look(false, false, false, none), (false, false));
+        assert_eq!(caption_look(true, false, false, none), (true, false));
+        assert_eq!(caption_look(false, true, false, none), (true, false));
+        let over = NonClientState {
+            hovered: true,
+            pressed: false,
+        };
+        assert_eq!(caption_look(false, false, false, over), (true, false));
+        let down = NonClientState {
+            hovered: true,
+            pressed: true,
+        };
+        assert_eq!(caption_look(false, false, false, down), (true, true));
+    }
+
+    /// Runs one frame that draws the caption buttons in a 138 x 44 bar at the window's top right.
+    fn draw_caption(ctx: &egui::Context, maximized: bool) {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 600.0))),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .maximized = Some(maximized);
+        theme::run_headless(ctx, input, |ui| {
+            let bar = Rect::from_min_size(
+                Pos2::new(1000.0 - CAPTION_CLUSTER_W, 0.0),
+                egui::vec2(CAPTION_CLUSTER_W, 44.0),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(bar)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| caption_buttons_ltr(ui, 44.0),
+            );
+        });
+    }
+
+    #[test]
+    fn drawing_the_caption_buttons_publishes_the_maximize_rect() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        snap_layouts::withdraw();
+        draw_caption(&ctx, false);
+        // Minimize, then Maximize, then Close: the middle third of the cluster.
+        let left = (1000.0 - CAPTION_CLUSTER_W + CAPTION_BTN_W) as i32;
+        let r = snap_layouts::published();
+        assert_eq!(
+            (r.left, r.right),
+            (left, left + CAPTION_BTN_W as i32),
+            "{r:?}"
+        );
+        assert_eq!((r.top, r.bottom), (0, 44));
+        assert!(snap_layouts::hits_max_button(
+            (left + 20, 20),
+            r,
+            snap_layouts::top_inset(RESIZE_BORDER, 1.0, false)
+        ));
+        assert!(
+            !snap_layouts::hits_max_button((left - 5, 20), r, 0),
+            "the Minimize button is not Maximize"
+        );
     }
 
     #[test]

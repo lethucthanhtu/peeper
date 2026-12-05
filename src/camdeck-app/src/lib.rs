@@ -32,6 +32,8 @@ pub mod preset_schedule;
 pub mod quick;
 #[allow(unsafe_code)]
 pub mod single_instance;
+#[allow(unsafe_code)]
+pub mod snap_layouts;
 pub mod state;
 pub mod talk;
 pub mod ui;
