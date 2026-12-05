@@ -582,6 +582,15 @@ Knobs, in order, if S1 measures above 65 MB: one BGRA buffer per tile instead of
 (−4 MB), queue 32 → 8 (−1 MB), FFmpeg `extra_hw_frames` lower, CPU-path thread count.
 GPU process memory is recorded too, but it does not count against G1.
 
+**Eco memory (ADR-0034 addendum, 2026-12-05).** Two 2K streams, hardware path, Eco on: working
+set 40-52 MB after 60 s (199 MB without the trim), private bytes 285-295 MB, start-up peak
+198-223 MB working set. Detection on Auto in Eco uses the CPU engine; the DirectML model alone
+holds about 285 MB of working set and 350 MB of commit, so Auto outside Eco measures about
+500 MB (533 MB peak). Measure with `cargo test --release -p camdeck-tests --test perf --
+--ignored --nocapture perf_memory_matrix` after `cargo build --release -p camdeck-app` (the
+test runs the already built `peeper.exe`). The trim lowers the working set only; private bytes
+are the committed memory.
+
 **Spike S1 is implementation task 1 and blocks everything after it.** It runs on the
 owner's PC (the 2 H8c cameras, or two MediaMTX 2K test streams if the cameras are not
 ready), after the owner's GPU characterisation (design spec §11). It builds the thinnest

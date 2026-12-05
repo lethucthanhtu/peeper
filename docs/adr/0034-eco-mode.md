@@ -68,6 +68,55 @@ With Eco off every code path is unchanged; tests pin that.
   Without Eco, minimised tiles still decode, as before. Fixing that for everyone is a separate
   change with its own risk (notification latency while minimised) and is not made here.
 
+## Addendum 2026-12-05: memory
+
+The target is under 200 MB for two cameras with Eco on. A fresh install read 413 MB working set
+(WS) and 544 MB private bytes 30 s after start, and a long-running one 285 MB, so Eco did not
+save RAM. Measured with `perf_memory_matrix_two_streams_informational` (two 2K HEVC streams,
+D3D11VA, release build, MiB):
+
+| Scenario | WS 30 s / 60 s | Peak WS | Private bytes 60 s | Peak private bytes |
+|---|---|---|---|---|
+| Eco off, no detection | 199 / 200 | 200 | 290 | 294 |
+| Eco on, no detection (before) | 198 / 198 | 199 | 286 | 288 |
+| Objects on Auto, Eco off | 500 / 502 | 533 | 642 | 689 |
+| Objects on Auto, Eco on (before) | 498 / 499 | 533 | 640 | 690 |
+| Eco on, no detection (after) | 40 / 42 | 198 | 285 | 290 |
+| Objects on Auto, Eco on (after) | 50 / 52 | 223 | 295 | 307 |
+
+Findings:
+
+- The large holder is DirectML. With detection on Auto (or GPU) the process loads the WinML
+  model next to the tract one, and the self-check and timing run on it. That is about 285 MB of
+  working set and 350 MB of committed memory. Without detection, Eco and non-Eco are equal at
+  about 199 MB: the frame path (pooled BGRA buffers, D3D11VA surfaces, per-tile textures) is
+  small, and Eco's other changes save CPU, not RAM.
+- The start-up peak is above the steady state only with detection (533 against 500 MB),
+  because both models load and are timed once.
+
+Decisions:
+
+6. **Auto detection runs on the CPU in Eco** (`DetectionConfig::device_for(eco)`, used by the
+   detect overlay). It is a real saving: about 280 MB of working set and 340 MB of commit.
+   It costs speed, not alarms: tract at 416 px takes about 43 to 72 ms a frame against 5 to 7 ms
+   on the GPU, and Eco runs detection at the Saver speed (2 fps a camera, 8 in total). A
+   device the owner chose (**GPU** or **CPU**) is respected, so an explicit GPU choice keeps the
+   DirectML cost in Eco. Toggling Eco restarts the detector, as changing the device does.
+7. **Working-set trim** (`eco::Trimmer`, `eco::trim_working_set`). Eco calls `EmptyWorkingSet`
+   20 s after it starts, and once per spell with the window away for 15 s, never more than once
+   a minute. This is not a real reduction: committed private bytes do not change (285 MB). It
+   drops the pages that were touched once (decoder and driver start-up, font and model
+   loading) and are not used again, and Task Manager's Memory column reports it. The 60 s
+   working set stays at 42 MB with video running, so the hot set is small; a page that is used
+   again faults back in from the standby list. It is Eco only and never periodic, because it
+   costs page faults.
+
+Result for two cameras with Eco on: working set 40 to 52 MB in steady state (under 200 MB with
+detection too), private bytes 285 to 295 MB. The start-up peak stays at 198 to 223 MB because
+the trim waits until the app has settled. Committed memory stays above 200 MB; lowering it
+needs the decoder and the graphics driver to hold less, and is not changed here. With Eco off
+and detection on Auto nothing changed: about 500 MB working set, 533 MB at start.
+
 ## Not done
 
 - The remaining periodic timers (`STABLE_FOR` 500 ms in the grid, recording chip 500 ms,

@@ -601,6 +601,8 @@ shows in the title bar; click it to turn Eco mode off again. It applies at once,
 | Picture quality | Cameras set to **Auto** play the sub stream, even in a big tile. A quality you picked for a camera is kept. |
 | Redraws | Video redraws at most about 10 times a second. |
 | Local detection | Runs at the **Saver** speed. Your saved **Speed** setting is not changed and comes back when Eco mode is off. Boxes move a little less smoothly. |
+| Detection device | **Auto** uses the CPU instead of the graphics card, which saves about 280 MB of memory. A device you pick yourself (**GPU** or **CPU**) is kept. |
+| Memory | About 20 seconds after Eco mode starts, and again once the window has been hidden or out of focus for 15 seconds, Peeper hands the memory it is not using right now back to Windows. Task Manager then shows far less, and the figure grows back only as far as the pictures need. |
 | Window hidden or not in focus | Cameras without local detection stop their video after about 10 seconds and start again when you come back. Cameras with local detection keep analysing in the background, even when the window is minimised. |
 
 Cloud alarms from EZVIZ and Imou are not affected, and Windows notifications keep arriving.
