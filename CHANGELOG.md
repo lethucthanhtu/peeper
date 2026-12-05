@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- A preset schedule no longer moves a camera back 5 minutes after you moved it by hand (UI, gamepad or MCP): your choice now stays until that camera's next scheduled change, and a move that came due during that time is not run late.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed
