@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-06
+
 ### Fixed
 - Choosing "Smooth" quality no longer falls back to the sharp stream on cameras (such as the EZVIZ H8c) whose first video packets arrive slightly out of step with what the camera announced.
 
