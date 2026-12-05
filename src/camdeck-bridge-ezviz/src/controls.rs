@@ -666,7 +666,6 @@ mod tests {
             Latched {
                 siren_until: Some(t0 + Duration::from_secs(30)),
                 flipped: false,
-                ..Latched::default()
             },
         );
         assert!(controls.siren_active("S1", t0 + Duration::from_secs(10)));
