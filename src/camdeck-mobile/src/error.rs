@@ -2,6 +2,7 @@
 //! sentences — the shell's own catalogue supplies user-facing text. `detail` is a diagnostic
 //! string, already scrubbed of secrets (see [`scrub_detail`]).
 
+use camdeck_core::caps::DeviceInfo;
 use camdeck_core::redact::redact_url;
 
 /// Diagnostics shown nowhere but a developer log; always scrubbed before it reaches here.
@@ -26,6 +27,34 @@ impl EngineError {
         EngineError::Internal {
             detail: scrub_detail(&detail.into()),
         }
+    }
+}
+
+/// Rejection of a field the user (or the shell) filled in wrongly.
+pub(crate) fn invalid(field: &str) -> EngineError {
+    EngineError::InvalidInput {
+        field: field.to_owned(),
+    }
+}
+
+/// What a call answers once the engine has shut down.
+pub(crate) fn closed_error() -> EngineError {
+    EngineError::internal("engine is shut down")
+}
+
+/// "Manufacturer model" when the device told us. Never a serial or IP.
+pub(crate) fn model_text(info: &DeviceInfo) -> Option<String> {
+    let clean = |s: &Option<String>| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    match (clean(&info.manufacturer), clean(&info.model)) {
+        (Some(maker), Some(model)) if model.starts_with(&maker) => Some(model),
+        (Some(maker), Some(model)) => Some(format!("{maker} {model}")),
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
     }
 }
 

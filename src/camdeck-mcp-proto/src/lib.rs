@@ -428,10 +428,15 @@ mod tests {
 
     #[test]
     fn hash16_matches_the_data_dir_the_app_uses() {
-        let t = std::env::temp_dir();
-        let dir = camdeck_config::paths::DataDir::resolve(Some(t.clone().into()), Path::new("."));
-        assert_eq!(data_dir_hash16(&t), dir.canonical_hash16());
-        assert_eq!(data_dir_hash16(&t).len(), 16);
+        // An existing directory (canonicalised, verbatim prefix stripped), a missing one with
+        // mixed case (kept as given, lowercased) and a relative one.
+        let existing = std::env::temp_dir();
+        let missing = Path::new(r"E:\No\Such\CamDeck-Data");
+        for t in [existing.as_path(), missing, Path::new("relative/Dir")] {
+            let dir = camdeck_config::paths::DataDir::resolve(Some(t.into()), Path::new("."));
+            assert_eq!(data_dir_hash16(t), dir.canonical_hash16(), "{t:?}");
+            assert_eq!(data_dir_hash16(t).len(), 16);
+        }
     }
 
     #[test]

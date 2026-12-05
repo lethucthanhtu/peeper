@@ -35,7 +35,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinSet;
 
 use crate::cloud::{Cloud, CloudCamera, embedded_spawner};
-use crate::error::{EngineError, scrub_detail};
+use crate::error::{EngineError, closed_error, invalid, model_text, scrub_detail};
 use crate::live::{self, Connect, Connected, LiveStream, Phase};
 use crate::notifications::{NotificationStore, item_from_alarm};
 use crate::tile::{Reach, TileState};
@@ -518,22 +518,6 @@ fn model_label(info: &DeviceInfo) -> String {
     model_text(info).unwrap_or_else(|| "ONVIF".to_owned())
 }
 
-/// "Manufacturer model" when the device told us. Never a serial or IP.
-pub(crate) fn model_text(info: &DeviceInfo) -> Option<String> {
-    let clean = |s: &Option<String>| {
-        s.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    match (clean(&info.manufacturer), clean(&info.model)) {
-        (Some(maker), Some(model)) if model.starts_with(&maker) => Some(model),
-        (Some(maker), Some(model)) => Some(format!("{maker} {model}")),
-        (Some(one), None) | (None, Some(one)) => Some(one),
-        (None, None) => None,
-    }
-}
-
 /// How a failure to open a stream reads to the shell.
 fn end_of(e: &Error) -> StreamEnd {
     match e {
@@ -545,16 +529,6 @@ fn end_of(e: &Error) -> StreamEnd {
         Error::Media(MediaError::RtspStatus(401 | 403)) => StreamEnd::AuthFailed,
         _ => StreamEnd::Error,
     }
-}
-
-fn invalid(field: &str) -> EngineError {
-    EngineError::InvalidInput {
-        field: field.to_owned(),
-    }
-}
-
-fn closed_error() -> EngineError {
-    EngineError::internal("engine is shut down")
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {

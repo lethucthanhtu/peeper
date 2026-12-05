@@ -38,8 +38,7 @@ use tokio::runtime::Handle;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 
-use crate::engine::model_text;
-use crate::error::EngineError;
+use crate::error::{EngineError, closed_error, invalid, model_text};
 use crate::types::{CloudAccountInfo, CloudBrand, CloudSignInInput, CloudSignInResult};
 
 /// How long a sign-in waits for the bridge to come up.
@@ -259,18 +258,18 @@ async fn host_task(
     }
 }
 
-fn invalid(field: &str) -> EngineError {
-    EngineError::InvalidInput {
-        field: field.to_owned(),
+/// The trimmed value; may be empty. Rejects over-long text and control characters.
+fn optional_field<'a>(value: &'a str, field: &str) -> Result<&'a str, EngineError> {
+    let value = value.trim();
+    if value.chars().count() > MAX_FIELD_CHARS || value.chars().any(char::is_control) {
+        return Err(invalid(field));
     }
+    Ok(value)
 }
 
 fn plain_field(value: &str, field: &str) -> Result<String, EngineError> {
-    let value = value.trim();
-    if value.is_empty()
-        || value.chars().count() > MAX_FIELD_CHARS
-        || value.chars().any(char::is_control)
-    {
+    let value = optional_field(value, field)?;
+    if value.is_empty() {
         return Err(invalid(field));
     }
     Ok(value.to_owned())
@@ -333,7 +332,7 @@ impl Cloud {
             return Ok(h.clone());
         }
         if self.closed.load(Ordering::SeqCst) {
-            return Err(EngineError::internal("engine is shut down"));
+            return Err(closed_error());
         }
         let id = bridge_id(brand);
         let data = self.dir.bridge_data(id);
@@ -456,10 +455,7 @@ impl Cloud {
         if input.secret.is_empty() || input.secret.len() > MAX_SECRET_BYTES {
             return Err(invalid("secret"));
         }
-        let region = input.region.trim();
-        if region.chars().count() > MAX_FIELD_CHARS || region.chars().any(char::is_control) {
-            return Err(invalid("region"));
-        }
+        let region = optional_field(&input.region, "region")?;
         let brand = input.brand;
         let host = self.ensure_host(brand)?;
         self.wait_running(&host).await?;
