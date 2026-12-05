@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use camdeck_bridge_sdk::lock;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -89,8 +90,8 @@ impl PtzController {
     ) -> Result<(), ApiError> {
         // Cancel existing timer for this camera
         let prev = {
-            let mut lock = self.active_timers.lock().unwrap_or_else(|e| e.into_inner());
-            lock.remove(serial)
+            let mut guard = lock(&self.active_timers);
+            guard.remove(serial)
         };
         if let Some(t) = prev {
             t.abort();
@@ -114,8 +115,8 @@ impl PtzController {
             }
         });
 
-        let mut lock = self.active_timers.lock().unwrap_or_else(|e| e.into_inner());
-        lock.insert(serial.to_string(), timer);
+        let mut guard = lock(&self.active_timers);
+        guard.insert(serial.to_string(), timer);
 
         Ok(())
     }
@@ -123,8 +124,8 @@ impl PtzController {
     /// Explicitly stops a camera.
     pub async fn stop(&self, serial: &str) {
         let prev = {
-            let mut lock = self.active_timers.lock().unwrap_or_else(|e| e.into_inner());
-            lock.remove(serial)
+            let mut guard = lock(&self.active_timers);
+            guard.remove(serial)
         };
         if let Some(t) = prev {
             t.abort();
@@ -139,8 +140,9 @@ impl PtzController {
     /// Stops all moving cameras on shutdown.
     pub async fn stop_all(&self) {
         let serials: Vec<String> = {
-            let mut lock = self.active_timers.lock().unwrap_or_else(|e| e.into_inner());
-            lock.drain()
+            let mut guard = lock(&self.active_timers);
+            guard
+                .drain()
                 .map(|(s, t)| {
                     t.abort();
                     s

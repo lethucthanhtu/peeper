@@ -14,6 +14,8 @@
 //! - [`controls`]: quick controls (privacy, tracking, alarm light, siren, flip) as settings.
 //! - [`maintenance`]: `device.reboot` and `device.storage`, the actions that do not fit `settings.*`.
 //! - [`devices`]: per-account device lists and de-duplication.
+//! - [`ids`]: device ids and camera serials.
+//! - [`errors`]: cloud errors as RPC errors.
 //! - [`ptz`]: cloud PTZ with a mandatory stop.
 //! - [`api`]: the cloud behind a trait, with an HTTP and an in-memory implementation.
 //! - [`log`]: JSON log lines on stderr (re-exported from `camdeck-bridge-sdk`).
@@ -22,7 +24,9 @@ pub mod alarms;
 pub mod api;
 pub mod controls;
 pub mod devices;
+pub mod errors;
 pub mod fake_helper;
+pub mod ids;
 pub mod maintenance;
 pub use camdeck_bridge_sdk::log;
 pub mod ptz;

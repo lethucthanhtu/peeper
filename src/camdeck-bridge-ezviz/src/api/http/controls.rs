@@ -14,7 +14,8 @@ use super::super::wire::{
 use super::{HttpApi, MAX_PAGES, Reply, unreadable, valid_serial};
 use crate::api::http::map_code;
 use crate::api::{
-    ApiError, CloudArea, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, Session,
+    ApiError, CloudArea, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, IR_SWITCH,
+    Session,
 };
 
 /// `supportExt` keys: siren (SupportAlarmVoice 7, SupportSiren 214).
@@ -33,8 +34,6 @@ const VEHICLE_DETECT_KEYS: [&str; 1] = ["793"];
 const NIGHT_VISION_KEYS: [&str; 2] = ["206", "274"];
 /// `supportExt` key: close infrared light (SupportCloseInfraredLight 48).
 const CLOSE_IR_KEYS: [&str; 1] = ["48"];
-/// Infrared light switch type (`INFRARED_LIGHT = 10`).
-const IR_SWITCH_KIND: u32 = 10;
 
 /// `sendAlarm` form value that starts the siren.
 const SIREN_ON: &str = "2";
@@ -119,7 +118,7 @@ pub(super) fn from_page(
     feature_info: Option<&Value>,
 ) -> CloudControls {
     let opt = parse_optionals(status, feature_info, switches);
-    let has_ir_switch = opt.switches.iter().any(|w| w.kind == IR_SWITCH_KIND);
+    let has_ir_switch = opt.switches.iter().any(|w| w.kind == IR_SWITCH);
     CloudControls {
         switches: opt.switches,
         siren: support_ext_has(support_ext, &SIREN_KEYS),

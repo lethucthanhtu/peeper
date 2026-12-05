@@ -167,6 +167,19 @@ impl Peer {
     }
 }
 
+/// Where a bridge's account manager sends notifications. [`Peer`] implements it by writing
+/// the notification in order with the replies; a test implements it to record them.
+pub trait Notify: Send + Sync + 'static {
+    /// Sends one notification.
+    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()>;
+}
+
+impl Notify for Peer {
+    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
+        Box::pin(Peer::notify(self, method, params))
+    }
+}
+
 fn reply(id: Id, result: Result<Value, RpcError>) -> Message {
     match result {
         Ok(result) => Message::Response { id, result },

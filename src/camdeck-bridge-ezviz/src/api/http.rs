@@ -10,6 +10,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::SecretValue;
+use camdeck_bridge_sdk::http::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, fixed_base_url};
+use camdeck_bridge_sdk::lock;
 use md5::{Digest, Md5};
 use reqwest::header::HeaderValue;
 use reqwest::{Client, Method, RequestBuilder, StatusCode, redirect};
@@ -27,15 +29,13 @@ use super::wire::{
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudDevice,
     CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest,
-    PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
+    PAGE_SIZE, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
 };
 
 mod cloud;
 mod controls;
 mod maintenance;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const USER_AGENT: &str = "okhttp/3.12.1";
 
 /// Region redirects (code 1100) followed during one login.
@@ -62,9 +62,6 @@ const PAGELIST_PATH: &str = "/v3/userdevices/v1/resources/pagelist";
 /// `ezviz-alarms.md` §1.2. Field names beyond the envelope are not confirmed against a
 /// live account; [`UnifiedMsgPayload`] degrades unreadable items to "skip", never a panic.
 const UNIFIEDMSG_LIST_PATH: &str = "/v3/unifiedmsg/list";
-/// Page size asked for per poll (recon §3: well inside the documented rate limit). Must
-/// match [`crate::alarms::PAGE_SIZE`], which decides when a full page pages back.
-const UNIFIEDMSG_PAGE_SIZE: &str = "30";
 /// Message type pyEzvizApi sends by default (`stype=92`, the alarm messages). Without it
 /// the server answers with an error body that has no result code.
 const UNIFIEDMSG_STYPE: &str = "92";
@@ -122,13 +119,10 @@ impl HttpApi {
 
     /// Like [`HttpApi::with_base_url`] with a custom request timeout.
     pub fn with_base_url_and_timeout(base: &str, timeout: Duration) -> Result<Self, ApiError> {
-        let base = base.trim().trim_end_matches('/');
-        if !(base.starts_with("http://") || base.starts_with("https://")) {
-            return Err(ApiError::Protocol(
-                "base URL must start with http:// or https://".into(),
-            ));
-        }
-        Self::build(Base::Fixed(base.to_string()), timeout)
+        let base = fixed_base_url(base).ok_or_else(|| {
+            ApiError::Protocol("base URL must start with http:// or https://".into())
+        })?;
+        Self::build(Base::Fixed(base), timeout)
     }
 
     fn build(base: Base, timeout: Duration) -> Result<Self, ApiError> {
@@ -185,12 +179,12 @@ impl HttpApi {
     }
 
     fn remember_login_host(&self, account: &str, host: &str) {
-        let mut hosts = self.login_hosts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut hosts = lock(&self.login_hosts);
         hosts.insert(account.trim().to_lowercase(), host.to_string());
     }
 
     fn login_host(&self, req: &LoginRequest) -> String {
-        let hosts = self.login_hosts.lock().unwrap_or_else(|e| e.into_inner());
+        let hosts = lock(&self.login_hosts);
         match hosts.get(&req.account.trim().to_lowercase()) {
             Some(host) => host.clone(),
             None => region::host_for(req.region.as_deref()),
@@ -636,9 +630,10 @@ impl HttpApi {
         end_time: Option<&str>,
     ) -> Result<Reply, ApiError> {
         let host = Self::session_host(session)?;
+        let limit = PAGE_SIZE.to_string();
         let mut query = vec![
             ("stype", UNIFIEDMSG_STYPE),
-            ("limit", UNIFIEDMSG_PAGE_SIZE),
+            ("limit", limit.as_str()),
             ("date", date),
         ];
         if let Some(end) = end_time {
@@ -1515,10 +1510,6 @@ mod tests {
         assert!(matches!(map_code(1400), ApiError::RateLimited));
         assert!(matches!(map_code(1043), ApiError::RateLimited));
         assert!(matches!(map_code(1015), ApiError::Vendor { code } if code == "1015"));
-    }
-    #[test]
-    fn page_size_matches_the_poller() {
-        assert_eq!(UNIFIEDMSG_PAGE_SIZE, crate::alarms::PAGE_SIZE.to_string());
     }
 
     fn cloud() -> HttpApi {

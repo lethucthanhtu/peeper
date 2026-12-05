@@ -19,25 +19,23 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{
-    AreaKind, ControlCaps, DetectionAreaValue, DeviceSettingsCaps, SettingKey, SettingResult,
-    SettingValue,
+    AreaKind, ControlCaps, DetectionAreaValue, SettingKey, SettingResult, SettingValue,
 };
-use camdeck_bridge_sdk::{RpcError, invalid_params, not_supported};
+use camdeck_bridge_sdk::{RpcError, invalid_params, lock, not_supported};
 use serde_json::json;
 use tokio::time::Instant;
 
 use crate::api::wire::motion_area_string;
 use crate::api::{
-    ApiError, BoxFut, CloudApi, CloudArea, CloudControls, CloudNightVision, CloudOptionals,
-    CloudSwitch, Session,
+    ALARM_LIGHT, ApiError, BoxFut, CloudApi, CloudArea, CloudNightVision, CloudOptionals,
+    CloudSwitch, IR_SWITCH, PRIVACY, STATUS_LED, Session, TRACKING, pick,
 };
-use crate::session::{Accounts, rpc_err};
+use crate::errors::rpc_err;
+use crate::session::Accounts;
 
 /// Default siren auto-stop window (EZVIZ H8c manual alarm duration is ~60 s).
 pub const SIREN_AUTO_STOP: Duration = Duration::from_secs(60);
 
-/// Privacy switch types: 7 (privacy) first, 21 (sleep) on firmwares without it.
-const PRIVACY: [u32; 2] = [7, 21];
 /// The area write was not kept and the old area was written back.
 const AREA_RESTORED: &str =
     "the camera did not keep the new detection area; the old one was restored";
@@ -47,14 +45,6 @@ const AREA_UNCONFIRMED_RESTORED: &str =
 /// The area write was not kept and writing the old area back failed too.
 const AREA_RESTORE_FAILED: &str = "the camera did not keep the new area and restoring the old \
      one failed; check the area in the vendor app";
-/// Auto-tracking switch types: 650 first, 25 on older firmwares.
-const TRACKING: [u32; 2] = [650, 25];
-/// Alarm light switch type.
-const ALARM_LIGHT: [u32; 1] = [303];
-/// Status LED switch type (`DeviceSwitchType.LIGHT = 3`).
-const STATUS_LED: [u32; 1] = [3];
-/// Infrared light switch type (`INFRARED_LIGHT = 10`).
-const IR_SWITCH: u32 = 10;
 /// Human intelligent detection fallback switch type (`HUMAN_INTELLIGENT_DETECTION = 200`).
 const HUMAN_DETECT_SWITCH: u32 = 200;
 
@@ -67,53 +57,6 @@ fn switch_kinds(key: SettingKey) -> Option<&'static [u32]> {
         SettingKey::AlarmLight => Some(&ALARM_LIGHT),
         SettingKey::StatusLed => Some(&STATUS_LED),
         _ => None,
-    }
-}
-
-/// The row for the most preferred of `kinds` that the camera lists.
-fn pick(rows: &[CloudSwitch], kinds: &[u32]) -> Option<CloudSwitch> {
-    kinds
-        .iter()
-        .find_map(|k| rows.iter().find(|w| w.kind == *k).copied())
-}
-
-/// The v2 control flags for a camera: every flag is gated on what the device reports.
-#[must_use]
-pub fn caps(c: &CloudControls) -> ControlCaps {
-    let mut night_vision_modes = Vec::new();
-    if c.night_vision_model {
-        night_vision_modes.push("smart".to_string());
-        night_vision_modes.push("color".to_string());
-        night_vision_modes.push("ir".to_string());
-        if c.night_vision_off {
-            night_vision_modes.push("off".to_string());
-        }
-    } else if c.smart_fill_light {
-        night_vision_modes.push("smart".to_string());
-        night_vision_modes.push("ir".to_string());
-    }
-    ControlCaps {
-        privacy: pick(&c.switches, &PRIVACY).is_some(),
-        tracking: pick(&c.switches, &TRACKING).is_some(),
-        alarm_light: c.alarm_light || pick(&c.switches, &ALARM_LIGHT).is_some(),
-        siren: c.siren,
-        image_flip: c.image_flip || c.image_flip_iot,
-        night_vision: !night_vision_modes.is_empty(),
-        night_vision_modes,
-        detection_sensitivity: c.detection_sensitivity,
-        human_detection: c.human_detection,
-        vehicle_detection: c.vehicle_detection,
-        // Every cloud camera takes `sysOper` and `queryStorageStatus`; a camera
-        // without a card answers with an empty list.
-        device_settings: Some(DeviceSettingsCaps {
-            reboot: true,
-            storage: true,
-            status_led: pick(&c.switches, &STATUS_LED).is_some(),
-        }),
-        // Every camera has SD playback, which the app remuxes into a clip.
-        clip_export: true,
-        detection_area: c.detection_area,
-        ..ControlCaps::default()
     }
 }
 
@@ -279,7 +222,7 @@ impl Controls {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Latched>> {
-        self.latched.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.latched)
     }
 
     fn siren_active(&self, serial: &str, now: Instant) -> bool {
@@ -659,70 +602,6 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sw(kind: u32, on: bool) -> CloudSwitch {
-        CloudSwitch { kind, on }
-    }
-
-    #[test]
-    fn flags_follow_switch_rows_and_support_ext() {
-        assert_eq!(
-            caps(&CloudControls::default()),
-            ControlCaps {
-                device_settings: Some(DeviceSettingsCaps {
-                    reboot: true,
-                    storage: true,
-                    status_led: false,
-                }),
-                clip_export: true,
-                ..ControlCaps::default()
-            }
-        );
-        let led = caps(&CloudControls {
-            switches: vec![sw(3, true)],
-            ..CloudControls::default()
-        });
-        assert!(led.device_settings.is_some_and(|d| d.status_led));
-        let c = caps(&CloudControls {
-            switches: vec![sw(21, false), sw(25, true)],
-            siren: true,
-            alarm_light: false,
-            image_flip: false,
-            detection_sensitivity: true,
-            human_detection: true,
-            vehicle_detection: false,
-            night_vision_model: true,
-            night_vision_off: false,
-            smart_fill_light: false,
-            image_flip_iot: false,
-            defence_mode: false,
-            detection_area: true,
-        });
-        assert!(c.privacy && c.tracking && c.siren);
-        assert!(c.detection_area);
-        assert!(!c.alarm_light && !c.image_flip);
-        assert!(c.detection_sensitivity && c.human_detection && !c.vehicle_detection);
-        assert!(c.night_vision);
-        assert_eq!(c.night_vision_modes, ["smart", "color", "ir"]);
-
-        let c = caps(&CloudControls {
-            switches: vec![sw(303, false)],
-            smart_fill_light: true,
-            defence_mode: false,
-            ..CloudControls::default()
-        });
-        assert!(c.alarm_light && !c.privacy && !c.tracking);
-        assert!(c.night_vision);
-        assert_eq!(c.night_vision_modes, ["smart", "ir"]);
-    }
-
-    #[test]
-    fn the_preferred_switch_type_wins() {
-        let rows = [sw(21, true), sw(7, false), sw(25, true)];
-        assert_eq!(pick(&rows, &PRIVACY), Some(sw(7, false)));
-        assert_eq!(pick(&rows, &TRACKING), Some(sw(25, true)));
-        assert_eq!(pick(&rows, &ALARM_LIGHT), None);
-    }
 
     #[test]
     fn unflagged_keys_and_wrong_types_are_refused() {

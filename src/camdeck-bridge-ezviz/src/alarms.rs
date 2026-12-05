@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::api::CloudAlarm;
-use crate::devices::device_id;
+use crate::ids::device_id;
 
 /// Alarms kept per camera, capped at this many (recon §4).
 pub const MAX_PER_DEVICE: usize = 200;
@@ -22,9 +22,6 @@ pub const MAX_PER_DEVICE: usize = 200;
 pub const POLL_INITIAL: Duration = Duration::from_secs(30);
 /// The poller's interval never grows past this (recon §3).
 pub const POLL_MAX: Duration = Duration::from_secs(300);
-/// Alarms one `unifiedmsg/list` page asks for. A page this full with no known alarm
-/// means older unseen alarms may follow, so the poll pages back.
-pub const PAGE_SIZE: usize = 30;
 /// Most pages one regular poll fetches (pyEzvizApi `MAX_UNIFIEDMSG_PAGES`).
 pub const MAX_POLL_PAGES: usize = 6;
 /// Days of history fetched once per account after `events.subscribe`
@@ -36,7 +33,7 @@ pub const MAX_HISTORY_PAGES: usize = 10;
 /// Most alarms one `events.list` range query returns, whatever `limit` asks (ADR-0037).
 pub const MAX_RANGE_ALARMS: usize = 500;
 /// Most `unifiedmsg/list` pages one range query reads: about 360 alarms of one account's
-/// day at [`PAGE_SIZE`], so a busy day is cut short instead of hammering the cloud.
+/// day at [`PAGE_SIZE`](crate::api::PAGE_SIZE), so a busy day is cut short instead of hammering the cloud.
 pub const MAX_RANGE_PAGES: usize = 12;
 /// Most local days one range query reads (a day, plus the neighbour a UTC offset can touch).
 pub const MAX_RANGE_DAYS: usize = 3;

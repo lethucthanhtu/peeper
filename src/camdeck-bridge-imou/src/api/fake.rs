@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use camdeck_bridge::proto::methods::{
     AreaKind, DetectionAreaValue, SettingKey, SettingValue, StorageCard, StorageState,
 };
+use camdeck_bridge_sdk::lock;
 use secrecy::SecretString;
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -156,10 +157,7 @@ impl FakeApi {
     /// `region` strings written to the alarm region, oldest first.
     #[must_use]
     pub fn area_writes(&self) -> Vec<String> {
-        self.area_writes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        lock(&self.area_writes).clone()
     }
 
     /// Makes area writes succeed without changing the area, like a camera that ignores them.
@@ -181,10 +179,7 @@ impl FakeApi {
     /// Serials that received a reboot, oldest first.
     #[must_use]
     pub fn reboots(&self) -> Vec<String> {
-        self.reboots
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        lock(&self.reboots).clone()
     }
 
     /// Builds with the standard test fixture.
@@ -291,8 +286,8 @@ impl CloudApi for FakeApi {
         serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>> {
         Box::pin(async move {
-            let lock = self.collections.lock().unwrap_or_else(|e| e.into_inner());
-            let presets = lock.get(serial).cloned().unwrap_or_default();
+            let guard = lock(&self.collections);
+            let presets = guard.get(serial).cloned().unwrap_or_default();
             Ok(presets)
         })
     }
@@ -304,8 +299,8 @@ impl CloudApi for FakeApi {
         collection_id: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let lock = self.collections.lock().unwrap_or_else(|e| e.into_inner());
-            if lock
+            let guard = lock(&self.collections);
+            if guard
                 .get(serial)
                 .is_some_and(|list| list.iter().any(|p| p.index == collection_id))
             {
@@ -325,8 +320,8 @@ impl CloudApi for FakeApi {
         key: SettingKey,
     ) -> BoxFut<'a, Result<SettingValue, ApiError>> {
         Box::pin(async move {
-            let mut lock = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-            let state = lock.entry(serial.to_string()).or_default();
+            let mut guard = lock(&self.settings);
+            let state = guard.entry(serial.to_string()).or_default();
             match key {
                 SettingKey::Privacy => Ok(SettingValue::Switch(state.privacy)),
                 SettingKey::Siren => Ok(SettingValue::Switch(state.siren)),
@@ -356,8 +351,8 @@ impl CloudApi for FakeApi {
         value: &'a SettingValue,
     ) -> BoxFut<'a, Result<SettingValue, ApiError>> {
         Box::pin(async move {
-            let mut lock = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-            let state = lock.entry(serial.to_string()).or_default();
+            let mut guard = lock(&self.settings);
+            let state = guard.entry(serial.to_string()).or_default();
             match (key, value) {
                 (SettingKey::Privacy, SettingValue::Switch(v)) => {
                     state.privacy = *v;
@@ -372,7 +367,7 @@ impl CloudApi for FakeApi {
                     Ok(SettingValue::Switch(*v))
                 }
                 (SettingKey::NightVision, SettingValue::Mode(m)) => {
-                    let canonical = crate::settings::canonical_night_vision(m)
+                    let canonical = super::vendor::canonical_night_vision(m)
                         .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
                     state.night_vision = canonical.to_string();
                     Ok(SettingValue::Mode(canonical.to_string()))
@@ -394,7 +389,7 @@ impl CloudApi for FakeApi {
                     Ok(SettingValue::Switch(*v))
                 }
                 (SettingKey::DetectionArea, SettingValue::Area(a)) => {
-                    let region = crate::settings::region_string(a)
+                    let region = super::vendor::region_string(a)
                         .ok_or_else(|| ApiError::Protocol("alarm region is too wide".into()))?;
                     let left = self.area_write_budget.load(Ordering::SeqCst);
                     if left == 0 {
@@ -406,10 +401,7 @@ impl CloudApi for FakeApi {
                     if left != u32::MAX {
                         self.area_write_budget.store(left - 1, Ordering::SeqCst);
                     }
-                    self.area_writes
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(region);
+                    lock(&self.area_writes).push(region);
                     if !self.ignore_area_writes.load(Ordering::SeqCst) {
                         state.area = a.clone();
                     }
@@ -427,10 +419,10 @@ impl CloudApi for FakeApi {
         _cursor_time: Option<i64>,
     ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>> {
         Box::pin(async move {
-            let lock = self.alarms.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = lock(&self.alarms);
             let filtered: Vec<CloudAlarm> = match serial {
-                Some(ser) => lock.iter().filter(|a| a.serial == ser).cloned().collect(),
-                None => lock.clone(),
+                Some(ser) => guard.iter().filter(|a| a.serial == ser).cloned().collect(),
+                None => guard.clone(),
             };
             Ok(filtered)
         })
@@ -453,10 +445,7 @@ impl CloudApi for FakeApi {
 
     fn reboot<'a>(&'a self, _s: &'a Session, serial: &'a str) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            self.reboots
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(serial.to_string());
+            lock(&self.reboots).push(serial.to_string());
             Ok(())
         })
     }

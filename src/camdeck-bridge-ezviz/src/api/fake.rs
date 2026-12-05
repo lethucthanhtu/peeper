@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use camdeck_bridge::proto::methods::SecretValue;
+use camdeck_bridge_sdk::lock;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
@@ -636,7 +637,7 @@ impl FakeApi {
     }
 
     fn st(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.state)
     }
 
     /// Every call made so far.

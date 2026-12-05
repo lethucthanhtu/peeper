@@ -13,25 +13,25 @@
 //! No secrets are ever printed or logged.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use camdeck_bridge::proto::codes;
-use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
     self as m, AccountState, AccountStateKind, CredentialsUpdated, DevicesChanged, EventAlarm,
     FieldKind, LoginField, LoginStep, LoginValue, SecretValue, SettingKey, SettingValue,
     SnapshotGetResult, StorageCard, SubscriptionParams, WireAlarm, WireDevice,
 };
+pub use camdeck_bridge_sdk::Notify;
+use camdeck_bridge_sdk::{RpcError, invalid_params, lock, wire};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::alarms::{AlarmBook, AlarmRecord, POLL_INITIAL, next_interval};
 use crate::api::{ApiError, BoxFut, CloudApi, CloudPreset, CloudRecord, Session, mask_app_id};
-use crate::devices::{Delta, DeviceBook, POLL_EVERY, serial_of};
+use crate::devices::{Delta, DeviceBook, POLL_EVERY, device_id, serial_of};
 use crate::log::log;
 use crate::ptz::PtzSink;
 
@@ -39,11 +39,6 @@ const MSG_SESSION_EXPIRED: &str = "Phiên đăng nhập hết hạn, hãy đăng
 const MSG_OFFLINE: &str = "Không kết nối được tới Imou cloud";
 const ERR_WRONG_LOGIN: &str = "Sai App ID hoặc App Secret";
 const ERR_MISSING_LOGIN: &str = "Vui lòng nhập App ID và App Secret";
-
-/// Where the account manager sends notifications.
-pub trait Notify: Send + Sync + 'static {
-    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()>;
-}
 
 struct Account {
     id: String,
@@ -69,15 +64,6 @@ pub struct Accounts {
     alarm_poll_interval: StdMutex<Duration>,
 }
 
-#[allow(clippy::expect_used, reason = "serializing a wire struct cannot fail")]
-fn wire<T: serde::Serialize>(v: T) -> Value {
-    serde_json::to_value(v).expect("a wire struct always serializes")
-}
-
-fn lock<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// Map an `ApiError` to an `RpcError`.
 #[must_use]
 pub fn rpc_err(e: &ApiError) -> RpcError {
@@ -86,10 +72,6 @@ pub fn rpc_err(e: &ApiError) -> RpcError {
         err.data = Some(json!({ "vendorCode": code }));
     }
     err
-}
-
-fn invalid_params(msg: impl Into<String>) -> RpcError {
-    RpcError::new(codes::INVALID_PARAMS, msg)
 }
 
 fn field(name: &str, label: &str, kind: FieldKind) -> LoginField {
@@ -587,7 +569,7 @@ impl Accounts {
     // ---- Settings & Presets --------------------------------------------------------
 
     fn account_for_serial(&self, serial: &str) -> Result<Arc<Account>, ApiError> {
-        let id = format!("imou:{serial}");
+        let id = device_id(serial);
         let accounts = self.snapshot();
         for acc in accounts {
             let devices = lock(&self.book).list(Some(&acc.id));

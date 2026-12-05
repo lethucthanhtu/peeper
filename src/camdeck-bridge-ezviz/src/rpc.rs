@@ -23,7 +23,7 @@ use camdeck_bridge::proto::methods::{
     SettingsSetParams, WirePreset,
 };
 use camdeck_bridge_sdk::{
-    Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, method_not_found,
+    Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, lock, method_not_found,
     not_supported, parse, to_json,
 };
 use serde_json::{Value, json};
@@ -33,10 +33,11 @@ use tokio::task::JoinHandle;
 
 use crate::api::{BoxFut, CloudApi};
 use crate::controls::Controls;
-use crate::devices::{device_id, serial_of};
+use crate::errors::rpc_err;
+use crate::ids::{device_id, serial_of};
 use crate::log::now_rfc3339;
 use crate::ptz::{PtzController, clamp_timeout, plan};
-use crate::session::{Accounts, Notify, default_before, rpc_err};
+use crate::session::{Accounts, default_before};
 use crate::stream::{HelperCmd, StreamManager};
 
 /// The newest protocol version this bridge speaks (1.3: adds the `detectionArea` setting). A core
@@ -55,12 +56,6 @@ pub struct ServeOpts {
     /// The media helper to spawn for live and playback (none: those methods fail with an
     /// internal error).
     pub helper: Option<HelperCmd>,
-}
-
-impl Notify for Peer {
-    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
-        Box::pin(Peer::notify(self, method, params))
-    }
 }
 
 /// The EZVIZ bridge: accounts, PTZ, streams and the background tasks they need.
@@ -196,17 +191,12 @@ impl Bridge for Ezviz {
 
     fn stop(&self) -> BoxFut<'_, ()> {
         Box::pin(async {
-            let pollers =
-                std::mem::take(&mut *self.pollers.lock().unwrap_or_else(|e| e.into_inner()));
+            let pollers = std::mem::take(&mut *lock(&self.pollers));
             for p in pollers {
                 p.abort();
             }
             self.shutdown().await;
-            let observer = self
-                .observer
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+            let observer = lock(&self.observer).take();
             if let Some(task) = observer {
                 task.abort();
             }

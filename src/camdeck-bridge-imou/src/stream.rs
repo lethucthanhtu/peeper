@@ -10,7 +10,7 @@ use camdeck_bridge::proto::methods::{
     SecretValue, StreamCloseParams, StreamKind, StreamOpenParams, StreamOpenResult, WireAuth,
     WireCodec,
 };
-use camdeck_bridge_sdk::{RpcError, invalid_params, not_supported, to_json};
+use camdeck_bridge_sdk::{RpcError, invalid_params, lock, not_supported, to_json};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -49,8 +49,9 @@ impl StreamManager {
             .ok_or_else(|| invalid_params("unknown deviceId"))?;
 
         let ip = {
-            let lock = book.lock().unwrap_or_else(|e| e.into_inner());
-            lock.local_ip_of(serial)
+            let guard = lock(book);
+            guard
+                .local_ip_of(serial)
                 .unwrap_or_else(|| "192.168.1.100".to_string())
         };
 
@@ -74,8 +75,8 @@ impl StreamManager {
         };
 
         {
-            let mut lock = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            lock.insert(session_id, p.device_id);
+            let mut guard = lock(&self.sessions);
+            guard.insert(session_id, p.device_id);
         }
 
         to_json(&desc)
@@ -84,14 +85,14 @@ impl StreamManager {
     /// Handles `stream.close`.
     pub async fn close(&self, params: Value) -> Result<Value, RpcError> {
         let p: StreamCloseParams = camdeck_bridge_sdk::parse("stream.close", params)?;
-        let mut lock = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        lock.remove(&p.session_id);
+        let mut guard = lock(&self.sessions);
+        guard.remove(&p.session_id);
         Ok(Value::Null)
     }
 
     /// Closes all active stream sessions.
     pub async fn stop_all(&self) {
-        let mut lock = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        lock.clear();
+        let mut guard = lock(&self.sessions);
+        guard.clear();
     }
 }

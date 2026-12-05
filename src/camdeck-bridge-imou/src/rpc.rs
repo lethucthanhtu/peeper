@@ -14,7 +14,7 @@ use camdeck_bridge::proto::methods::{
     SettingsGetParams, SettingsSetParams, WirePreset,
 };
 use camdeck_bridge_sdk::{
-    Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, method_not_found,
+    Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, lock, method_not_found,
     not_supported, parse, to_json,
 };
 use serde_json::{Value, json};
@@ -24,11 +24,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::api::vendor::canonical_night_vision;
 use crate::api::{ApiError, BoxFut, CloudApi};
 use crate::devices::{device_id, serial_of};
 use crate::ptz::{PtzController, clamp_timeout, plan_operation};
-use crate::session::{Accounts, Notify, rpc_err};
-use crate::settings::{SirenTracker, canonical_night_vision, ensure_supported, ensure_type};
+use crate::session::{Accounts, rpc_err};
+use crate::settings::{SirenTracker, ensure_supported, ensure_type};
 use crate::stream::StreamManager;
 
 /// The newest protocol version this bridge speaks.
@@ -43,12 +44,6 @@ pub struct ServeOpts {
     pub fake: bool,
     /// Data directory passed by host.
     pub data_dir: Option<PathBuf>,
-}
-
-impl Notify for Peer {
-    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
-        Box::pin(Peer::notify(self, method, params))
-    }
 }
 
 /// The Imou bridge instance.
@@ -184,17 +179,12 @@ impl Bridge for ImouBridge {
 
     fn stop(&self) -> BoxFut<'_, ()> {
         Box::pin(async {
-            let pollers =
-                std::mem::take(&mut *self.pollers.lock().unwrap_or_else(|e| e.into_inner()));
+            let pollers = std::mem::take(&mut *lock(&self.pollers));
             for p in pollers {
                 p.abort();
             }
             self.shutdown().await;
-            let observer = self
-                .observer
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+            let observer = lock(&self.observer).take();
             if let Some(task) = observer {
                 task.abort();
             }

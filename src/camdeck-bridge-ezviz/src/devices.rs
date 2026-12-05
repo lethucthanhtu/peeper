@@ -11,32 +11,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{
-    AudioCaps, DeviceCapabilities, DeviceLiveCaps, EventCaps, PlaybackCaps, PtzCaps, WireCodec,
-    WireDevice, WireStream,
+    AudioCaps, ControlCaps, DeviceCapabilities, DeviceLiveCaps, DeviceSettingsCaps, EventCaps,
+    PlaybackCaps, PtzCaps, WireCodec, WireDevice, WireStream,
 };
 use tokio::time::Instant;
 
-use crate::api::CloudDevice;
+use crate::api::{ALARM_LIGHT, CloudControls, CloudDevice, PRIVACY, STATUS_LED, TRACKING, pick};
+use crate::ids::device_id;
 
 /// A cached device list is reused for this long.
 pub const FRESH_FOR: Duration = Duration::from_secs(30);
 /// How often every connected account's list is refreshed in the background.
 pub const POLL_EVERY: Duration = Duration::from_secs(120);
-
-/// Prefix of every device id this bridge hands out.
-const ID_PREFIX: &str = "ezviz:";
-
-/// The device id for a camera serial.
-pub fn device_id(serial: &str) -> String {
-    format!("{ID_PREFIX}{serial}")
-}
-
-/// The camera serial inside a device id, or `None` when the id is not ours.
-pub fn serial_of(device_id: &str) -> Option<&str> {
-    device_id
-        .strip_prefix(ID_PREFIX)
-        .filter(|serial| !serial.is_empty())
-}
 
 /// A camera as the core sees it. Remote live (`main` and `sub`) and SD-card playback come
 /// through the media helper; there is no snapshot (the cloud has no still-picture call).
@@ -91,8 +77,48 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                     .map(str::to_string)
                     .collect(),
             }),
-            controls: crate::controls::caps(&d.controls),
+            controls: caps(&d.controls),
         },
+    }
+}
+
+/// The v2 control flags for a camera: every flag is gated on what the device reports.
+#[must_use]
+pub fn caps(c: &CloudControls) -> ControlCaps {
+    let mut night_vision_modes = Vec::new();
+    if c.night_vision_model {
+        night_vision_modes.push("smart".to_string());
+        night_vision_modes.push("color".to_string());
+        night_vision_modes.push("ir".to_string());
+        if c.night_vision_off {
+            night_vision_modes.push("off".to_string());
+        }
+    } else if c.smart_fill_light {
+        night_vision_modes.push("smart".to_string());
+        night_vision_modes.push("ir".to_string());
+    }
+    ControlCaps {
+        privacy: pick(&c.switches, &PRIVACY).is_some(),
+        tracking: pick(&c.switches, &TRACKING).is_some(),
+        alarm_light: c.alarm_light || pick(&c.switches, &ALARM_LIGHT).is_some(),
+        siren: c.siren,
+        image_flip: c.image_flip || c.image_flip_iot,
+        night_vision: !night_vision_modes.is_empty(),
+        night_vision_modes,
+        detection_sensitivity: c.detection_sensitivity,
+        human_detection: c.human_detection,
+        vehicle_detection: c.vehicle_detection,
+        // Every cloud camera takes `sysOper` and `queryStorageStatus`; a camera
+        // without a card answers with an empty list.
+        device_settings: Some(DeviceSettingsCaps {
+            reboot: true,
+            storage: true,
+            status_led: pick(&c.switches, &STATUS_LED).is_some(),
+        }),
+        // Every camera has SD playback, which the app remuxes into a clip.
+        clip_export: true,
+        detection_area: c.detection_area,
+        ..ControlCaps::default()
     }
 }
 
@@ -248,7 +274,11 @@ fn diff(before: &BTreeMap<String, WireDevice>, after: &BTreeMap<String, WireDevi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{CloudControls, CloudSwitch};
+    use crate::api::CloudSwitch;
+
+    fn sw(kind: u32, on: bool) -> CloudSwitch {
+        CloudSwitch { kind, on }
+    }
 
     fn cam(serial: &str, name: &str) -> CloudDevice {
         CloudDevice {
@@ -274,14 +304,6 @@ mod tests {
             presets: false,
             ..cam(serial, "fixed")
         }
-    }
-
-    #[test]
-    fn ids_round_trip() {
-        assert_eq!(device_id("ABC"), "ezviz:ABC");
-        assert_eq!(serial_of("ezviz:ABC"), Some("ABC"));
-        assert_eq!(serial_of("ezviz:"), None);
-        assert_eq!(serial_of("fake:ABC"), None);
     }
 
     #[test]
@@ -456,5 +478,57 @@ mod tests {
         let mut book = DeviceBook::new();
         assert!(book.update("ghost", vec![cam("S1", "x")]).is_empty());
         assert!(book.list(None).is_empty());
+    }
+
+    #[test]
+    fn flags_follow_switch_rows_and_support_ext() {
+        assert_eq!(
+            caps(&CloudControls::default()),
+            ControlCaps {
+                device_settings: Some(DeviceSettingsCaps {
+                    reboot: true,
+                    storage: true,
+                    status_led: false,
+                }),
+                clip_export: true,
+                ..ControlCaps::default()
+            }
+        );
+        let led = caps(&CloudControls {
+            switches: vec![sw(3, true)],
+            ..CloudControls::default()
+        });
+        assert!(led.device_settings.is_some_and(|d| d.status_led));
+        let c = caps(&CloudControls {
+            switches: vec![sw(21, false), sw(25, true)],
+            siren: true,
+            alarm_light: false,
+            image_flip: false,
+            detection_sensitivity: true,
+            human_detection: true,
+            vehicle_detection: false,
+            night_vision_model: true,
+            night_vision_off: false,
+            smart_fill_light: false,
+            image_flip_iot: false,
+            defence_mode: false,
+            detection_area: true,
+        });
+        assert!(c.privacy && c.tracking && c.siren);
+        assert!(c.detection_area);
+        assert!(!c.alarm_light && !c.image_flip);
+        assert!(c.detection_sensitivity && c.human_detection && !c.vehicle_detection);
+        assert!(c.night_vision);
+        assert_eq!(c.night_vision_modes, ["smart", "color", "ir"]);
+
+        let c = caps(&CloudControls {
+            switches: vec![sw(303, false)],
+            smart_fill_light: true,
+            defence_mode: false,
+            ..CloudControls::default()
+        });
+        assert!(c.alarm_light && !c.privacy && !c.tracking);
+        assert!(c.night_vision);
+        assert_eq!(c.night_vision_modes, ["smart", "ir"]);
     }
 }

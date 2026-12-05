@@ -7,6 +7,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageCard};
+use camdeck_bridge_sdk::http::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, fixed_base_url};
+use camdeck_bridge_sdk::lock;
 use secrecy::ExposeSecret;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -19,6 +21,7 @@ use super::models::{
     SystemHeader, TokenData,
 };
 use super::sign::sign_request;
+use super::vendor::{self, SIREN_AUTO_STOP};
 use super::{
     AlarmPicture, ApiError, BoxFut, CloudAlarm, CloudApi, CloudChannel, CloudDevice, CloudPreset,
     CloudRecord, DAILY_TOKEN_LIMIT, DEFAULT_API_HOST, Session, account_id_for,
@@ -27,8 +30,6 @@ use super::{
 mod cloud;
 mod maintenance;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024; // the `events.picture` cap in docs/bridge-protocol.md
 
 /// Installs rustls's `ring` crypto provider. Idempotent.
@@ -60,13 +61,10 @@ impl HttpApi {
 
     /// Like [`HttpApi::with_base_url`] with custom timeout.
     pub fn with_base_url_and_timeout(base: &str, timeout: Duration) -> Result<Self, ApiError> {
-        let base = base.trim().trim_end_matches('/');
-        if !(base.starts_with("http://") || base.starts_with("https://")) {
-            return Err(ApiError::Protocol(
-                "base URL must start with http:// or https://".into(),
-            ));
-        }
-        Self::build(BaseHost::Fixed(base.to_string()), timeout)
+        let base = fixed_base_url(base).ok_or_else(|| {
+            ApiError::Protocol("base URL must start with http:// or https://".into())
+        })?;
+        Self::build(BaseHost::Fixed(base), timeout)
     }
 
     fn build(base: BaseHost, timeout: Duration) -> Result<Self, ApiError> {
@@ -103,10 +101,7 @@ impl HttpApi {
             now.day()
         );
 
-        let mut date_lock = session
-            .daily_token_reset_date
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut date_lock = lock(&session.daily_token_reset_date);
         if *date_lock != today {
             *date_lock = today;
             session.daily_token_requests.store(0, Ordering::SeqCst);
@@ -442,7 +437,7 @@ impl CloudApi for HttpApi {
                         .ok_or_else(|| {
                             ApiError::Protocol("missing mode in getNightVisionMode".into())
                         })?;
-                    let mode = crate::settings::canonical_night_vision(raw).ok_or_else(|| {
+                    let mode = vendor::canonical_night_vision(raw).ok_or_else(|| {
                         ApiError::Protocol(format!("unknown Imou night vision mode {raw:?}"))
                     })?;
                     Ok(SettingValue::Mode(mode.to_string()))
@@ -457,7 +452,7 @@ impl CloudApi for HttpApi {
                     let data: serde_json::Value = self
                         .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
                         .await?;
-                    crate::settings::parse_alarm_region(&data)
+                    vendor::parse_alarm_region(&data)
                         .map(SettingValue::Area)
                         .ok_or_else(|| ApiError::Protocol("unreadable alarm region".into()))
                 }
@@ -476,7 +471,7 @@ impl CloudApi for HttpApi {
         Box::pin(async move {
             match (key, value) {
                 (SettingKey::DetectionArea, SettingValue::Area(area)) => {
-                    let region = crate::settings::region_string(area)
+                    let region = vendor::region_string(area)
                         .ok_or_else(|| ApiError::Protocol("alarm region is too wide".into()))?;
                     let url = self.resolve_url(&s.api_domain, "openapi/setDeviceAlarmRegion");
                     let params = json!({
@@ -545,7 +540,7 @@ impl CloudApi for HttpApi {
                     params.insert("deviceId".into(), json!(serial));
                     params.insert("channelId".into(), json!("0"));
                     if *active {
-                        params.insert("duration".into(), json!(30));
+                        params.insert("duration".into(), json!(SIREN_AUTO_STOP.as_secs()));
                     }
                     let _: serde_json::Value = self
                         .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
@@ -566,9 +561,9 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*on))
                 }
                 (SettingKey::NightVision, SettingValue::Mode(mode)) => {
-                    let canonical = crate::settings::canonical_night_vision(mode)
+                    let canonical = vendor::canonical_night_vision(mode)
                         .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
-                    let vendor_mode = crate::settings::imou_night_vision(canonical)
+                    let vendor_mode = vendor::imou_night_vision(canonical)
                         .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
                     let url = self.resolve_url(&s.api_domain, "openapi/setNightVisionMode");
                     let params = json!({

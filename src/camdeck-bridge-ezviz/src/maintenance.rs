@@ -6,7 +6,8 @@ use camdeck_bridge::proto::methods::{self as m, ControlCaps, StorageCard, Storag
 use camdeck_bridge_sdk::{RpcError, not_supported};
 
 use crate::api::{CloudStorage, CloudStorageState};
-use crate::session::{Accounts, rpc_err};
+use crate::errors::rpc_err;
+use crate::session::Accounts;
 
 /// Restarts the camera. The camera drops off the cloud for about a minute.
 pub async fn reboot(accounts: &Accounts, serial: &str, caps: &ControlCaps) -> Result<(), RpcError> {

@@ -12,15 +12,18 @@
 //! - fixed error helpers whose messages never echo a submitted value ([`parse`],
 //!   [`invalid_params`], [`not_supported`], [`method_not_found`], [`internal`]);
 //! - [`Secret`], a string whose `Debug` and `Display` print [`REDACTED`];
+//! - the client settings both cloud bridges share ([`http`]);
 //! - JSON log lines on stderr ([`log`]).
 //!
 //! The bridge answers every other method in [`Bridge::handle`]. A new bridge also needs a
 //! `bridge.toml` and a fixture; `docs/bridges/new-bridge.md` walks through it.
 
+pub mod http;
 pub mod log;
 mod server;
 
 use std::fmt;
+use std::sync::{Mutex, MutexGuard};
 
 use camdeck_bridge::proto::codes::{INTERNAL, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_SUPPORTED};
 use serde::de::DeserializeOwned;
@@ -30,7 +33,7 @@ use serde_json::{Value, json};
 pub use camdeck_bridge::proto;
 pub use camdeck_bridge::proto::message::RpcError;
 pub use camdeck_bridge::proto::methods::negotiate_features;
-pub use server::{BoxFut, Bridge, BridgeIdentity, Peer, Reply, Request, serve};
+pub use server::{BoxFut, Bridge, BridgeIdentity, Notify, Peer, Reply, Request, serve};
 
 /// What [`Secret`] prints instead of its value.
 pub const REDACTED: &str = "[REDACTED]";
@@ -118,6 +121,19 @@ pub fn to_json<T: serde::Serialize>(v: &T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(|_| internal())
 }
 
+/// A wire struct as JSON. Wire structs hold only strings, numbers and string-keyed maps,
+/// which serde_json always serializes.
+#[allow(clippy::expect_used, reason = "serializing a wire struct cannot fail")]
+pub fn wire<T: serde::Serialize>(v: T) -> Value {
+    serde_json::to_value(v).expect("a wire struct always serializes")
+}
+
+/// Locks `m`. A panic in another holder does not poison it for good: the data is still
+/// returned, so one failed task cannot take the bridge down with it.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +166,19 @@ mod tests {
         let e = parse::<P>("ptz.stop", json!({"deviceId": VALUE.len()})).unwrap_err();
         assert_eq!(e.code, INVALID_PARAMS);
         assert_eq!(e.message, "invalid params for ptz.stop");
+    }
+
+    #[test]
+    fn lock_survives_a_poisoned_mutex() {
+        let m = std::sync::Arc::new(Mutex::new(1));
+        let m2 = m.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = m2.lock().unwrap();
+            panic!("poison it");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        assert_eq!(*lock(&m), 1);
     }
 
     #[test]

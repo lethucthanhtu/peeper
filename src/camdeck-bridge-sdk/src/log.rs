@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::lock;
+
 static CAPTURE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// Rank of the least severe level that is written. The core sends its level in `initialize`
@@ -72,7 +74,7 @@ pub(crate) fn current_rank() -> u8 {
 /// Writes one log line: `{"ts","level","msg","fields"}`. Lines below the level the core asked
 /// for in `initialize` (default `info`) are dropped.
 pub fn log(level: &str, msg: &str, fields: Value) {
-    let mut sink = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut sink = lock(&CAPTURE);
     // A capturing test sees every level; the level only applies to what reaches stderr.
     if sink.is_none() && !passes(level, MIN_RANK.load(Ordering::Relaxed)) {
         return;
@@ -88,15 +90,13 @@ pub fn log(level: &str, msg: &str, fields: Value) {
 /// Starts keeping log lines in memory instead of printing them. Every level is kept, so a
 /// test sees the `debug` lines the default level would drop.
 pub fn start_capture() {
-    *CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    *lock(&CAPTURE) = Some(Vec::new());
 }
 
 /// Returns the lines kept since [`start_capture`] and clears the buffer. Capturing
 /// continues.
 pub fn take_captured() -> Vec<String> {
-    CAPTURE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(&CAPTURE)
         .as_mut()
         .map(std::mem::take)
         .unwrap_or_default()

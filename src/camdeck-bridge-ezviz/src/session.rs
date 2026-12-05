@@ -15,30 +15,32 @@
 //! No secret is ever logged here: log fields carry error kinds and counts only.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use camdeck_bridge::proto::codes;
-use camdeck_bridge::proto::message::RpcError;
 use camdeck_bridge::proto::methods::{
     self as m, AccountState, AccountStateKind, CredentialsUpdated, DevicesChanged, EventAlarm,
     FieldKind, LoginField, LoginImage, LoginStep, LoginValue, SecretValue, SnapshotGetResult,
     SubscriptionParams, WireAlarm, WireDevice,
 };
+pub use camdeck_bridge_sdk::Notify;
+use camdeck_bridge_sdk::{RpcError, invalid_params, lock, wire};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::alarms::{
     AlarmBook, AlarmRecord, HISTORY_DAYS, MAX_HISTORY_PAGES, MAX_POLL_PAGES, MAX_RANGE_ALARMS,
-    MAX_RANGE_DAYS, MAX_RANGE_PAGES, PAGE_SIZE, POLL_INITIAL, next_interval, to_wire,
+    MAX_RANGE_DAYS, MAX_RANGE_PAGES, POLL_INITIAL, next_interval, to_wire,
 };
 use crate::api::{
     ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudPreset, LoginOutcome, LoginRequest,
-    PtzAction, PtzDirection, Session, account_id_for, mask_account,
+    PAGE_SIZE, PtzAction, PtzDirection, Session, account_id_for, mask_account,
 };
-use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, serial_of};
+use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY};
+use crate::errors::rpc_err;
+use crate::ids::serial_of;
 use crate::log::log;
 use crate::ptz::PtzSink;
 
@@ -55,13 +57,6 @@ const ERR_WRONG_CAPTCHA: &str = "Mã trong ảnh không đúng, hãy nhập mã 
 const ERR_CAPTCHA_UNAVAILABLE: &str = "EZVIZ yêu cầu nhập mã trong ảnh nhưng không tải được ảnh. Hãy đợi vài phút rồi bấm Gửi để thử lại.";
 /// Name of the image challenge answer field.
 const CAPTCHA_FIELD: &str = "imageCode";
-
-/// Where the account manager sends notifications. The RPC layer implements it by writing
-/// the notification to stdout in order with the replies.
-pub trait Notify: Send + Sync + 'static {
-    /// Sends one notification.
-    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()>;
-}
 
 /// One `login.start`, by the form the user sees next.
 enum Login {
@@ -112,13 +107,6 @@ pub struct Accounts {
     /// Wakes the alarm poller early: after `events.subscribe` (so the history arrives
     /// right away) and after an account connects.
     alarm_wake: tokio::sync::Notify,
-}
-
-/// A wire struct as JSON. These structs hold only strings, numbers and string-keyed
-/// maps, which serde_json always serializes.
-#[allow(clippy::expect_used, reason = "serializing a wire struct cannot fail")]
-fn wire<T: serde::Serialize>(v: T) -> Value {
-    serde_json::to_value(v).expect("a wire struct always serializes")
 }
 
 /// The local calendar day `back` days before today as `YYYYMMDD`, the `date` the
@@ -179,23 +167,6 @@ pub fn default_before(after: &str) -> String {
         .and_then(|t| t.checked_add(time::Duration::DAY))
         .and_then(|t| t.format(&Rfc3339).ok())
         .unwrap_or_else(|| after.to_string())
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The RPC error for a cloud error. The message never carries a secret.
-pub fn rpc_err(e: &ApiError) -> RpcError {
-    let mut err = RpcError::new(e.rpc_code(), e.to_string());
-    if let ApiError::Vendor { code } = e {
-        err.data = Some(json!({"vendorCode": code}));
-    }
-    err
-}
-
-fn invalid_params(msg: impl Into<String>) -> RpcError {
-    RpcError::new(codes::INVALID_PARAMS, msg)
 }
 
 fn field(name: &str, label: &str, kind: FieldKind) -> LoginField {
@@ -1160,6 +1131,7 @@ fn complete(login_id: &str, account: &str, session: &Session) -> LoginStep {
 mod tests {
     use super::*;
     use crate::api::fake::{FakeApi, FakeCall, FakeFixture};
+    use camdeck_bridge::proto::codes;
     use tokio::sync::Mutex as AsyncMutex;
 
     #[derive(Default)]
@@ -1904,16 +1876,6 @@ mod tests {
             accounts.device("ezviz:NOPE").await.unwrap_err().code,
             codes::INVALID_PARAMS
         );
-    }
-
-    #[test]
-    fn rpc_err_includes_vendor_code_in_data() {
-        let err = rpc_err(&ApiError::Vendor {
-            code: "1141".into(),
-        });
-        assert_eq!(err.code, codes::VENDOR);
-        assert_eq!(err.data, Some(json!({"vendorCode": "1141"})));
-        assert_eq!(rpc_err(&ApiError::Timeout).data, None);
     }
 
     /// The answer the scripted image challenge accepts.

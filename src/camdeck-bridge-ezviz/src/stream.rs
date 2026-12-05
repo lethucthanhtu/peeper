@@ -35,7 +35,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use camdeck_bridge::proto::codes::{INTERNAL, NOT_SUPPORTED, TIMEOUT, VENDOR};
@@ -55,10 +55,11 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::api::{ApiError, Session};
-use crate::devices::serial_of;
+use crate::errors::rpc_err;
+use crate::ids::serial_of;
 use crate::log::log;
-use crate::session::{Accounts, Notify, rpc_err};
-use camdeck_bridge_sdk::{invalid_params, not_supported, parse, to_json};
+use crate::session::{Accounts, Notify};
+use camdeck_bridge_sdk::{invalid_params, lock, not_supported, parse, to_json};
 
 /// Every pipe name the core hands out starts with this.
 const PIPE_PREFIX: &str = r"\\.\pipe\camdeck-";
@@ -201,10 +202,6 @@ fn request_bytes(session: &Session, spec: &Spec) -> Vec<u8> {
     let mut buf = serde_json::to_vec(&req).unwrap_or_default();
     buf.push(b'\n');
     buf
-}
-
-fn lock<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The answer to `stream.open` and `playback.*` when this bridge has no media helper (the

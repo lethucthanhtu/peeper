@@ -21,6 +21,7 @@ use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use camdeck_bridge_sdk::lock;
 use serde_json::json;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
@@ -127,7 +128,7 @@ struct Inner {
 
 impl Inner {
     fn slot(&self, serial: &str) -> Slot {
-        let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        let mut slots = lock(&self.slots);
         slots.entry(serial.to_string()).or_default().clone()
     }
 
@@ -278,7 +279,7 @@ impl PtzController {
     pub async fn stop_all(&self) {
         self.inner.closed.store(true, Ordering::SeqCst);
         let slots: Vec<(String, Slot)> = {
-            let slots = self.inner.slots.lock().unwrap_or_else(|p| p.into_inner());
+            let slots = lock(&self.inner.slots);
             slots
                 .iter()
                 .map(|(s, slot)| (s.clone(), slot.clone()))

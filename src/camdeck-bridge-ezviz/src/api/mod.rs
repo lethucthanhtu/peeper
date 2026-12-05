@@ -8,8 +8,6 @@
 //! prints `[REDACTED]`, so the derives below cannot leak them.
 
 use std::collections::BTreeMap;
-use std::future::Future;
-use std::pin::Pin;
 
 use camdeck_bridge::proto::codes;
 use camdeck_bridge::proto::methods::SecretValue;
@@ -23,10 +21,13 @@ mod picture_crypto;
 mod region;
 pub(crate) mod wire;
 
+pub use camdeck_bridge_sdk::BoxFut;
 pub use http::install_crypto_provider;
 
-/// A boxed, borrowed future; keeps [`CloudApi`] object safe without a macro crate.
-pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// Alarms one `unifiedmsg/list` page asks for (recon §3: well inside the documented rate
+/// limit). A page this full with no known alarm means older unseen alarms may follow, so the
+/// poll pages back.
+pub const PAGE_SIZE: usize = 30;
 
 /// Lowest PTZ speed the cloud accepts.
 pub const PTZ_SPEED_MIN: u8 = 1;
@@ -231,6 +232,24 @@ pub struct CloudSwitch {
     pub kind: u32,
     /// On now.
     pub on: bool,
+}
+
+/// Privacy switch types: 7 (privacy) first, 21 (sleep) on firmwares without it.
+pub(crate) const PRIVACY: [u32; 2] = [7, 21];
+/// Auto-tracking switch types: 650 first, 25 on older firmwares.
+pub(crate) const TRACKING: [u32; 2] = [650, 25];
+/// Alarm light switch type.
+pub(crate) const ALARM_LIGHT: [u32; 1] = [303];
+/// Status LED switch type (`DeviceSwitchType.LIGHT = 3`).
+pub(crate) const STATUS_LED: [u32; 1] = [3];
+/// Infrared light switch type (`INFRARED_LIGHT = 10`).
+pub(crate) const IR_SWITCH: u32 = 10;
+
+/// The row for the most preferred of `kinds` that the camera lists.
+pub(crate) fn pick(rows: &[CloudSwitch], kinds: &[u32]) -> Option<CloudSwitch> {
+    kinds
+        .iter()
+        .find_map(|k| rows.iter().find(|w| w.kind == *k).copied())
 }
 
 /// Parsed `STATUS.optionals.NightVision_Model` configuration.
@@ -730,6 +749,18 @@ pub fn mask_account(account: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sw(kind: u32, on: bool) -> CloudSwitch {
+        CloudSwitch { kind, on }
+    }
+
+    #[test]
+    fn the_preferred_switch_type_wins() {
+        let rows = [sw(21, true), sw(7, false), sw(25, true)];
+        assert_eq!(pick(&rows, &PRIVACY), Some(sw(7, false)));
+        assert_eq!(pick(&rows, &TRACKING), Some(sw(25, true)));
+        assert_eq!(pick(&rows, &ALARM_LIGHT), None);
+    }
 
     #[test]
     fn account_id_is_pinned() {

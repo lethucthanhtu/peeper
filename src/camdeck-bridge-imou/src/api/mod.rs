@@ -4,8 +4,6 @@
 //! while `fake.rs` provides deterministic in-memory fixtures for fake mode and tests.
 
 use std::collections::BTreeMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicU32;
@@ -19,11 +17,11 @@ pub mod client;
 pub mod fake;
 pub mod models;
 pub mod sign;
+pub mod vendor;
 
 pub use client::{HttpApi, install_crypto_provider};
 
-/// A boxed, borrowed future for object-safe async trait methods.
-pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub use camdeck_bridge_sdk::BoxFut;
 
 /// Default API host for Imou Open Platform.
 pub const DEFAULT_API_HOST: &str = "https://openapi.easy4ip.com";
