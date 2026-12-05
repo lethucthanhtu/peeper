@@ -82,7 +82,20 @@ async fn failed_setting_reads_log_status_code_and_shape_without_values() {
     );
 
     let lines = take_captured();
-    let text = lines.join("\n");
+    let parsed: Vec<Value> = lines
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // The timestamp is left out: its digits can contain "777" by chance.
+    let text = parsed
+        .iter()
+        .map(|v| {
+            let mut v = v.clone();
+            v.as_object_mut().unwrap().remove("ts");
+            v.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     for secret in [
         VALUE,
         ID_KEY,
@@ -94,10 +107,6 @@ async fn failed_setting_reads_log_status_code_and_shape_without_values() {
     ] {
         assert!(!text.contains(secret), "{secret} leaked: {text}");
     }
-    let parsed: Vec<Value> = lines
-        .iter()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
     let unreadable = parsed
         .iter()
         .find(|v| v["msg"] == "unreadable cloud response")
