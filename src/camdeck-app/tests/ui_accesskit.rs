@@ -32,8 +32,15 @@ use eframe::egui::{self, Key as EguiKey};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-/// Restores process-global language and theme on drop so tests stay isolated even under `cargo test`.
-struct RestoreGlobals;
+/// Language and theme are process-global, and `cargo test` runs the tests of this file on
+/// parallel threads, so a test holds this lock for as long as it relies on them.
+static GLOBALS: Mutex<()> = Mutex::new(());
+
+/// Holds [`GLOBALS`] for one test and restores the process-global language and theme on drop,
+/// before the lock is released, so tests stay isolated even under `cargo test`.
+struct RestoreGlobals {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
 
 impl Drop for RestoreGlobals {
     fn drop(&mut self) {
@@ -50,9 +57,24 @@ fn install_app_look(ctx: &egui::Context) {
 }
 
 fn setup_english_dark() -> RestoreGlobals {
+    // A test that panicked still restored the globals on unwind, so a poisoned lock is safe.
+    let lock = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
     i18n::set_lang(Lang::En);
     theme::set_mode(ThemeMode::Dark);
-    RestoreGlobals
+    RestoreGlobals { _lock: lock }
+}
+
+#[test]
+fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
+    let restore = setup_english_dark();
+    assert!(matches!(
+        GLOBALS.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ));
+    drop(restore);
+    // Released, and the language is back to the default before anyone else can take it.
+    let _held = GLOBALS.try_lock().expect("released on drop");
+    assert_eq!(i18n::current(), Lang::Vi);
 }
 
 fn test_data_dir(root: &Path) -> DataDir {
