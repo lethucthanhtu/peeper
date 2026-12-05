@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use camdeck_core::error::Error;
+use camdeck_core::sync::lock;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
@@ -135,7 +136,7 @@ impl DeviceManager {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        lock(&self.inner)
     }
 
     /// One creation attempt; on success installs the device as the next generation.

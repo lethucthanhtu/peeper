@@ -8,6 +8,7 @@
 #![deny(unsafe_code)]
 
 // Neutral — always compiled
+pub(crate) mod adts;
 pub mod audio_types;
 pub mod demux;
 pub mod live;

@@ -3,7 +3,8 @@
 
 use std::fmt;
 
-/// Largest number of rows or columns accepted (vendors use 22x18 or 16x12).
+/// Largest number of rows or columns accepted (vendors use 22x18 or 16x12). The bridge
+/// protocol keeps its own copy, `camdeck_bridge::proto::methods::AREA_MAX_DIM`; a test ties both.
 pub const AREA_MAX_DIM: u8 = 64;
 
 /// Which detector the area feeds.

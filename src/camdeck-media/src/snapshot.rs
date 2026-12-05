@@ -168,6 +168,7 @@ fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Error> {
 
 #[cfg(test)]
 mod tests {
+    use camdeck_core::sync::lock;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -274,7 +275,7 @@ mod tests {
         fn event(&self, e: &Event<'_>) {
             if *e.metadata().level() == Level::WARN {
                 self.0.warns.fetch_add(1, Ordering::SeqCst);
-                let mut t = self.0.text.lock().unwrap_or_else(|p| p.into_inner());
+                let mut t = lock(&self.0.text);
                 e.record(&mut Text(&mut t));
             }
         }

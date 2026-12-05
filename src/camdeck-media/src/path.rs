@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use camdeck_core::caps::{CapabilityKind, Codec, DecodeMode, StreamId};
 use camdeck_core::error::Error;
+use camdeck_core::sync::lock;
 
 use crate::session::{Hint, StateKind};
 
@@ -134,11 +135,7 @@ impl HwFallbackLog {
 
     /// Returns `true` (and logs the WARN) the first time this triplet is seen.
     pub fn warn_once(&self, adapter: &str, codec: Codec, profile: Profile) -> bool {
-        let first = self.seen.lock().unwrap_or_else(|p| p.into_inner()).insert((
-            adapter.to_owned(),
-            codec,
-            profile,
-        ));
+        let first = lock(&self.seen).insert((adapter.to_owned(), codec, profile));
         if first {
             tracing::warn!(
                 adapter,

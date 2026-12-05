@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use camdeck_core::accounts::{BridgeAccountMeta, BridgeAccountStore};
 use camdeck_core::error::Error;
+use camdeck_core::sync::lock;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -99,7 +100,7 @@ impl ConfigStore {
     /// Loads `config.toml`, lets `f` mutate it, then saves it, holding [`Self::write_lock`]
     /// for the whole cycle so concurrent callers never interleave a read and a write.
     pub fn modify_config(&self, f: impl FnOnce(&mut Config)) -> Result<(), SaveError> {
-        let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = lock(&self.write_lock);
         let mut config = self.load_config().value;
         f(&mut config);
         self.save_config(&config)

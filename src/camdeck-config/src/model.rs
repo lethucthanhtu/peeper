@@ -164,12 +164,12 @@ pub struct DetectionConfig {
     pub gpu: bool,
     /// Where the object model runs (ADR-0030).
     pub device: DetectDevice,
-    /// How many cameras are analysed at once, `1..=16`.
+    /// How many cameras are analysed at once, within [`DetectionConfig::MAX_CAMERAS`].
     pub max_cameras: u8,
-    /// Frames analysed per second per camera, `1.0..=15.0`. The Settings page offers the three
+    /// Frames analysed per second per camera, within [`DetectionConfig::FPS`]. The Settings page offers the three
     /// [`DetectSpeed`] pairs; other values (a hand-edited file) are kept and shown as custom.
     pub fps: f32,
-    /// Frames analysed per second across all cameras, `1.0..=40.0`.
+    /// Frames analysed per second across all cameras, within [`DetectionConfig::BUDGET_FPS`].
     pub budget_fps: f32,
     /// Motion sensitivity, `0.0..=1.0` (higher finds smaller changes).
     pub motion_sensitivity: f32,
@@ -200,6 +200,13 @@ impl Default for DetectionConfig {
 }
 
 impl DetectionConfig {
+    /// Cameras analysed at once: what the Settings slider offers and the worker clamps to.
+    pub const MAX_CAMERAS: std::ops::RangeInclusive<u8> = 1..=16;
+    /// Frames analysed per second per camera, as the worker clamps it.
+    pub const FPS: std::ops::RangeInclusive<f32> = 1.0..=15.0;
+    /// Frames analysed per second across all cameras, as the worker clamps it.
+    pub const BUDGET_FPS: std::ops::RangeInclusive<f32> = 1.0..=40.0;
+
     /// The speed preset whose `fps` and `budget_fps` equal this config's, `None` for any other
     /// (custom) pair.
     pub fn speed(&self) -> Option<DetectSpeed> {

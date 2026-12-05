@@ -31,8 +31,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use camdeck_core::caps::Codec;
+use camdeck_core::sync::lock;
 use ffmpeg_sys_next as ff;
 
+use crate::adts;
 use crate::audio::decode::adts_frames;
 use crate::audio::{AudioCodec, AudioPacket};
 use crate::demux::{AccessUnit, nal_units};
@@ -105,22 +107,20 @@ struct AacConfig {
     channels: u8,
 }
 
-const ADTS_RATES: [u32; 13] = [
-    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
-    7_350,
-];
-
 impl AacConfig {
     /// The parameters of an ADTS frame; `None` for a broken header or a channel layout
     /// given by a program config element.
     fn from_adts(h: &[u8]) -> Option<AacConfig> {
-        if h.len() < 7 || h[0] != 0xFF || h[1] & 0xF0 != 0xF0 {
+        if h.len() < adts::HEADER_LEN
+            || h[0] != adts::SYNC_0
+            || h[1] & adts::SYNC_1_MASK != adts::SYNC_1_MASK
+        {
             return None;
         }
         let profile = (h[2] >> 6) & 0x03;
         let sr = (h[2] >> 2) & 0x0F;
         let channels = ((h[2] & 0x01) << 2) | (h[3] >> 6);
-        let rate = *ADTS_RATES.get(usize::from(sr))?;
+        let rate = *adts::RATES.get(usize::from(sr))?;
         if channels == 0 {
             return None;
         }
@@ -136,7 +136,11 @@ impl AacConfig {
 
 /// The raw AAC payload of an ADTS frame (without its 7- or 9-byte header).
 fn adts_payload(frame: &[u8]) -> &[u8] {
-    let header = if frame[1] & 0x01 == 1 { 7 } else { 9 };
+    let header = if frame[1] & 0x01 == 1 {
+        adts::HEADER_LEN
+    } else {
+        adts::HEADER_LEN + 2
+    };
     frame.get(header..).unwrap_or(&[])
 }
 
@@ -266,7 +270,7 @@ impl Recorder {
     }
 
     pub fn state(&self) -> RecordState {
-        self.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        lock(&self.state).clone()
     }
 
     /// Recording and not yet stopped.
@@ -333,7 +337,7 @@ impl Recorder {
     #[cfg(test)]
     fn stop_and_join(&self) -> RecordState {
         self.stop();
-        let handle = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let handle = lock(&self.thread).take();
         if let Some(t) = handle {
             t.join().expect("writer thread panicked");
         }
@@ -342,7 +346,7 @@ impl Recorder {
 
     /// Stops accepting units; the writer drains the queue and closes the file. Idempotent.
     pub fn stop(&self) {
-        self.tx.lock().unwrap_or_else(|p| p.into_inner()).take();
+        lock(&self.tx).take();
     }
 
     /// Stops and waits up to `timeout` for the writer to finish. `true` when it did.
@@ -350,7 +354,7 @@ impl Recorder {
         self.stop();
         let deadline = Instant::now() + timeout;
         loop {
-            let mut guard = self.thread.lock().unwrap_or_else(|p| p.into_inner());
+            let mut guard = lock(&self.thread);
             match guard.as_ref() {
                 None => return true,
                 Some(t) if t.is_finished() => {
@@ -368,7 +372,7 @@ impl Recorder {
     }
 
     fn sender(&self) -> Option<SyncSender<Item>> {
-        self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        lock(&self.tx).clone()
     }
 }
 
@@ -463,7 +467,7 @@ impl Writer {
         }
         if let Some(clip) = self.clip.take() {
             let end = self.finish_clip(&clip, result, last.is_some());
-            *self.state.lock().unwrap_or_else(|p| p.into_inner()) = end;
+            *lock(&self.state) = end;
             return;
         }
         let end = match result {
@@ -473,7 +477,7 @@ impl Writer {
                 RecordState::Failed(e)
             }
         };
-        *self.state.lock().unwrap_or_else(|p| p.into_inner()) = end;
+        *lock(&self.state) = end;
     }
 
     fn write(
@@ -1270,6 +1274,25 @@ mod tests {
             "sample durations must follow PTS, not jittered arrival: {:?}",
             &info.durations_us[..info.durations_us.len().min(10)]
         );
+    }
+
+    #[test]
+    fn adts_written_by_the_demuxer_reads_back_to_the_same_config() {
+        // Every writable AAC-LC/Main object, indexed rate and channel layout.
+        for object in 1u8..=4 {
+            for (idx, rate) in adts::RATES.iter().enumerate() {
+                for chan in 1u8..=7 {
+                    let idx = idx as u8;
+                    let asc =
+                        (u16::from(object) << 11) | (u16::from(idx) << 7) | (u16::from(chan) << 3);
+                    let h = crate::demux::adts_header(&asc.to_be_bytes(), 100).unwrap();
+                    let cfg = AacConfig::from_adts(&h).unwrap();
+                    assert_eq!(cfg.asc, asc.to_be_bytes());
+                    assert_eq!((cfg.rate, cfg.channels), (*rate, chan));
+                    assert_eq!(adts_frames(&[&h[..], &[0u8; 100][..]].concat()).len(), 1);
+                }
+            }
+        }
     }
 
     #[test]

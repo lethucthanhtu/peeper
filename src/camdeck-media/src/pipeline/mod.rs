@@ -20,6 +20,7 @@ use camdeck_core::caps::{Codec, DecodeMode};
 use camdeck_core::error::{Error, MediaError};
 use camdeck_core::frame::{BufPool, DecodedFrame, FrameSlot, RepaintFn, TileSize};
 use camdeck_core::source::SourceDescriptor;
+use camdeck_core::sync::lock;
 use secrecy::SecretString;
 use tokio::sync::{mpsc, oneshot};
 
@@ -129,45 +130,37 @@ impl Shared {
     }
 
     fn slot(&self) -> Option<Arc<FrameSlot>> {
-        self.slot.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        lock(&self.slot).clone()
     }
 
     fn set_slot(&self, slot: Option<Arc<FrameSlot>>) {
-        *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = slot;
+        *lock(&self.slot) = slot;
     }
 
     /// Hands an access unit to the active recording, if any. Never blocks.
     pub(crate) fn tap(&self, codec: Codec, au: &AccessUnit) {
-        let rec = self
-            .record
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let rec = lock(&self.record).clone();
         if let Some(rec) = rec {
             rec.push(codec, au);
         }
     }
 
     fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
-        *self.record.lock().unwrap_or_else(|p| p.into_inner()) = rec;
+        *lock(&self.record) = rec;
     }
 
     fn audio(&self) -> Option<Arc<AudioTap>> {
-        self.audio.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        lock(&self.audio).clone()
     }
 
     fn set_audio(&self, tap: Option<Arc<AudioTap>>) {
-        *self.audio.lock().unwrap_or_else(|p| p.into_inner()) = tap;
+        *lock(&self.audio) = tap;
     }
 
     /// Hands an audio packet to the recording (AAC only) and, while this pipeline is the
     /// shown one, to the tile's audio tap. Never blocks.
     pub(crate) fn tap_audio(&self, pkt: AudioPacket) {
-        let rec = self
-            .record
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let rec = lock(&self.record).clone();
         if let Some(rec) = rec {
             rec.push_audio(&pkt);
         }

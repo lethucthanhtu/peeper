@@ -23,6 +23,7 @@ use camdeck_core::frame::{FrameSlot, RepaintFn, TileSize};
 use camdeck_core::ids::SessionId;
 use camdeck_core::secret::SecretStore;
 use camdeck_core::source::SourceDescriptor;
+use camdeck_core::sync::lock;
 use camdeck_core::traits::{ProviderEvent, ProviderHealth, Snapshot, SourceOpener, StreamSession};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -305,7 +306,7 @@ impl TileHandle {
     /// Starts recording the live stream to `dir` as `<name>_<date>_<time>.mp4`. Does nothing
     /// when a recording is already running. The runner stops it when the stream ends.
     pub fn start_recording(&self, name: &str, dir: &Path) -> Result<(), RecordError> {
-        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        let mut rec = lock(&self.rec);
         if rec.as_ref().is_some_and(|r| r.is_active()) {
             return Ok(());
         }
@@ -326,7 +327,7 @@ impl TileHandle {
         limit: Duration,
     ) -> Result<Arc<Recorder>, RecordError> {
         let r = Recorder::start_clip(dir, name, limit)?;
-        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        let mut rec = lock(&self.rec);
         if let Some(old) = rec.replace(Arc::clone(&r)) {
             old.stop();
         }
@@ -337,7 +338,7 @@ impl TileHandle {
     /// Stops the recording, if any; the file is finished in the background and
     /// [`TileHandle::recording`] reports the result.
     pub fn stop_recording(&self) {
-        let rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        let rec = lock(&self.rec);
         if let Some(r) = rec.as_ref() {
             r.stop();
             let _ = self.ctrl.send(Ctrl::Record(None));
@@ -346,14 +347,14 @@ impl TileHandle {
 
     /// Stops the recording and waits up to `timeout` for its file to be finished.
     pub fn finish_recording(&self, timeout: Duration) -> bool {
-        let rec = self.rec.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let rec = lock(&self.rec).take();
         rec.is_none_or(|r| r.stop_and_wait(timeout))
     }
 
     /// When the current recording started and where it is. Once it is no longer
     /// [`RecordState::Recording`] it is reported once and then forgotten.
     pub fn recording(&self) -> Option<(std::time::Instant, RecordState)> {
-        let mut rec = self.rec.lock().unwrap_or_else(|p| p.into_inner());
+        let mut rec = lock(&self.rec);
         let r = rec.as_ref()?;
         let state = r.state();
         let since = r.since();

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use camdeck_core::ids::CredentialRef;
 use camdeck_core::secret::{MAX_SECRET_BYTES, SecretError, SecretStore, SecretString};
+use camdeck_core::sync::lock;
 use keyring_core::api::CredentialStoreApi;
 use keyring_core::{Entry, Error as KeyringError};
 use secrecy::ExposeSecret;
@@ -66,7 +67,7 @@ fn target_name(r: &CredentialRef) -> String {
 }
 
 fn write_lock() -> std::sync::MutexGuard<'static, ()> {
-    WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    lock(&WRITE_LOCK)
 }
 
 /// Maps a keyring error to `SecretError`. Only platform codes or fixed labels

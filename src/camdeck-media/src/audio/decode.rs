@@ -9,6 +9,7 @@ use std::ptr;
 use ffmpeg_sys_next as ff;
 
 use super::AudioCodec;
+use crate::adts;
 use crate::pipeline::decode_cpu::{err_str, init};
 
 /// Decoded audio: interleaved samples in -1.0..=1.0.
@@ -209,11 +210,14 @@ impl Drop for AudioDecoder {
 /// Splits an ADTS stream into frames (the header's 13-bit frame length).
 pub fn adts_frames(mut data: &[u8]) -> Vec<&[u8]> {
     let mut out = Vec::new();
-    while data.len() >= 7 && data[0] == 0xFF && data[1] & 0xF0 == 0xF0 {
+    while data.len() >= adts::HEADER_LEN
+        && data[0] == adts::SYNC_0
+        && data[1] & adts::SYNC_1_MASK == adts::SYNC_1_MASK
+    {
         let len = (usize::from(data[3] & 0x03) << 11)
             | (usize::from(data[4]) << 3)
             | (usize::from(data[5]) >> 5);
-        if len < 7 || len > data.len() {
+        if len < adts::HEADER_LEN || len > data.len() {
             break;
         }
         out.push(&data[..len]);

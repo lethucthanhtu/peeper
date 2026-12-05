@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use camdeck_core::sync::lock;
+
 /// Where decoded audio goes. Created and used on the player thread only.
 pub trait AudioSink {
     /// The output mix format: (sample rate, channels). Samples are interleaved `f32`.
@@ -60,10 +62,7 @@ impl AudioSink for FakeSink {
     fn write(&mut self, samples: &[f32]) -> Result<usize, String> {
         let ch = usize::from(self.channels.max(1));
         let frames = samples.len() / ch;
-        self.written
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .extend_from_slice(&samples[..frames * ch]);
+        lock(&self.written).extend_from_slice(&samples[..frames * ch]);
         Ok(frames)
     }
 

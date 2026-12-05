@@ -29,6 +29,8 @@ use self::resample::{Resampler, map_channels};
 pub use self::sink::{AudioSink, FakeSink, SinkFactory};
 pub use crate::audio_types::{AudioCodec, AudioPacket};
 
+use camdeck_core::sync::lock;
+
 /// Audio later than this behind the video clock is dropped; early audio waits at most this.
 pub const MAX_LATE: Duration = Duration::from_millis(300);
 /// Clocks further apart than this are treated as unrelated: play at once (resync).
@@ -163,7 +165,7 @@ impl AudioTap {
 
     /// Unmutes (starts a player) or mutes (stops it and frees the decoder and output).
     pub fn set_enabled(&self, on: bool) {
-        let mut player = self.player.lock().unwrap_or_else(|p| p.into_inner());
+        let mut player = lock(&self.player);
         self.enabled.store(on, Relaxed);
         if on {
             if player.is_none() {
@@ -176,14 +178,14 @@ impl AudioTap {
         } else {
             // Joins the thread, which drops the decoder and the output client.
             player.take();
-            *self.shared.anchor.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            *lock(&self.shared.anchor) = None;
         }
     }
 
     /// A new stream became current: forget its predecessor's codec and clock.
     pub fn reset_stream(&self) {
         self.codec.store(0, Relaxed);
-        *self.shared.anchor.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *lock(&self.shared.anchor) = None;
     }
 
     /// Takes a packet from the demux. Never blocks; drops when the player lags.
@@ -192,7 +194,7 @@ impl AudioTap {
         if !self.enabled() {
             return;
         }
-        let player = self.player.lock().unwrap_or_else(|p| p.into_inner());
+        let player = lock(&self.player);
         if let Some(p) = player.as_ref() {
             p.send(pkt);
         }
@@ -204,8 +206,7 @@ impl AudioTap {
             return;
         }
         if let Some(pts) = pts_us {
-            *self.shared.anchor.lock().unwrap_or_else(|p| p.into_inner()) =
-                Some((pts, Instant::now()));
+            *lock(&self.shared.anchor) = Some((pts, Instant::now()));
         }
     }
 }
@@ -309,7 +310,7 @@ fn run(rx: &Receiver<AudioPacket>, shared: &TapShared, factory: &SinkFactory) {
                 }
                 let Some(o) = out.as_mut() else { return };
                 let latency = o.sink.latency() + frames_time(pending.len(), o.rate, o.channels);
-                let anchor = *shared.anchor.lock().unwrap_or_else(|p| p.into_inner());
+                let anchor = *lock(&shared.anchor);
                 match schedule(pkt.pts_us, anchor, Instant::now(), latency) {
                     Sync::Drop => continue,
                     Sync::Wait(d) => {

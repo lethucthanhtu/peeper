@@ -23,6 +23,7 @@ use retina::codec::{CodecItem, FrameFormat, ParametersRef};
 use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
+use crate::adts;
 use crate::audio_types::{AudioCodec, AudioPacket};
 use crate::path::Profile;
 
@@ -141,23 +142,27 @@ fn pick_audio<'a>(streams: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Op
 
 /// The 7-byte ADTS header (no CRC) for one raw AAC frame of `len` bytes, from the stream's
 /// AudioSpecificConfig; `None` when the config does not fit ADTS.
-pub(crate) fn adts_header(asc: &[u8], len: usize) -> Option<[u8; 7]> {
+pub(crate) fn adts_header(asc: &[u8], len: usize) -> Option<[u8; adts::HEADER_LEN]> {
     let [a, b, ..] = *asc else { return None };
     let object = a >> 3;
     let sr_idx = ((a & 0x07) << 1) | (b >> 7);
     let chan = (b >> 3) & 0x0F;
     // ADTS carries object types 1..=4 only, an indexed rate and a channel configuration.
-    if !(1..=4).contains(&object) || sr_idx > 12 || chan == 0 || chan > 7 {
+    if !(1..=4).contains(&object)
+        || usize::from(sr_idx) >= adts::RATES.len()
+        || chan == 0
+        || chan > 7
+    {
         return None;
     }
-    let full = len + 7;
+    let full = len + adts::HEADER_LEN;
     if full > 0x1FFF {
         return None;
     }
     let profile = object - 1;
     Some([
-        0xFF,
-        0xF1,
+        adts::SYNC_0,
+        adts::BYTE_1,
         (profile << 6) | (sr_idx << 2) | (chan >> 2),
         ((chan & 0x03) << 6) | (full >> 11) as u8,
         (full >> 3) as u8,
