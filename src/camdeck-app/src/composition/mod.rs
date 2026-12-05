@@ -1477,7 +1477,6 @@ mod ptz_login_tests {
 mod startup_update_tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::Instant;
 
     use camdeck_config::model::{Config, Layout};
     use camdeck_config::paths::DataDir;
@@ -1528,14 +1527,17 @@ mod startup_update_tests {
     /// Waits for the next message from background work.
     fn next_msg(f: &Fixture) -> Msg {
         let _ = &f.tokio;
-        let start = Instant::now();
-        loop {
-            if let Some(m) = f.rt.drain_msgs().into_iter().next() {
-                return m;
-            }
-            assert!(start.elapsed() < Duration::from_secs(10), "no message");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let mut msg = None;
+        camdeck_core::test_support::wait_until(
+            "no message",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                msg = f.rt.drain_msgs().into_iter().next();
+                msg.is_some()
+            },
+        );
+        msg.unwrap()
     }
 
     #[test]
@@ -1815,7 +1817,6 @@ mod startup_update_tests {
 mod preset_schedule_tests {
     use std::path::Path;
     use std::sync::Mutex;
-    use std::time::Instant;
 
     use camdeck_config::model::{
         CameraConfig, CameraPresetSchedule, Config, Layout, PresetScheduleEntry, ScheduleTime,
@@ -1972,26 +1973,26 @@ mod preset_schedule_tests {
     }
 
     fn wait_until(cond: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !cond() {
-            assert!(Instant::now() < deadline, "timed out waiting for condition");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        camdeck_core::test_support::wait_until(
+            "condition",
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            cond,
+        );
     }
 
     fn wait_for_msg(rt: &Runtime) -> Msg {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let mut msgs = rt.drain_msgs();
-            if !msgs.is_empty() {
-                return msgs.remove(0);
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for runtime msg"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let mut msg = None;
+        camdeck_core::test_support::wait_until(
+            "runtime msg",
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || {
+                msg = rt.drain_msgs().into_iter().next();
+                msg.is_some()
+            },
+        );
+        msg.unwrap()
     }
 
     #[test]

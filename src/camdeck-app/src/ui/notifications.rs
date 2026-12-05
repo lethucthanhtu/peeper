@@ -1351,15 +1351,6 @@ pub fn show_panel(
 mod tests {
     use super::*;
 
-    #[test]
-    fn notification_strings_exist() {
-        let _ = Key::NotificationsPrevPicture;
-        let _ = Key::NotificationsNextPicture;
-        let _ = Key::NotificationsPlaybackAt;
-        let _ = Key::NotifFilterAll;
-        let _ = Key::NotifSavePicture;
-    }
-
     fn view(kind: EventKind) -> AlarmView {
         AlarmView {
             id: AlarmId::new("a"),

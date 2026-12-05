@@ -1373,13 +1373,12 @@ mod tests {
 
     /// Waits for the worker to finish `n` frames; panics when it does not.
     fn wait_analysed(d: &DetectUi, n: u64) {
-        for _ in 0..1000 {
-            if d.analysed() >= n {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("the worker did not analyse {n} frame(s) in 5 s");
+        camdeck_core::test_support::wait_until(
+            &format!("the worker did not analyse {n} frame(s)"),
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || d.analysed() >= n,
+        );
     }
 
     /// A detection UI with a worker that needs no model file, and one Motion camera.
@@ -1519,13 +1518,12 @@ mod tests {
         .unwrap();
         let lim = Limits::from(&st.settings.detection);
         assert!(det.offer(&id, test_frame(), DetectMode::Objects, 0.5, &lim, 0.0));
-        for _ in 0..1000 {
-            if started.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(started.load(Ordering::SeqCst), "the load never started");
+        camdeck_core::test_support::wait_until(
+            "the load never started",
+            Duration::from_secs(2),
+            Duration::from_millis(2),
+            || started.load(Ordering::SeqCst),
+        );
         let mut d = clock.ui();
         d.detector = Some(det);
         (d, st)
@@ -1713,15 +1711,12 @@ mod tests {
         let mut det = Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap();
         let lim = Limits::from(&cfg);
         assert!(det.offer(&a, test_frame(), DetectMode::Objects, 0.5, &lim, 0.0));
-        let mut done = false;
-        for _ in 0..1000 {
-            if !det.take().is_empty() {
-                done = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(done, "the worker did not finish the frame in 5 s");
+        camdeck_core::test_support::wait_until(
+            "the worker did not finish the frame",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || !det.take().is_empty(),
+        );
         d.detector = Some(det);
         assert_eq!(d.tile_problem(&cfg, &a), Some(TileProblem::Model));
         assert_eq!(d.tile_problem(&cfg, &b), None, "motion needs no model");
