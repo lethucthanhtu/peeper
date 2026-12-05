@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Fullscreen: the top and bottom bars float over the full-size picture on soft gradients,
+  the tools sit in a centred round pill, REC turns red while recording, and the PTZ pad,
+  presets and badges stay clear of the bars.
+- Eco is one control (the grid header leaf), Ctrl K shows as a single keycap in the title
+  bar, and the remaining blueprint 9.1 differences are closed; Settings and About open at
+  940 x 680 and 440 x 580.
+- Playback: recorded stretches and their legend use the solid accent colour, the chip strips
+  fade at the edges that hide chips, and the header has no back arrow (Close or Esc go back to
+  live).
+- The design docs list the current colour, spacing, radius and type tokens.
+
+### Fixed
+- Selected cells in the detection area editor have an outline and a check mark, so the
+  selection no longer relies on colour alone; the editor opens a little larger (560 px).
+- About: "Third-party notices" (a local file) gets an info icon; "Licences" keeps the link
+  icon.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed
