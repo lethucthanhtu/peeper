@@ -450,13 +450,8 @@ pub fn show_with(
                 tracing::debug!(device = %id.as_str(), "frame upload skipped: {e}");
             }
             let view = state.detect_view(&id);
-            mem.detect.offer_in(
-                &state.settings.detection,
-                state.settings.eco,
-                &id,
-                f,
-                view,
-            );
+            mem.detect
+                .offer_in(&state.settings.detection, state.settings.eco, &id, f, view);
         }
         let size = physical_size(rect, ppp);
         if mem.targets.get(&id) != Some(&size) {

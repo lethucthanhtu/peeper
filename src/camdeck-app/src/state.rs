@@ -1268,13 +1268,46 @@ fn cam_settings_effects(state: &mut AppState, out: Vec<CamSettingsOut>) -> Vec<E
     fx
 }
 
-fn area_effects(out: Vec<AreaOut>) -> Vec<Effect> {
-    out.into_iter()
-        .map(|o| match o {
-            AreaOut::Read(id) => Effect::AreaRead(id),
-            AreaOut::Set(id, area, seq) => Effect::AreaSet(id, area, seq),
-        })
-        .collect()
+fn area_effects(state: &mut AppState, out: Vec<AreaOut>) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for o in out {
+        match o {
+            AreaOut::Read(id) => fx.push(Effect::AreaRead(id)),
+            AreaOut::Set(id, area, seq) => fx.push(Effect::AreaSet(id, area, seq)),
+            AreaOut::SetPreset(id, preset, area) => {
+                fx.extend(set_preset_area(state, &id, &preset, Some(area)));
+            }
+        }
+    }
+    fx
+}
+
+/// Keeps (or with `None` drops) the local detection area of one preset. A grid with every
+/// cell on masks nothing, so it is dropped too. Saves the config when something changed.
+fn set_preset_area(
+    state: &mut AppState,
+    device: &DeviceId,
+    preset: &PresetId,
+    area: Option<DetectionArea>,
+) -> Vec<Effect> {
+    let area = area.filter(|a| a.active_count() < usize::from(a.rows()) * usize::from(a.cols()));
+    let changed = match area {
+        Some(a) => {
+            let entry = PresetArea::from_area(&a);
+            let per_dev = state
+                .settings
+                .preset_areas
+                .entry(device.as_str().to_owned())
+                .or_default();
+            per_dev.insert(preset.as_str().to_owned(), entry.clone()) != Some(entry)
+        }
+        None => clear_preset_name(&mut state.settings.preset_areas, device, preset),
+    };
+    if changed {
+        vec![Effect::SaveConfig]
+    } else {
+        Vec::new()
+    }
 }
 
 fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
@@ -2065,6 +2098,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         } => {
             let had_name = clear_preset_name(&mut state.settings.preset_names, &device, &preset);
             let had_area = clear_preset_name(&mut state.settings.preset_areas, &device, &preset);
+            state.area.forget_preset(&device, &preset);
             if state.active_preset.get(&device) == Some(&preset) {
                 state.active_preset.remove(&device);
             }
@@ -2205,13 +2239,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 AreaMsg::Toggle(id)
                 | AreaMsg::Read(id, _)
                 | AreaMsg::Edit(id)
+                | AreaMsg::EditPreset { id, .. }
                 | AreaMsg::Saved(id, ..) => state.camera(id).is_some(),
                 AreaMsg::Paint { .. } | AreaMsg::Fill(_) | AreaMsg::Save | AreaMsg::Close => true,
             };
             if !known {
                 return Vec::new();
             }
-            area_effects(state.area.update(m))
+            // The saved area of a preset comes from the config, not from the sender.
+            let m = match m {
+                AreaMsg::EditPreset { id, preset, .. } => {
+                    let saved = state.preset_area(&id, &preset);
+                    AreaMsg::EditPreset { id, preset, saved }
+                }
+                m => m,
+            };
+            let out = state.area.update(m);
+            area_effects(state, out)
         }
         Msg::Maint(m) => {
             let known = match &m {
@@ -2835,25 +2879,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             device,
             preset,
             area,
-        } => {
-            let changed = match area {
-                Some(a) => {
-                    let entry = PresetArea::from_area(&a);
-                    let per_dev = state
-                        .settings
-                        .preset_areas
-                        .entry(device.as_str().to_owned())
-                        .or_default();
-                    per_dev.insert(preset.as_str().to_owned(), entry.clone()) != Some(entry)
-                }
-                None => clear_preset_name(&mut state.settings.preset_areas, &device, &preset),
-            };
-            if changed {
-                vec![Effect::SaveConfig]
-            } else {
-                Vec::new()
-            }
-        }
+        } => set_preset_area(state, &device, &preset, area),
         Msg::PresetScheduleFailed {
             device,
             preset,
@@ -4600,8 +4626,14 @@ mod tests {
         let id = DeviceId::lan("cam-1");
         let mut st = state_with(&id);
         let p1 = PresetId::new("1");
-        assert!(matches!(set_area(&mut st, &id, &p1).as_slice(), [Effect::SaveConfig]));
-        assert!(set_area(&mut st, &id, &p1).is_empty(), "same area: nothing to save");
+        assert!(matches!(
+            set_area(&mut st, &id, &p1).as_slice(),
+            [Effect::SaveConfig]
+        ));
+        assert!(
+            set_area(&mut st, &id, &p1).is_empty(),
+            "same area: nothing to save"
+        );
         assert_eq!(st.preset_area(&id, &p1), Some(left_half()));
         let cfg = st.to_config();
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
@@ -4648,13 +4680,19 @@ mod tests {
         assert_eq!(st.detect_view(&id).moves, 3);
         update(
             &mut st,
-            Msg::Ptz(id.clone(), PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0))),
+            Msg::Ptz(
+                id.clone(),
+                PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0)),
+            ),
         );
         assert_eq!(st.active_preset.get(&id), None);
         assert_eq!(st.detect_view(&id).area, None);
         assert_eq!(st.detect_view(&id).moves, 4);
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
-        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Point { x: 0.2, y: 0.3 }));
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Point { x: 0.2, y: 0.3 }),
+        );
         assert_eq!(st.detect_view(&id).area, None);
     }
 
@@ -4668,12 +4706,20 @@ mod tests {
         assert!(st.detect_view(&id).area.is_some());
         update(
             &mut st,
-            Msg::Quick(QuickMsg::Read(id.clone(), QuickControl::Tracking, Some(true))),
+            Msg::Quick(QuickMsg::Read(
+                id.clone(),
+                QuickControl::Tracking,
+                Some(true),
+            )),
         );
         assert_eq!(st.detect_view(&id).area, None);
         update(
             &mut st,
-            Msg::Quick(QuickMsg::Read(id.clone(), QuickControl::Tracking, Some(false))),
+            Msg::Quick(QuickMsg::Read(
+                id.clone(),
+                QuickControl::Tracking,
+                Some(false),
+            )),
         );
         assert!(st.detect_view(&id).area.is_some());
     }
@@ -4703,6 +4749,63 @@ mod tests {
         assert!(st.settings.preset_areas.is_empty());
         assert!(st.active_preset.is_empty());
         assert!(st.ptz_moves.is_empty());
+    }
+
+    #[test]
+    fn the_editor_keeps_a_preset_area_in_the_config_and_a_full_grid_drops_it() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        // The sender cannot pick the saved area: the reducer reads it from the config.
+        let fx = update(
+            &mut st,
+            Msg::Area(AreaMsg::EditPreset {
+                id: id.clone(),
+                preset: p1.clone(),
+                saved: None,
+            }),
+        );
+        assert!(fx.is_empty(), "nothing goes to the camera");
+        assert_eq!(st.area.editor().unwrap().draft, Some(left_half()));
+        update(
+            &mut st,
+            Msg::Area(AreaMsg::Paint {
+                row: 0,
+                col: 1,
+                on: true,
+            }),
+        );
+        let fx = update(&mut st, Msg::Area(AreaMsg::Save));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]), "{fx:?}");
+        assert_eq!(
+            st.preset_area(&id, &p1),
+            None,
+            "every cell on masks nothing"
+        );
+        update(&mut st, Msg::Area(AreaMsg::Fill(false)));
+        let fx = update(&mut st, Msg::Area(AreaMsg::Save));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.preset_area(&id, &p1).unwrap().active_count(), 0);
+        // Deleting the preset closes its editor.
+        update(
+            &mut st,
+            Msg::PresetDeleted {
+                device: id.clone(),
+                preset: p1,
+                list: None,
+            },
+        );
+        assert!(st.area.editor().is_none());
+        // Unknown cameras are dropped.
+        let gone = DeviceId::lan("gone");
+        let msg = AreaMsg::EditPreset {
+            id: gone,
+            preset: PresetId::new("1"),
+            saved: None,
+        };
+        assert!(update(&mut st, Msg::Area(msg)).is_empty());
+        assert!(st.area.editor().is_none());
     }
 
     fn release(version: &str) -> Release {

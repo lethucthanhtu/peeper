@@ -1484,7 +1484,10 @@ mod tests {
         assert!(d.moves[&id].fresh, "still waiting for a new reference");
         clock.set(2.0 + SETTLE_SECS);
         assert!(d.offer_in(cfg, false, &id, test_frame(), view(4)));
-        assert!(!d.moves[&id].fresh, "the new reference frame was handed over");
+        assert!(
+            !d.moves[&id].fresh,
+            "the new reference frame was handed over"
+        );
         wait_analysed(&d, 3);
     }
 

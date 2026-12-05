@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Detection area per preset: the area editor can keep a separate area for each preset, and
+  local motion and object detection only look at that area while the camera is at the preset.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed

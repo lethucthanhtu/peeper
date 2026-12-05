@@ -763,6 +763,14 @@ define_keys! {
     AreaIssueMaskTooWide,
     AreaEmptyWarn,
     AreaNoPicture,
+    AreaTarget,
+    AreaTargetCamera,
+    AreaPresetHelp,
+    AreaMoveToPreset,
+    AreaMoveToPresetTip,
+    AreaTrackingNote,
+    AreaPresetSaved,
+    AreaPresetEmptyWarn,
 
     // Preset schedules
     PresetScheduleTitle,

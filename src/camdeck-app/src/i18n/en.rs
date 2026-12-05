@@ -749,6 +749,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaIssueMaskTooWide => "an area row is wider than the grid",
         Key::AreaEmptyWarn => "No cells marked: the camera won't alert on motion.",
         Key::AreaNoPicture => "No picture yet: the grid is shown on a blank frame.",
+        Key::AreaTarget => "Area for",
+        Key::AreaTargetCamera => "Camera (all views)",
+        Key::AreaPresetHelp => {
+            "Kept in Peeper: local detection only looks at these cells while the camera is at this preset."
+        }
+        Key::AreaMoveToPreset => "Move to preset",
+        Key::AreaMoveToPresetTip => {
+            "Turns the camera to this preset so the grid matches the picture."
+        }
+        Key::AreaTrackingNote => {
+            "Auto-tracking is on: the camera moves by itself, so per-preset areas are off and the camera area is used."
+        }
+        Key::AreaPresetSaved => "Saved for this preset.",
+        Key::AreaPresetEmptyWarn => "No cells marked: local detection ignores this preset.",
 
         // Preset schedules
         Key::PresetScheduleTitle => "Preset schedule",

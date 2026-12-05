@@ -1432,8 +1432,11 @@ kinds = [\"person\"]
 
     #[test]
     fn preset_areas_default_and_round_trip() {
-        let old: Config = toml::from_str("version = 1
-").unwrap();
+        let old: Config = toml::from_str(
+            "version = 1
+",
+        )
+        .unwrap();
         assert!(old.preset_areas.is_empty());
         assert!(!toml::to_string(&old).unwrap().contains("preset_areas"));
 
