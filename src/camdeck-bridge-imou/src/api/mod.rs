@@ -14,6 +14,7 @@ use md5::{Digest, Md5};
 use secrecy::{ExposeSecret, SecretString};
 
 pub mod client;
+mod dns;
 pub mod fake;
 pub mod models;
 pub mod sign;

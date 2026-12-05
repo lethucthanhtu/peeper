@@ -255,6 +255,10 @@ async fn the_cloud_only_serves_https_pictures_from_public_hosts() {
         "https://[::ffff:10.0.0.1]/a.jpg",
         "https://printer.local/a.jpg",
         "https://intranet/a.jpg",
+        "https://pic.example.com@127.0.0.1/a.jpg",
+        "https://user:pw@10.0.0.1/a.jpg",
+        "https://nas.lan/a.jpg",
+        "https://[::127.0.0.1]/a.jpg",
     ] {
         let err = api.alarm_picture(&session(), bad).await.unwrap_err();
         assert_eq!(err.to_string(), UNUSABLE, "{bad}");
