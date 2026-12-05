@@ -1,4 +1,7 @@
 # Local CI. Runs under Windows PowerShell 5.1 and pwsh 7. Stops at the first failure.
+param(
+    [switch]$E2E
+)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 . (Join-Path $PSScriptRoot 'bridges.ps1')
@@ -103,6 +106,24 @@ Invoke-Step 'third-party notices' {
     $buildconf = (& $ffmpeg -hide_banner -buildconf 2>&1 | Out-String)
     if ($buildconf -match '--enable-gpl') { throw 'shipped FFmpeg build must not use --enable-gpl' }
     $global:LASTEXITCODE = 0
+}
+
+$webPkg = Join-Path $repo 'web\package.json'
+$hasWeb = (Test-Path -LiteralPath $webPkg -PathType Leaf) -and [bool](Get-Command pnpm -ErrorAction SilentlyContinue)
+Invoke-Step 'web' {
+    if (-not $hasWeb) {
+        Write-Host 'skip: web (no web/ or no pnpm)'
+        $global:LASTEXITCODE = 0
+        return
+    }
+    pnpm -C web install --frozen-lockfile
+    if ($LASTEXITCODE -ne 0) { return }
+    pnpm -C web test
+    if ($LASTEXITCODE -ne 0) { return }
+    pnpm -C web build
+}
+if ($E2E -and $hasWeb) {
+    Invoke-Step 'web e2e' { pnpm -C web e2e }
 }
 
 Write-Host 'All checks passed.'
