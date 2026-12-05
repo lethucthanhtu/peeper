@@ -259,15 +259,9 @@ impl Accounts {
         })
     }
 
+    /// Drops an account's session, devices and alarms. Serves both `account.disconnect` and
+    /// `account.logout`, which do the same on this bridge.
     pub async fn disconnect(&self, account_id: &str) {
-        self.forget(account_id).await;
-    }
-
-    pub async fn logout(&self, account_id: &str) {
-        self.forget(account_id).await;
-    }
-
-    async fn forget(&self, account_id: &str) {
         lock(&self.accounts).remove(account_id);
         let delta = lock(&self.book).disconnect(account_id);
         lock(&self.alarms).remove_account(account_id);

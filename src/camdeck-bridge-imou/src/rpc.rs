@@ -227,7 +227,7 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
         }
         m::ACCOUNT_LOGOUT => {
             let p: AccountIdParams = parse(method, params)?;
-            ctx.accounts.logout(&p.account_id).await;
+            ctx.accounts.disconnect(&p.account_id).await;
             Ok(Value::Null)
         }
         m::DEVICES_LIST => {
@@ -383,11 +383,6 @@ async fn read_area(accounts: &Accounts, serial: &str) -> Result<m::DetectionArea
     }
 }
 
-/// Writes the alarm region fail-safe and returns the area now in effect. The current area
-/// is read first (a failed read writes nothing) and the new one must have its size; after
-/// the write it is read back, and on a mismatch the original is written back and an error
-/// is returned, so a camera is never left with a half-applied area. If writing the original
-/// back fails too, the error says so.
 /// The area write was not kept and the old area was written back.
 const AREA_RESTORED: &str =
     "the camera did not keep the new detection area; the old one was restored";
@@ -395,6 +390,11 @@ const AREA_RESTORED: &str =
 const AREA_RESTORE_FAILED: &str = "the camera did not keep the new area and restoring the old \
      one failed; check the area in the vendor app";
 
+/// Writes the alarm region and returns the area now in effect. Nothing is written when the
+/// area is not a motion area, is invalid, or does not have the camera's current rows and
+/// columns, or when reading the current area fails. After the write the area is read back;
+/// on a mismatch the original is written back and an error is returned, so a camera is not
+/// left with a half-applied area. If writing the original back fails too, the error says so.
 async fn set_area(
     accounts: &Accounts,
     serial: &str,

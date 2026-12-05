@@ -3,14 +3,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use camdeck_bridge_imou::alarms::{POLL_INITIAL, POLL_MAX, POLL_MIN, next_interval};
+use camdeck_bridge_imou::alarms::{POLL_INITIAL, POLL_MAX, next_interval};
 use camdeck_bridge_imou::api::client::HttpApi;
 use camdeck_bridge_imou::api::{ApiError, CloudApi, DAILY_TOKEN_LIMIT, Session};
 use secrecy::SecretString;
 
 #[test]
 fn alarm_interval_backoff_and_reset() {
-    assert_eq!(POLL_MIN, Duration::from_secs(60));
     assert_eq!(POLL_INITIAL, Duration::from_secs(120));
     assert_eq!(POLL_MAX, Duration::from_secs(300));
 

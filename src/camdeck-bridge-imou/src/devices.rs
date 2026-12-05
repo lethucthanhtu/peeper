@@ -262,7 +262,6 @@ impl DeviceBook {
         let mut seen = HashMap::new();
 
         for d in fresh {
-            let _id = device_id(&d.serial);
             seen.insert(d.serial.clone(), ());
             match old_map.get(&d.serial) {
                 None => added.push(to_wire(account_id, &d)),

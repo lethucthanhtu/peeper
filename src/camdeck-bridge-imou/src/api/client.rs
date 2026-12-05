@@ -29,7 +29,7 @@ mod maintenance;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024; // 2 MB per bp §8
+const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024; // the `events.picture` cap in docs/bridge-protocol.md
 
 /// Installs rustls's `ring` crypto provider. Idempotent.
 pub fn install_crypto_provider() {

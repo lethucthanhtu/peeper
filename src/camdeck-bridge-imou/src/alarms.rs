@@ -1,8 +1,9 @@
 //! Alarm caching, vendor event classification, and budget-aware polling.
 //!
 //! Free tier quota: 30,000 requests/month across all API calls.
-//! To ensure 5 devices stay comfortably under quota, alarm polling runs at a
-//! minimum 60 s interval (default 120 s) with backoff up to 300 s when idle or on errors.
+//! To keep polling well under that quota, the poll interval starts at 120 s, grows by 30 s
+//! (up to 300 s) after each poll that brings no new alarms or fails, and returns to 120 s
+//! when new alarms arrive.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -14,14 +15,13 @@ use crate::devices::device_id;
 
 /// Maximum number of alarms kept in memory per device.
 pub const MAX_PER_DEVICE: usize = 200;
-/// Minimum poll interval (budget constraint).
-pub const POLL_MIN: Duration = Duration::from_secs(60);
 /// Initial default poll interval (120 s -> ~21,600 requests/month, well under 30k free tier).
 pub const POLL_INITIAL: Duration = Duration::from_secs(120);
 /// Maximum backoff poll interval.
 pub const POLL_MAX: Duration = Duration::from_secs(300);
 
-/// Computes the next polling interval: backs off on failure or idle, resets on new events.
+/// Computes the next polling interval: resets to the initial interval when new alarms
+/// arrived, otherwise grows by 30 s up to the maximum (a failed poll counts as no new alarms).
 #[must_use]
 pub fn next_interval(current: Duration, had_new_alarms: bool) -> Duration {
     if had_new_alarms {
@@ -31,9 +31,8 @@ pub fn next_interval(current: Duration, had_new_alarms: bool) -> Duration {
     }
 }
 
-/// Maps an Imou alarm type (`humanDetect`, `videoMotion`, `crossLine`, …; recon
-/// `ezviz-alarms.md` §3) to the wire `EventKind` string through the brand-agnostic text
-/// hints. Empty means plain motion; anything unrecognised keeps its raw spelling so the
+/// Maps an Imou alarm type (`humanDetect`, `videoMotion`, `crossLine`, …) to the wire
+/// `EventKind` string through the brand-agnostic text hints. Empty means plain motion; anything unrecognised keeps its raw spelling so the
 /// core shows a generic alert with the code instead of dropping it.
 #[must_use]
 pub fn classify_kind(raw: &str) -> String {
@@ -163,7 +162,6 @@ impl AlarmBook {
             None => deque.iter().take(cap).map(|r| r.wire.clone()).collect(),
         };
 
-        // Guarantee newest first
         alarms.sort_by(|a, b| b.at.cmp(&a.at));
         alarms
     }

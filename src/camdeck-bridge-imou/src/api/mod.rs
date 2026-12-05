@@ -21,7 +21,6 @@ pub mod models;
 pub mod sign;
 
 pub use client::{HttpApi, install_crypto_provider};
-pub use sign::sign_request;
 
 /// A boxed, borrowed future for object-safe async trait methods.
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -198,7 +197,7 @@ pub enum ApiError {
     Auth,
     #[error("accessToken expired")]
     TokenExpired,
-    #[error("token request daily limit (2000/day) reached")]
+    #[error("token request daily limit ({}/day) reached", DAILY_TOKEN_LIMIT)]
     TokenRateLimit,
     #[error("monthly API quota (30k requests) exceeded")]
     MonthlyQuotaExceeded,

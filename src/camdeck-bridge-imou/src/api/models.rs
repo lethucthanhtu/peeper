@@ -13,14 +13,6 @@ pub struct SystemHeader {
     pub sign: String,
 }
 
-/// Outgoing request envelope.
-#[derive(Debug, Clone, Serialize)]
-pub struct ApiRequest<T: Serialize> {
-    pub system: SystemHeader,
-    pub params: T,
-    pub id: String,
-}
-
 /// Incoming response envelope.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(bound = "T: serde::Deserialize<'de>")]
@@ -131,14 +123,4 @@ pub struct ImouAlarmItem {
     pub time: i64,
     #[serde(default)]
     pub pic_url: Option<String>,
-}
-
-/// Data payload for camera status queries.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CameraStatusData {
-    #[serde(default)]
-    pub status: Option<String>,
-    #[serde(default)]
-    pub enable: Option<bool>,
 }
