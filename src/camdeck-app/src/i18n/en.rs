@@ -726,7 +726,7 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Preset schedules
         Key::PresetScheduleTitle => "Preset schedule",
-        Key::PresetScheduleEnable => "Enable schedule",
+        Key::PresetScheduleEnable => "Schedule on for this camera",
         Key::PresetScheduleHint => "Runs while Peeper is open, using your computer's local time.",
         Key::PresetScheduleEmpty => "No scheduled positions yet.",
         Key::PresetScheduleAdd => "Add schedule",
@@ -739,6 +739,27 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleInvalidPreset => "Preset must be a number from 1 to 255.",
         Key::PresetScheduleRowEnabled => "Run this schedule",
         Key::PresetScheduleFailed => "Scheduled preset #{preset} ({time}) failed: {error}",
+        Key::PresetScheduleCameras => "Cameras",
+        Key::PresetScheduleCountNone => "No schedule",
+        Key::PresetScheduleCountOne => "1 schedule",
+        Key::PresetScheduleCountMany => "{n} schedules",
+        Key::PresetScheduleNextRun => "Next run: {when}, goes to {preset}",
+        Key::PresetScheduleNextNone => "No run is planned",
+        Key::PresetScheduleToday => "{time} today",
+        Key::PresetScheduleTomorrow => "{time} tomorrow",
+        Key::PresetScheduleOnDay => "{time} on {day}",
+        Key::PresetScheduleHoldHint => {
+            "If you move the camera by hand, the schedule waits 5 minutes before running."
+        }
+        Key::PresetScheduleRunNow => "Run now",
+        Key::PresetScheduleShadowed => {
+            "Overlaps a later schedule on {days}. The later one runs instead."
+        }
+        Key::PresetScheduleEveryDay => "every day",
+        Key::PresetScheduleDayRange => "{from} to {to}",
+        Key::PresetScheduleStripLabel => "Positions over the day",
+        Key::PresetScheduleDone => "Done",
+        Key::PresetScheduleUnsavedKept => "Fix the highlighted rows before switching camera.",
         Key::WeekdayMon => "Mo",
         Key::WeekdayTue => "Tu",
         Key::WeekdayWed => "We",

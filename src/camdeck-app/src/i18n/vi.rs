@@ -712,7 +712,7 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Preset schedules
         Key::PresetScheduleTitle => "Lịch vị trí",
-        Key::PresetScheduleEnable => "Bật lịch tự động",
+        Key::PresetScheduleEnable => "Bật lịch cho camera này",
         Key::PresetScheduleHint => "Chạy khi Peeper đang mở, theo giờ địa phương trên máy.",
         Key::PresetScheduleEmpty => "Chưa có lịch vị trí nào.",
         Key::PresetScheduleAdd => "Thêm lịch",
@@ -725,6 +725,25 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleInvalidPreset => "Vị trí phải là số từ 1 đến 255.",
         Key::PresetScheduleRowEnabled => "Chạy lịch này",
         Key::PresetScheduleFailed => "Chuyển vị trí #{preset} ({time}) thất bại: {error}",
+        Key::PresetScheduleCameras => "Camera",
+        Key::PresetScheduleCountNone => "Chưa có lịch",
+        Key::PresetScheduleCountOne => "1 lịch",
+        Key::PresetScheduleCountMany => "{n} lịch",
+        Key::PresetScheduleNextRun => "Lần chạy kế tiếp: {when}, về {preset}",
+        Key::PresetScheduleNextNone => "Chưa có lần chạy nào",
+        Key::PresetScheduleToday => "{time} hôm nay",
+        Key::PresetScheduleTomorrow => "{time} ngày mai",
+        Key::PresetScheduleOnDay => "{time} vào {day}",
+        Key::PresetScheduleHoldHint => "Nếu bạn đang tự xoay camera, lịch chờ 5 phút rồi mới chạy.",
+        Key::PresetScheduleRunNow => "Chạy thử",
+        Key::PresetScheduleShadowed => {
+            "Trùng với một lịch bên dưới vào {days}. Lịch bên dưới sẽ chạy thay."
+        }
+        Key::PresetScheduleEveryDay => "mỗi ngày",
+        Key::PresetScheduleDayRange => "{from} đến {to}",
+        Key::PresetScheduleStripLabel => "Vị trí trong ngày",
+        Key::PresetScheduleDone => "Xong",
+        Key::PresetScheduleUnsavedKept => "Sửa các dòng được đánh dấu trước khi đổi camera.",
         Key::WeekdayMon => "T2",
         Key::WeekdayTue => "T3",
         Key::WeekdayWed => "T4",

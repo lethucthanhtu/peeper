@@ -1541,9 +1541,11 @@ fn dialog(
             "preset_schedule",
             i18n::t(Key::PresetScheduleTitle),
         )
-        .widths(420.0, 560.0)
-        .default_size(500.0, 440.0)
-        .min_size(400.0, 320.0)
+        .icon(Icon::Calendar)
+        .widths(620.0, 820.0)
+        .default_size(760.0, 560.0)
+        .min_size(620.0, 420.0)
+        .body_padding(false)
         .resizable(true),
         Dialog::CameraGroup(_) => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "camera_group")),
@@ -1698,13 +1700,16 @@ fn dialog(
                     .preset_schedule
                     .load(device.clone(), &state.preset_schedule_for(device));
             }
+            let now =
+                crate::preset_schedule::Clock::now_local(&crate::preset_schedule::SystemClock)
+                    .map(crate::preset_schedule::day_and_minute);
             let out = modal::show_window(
                 ctx,
                 popups,
                 spec,
                 &mut dialogs_state.preset_schedule,
-                |ui, mem| preset_schedule::show_body(ui, state, device, mem),
-                |ui, mem, ()| preset_schedule::show_footer(ui, device, mem),
+                |ui, mem| preset_schedule::show_body(ui, state, device, mem, now),
+                |ui, mem, msgs| preset_schedule::show_footer(ui, device, mem, msgs),
             );
             if let Some(m) = out.value {
                 msgs.extend(m);

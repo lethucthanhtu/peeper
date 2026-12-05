@@ -761,6 +761,23 @@ define_keys! {
     PresetScheduleInvalidPreset,
     PresetScheduleRowEnabled,
     PresetScheduleFailed,
+    PresetScheduleCameras,
+    PresetScheduleCountNone,
+    PresetScheduleCountOne,
+    PresetScheduleCountMany,
+    PresetScheduleNextRun,
+    PresetScheduleNextNone,
+    PresetScheduleToday,
+    PresetScheduleTomorrow,
+    PresetScheduleOnDay,
+    PresetScheduleHoldHint,
+    PresetScheduleRunNow,
+    PresetScheduleShadowed,
+    PresetScheduleEveryDay,
+    PresetScheduleDayRange,
+    PresetScheduleStripLabel,
+    PresetScheduleDone,
+    PresetScheduleUnsavedKept,
     WeekdayMon,
     WeekdayTue,
     WeekdayWed,
@@ -2291,6 +2308,81 @@ pub fn preset_schedule_failed(
         .replace("{preset}", &preset.to_string())
         .replace("{time}", &time.to_string())
         .replace("{error}", error_kind_in(lang, e))
+}
+
+/// "3 schedules", "1 schedule" or "No schedule" under a camera of the schedule dialog.
+pub fn preset_schedule_count(n: usize) -> String {
+    let lang = current();
+    match n {
+        0 => tr(lang, Key::PresetScheduleCountNone).to_owned(),
+        1 => tr(lang, Key::PresetScheduleCountOne).to_owned(),
+        n => fmt1(lang, Key::PresetScheduleCountMany, "{n}", &n.to_string()),
+    }
+}
+
+/// When the next run is: "17:00 today", "17:00 tomorrow" or "17:00 on Friday".
+pub fn preset_schedule_when(
+    time: &str,
+    days_ahead: u8,
+    day: camdeck_config::model::Weekday,
+) -> String {
+    let lang = current();
+    match days_ahead {
+        0 => fmt1(lang, Key::PresetScheduleToday, "{time}", time),
+        1 => fmt1(lang, Key::PresetScheduleTomorrow, "{time}", time),
+        _ => fmt2(
+            lang,
+            Key::PresetScheduleOnDay,
+            "{time}",
+            time,
+            "{day}",
+            weekday_full(day),
+        ),
+    }
+}
+
+/// The "Next run: ..., goes to ..." line above the day strip.
+pub fn preset_schedule_next_run(when: &str, preset: &str) -> String {
+    fmt2(
+        current(),
+        Key::PresetScheduleNextRun,
+        "{when}",
+        when,
+        "{preset}",
+        preset,
+    )
+}
+
+/// "Monday to Friday", "every day" or a comma list: the days a row overlaps another one.
+pub fn preset_schedule_days(span: &crate::preset_schedule::DaySpan) -> String {
+    use crate::preset_schedule::DaySpan;
+    let lang = current();
+    match span {
+        DaySpan::Every => tr(lang, Key::PresetScheduleEveryDay).to_owned(),
+        DaySpan::Range(a, b) => fmt2(
+            lang,
+            Key::PresetScheduleDayRange,
+            "{from}",
+            weekday_full(*a),
+            "{to}",
+            weekday_full(*b),
+        ),
+        DaySpan::List(days) => days
+            .iter()
+            .map(|d| weekday_full(*d))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// The conflict line of a row that a later row overrides.
+pub fn preset_schedule_shadowed(span: &crate::preset_schedule::DaySpan) -> String {
+    fmt1(
+        current(),
+        Key::PresetScheduleShadowed,
+        "{days}",
+        &preset_schedule_days(span),
+    )
 }
 
 pub fn data_dir_error() -> &'static str {

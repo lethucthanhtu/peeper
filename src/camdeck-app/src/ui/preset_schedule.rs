@@ -1,53 +1,688 @@
-//! Thin UI for the per-camera scheduled PTZ preset editor.
+//! The scheduled PTZ preset editor: a camera column on the left and, for the picked camera, the
+//! master switch, the next run, the day strip and the schedule rows on the right.
 //!
-//! All state, validation and config conversion live in [`crate::preset_schedule::ScheduleEditorState`].
+//! State, validation, the day strip and the next-run rule live in [`crate::preset_schedule`]; this
+//! module only draws them and turns clicks into [`Msg`]s.
 
-use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Stroke};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, pos2, vec2,
+};
 
 use camdeck_config::model::Weekday;
 use camdeck_core::ids::DeviceId;
+use camdeck_core::traits::Preset;
 
 use super::icons::{self, Icon};
 use super::ptz::resolve_preset_name;
-use super::theme::{self, DialogAction, radius, space, text};
+use super::theme::{self, ButtonKind, DialogAction, Palette, radius, size, space, text};
 use crate::i18n::{self, Key};
-use crate::preset_schedule::{ScheduleEditorState, resolve_preset_id};
-use crate::state::{AppState, Msg};
+use crate::preset_schedule::{
+    DAY_MINUTES, EditorRow, ScheduleEditorState, StripSegment, day_span, day_strip, next_run,
+    resolve_preset_id, shadowed_days,
+};
+use crate::state::{AppState, Msg, PtzCmd};
 
 const DAY_BTN_W: f32 = 28.0;
 const DAY_BTN_H: f32 = 24.0;
-const REMOVE_ICON: f32 = 24.0;
+const ICON_BTN: f32 = 24.0;
+const CAMERA_ROW_H: f32 = 52.0;
+const STRIP_H: f32 = 30.0;
+const TICK_H: f32 = 14.0;
 /// Upper bound of the preset field. Above the valid 255 so a bad number can be typed and flagged.
 const PRESET_INPUT_MAX: u16 = 999;
+/// Pane width from which the title and the master switch share a line, and the rows show a
+/// labelled "Run now" button.
+const WIDE_PANE_W: f32 = 520.0;
+const WIDE_ROW_W: f32 = 480.0;
+/// Opacity of a schedule row that is switched off.
+const OFF_ROW_OPACITY: f32 = 0.62;
+/// How often the next-run line is refreshed while nobody touches the dialog.
+const REFRESH: Duration = Duration::from_secs(30);
 
-/// Renders the scrollable body of the Preset Schedule modal.
-pub fn show_body(
+// ---------------------------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------------------------
+
+/// x offset of `minute` on a strip `width` wide.
+fn minute_to_x(minute: u16, width: f32) -> f32 {
+    width * f32::from(minute) / f32::from(DAY_MINUTES)
+}
+
+/// The minute under offset `x` of a strip `width` wide, clamped into the day.
+fn x_to_minute(x: f32, width: f32) -> u16 {
+    if width <= 0.0 {
+        return 0;
+    }
+    let minute = (x / width * f32::from(DAY_MINUTES)).floor();
+    minute.clamp(0.0, f32::from(DAY_MINUTES - 1)) as u16
+}
+
+/// "07:05"; 1440 reads "24:00" so the strip's right edge has a label.
+fn hhmm(minute: u16) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+/// The colour of a preset on the strip: a small cycle of palette tones, so one preset keeps its
+/// colour in the strip, its tooltip and the legend.
+fn tone_for(p: &Palette, preset: u16) -> Color32 {
+    [p.accent, p.online, p.warning, p.text_muted][usize::from(preset % 4)]
+}
+
+/// The name of preset number `number` on this camera, when the camera has one.
+fn preset_name(
+    presets: Option<&[Preset]>,
+    names: Option<&BTreeMap<String, String>>,
+    number: u16,
+) -> Option<String> {
+    let list = presets?;
+    let id = resolve_preset_id(list, number)?;
+    let (pos, preset) = list.iter().enumerate().find(|(_, p)| p.id == id)?;
+    Some(resolve_preset_name(pos, preset, names))
+}
+
+/// "#3 Door", or "#3" when the camera has no such preset.
+fn preset_title(
+    presets: Option<&[Preset]>,
+    names: Option<&BTreeMap<String, String>>,
+    number: u16,
+) -> String {
+    match preset_name(presets, names, number) {
+        Some(name) if !name.is_empty() => format!("#{number} {name}"),
+        _ => format!("#{number}"),
+    }
+}
+
+/// "Next run: 17:00 today, goes to #3 Door". `None` while the local time is unknown (no claim
+/// about "today" can be made), the "nothing planned" line when no run is left.
+fn next_run_line(
+    mem: &ScheduleEditorState,
+    now: Option<(Weekday, u16)>,
+    title: &dyn Fn(u16) -> String,
+) -> Option<String> {
+    let (today, minute) = now?;
+    Some(match next_run(&mem.rows, mem.enabled, today, minute) {
+        Some(run) => {
+            let when = i18n::preset_schedule_when(&run.time.to_string(), run.days_ahead, run.day);
+            i18n::preset_schedule_next_run(&when, &title(run.preset))
+        }
+        None => i18n::t(Key::PresetScheduleNextNone).to_owned(),
+    })
+}
+
+/// What a camera's row in the column shows: how many schedules it has and whether they are on.
+/// The camera being edited reads from the editor, the others from the saved settings.
+fn camera_summary(state: &AppState, mem: &ScheduleEditorState, id: &DeviceId) -> (usize, bool) {
+    if mem.device.as_ref() == Some(id) {
+        return (mem.rows.len(), mem.enabled && !mem.rows.is_empty());
+    }
+    state
+        .settings
+        .preset_schedules
+        .get(id.as_str())
+        .map_or((0, false), |s| {
+            (s.entries.len(), s.enabled && !s.entries.is_empty())
+        })
+}
+
+/// The messages that switch the dialog from camera `from` to `to`.
+///
+/// Nothing while the editor holds a row that cannot be saved: leaving would lose it, so the user
+/// fixes it first. The edits are saved only when they differ from what is stored, since a save
+/// closes the dialog and the open message that follows brings it back for `to`.
+fn switch_msgs(
+    state: &AppState,
+    mem: &ScheduleEditorState,
+    from: &DeviceId,
+    to: &DeviceId,
+) -> Vec<Msg> {
+    if from == to || !mem.can_save() {
+        return Vec::new();
+    }
+    let mut msgs = Vec::new();
+    if let Some(schedule) = mem.to_schedule()
+        && schedule != state.preset_schedule_for(from)
+    {
+        msgs.push(Msg::SavePresetSchedule {
+            device: from.clone(),
+            schedule,
+        });
+    }
+    msgs.push(Msg::OpenPresetSchedule(to.clone()));
+    msgs
+}
+
+/// The preset a "Run now" click moves to, when the camera has that preset.
+fn run_now_target(
+    presets: Option<&[Preset]>,
+    row: &EditorRow,
+) -> Option<camdeck_core::ids::PresetId> {
+    if !row.preset_in_range() {
+        return None;
+    }
+    resolve_preset_id(presets?, row.preset)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------------------------
+
+/// `text` laid out on one line that ends in an ellipsis instead of running past `max_w`.
+fn one_line(ui: &egui::Ui, text: &str, size: f32, color: Color32, max_w: f32) -> Arc<egui::Galley> {
+    let mut job =
+        egui::text::LayoutJob::simple(text.to_owned(), theme::font(size), color, max_w.max(0.0));
+    job.wrap.max_rows = 1;
+    ui.painter().layout_job(job)
+}
+
+/// One camera in the left column: icon tile, name, schedule count and a dot when it runs.
+fn camera_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    subtitle: &str,
+    active: bool,
+    selected: bool,
+    blocked: bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), CAMERA_ROW_H), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, name));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let r = CornerRadius::same(radius::LG);
+    if selected {
+        ui.painter().rect_filled(rect, r, p.accent_soft);
+    } else if resp.hovered() && !blocked {
+        ui.painter().rect_filled(rect, r, p.bg_active);
+    }
+    theme::paint_focus_ring(ui, &resp, radius::LG);
+
+    let tile = Rect::from_min_size(
+        pos2(rect.left() + 8.0, rect.center().y - 14.0),
+        vec2(28.0, 28.0),
+    );
+    let tile_r = CornerRadius::same(radius::MD);
+    ui.painter().rect_filled(tile, tile_r, p.bg_card);
+    ui.painter().rect_stroke(
+        tile,
+        tile_r,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    let icon_fg = if selected { p.accent } else { p.text_muted };
+    icons::paint(ui.painter(), tile.shrink(6.0), Icon::Camera, icon_fg);
+
+    let text_x = tile.right() + 10.0;
+    let max_w = rect.right() - 24.0 - text_x;
+    let name_fg = if selected { p.accent } else { p.text };
+    let title = one_line(ui, name, text::BODY_SM, name_fg, max_w);
+    let sub = one_line(ui, subtitle, text::CAPTION, p.text_muted, max_w);
+    let top = rect.center().y - (title.size().y + sub.size().y + 1.0) / 2.0;
+    let sub_y = top + title.size().y + 1.0;
+    ui.painter().galley(pos2(text_x, top), title, name_fg);
+    ui.painter().galley(pos2(text_x, sub_y), sub, p.text_muted);
+
+    if active {
+        ui.painter()
+            .circle_filled(pos2(rect.right() - 14.0, rect.center().y), 4.0, p.accent);
+    }
+    resp
+}
+
+/// The left column: every camera, the open one picked.
+fn camera_column(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    device: &DeviceId,
+    mem: &ScheduleEditorState,
+    avail_h: f32,
+    msgs: &mut Vec<Msg>,
+) {
+    let p = theme::palette();
+    egui::ScrollArea::vertical()
+        .id_salt("camdeck.preset_schedule.cameras")
+        .max_height(avail_h)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .fill(p.bg_rail)
+                .inner_margin(egui::Margin::symmetric(10, 12))
+                .show(ui, |ui| {
+                    ui.set_min_height((avail_h - 24.0).max(0.0));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(i18n::t(Key::PresetScheduleCameras))
+                            .size(text::CAPTION)
+                            .color(p.text_muted),
+                    );
+                    ui.add_space(space::XS);
+                    let blocked = !mem.can_save();
+                    for cam in &state.cameras {
+                        let selected = &cam.id == device;
+                        let (count, active) = camera_summary(state, mem, &cam.id);
+                        let name = state.display_name(&cam.id);
+                        let sub = i18n::preset_schedule_count(count);
+                        let cant_leave = blocked && !selected;
+                        let resp = camera_row(ui, &name, &sub, active, selected, cant_leave);
+                        let tip = if cant_leave {
+                            i18n::t(Key::PresetScheduleUnsavedKept).to_owned()
+                        } else {
+                            name.clone()
+                        };
+                        if resp.on_hover_text(tip).clicked() {
+                            msgs.extend(switch_msgs(state, mem, device, &cam.id));
+                        }
+                    }
+                });
+        });
+}
+
+/// The strip of one day: where the schedule parks the camera, with a marker for now, the hour
+/// ticks and a legend of the presets in use.
+fn day_strip_view(
+    ui: &mut egui::Ui,
+    rows: &[EditorRow],
+    day: Weekday,
+    now_minute: Option<u16>,
+    title: &dyn Fn(u16) -> String,
+) {
+    let p = theme::palette();
+    ui.label(
+        RichText::new(format!(
+            "{} \u{b7} {}",
+            i18n::t(Key::PresetScheduleStripLabel),
+            i18n::weekday_full(day)
+        ))
+        .size(text::CAPTION)
+        .color(p.text_muted),
+    );
+    ui.add_space(space::XS);
+
+    let segments = day_strip(rows, day);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), STRIP_H), Sense::hover());
+    let frame_r = CornerRadius::same(radius::MD);
+    ui.painter().rect_filled(rect, frame_r, p.bg_input);
+    ui.painter().rect_stroke(
+        rect,
+        frame_r,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    for seg in &segments {
+        let Some(preset) = seg.preset else { continue };
+        let x0 = rect.left() + minute_to_x(seg.start, rect.width());
+        let x1 = rect.left() + minute_to_x(seg.end, rect.width());
+        let cell = Rect::from_min_max(
+            pos2(x0 + 1.0, rect.top() + 3.0),
+            pos2(x1 - 1.0, rect.bottom() - 3.0),
+        );
+        if cell.width() < 1.0 {
+            continue;
+        }
+        ui.painter().rect_filled(
+            cell,
+            CornerRadius::same(radius::SM),
+            tone_for(p, preset).gamma_multiply(0.45),
+        );
+        let label = format!("#{preset}");
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label, theme::font(text::CAPTION), p.text);
+        if galley.size().x + 8.0 <= cell.width() {
+            ui.painter()
+                .galley(cell.center() - galley.size() / 2.0, galley, p.text);
+        }
+    }
+    if let Some(minute) = now_minute {
+        let x = rect.left() + minute_to_x(minute, rect.width());
+        ui.painter()
+            .vline(x, rect.y_range(), Stroke::new(1.5, p.text));
+    }
+    if let Some(pos) = resp.hover_pos() {
+        let minute = x_to_minute(pos.x - rect.left(), rect.width());
+        if let Some(seg) = segments.iter().find(|s| (s.start..s.end).contains(&minute)) {
+            let tip = strip_tooltip(seg, title);
+            resp.on_hover_text(tip);
+        }
+    }
+
+    // Hour ticks under the strip.
+    let (ticks, _) = ui.allocate_exact_size(vec2(rect.width(), TICK_H), Sense::hover());
+    for hour in [0_u16, 6, 12, 18, 24] {
+        let x = ticks.left() + minute_to_x(hour * 60, ticks.width());
+        let align = match hour {
+            0 => Align2::LEFT_TOP,
+            24 => Align2::RIGHT_TOP,
+            _ => Align2::CENTER_TOP,
+        };
+        ui.painter().text(
+            pos2(x, ticks.top() + 2.0),
+            align,
+            hhmm(hour * 60),
+            theme::font(text::CAPTION),
+            p.text_faint,
+        );
+    }
+
+    // Legend: each preset the day uses, once, in the colour of its stretch.
+    let mut used: Vec<u16> = segments.iter().filter_map(|s| s.preset).collect();
+    used.sort_unstable();
+    used.dedup();
+    if !used.is_empty() {
+        ui.add_space(space::XS);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(space::MD, 2.0);
+            for preset in used {
+                let (swatch, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                ui.painter().rect_filled(
+                    swatch,
+                    CornerRadius::same(radius::SM),
+                    tone_for(p, preset).gamma_multiply(0.7),
+                );
+                ui.label(
+                    RichText::new(title(preset))
+                        .size(text::CAPTION)
+                        .color(p.text_muted),
+                );
+            }
+        });
+    }
+}
+
+/// "07:00 - 12:30 \u{b7} #2 Door" for a stretch of the strip; just the range before the first run.
+fn strip_tooltip(seg: &StripSegment, title: &dyn Fn(u16) -> String) -> String {
+    let range = format!("{} - {}", hhmm(seg.start), hhmm(seg.end));
+    match seg.preset {
+        Some(preset) => format!("{range} \u{b7} {}", title(preset)),
+        None => range,
+    }
+}
+
+/// The seven weekday chips of a row.
+fn day_chips(ui: &mut egui::Ui, row: &mut EditorRow) {
+    let p = theme::palette();
+    ui.spacing_mut().item_spacing.x = 4.0;
+    for (day_i, &wd) in Weekday::ALL.iter().enumerate() {
+        let on = row.days[day_i];
+        let (fill, fg, stroke) = if on {
+            (p.accent_fill, p.on_accent, Stroke::NONE)
+        } else {
+            (p.bg_input, p.text_muted, Stroke::new(1.0, p.border))
+        };
+        let btn = egui::Button::new(
+            RichText::new(i18n::weekday_short(wd))
+                .size(text::CAPTION)
+                .color(fg),
+        )
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(radius::SM))
+        .min_size(vec2(DAY_BTN_W, DAY_BTN_H));
+        let day_name = i18n::weekday_full(wd);
+        let resp = ui.add(btn).on_hover_text(day_name);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, day_name));
+        theme::paint_focus_ring(ui, &resp, radius::SM);
+        if resp.clicked() {
+            row.days[day_i] = !row.days[day_i];
+        }
+    }
+}
+
+/// What a row asks for besides editing itself.
+enum RowAction {
+    Remove,
+    RunNow(camdeck_core::ids::PresetId),
+}
+
+/// Circles `resp` in the danger colour: the field holds a value that cannot be saved.
+fn flag_invalid(ui: &egui::Ui, resp: &egui::Response) {
+    ui.painter().rect_stroke(
+        resp.rect,
+        CornerRadius::same(radius::SM),
+        Stroke::new(1.0, theme::palette().danger),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// One schedule: switch, time, preset, run-now and remove on the first line; weekday chips and
+/// any complaint on the following ones.
+#[allow(clippy::too_many_arguments)]
+fn schedule_row(
+    ui: &mut egui::Ui,
+    idx: usize,
+    row: &mut EditorRow,
+    focus_first: &mut bool,
+    shadowed: Option<[bool; 7]>,
+    presets: Option<&[Preset]>,
+    names: Option<&BTreeMap<String, String>>,
+) -> Option<RowAction> {
+    let p = theme::palette();
+    let mut action = None;
+    let border = if shadowed.is_some() {
+        p.warning
+    } else {
+        p.border
+    };
+    egui::Frame::new()
+        .fill(p.bg_card)
+        .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::same(radius::LG))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if !row.enabled {
+                ui.set_opacity(OFF_ROW_OPACITY);
+            }
+            let wide = ui.available_width() >= WIDE_ROW_W;
+            let time_ok = row.parsed_time().is_some();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::SM;
+                let switch_label = i18n::t(Key::PresetScheduleRowEnabled);
+                theme::toggle_switch(ui, &mut row.enabled, switch_label)
+                    .on_hover_text(switch_label);
+
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut row.time_text)
+                            .font(egui::FontId::monospace(text::BODY))
+                            .hint_text("07:00")
+                            .desired_width(56.0),
+                    )
+                    .on_hover_text(i18n::t(Key::PresetScheduleTime));
+                if idx == 0 {
+                    theme::focus_if(ui, &edit, std::mem::take(focus_first));
+                }
+                if !time_ok {
+                    flag_invalid(ui, &edit);
+                }
+
+                icons::glyph(ui, Icon::ChevronRight, 14.0, p.text_faint);
+
+                // Wider than the valid range on purpose: an out-of-range number stays visible and
+                // is flagged below instead of being clamped silently.
+                let preset_resp = ui
+                    .add(
+                        egui::DragValue::new(&mut row.preset)
+                            .range(0..=PRESET_INPUT_MAX)
+                            .prefix("#"),
+                    )
+                    .on_hover_text(i18n::t(Key::PresetSchedulePreset));
+                let preset_ok = row.preset_in_range();
+                if !preset_ok {
+                    flag_invalid(ui, &preset_resp);
+                }
+
+                let target = run_now_target(presets, row);
+                let run_w = if wide { 96.0 } else { ICON_BTN };
+                let name = preset_ok
+                    .then(|| preset_name(presets, names, row.preset))
+                    .flatten();
+                if let Some(name) = name {
+                    let max_w =
+                        (ui.available_width() - run_w - ICON_BTN - 2.0 * space::SM).max(0.0);
+                    if max_w > 16.0 {
+                        ui.scope(|ui| {
+                            ui.set_max_width(max_w);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(name).size(text::CAPTION).color(p.text_muted),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    }
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = space::XS;
+                    let remove = icons::button_sized(
+                        ui,
+                        Icon::Trash,
+                        i18n::t(Key::PresetScheduleRemove),
+                        true,
+                        false,
+                        ICON_BTN,
+                    );
+                    if remove.clicked() {
+                        action = Some(RowAction::Remove);
+                    }
+                    let run_label = i18n::t(Key::PresetScheduleRunNow);
+                    let run = if wide {
+                        theme::icon_text_button(
+                            ui,
+                            ButtonKind::Ghost,
+                            Some(Icon::Play),
+                            run_label,
+                            true,
+                            target.is_some(),
+                        )
+                    } else {
+                        icons::button_sized(
+                            ui,
+                            Icon::Play,
+                            run_label,
+                            target.is_some(),
+                            false,
+                            ICON_BTN,
+                        )
+                    };
+                    if run.clicked()
+                        && let Some(id) = target
+                    {
+                        action = Some(RowAction::RunNow(id));
+                    }
+                });
+            });
+
+            ui.add_space(space::XS);
+            // Wrapped so the seven chips drop to a second line instead of sticking out of the
+            // card when the dialog is at its narrowest.
+            ui.horizontal_wrapped(|ui| day_chips(ui, row));
+
+            let complaints = [
+                (!time_ok, Key::PresetScheduleInvalidTime),
+                (!row.preset_in_range(), Key::PresetScheduleInvalidPreset),
+                (!row.has_any_day(), Key::PresetScheduleNoDays),
+            ];
+            for (show, key) in complaints {
+                if show {
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(i18n::t(key))
+                            .size(text::CAPTION)
+                            .color(p.danger),
+                    );
+                }
+            }
+            if let Some(days) = shadowed {
+                ui.add_space(space::XS);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::XS;
+                    icons::glyph(ui, Icon::Warning, 14.0, p.warning);
+                    ui.label(
+                        RichText::new(i18n::preset_schedule_shadowed(&day_span(&days)))
+                            .size(text::CAPTION)
+                            .color(p.warning),
+                    );
+                });
+            }
+        });
+    action
+}
+
+/// The right pane: header, day strip, schedule rows and the add button.
+#[allow(clippy::too_many_arguments)]
+fn editor_pane(
     ui: &mut egui::Ui,
     state: &AppState,
     device: &DeviceId,
     mem: &mut ScheduleEditorState,
+    now: Option<(Weekday, u16)>,
+    inner_w: f32,
+    msgs: &mut Vec<Msg>,
 ) {
     let p = theme::palette();
-    ui.label(
-        RichText::new(state.display_name(device))
-            .font(theme::font(text::BODY))
-            .color(p.text)
-            .strong(),
-    );
-    ui.add_space(space::SM);
+    let presets = state.presets.get(device).map(Vec::as_slice);
+    let names = state.preset_names_for(device);
+    let title = |n: u16| preset_title(presets, names, n);
 
-    theme::settings_group(ui, |ui| {
-        theme::toggle_row(
-            ui,
-            i18n::t(Key::PresetScheduleEnable),
-            Some(i18n::t(Key::PresetScheduleHint)),
-            &mut mem.enabled,
+    // Header: camera name and next run, with the master switch.
+    let next = next_run_line(mem, now, &title);
+    let header = |ui: &mut egui::Ui| {
+        ui.label(
+            RichText::new(state.display_name(device))
+                .font(theme::font(text::TITLE))
+                .color(p.text)
+                .strong(),
         );
-    });
+        if let Some(line) = &next {
+            ui.label(RichText::new(line).size(text::BODY_SM).color(p.text_muted));
+        }
+    };
+    let master_label = i18n::t(Key::PresetScheduleEnable);
+    if inner_w >= WIDE_PANE_W {
+        ui.horizontal(|ui| {
+            ui.scope(|ui| {
+                ui.set_max_width((inner_w - 230.0).max(120.0));
+                ui.vertical(header);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                theme::toggle_switch(ui, &mut mem.enabled, master_label);
+                ui.label(
+                    RichText::new(master_label)
+                        .size(text::BODY_SM)
+                        .color(p.text_muted),
+                );
+            });
+        });
+    } else {
+        header(ui);
+        ui.add_space(space::XS);
+        ui.horizontal(|ui| {
+            theme::toggle_switch(ui, &mut mem.enabled, master_label);
+            ui.label(
+                RichText::new(master_label)
+                    .size(text::BODY_SM)
+                    .color(p.text_muted),
+            );
+        });
+    }
     ui.add_space(space::MD);
 
-    let presets = state.presets.get(device).map(Vec::as_slice);
-    let user_names = state.preset_names_for(device);
+    day_strip_view(
+        ui,
+        &mem.rows,
+        now.map_or(Weekday::Mon, |(d, _)| d),
+        now.map(|(_, m)| m),
+        &title,
+    );
+    ui.add_space(space::LG);
 
     if mem.rows.is_empty() {
         ui.label(
@@ -57,225 +692,148 @@ pub fn show_body(
         );
         ui.add_space(space::SM);
     } else {
+        let shadowed = shadowed_days(&mem.rows);
         let mut remove_idx = None;
         for (idx, row) in mem.rows.iter_mut().enumerate() {
-            ui.push_id(("preset_schedule_row", idx), |ui| {
-                egui::Frame::new()
-                    .fill(p.bg_card)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(CornerRadius::same(radius::MD))
-                    .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
-                    .show(ui, |ui| {
-                        let time_ok = row.parsed_time().is_some();
-                        ui.horizontal(|ui| {
-                            let row_label = i18n::t(Key::PresetScheduleRowEnabled);
-                            let check = ui.checkbox(&mut row.enabled, "").on_hover_text(row_label);
-                            let enabled_now = row.enabled;
-                            check.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::Role::CheckBox,
-                                    true,
-                                    enabled_now,
-                                    row_label,
-                                )
-                            });
-
-                            ui.label(
-                                RichText::new(i18n::t(Key::PresetScheduleTime))
-                                    .size(text::CAPTION)
-                                    .color(p.text_muted),
-                            );
-                            let edit = ui.add(
-                                egui::TextEdit::singleline(&mut row.time_text)
-                                    .hint_text("07:00")
-                                    .desired_width(58.0),
-                            );
-                            if idx == 0 {
-                                theme::focus_if(ui, &edit, std::mem::take(&mut mem.focus_first));
-                            }
-                            if !time_ok {
-                                ui.painter().rect_stroke(
-                                    edit.rect,
-                                    CornerRadius::same(radius::SM),
-                                    Stroke::new(1.0, p.danger),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-
-                            ui.add_space(space::XS);
-                            ui.label(
-                                RichText::new(i18n::t(Key::PresetSchedulePreset))
-                                    .size(text::CAPTION)
-                                    .color(p.text_muted),
-                            );
-                            // Wider than the valid range on purpose: an out-of-range number stays
-                            // visible and is flagged below instead of being clamped silently.
-                            let preset_resp = ui.add(
-                                egui::DragValue::new(&mut row.preset)
-                                    .range(0..=PRESET_INPUT_MAX)
-                                    .prefix("#"),
-                            );
-                            let preset_ok = row.preset_in_range();
-                            if !preset_ok {
-                                ui.painter().rect_stroke(
-                                    preset_resp.rect,
-                                    CornerRadius::same(radius::SM),
-                                    Stroke::new(1.0, p.danger),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-
-                            if let Some(list) = presets.filter(|_| preset_ok) {
-                                let resolved = resolve_preset_id(list, row.preset);
-                                if let Some((pos, preset)) = resolved.and_then(|resolved| {
-                                    list.iter().enumerate().find(|(_, pr)| pr.id == resolved)
-                                }) {
-                                    let label = resolve_preset_name(pos, preset, user_names);
-                                    let max_w =
-                                        (ui.available_width() - REMOVE_ICON - space::SM).max(0.0);
-                                    if max_w > 16.0 {
-                                        ui.scope(|ui| {
-                                            ui.set_max_width(max_w);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(label)
-                                                        .size(text::CAPTION)
-                                                        .color(p.text_muted),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    }
-                                }
-                            }
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icons::button_sized(
-                                    ui,
-                                    Icon::Trash,
-                                    i18n::t(Key::PresetScheduleRemove),
-                                    true,
-                                    false,
-                                    REMOVE_ICON,
-                                )
-                                .clicked()
-                                {
-                                    remove_idx = Some(idx);
-                                }
-                            });
-                        });
-
-                        ui.add_space(space::XS);
-                        // Wrapped so the seven buttons drop to a second line instead of sticking
-                        // out of the card when the modal is at its narrowest.
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            ui.label(
-                                RichText::new(i18n::t(Key::PresetScheduleDays))
-                                    .size(text::CAPTION)
-                                    .color(p.text_muted),
-                            );
-                            for (day_i, &wd) in Weekday::ALL.iter().enumerate() {
-                                let on = row.days[day_i];
-                                let (fill, fg, stroke) = if on {
-                                    (p.accent_fill, p.on_accent, Stroke::NONE)
-                                } else {
-                                    (p.bg_input, p.text_muted, Stroke::new(1.0, p.border))
-                                };
-                                let btn = egui::Button::new(
-                                    RichText::new(i18n::weekday_short(wd))
-                                        .size(text::CAPTION)
-                                        .color(fg),
-                                )
-                                .fill(fill)
-                                .stroke(stroke)
-                                .corner_radius(CornerRadius::same(radius::SM))
-                                .min_size(egui::vec2(DAY_BTN_W, DAY_BTN_H));
-                                let resp = ui.add(btn).on_hover_text(i18n::weekday_full(wd));
-                                let day_name = i18n::weekday_full(wd);
-                                resp.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::Role::Button,
-                                        true,
-                                        on,
-                                        day_name,
-                                    )
-                                });
-                                theme::paint_focus_ring(ui, &resp, radius::SM);
-                                if resp.clicked() {
-                                    row.days[day_i] = !row.days[day_i];
-                                }
-                            }
-                        });
-
-                        if !time_ok {
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(i18n::t(Key::PresetScheduleInvalidTime))
-                                    .size(text::CAPTION)
-                                    .color(p.danger),
-                            );
-                        }
-                        if !row.preset_in_range() {
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(i18n::t(Key::PresetScheduleInvalidPreset))
-                                    .size(text::CAPTION)
-                                    .color(p.danger),
-                            );
-                        }
-                        if !row.has_any_day() {
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(i18n::t(Key::PresetScheduleNoDays))
-                                    .size(text::CAPTION)
-                                    .color(p.danger),
-                            );
-                        }
-                    });
-            });
-            ui.add_space(space::XS);
+            let acted = ui
+                .push_id(("preset_schedule_row", idx), |ui| {
+                    schedule_row(
+                        ui,
+                        idx,
+                        row,
+                        &mut mem.focus_first,
+                        shadowed.get(idx).copied().flatten(),
+                        presets,
+                        names,
+                    )
+                })
+                .inner;
+            match acted {
+                Some(RowAction::Remove) => remove_idx = Some(idx),
+                Some(RowAction::RunNow(id)) => {
+                    msgs.push(Msg::Ptz(device.clone(), PtzCmd::Goto(id)));
+                }
+                None => {}
+            }
+            ui.add_space(space::SM);
         }
         if let Some(i) = remove_idx {
             mem.remove_row(i);
         }
     }
 
-    ui.add_space(space::XS);
-    let add_label = format!("+ {}", i18n::t(Key::PresetScheduleAdd));
-    if theme::add_button(ui, theme::ButtonKind::Secondary, &add_label, true).clicked() {
-        mem.add_row();
-    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(space::MD, space::XS);
+        let add = theme::icon_text_button(
+            ui,
+            ButtonKind::Secondary,
+            Some(Icon::Plus),
+            i18n::t(Key::PresetScheduleAdd),
+            false,
+            true,
+        );
+        if add.clicked() {
+            mem.add_row();
+        }
+        ui.label(
+            RichText::new(i18n::t(Key::PresetScheduleHoldHint))
+                .size(text::CAPTION)
+                .color(p.text_muted),
+        );
+    });
 }
 
-/// Renders the modal footer (Cancel / Save).
+/// Renders the body of the Preset Schedule dialog. `now` is the local weekday and minute of the
+/// day, or `None` when the clock is unavailable. Returns the messages to dispatch (camera switch,
+/// run now).
+pub fn show_body(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    device: &DeviceId,
+    mem: &mut ScheduleEditorState,
+    now: Option<(Weekday, u16)>,
+) -> Vec<Msg> {
+    let p = theme::palette();
+    ui.ctx().request_repaint_after(REFRESH);
+    let total = ui.available_size();
+    let avail_h = total.y.max(200.0);
+    let nav_w = (total.x * 0.34).clamp(176.0, 244.0);
+    let content_w = (total.x - nav_w - 1.0).max(200.0);
+
+    let mut msgs = Vec::new();
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+
+        let nav_size = vec2(nav_w, avail_h);
+        ui.allocate_ui_with_layout(nav_size, Layout::top_down(Align::Min), |ui| {
+            ui.set_min_size(nav_size);
+            ui.set_max_size(nav_size);
+            camera_column(ui, state, device, mem, avail_h, &mut msgs);
+        });
+
+        let (div, _) = ui.allocate_exact_size(vec2(1.0, avail_h), Sense::hover());
+        ui.painter()
+            .vline(div.center().x, div.y_range(), Stroke::new(1.0, p.border));
+
+        let pad_x: i8 = if content_w >= 560.0 { 24 } else { 16 };
+        let pane_size = vec2(content_w, avail_h);
+        ui.allocate_ui_with_layout(pane_size, Layout::top_down(Align::Min), |ui| {
+            ui.set_min_size(pane_size);
+            ui.set_max_size(pane_size);
+            egui::ScrollArea::vertical()
+                .id_salt("camdeck.preset_schedule.pane")
+                .max_height(avail_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(p.bg_panel)
+                        .inner_margin(egui::Margin::symmetric(pad_x, 16))
+                        .show(ui, |ui| {
+                            // Measured inside the frame and scroll area, which keep room for margins and the bar.
+                            // Rounded down by a pixel: the bar's width is fractional, and a
+                            // content a hair wider than the area would push the pane out of it.
+                            let inner_w = (ui.available_width().floor() - 1.0).max(160.0);
+                            ui.set_width(inner_w);
+                            editor_pane(ui, state, device, mem, now, inner_w, &mut msgs);
+                        });
+                });
+        });
+    });
+    msgs
+}
+
+/// Renders the footer: the note on the left, "Done" (save and close) on the right. `msgs` are the
+/// body's messages, passed on.
 pub fn show_footer(
     ui: &mut egui::Ui,
     device: &DeviceId,
     mem: &mut ScheduleEditorState,
+    mut msgs: Vec<Msg>,
 ) -> Vec<Msg> {
-    let mut msgs = Vec::new();
+    let p = theme::palette();
     let can_save = mem.can_save();
-    let actions = [
-        DialogAction::ghost(i18n::cancel()),
-        DialogAction::primary(i18n::t(Key::Save)).enabled(can_save),
-    ];
-    match theme::dialog_actions(ui, &actions) {
-        Some(0) => {
+    let done = DialogAction::primary(i18n::t(Key::PresetScheduleDone)).enabled(can_save);
+    ui.horizontal(|ui| {
+        let note_w = (ui.available_width() - size::DIALOG_BUTTON_MIN_W - 32.0 - space::MD).max(0.0);
+        ui.scope(|ui| {
+            ui.set_max_width(note_w);
+            ui.label(
+                RichText::new(i18n::t(Key::PresetScheduleHint))
+                    .size(text::CAPTION)
+                    .color(p.text_muted),
+            );
+        });
+        if theme::dialog_actions(ui, &[done]) == Some(0)
+            && can_save
+            && let Some(schedule) = mem.to_schedule()
+        {
+            msgs.push(Msg::SavePresetSchedule {
+                device: device.clone(),
+                schedule,
+            });
             mem.clear();
-            msgs.push(Msg::CloseDialog);
         }
-        Some(1) if can_save => {
-            if let Some(schedule) = mem.to_schedule() {
-                msgs.push(Msg::SavePresetSchedule {
-                    device: device.clone(),
-                    schedule,
-                });
-                mem.clear();
-            }
-        }
-        _ => {}
-    }
+    });
     msgs
 }
 
@@ -285,25 +843,38 @@ mod tests {
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
     use camdeck_config::paths::DataDir;
-    use camdeck_core::ids::{PresetKey, ProviderId};
+    use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
 
     use super::*;
 
-    /// Body width inside the narrowest modal: 420 minus the window margin, the body padding and
-    /// the vertical scroll bar.
-    const MIN_BODY_W: f32 = 330.0;
+    /// Body width inside the narrowest dialog.
+    const NARROW: (f32, f32) = (560.0, 420.0);
+    const WIDE: (f32, f32) = (820.0, 520.0);
 
-    fn test_state(id: &DeviceId) -> AppState {
+    fn two_cameras() -> (AppState, DeviceId, DeviceId) {
         let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let (a, b) = (DeviceId::lan("cam1"), DeviceId::lan("cam2"));
         let mut cfg = Config::default();
-        cfg.camera.push(CameraConfig::new(
-            id.clone(),
-            "Front gate",
-            ProviderId::lan(),
-            PresetKey::new("ezviz-h8c"),
-            "192.0.2.10",
-        ));
-        AppState::new(&dir, &cfg, Layout::default())
+        for (id, name) in [(&a, "Front gate"), (&b, "Garden")] {
+            cfg.camera.push(CameraConfig::new(
+                id.clone(),
+                name,
+                ProviderId::lan(),
+                PresetKey::new("ezviz-h8c"),
+                "192.0.2.10",
+            ));
+        }
+        (AppState::new(&dir, &cfg, Layout::default()), a, b)
+    }
+
+    fn presets() -> Vec<Preset> {
+        ["1", "3"]
+            .iter()
+            .map(|t| Preset {
+                id: PresetId::new(*t),
+                name: String::new(),
+            })
+            .collect()
     }
 
     /// Puts the process-wide language back when the test ends, also when an assertion panics.
@@ -315,34 +886,242 @@ mod tests {
         }
     }
 
-    #[test]
-    fn preset_schedule_editor_renders_headlessly() {
-        let _restore = RestoreLang(i18n::current());
-        let id = DeviceId::lan("cam1");
-        let state = test_state(&id);
+    fn loaded(state: &AppState, id: &DeviceId) -> ScheduleEditorState {
         let mut mem = ScheduleEditorState::default();
-        mem.load(id.clone(), &state.preset_schedule_for(&id));
+        mem.load(id.clone(), &state.preset_schedule_for(id));
+        mem
+    }
+
+    #[test]
+    fn strip_geometry_round_trips_and_clamps() {
+        assert_eq!(minute_to_x(0, 240.0), 0.0);
+        assert_eq!(minute_to_x(DAY_MINUTES, 240.0), 240.0);
+        assert_eq!(minute_to_x(720, 240.0), 120.0);
+        assert_eq!(x_to_minute(0.0, 240.0), 0);
+        assert_eq!(x_to_minute(120.0, 240.0), 720);
+        assert_eq!(x_to_minute(-5.0, 240.0), 0, "left of the strip");
+        assert_eq!(
+            x_to_minute(900.0, 240.0),
+            DAY_MINUTES - 1,
+            "right of the strip"
+        );
+        assert_eq!(x_to_minute(10.0, 0.0), 0, "no width, no panic");
+        for minute in [0, 59, 600, 1439] {
+            assert_eq!(
+                x_to_minute(minute_to_x(minute, 960.0) + 0.01, 960.0),
+                minute
+            );
+        }
+    }
+
+    #[test]
+    fn times_read_as_clock_faces() {
+        assert_eq!(hhmm(0), "00:00");
+        assert_eq!(hhmm(425), "07:05");
+        assert_eq!(hhmm(DAY_MINUTES), "24:00");
+    }
+
+    #[test]
+    fn neighbouring_presets_get_different_tones() {
+        let _ = i18n::current();
+        let p = theme::palette();
+        let tones: Vec<_> = (1..=4).map(|n| tone_for(p, n)).collect();
+        for (i, a) in tones.iter().enumerate() {
+            for b in &tones[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(tone_for(p, 1), tone_for(p, 5), "the cycle repeats");
+    }
+
+    #[test]
+    fn preset_titles_carry_the_name_when_the_camera_has_one() {
+        let list = presets();
+        let mut names = BTreeMap::new();
+        names.insert("3".to_owned(), "Door".to_owned());
+        assert_eq!(preset_title(Some(&list), Some(&names), 3), "#3 Door");
+        // Preset 1 has no name of its own: the numbered fallback label is used.
+        assert!(preset_title(Some(&list), Some(&names), 1).starts_with("#1 "));
+        assert_eq!(
+            preset_title(Some(&list), Some(&names), 2),
+            "#2",
+            "no such preset"
+        );
+        assert_eq!(preset_title(None, None, 7), "#7", "presets not loaded yet");
+    }
+
+    #[test]
+    fn the_next_run_line_names_when_and_where() {
+        let _restore = RestoreLang(i18n::current());
+        i18n::set_lang(i18n::Lang::En);
+        let (state, a, _) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        mem.add_row(); // 07:00 every day, preset 1
+        let title = |n: u16| format!("#{n}");
+        let line = |mem: &ScheduleEditorState, now| next_run_line(mem, now, &title);
+
+        assert_eq!(
+            line(&mem, Some((Weekday::Mon, 6 * 60))).as_deref(),
+            Some("Next run: 07:00 today, goes to #1")
+        );
+        assert_eq!(
+            line(&mem, Some((Weekday::Mon, 8 * 60))).as_deref(),
+            Some("Next run: 07:00 tomorrow, goes to #1")
+        );
+        assert_eq!(line(&mem, None), None, "no claim without a clock");
+        mem.enabled = false;
+        assert_eq!(
+            line(&mem, Some((Weekday::Mon, 0))).as_deref(),
+            Some(i18n::t(Key::PresetScheduleNextNone))
+        );
+    }
+
+    #[test]
+    fn a_camera_row_counts_the_open_edit_and_the_saved_rest() {
+        let (state, a, b) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        assert_eq!(camera_summary(&state, &mem, &a), (0, false));
         mem.add_row();
+        mem.add_row();
+        assert_eq!(camera_summary(&state, &mem, &a), (2, true));
+        mem.enabled = false;
+        assert_eq!(camera_summary(&state, &mem, &a), (2, false), "switched off");
+        assert_eq!(
+            camera_summary(&state, &mem, &b),
+            (0, false),
+            "the other is saved state"
+        );
+    }
+
+    #[test]
+    fn switching_camera_saves_only_real_changes() {
+        let (state, a, b) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        let msgs = switch_msgs(&state, &mem, &a, &b);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::OpenPresetSchedule(d)] if d == &b),
+            "nothing edited: just open the other camera"
+        );
+        assert!(switch_msgs(&state, &mem, &a, &a).is_empty(), "same camera");
+
+        mem.add_row();
+        let msgs = switch_msgs(&state, &mem, &a, &b);
+        assert_eq!(msgs.len(), 2);
+        assert!(matches!(&msgs[0], Msg::SavePresetSchedule { device, .. } if device == &a));
+        assert!(matches!(&msgs[1], Msg::OpenPresetSchedule(d) if d == &b));
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_saved_keeps_the_user_on_the_camera() {
+        let (state, a, b) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        mem.add_row();
+        mem.rows[0].time_text = "25:99".to_owned();
+        assert!(switch_msgs(&state, &mem, &a, &b).is_empty());
+    }
+
+    #[test]
+    fn run_now_needs_a_preset_the_camera_has() {
+        let list = presets();
+        let mut row = EditorRow::new_default();
+        row.preset = 3;
+        assert_eq!(run_now_target(Some(&list), &row), Some(PresetId::new("3")));
+        row.preset = 2;
+        assert_eq!(run_now_target(Some(&list), &row), None, "no such preset");
+        row.preset = 3;
+        assert_eq!(run_now_target(None, &row), None, "presets not loaded");
+        row.preset = 999;
+        assert_eq!(run_now_target(Some(&list), &row), None, "out of range");
+    }
+
+    #[test]
+    fn the_strip_tooltip_gives_range_and_preset() {
+        let title = |n: u16| format!("#{n} Door");
+        let seg = |preset| StripSegment {
+            start: 420,
+            end: 750,
+            preset,
+        };
+        assert_eq!(
+            strip_tooltip(&seg(Some(3)), &title),
+            "07:00 - 12:30 \u{b7} #3 Door"
+        );
+        assert_eq!(strip_tooltip(&seg(None), &title), "07:00 - 12:30");
+    }
+
+    /// Draws the body and footer once and returns the width the body used and its messages.
+    fn render(
+        ctx: &egui::Context,
+        state: &AppState,
+        id: &DeviceId,
+        mem: &mut ScheduleEditorState,
+        (w, h): (f32, f32),
+        now: Option<(Weekday, u16)>,
+    ) -> (f32, Vec<Msg>) {
+        let mut used = 0.0_f32;
+        let mut out = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(w + 40.0, h + 120.0),
+            )),
+            ..Default::default()
+        };
+        theme::run_headless(ctx, input, |ui| {
+            let body = ui.scope(|ui| {
+                ui.set_max_size(vec2(w, h));
+                ui.set_min_size(vec2(w, h));
+                show_body(ui, state, id, mem, now)
+            });
+            used = body.response.rect.width();
+            out = show_footer(ui, id, mem, body.inner);
+        });
+        (used, out)
+    }
+
+    #[test]
+    fn the_editor_renders_headlessly_in_both_languages_and_widths() {
+        let _restore = RestoreLang(i18n::current());
+        let (mut state, a, _) = two_cameras();
+        state.presets.insert(a.clone(), presets());
+        let mut mem = loaded(&state, &a);
+        mem.add_row();
+        mem.add_row();
+        // Two rows at the same time: the first one is overridden and flagged.
+        mem.rows[1].preset = 3;
 
         let ctx = egui::Context::default();
         theme::install(&ctx);
         for lang in [i18n::Lang::En, i18n::Lang::Vi] {
             i18n::set_lang(lang);
-            let mut used = 0.0_f32;
-            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-                used = ui
-                    .scope(|ui| {
-                        ui.set_max_width(MIN_BODY_W);
-                        show_body(ui, &state, &id, &mut mem);
-                    })
-                    .response
-                    .rect
-                    .width();
-                let _ = show_footer(ui, &id, &mut mem);
-            });
-            // Nothing may stick out of the body at the narrowest modal (420 px).
-            assert!(used <= MIN_BODY_W + 0.5, "{lang:?}: body is {used} px wide");
+            for size in [NARROW, WIDE] {
+                for now in [Some((Weekday::Wed, 9 * 60)), None] {
+                    let (used, msgs) = render(&ctx, &state, &a, &mut mem, size, now);
+                    assert!(
+                        used <= size.0 + 0.5,
+                        "{lang:?} {size:?}: body is {used} px wide"
+                    );
+                    assert!(msgs.is_empty(), "drawing alone sends nothing");
+                }
+            }
         }
-        assert_eq!(mem.rows.len(), 1);
+        assert_eq!(mem.rows.len(), 2);
+        assert!(shadowed_days(&mem.rows)[0].is_some());
+    }
+
+    #[test]
+    fn the_editor_renders_with_no_rows_and_a_bad_row() {
+        let (state, a, _) = two_cameras();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = loaded(&state, &a);
+        let (_, msgs) = render(&ctx, &state, &a, &mut mem, NARROW, Some((Weekday::Sun, 0)));
+        assert!(msgs.is_empty());
+        mem.add_row();
+        mem.rows[0].time_text = "nope".to_owned();
+        mem.rows[0].days = [false; 7];
+        let (_, msgs) = render(&ctx, &state, &a, &mut mem, NARROW, None);
+        assert!(msgs.is_empty());
+        assert!(!mem.can_save());
     }
 }

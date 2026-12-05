@@ -707,6 +707,162 @@ impl ScheduleEditorState {
     }
 }
 
+/// Minutes in a day: the width of the day strip.
+pub const DAY_MINUTES: u16 = 24 * 60;
+
+/// The weekday and the minute from midnight of a local time: where "now" is on the day strip.
+pub fn day_and_minute(at: OffsetDateTime) -> (Weekday, u16) {
+    (
+        Weekday::from_time(at.weekday()),
+        u16::from(at.hour()) * 60 + u16::from(at.minute()),
+    )
+}
+
+/// The rows that will really run: enabled and valid. Editor order is kept.
+fn live_rows(rows: &[EditorRow]) -> impl Iterator<Item = (usize, u16, &EditorRow)> {
+    rows.iter().enumerate().filter_map(|(i, row)| {
+        let time = row.parsed_time()?;
+        (row.enabled && row.is_valid())
+            .then(|| (i, u16::from(time.hour) * 60 + u16::from(time.minute), row))
+    })
+}
+
+fn day_index(day: Weekday) -> usize {
+    Weekday::ALL.iter().position(|&d| d == day).unwrap_or(0)
+}
+
+/// The preset that runs at each minute of `day`, the last defined row winning a tie like the
+/// scheduler does.
+fn runs_on(rows: &[EditorRow], day: Weekday) -> BTreeMap<u16, u16> {
+    let at = day_index(day);
+    let mut runs = BTreeMap::new();
+    for (_, minute, row) in live_rows(rows) {
+        if row.days[at] {
+            runs.insert(minute, row.preset);
+        }
+    }
+    runs
+}
+
+/// One stretch of the day strip: where the camera is parked from `start` to `end` (minutes from
+/// midnight). `preset` is `None` before the first run of the day, when this schedule has not moved
+/// the camera yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StripSegment {
+    pub start: u16,
+    pub end: u16,
+    pub preset: Option<u16>,
+}
+
+/// The day strip of `day`: contiguous segments that cover 00:00 to 24:00.
+pub fn day_strip(rows: &[EditorRow], day: Weekday) -> Vec<StripSegment> {
+    let runs: Vec<(u16, u16)> = runs_on(rows, day).into_iter().collect();
+    let mut out = Vec::with_capacity(runs.len() + 1);
+    let first = runs.first().map_or(DAY_MINUTES, |&(m, _)| m);
+    if first > 0 {
+        out.push(StripSegment {
+            start: 0,
+            end: first,
+            preset: None,
+        });
+    }
+    for (i, &(start, preset)) in runs.iter().enumerate() {
+        let end = runs.get(i + 1).map_or(DAY_MINUTES, |&(m, _)| m);
+        out.push(StripSegment {
+            start,
+            end,
+            preset: Some(preset),
+        });
+    }
+    out
+}
+
+/// The next run of a schedule: `days_ahead` days after today (0 is today, up to 7 for the same
+/// weekday next week), at `time`, moving to `preset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextRun {
+    pub days_ahead: u8,
+    pub day: Weekday,
+    pub time: ScheduleTime,
+    pub preset: u16,
+}
+
+/// The next run after `now_minute` (minutes from midnight) on `today`, or `None` when the schedule
+/// is off or nothing is left to run.
+pub fn next_run(
+    rows: &[EditorRow],
+    enabled: bool,
+    today: Weekday,
+    now_minute: u16,
+) -> Option<NextRun> {
+    if !enabled {
+        return None;
+    }
+    let start = day_index(today);
+    for ahead in 0..=7_u8 {
+        let day = Weekday::ALL[(start + usize::from(ahead)) % 7];
+        let found = runs_on(rows, day)
+            .into_iter()
+            .find(|&(minute, _)| ahead > 0 || minute > now_minute);
+        if let Some((minute, preset)) = found {
+            return Some(NextRun {
+                days_ahead: ahead,
+                day,
+                time: ScheduleTime::new((minute / 60) as u8, (minute % 60) as u8)?,
+                preset,
+            });
+        }
+    }
+    None
+}
+
+/// For each row, the days on which a later enabled row at the same time takes over (the scheduler
+/// lets the last defined entry win), or `None` when the row is not overridden. Disabled and invalid
+/// rows neither override nor are flagged.
+pub fn shadowed_days(rows: &[EditorRow]) -> Vec<Option<[bool; 7]>> {
+    let live: Vec<(usize, u16, &EditorRow)> = live_rows(rows).collect();
+    let mut out = vec![None; rows.len()];
+    for &(i, minute, row) in &live {
+        let mut shared = [false; 7];
+        for &(j, other_minute, other) in &live {
+            if j > i && other_minute == minute {
+                for d in 0..7 {
+                    shared[d] |= row.days[d] && other.days[d];
+                }
+            }
+        }
+        if shared.iter().any(|&on| on) {
+            out[i] = Some(shared);
+        }
+    }
+    out
+}
+
+/// How a set of days reads: all of them, one run of three or more in a row, or a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DaySpan {
+    Every,
+    Range(Weekday, Weekday),
+    List(Vec<Weekday>),
+}
+
+/// Groups `days` (Monday first) for display.
+pub fn day_span(days: &[bool; 7]) -> DaySpan {
+    let on: Vec<usize> = (0..7).filter(|&d| days[d]).collect();
+    if on.len() == 7 {
+        return DaySpan::Every;
+    }
+    if on.len() >= 3
+        && on
+            .last()
+            .zip(on.first())
+            .is_some_and(|(l, f)| l - f + 1 == on.len())
+    {
+        return DaySpan::Range(Weekday::ALL[on[0]], Weekday::ALL[on[on.len() - 1]]);
+    }
+    DaySpan::List(on.into_iter().map(|d| Weekday::ALL[d]).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1618,5 +1774,190 @@ mod tests {
             }],
         };
         assert!(!normalize_schedule(&mut no_days));
+    }
+
+    fn row(time: &str, preset: u16, days: [bool; 7]) -> EditorRow {
+        EditorRow {
+            time_text: time.to_owned(),
+            days,
+            preset,
+            enabled: true,
+        }
+    }
+
+    const WEEKDAYS: [bool; 7] = [true, true, true, true, true, false, false];
+    const WEEKEND: [bool; 7] = [false, false, false, false, false, true, true];
+
+    #[test]
+    fn the_day_strip_covers_the_whole_day_and_the_last_row_wins_a_tie() {
+        let rows = vec![
+            row("07:00", 1, [true; 7]),
+            row("12:30", 2, WEEKDAYS),
+            row("07:00", 9, [true; 7]),
+            row("18:00", 3, WEEKEND),
+        ];
+        let mon = day_strip(&rows, Weekday::Mon);
+        assert_eq!(
+            mon,
+            vec![
+                StripSegment {
+                    start: 0,
+                    end: 420,
+                    preset: None
+                },
+                StripSegment {
+                    start: 420,
+                    end: 750,
+                    preset: Some(9)
+                },
+                StripSegment {
+                    start: 750,
+                    end: DAY_MINUTES,
+                    preset: Some(2)
+                },
+            ]
+        );
+        let sat = day_strip(&rows, Weekday::Sat);
+        assert_eq!(sat.last().unwrap().preset, Some(3));
+        assert_eq!(sat.last().unwrap().end, DAY_MINUTES);
+        for seg in [&mon, &sat] {
+            assert_eq!(seg.first().unwrap().start, 0);
+            assert!(seg.windows(2).all(|w| w[0].end == w[1].start));
+        }
+    }
+
+    #[test]
+    fn the_day_strip_skips_off_invalid_and_other_day_rows() {
+        let mut off = row("08:00", 4, [true; 7]);
+        off.enabled = false;
+        let rows = vec![off, row("nope", 5, [true; 7]), row("09:00", 0, [true; 7])];
+        assert_eq!(
+            day_strip(&rows, Weekday::Tue),
+            vec![StripSegment {
+                start: 0,
+                end: DAY_MINUTES,
+                preset: None
+            }]
+        );
+        assert_eq!(day_strip(&[], Weekday::Tue).len(), 1);
+    }
+
+    #[test]
+    fn the_next_run_is_today_tomorrow_or_a_week_on() {
+        let rows = vec![row("17:00", 3, WEEKDAYS), row("07:00", 1, WEEKDAYS)];
+        let t = |h, m| ScheduleTime::new(h, m).unwrap();
+        // Monday 10:00: 17:00 today.
+        let n = next_run(&rows, true, Weekday::Mon, 600).unwrap();
+        assert_eq!(
+            (n.days_ahead, n.day, n.time, n.preset),
+            (0, Weekday::Mon, t(17, 0), 3)
+        );
+        // Monday 17:00 sharp is already running: tomorrow 07:00.
+        let n = next_run(&rows, true, Weekday::Mon, 1020).unwrap();
+        assert_eq!(
+            (n.days_ahead, n.day, n.time, n.preset),
+            (1, Weekday::Tue, t(7, 0), 1)
+        );
+        // Friday evening skips the weekend to Monday.
+        let n = next_run(&rows, true, Weekday::Fri, 1100).unwrap();
+        assert_eq!((n.days_ahead, n.day), (3, Weekday::Mon));
+        // A single weekly run that has passed comes back in seven days.
+        let weekly = vec![row(
+            "06:00",
+            2,
+            [false, false, true, false, false, false, false],
+        )];
+        let n = next_run(&weekly, true, Weekday::Wed, 700).unwrap();
+        assert_eq!((n.days_ahead, n.day), (7, Weekday::Wed));
+    }
+
+    #[test]
+    fn no_next_run_when_off_or_nothing_is_live() {
+        let rows = vec![row("17:00", 3, WEEKDAYS)];
+        assert_eq!(next_run(&rows, false, Weekday::Mon, 0), None);
+        assert_eq!(next_run(&[], true, Weekday::Mon, 0), None);
+        let mut off = row("17:00", 3, WEEKDAYS);
+        off.enabled = false;
+        assert_eq!(next_run(&[off], true, Weekday::Mon, 0), None);
+    }
+
+    #[test]
+    fn a_later_row_at_the_same_time_overrides_the_earlier_one() {
+        let rows = vec![
+            row("07:00", 1, [true; 7]),
+            row("07:00", 2, WEEKDAYS),
+            row("08:00", 3, [true; 7]),
+        ];
+        let shadowed = shadowed_days(&rows);
+        assert_eq!(
+            shadowed[0],
+            Some(WEEKDAYS),
+            "overridden Monday to Friday only"
+        );
+        assert_eq!(shadowed[1], None, "the last row is never overridden");
+        assert_eq!(shadowed[2], None, "another time is no conflict");
+    }
+
+    #[test]
+    fn disjoint_days_off_rows_and_bad_rows_do_not_conflict() {
+        let mut off = row("07:00", 2, [true; 7]);
+        off.enabled = false;
+        let rows = vec![
+            row("07:00", 1, WEEKDAYS),
+            row("07:00", 2, WEEKEND),
+            off,
+            row("07:00", 0, [true; 7]),
+        ];
+        assert!(shadowed_days(&rows).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn editor_entries_round_trip_into_the_same_shadow_rule() {
+        // Rows loaded from saved entries: the later one wins, as same_minute_collision_last_defined_enabled_wins
+        // shows for the scheduler itself.
+        let early = entry(7, 0, 1);
+        let late = entry(7, 0, 3);
+        let rows = vec![EditorRow::from_entry(&early), EditorRow::from_entry(&late)];
+        assert_eq!(shadowed_days(&rows)[0], Some([true; 7]));
+        assert_eq!(day_strip(&rows, Weekday::Mon)[1].preset, Some(3));
+    }
+
+    #[test]
+    fn now_maps_onto_the_day_strip() {
+        // 2026-12-04 is a Friday.
+        assert_eq!(
+            day_and_minute(datetime!(2026-12-04 10:05:59 +07:00)),
+            (Weekday::Fri, 605)
+        );
+        assert_eq!(
+            day_and_minute(datetime!(2026-12-06 00:00:00 +07:00)),
+            (Weekday::Sun, 0)
+        );
+        assert_eq!(
+            day_and_minute(datetime!(2026-12-07 23:59:00 +07:00)),
+            (Weekday::Mon, DAY_MINUTES - 1)
+        );
+    }
+
+    #[test]
+    fn days_group_for_display() {
+        assert_eq!(day_span(&[true; 7]), DaySpan::Every);
+        assert_eq!(
+            day_span(&WEEKDAYS),
+            DaySpan::Range(Weekday::Mon, Weekday::Fri)
+        );
+        assert_eq!(
+            day_span(&[false, true, true, true, false, false, false]),
+            DaySpan::Range(Weekday::Tue, Weekday::Thu)
+        );
+        assert_eq!(
+            day_span(&WEEKEND),
+            DaySpan::List(vec![Weekday::Sat, Weekday::Sun])
+        );
+        assert_eq!(
+            day_span(&[true, false, true, true, false, false, false]),
+            DaySpan::List(vec![Weekday::Mon, Weekday::Wed, Weekday::Thu])
+        );
+        assert_eq!(day_span(&[false; 7]), DaySpan::List(vec![]));
     }
 }
