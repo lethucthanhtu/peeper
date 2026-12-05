@@ -59,6 +59,8 @@ pub struct CamDeckApp {
     pub(crate) mcp: crate::mcp::Mcp,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
+    /// True once a tray icon is attached; without one the window never hides to the tray.
+    tray_available: bool,
     /// True while the window is hidden in the notification area.
     hidden_to_tray: Arc<AtomicBool>,
     /// True once the window was seen minimised while hidden to the tray, so a later
@@ -93,6 +95,7 @@ impl CamDeckApp {
             trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
             tray: None,
+            tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
             seen_minimized: false,
             explicit_quit: Arc::new(AtomicBool::new(false)),
@@ -103,6 +106,7 @@ impl CamDeckApp {
     /// Attaches the Windows notification-area icon owned by this app.
     pub fn attach_tray(&mut self, tray: TrayIcon) {
         self.tray = Some(tray);
+        self.tray_available = true;
         self.sync_tray_labels();
     }
 
@@ -275,7 +279,11 @@ impl CamDeckApp {
         } else {
             CloseRequest::WindowClose
         };
-        if tray::decide_close(self.state.settings.close_to_tray, request) == CloseAction::HideToTray
+        if tray::decide_close(
+            self.state.settings.close_to_tray,
+            self.tray_available,
+            request,
+        ) == CloseAction::HideToTray
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hide_to_tray(ctx);
@@ -645,6 +653,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let mut app = app(&tokio, home.path());
         app.state.settings.close_to_tray = true;
+        app.tray_available = true;
         let ctx = egui::Context::default();
         let pass = |app: &mut CamDeckApp, close: bool, minimized: bool| {
             let mut raw = egui::RawInput::default();
@@ -705,6 +714,13 @@ mod tests {
         let cmds = run_close(&mut app);
         assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
         assert!(!app.hidden_to_tray.load(Ordering::Acquire));
+
+        // close_to_tray = true but no tray icon: the window closes instead of vanishing.
+        app.state.settings.close_to_tray = true;
+        let cmds = run_close(&mut app);
+        assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!app.hidden_to_tray.load(Ordering::Acquire));
+        app.tray_available = true;
 
         // close_to_tray = true: close is cancelled, open popups close, and the window hides.
         app.state.settings.close_to_tray = true;

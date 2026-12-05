@@ -42,13 +42,25 @@ pub enum CloseAction {
     Quit,
 }
 
-/// Pure decision for a root-window close request.
-pub fn decide_close(close_to_tray: bool, request: CloseRequest) -> CloseAction {
+/// Pure decision for a root-window close request. Without a tray icon (`tray_available` false,
+/// for example when `Shell_NotifyIconW` failed) a hidden window could not be brought back, so
+/// the close goes ahead.
+pub fn decide_close(
+    close_to_tray: bool,
+    tray_available: bool,
+    request: CloseRequest,
+) -> CloseAction {
     match request {
         CloseRequest::ExplicitQuit => CloseAction::Quit,
-        CloseRequest::WindowClose if close_to_tray => CloseAction::HideToTray,
+        CloseRequest::WindowClose if close_to_tray && tray_available => CloseAction::HideToTray,
         CloseRequest::WindowClose => CloseAction::Quit,
     }
+}
+
+/// Whether the app starts hidden in the tray: only when asked to (`--minimized`) and a tray icon
+/// exists to open it from; otherwise the window starts visible.
+pub fn start_hidden(start_minimized: bool, tray_available: bool) -> bool {
+    start_minimized && tray_available
 }
 
 /// Whether a secondary instance launch should ask the primary instance to show its window.
@@ -664,22 +676,32 @@ mod tests {
 
     #[test]
     fn close_request_decision_covers_all_setting_and_kind_combinations() {
-        assert_eq!(
-            decide_close(false, CloseRequest::WindowClose),
-            CloseAction::Quit
-        );
-        assert_eq!(
-            decide_close(true, CloseRequest::WindowClose),
-            CloseAction::HideToTray
-        );
-        assert_eq!(
-            decide_close(false, CloseRequest::ExplicitQuit),
-            CloseAction::Quit
-        );
-        assert_eq!(
-            decide_close(true, CloseRequest::ExplicitQuit),
-            CloseAction::Quit
-        );
+        use CloseAction::{HideToTray, Quit};
+        use CloseRequest::{ExplicitQuit, WindowClose};
+        for (to_tray, tray, req, want) in [
+            (false, true, WindowClose, Quit),
+            (true, true, WindowClose, HideToTray),
+            (false, true, ExplicitQuit, Quit),
+            (true, true, ExplicitQuit, Quit),
+            // Regression: without a tray icon the window was hidden with no way back.
+            (true, false, WindowClose, Quit),
+            (false, false, WindowClose, Quit),
+            (true, false, ExplicitQuit, Quit),
+        ] {
+            assert_eq!(
+                decide_close(to_tray, tray, req),
+                want,
+                "{to_tray} {tray} {req:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_app_starts_hidden_only_with_a_tray_icon_to_open_it_from() {
+        assert!(start_hidden(true, true));
+        assert!(!start_hidden(true, false), "no tray: start visible");
+        assert!(!start_hidden(false, true));
+        assert!(!start_hidden(false, false));
     }
 
     #[test]
