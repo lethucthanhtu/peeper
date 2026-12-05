@@ -15,6 +15,7 @@ use md5::{Digest, Md5};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 
+mod dns;
 pub mod fake;
 pub mod http;
 mod picture_crypto;

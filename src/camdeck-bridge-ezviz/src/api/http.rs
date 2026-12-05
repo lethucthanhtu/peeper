@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::dns::PublicOnlyDns;
 use super::picture_crypto;
 use super::region;
 use super::wire::{
@@ -99,6 +100,11 @@ enum Base {
 
 pub struct HttpApi {
     client: Client,
+    /// Fetches alarm pictures from URLs the cloud supplied. Against the real cloud it
+    /// resolves names with [`PublicOnlyDns`], so a picture host cannot resolve to this
+    /// machine or the LAN; API calls (`client`) keep the system resolver. With a fixed base
+    /// URL it is `client`.
+    picture_client: Client,
     base: Base,
     /// Host each account's login ended on, so `send_mfa_code` reaches the region
     /// found by a redirect. Keyed by lowercase account.
@@ -126,17 +132,36 @@ impl HttpApi {
     }
 
     fn build(base: Base, timeout: Duration) -> Result<Self, ApiError> {
+        Self::build_with_dns(base, timeout, PublicOnlyDns::system())
+    }
+
+    /// [`HttpApi::build`] with the resolver the cloud picture client uses (tests pass a fake).
+    fn build_with_dns(
+        base: Base,
+        timeout: Duration,
+        picture_dns: PublicOnlyDns,
+    ) -> Result<Self, ApiError> {
         install_crypto_provider();
-        let client = Client::builder()
-            .tls_backend_rustls()
-            .user_agent(USER_AGENT)
-            .timeout(timeout)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(redirect::Policy::none())
-            .build()
-            .map_err(|_| ApiError::Protocol("HTTP client could not be built".into()))?;
+        let builder = || {
+            Client::builder()
+                .tls_backend_rustls()
+                .user_agent(USER_AGENT)
+                .timeout(timeout)
+                .connect_timeout(CONNECT_TIMEOUT)
+                .redirect(redirect::Policy::none())
+        };
+        let unbuilt = |_| ApiError::Protocol("HTTP client could not be built".into());
+        let client = builder().build().map_err(unbuilt)?;
+        let picture_client = match base {
+            Base::Cloud => builder()
+                .dns_resolver(picture_dns)
+                .build()
+                .map_err(unbuilt)?,
+            Base::Fixed(_) => client.clone(),
+        };
         Ok(Self {
             client,
+            picture_client,
             base,
             login_hosts: Mutex::new(HashMap::new()),
         })
@@ -780,7 +805,7 @@ impl HttpApi {
         let mut last = ApiError::Protocol("alarm picture URL is not usable".into());
         for u in urls {
             match self
-                .exec_capped_full(self.client.get(u.clone()), MAX_ALARM_PICTURE_BYTES)
+                .exec_capped_full(self.picture_client.get(u.clone()), MAX_ALARM_PICTURE_BYTES)
                 .await
             {
                 Ok(f) => return self.follow_redirects(f, Some(u)).await,
@@ -819,7 +844,10 @@ impl HttpApi {
                 })?;
             self.check_picture_url(&next)?;
             fetched = self
-                .exec_capped_full(self.client.get(next.clone()), MAX_ALARM_PICTURE_BYTES)
+                .exec_capped_full(
+                    self.picture_client.get(next.clone()),
+                    MAX_ALARM_PICTURE_BYTES,
+                )
                 .await?;
             fetched.hops = hop + 1;
             base = Some(next);
@@ -1533,6 +1561,14 @@ mod tests {
             "https://169.254.169.254/latest",
             "https://100.64.0.1/a.jpg",
             "https://[::ffff:10.0.0.1]/a.jpg",
+            "https://pic.example.com@127.0.0.1/a.jpg",
+            "https://localhost.localdomain/a.jpg",
+            "https://nas.lan/a.jpg",
+            "https://nas.home.arpa/a.jpg",
+            "https://[::127.0.0.1]/a.jpg",
+            "https://[64:ff9b::7f00:1]/a.jpg",
+            "https://[2002:c0a8:101::1]/a.jpg",
+            "https://198.18.0.1/a.jpg",
         ] {
             assert!(
                 matches!(api.picture_urls(bad), Err(ApiError::Protocol(_))),
@@ -1577,5 +1613,75 @@ mod tests {
         let kind = body_kind(br#"{"meta":{"code":404,"message":"SECRET-VALUE"}}"#);
         assert!(kind.starts_with("json "), "{kind}");
         assert!(!kind.contains("SECRET-VALUE"), "{kind}");
+    }
+
+    fn cloud_resolving_to(ip: &str) -> HttpApi {
+        let ip: std::net::IpAddr = ip.parse().unwrap();
+        let dns = PublicOnlyDns::with_lookup(move |_| async move { Ok(vec![ip]) });
+        HttpApi::build_with_dns(Base::Cloud, REQUEST_TIMEOUT, dns).unwrap()
+    }
+
+    /// A refusal of the picture URL itself (not a transport error).
+    fn is_unusable(e: &ApiError) -> bool {
+        matches!(e, ApiError::Protocol(m) if m.starts_with("alarm picture "))
+    }
+
+    /// `fetch_picture_urls` does not check its first URL (`picture_urls` does), so a test can
+    /// start at a plain `http` mock server and see what the Cloud rules do with its replies.
+    #[tokio::test]
+    async fn cloud_mode_refuses_a_redirect_to_a_private_or_local_host() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        for (i, target) in [
+            "https://10.0.0.5/inner.jpg",
+            "http://pic.example.com/a.jpg",
+            "https://pic.example.com@127.0.0.1/a.jpg",
+            "https://localhost.localdomain/a.jpg",
+            "https://nas.lan/a.jpg",
+            "https://nas.home.arpa/a.jpg",
+            "https://[::127.0.0.1]/a.jpg",
+            "https://[64:ff9b::7f00:1]/a.jpg",
+            "https://198.18.0.1/a.jpg",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            Mock::given(method("GET"))
+                .and(path(format!("/r{i}.jpg")))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", target))
+                .mount(&server)
+                .await;
+            let start = reqwest::Url::parse(&format!("{}/r{i}.jpg", server.uri())).unwrap();
+            let err = cloud().fetch_picture_urls(vec![start]).await.err().unwrap();
+            assert!(is_unusable(&err), "{target}: {err}");
+        }
+        // Each start URL was fetched once and no redirect target was.
+        assert_eq!(server.received_requests().await.unwrap().len(), 9);
+    }
+
+    #[tokio::test]
+    async fn cloud_mode_never_connects_to_a_name_that_resolves_to_a_private_address() {
+        // The listener is on loopback, and the name is told to resolve there: the fetch must
+        // fail at the resolver, so the listener sees no connection.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let api = cloud_resolving_to("127.0.0.1");
+        let url = reqwest::Url::parse(&format!("http://rebind.example.com:{port}/p.jpg")).unwrap();
+        let err = api.fetch_picture_urls(vec![url]).await.err().unwrap();
+        assert!(!err.to_string().contains("rebind.example.com"), "{err}");
+        let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "the listener was reached");
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_is_an_error_without_the_host_name() {
+        let dns =
+            PublicOnlyDns::with_lookup(|_| async { Err(std::io::Error::other("no such host")) });
+        let api = HttpApi::build_with_dns(Base::Cloud, REQUEST_TIMEOUT, dns).unwrap();
+        let url = reqwest::Url::parse("http://pic.example.com:9/p.jpg").unwrap();
+        let err = api.fetch_picture_urls(vec![url]).await.err().unwrap();
+        assert!(!err.to_string().contains("pic.example.com"), "{err}");
     }
 }
