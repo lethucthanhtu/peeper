@@ -17,6 +17,10 @@ use crate::app::CamDeckApp;
 /// How long the app runs before the report is written.
 pub const SAMPLE_AFTER: Duration = Duration::from_secs(60);
 
+/// When the early memory sample is taken: Task Manager is usually read about this long after
+/// start, and the startup peak has not settled yet.
+pub const EARLY_SAMPLE: Duration = Duration::from_secs(30);
+
 /// Seconds between 1601-01-01 (FILETIME epoch) and 1970-01-01 (Unix epoch).
 const FILETIME_UNIX_OFFSET_SECS: u64 = 11_644_473_600;
 
@@ -27,6 +31,20 @@ pub struct Report {
     pub first_present_ms: f64,
     /// Private working set after [`SAMPLE_AFTER`], in MiB.
     pub private_ws_mb_60s: f64,
+    /// Whole working set (private plus shared DLL and driver pages) after [`SAMPLE_AFTER`], in
+    /// MiB. This is the "Memory" column of Task Manager's Details tab.
+    pub working_set_mb_60s: f64,
+    /// Committed private bytes after [`SAMPLE_AFTER`], in MiB.
+    pub private_bytes_mb_60s: f64,
+    /// Working set [`EARLY_SAMPLE`] after start, in MiB: the startup peak (decoder init, model
+    /// load, first texture uploads) before the app settles.
+    pub working_set_mb_30s: f64,
+    /// Committed private bytes [`EARLY_SAMPLE`] after start, in MiB.
+    pub private_bytes_mb_30s: f64,
+    /// Highest working set the process reached up to [`SAMPLE_AFTER`], in MiB.
+    pub peak_working_set_mb: f64,
+    /// Highest committed private bytes the process reached up to [`SAMPLE_AFTER`], in MiB.
+    pub peak_private_bytes_mb: f64,
     /// Distinct decode paths in use when sampled ("hw", "cpu"), sorted.
     pub decode_paths: Vec<String>,
     /// Number of running tiles when sampled.
@@ -95,6 +113,7 @@ pub fn start(path: PathBuf, app: CamDeckApp) -> PerfApp {
         started: Instant::now(),
         frames: 0,
         first_present_ms: None,
+        early: None,
         written: false,
     }
 }
@@ -105,6 +124,8 @@ pub struct PerfApp {
     started: Instant,
     frames: u64,
     first_present_ms: Option<f64>,
+    /// Memory at [`EARLY_SAMPLE`].
+    early: Option<win::Memory>,
     written: bool,
 }
 
@@ -118,11 +139,18 @@ impl PerfApp {
             .values()
             .map(|h| h.state().borrow().path)
             .collect();
+        let mem = win::memory();
         Report {
             first_present_ms: self.first_present_ms.unwrap_or(f64::NAN),
             private_ws_mb_60s: win::private_working_set()
                 .map(bytes_to_mb)
                 .unwrap_or(f64::NAN),
+            working_set_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.working_set)),
+            private_bytes_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.private_bytes)),
+            working_set_mb_30s: self.early.map_or(f64::NAN, |m| bytes_to_mb(m.working_set)),
+            private_bytes_mb_30s: self.early.map_or(f64::NAN, |m| bytes_to_mb(m.private_bytes)),
+            peak_working_set_mb: mem.map_or(f64::NAN, |m| bytes_to_mb(m.peak_working_set)),
+            peak_private_bytes_mb: mem.map_or(f64::NAN, |m| bytes_to_mb(m.peak_private_bytes)),
             tiles: views.len() as u64,
             decode_paths: decode_paths(views),
         }
@@ -140,6 +168,9 @@ impl eframe::App for PerfApp {
             tracing::info!(ms = ?self.first_present_ms, "first frame presented");
         }
         self.inner.ui(ui, frame);
+        if self.early.is_none() && self.started.elapsed() >= EARLY_SAMPLE {
+            self.early = win::memory();
+        }
         if self.written {
             return;
         }
@@ -187,8 +218,17 @@ pub(crate) mod win {
         Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
     }
 
-    /// Private working set of this process in bytes.
-    pub fn private_working_set() -> Option<u64> {
+    /// Memory counters of this process, in bytes.
+    #[derive(Clone, Copy)]
+    pub struct Memory {
+        pub working_set: u64,
+        pub private_working_set: u64,
+        pub private_bytes: u64,
+        pub peak_working_set: u64,
+        pub peak_private_bytes: u64,
+    }
+
+    pub fn memory() -> Option<Memory> {
         let mut c = PROCESS_MEMORY_COUNTERS_EX2 {
             cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
             ..Default::default()
@@ -203,7 +243,18 @@ pub(crate) mod win {
             )
         }
         .ok()?;
-        Some(c.PrivateWorkingSetSize as u64)
+        Some(Memory {
+            working_set: c.WorkingSetSize as u64,
+            private_working_set: c.PrivateWorkingSetSize as u64,
+            private_bytes: c.PrivateUsage as u64,
+            peak_working_set: c.PeakWorkingSetSize as u64,
+            peak_private_bytes: c.PeakPagefileUsage as u64,
+        })
+    }
+
+    /// Private working set of this process in bytes.
+    pub fn private_working_set() -> Option<u64> {
+        memory().map(|m| m.private_working_set)
     }
 }
 
@@ -216,15 +267,27 @@ mod tests {
         let r = Report {
             first_present_ms: 412.5,
             private_ws_mb_60s: 97.25,
+            working_set_mb_60s: 180.5,
+            private_bytes_mb_60s: 400.0,
+            working_set_mb_30s: 210.0,
+            private_bytes_mb_30s: 420.0,
+            peak_working_set_mb: 230.0,
+            peak_private_bytes_mb: 450.0,
             decode_paths: vec!["hw".into()],
             tiles: 2,
         };
         let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
         assert_eq!(v["first_present_ms"], 412.5);
         assert_eq!(v["private_ws_mb_60s"], 97.25);
+        assert_eq!(v["working_set_mb_60s"], 180.5);
+        assert_eq!(v["private_bytes_mb_60s"], 400.0);
+        assert_eq!(v["working_set_mb_30s"], 210.0);
+        assert_eq!(v["private_bytes_mb_30s"], 420.0);
+        assert_eq!(v["peak_working_set_mb"], 230.0);
+        assert_eq!(v["peak_private_bytes_mb"], 450.0);
         assert_eq!(v["decode_paths"], serde_json::json!(["hw"]));
         assert_eq!(v["tiles"], 2);
-        assert_eq!(v.as_object().unwrap().len(), 4);
+        assert_eq!(v.as_object().unwrap().len(), 10);
     }
 
     #[test]
@@ -274,6 +337,12 @@ mod tests {
         let r = Report {
             first_present_ms: 1.0,
             private_ws_mb_60s: 2.0,
+            working_set_mb_60s: 3.0,
+            private_bytes_mb_60s: 4.0,
+            working_set_mb_30s: 5.0,
+            private_bytes_mb_30s: 6.0,
+            peak_working_set_mb: 7.0,
+            peak_private_bytes_mb: 8.0,
             decode_paths: vec![],
             tiles: 0,
         };

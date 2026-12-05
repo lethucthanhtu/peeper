@@ -16,7 +16,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use camdeck_config::keyring_store::KeyringSecretStore;
-use camdeck_config::model::{CameraConfig, Config, Grid, Layout};
+use camdeck_config::model::{
+    CameraConfig, CameraDetection, Config, DetectDevice, DetectMode, Grid, Layout,
+};
 use camdeck_config::paths::DataDir;
 use camdeck_config::store::ConfigStore;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
@@ -46,6 +48,12 @@ const POLL: Duration = Duration::from_millis(500);
 struct Report {
     first_present_ms: f64,
     private_ws_mb_60s: f64,
+    working_set_mb_60s: f64,
+    private_bytes_mb_60s: f64,
+    working_set_mb_30s: f64,
+    private_bytes_mb_30s: f64,
+    peak_working_set_mb: f64,
+    peak_private_bytes_mb: f64,
     decode_paths: Vec<String>,
     tiles: u64,
 }
@@ -89,11 +97,21 @@ impl Drop for FakeCredentials {
     }
 }
 
+/// Settings that change what the app holds in memory.
+#[derive(Clone, Copy, Debug, Default)]
+struct Scenario {
+    /// `[performance] eco`.
+    eco: bool,
+    /// Object detection on every camera, on this device; `None` leaves detection off.
+    detect: Option<DetectDevice>,
+}
+
 /// Saves a config with `n` LAN cameras (alternating `cam1`/`cam2`) and a layout that puts them
 /// on page 0 of `grid`.
-fn write_home(home: &std::path::Path, port: u16, n: usize, grid: Grid) {
+fn write_home(home: &std::path::Path, port: u16, n: usize, grid: Grid, scenario: Scenario) {
     let store = ConfigStore::new(DataDir::resolve(Some(home.into()), home));
     let mut config = Config::default();
+    config.performance.eco = scenario.eco;
     let mut ids = Vec::with_capacity(n);
     for i in 0..n {
         let id = DeviceId::lan(&uuid(i));
@@ -111,6 +129,15 @@ fn write_home(home: &std::path::Path, port: u16, n: usize, grid: Grid) {
         c.needs_secret = false;
         c.username = Some(USER.into());
         config.camera.push(c);
+        if let Some(device) = scenario.detect {
+            config.detection.enabled = true;
+            config.detection.device = device;
+            let cam = CameraDetection {
+                mode: DetectMode::Objects,
+                ..CameraDetection::default()
+            };
+            config.detection.set_camera(&id, cam);
+        }
         ids.push(id);
     }
     let slots: Vec<Option<DeviceId>> = (0..grid.tiles()).map(|i| ids.get(i).cloned()).collect();
@@ -126,6 +153,11 @@ fn write_home(home: &std::path::Path, port: u16, n: usize, grid: Grid) {
 /// Runs the app with `n` cameras on `grid` and returns its report; `None` when MediaMTX or
 /// FFmpeg is not installed (the helper prints SKIPPED).
 fn run_perf(n: usize, grid: Grid) -> Option<Report> {
+    run_scenario(n, grid, Scenario::default())
+}
+
+/// [`run_perf`] with `scenario` applied to the saved config.
+fn run_scenario(n: usize, grid: Grid, scenario: Scenario) -> Option<Report> {
     let mtx = MediaMtx::start(
         &[("cam1", Fixture::Hevc1440p), ("cam2", Fixture::Hevc1440p)],
         Some((USER, FAKE_CODE)),
@@ -137,7 +169,7 @@ fn run_perf(n: usize, grid: Grid) -> Option<Report> {
 
     let _creds = FakeCredentials::create(n);
     let home = temp_home();
-    write_home(home.path(), port, n, grid);
+    write_home(home.path(), port, n, grid, scenario);
 
     let report_path = home.path().join("perf.json");
     let app_dir = temp_home();
@@ -172,6 +204,12 @@ fn run_perf(n: usize, grid: Grid) -> Option<Report> {
     if !report.decode_paths.iter().any(|p| p == "hw") {
         print_problems(&home.path().join("logs"));
     }
+    if scenario.detect.is_some() {
+        print_log_lines(
+            &home.path().join("logs"),
+            &["detection model loaded", "GPU against CPU speed"],
+        );
+    }
     drop(mtx);
     Some(report)
 }
@@ -203,10 +241,31 @@ fn print_problems(logs: &Path) {
     }
 }
 
+/// Prints the lines of the app's logs that contain one of `needles` (for example the engine the
+/// detection model ended up on).
+fn print_log_lines(logs: &Path, needles: &[&str]) {
+    for e in std::fs::read_dir(logs).into_iter().flatten().flatten() {
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        for line in text.lines().filter(|l| needles.iter().any(|n| l.contains(n))) {
+            println!("LOG {line}");
+        }
+    }
+}
+
 fn print_report(label: &str, r: &Report) {
     println!(
-        "{label} first_present_ms={} private_ws_mb_60s={} tiles={} decode_paths={:?}",
-        r.first_present_ms, r.private_ws_mb_60s, r.tiles, r.decode_paths
+        "{label} first_present_ms={} ws30={:.0} ws60={:.0} peak_ws={:.0} private_ws60={:.0} \
+         pb30={:.0} pb60={:.0} peak_pb={:.0} tiles={} decode_paths={:?}",
+        r.first_present_ms,
+        r.working_set_mb_30s,
+        r.working_set_mb_60s,
+        r.peak_working_set_mb,
+        r.private_ws_mb_60s,
+        r.private_bytes_mb_30s,
+        r.private_bytes_mb_60s,
+        r.peak_private_bytes_mb,
+        r.tiles,
+        r.decode_paths
     );
 }
 
@@ -242,4 +301,40 @@ fn perf_report_sixteen_tiles_informational() {
         return;
     };
     print_report("PERF-INFO 16 tiles:", &r);
+}
+
+/// Memory of two 2K streams with Eco and object detection off or on (ADR-0034). Informational:
+/// it prints one line per scenario and asserts nothing, so the numbers can be compared across
+/// builds. `PEEPER_MEM_MATRIX` picks a subset, for example `off,eco+objects` (default: all).
+#[test]
+#[ignore = "perf: informational, needs the release app and owner-class hardware"]
+fn perf_memory_matrix_two_streams_informational() {
+    let eco = Scenario {
+        eco: true,
+        detect: None,
+    };
+    let objects = |eco: bool, device| Scenario {
+        eco,
+        detect: Some(device),
+    };
+    let all = [
+        ("off", Scenario::default()),
+        ("eco", eco),
+        ("objects", objects(false, DetectDevice::Auto)),
+        ("eco+objects", objects(true, DetectDevice::Auto)),
+        ("eco+objects-cpu", objects(true, DetectDevice::Cpu)),
+    ];
+    let pick = std::env::var("PEEPER_MEM_MATRIX").ok();
+    for (label, scenario) in all {
+        if pick
+            .as_deref()
+            .is_some_and(|p| !p.split(',').any(|x| x == label))
+        {
+            continue;
+        }
+        let Some(r) = run_scenario(2, Grid::G4, scenario) else {
+            return;
+        };
+        print_report(&format!("MEM {label}:"), &r);
+    }
 }
