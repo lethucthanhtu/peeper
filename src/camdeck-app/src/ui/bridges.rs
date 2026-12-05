@@ -1,4 +1,4 @@
-//! Owner: T23. UI: bridges.
+//! UI: bridges.
 //!
 //! One row per bridge manifest: enable switch, state, accounts and the login form.
 //!

@@ -1,4 +1,4 @@
-//! Owner: T16. FFmpeg DLL check at startup.
+//! FFmpeg DLL check at startup.
 //!
 //! Loads each FFmpeg DLL CamDeck links against from the exe directory by full path. `avformat`
 //! only writes recordings (retina does the demux). `avcodec-63` imports `swresample-7`.

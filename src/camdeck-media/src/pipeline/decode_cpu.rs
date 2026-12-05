@@ -1,4 +1,4 @@
-//! Owner: T16. FFmpeg software decode and the shared FFmpeg wrappers.
+//! FFmpeg software decode and the shared FFmpeg wrappers.
 //!
 //! Ported from spike S1 (`decode/ff.rs`, `decode/cpu.rs`): thin unsafe wrappers over
 //! `ffmpeg-sys-next` (decoder context, packet and frame, swscale), the CPU decoder

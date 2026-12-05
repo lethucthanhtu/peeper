@@ -1,4 +1,4 @@
-//! Owner: T14. ONVIF PTZ: continuous move, stop, presets, and a per-device command queue.
+//! ONVIF PTZ: continuous move, stop, presets, and a per-device command queue.
 
 use std::sync::Arc;
 use std::time::Duration;

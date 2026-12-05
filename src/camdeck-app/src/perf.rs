@@ -1,4 +1,4 @@
-//! Owner: T24. --perf-report measurements.
+//! --perf-report measurements.
 //!
 //! [`start`] wraps the app. It stamps the first presented frame against the process
 //! creation time, samples the private working set and the tiles' decode paths after

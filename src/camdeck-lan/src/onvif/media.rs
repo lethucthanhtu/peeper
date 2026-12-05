@@ -1,4 +1,4 @@
-//! Owner: T14. ONVIF Media2 (preferred) and Media1: profiles, stream and snapshot URIs.
+//! ONVIF Media2 (preferred) and Media1: profiles, stream and snapshot URIs.
 
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;

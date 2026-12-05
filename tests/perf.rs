@@ -1,4 +1,4 @@
-//! Owner: T24. Integration tests: perf (ignored; run on owner-class hardware).
+//! Integration tests: perf (ignored; run on owner-class hardware).
 //!
 //! Launches the release `camdeck` binary with `--perf-report <file>` against a local MediaMTX
 //! that republishes the 1440p HEVC fixture, then checks the numbers it wrote (G1: first present

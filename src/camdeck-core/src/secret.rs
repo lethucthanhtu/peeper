@@ -1,4 +1,4 @@
-//! Owner: T2. Secret wrapper re-exported from secrecy and size limits.
+//! Secret wrapper re-exported from secrecy and size limits.
 
 pub use secrecy::SecretString;
 

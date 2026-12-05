@@ -1,4 +1,4 @@
-//! Owner: T4. EZVIZ Studio user config parser.
+//! EZVIZ Studio user config parser.
 //!
 //! Reads `/UserData/Device` from `UserConfig.xml` (recon studio §4:
 //! `Device@Key,Name,PermanentKey`). Only the display name and the serial are kept. The

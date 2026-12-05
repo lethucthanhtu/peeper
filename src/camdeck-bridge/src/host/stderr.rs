@@ -1,4 +1,4 @@
-//! Owner: T13. Bridge stderr capture: redaction, line cut, rate and daily limits (bp §11).
+//! Bridge stderr capture: redaction, line cut, rate and daily limits (bp §11).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};

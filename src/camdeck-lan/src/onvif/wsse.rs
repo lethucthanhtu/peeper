@@ -1,4 +1,4 @@
-//! Owner: T9. WS-Security UsernameToken digest.
+//! WS-Security UsernameToken digest.
 
 use std::time::{Duration, SystemTime};
 

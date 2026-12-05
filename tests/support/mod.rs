@@ -1,4 +1,4 @@
-//! Owner: T1. Shared helpers for the integration tests in `camdeck-tests`.
+//! Shared helpers for the integration tests in `camdeck-tests`.
 #![allow(dead_code)]
 
 pub mod mediamtx;

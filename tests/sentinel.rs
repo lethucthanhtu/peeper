@@ -1,4 +1,4 @@
-//! Owner: T24. Integration tests: end-to-end secret sentinel.
+//! Integration tests: end-to-end secret sentinel.
 //!
 //! Drives the real app wiring (reducer + effects + logging) through every path that handles
 //! a secret, using the fake sentinel as the secret, then greps every file under the data

@@ -1,4 +1,4 @@
-//! Owner: T7. Secrets in Windows Credential Manager.
+//! Secrets in Windows Credential Manager.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

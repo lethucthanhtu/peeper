@@ -1,4 +1,4 @@
-//! Owner: T11. Shared D3D11 device lifetime and loss handling (arch section 4.8).
+//! Shared D3D11 device lifetime and loss handling (arch section 4.8).
 //!
 //! One [`DeviceManager`] per process holds the GPU device and its generation. A device
 //! loss (reported by a decoder or found by [`DeviceManager::housekeeping`]) drops the

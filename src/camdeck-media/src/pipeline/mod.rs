@@ -1,4 +1,4 @@
-//! Owner: T16. One live stream: RTSP demux task, decoder thread and `FrameSlot` hand-off.
+//! One live stream: RTSP demux task, decoder thread and `FrameSlot` hand-off.
 //!
 //! `Pipeline::start` spawns a tokio task that connects and demuxes (see [`crate::demux`]) or serves
 //! a named pipe a bridge helper writes into (see [`crate::pipe`]) and,

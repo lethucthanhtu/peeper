@@ -1,4 +1,4 @@
-//! Owner: T21, V2 UI. UI: tile.
+//! UI: tile.
 //!
 //! One tile: the latest frame (or a quiet placeholder while there is none), the name bar
 //! (status dot, name, LAN/Cloud badge), a state card with what went wrong and what to do,

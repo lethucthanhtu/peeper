@@ -1,4 +1,4 @@
-//! Owner: T20b. eframe App implementation.
+//! eframe App implementation.
 //!
 //! Each frame: shell events and background results become [`Msg`]s, tile state changes
 //! become [`Msg::TileUpdate`], the UI adds its own, the reducer turns them into effects and

@@ -1,4 +1,4 @@
-//! Owner: T6. Record of completed EZVIZ Studio imports.
+//! Record of completed EZVIZ Studio imports.
 //!
 //! `<DataDir>\import-done.toml`; its presence means the one-time import is not offered again.
 

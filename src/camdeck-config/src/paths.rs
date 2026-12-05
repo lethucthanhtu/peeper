@@ -1,4 +1,4 @@
-//! Owner: T6. DataDir resolution and file locations.
+//! DataDir resolution and file locations.
 //!
 //! All runtime data lives under one root (arch §6.1): `CAMDECK_HOME` if set and non-empty,
 //! else `<install dir>\data`. There is no fallback to `%APPDATA%` or any other C: location.

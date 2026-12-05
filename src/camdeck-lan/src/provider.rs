@@ -1,4 +1,4 @@
-//! Owner: T14. LAN provider (RTSP and ONVIF).
+//! LAN provider (RTSP and ONVIF).
 
 use std::sync::{Arc, Mutex};
 

@@ -1,4 +1,4 @@
-//! Owner: T2. Reconnect backoff with injected jitter.
+//! Reconnect backoff with injected jitter.
 
 use std::time::Duration;
 

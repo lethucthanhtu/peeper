@@ -1,4 +1,4 @@
-//! Owner: T14. ONVIF device service: information, services and capabilities.
+//! ONVIF device service: information, services and capabilities.
 
 use camdeck_core::error::Error;
 

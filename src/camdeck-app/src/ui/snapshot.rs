@@ -1,4 +1,4 @@
-//! Owner: T22. UI: snapshot button of one tile.
+//! UI: snapshot button of one tile.
 //!
 //! The button sends `Msg::Snapshot(id)`; the reducer picks the folder and wiring saves the
 //! file and reports the path or the error as a banner (the toast).

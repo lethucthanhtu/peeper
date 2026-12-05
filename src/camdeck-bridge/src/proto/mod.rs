@@ -1,4 +1,4 @@
-//! Owner: T3. camdeck-bridge/1 protocol types. Depends on no workspace crate.
+//! camdeck-bridge/1 protocol types. Depends on no workspace crate.
 
 pub mod alarm_kinds;
 pub mod codes;

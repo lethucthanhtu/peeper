@@ -1,4 +1,4 @@
-//! Owner: T4. Tolerant INI parser for EZVIZ Studio files.
+//! Tolerant INI parser for EZVIZ Studio files.
 //!
 //! Studio writes its INI files either as UTF-16LE with a BOM (Win32
 //! `WritePrivateProfileStringW`) or as ANSI/UTF-8 text. Section and key names compare

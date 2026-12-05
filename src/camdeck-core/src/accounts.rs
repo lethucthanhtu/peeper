@@ -1,4 +1,4 @@
-//! Owner: T2. Bridge account persistence seam (arch section 3): a provider-agnostic place
+//! Bridge account persistence seam (arch section 3): a provider-agnostic place
 //! for [`BridgeAccountStore`] so `camdeck-config` can implement it without depending on
 //! `camdeck-bridge` (no lib crate depends on another lib crate; shared seams live here).
 

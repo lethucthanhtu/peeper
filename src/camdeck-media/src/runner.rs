@@ -1,4 +1,4 @@
-//! Owner: T17. Per-tile session runner.
+//! Per-tile session runner.
 //!
 //! One tokio task per tile owns the session [`Machine`], the live [`PipelineHandle`] and an
 //! optional second pipeline (an `expires_at` refresh or a main/sub switch). It turns

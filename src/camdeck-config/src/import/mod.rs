@@ -1,4 +1,4 @@
-//! Owner: T4. EZVIZ Studio importer (pure parsers over synthetic or copied files).
+//! EZVIZ Studio importer (pure parsers over synthetic or copied files).
 //!
 //! Arch §6.3. The importer is read-only: it lists folders and opens files with
 //! `File::open`, never writes, renames or locks anything inside a Studio folder, and never

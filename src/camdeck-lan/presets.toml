@@ -1,5 +1,5 @@
 # RTSP URL presets per brand. Paths are templates appended to rtsp://host:port.
-# Owner: T9. No credentials here: the secret always comes from the credential store.
+# No credentials here: the secret always comes from the credential store.
 
 [[preset]]
 key = "ezviz-h8c"

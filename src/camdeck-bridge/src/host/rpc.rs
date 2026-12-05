@@ -1,4 +1,4 @@
-//! Owner: T13. JSON-RPC client over a bridge's stdio (bp §3, §12).
+//! JSON-RPC client over a bridge's stdio (bp §3, §12).
 //!
 //! One reader task parses frames and routes responses to waiting calls; one writer task
 //! writes frames with a stall timeout. Protocol violations are reported on the inbound

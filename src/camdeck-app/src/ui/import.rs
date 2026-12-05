@@ -1,4 +1,4 @@
-//! Owner: T23. UI: import.
+//! UI: import.
 //!
 //! One-time import from EZVIZ Studio (arch §6.3). The Studio folder is read-only: only
 //! `find_studio_profile` and `import_profile` touch it, and nothing is ever written there.

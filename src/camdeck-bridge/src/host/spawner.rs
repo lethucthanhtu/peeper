@@ -1,4 +1,4 @@
-//! Owner: T13. Process spawning seam: the `Spawner` trait and the spawned `Child`.
+//! Process spawning seam: the `Spawner` trait and the spawned `Child`.
 
 use std::io;
 use std::path::Path;

@@ -1,4 +1,4 @@
-//! Owner: T23. UI: add_camera.
+//! UI: add_camera.
 //!
 //! Hearth 3-step "Add camera" wizard:
 //! 1. Choose method (2×2 big cards: Scan local network [recommended], Manual IP/RTSP,

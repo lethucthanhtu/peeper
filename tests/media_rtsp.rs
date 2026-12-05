@@ -1,4 +1,4 @@
-//! Owner: T16. Integration tests: media_rtsp.
+//! Integration tests: media_rtsp.
 //!
 //! RTSP demux, decode and hand-off against a local MediaMTX that republishes the committed
 //! fixtures. They run on the CPU path under `CAMDECK_DECODE=cpu` (set by `scripts/env.ps1`);

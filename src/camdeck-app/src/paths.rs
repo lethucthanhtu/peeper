@@ -1,4 +1,4 @@
-//! Owner: T20a. App paths resolved from DataDir.
+//! App paths resolved from DataDir.
 //!
 //! There is no fallback to `%APPDATA%` or any other C: location. When the data directory
 //! cannot be created or written, the error carries the path, the UI shows it in a message

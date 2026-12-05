@@ -1,4 +1,4 @@
-//! Owner: T16. RTSP demux with retina.
+//! RTSP demux with retina.
 //!
 //! DESCRIBE, SETUP (TCP interleaved only) and PLAY of the first video stream, then Annex B
 //! access units into a bounded `sync_channel` towards the decoder thread. When the decoder

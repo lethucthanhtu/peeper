@@ -1,4 +1,4 @@
-//! Owner: T14. ONVIF client over SOAP with WS-Security.
+//! ONVIF client over SOAP with WS-Security.
 //!
 //! One [`OnvifClient`] talks to one device. Every call is bounded by the client timeout,
 //! so a hanging camera never blocks another. Authentication tries a WS-Security

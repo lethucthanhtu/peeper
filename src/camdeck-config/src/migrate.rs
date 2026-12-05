@@ -1,4 +1,4 @@
-//! Owner: T6. Config schema migrations.
+//! Config schema migrations.
 //!
 //! Each file carries `version`. Load runs the chain `migrate_v1_to_v2`, … up to [`CURRENT`]
 //! (arch §6.1). v1 has no steps. A missing `version` means [`CURRENT`].

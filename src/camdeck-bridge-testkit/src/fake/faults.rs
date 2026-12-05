@@ -1,4 +1,4 @@
-//! Owner: T8. Fault injection and diagnostic switches for the fake bridge.
+//! Fault injection and diagnostic switches for the fake bridge.
 //!
 //! Every switch the later host and supervisor tests need lives here, so those tasks never
 //! edit the testkit (plan T8).

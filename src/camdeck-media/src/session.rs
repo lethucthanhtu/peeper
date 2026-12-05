@@ -1,4 +1,4 @@
-//! Owner: T10. Tile session state machine (arch section 4.9) with reconnect backoff (4.5).
+//! Tile session state machine (arch section 4.9) with reconnect backoff (4.5).
 //!
 //! [`Machine::next`] is a pure transition function: it never reads the clock and never does
 //! I/O. The runner (T17) feeds it events with the current time and a random number for

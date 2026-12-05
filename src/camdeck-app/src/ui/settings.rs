@@ -1,4 +1,4 @@
-//! Owner: T23. UI: settings.
+//! UI: settings.
 //!
 //! Beeper-inspired two-pane settings layout (`docs/design/popups.md`): left section navigation
 //! rail (Appearance, Storage, Notifications, Gamepad, Advanced) and right scrollable content pane

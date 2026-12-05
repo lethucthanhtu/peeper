@@ -1,4 +1,4 @@
-//! Owner: T20b. Integration tests: bridge_media.
+//! Integration tests: bridge_media.
 //!
 //! The fake bridge hands out MediaMTX URLs; the app's opener and health mapping feed a real
 //! tile runner, which must reach Live and keep playing while the bridge process restarts.

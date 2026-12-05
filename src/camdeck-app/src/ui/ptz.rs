@@ -1,4 +1,4 @@
-//! Owner: T22, V2 UI. UI: PTZ overlay of one tile.
+//! UI: PTZ overlay of one tile.
 //!
 //! A round pad (bottom-right of the tile, shown on hover) and the keyboard (arrows, `+`/`-`
 //! for zoom) drive continuous PTZ. A press sends `Move`, holding repeats it every [`REPEAT`]

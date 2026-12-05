@@ -1,4 +1,4 @@
-//! Owner: T17. Integration tests: media_session.
+//! Integration tests: media_session.
 //!
 //! The tile runner against a local MediaMTX, with a `FakeOpener` standing in for a provider.
 //! Real time (MediaMTX runs in real time, so `start_paused` does not apply). They run on the

@@ -1,4 +1,4 @@
-//! Owner: T2. Redaction of secrets in URLs and log text.
+//! Redaction of secrets in URLs and log text.
 
 use std::fmt;
 

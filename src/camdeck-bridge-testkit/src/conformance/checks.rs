@@ -1,4 +1,4 @@
-//! Owner: T12. The individual conformance checks (bp §13). Each check starts its own
+//! The individual conformance checks (bp §13). Each check starts its own
 //! bridge process; a failure detail never contains a secret value.
 
 use std::path::Path;

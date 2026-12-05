@@ -1,4 +1,4 @@
-//! Owner: T2. Capability model shared by every provider.
+//! Capability model shared by every provider.
 
 use std::sync::Arc;
 use std::time::SystemTime;

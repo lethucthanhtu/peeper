@@ -1,4 +1,4 @@
-//! Owner: T18. Bridge health checks and restart policy (bp §12, arch §5.3).
+//! Bridge health checks and restart policy (bp §12, arch §5.3).
 //!
 //! One supervisor task owns one bridge process at a time: it spawns it, runs `initialize`,
 //! replays stored accounts (never streams), pings it, and restarts it on the shared retry

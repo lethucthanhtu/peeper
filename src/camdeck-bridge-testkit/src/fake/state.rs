@@ -1,4 +1,4 @@
-//! Owner: T8. The fake bridge's fixture and mutable session state.
+//! The fake bridge's fixture and mutable session state.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;

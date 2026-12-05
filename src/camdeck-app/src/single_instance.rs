@@ -1,4 +1,4 @@
-//! Owner: T20a. Single-instance mutex and window activation (arch §6.1).
+//! Single-instance mutex and window activation (arch §6.1).
 //!
 //! The first CamDeck process for a given identity (`hash16`) takes the named mutex
 //! `Local\CamDeck-<hash16>` and becomes the [`Instance::Primary`]. Any later process sees

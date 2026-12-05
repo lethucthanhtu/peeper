@@ -1,4 +1,4 @@
-//! Owner: T4. EZVIZ Studio snapshot folder setting.
+//! EZVIZ Studio snapshot folder setting.
 //!
 //! Reads `[Path] PhotoPath` from `config/AppConfig.ini`. Nothing else in that file is read
 //! (it also holds `[UserData] UserId`). The caller decides whether the path is usable as a

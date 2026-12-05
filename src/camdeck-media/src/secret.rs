@@ -1,4 +1,4 @@
-//! Owner: T16. RTSP credential handling inside media.
+//! RTSP credential handling inside media.
 //!
 //! The pipeline never sees a `CredentialRef`; the caller resolves it here first.
 

@@ -1,4 +1,4 @@
-//! Owner: T12. Runs the conformance suite against camdeck-bridge-fake.
+//! Runs the conformance suite against camdeck-bridge-fake.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 #![forbid(unsafe_code)]
 

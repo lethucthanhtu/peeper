@@ -1,4 +1,4 @@
-//! Owner: T4. EZVIZ Studio play scene (layout) parser.
+//! EZVIZ Studio play scene (layout) parser.
 //!
 //! `config/PlayScene_<user>.ini` holds `LayoutCount` and one `Window<N>=<serial>` entry
 //! per occupied window (recon studio §4). Any section is accepted; `Wnd<N>` is accepted as

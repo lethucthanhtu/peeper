@@ -1,4 +1,4 @@
-//! Owner: T8. Fake bridge behaviour used by camdeck-bridge-fake.
+//! Fake bridge behaviour used by camdeck-bridge-fake.
 //!
 //! [`serve`] speaks camdeck-bridge/1 over any async reader/writer pair, so tests drive it
 //! in-process over `tokio::io::duplex` and the bin wires it to stdin/stdout.

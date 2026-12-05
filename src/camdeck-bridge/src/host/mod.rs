@@ -1,4 +1,4 @@
-//! Owner: T13. Bridge host: spawn, talk to and supervise bridge processes.
+//! Bridge host: spawn, talk to and supervise bridge processes.
 
 pub mod errors;
 pub mod inproc;

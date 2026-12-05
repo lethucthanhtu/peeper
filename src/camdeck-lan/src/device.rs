@@ -1,4 +1,4 @@
-//! Owner: T14. One LAN camera: ONVIF when it answers, the brand URL preset when not.
+//! One LAN camera: ONVIF when it answers, the brand URL preset when not.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};

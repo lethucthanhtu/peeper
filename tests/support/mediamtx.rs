@@ -1,4 +1,4 @@
-//! Owner: T16. MediaMTX test server helper.
+//! MediaMTX test server helper.
 //!
 //! A throwaway MediaMTX on a free loopback port (RTSP over TCP only, every other server off)
 //! plus one looping `ffmpeg -c copy` publisher per stream. Config and logs live in a fresh

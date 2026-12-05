@@ -1,4 +1,4 @@
-//! Owner: T20a. App state and effects.
+//! App state and effects.
 //!
 //! [`update`] is a pure reducer: it changes [`AppState`] and returns the [`Effect`]s the
 //! composition root (`wiring::apply`, T20b) executes. It does no I/O. Secrets pass through

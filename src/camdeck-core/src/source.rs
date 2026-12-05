@@ -1,4 +1,4 @@
-//! Owner: T2. Stream source descriptions handed from providers to media.
+//! Stream source descriptions handed from providers to media.
 
 use std::fmt;
 use std::time::SystemTime;

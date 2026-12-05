@@ -1,4 +1,4 @@
-//! Owner: T19. Provider implementation backed by a bridge process.
+//! Provider implementation backed by a bridge process.
 //!
 //! [`BridgeProvider`] maps camdeck-bridge/1 onto the core seams: `devices.list` becomes
 //! [`Provider::devices`], each wire device becomes a [`BridgeDevice`] (live, PTZ, snapshot),

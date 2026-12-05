@@ -1,4 +1,4 @@
-//! Owner: T6. Load and save with corrupt-file backup.
+//! Load and save with corrupt-file backup.
 //!
 //! - Missing file: defaults.
 //! - Unparsable file (bad TOML, wrong types, bad `version`): renamed to

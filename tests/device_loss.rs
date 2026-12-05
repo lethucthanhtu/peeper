@@ -1,4 +1,4 @@
-//! Owner: T17. Integration tests: device_loss.
+//! Integration tests: device_loss.
 //!
 //! GPU device loss while a tile decodes on the hardware path: the tile shows `DeviceLost`
 //! and is live again within 5 s of it, and no D3D11 objects leak. Needs the `fault-injection`

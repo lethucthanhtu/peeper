@@ -1,4 +1,4 @@
-//! Owner: T21. Frame upload to GL textures.
+//! Frame upload to GL textures.
 //!
 //! Ported from the S1 spike: one `RGBA8` texture per tile, filled with BGRA bytes through
 //! `tex_sub_image_2d`, honouring the decoder stride with `UNPACK_ROW_LENGTH`. Each texture is

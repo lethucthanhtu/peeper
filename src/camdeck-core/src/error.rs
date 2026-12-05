@@ -1,4 +1,4 @@
-//! Owner: T2. Core error types.
+//! Core error types.
 
 use std::time::Duration;
 

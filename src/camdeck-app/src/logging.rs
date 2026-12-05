@@ -1,4 +1,4 @@
-//! Owner: T20a. Tracing setup with daily rotation (arch §7.2).
+//! Tracing setup with daily rotation (arch §7.2).
 //!
 //! Every URL is logged through the core [`camdeck_core::redact::Redacted`] wrapper; there is
 //! no second redaction helper in this crate.

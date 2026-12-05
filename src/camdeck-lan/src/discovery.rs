@@ -1,4 +1,4 @@
-//! Owner: T15. WS-Discovery probe on the LAN.
+//! WS-Discovery probe on the LAN.
 //!
 //! One scan sends a WS-Discovery `Probe` for `dn:NetworkVideoTransmitter`, collects the
 //! `ProbeMatches` that answer it (matching `RelatesTo`) until the timeout, removes

@@ -1,4 +1,4 @@
-//! Owner: T11. Decode path types and the per-stream path selection (arch section 4.2).
+//! Decode path types and the per-stream path selection (arch section 4.2).
 
 use std::collections::HashSet;
 use std::sync::Mutex;

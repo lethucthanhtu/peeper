@@ -1,4 +1,4 @@
-//! Owner: T21. UI: grid.
+//! UI: grid.
 //!
 //! The 1/4/9/16 grid of the current page. It tells each tile its size in physical pixels,
 //! which tiles are visible and which stream to play, and uploads new frames to GL textures.

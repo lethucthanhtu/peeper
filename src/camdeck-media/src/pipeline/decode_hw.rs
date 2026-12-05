@@ -1,4 +1,4 @@
-//! Owner: T16. D3D11VA decode on the shared device.
+//! D3D11VA decode on the shared device.
 //!
 //! Ported from spike S1 (`decode/hw.rs`): FFmpeg D3D11VA decode with an `hw_device_ctx`
 //! built from the `DeviceManager`'s `ID3D11Device`, then `VideoProcessorBlt` to a

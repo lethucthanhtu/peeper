@@ -1,4 +1,4 @@
-//! Owner: T13. Job Object spawner (arch §5.1): the only `unsafe` in the crate.
+//! Job Object spawner (arch §5.1): the only `unsafe` in the crate.
 //!
 //! The child starts inside a fresh Job Object (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) and inherits
 //! only its three pipe ends (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). Closing the job handle,

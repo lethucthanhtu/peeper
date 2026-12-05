@@ -1,4 +1,4 @@
-//! Owner: T2. Typed identifiers (DeviceId, StreamId, AccountId) with string serde.
+//! Typed identifiers (DeviceId, StreamId, AccountId) with string serde.
 
 use std::fmt;
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! Owner: T9. ONVIF response parsing.
+//! ONVIF response parsing.
 //!
 //! Responses are read into a tiny element tree keyed by local names, so namespace
 //! prefixes (`tt:`, `tr2:`, `env:`, `SOAP-ENV:` ...) never matter. Error texts never

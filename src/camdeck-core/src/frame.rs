@@ -1,4 +1,4 @@
-//! Owner: T5. Decoded frame types passed from media to the UI.
+//! Decoded frame types passed from media to the UI.
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};

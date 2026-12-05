@@ -1,4 +1,4 @@
-//! Owner: T11. Main/sub stream choice per tile (arch section 4.4).
+//! Main/sub stream choice per tile (arch section 4.4).
 
 use std::time::{Duration, Instant};
 

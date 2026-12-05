@@ -1,4 +1,4 @@
-//! Owner: T13. Host error types: bridge JSON-RPC errors mapped to `camdeck_core::Error`
+//! Host error types: bridge JSON-RPC errors mapped to `camdeck_core::Error`
 //! (arch §7.1, bp §10).
 
 use std::time::Duration;

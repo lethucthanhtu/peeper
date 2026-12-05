@@ -1,4 +1,4 @@
-//! Owner: T17. Snapshot encoding and file naming.
+//! Snapshot encoding and file naming.
 //!
 //! A snapshot tries the device first (ONVIF / bridge) and falls back to a JPEG encoded from
 //! the latest decoded frame. Files are named `<camera>_YYYYMMDD_HHMMSS.jpg` in a folder the

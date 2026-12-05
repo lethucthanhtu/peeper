@@ -1,4 +1,4 @@
-//! Owner: T11. D3D11 helpers.
+//! D3D11 helpers.
 //!
 //! The real GPU side of the decode path: first non-software DXGI adapter, a D3D11 device
 //! with video and BGRA support (multithread protected), the decoder profile probe behind

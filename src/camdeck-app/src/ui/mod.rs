@@ -1,4 +1,4 @@
-//! Owner: T20a (entry point), then T21; V2 UI layout. egui UI: `ui::draw` and the screens.
+//! egui UI: `ui::draw` and the screens.
 //!
 //! Hearth shell (ADR-0033): a title bar on top, a 64 px rail and a 260 px camera list on the
 //! left, the grid with its header in the centre, toasts bottom-right and dialogs centred.

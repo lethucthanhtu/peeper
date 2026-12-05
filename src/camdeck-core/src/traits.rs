@@ -1,4 +1,4 @@
-//! Owner: T5. Provider and session seams (arch section 3).
+//! Provider and session seams (arch section 3).
 //!
 //! The traits are object-safe: async methods return [`BoxFuture`] (core has no
 //! `async-trait` dependency). Implementors write `Box::pin(async move { .. })`.

@@ -1,4 +1,4 @@
-//! Owner: T12. Conformance runner for any camdeck-bridge/1 bridge (bp §13).
+//! Conformance runner for any camdeck-bridge/1 bridge (bp §13).
 //!
 //! [`Ctx`] holds the run configuration and the compiled JSON Schema. Each check spawns
 //! its own [`BridgeUnderTest`]: `<exe> --stdio --fake [bridge args] --fixture <json>`,

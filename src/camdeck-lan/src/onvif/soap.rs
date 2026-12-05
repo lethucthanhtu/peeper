@@ -1,4 +1,4 @@
-//! Owner: T9. SOAP envelope building and fault parsing.
+//! SOAP envelope building and fault parsing.
 //!
 //! Request bodies are plain strings; every caller-supplied value is XML-escaped.
 //! Fault parsing lives in [`super::parse::parse_fault`].

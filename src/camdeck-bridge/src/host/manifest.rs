@@ -1,4 +1,4 @@
-//! Owner: T13. `bridge.toml` manifest parsing, validation and discovery (bp §2.1).
+//! `bridge.toml` manifest parsing, validation and discovery (bp §2.1).
 
 use std::path::{Component, Path, PathBuf};
 

@@ -1,4 +1,4 @@
-//! Owner: T6. Atomic file writes.
+//! Atomic file writes.
 //!
 //! `<path>.tmp` + `sync_all` + `std::fs::rename`. On Windows `rename` is
 //! `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, atomic for a same-volume replace (arch §6.1,
