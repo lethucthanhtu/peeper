@@ -1069,6 +1069,17 @@ fn badge_icon(kind: BadgeKind) -> Icon {
     }
 }
 
+/// Top of the badge row: under the name bar, or in fullscreen (no name bar) under the floating
+/// top bar so it never covers them.
+pub fn badges_top(rect: Rect, header: bool) -> f32 {
+    let bar = if header {
+        size::TILE_BAR_H
+    } else {
+        super::fullscreen::TOP_H
+    };
+    rect.min.y + bar + space::SM
+}
+
 /// Draws the status badges under the name bar and returns the bottom edge of the row (the
 /// tile's top when there are none). The siren badge stops the siren when clicked.
 fn show_badges(
@@ -1079,7 +1090,7 @@ fn show_badges(
     msgs: &mut Vec<Msg>,
 ) -> f32 {
     let list = badges(input);
-    let top = rect.min.y + size::TILE_BAR_H + space::SM;
+    let top = badges_top(rect, input.header);
     if list.is_empty() {
         return top - space::SM;
     }
@@ -1736,6 +1747,16 @@ mod tests {
                 .iter()
                 .any(|t| t.contains("Fake Gate Name")),
             "the fullscreen top bar names it instead"
+        );
+    }
+
+    #[test]
+    fn badges_start_under_the_name_bar_or_under_the_fullscreen_top_bar() {
+        let r = Rect::from_min_size(egui::pos2(0.0, 10.0), egui::vec2(640.0, 360.0));
+        assert_eq!(badges_top(r, true), 10.0 + size::TILE_BAR_H + space::SM);
+        assert_eq!(
+            badges_top(r, false),
+            10.0 + super::super::fullscreen::TOP_H + space::SM
         );
     }
 

@@ -537,7 +537,7 @@ pub fn show_with(
             tile::FADE_SECS,
         );
         let ctx_tile = OverlayCtx {
-            rect,
+            rect: chrome_rect(rect, fs_parts),
             slot,
             hovered: is_hovered,
             selected: selected_slot == Some(slot),
@@ -612,7 +612,11 @@ pub fn show_with(
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
-        if zoom_val.is_zoomed() && picture && !has_card && zoom_indicator(ui, rect, &id, zoom_val) {
+        if zoom_val.is_zoomed()
+            && picture
+            && !has_card
+            && zoom_indicator(ui, ctx_tile.rect, &id, zoom_val)
+        {
             mem.zooms.reset(&id);
         }
         msgs.extend(overlay(ui, &id, &ctx_tile, caps.as_ref()));
@@ -683,6 +687,12 @@ fn fullscreen_bars(
         })
         .collect();
     fs::show(ui, state, parts, &top, &tool, &thumbs, &mut mem.fullscreen)
+}
+
+/// Where a tile's own controls go (hover actions, PTZ pad, presets, talk, the zoom pill): the
+/// tile, or in fullscreen the picture between the floating bars, so the bars never cover them.
+pub fn chrome_rect(tile: egui::Rect, fs: Option<super::fullscreen::Parts>) -> egui::Rect {
+    fs.map_or(tile, |p| p.safe.intersect(tile))
 }
 
 /// Compact digital-zoom indicator pill at top-right below the tile name bar.
@@ -1159,6 +1169,23 @@ pub(crate) mod tests {
     #[test]
     fn grid_columns() {
         assert_eq!([1, 4, 9, 16].map(cols), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn in_fullscreen_the_tile_controls_sit_between_the_floating_bars() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        assert_eq!(
+            chrome_rect(area, None),
+            area,
+            "a grid tile keeps its own rect"
+        );
+        let p = super::super::fullscreen::parts(area);
+        let r = chrome_rect(p.tile, Some(p));
+        assert_eq!(r, p.safe);
+        assert!(!r.intersects(p.top.shrink(0.5)) && !r.intersects(p.bottom.shrink(0.5)));
+        // The PTZ pad sits at the chrome rect's bottom right, so it clears the bottom strip.
+        let pad = super::super::ptz::pad_radius(r);
+        assert!(r.max.y - pad >= p.top.max.y && r.max.y <= p.bottom.min.y);
     }
 
     #[test]

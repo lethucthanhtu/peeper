@@ -662,8 +662,16 @@ pub mod color {
     pub const BAR_TRACK: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
     /// The backdrop of the fullscreen view, in both themes (the mockup's `#06080A`).
     pub const FULLSCREEN_BG: Color32 = Color32::from_rgb(6, 8, 10);
-    /// The glass pill behind the fullscreen tool bar (black at 55 %).
-    pub const FULLSCREEN_GLASS: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 140);
+    /// The glass pill behind the fullscreen tool bar (the mockup's `rgba(10,12,16,.78)`).
+    pub const FULLSCREEN_GLASS: Color32 = Color32::from_rgba_premultiplied(8, 9, 12, 199);
+    /// The scrim behind the fullscreen top bar at its top edge (`#06080A` at 78 %), fading to
+    /// nothing at its bottom edge.
+    pub const FULLSCREEN_SCRIM_TOP: Color32 = Color32::from_rgba_premultiplied(5, 6, 8, 199);
+    /// The scrim behind the fullscreen bottom strip at its bottom edge (`#06080A` at 84 %),
+    /// fading to nothing at its top edge.
+    pub const FULLSCREEN_SCRIM_BOTTOM: Color32 = Color32::from_rgba_premultiplied(5, 7, 8, 214);
+    /// The fill of a fullscreen tool that is on, but for REC (white at 18 %).
+    pub const FULLSCREEN_TOOL_ON: Color32 = Color32::from_rgba_premultiplied(46, 46, 46, 46);
     /// The line between the tool groups of the fullscreen tool bar (white at 18 %).
     pub const FULLSCREEN_RULE: Color32 = Color32::from_rgba_premultiplied(46, 46, 46, 46);
 }
@@ -1108,6 +1116,29 @@ pub fn paint_edge_fade(painter: &egui::Painter, rect: egui::Rect, bg: Color32, s
     mesh.colored_vertex(rect.right_top(), rc);
     mesh.colored_vertex(rect.right_bottom(), rc);
     mesh.colored_vertex(rect.left_bottom(), lc);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Paints `color` over `rect`, fading to transparent toward the top (`solid_bottom`) or toward
+/// the bottom: the scrims behind the fullscreen bars.
+pub fn paint_vertical_fade(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    color: Color32,
+    solid_bottom: bool,
+) {
+    let (tc, bc) = if solid_bottom {
+        (Color32::TRANSPARENT, color)
+    } else {
+        (color, Color32::TRANSPARENT)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), tc);
+    mesh.colored_vertex(rect.right_top(), tc);
+    mesh.colored_vertex(rect.right_bottom(), bc);
+    mesh.colored_vertex(rect.left_bottom(), bc);
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(egui::Shape::mesh(mesh));

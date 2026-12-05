@@ -950,6 +950,32 @@ pub fn button_on_dark(
     button_with_palette(ui, theme::dark(), icon, tip, enabled, selected, side)
 }
 
+/// Round icon button over dark video, for the fullscreen tool pill. `on_fill` fills it while
+/// `selected` (red for REC); the icon then turns white.
+pub fn round_on_dark(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    selected: bool,
+    on_fill: Color32,
+    side: f32,
+) -> egui::Response {
+    let corner = egui::CornerRadius::same((side / 2.0).round().min(255.0) as u8);
+    let look = Look {
+        corner,
+        on_fill: Some(on_fill),
+    };
+    icon_button(ui, theme::dark(), icon, tip, enabled, selected, side, look)
+}
+
+/// The shape of an icon button and the fill it takes while selected.
+struct Look {
+    corner: egui::CornerRadius,
+    /// `None`: the palette's `bg_active`.
+    on_fill: Option<Color32>,
+}
+
 fn button_with_palette(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -958,6 +984,24 @@ fn button_with_palette(
     enabled: bool,
     selected: bool,
     side: f32,
+) -> egui::Response {
+    let look = Look {
+        corner: egui::CornerRadius::same(radius::MD),
+        on_fill: None,
+    };
+    icon_button(ui, p, icon, tip, enabled, selected, side, look)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    selected: bool,
+    side: f32,
+    look: Look,
 ) -> egui::Response {
     let sense = if enabled {
         Sense::click()
@@ -973,13 +1017,13 @@ fn button_with_palette(
         } else if resp.is_pointer_button_down_on() {
             p.border_strong
         } else if selected {
-            p.bg_active
+            look.on_fill.unwrap_or(p.bg_active)
         } else if resp.hovered() {
             p.bg_hover
         } else {
             p.transparent
         };
-        let r = egui::CornerRadius::same(radius::MD);
+        let r = look.corner;
         ui.painter().rect_filled(rect, r, bg);
         if resp.has_focus() {
             ui.painter().rect_stroke(
