@@ -549,3 +549,80 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
 }
+
+/// The owner's report (2026-12-06): saving a preset area always kept the last two rows
+/// selected. A preset without an area opens as a full 22 x 18 grid, and in a dialog about as
+/// tall as the owner's the bottom rows sat below the fold, under the footer, so they could not
+/// be seen or unmarked. The whole grid must fit above the footer.
+#[test]
+fn detection_area_editor_shows_the_whole_grid_above_the_footer() {
+    let _restore = setup_english_dark();
+    i18n::set_lang(Lang::Vi);
+    let home = tempfile::tempdir().expect("tempdir");
+    let (mut state, id) = state_with_camera(home.path());
+    let _ = update(
+        &mut state,
+        Msg::Area(AreaMsg::EditPreset {
+            id: id.clone(),
+            preset: PresetId::new("1"),
+            saved: None,
+        }),
+    );
+    assert_eq!(
+        state
+            .area
+            .editor()
+            .and_then(|e| e.draft.as_ref())
+            .map(|a| (a.rows(), a.cols())),
+        Some((18, 22))
+    );
+
+    struct AreaHarnessState {
+        state: AppState,
+        popups: PopupManager,
+        tiles: EditableAreaTiles,
+        textures: TileTextures,
+    }
+
+    for size in [
+        egui::vec2(720.0, 620.0),
+        egui::vec2(1280.0, 720.0),
+        egui::vec2(640.0, 480.0),
+    ] {
+        let initial = AreaHarnessState {
+            state: state.clone(),
+            popups: PopupManager::default(),
+            tiles: EditableAreaTiles,
+            textures: TileTextures::default(),
+        };
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_context_setup(install_app_look)
+            .build_ui_state(
+                |ui, hs: &mut AreaHarnessState| {
+                    let msgs = camdeck_app::ui::detection_area::show(
+                        ui.ctx(),
+                        &mut hs.popups,
+                        &hs.state,
+                        &hs.tiles,
+                        &hs.textures,
+                    );
+                    for msg in msgs {
+                        let _ = update(&mut hs.state, msg);
+                    }
+                },
+                initial,
+            );
+        harness.run();
+        let grid = harness.get_by_role(Role::CheckBox).rect();
+        let save = harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+            .rect();
+        assert!(
+            grid.bottom() <= save.top(),
+            "at {size:?} the grid ends at {} but the footer starts at {}",
+            grid.bottom(),
+            save.top()
+        );
+    }
+}

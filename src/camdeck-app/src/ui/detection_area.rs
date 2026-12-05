@@ -506,6 +506,22 @@ fn grid_id(ui: &egui::Ui) -> egui::Id {
     ui.scope_id().with("camdeck.area.grid")
 }
 
+/// Room kept below the picture for the cell count and the empty warning.
+const CANVAS_RESERVE: f32 = 2.0 * (text::CAPTION * 1.4) + 3.0 * space::XS;
+/// The picture is never drawn shorter than this, even in a very small dialog.
+const CANVAS_MIN_HEIGHT: f32 = 120.0;
+/// The picture is never drawn taller than this.
+const CANVAS_MAX_HEIGHT: f32 = 420.0;
+
+/// Height of the editor picture: the picture's own shape at `width` (`aspect` is height over
+/// width), but no taller than the `visible` room so that every row of the grid can be seen.
+fn canvas_height(width: f32, aspect: f32, visible: f32) -> f32 {
+    (width * aspect)
+        .min(CANVAS_MAX_HEIGHT)
+        .min(visible)
+        .max(CANVAS_MIN_HEIGHT)
+}
+
 /// The picture with its cells: drawn, named for screen readers, and worked by mouse and keyboard.
 /// `tex` is the camera picture (texture and size) when there is one.
 fn editor_canvas(
@@ -517,8 +533,11 @@ fn editor_canvas(
 ) {
     let (w, h) = tex.map_or((16, 9), |(_, s)| s);
     let width = ui.available_width().max(160.0);
+    // What is left of the visible body below this point: the whole grid must be seen, or its
+    // bottom rows hide under the footer and cannot be unmarked.
+    let visible = ui.clip_rect().bottom() - ui.cursor().top() - CANVAS_RESERVE;
     #[allow(clippy::cast_precision_loss)]
-    let height = (width * h as f32 / w as f32).min(420.0);
+    let height = canvas_height(width, h as f32 / w as f32, visible);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     let grid = grid_id(ui);
     let resp = ui.interact(rect, grid, Sense::click_and_drag());
@@ -696,6 +715,17 @@ mod tests {
 
     fn close(a: Rect, b: Rect) -> bool {
         (a.min - b.min).length() < 1e-3 && (a.max - b.max).length() < 1e-3
+    }
+
+    #[test]
+    fn canvas_height_keeps_the_shape_but_fits_the_visible_room() {
+        // Plenty of room: the picture's own shape, capped.
+        assert!((canvas_height(480.0, 9.0 / 16.0, 1000.0) - 270.0).abs() < 1e-3);
+        assert!((canvas_height(1200.0, 9.0 / 16.0, 1000.0) - CANVAS_MAX_HEIGHT).abs() < 1e-3);
+        // Little room: no taller than what is visible, so no row hides under the footer.
+        assert!((canvas_height(480.0, 9.0 / 16.0, 200.0) - 200.0).abs() < 1e-3);
+        // Almost no room: still a usable picture.
+        assert!((canvas_height(480.0, 9.0 / 16.0, 10.0) - CANVAS_MIN_HEIGHT).abs() < 1e-3);
     }
 
     #[test]
