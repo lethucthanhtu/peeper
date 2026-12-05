@@ -11,3 +11,7 @@ pub mod rpc;
 pub mod spawner;
 pub mod stderr;
 pub mod supervisor;
+
+/// The login-form types of the sign-in dialog, so the app imports them from the host root
+/// rather than from [`provider`].
+pub use provider::{FieldKind, LoginField, LoginImage, LoginStep};

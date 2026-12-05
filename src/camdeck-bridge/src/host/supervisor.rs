@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use camdeck_core::backoff::Backoff;
 use camdeck_core::error::Error;
+use camdeck_core::sync::lock;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use secrecy::{ExposeSecret, SecretString};
@@ -257,11 +258,11 @@ impl Shared {
     }
 
     fn client(&self) -> std::sync::MutexGuard<'_, Option<Arc<RpcClient>>> {
-        self.client.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.client)
     }
 
     fn features(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
-        self.features.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.features)
     }
 }
 
@@ -566,7 +567,7 @@ impl Actor {
         let Ok(s) = serde_json::from_value::<AccountState>(params.clone()) else {
             return;
         };
-        let mut blocked = self.blocked.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut blocked = lock(&self.blocked);
         if s.state == AccountStateKind::BadCredentials || s.block_auto_reconnect {
             blocked.insert(s.account_id);
         } else if s.state == AccountStateKind::Connected {
@@ -642,11 +643,7 @@ async fn replay(
         for secret in creds.values() {
             shared.redactor.add_secret(secret);
         }
-        if blocked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&account_id)
-        {
+        if lock(&blocked).contains(&account_id) {
             continue;
         }
         let params = AccountConnectParams {
@@ -672,10 +669,7 @@ async fn replay(
                 pending.insert(account_id);
             }
             Err(Error::Auth { .. }) => {
-                blocked
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(account_id);
+                lock(&blocked).insert(account_id);
             }
             Err(e) => {
                 tracing::warn!(account = %account_id, error = %e, "account replay failed");

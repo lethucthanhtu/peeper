@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use camdeck_core::error::Error;
+use camdeck_core::sync::lock;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -86,7 +87,7 @@ struct Shared {
 
 impl Shared {
     fn pending(&self) -> MutexGuard<'_, HashMap<i64, Pending>> {
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.pending)
     }
 
     /// Ends the connection once: reports `violation` (if any) and `Closed`, and fails every
@@ -280,12 +281,7 @@ impl RpcClient {
 
     /// When the last frame (of any kind) arrived from the bridge.
     pub fn last_inbound(&self) -> Instant {
-        *self
-            .inner
-            .shared
-            .last_inbound
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.inner.shared.last_inbound)
     }
 
     /// Whether a `login.*` call is waiting for its result.
@@ -353,10 +349,7 @@ async fn read_loop<R: AsyncRead + Unpin>(
             Err(FrameError::BadHeader(_)) => break Some("bad frame: malformed header".into()),
             Err(e) => break Some(format!("bad frame: {e}")),
         };
-        *shared
-            .last_inbound
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        *lock(&shared.last_inbound) = Instant::now();
         if body.len() > limits.max_frame {
             break Some(format!(
                 "frame of {} bytes exceeds the {}-byte limit",

@@ -1281,7 +1281,8 @@ pub enum SettingValue {
     Area(DetectionAreaValue),
 }
 
-/// Largest number of rows or columns in a [`DetectionAreaValue`].
+/// Largest number of rows or columns in a [`DetectionAreaValue`]. Equal to core's
+/// `camdeck_core::area::AREA_MAX_DIM` (proto cannot depend on core; a host test ties both).
 pub const AREA_MAX_DIM: u8 = 64;
 
 /// Which detector a detection area feeds (v1.3).

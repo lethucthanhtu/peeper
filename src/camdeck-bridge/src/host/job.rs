@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use futures::future::BoxFuture;
 use windows::Win32::Foundation::{
@@ -33,6 +33,8 @@ use windows::core::{PCWSTR, PWSTR};
 
 use super::manifest::{MAX_MEMORY_LIMIT_MB, Manifest};
 use super::spawner::{Child, ChildControl, ChildHandle, Spawner};
+
+use camdeck_core::sync::lock;
 
 /// Pipe ends are inheritable only between `SetHandleInformation` and `CreateProcessW`. This
 /// lock keeps two of our own spawns from inheriting each other's ends in that window.
@@ -81,7 +83,7 @@ impl Spawner for JobSpawner {
         let (stderr_r, stderr_w) = io::pipe()?;
         let child_ends: [OwnedHandle; 3] = [stdin_r.into(), stdout_w.into(), stderr_w.into()];
         let (process, pid) = {
-            let _guard = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            let _guard = lock(&SPAWN_LOCK);
             for h in &child_ends {
                 set_inheritable(h)?;
             }

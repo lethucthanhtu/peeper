@@ -3,10 +3,11 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use camdeck_core::secret::SecretString;
+use camdeck_core::sync::lock;
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::time::Instant;
@@ -56,7 +57,7 @@ impl Redactor {
         if v.is_empty() {
             return;
         }
-        let mut secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut secrets = lock(&self.secrets);
         if !secrets.iter().any(|x| x == v) {
             secrets.push(v.to_owned());
             // Longest first, so a secret that contains another is masked whole.
@@ -69,7 +70,7 @@ impl Redactor {
     /// is left of a secret split by the cut, and redaction cannot match half a value.
     fn redact_cut(&self, cut: &[u8]) -> String {
         let mut out = self.redact(&String::from_utf8_lossy(cut));
-        let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let secrets = lock(&self.secrets);
         let partial = secrets
             .iter()
             .filter_map(|s| {
@@ -89,7 +90,7 @@ impl Redactor {
     /// `line` with every `"secret":"…"` JSON value and every registered value masked.
     pub fn redact(&self, line: &str) -> String {
         let mut out = mask_secret_fields(line);
-        let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let secrets = lock(&self.secrets);
         for s in secrets.iter() {
             if out.contains(s.as_str()) {
                 out = out.replace(s.as_str(), MASK);

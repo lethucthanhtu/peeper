@@ -7,7 +7,7 @@
 //! [`BridgeAccountStore`].
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
@@ -22,6 +22,7 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::{AlarmId, CredentialRef, DeviceId, PresetId, ProviderId, SessionId};
 use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{QuirkSet, RtspUrl, SourceDescriptor};
+use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     AlarmEvent, BoxFuture, CameraSettings, DetectionAreas, Device, DeviceSpec, Events, Image,
     LiveStream, Maintenance, Playback, PlaybackSegment, PlaybackSource, Preset, Provider,
@@ -100,12 +101,12 @@ impl InMemoryBridgeAccounts {
 
 impl BridgeAccountStore for InMemoryBridgeAccounts {
     fn accounts(&self, bridge_id: &str) -> Vec<BridgeAccountMeta> {
-        let map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        let map = lock(&self.map);
         map.get(bridge_id).cloned().unwrap_or_default()
     }
 
     fn save_account(&self, bridge_id: &str, meta: BridgeAccountMeta) -> Result<(), Error> {
-        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = lock(&self.map);
         let list = map.entry(bridge_id.to_owned()).or_default();
         match list.iter_mut().find(|a| a.account_id == meta.account_id) {
             Some(slot) => *slot = meta,
@@ -115,7 +116,7 @@ impl BridgeAccountStore for InMemoryBridgeAccounts {
     }
 
     fn remove_account(&self, bridge_id: &str, account_id: &str) -> Result<(), Error> {
-        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = lock(&self.map);
         if let Some(list) = map.get_mut(bridge_id) {
             list.retain(|a| a.account_id != account_id);
         }
@@ -894,9 +895,26 @@ fn map_caps(d: &WireDevice) -> Capabilities {
 }
 
 fn map_controls(c: &m::ControlCaps) -> ControlCaps {
+    // Exhaustive on purpose: a new wire field fails to compile here until it is mapped.
+    let m::ControlCaps {
+        privacy,
+        siren,
+        alarm_light,
+        image_flip,
+        night_vision,
+        night_vision_modes: wire_night_vision_modes,
+        detection_sensitivity,
+        human_detection,
+        vehicle_detection,
+        defence_mode,
+        tracking,
+        device_settings,
+        clip_export,
+        detection_area,
+    } = c;
     let mut night_vision_modes = Vec::new();
-    if c.night_vision {
-        for raw in &c.night_vision_modes {
+    if *night_vision {
+        for raw in wire_night_vision_modes {
             if let Some(mode) = NightVisionMode::from_wire(raw)
                 && !night_vision_modes.contains(&mode)
             {
@@ -908,24 +926,30 @@ fn map_controls(c: &m::ControlCaps) -> ControlCaps {
         }
     }
     ControlCaps {
-        privacy: c.privacy,
-        siren: c.siren,
-        alarm_light: c.alarm_light,
-        image_flip: c.image_flip,
-        night_vision: c.night_vision,
+        privacy: *privacy,
+        siren: *siren,
+        alarm_light: *alarm_light,
+        image_flip: *image_flip,
+        night_vision: *night_vision,
         night_vision_modes,
-        detection_sensitivity: c.detection_sensitivity,
-        human_detection: c.human_detection,
-        vehicle_detection: c.vehicle_detection,
-        defence_mode: c.defence_mode,
-        tracking: c.tracking,
-        device_settings: c.device_settings.as_ref().map(|d| DeviceSettingsCaps {
-            reboot: d.reboot,
-            storage: d.storage,
-            status_led: d.status_led,
-        }),
-        clip_export: c.clip_export,
-        detection_area: c.detection_area,
+        detection_sensitivity: *detection_sensitivity,
+        human_detection: *human_detection,
+        vehicle_detection: *vehicle_detection,
+        defence_mode: *defence_mode,
+        tracking: *tracking,
+        device_settings: device_settings.as_ref().map(
+            |&m::DeviceSettingsCaps {
+                 reboot,
+                 storage,
+                 status_led,
+             }| DeviceSettingsCaps {
+                reboot,
+                storage,
+                status_led,
+            },
+        ),
+        clip_export: *clip_export,
+        detection_area: *detection_area,
         // Bridges write the area through settings.set (bp §8.1).
         detection_area_read_only: false,
     }
@@ -1790,6 +1814,11 @@ fn format_rfc3339(t: SystemTime) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn area_max_dim_matches_core() {
+        assert_eq!(m::AREA_MAX_DIM, camdeck_core::area::AREA_MAX_DIM);
+    }
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::new(secs, nanos)
