@@ -1247,7 +1247,7 @@ struct Fetched {
 }
 
 /// Redirects followed for one picture (the storage hosts answer with one or two).
-const MAX_PICTURE_HOPS: usize = 3;
+const MAX_PICTURE_HOPS: usize = camdeck_bridge_sdk::http::MAX_PICTURE_HOPS;
 
 /// The media type of a `Content-Type` header: lower case, without parameters, and only when
 /// it is made of plain token characters (it is logged).
@@ -1269,46 +1269,8 @@ fn picture_url_unusable() -> ApiError {
 
 /// False for a host name or address that is this machine or a private network.
 fn public_host(url: &reqwest::Url) -> bool {
-    use std::net::{Ipv4Addr, Ipv6Addr};
-    fn public_v4(ip: Ipv4Addr) -> bool {
-        !(ip.is_loopback()
-            || ip.is_private()
-            || ip.is_link_local()
-            || ip.is_unspecified()
-            || ip.is_broadcast()
-            || ip.is_multicast()
-            // 100.64.0.0/10, carrier-grade NAT
-            || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64))
-    }
-    fn public_v6(ip: Ipv6Addr) -> bool {
-        if let Some(v4) = ip.to_ipv4_mapped() {
-            return public_v4(v4);
-        }
-        let first = ip.segments()[0];
-        !(ip.is_loopback()
-            || ip.is_unspecified()
-            || ip.is_multicast()
-            // fc00::/7 unique local, fe80::/10 link local
-            || (first & 0xFE00) == 0xFC00
-            || (first & 0xFFC0) == 0xFE80)
-    }
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    // The URL parser has already normalised an IP literal; an IPv6 one is in brackets.
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<Ipv4Addr>() {
-        return public_v4(ip);
-    }
-    if let Ok(ip) = bare.parse::<Ipv6Addr>() {
-        return public_v6(ip);
-    }
-    let name = host.trim_end_matches('.').to_ascii_lowercase();
-    name.contains('.')
-        && name != "localhost"
-        && !name.ends_with(".localhost")
-        && !name.ends_with(".local")
-        && !name.ends_with(".internal")
+    url.host_str()
+        .is_some_and(camdeck_bridge_sdk::http::public_host)
 }
 
 /// What is known about one `events.picture` call, kept so that a failure warns once with
