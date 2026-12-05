@@ -195,7 +195,8 @@ fn pending_id() -> egui::Id {
 }
 
 /// Shows a toast from UI code that has only the egui context, for example "copied". It appears
-/// on the next frame.
+/// on the next frame of the main window, which draws the stack; a call from a child viewport
+/// (a pop-out window) wakes the main window as well, or the toast would wait for its next input.
 pub fn notify(ctx: &egui::Context, kind: ToastKind, message: impl Into<String>) {
     let message = message.into();
     ctx.data_mut(|d| {
@@ -204,6 +205,9 @@ pub fn notify(ctx: &egui::Context, kind: ToastKind, message: impl Into<String>) 
             .push((kind, message));
     });
     ctx.request_repaint();
+    if ctx.viewport_id() != egui::ViewportId::ROOT {
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
 }
 
 /// The toast queue plus the clock it counts against. Lives in the UI state.
@@ -410,6 +414,38 @@ mod tests {
 
     fn texts(q: &ToastQueue) -> Vec<&str> {
         q.visible().map(|t| t.text.as_str()).collect()
+    }
+
+    /// Runs `notify` in one pass of `viewport` and returns the viewports asked to repaint.
+    fn repaints_after_notify_in(viewport: egui::ViewportId) -> Vec<egui::ViewportId> {
+        let ctx = egui::Context::default();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        ctx.set_request_repaint_callback(move |info| sink.lock().unwrap().push(info.viewport_id));
+        let mut input = egui::RawInput {
+            viewport_id: viewport,
+            ..Default::default()
+        };
+        input.viewports.insert(viewport, Default::default());
+        let mut out = ctx.run_ui(input, |ui| {
+            asked.lock().unwrap().clear();
+            notify(ui.ctx(), ToastKind::Success, "Copied");
+        });
+        out.textures_delta.clear();
+        asked.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_toast_from_a_child_window_wakes_the_main_window_that_draws_it() {
+        let child = egui::ViewportId::from_hash_of("camdeck.test.popout");
+        let asked = repaints_after_notify_in(child);
+        assert!(asked.contains(&egui::ViewportId::ROOT), "{asked:?}");
+        // From the main window itself no other viewport is woken.
+        let asked = repaints_after_notify_in(egui::ViewportId::ROOT);
+        assert!(
+            asked.iter().all(|v| *v == egui::ViewportId::ROOT),
+            "{asked:?}"
+        );
     }
 
     #[test]
