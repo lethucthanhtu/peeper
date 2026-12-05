@@ -146,15 +146,26 @@ pub fn grid_button_msg(state: &AppState) -> Option<Msg> {
     }
 }
 
-/// The six buttons of the rail: grid, notifications, schedule, add camera on top; settings and
-/// about at the bottom.
-pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) -> Vec<Msg> {
+/// The buttons of the rail: the list toggle, grid and add camera on top; settings and about at
+/// the bottom. Notifications and the preset schedule live in the title bar (ADR-0033).
+pub fn rail(ui: &mut egui::Ui, state: &AppState, sidebar_open: &mut bool) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let open = state.dialogs.open.as_ref();
-    let schedule = schedule_target(state, selected);
     ui.spacing_mut().item_spacing.y = space::SM;
     ui.with_layout(Layout::top_down(Align::Center), |ui| {
-        rail_mark(ui);
+        // The list toggle takes the top slot (the old app mark did nothing).
+        let toggle = rail_button(
+            ui,
+            Icon::Sidebar,
+            i18n::toggle_sidebar(),
+            *sidebar_open,
+            0,
+            true,
+        );
+        if toggle.clicked() {
+            *sidebar_open = !*sidebar_open;
+        }
+        ui.add_space(space::XS);
         let grid = rail_button(
             ui,
             Icon::Grid(9),
@@ -165,30 +176,6 @@ pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) ->
         );
         if grid.clicked() {
             msgs.extend(grid_button_msg(state));
-        }
-        let bell = rail_button(
-            ui,
-            Icon::Bell,
-            i18n::t(Key::NotificationsBellTooltip),
-            state.notifications.open,
-            state.notifications.unread,
-            true,
-        );
-        if bell.clicked() {
-            msgs.push(Msg::ToggleNotificationCenter);
-        }
-        let cal = rail_button(
-            ui,
-            Icon::Calendar,
-            i18n::rail_schedule(),
-            matches!(open, Some(Dialog::PresetSchedule(_))),
-            0,
-            schedule.is_some(),
-        );
-        if cal.clicked()
-            && let Some(id) = schedule
-        {
-            msgs.push(Msg::OpenPresetSchedule(id));
         }
         let add = rail_button(
             ui,
@@ -235,22 +222,6 @@ pub fn rail(ui: &mut egui::Ui, state: &AppState, selected: Option<&DeviceId>) ->
         }
     });
     msgs
-}
-
-/// The side of the app mark at the top of the rail.
-pub const MARK: f32 = 34.0;
-
-/// The app mark at the top of the rail: a house on an accent square (the mockup's `.rl`). It is
-/// decoration only, so it takes no focus and says nothing to screen readers.
-fn rail_mark(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(MARK, MARK), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        let p = theme::palette();
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(9), p.accent_fill);
-        icons::paint(ui.painter(), rect.shrink(8.0), Icon::Home, p.on_accent);
-    }
-    ui.add_space(space::XS);
 }
 
 /// Whether an update waits for the user: found, downloading in the background or ready.
@@ -329,24 +300,38 @@ fn rail_button(
         };
         icons::paint(painter, rect.shrink(side * 0.28), icon, fg);
         if badge > 0 {
-            let c = rect.right_top() + egui::vec2(-8.0, 8.0);
-            painter.circle_filled(c, 8.0, p.danger_fill);
-            let n = if badge > 99 {
-                "99+".to_owned()
-            } else {
-                badge.to_string()
-            };
-            painter.text(
-                c,
-                egui::Align2::CENTER_CENTER,
-                n,
-                egui::FontId::proportional(10.0),
-                p.on_danger,
+            paint_badge(
+                painter,
+                rect.right_top() + egui::vec2(-8.0, 8.0),
+                8.0,
+                badge,
             );
         }
         theme::paint_focus_ring(ui, &resp, radius::CONTROL);
     }
     resp
+}
+
+/// The text of an unread badge: the count, capped at "99+".
+pub fn badge_text(n: usize) -> String {
+    if n > 99 {
+        "99+".to_owned()
+    } else {
+        n.to_string()
+    }
+}
+
+/// An unread count on a red disc of `radius` centred on `c`.
+pub fn paint_badge(painter: &egui::Painter, c: egui::Pos2, radius: f32, n: usize) {
+    let p = theme::palette();
+    painter.circle_filled(c, radius, p.danger_fill);
+    painter.text(
+        c,
+        egui::Align2::CENTER_CENTER,
+        badge_text(n),
+        egui::FontId::proportional(10.0),
+        p.on_danger,
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -571,7 +556,7 @@ const KEYCAP_ROOM: f32 = 62.0;
 
 /// The "Ctrl K" keycap inside the right end of the list search: it tells that Ctrl+K jumps
 /// here. Painted only, so the field stays one Tab stop.
-fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
+pub(super) fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
     let p = theme::palette();
     let galley = ui.painter().layout_no_wrap(
         i18n::t(Key::ListSearchKeycap).to_owned(),
@@ -1390,8 +1375,21 @@ pub(crate) mod tests {
         got: &'a RefCell<Vec<Msg>>,
     ) -> impl FnMut(&mut egui::Ui) + 'a {
         move |ui| {
-            let msgs = in_rect(ui, rail_rect(), |ui| rail(ui, st, None));
+            let mut open = true;
+            let msgs = in_rect(ui, rail_rect(), |ui| rail(ui, st, &mut open));
             got.borrow_mut().extend(msgs);
+        }
+    }
+
+    /// Like `rail_run`, but the caller owns the list-open flag so a test can read what the toggle did.
+    fn rail_run_with<'a>(
+        st: &'a AppState,
+        open: &'a std::cell::Cell<bool>,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
+        move |ui| {
+            let mut flag = open.get();
+            in_rect(ui, rail_rect(), |ui| rail(ui, st, &mut flag));
+            open.set(flag);
         }
     }
 
@@ -1504,6 +1502,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_unread_badge_caps_at_ninety_nine_plus() {
+        assert_eq!(badge_text(1), "1");
+        assert_eq!(badge_text(99), "99");
+        assert_eq!(badge_text(100), "99+");
+    }
+
+    #[test]
     fn the_grid_button_leaves_playback_or_fullscreen_and_otherwise_does_nothing() {
         let a = DeviceId::lan("cam-1");
         let mut st = state_with(&[(&a, "Front")], false);
@@ -1531,15 +1536,14 @@ pub(crate) mod tests {
         st.fullscreen = Some(3);
         let got = RefCell::new(Vec::new());
         let mut run = rail_run(&st, &got);
-        for n in 1..=6 {
+        for n in 1..=5 {
             let msgs = enter_on(n, &mut run, &got);
             let ok = match (n, msgs.as_slice()) {
-                (1, [Msg::ToggleFullscreen(3)]) => true,
-                (2, [Msg::ToggleNotificationCenter]) => true,
-                (3, [Msg::OpenPresetSchedule(id)]) => *id == a,
-                (4, [Msg::OpenAddCamera]) => true,
-                (5, [Msg::OpenSettings]) => true,
-                (6, [Msg::OpenAbout]) => true,
+                (1, []) => true, // the list toggle flips a flag and sends nothing
+                (2, [Msg::ToggleFullscreen(3)]) => true,
+                (3, [Msg::OpenAddCamera]) => true,
+                (4, [Msg::OpenSettings]) => true,
+                (5, [Msg::OpenAbout]) => true,
                 _ => false,
             };
             assert!(ok, "rail stop {n} sent {msgs:?}");
@@ -1553,7 +1557,7 @@ pub(crate) mod tests {
         st.playback = Some(playback_of(&a));
         let got = RefCell::new(Vec::new());
         let mut run = rail_run(&st, &got);
-        let msgs = enter_on(1, &mut run, &got);
+        let msgs = enter_on(2, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::ClosePlayback]), "{msgs:?}");
     }
 
@@ -1563,8 +1567,52 @@ pub(crate) mod tests {
         let st = state_with(&[(&a, "Front")], false);
         let got = RefCell::new(Vec::new());
         let mut run = rail_run(&st, &got);
-        let msgs = enter_on(1, &mut run, &got);
+        let msgs = enter_on(2, &mut run, &got);
         assert!(msgs.is_empty(), "{msgs:?}");
+    }
+
+    #[test]
+    fn the_top_slot_of_the_rail_toggles_the_camera_list() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let open = std::cell::Cell::new(true);
+        let mut run = rail_run_with(&st, &open);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 12);
+        assert!(
+            stops[0].center().y < stops[1].center().y,
+            "the toggle is the first stop, above the grid button"
+        );
+        assert!(
+            stops[0].min.y < rail_rect().min.y + space::MD + size::RAIL_BUTTON,
+            "the toggle takes the slot the old app mark had"
+        );
+        let d = Driver::default();
+        d.settle(&mut run);
+        d.tab_to(1, &mut run);
+        d.key(egui::Key::Enter, &mut run);
+        assert!(!open.get(), "Enter on the top slot closes the open list");
+        d.key(egui::Key::Enter, &mut run);
+        assert!(open.get(), "and opens it again");
+    }
+
+    #[test]
+    fn the_rail_has_no_bell_or_schedule_button() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let got = RefCell::new(Vec::new());
+        let mut run = rail_run(&st, &got);
+        for n in 1..=5 {
+            let msgs = enter_on(n, &mut run, &got);
+            assert!(
+                !msgs.iter().any(|m| matches!(
+                    m,
+                    Msg::ToggleNotificationCenter | Msg::OpenPresetSchedule(_)
+                )),
+                "rail stop {n} sent {msgs:?}"
+            );
+        }
     }
 
     #[test]
@@ -1576,25 +1624,15 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let stops = d.tab_walk(&mut run, 12);
-        assert_eq!(stops.len(), 6, "grid, bell, schedule, add, settings, about");
+        assert_eq!(stops.len(), 5, "toggle, grid, add, settings, about");
         assert!(
             stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
             "Tab goes down the rail: {stops:?}"
         );
         assert!(
-            stops[3].center().y < stops[4].center().y - size::RAIL_BUTTON,
+            stops[2].center().y < stops[3].center().y - size::RAIL_BUTTON,
             "settings and about sit apart from the top group"
         );
-    }
-
-    #[test]
-    fn the_schedule_button_is_not_a_tab_stop_without_a_camera() {
-        let st = state_with(&[], false);
-        let got = RefCell::new(Vec::new());
-        let mut run = rail_run(&st, &got);
-        let d = Driver::default();
-        d.settle(&mut run);
-        assert_eq!(d.tab_walk(&mut run, 12).len(), 5);
     }
 
     // -----------------------------------------------------------------------------------------

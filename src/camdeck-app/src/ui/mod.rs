@@ -389,7 +389,7 @@ pub fn draw(
                     .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
             )
             .show(ui, |ui| {
-                msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+                msgs.extend(shell::rail(ui, state, &mut ui_state.sidebar_open));
             });
     }
 
@@ -729,8 +729,62 @@ fn tile_actions(
 
 /// The width of the record, snapshot and playback buttons with their gaps.
 const BAR_ACTIONS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
-/// The space the divider before the window buttons takes.
+/// The width of the notification and schedule buttons with their gap.
+const BAR_GLOBAL_W: f32 = 2.0 * size::ICON_BUTTON + space::XS;
+/// The space a divider between two groups of the title bar takes.
 const BAR_DIVIDER_W: f32 = 9.0;
+/// The widest the title bar search pill gets, and the narrowest that still shows.
+const BAR_SEARCH_W: f32 = 232.0;
+const BAR_SEARCH_MIN_W: f32 = 150.0;
+/// The height of the title bar search pill.
+const BAR_SEARCH_H: f32 = 28.0;
+
+/// Where the right-hand groups of the title bar sit: the window buttons (frameless only), the
+/// notification and schedule buttons, then the camera actions. Every rect spans the bar's full
+/// height and the groups never overlap, so Tab and the hit test agree with the eye.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BarLayout {
+    /// The window buttons; empty (zero width) with the system title bar.
+    caption: egui::Rect,
+    /// The notification and schedule buttons.
+    global: egui::Rect,
+    /// The snapshot, record and playback buttons of the selected camera.
+    actions: egui::Rect,
+    /// X of the divider before the window buttons, when there are any.
+    caption_divider: Option<f32>,
+    /// X of the divider between the camera actions and the notification and schedule buttons.
+    actions_divider: f32,
+}
+
+impl BarLayout {
+    fn of(bar: egui::Rect, frameless: bool) -> Self {
+        let band = |left: f32, right: f32| {
+            egui::Rect::from_min_max(egui::pos2(left, bar.top()), egui::pos2(right, bar.bottom()))
+        };
+        let caption_w = if frameless {
+            titlebar::CAPTION_CLUSTER_W
+        } else {
+            0.0
+        };
+        let caption = band(bar.right() - caption_w, bar.right());
+        let (global_right, caption_divider) = if frameless {
+            let right = caption.left() - BAR_DIVIDER_W;
+            (right, Some(right + BAR_DIVIDER_W / 2.0))
+        } else {
+            (bar.right(), None)
+        };
+        let global = band(global_right - BAR_GLOBAL_W, global_right);
+        let actions_right = global.left() - BAR_DIVIDER_W;
+        let actions = band(actions_right - BAR_ACTIONS_W, actions_right);
+        Self {
+            caption,
+            global,
+            actions,
+            caption_divider,
+            actions_divider: actions_right + BAR_DIVIDER_W / 2.0,
+        }
+    }
+}
 
 /// The "Eco" pill beside the app name while Eco mode is on. A click turns the mode off, so the
 /// state is visible and one step away from anywhere. The word says it; colour only supports it.
@@ -754,8 +808,90 @@ fn eco_badge(ui: &mut egui::Ui) -> egui::Response {
     resp.on_hover_text(tip)
 }
 
-/// The title bar: the list toggle and the app name at the left; at the right the snapshot,
-/// record and playback buttons of the selected camera and, when frameless, the window buttons.
+/// The width the title bar search pill takes when `room` is free: the full pill, a narrower one,
+/// or none when there is not enough space for it to stay readable.
+fn search_pill_width(room: f32) -> Option<f32> {
+    (room >= BAR_SEARCH_MIN_W).then(|| room.min(BAR_SEARCH_W))
+}
+
+/// The search pill of the title bar (Beeper's compact search): a click opens the camera list and
+/// puts the cursor in its search, as Ctrl+K does. It only paints; the list holds the real field.
+fn search_pill(ui: &mut egui::Ui, width: f32) -> egui::Response {
+    let p = theme::palette();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, BAR_SEARCH_H), Sense::click());
+    let tip = i18n::list_search_hint();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() {
+            p.bg_hover
+        } else {
+            p.bg_input
+        };
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(radius::PILL),
+            fill,
+            Stroke::new(1.0, p.border),
+            egui::StrokeKind::Inside,
+        );
+        icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(
+                rect.left_center() + egui::vec2(space::MD + 1.0, 0.0),
+                egui::vec2(14.0, 14.0),
+            ),
+            Icon::Search,
+            p.text_muted,
+        );
+        let hint =
+            ui.painter()
+                .layout_no_wrap(tip.to_owned(), theme::font(text::BODY_SM), p.text_muted);
+        ui.painter()
+            .with_clip_rect(rect.shrink2(egui::vec2(space::XL, 0.0)))
+            .galley(
+                egui::pos2(
+                    rect.left() + space::MD + 14.0 + space::SM,
+                    rect.center().y - hint.size().y / 2.0,
+                ),
+                hint,
+                p.text_muted,
+            );
+        if width >= BAR_SEARCH_W - 40.0 {
+            shell::search_keycap(ui, rect);
+        }
+        theme::paint_focus_ring(ui, &resp, radius::PILL);
+    }
+    resp.on_hover_text(tip)
+}
+
+/// A title bar icon button with an unread count on it. The count is in the accessible label too.
+fn badged_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    active: bool,
+    badge: usize,
+) -> egui::Response {
+    if badge == 0 {
+        return icons::button(ui, icon, tip, enabled, active);
+    }
+    let label = format!("{tip} ({})", shell::badge_text(badge));
+    let resp = icons::button(ui, icon, &label, enabled, active);
+    if ui.is_rect_visible(resp.rect) {
+        shell::paint_badge(
+            ui.painter(),
+            resp.rect.right_top() + egui::vec2(-4.0, 6.0),
+            7.0,
+            badge,
+        );
+    }
+    resp
+}
+
+/// The title bar. At the left the app name, the Eco pill and a search pill; at the right the
+/// snapshot, record and playback buttons of the selected camera, the notification and schedule
+/// buttons and, when frameless, the window buttons. The list toggle lives at the top of the rail.
 /// Everything is laid out left to right (the right-hand groups in rects of known width), so the
 /// Tab order is the visual order.
 fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<Msg> {
@@ -764,17 +900,8 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
     let bar = ui.max_rect();
     let mut msgs = Vec::new();
 
-    let caption_w = if frameless {
-        titlebar::CAPTION_CLUSTER_W
-    } else {
-        0.0
-    };
-    let divider_w = if frameless { BAR_DIVIDER_W } else { 0.0 };
-    let actions_right = bar.right() - caption_w - divider_w;
-    let actions = egui::Rect::from_min_max(
-        egui::pos2(actions_right - BAR_ACTIONS_W, bar.top()),
-        egui::pos2(actions_right, bar.bottom()),
-    );
+    let layout = BarLayout::of(bar, frameless);
+    let actions = layout.actions;
 
     let title_right = ui
         .scope_builder(
@@ -786,19 +913,8 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
-                if icons::button(
-                    ui,
-                    Icon::Sidebar,
-                    i18n::toggle_sidebar(),
-                    true,
-                    ui_state.sidebar_open,
-                )
-                .clicked()
-                {
-                    ui_state.sidebar_open = !ui_state.sidebar_open;
-                }
                 ui.add_space(space::XS);
-                let name_right = ui
+                let mut right = ui
                     .label(
                         RichText::new(crate::brand::APP_NAME)
                             .font(theme::font(text::TITLE))
@@ -813,10 +929,19 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
                     if badge.clicked() {
                         msgs.push(Msg::SetEco(false));
                     }
-                    badge.rect.right()
-                } else {
-                    name_right
+                    right = badge.rect.right();
                 }
+                ui.add_space(space::MD);
+                let room = actions.left() - space::XL - ui.cursor().left();
+                if let Some(w) = search_pill_width(room) {
+                    let pill = search_pill(ui, w);
+                    if pill.clicked() {
+                        ui_state.sidebar_open = true;
+                        ui_state.list.focus_search = true;
+                    }
+                    right = pill.rect.right();
+                }
+                right
             },
         )
         .inner;
@@ -887,18 +1012,53 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
         },
     );
 
-    if frameless {
+    let divider = |ui: &egui::Ui, x: f32| {
         ui.painter().vline(
-            actions_right + BAR_DIVIDER_W / 2.0,
+            x,
             egui::Rangef::new(bar.center().y - 10.0, bar.center().y + 10.0),
             Stroke::new(1.0, p.border),
         );
+    };
+    divider(ui, layout.actions_divider);
+
+    let schedule = shell::schedule_target(state, ui_state.grid.selected.as_ref());
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(layout.global)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = space::XS;
+            let bell = badged_button(
+                ui,
+                Icon::Bell,
+                i18n::t(Key::NotificationsBellTooltip),
+                true,
+                state.notifications.open,
+                state.notifications.unread,
+            );
+            if bell.clicked() {
+                msgs.push(Msg::ToggleNotificationCenter);
+            }
+            let cal = icons::button(
+                ui,
+                Icon::Calendar,
+                i18n::rail_schedule(),
+                schedule.is_some(),
+                matches!(state.dialogs.open.as_ref(), Some(Dialog::PresetSchedule(_))),
+            );
+            if cal.clicked()
+                && let Some(id) = schedule
+            {
+                msgs.push(Msg::OpenPresetSchedule(id));
+            }
+        },
+    );
+
+    if let Some(x) = layout.caption_divider {
+        divider(ui, x);
         ui.scope_builder(
             egui::UiBuilder::new()
-                .max_rect(egui::Rect::from_min_max(
-                    egui::pos2(bar.right() - caption_w, bar.top()),
-                    bar.right_bottom(),
-                ))
+                .max_rect(layout.caption)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| titlebar::caption_buttons_ltr(ui, bar.height()),
         );
@@ -2233,7 +2393,7 @@ mod tests {
                         .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
                 )
                 .show(ui, |ui| {
-                    msgs.extend(shell::rail(ui, state, ui_state.grid.selected.as_ref()));
+                    msgs.extend(shell::rail(ui, state, &mut ui_state.sidebar_open));
                 });
         }
         if chrome.list {
@@ -2380,10 +2540,18 @@ mod tests {
         };
         let d = shell::tests::Driver::default();
         d.settle(&mut run);
-        d.tab_walk(&mut run, 60)
-            .into_iter()
-            .filter(|r| r.center().y < size::TOOLBAR_H)
-            .collect()
+        let mut stops: Vec<egui::Rect> = Vec::new();
+        for r in d.tab_walk(&mut run, 60) {
+            // The walk wraps round to the first stop, whose rect differs by a focus-ring pixel or
+            // two the second time; count it once.
+            let seen = stops
+                .iter()
+                .any(|s| (s.center() - r.center()).length() < 4.0);
+            if r.center().y < size::TOOLBAR_H && !seen {
+                stops.push(r);
+            }
+        }
+        stops
     }
 
     #[test]
@@ -2393,16 +2561,144 @@ mod tests {
         st.settings.eco = true;
         let on = title_bar_stops(&st);
         assert_eq!(on.len(), off.len() + 1, "one more Tab stop: the badge");
-        // The badge sits right after the list toggle and the app name, at the left of the bar.
+        // The badge is the first stop: right after the app name, before the search pill.
         assert!(on[1].center().x > on[0].center().x);
-        assert!(on[1].center().x < 300.0);
+        assert!(on[0].center().x < 200.0);
+        assert!(on[0].width() < on[1].width(), "the badge is the small one");
+    }
+
+    #[test]
+    fn the_title_bar_groups_never_overlap_and_run_right_to_left() {
+        let bar = egui::Rect::from_min_size(egui::pos2(8.0, 0.0), egui::vec2(1000.0, 44.0));
+        for frameless in [false, true] {
+            let l = BarLayout::of(bar, frameless);
+            assert!(l.global.right() <= l.caption.left().max(bar.right()));
+            assert!(
+                l.actions.right() < l.global.left(),
+                "a divider sits between"
+            );
+            assert!(l.actions.left() > bar.left());
+            assert_eq!(l.global.width(), BAR_GLOBAL_W);
+            assert_eq!(l.actions.width(), BAR_ACTIONS_W);
+            for r in [l.caption, l.global, l.actions] {
+                assert_eq!((r.top(), r.bottom()), (bar.top(), bar.bottom()));
+            }
+            assert!(
+                (l.actions.right()..=l.global.left()).contains(&l.actions_divider),
+                "the divider is in the gap"
+            );
+        }
+        let sys = BarLayout::of(bar, false);
+        assert_eq!(sys.caption.width(), 0.0, "no window buttons of ours");
+        assert_eq!(sys.caption_divider, None);
+        assert_eq!(sys.global.right(), bar.right());
+        let own = BarLayout::of(bar, true);
+        assert_eq!(own.caption.width(), titlebar::CAPTION_CLUSTER_W);
+        assert_eq!(own.caption.right(), bar.right());
+        let x = own
+            .caption_divider
+            .expect("a divider before the window buttons");
+        assert!((own.global.right()..=own.caption.left()).contains(&x));
+        assert!(own.global.right() < sys.global.right());
+    }
+
+    #[test]
+    fn the_search_pill_shrinks_then_gives_way() {
+        assert_eq!(search_pill_width(BAR_SEARCH_W + 100.0), Some(BAR_SEARCH_W));
+        assert_eq!(search_pill_width(180.0), Some(180.0));
+        assert_eq!(search_pill_width(BAR_SEARCH_MIN_W), Some(BAR_SEARCH_MIN_W));
+        assert_eq!(search_pill_width(BAR_SEARCH_MIN_W - 1.0), None);
+        assert_eq!(search_pill_width(-20.0), None);
+    }
+
+    /// Where the title bar of `shell_frame` sits: the full width inside the panel margin.
+    fn shell_bar() -> egui::Rect {
+        egui::Rect::from_min_max(
+            egui::pos2(space::SM, 0.0),
+            egui::pos2(shell::tests::SCREEN.x - space::SM, size::TOOLBAR_H),
+        )
+    }
+
+    #[test]
+    fn the_title_bar_holds_the_bell_and_the_schedule_button() {
+        let st = shell_state();
+        let layout = BarLayout::of(shell_bar(), !st.settings.system_title_bar);
+        let in_global: Vec<egui::Rect> = title_bar_stops(&st)
+            .into_iter()
+            .filter(|r| layout.global.contains(r.center()))
+            .collect();
+        assert_eq!(in_global.len(), 2, "bell then schedule: {in_global:?}");
+        assert!(in_global[0].center().x < in_global[1].center().x);
+
+        let mut ui_state = UiState::default();
+        let mut msgs = Vec::new();
+        let mut run = |ui: &mut egui::Ui| {
+            msgs.extend(shell_frame(ui, &st, &mut ui_state));
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        d.click(in_global[0].center(), &mut run);
+        d.click(in_global[1].center(), &mut run);
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::ToggleNotificationCenter)),
+            "{msgs:?}"
+        );
+        assert!(
+            msgs.iter().any(|m| matches!(m, Msg::OpenPresetSchedule(_))),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn the_schedule_button_is_disabled_without_a_camera() {
+        let mut st = shell::tests::state_with(&[], true);
+        st.settings.system_title_bar = true;
+        let layout = BarLayout::of(shell_bar(), false);
+        let in_global = title_bar_stops(&st)
+            .into_iter()
+            .filter(|r| layout.global.contains(r.center()))
+            .count();
+        assert_eq!(in_global, 1, "only the bell takes a stop");
+    }
+
+    #[test]
+    fn clicking_the_search_pill_opens_the_list_and_asks_for_the_search_focus() {
+        let st = shell_state();
+        let mut ui_state = UiState {
+            sidebar_open: false,
+            ..UiState::default()
+        };
+        let pill = {
+            let mut probe = UiState::default();
+            let mut run = |ui: &mut egui::Ui| {
+                shell_frame(ui, &st, &mut probe);
+            };
+            let d = shell::tests::Driver::default();
+            d.settle(&mut run);
+            d.tab_to(1, &mut run).expect("the pill is the first stop")
+        };
+        let mut run = |ui: &mut egui::Ui| {
+            shell_frame(ui, &st, &mut ui_state);
+        };
+        let d = shell::tests::Driver::default();
+        d.settle(&mut run);
+        d.click(pill.center(), &mut run);
+        assert!(ui_state.sidebar_open);
+        // The list used the request in the same frame, so the focus is already in its search.
+        let focus = d.focused_rect().expect("something has the focus");
+        assert!(
+            (size::RAIL_W..size::RAIL_W + size::LIST_W).contains(&focus.center().x)
+                && focus.center().y > size::TOOLBAR_H,
+            "the search field of the list has the focus: {focus:?}"
+        );
     }
 
     #[test]
     fn clicking_the_eco_badge_turns_eco_off() {
         let mut st = shell_state();
         st.settings.eco = true;
-        let badge = title_bar_stops(&st)[1];
+        let badge = title_bar_stops(&st)[0];
         let mut ui_state = UiState::default();
         let mut msgs = Vec::new();
         let mut run = |ui: &mut egui::Ui| {
