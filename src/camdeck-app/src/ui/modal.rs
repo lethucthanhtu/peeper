@@ -20,8 +20,9 @@ use crate::state::Msg;
 pub const VIEWPORT_HEIGHT_FRACTION: f32 = 0.85;
 /// Maximum fraction of the viewport height a dropdown / popup list may occupy.
 pub const POPUP_HEIGHT_FRACTION: f32 = 0.65;
-/// Fallback footer height used on the very first frame before layout measurement settles.
-const DEFAULT_FOOTER_H: f32 = 54.0;
+/// First-frame footer estimate: the 1 px divider plus [`size::POPUP_FOOTER_H`]. Later frames use the
+/// measured height.
+const DEFAULT_FOOTER_H: f32 = size::POPUP_FOOTER_H + 1.0;
 /// Minimum scrollable body height so content stays usable even in cramped viewports.
 const MIN_BODY_H: f32 = 64.0;
 /// Maximum accepted persisted coordinate magnitude (guards against corrupt/off-desktop values).
@@ -548,7 +549,7 @@ fn show_scrollable_styled<S, B, F>(
         scroll
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(space::LG as i8, 14))
+                    .inner_margin(egui::Margin::symmetric(space::S20 as i8, space::LG as i8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         body(ui, state)
@@ -580,7 +581,7 @@ fn show_scrollable_styled<S, B, F>(
     );
     let footer_out = egui::Frame::new()
         .fill(pal.transparent)
-        .inner_margin(egui::Margin::symmetric(space::LG as i8, 12))
+        .inner_margin(egui::Margin::symmetric(space::S20 as i8, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             footer(ui, state, body_out)
@@ -652,7 +653,7 @@ fn popup_header_with_extra(
     );
 
     let inner = egui::Rect::from_min_max(
-        Pos2::new(bar_rect.left() + space::LG, bar_rect.top()),
+        Pos2::new(bar_rect.left() + space::S20, bar_rect.top()),
         Pos2::new(bar_rect.right() - space::SM, bar_rect.bottom()),
     );
     let mut right_edge_left = bar_rect.right();

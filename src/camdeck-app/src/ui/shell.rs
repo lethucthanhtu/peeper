@@ -573,7 +573,7 @@ pub(super) fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
     );
     ui.painter().rect(
         cap,
-        egui::CornerRadius::same(radius::SM),
+        egui::CornerRadius::same(radius::MD),
         p.bg_raised,
         Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,

@@ -115,8 +115,6 @@ pub struct Palette {
     pub preview_wall: Color32,
     pub preview_floor: Color32,
     pub preview_sofa: Color32,
-    /// Toggle switch off-state track and circular thumb.
-    pub toggle_off: Color32,
     pub toggle_knob: Color32,
     pub pad_stroke: Color32,
     pub pad_dot: Color32,
@@ -190,7 +188,6 @@ pub const DARK: Palette = Palette {
     preview_wall: Color32::from_rgb(186, 168, 140),
     preview_floor: Color32::from_rgb(138, 118, 92),
     preview_sofa: Color32::from_rgb(92, 108, 128),
-    toggle_off: Color32::from_rgb(58, 66, 78),
     toggle_knob: Color32::WHITE,
     pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
     pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
@@ -203,7 +200,7 @@ pub const DARK: Palette = Palette {
     detect_motion: Color32::from_rgb(255, 90, 210),
 
     window_shadow: Color32::from_black_alpha(150),
-    popup_shadow: Color32::from_black_alpha(130),
+    popup_shadow: Color32::from_black_alpha(90),
 };
 
 /// Light palette: cool paper neutrals with matching blue accent; video tiles stay dark.
@@ -263,7 +260,6 @@ pub const LIGHT: Palette = Palette {
     preview_wall: Color32::from_rgb(186, 168, 140),
     preview_floor: Color32::from_rgb(138, 118, 92),
     preview_sofa: Color32::from_rgb(92, 108, 128),
-    toggle_off: Color32::from_rgb(197, 205, 216),
     toggle_knob: Color32::WHITE,
     pad_stroke: Color32::from_rgba_premultiplied(40, 40, 40, 40),
     pad_dot: Color32::from_rgba_premultiplied(70, 70, 70, 70),
@@ -276,7 +272,7 @@ pub const LIGHT: Palette = Palette {
     detect_motion: Color32::from_rgb(255, 90, 210),
 
     window_shadow: Color32::from_black_alpha(44),
-    popup_shadow: Color32::from_black_alpha(66),
+    popup_shadow: Color32::from_black_alpha(36),
 };
 
 // The active mode and accent are per test thread under `cfg(test)` (see `crate::global`).
@@ -674,16 +670,26 @@ pub mod color {
 
 /// Spacing steps, in points. Nothing in the UI uses another gap.
 pub mod space {
+    /// Hairline gaps: nav row gap, segmented control padding.
+    pub const XXS: f32 = 2.0;
     pub const XS: f32 = 4.0;
+    /// Tile grid gap, label to field.
+    pub const S6: f32 = 6.0;
     pub const SM: f32 = 8.0;
+    /// Input horizontal padding, nav row padding.
+    pub const S10: f32 = 10.0;
     pub const MD: f32 = 12.0;
+    /// Content area side and bottom padding.
+    pub const S14: f32 = 14.0;
     pub const LG: f32 = 16.0;
+    /// Dialog horizontal padding (header, body and footer share it).
+    pub const S20: f32 = 20.0;
     pub const XL: f32 = 24.0;
 }
 
 /// Corner radii, in points.
 pub mod radius {
-    pub const SM: u8 = 4;
+    /// Day buttons, thumbs, tooltips, small chips (R1). The old 4 px `SM` is merged into this.
     pub const MD: u8 = 6;
     /// Buttons, inputs, combos, sidebar nav pills.
     pub const CONTROL: u8 = 10;
@@ -691,7 +697,7 @@ pub mod radius {
     pub const CARD: u8 = 10;
     pub const LG: u8 = 10;
     /// Elevated modal windows and floating panels.
-    pub const MODAL: u8 = 14;
+    pub const MODAL: u8 = 16;
     /// Video tile (Hearth).
     pub const TILE: u8 = 12;
     /// Popup menus and floating panels (Hearth).
@@ -721,16 +727,23 @@ pub mod size {
     pub const LIST_W: f32 = 260.0;
     /// Square icon button; meets the 24 px minimum target with room to spare.
     pub const ICON_BUTTON: f32 = 30.0;
-    pub const DIALOG_BUTTON_H: f32 = 32.0;
+    pub const DIALOG_BUTTON_H: f32 = 34.0;
+    /// Small button height (dense rows, tile cards).
+    pub const BUTTON_H_SM: f32 = 28.0;
+    /// Text input height; the small variant serves the title-bar search and dense rows.
+    pub const INPUT_H: f32 = 36.0;
+    pub const INPUT_H_SM: f32 = 28.0;
     pub const DIALOG_BUTTON_MIN_W: f32 = 76.0;
-    pub const POPUP_HEADER_H: f32 = 48.0;
+    pub const POPUP_HEADER_H: f32 = 52.0;
+    /// Dialog footer: 12 + a 34 button + 12.
+    pub const POPUP_FOOTER_H: f32 = 58.0;
     pub const SETTINGS_NAV_W: f32 = 216.0;
-    pub const TOGGLE_W: f32 = 36.0;
-    pub const TOGGLE_H: f32 = 20.0;
+    pub const TOGGLE_W: f32 = 40.0;
+    pub const TOGGLE_H: f32 = 22.0;
     /// Round accent swatch in Settings; above the 24 px minimum target.
     pub const ACCENT_SWATCH: f32 = 26.0;
     pub const TILE_BAR_H: f32 = 30.0;
-    pub const TILE_GAP: f32 = 12.0;
+    pub const TILE_GAP: f32 = 6.0;
     /// Minimum width of a popup menu (tile assignment, tile overflow).
     pub const MENU_MIN_W: f32 = 180.0;
 }
@@ -740,15 +753,31 @@ pub mod size {
 pub enum ButtonKind {
     Primary,
     Secondary,
+    /// Text-only button in the accent colour (blueprint 5.1).
     Ghost,
+    /// Outline: transparent fill, 1 px danger border and danger text. For destructive actions that
+    /// are not the final confirm, and so never competes with the accent toggle for attention.
     Danger,
+    /// Filled danger button for the final confirm of a destructive action.
+    DangerSolid,
 }
 
 /// Border width [`button`] draws for `kind` in every state.
 fn button_stroke_width(kind: ButtonKind) -> f32 {
     match kind {
-        ButtonKind::Secondary => 1.0,
-        ButtonKind::Primary | ButtonKind::Ghost | ButtonKind::Danger => 0.0,
+        ButtonKind::Secondary | ButtonKind::Danger => 1.0,
+        ButtonKind::Primary | ButtonKind::Ghost | ButtonKind::DangerSolid => 0.0,
+    }
+}
+
+/// Rest, hover and pressed fills for kinds drawn without an explicit `.fill()`; `None` for the
+/// kinds that pin their fill on the button. Ghost (accent text) and the Danger outline wash with
+/// their own soft tint, never `bg_active` (accent and danger text on `bg_active` are banned pairs).
+fn weak_fills(p: &Palette, kind: ButtonKind) -> Option<(Color32, Color32, Color32)> {
+    match kind {
+        ButtonKind::Ghost => Some((p.transparent, p.accent_soft, p.accent_soft)),
+        ButtonKind::Danger => Some((p.transparent, p.danger_bg, p.danger_bg)),
+        ButtonKind::Primary | ButtonKind::Secondary | ButtonKind::DangerSolid => None,
     }
 }
 
@@ -776,10 +805,10 @@ pub fn add_kind(
             v.bg_stroke.width = width;
             v.expansion = 0.0;
         }
-        if kind == ButtonKind::Ghost {
-            w.inactive.weak_bg_fill = p.transparent;
-            w.hovered.weak_bg_fill = p.bg_hover;
-            w.active.weak_bg_fill = p.bg_active;
+        if let Some((rest, hover, press)) = weak_fills(p, kind) {
+            w.inactive.weak_bg_fill = rest;
+            w.hovered.weak_bg_fill = hover;
+            w.active.weak_bg_fill = press;
         }
         ui.add_enabled(enabled, btn)
     })
@@ -805,15 +834,21 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
             .stroke(Stroke::new(1.0, p.border_strong))
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Ghost => egui::Button::new(RichText::new(label).color(p.text_muted))
+        ButtonKind::Ghost => egui::Button::new(RichText::new(label).color(p.accent))
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.on_danger).strong())
-            .fill(p.danger_fill)
-            .stroke(Stroke::NONE)
+        ButtonKind::Danger => egui::Button::new(RichText::new(label).color(p.danger))
+            .stroke(Stroke::new(1.0, p.danger))
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::DangerSolid => {
+            egui::Button::new(RichText::new(label).color(p.on_danger).strong())
+                .fill(p.danger_fill)
+                .stroke(Stroke::NONE)
+                .corner_radius(radius::CONTROL)
+                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
+        }
     }
 }
 
@@ -963,6 +998,34 @@ pub fn add_button(
     resp
 }
 
+/// Track fill, track border and knob colour of a [`toggle_switch`] (blueprint 5.6).
+///
+/// Off is a `bg_hover` track with a 1 px `border_strong` rim and a `border_strong` knob, so it
+/// reads as a control on both themes; hovering it deepens the track to `bg_active`. On is the
+/// solid `accent_fill` with the `toggle_knob` knob and no rim. Disabled keeps the shape but
+/// drops to the faint knob.
+pub fn toggle_colors(
+    p: &Palette,
+    on: bool,
+    hovered: bool,
+    enabled: bool,
+) -> (Color32, Stroke, Color32) {
+    if !enabled {
+        let knob = p.text_faint;
+        return if on {
+            (p.bg_hover, Stroke::NONE, knob)
+        } else {
+            (p.bg_hover, Stroke::new(1.0, p.border), knob)
+        };
+    }
+    if on {
+        (p.accent_fill, Stroke::NONE, p.toggle_knob)
+    } else {
+        let fill = if hovered { p.bg_active } else { p.bg_hover };
+        (fill, Stroke::new(1.0, p.border_strong), p.border_strong)
+    }
+}
+
 /// Smooth pill toggle switch styled after Beeper Desktop.
 ///
 /// Animates for 120 ms on state change and requests no repaints while idle.
@@ -979,26 +1042,18 @@ pub fn toggle_switch(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui
     if ui.is_rect_visible(rect) {
         let p = palette();
         let how_on = ui.ctx().animate_bool_with_time(resp.id, *checked, 0.12);
-        let track_color = if !ui.is_enabled() {
-            p.bg_hover
-        } else if how_on >= 0.5 {
-            p.accent_fill
-        } else if resp.hovered() {
-            p.border_strong
-        } else {
-            p.toggle_off
-        };
+        let (track_color, track_stroke, knob_color) =
+            toggle_colors(p, how_on >= 0.5, resp.hovered(), ui.is_enabled());
         let track_r = rect.height() * 0.5;
         ui.painter().rect_filled(rect, track_r, track_color);
+        if track_stroke != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(rect, track_r, track_stroke, egui::StrokeKind::Inside);
+        }
         let knob_r = (rect.height() - 6.0) * 0.5;
         let min_x = rect.left() + 3.0 + knob_r;
         let max_x = rect.right() - 3.0 - knob_r;
         let knob_x = egui::lerp(min_x..=max_x, how_on);
-        let knob_color = if ui.is_enabled() {
-            p.toggle_knob
-        } else {
-            p.text_faint
-        };
         ui.painter()
             .circle_filled(egui::pos2(knob_x, rect.center().y), knob_r, knob_color);
         paint_focus_ring(ui, &resp, radius::PILL);
@@ -1401,7 +1456,11 @@ pub fn icon_text_button(
 ) -> egui::Response {
     let p = palette();
     let font_id = font(if small { text::BODY_SM } else { text::BODY });
-    let h = if small { 28.0 } else { 34.0 };
+    let h = if small {
+        size::BUTTON_H_SM
+    } else {
+        size::DIALOG_BUTTON_H
+    };
     let pad_x = if small { 10.0 } else { 14.0 };
     let ic_side = if small { 14.0 } else { 15.0 };
     let fg_base = match kind {
@@ -1409,6 +1468,7 @@ pub fn icon_text_button(
         ButtonKind::Secondary => p.text,
         ButtonKind::Ghost => p.accent,
         ButtonKind::Danger => p.danger,
+        ButtonKind::DangerSolid => p.on_danger,
     };
     let fg = if enabled { fg_base } else { p.text_faint };
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font_id, fg);
@@ -1462,6 +1522,10 @@ pub fn icon_text_button(
                 };
                 let edge = if enabled { p.danger } else { p.border };
                 (fill, Stroke::new(1.0, edge))
+            }
+            ButtonKind::DangerSolid => {
+                let fill = if !enabled { p.bg_hover } else { p.danger_fill };
+                (fill, Stroke::NONE)
             }
         };
         ui.painter().rect_filled(rect, r, bg);
@@ -1773,7 +1837,7 @@ pub fn kbd_cap(ui: &mut egui::Ui, text: &str, min_w: f32) -> egui::Response {
     let w = (galley.size().x + 14.0).max(min_w).ceil();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::hover());
     if ui.is_rect_visible(rect) {
-        let r = CornerRadius::same(radius::SM);
+        let r = CornerRadius::same(radius::MD);
         ui.painter().rect_filled(rect, r, p.bg_active);
         ui.painter().rect_stroke(
             rect,
@@ -1875,6 +1939,16 @@ impl<'a> DialogAction<'a> {
     }
 }
 
+/// The look a footer button gets. A disabled primary is drawn as a neutral secondary: egui only
+/// fades the accent fill, which on a red accent reads as a danger button that cannot be pressed.
+pub fn shown_kind(kind: ButtonKind, enabled: bool) -> ButtonKind {
+    if enabled || kind != ButtonKind::Primary {
+        kind
+    } else {
+        ButtonKind::Secondary
+    }
+}
+
 /// Canonical order for dialog footer buttons: non-primary left (preserving order), primary right.
 pub fn dialog_button_order(kinds: &[ButtonKind]) -> Vec<usize> {
     let mut order: Vec<usize> = kinds
@@ -1937,9 +2011,10 @@ pub fn dialog_actions_with_focus(
         }
         for &idx in &order {
             let act = &actions[idx];
-            let btn = button(act.kind, act.label)
+            let kind = shown_kind(act.kind, act.enabled);
+            let btn = button(kind, act.label)
                 .min_size(egui::vec2(size::DIALOG_BUTTON_MIN_W, size::DIALOG_BUTTON_H));
-            let mut resp = add_kind(ui, act.kind, btn, act.enabled);
+            let mut resp = add_kind(ui, kind, btn, act.enabled);
             if let Some(tip) = act.disabled_tip {
                 resp = resp.on_disabled_hover_text(tip);
             }
@@ -2061,10 +2136,10 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
 
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(space::SM, space::SM);
-    s.button_padding = egui::vec2(space::MD, 5.0);
-    s.interact_size = egui::vec2(40.0, 28.0);
-    s.window_margin = Margin::same(space::LG as i8);
-    s.menu_margin = Margin::same(space::SM as i8);
+    s.button_padding = egui::vec2(14.0, 7.0);
+    s.interact_size = egui::vec2(40.0, size::BUTTON_H_SM);
+    s.window_margin = Margin::same(space::S20 as i8);
+    s.menu_margin = Margin::same(space::XS as i8 + 2);
     s.indent = space::LG;
     s.combo_width = 160.0;
     s.text_edit_width = 240.0;
@@ -2088,9 +2163,11 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
         spread: 0,
         color: p.window_shadow,
     };
+    // E1 (blueprint 4.3): menus, combo lists and tooltips. Dialogs are OS windows and paint no
+    // egui shadow, so nothing needs E2 here.
     v.popup_shadow = Shadow {
-        offset: [0, 14],
-        blur: 44,
+        offset: [0, 6],
+        blur: 18,
         spread: 0,
         color: p.popup_shadow,
     };
@@ -2130,8 +2207,9 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
 
-    w.active.bg_fill = p.border_strong;
-    w.active.weak_bg_fill = p.border_strong;
+    // Pressed is one step deeper than hover (`bg_active`), not the border colour.
+    w.active.bg_fill = p.bg_active;
+    w.active.weak_bg_fill = p.bg_active;
     w.active.bg_stroke = Stroke::new(2.0, p.accent);
     w.active.fg_stroke = Stroke::new(1.5, p.text);
     w.active.corner_radius = r;
@@ -2410,6 +2488,18 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_primary_is_drawn_neutral() {
+        assert_eq!(shown_kind(ButtonKind::Primary, true), ButtonKind::Primary);
+        assert_eq!(
+            shown_kind(ButtonKind::Primary, false),
+            ButtonKind::Secondary
+        );
+        for k in [ButtonKind::Secondary, ButtonKind::Ghost, ButtonKind::Danger] {
+            assert_eq!(shown_kind(k, false), k);
+        }
+    }
+
+    #[test]
     fn dialog_button_order_places_primary_on_the_right() {
         assert_eq!(
             dialog_button_order(&[ButtonKind::Primary, ButtonKind::Secondary]),
@@ -2557,9 +2647,9 @@ mod tests {
         }
         assert_eq!(
             [size::RAIL_W, size::LIST_W, size::TILE_GAP],
-            [64.0, 260.0, 12.0]
+            [64.0, 260.0, 6.0]
         );
-        assert_eq!([radius::TILE, radius::POPUP, radius::MODAL], [12, 16, 14]);
+        assert_eq!([radius::TILE, radius::POPUP, radius::MODAL], [12, 16, 16]);
         assert_eq!(
             [
                 text::CAPTION,
@@ -2719,6 +2809,7 @@ mod tests {
             ButtonKind::Secondary,
             ButtonKind::Ghost,
             ButtonKind::Danger,
+            ButtonKind::DangerSolid,
         ] {
             let ctx = egui::Context::default();
             install(&ctx);
@@ -3216,5 +3307,89 @@ mod tests {
             clicked.get(),
             "Enter on the focused swatch did not activate it"
         );
+    }
+
+    #[test]
+    fn blueprint_control_sizes() {
+        assert_eq!(size::DIALOG_BUTTON_H, 34.0);
+        assert_eq!(size::BUTTON_H_SM, 28.0);
+        assert_eq!(size::INPUT_H, 36.0);
+        assert_eq!(size::INPUT_H_SM, 28.0);
+        assert_eq!((size::TOGGLE_W, size::TOGGLE_H), (40.0, 22.0));
+        assert_eq!(size::POPUP_HEADER_H, 52.0);
+        assert_eq!(size::POPUP_FOOTER_H, 58.0);
+        assert_eq!(space::S20, 20.0);
+        // Footer = 12 + button + 12.
+        assert_eq!(2.0 * 12.0 + size::DIALOG_BUTTON_H, size::POPUP_FOOTER_H);
+    }
+
+    #[test]
+    fn toggle_off_state_is_a_visible_control_on_both_themes() {
+        for p in [&DARK, &LIGHT] {
+            let (fill, stroke, knob) = toggle_colors(p, false, false, true);
+            assert_eq!(fill, p.bg_hover);
+            assert_eq!(stroke, Stroke::new(1.0, p.border_strong));
+            assert_eq!(knob, p.border_strong);
+            // Rim and knob must clear 3:1 against the track (WCAG 1.4.11).
+            assert!(contrast(p.border_strong, p.bg_hover) >= 3.0);
+            let (hover_fill, _, _) = toggle_colors(p, false, true, true);
+            assert_eq!(hover_fill, p.bg_active);
+            let (on_fill, on_stroke, on_knob) = toggle_colors(p, true, false, true);
+            assert_eq!(on_fill, p.accent_fill);
+            assert_eq!(on_stroke, Stroke::NONE);
+            assert_eq!(on_knob, p.toggle_knob);
+        }
+    }
+
+    #[test]
+    fn danger_is_an_outline_and_danger_solid_is_filled() {
+        let p = &DARK;
+        assert_eq!(button_stroke_width(ButtonKind::Danger), 1.0);
+        assert_eq!(button_stroke_width(ButtonKind::DangerSolid), 0.0);
+        assert!(contrast(p.danger_fill, p.on_danger) >= 4.5);
+        assert!(contrast(p.danger, p.bg_raised) >= 4.5);
+    }
+
+    #[test]
+    fn ghost_and_danger_outline_wash_on_hover_never_bg_active() {
+        for p in [&DARK, &LIGHT] {
+            let (rest, hover, press) = weak_fills(p, ButtonKind::Ghost).unwrap();
+            assert_eq!(
+                (rest, hover, press),
+                (p.transparent, p.accent_soft, p.accent_soft)
+            );
+            let (rest, hover, press) = weak_fills(p, ButtonKind::Danger).unwrap();
+            assert_eq!(
+                (rest, hover, press),
+                (p.transparent, p.danger_bg, p.danger_bg)
+            );
+            // The other kinds keep egui's own fills (their explicit `.fill()` is constant).
+            assert!(weak_fills(p, ButtonKind::Primary).is_none());
+            assert!(weak_fills(p, ButtonKind::Secondary).is_none());
+            assert!(weak_fills(p, ButtonKind::DangerSolid).is_none());
+        }
+    }
+
+    #[test]
+    fn pressed_fill_is_bg_active() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let mut style = egui::Style::default();
+            apply_palette(&mut style, mode);
+            let p = palette_for(mode);
+            assert_eq!(style.visuals.widgets.active.bg_fill, p.bg_active);
+            assert_eq!(style.visuals.widgets.active.weak_bg_fill, p.bg_active);
+            assert_eq!(style.spacing.button_padding, egui::vec2(14.0, 7.0));
+        }
+    }
+
+    #[test]
+    fn menus_and_tooltips_use_the_light_e1_shadow() {
+        let mut style = egui::Style::default();
+        apply_palette(&mut style, ThemeMode::Dark);
+        let sh = style.visuals.popup_shadow;
+        assert_eq!((sh.offset, sh.blur), ([0, 6], 18));
+        assert_eq!(sh.color.a(), 90);
+        apply_palette(&mut style, ThemeMode::Light);
+        assert_eq!(style.visuals.popup_shadow.color.a(), 36);
     }
 }

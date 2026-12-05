@@ -319,17 +319,29 @@ pub(crate) struct Chrome {
     pub rail: bool,
     pub list: bool,
     pub header: bool,
-    pub margin: f32,
+    pub margin: egui::Margin,
 }
 
 impl Chrome {
+    /// Content area padding (blueprint 5.1): 8 above, 14 at the sides and below.
+    pub(crate) const CONTENT_MARGIN: egui::Margin = egui::Margin {
+        left: 14,
+        right: 14,
+        top: 8,
+        bottom: 14,
+    };
+
     pub(crate) fn of(state: &AppState, sidebar_open: bool) -> Self {
         let full = state.fullscreen.is_some() && state.playback.is_none();
         Self {
             rail: !full,
             list: sidebar_open && !full,
             header: !full,
-            margin: if full { 0.0 } else { GAP },
+            margin: if full {
+                egui::Margin::ZERO
+            } else {
+                Self::CONTENT_MARGIN
+            },
         }
     }
 }
@@ -472,7 +484,7 @@ pub fn draw(
         .frame(
             egui::Frame::new()
                 .fill(p.bg_app)
-                .inner_margin(egui::Margin::same(chrome.margin as i8)),
+                .inner_margin(chrome.margin),
         )
         .show(ui, |ui| {
             if let Some(pb) = &state.playback {
@@ -1545,8 +1557,8 @@ fn dialog(
             i18n::t(Key::PresetScheduleTitle),
         )
         .icon(Icon::Calendar)
-        .widths(620.0, 820.0)
-        .default_size(760.0, 560.0)
+        .widths(620.0, 880.0)
+        .default_size(880.0, 620.0)
         .min_size(620.0, 420.0)
         .body_padding(false)
         .resizable(true),
@@ -2460,7 +2472,7 @@ mod tests {
                 rail: true,
                 list: true,
                 header: true,
-                margin: GAP
+                margin: Chrome::CONTENT_MARGIN
             }
         );
         assert!(!Chrome::of(&st, false).list, "a closed list stays closed");
@@ -2471,7 +2483,7 @@ mod tests {
                 rail: false,
                 list: false,
                 header: false,
-                margin: 0.0
+                margin: egui::Margin::ZERO
             }
         );
     }

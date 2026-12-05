@@ -26,10 +26,25 @@ use crate::preset_schedule::{
 };
 use crate::state::{AppState, Msg, PtzCmd};
 
-const DAY_BTN_W: f32 = 28.0;
+/// Weekday buttons are 24 x 24 with 2 px between them (blueprint 5.6).
+const DAY_BTN_W: f32 = 24.0;
 const DAY_BTN_H: f32 = 24.0;
+const DAY_GAP: f32 = 2.0;
 const ICON_BTN: f32 = 24.0;
-const CAMERA_ROW_H: f32 = 52.0;
+/// A camera in the left column: 40 high, with a 40 x 24 thumbnail and 6 px between rows.
+const CAMERA_ROW_H: f32 = 40.0;
+const CAMERA_GAP: f32 = 6.0;
+const THUMB_W: f32 = 40.0;
+const THUMB_H: f32 = 24.0;
+/// A schedule row is one line of 32 px; the rows sit 36 px apart.
+const ROW_H: f32 = 32.0;
+const ROW_GAP: f32 = 4.0;
+/// Height of the controls inside a row (the day buttons are 24).
+const CONTROL_H: f32 = 28.0;
+const TIME_W: f32 = 72.0;
+/// Width the preset field needs at least: the number and the start of its name.
+#[cfg(test)]
+const PRESET_MIN_W: f32 = 120.0;
 const STRIP_H: f32 = 30.0;
 const TICK_H: f32 = 14.0;
 /// Upper bound of the preset field. Above the valid 255 so a bad number can be typed and flagged.
@@ -37,7 +52,9 @@ const PRESET_INPUT_MAX: u16 = 999;
 /// Pane width from which the title and the master switch share a line, and the rows show a
 /// labelled "Run now" button.
 const WIDE_PANE_W: f32 = 520.0;
-const WIDE_ROW_W: f32 = 480.0;
+/// Row width from which everything sits on one line. The blueprint says 480, but that sum leaves
+/// out the run-now button this app keeps: see [`single_line_min_w`].
+const WIDE_ROW_W: f32 = 520.0;
 /// Opacity of a schedule row that is switched off.
 const OFF_ROW_OPACITY: f32 = 0.62;
 /// How often the next-run line is refreshed while nobody touches the dialog.
@@ -46,6 +63,37 @@ const REFRESH: Duration = Duration::from_secs(30);
 // ---------------------------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------------------------
+
+/// Height of a schedule row: 32 on one line; when the weekday buttons wrap below, 32 + 4 + 24 + 4.
+fn row_height(narrow: bool) -> f32 {
+    if narrow {
+        ROW_H + 4.0 + DAY_BTN_H + 4.0
+    } else {
+        ROW_H
+    }
+}
+
+/// Width of the seven weekday buttons with their gaps.
+fn days_w() -> f32 {
+    7.0 * DAY_BTN_W + 6.0 * DAY_GAP
+}
+
+/// Row width needed for one line: switch, time, preset, weekdays, run now, remove, the gaps
+/// between them and the card's padding and border.
+#[cfg(test)]
+fn single_line_min_w() -> f32 {
+    let controls =
+        size::TOGGLE_W + TIME_W + PRESET_MIN_W + days_w() + 2.0 * ICON_BTN + 5.0 * space::SM;
+    controls + 2.0 * ROW_PAD_X + 2.0
+}
+
+/// Side padding of a row, inside its 1 px border: 8 in all (blueprint 5.6).
+const ROW_PAD_X: f32 = 7.0;
+
+/// Whether a row `width` wide has its weekday buttons on the same line.
+fn row_is_single_line(width: f32) -> bool {
+    width >= WIDE_ROW_W
+}
 
 /// x offset of `minute` on a strip `width` wide.
 fn minute_to_x(minute: u16, width: f32) -> f32 {
@@ -203,8 +251,8 @@ fn camera_row(
     theme::paint_focus_ring(ui, &resp, radius::LG);
 
     let tile = Rect::from_min_size(
-        pos2(rect.left() + 8.0, rect.center().y - 14.0),
-        vec2(28.0, 28.0),
+        pos2(rect.left() + 8.0, rect.center().y - THUMB_H / 2.0),
+        vec2(THUMB_W, THUMB_H),
     );
     let tile_r = CornerRadius::same(radius::MD);
     ui.painter().rect_filled(tile, tile_r, p.bg_card);
@@ -215,12 +263,17 @@ fn camera_row(
         egui::StrokeKind::Inside,
     );
     let icon_fg = if selected { p.accent } else { p.text_muted };
-    icons::paint(ui.painter(), tile.shrink(6.0), Icon::Camera, icon_fg);
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(tile.center(), vec2(14.0, 14.0)),
+        Icon::Camera,
+        icon_fg,
+    );
 
     let text_x = tile.right() + 10.0;
     let max_w = rect.right() - 24.0 - text_x;
     let name_fg = if selected { p.accent } else { p.text };
-    let title = one_line(ui, name, text::BODY_SM, name_fg, max_w);
+    let title = one_line(ui, name, text::BODY, name_fg, max_w);
     let sub = one_line(ui, subtitle, text::CAPTION, p.text_muted, max_w);
     let top = rect.center().y - (title.size().y + sub.size().y + 1.0) / 2.0;
     let sub_y = top + title.size().y + 1.0;
@@ -254,7 +307,7 @@ fn camera_column(
                 .inner_margin(egui::Margin::symmetric(10, 12))
                 .show(ui, |ui| {
                     ui.set_min_height((avail_h - 24.0).max(0.0));
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = CAMERA_GAP;
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(i18n::t(Key::PresetScheduleCameras))
@@ -327,7 +380,7 @@ fn day_strip_view(
         }
         ui.painter().rect_filled(
             cell,
-            CornerRadius::same(radius::SM),
+            CornerRadius::same(radius::MD),
             tone_for(p, preset).gamma_multiply(0.45),
         );
         let label = format!("#{preset}");
@@ -382,7 +435,7 @@ fn day_strip_view(
                 let (swatch, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                 ui.painter().rect_filled(
                     swatch,
-                    CornerRadius::same(radius::SM),
+                    CornerRadius::same(radius::MD),
                     tone_for(p, preset).gamma_multiply(0.7),
                 );
                 ui.label(
@@ -404,30 +457,43 @@ fn strip_tooltip(seg: &StripSegment, title: &dyn Fn(u16) -> String) -> String {
     }
 }
 
+/// Fill, letter and outline of a weekday button: selected is the accent with a bold letter,
+/// unselected is empty with a strong outline. A row that is off uses the full text colour.
+fn day_chip_look(p: &Palette, on: bool, row_off: bool) -> (Color32, Color32, Stroke) {
+    if on {
+        (p.accent_fill, p.on_accent, Stroke::NONE)
+    } else {
+        let letter = if row_off { p.text } else { p.text_muted };
+        (p.transparent, letter, Stroke::new(1.0, p.border_strong))
+    }
+}
+
 /// The seven weekday chips of a row.
 fn day_chips(ui: &mut egui::Ui, row: &mut EditorRow) {
     let p = theme::palette();
-    ui.spacing_mut().item_spacing.x = 4.0;
+    ui.spacing_mut().item_spacing.x = DAY_GAP;
+    // Two letters in a 24 px button: the theme's roomy button padding would not fit.
+    ui.spacing_mut().button_padding = vec2(2.0, 2.0);
+    // A switched-off row is drawn faint, so its letters use the full text colour to stay legible.
+    let off = !row.enabled;
     for (day_i, &wd) in Weekday::ALL.iter().enumerate() {
         let on = row.days[day_i];
-        let (fill, fg, stroke) = if on {
-            (p.accent_fill, p.on_accent, Stroke::NONE)
-        } else {
-            (p.bg_input, p.text_muted, Stroke::new(1.0, p.border))
-        };
-        let btn = egui::Button::new(
-            RichText::new(i18n::weekday_short(wd))
-                .size(text::CAPTION)
-                .color(fg),
-        )
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(radius::SM))
-        .min_size(vec2(DAY_BTN_W, DAY_BTN_H));
+        let (fill, fg, stroke) = day_chip_look(p, on, off);
+        let mut label = RichText::new(i18n::weekday_short(wd))
+            .size(text::CAPTION)
+            .color(fg);
+        if on {
+            label = label.strong();
+        }
+        let btn = egui::Button::new(label)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(radius::MD))
+            .min_size(vec2(DAY_BTN_W, DAY_BTN_H));
         let day_name = i18n::weekday_full(wd);
         let resp = ui.add(btn).on_hover_text(day_name);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, day_name));
-        theme::paint_focus_ring(ui, &resp, radius::SM);
+        theme::paint_focus_ring(ui, &resp, radius::MD);
         if resp.clicked() {
             row.days[day_i] = !row.days[day_i];
         }
@@ -444,14 +510,15 @@ enum RowAction {
 fn flag_invalid(ui: &egui::Ui, resp: &egui::Response) {
     ui.painter().rect_stroke(
         resp.rect,
-        CornerRadius::same(radius::SM),
+        CornerRadius::same(radius::MD),
         Stroke::new(1.0, theme::palette().danger),
         egui::StrokeKind::Inside,
     );
 }
 
-/// One schedule: switch, time, preset, run-now and remove on the first line; weekday chips and
-/// any complaint on the following ones.
+/// One schedule, 32 px high on one line: switch, time, preset, weekdays, run now and remove. When
+/// the row is too narrow for that the weekday buttons drop to a second line inside the same card.
+/// Complaints follow below.
 #[allow(clippy::too_many_arguments)]
 fn schedule_row(
     ui: &mut egui::Ui,
@@ -469,17 +536,26 @@ fn schedule_row(
     } else {
         p.border
     };
+    let single = row_is_single_line(ui.available_width());
+    let pad_y = ((ROW_H - CONTROL_H) / 2.0 - 1.0).max(0.0) as i8;
     egui::Frame::new()
         .fill(p.bg_card)
         .stroke(Stroke::new(1.0, border))
         .corner_radius(CornerRadius::same(radius::LG))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+        .inner_margin(egui::Margin::symmetric(ROW_PAD_X as i8, pad_y))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_min_height(row_height(!single) - 2.0 * (f32::from(pad_y) + 1.0));
             if !row.enabled {
                 ui.set_opacity(OFF_ROW_OPACITY);
             }
-            let wide = ui.available_width() >= WIDE_ROW_W;
+            // Lines are placed by hand below, and every control on the first line is 28 high.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().interact_size.y = CONTROL_H;
+            // The theme's tall button padding would push the number field past 28.
+            ui.spacing_mut().button_padding.y = 3.0;
+            // At this opacity muted text falls under 4.5:1, so a switched-off row uses `text`.
+            let sub_fg = if row.enabled { p.text_muted } else { p.text };
             let time_ok = row.parsed_time().is_some();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::SM;
@@ -490,9 +566,10 @@ fn schedule_row(
                 let edit = ui
                     .add(
                         egui::TextEdit::singleline(&mut row.time_text)
-                            .font(egui::FontId::monospace(text::BODY))
+                            .font(egui::FontId::monospace(text::BODY_SM))
                             .hint_text("07:00")
-                            .desired_width(56.0),
+                            .desired_width(TIME_W)
+                            .min_size(vec2(TIME_W, CONTROL_H)),
                     )
                     .on_hover_text(i18n::t(Key::PresetScheduleTime));
                 if idx == 0 {
@@ -501,8 +578,6 @@ fn schedule_row(
                 if !time_ok {
                     flag_invalid(ui, &edit);
                 }
-
-                icons::glyph(ui, Icon::ChevronRight, 14.0, p.text_faint);
 
                 // Wider than the valid range on purpose: an out-of-range number stays visible and
                 // is flagged below instead of being clamped silently.
@@ -519,19 +594,24 @@ fn schedule_row(
                 }
 
                 let target = run_now_target(presets, row);
-                let run_w = if wide { 96.0 } else { ICON_BTN };
                 let name = preset_ok
                     .then(|| preset_name(presets, names, row.preset))
                     .flatten();
+                // What the buttons on the right need, so the name takes the rest.
+                let trailing = 2.0 * ICON_BTN
+                    + if single {
+                        days_w() + 2.0 * space::SM
+                    } else {
+                        space::SM
+                    };
                 if let Some(name) = name {
-                    let max_w =
-                        (ui.available_width() - run_w - ICON_BTN - 2.0 * space::SM).max(0.0);
+                    let max_w = (ui.available_width() - trailing - space::SM).max(0.0);
                     if max_w > 16.0 {
                         ui.scope(|ui| {
                             ui.set_max_width(max_w);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(name).size(text::CAPTION).color(p.text_muted),
+                                    RichText::new(name).size(text::CAPTION).color(sub_fg),
                                 )
                                 .truncate(),
                             );
@@ -540,7 +620,7 @@ fn schedule_row(
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
+                    ui.spacing_mut().item_spacing.x = space::SM;
                     let remove = icons::button_sized(
                         ui,
                         Icon::Trash,
@@ -552,38 +632,34 @@ fn schedule_row(
                     if remove.clicked() {
                         action = Some(RowAction::Remove);
                     }
-                    let run_label = i18n::t(Key::PresetScheduleRunNow);
-                    let run = if wide {
-                        theme::icon_text_button(
-                            ui,
-                            ButtonKind::Ghost,
-                            Some(Icon::Play),
-                            run_label,
-                            true,
-                            target.is_some(),
-                        )
-                    } else {
-                        icons::button_sized(
-                            ui,
-                            Icon::Play,
-                            run_label,
-                            target.is_some(),
-                            false,
-                            ICON_BTN,
-                        )
-                    };
+                    let run = icons::button_sized(
+                        ui,
+                        Icon::Play,
+                        i18n::t(Key::PresetScheduleRunNow),
+                        target.is_some(),
+                        false,
+                        ICON_BTN,
+                    );
                     if run.clicked()
                         && let Some(id) = target
                     {
                         action = Some(RowAction::RunNow(id));
                     }
+                    if single {
+                        ui.horizontal(|ui| day_chips(ui, row));
+                    }
                 });
             });
 
-            ui.add_space(space::XS);
-            // Wrapped so the seven chips drop to a second line instead of sticking out of the
-            // card when the dialog is at its narrowest.
-            ui.horizontal_wrapped(|ui| day_chips(ui, row));
+            if !single {
+                // 32 + 4 + 24 + 4: the card's own padding supplies the rest of the first 32.
+                ui.add_space(6.0);
+                ui.scope(|ui| {
+                    ui.spacing_mut().interact_size.y = DAY_BTN_H;
+                    ui.horizontal(|ui| day_chips(ui, row));
+                });
+                ui.add_space(2.0);
+            }
 
             let complaints = [
                 (!time_ok, Key::PresetScheduleInvalidTime),
@@ -694,6 +770,7 @@ fn editor_pane(
     } else {
         let shadowed = shadowed_days(&mem.rows);
         let mut remove_idx = None;
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
         for (idx, row) in mem.rows.iter_mut().enumerate() {
             let acted = ui
                 .push_id(("preset_schedule_row", idx), |ui| {
@@ -715,11 +792,11 @@ fn editor_pane(
                 }
                 None => {}
             }
-            ui.add_space(space::SM);
         }
         if let Some(i) = remove_idx {
             mem.remove_row(i);
         }
+        ui.add_space(space::SM - ROW_GAP);
     }
 
     ui.horizontal_wrapped(|ui| {
@@ -1104,6 +1181,101 @@ mod tests {
             out = show_footer(ui, id, mem, body.inner);
         });
         (used, out)
+    }
+
+    /// Height a row takes when drawn `w` wide, with the editor row `idx` of `mem`.
+    fn drawn_row_height(
+        ctx: &egui::Context,
+        state: &AppState,
+        mem: &mut ScheduleEditorState,
+        w: f32,
+        with_name: bool,
+    ) -> f32 {
+        let presets = presets();
+        let names = BTreeMap::new();
+        let mut h = 0.0_f32;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(w + 40.0, 300.0))),
+            ..Default::default()
+        };
+        let _ = state;
+        theme::run_headless(ctx, input, |ui| {
+            let mut focus = false;
+            let shown = ui.scope(|ui| {
+                ui.set_width(w);
+                schedule_row(
+                    ui,
+                    1,
+                    &mut mem.rows[0],
+                    &mut focus,
+                    None,
+                    with_name.then_some(presets.as_slice()),
+                    with_name.then_some(&names),
+                )
+            });
+            h = shown.response.rect.height();
+        });
+        h
+    }
+
+    #[test]
+    fn the_row_sizes_follow_the_blueprint() {
+        assert_eq!(ROW_H, 32.0);
+        assert_eq!(ROW_H + ROW_GAP, 36.0, "rows sit 36 px apart");
+        assert_eq!(row_height(false), 32.0);
+        assert_eq!(
+            row_height(true),
+            64.0,
+            "32 + 4 + 24 + 4 when the weekdays wrap"
+        );
+        assert_eq!((DAY_BTN_W, DAY_BTN_H), (24.0, 24.0));
+        assert_eq!(days_w(), 180.0, "seven 24 px buttons with 2 px gaps");
+        assert_eq!((CAMERA_ROW_H, THUMB_W, THUMB_H), (40.0, 40.0, 24.0));
+        assert_eq!(CAMERA_GAP, 6.0);
+        // What a one-line row holds has to fit where it is chosen.
+        assert!(
+            single_line_min_w() <= WIDE_ROW_W,
+            "a one-line row needs {} px",
+            single_line_min_w()
+        );
+        assert!(row_is_single_line(WIDE_ROW_W));
+        assert!(!row_is_single_line(WIDE_ROW_W - 1.0));
+    }
+
+    #[test]
+    fn a_drawn_row_is_32_high_on_one_line_and_64_when_the_days_wrap() {
+        let (state, a, _) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        mem.add_row();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for with_name in [false, true] {
+            let wide = drawn_row_height(&ctx, &state, &mut mem, 600.0, with_name);
+            assert!((wide - 32.0).abs() < 0.5, "wide row is {wide} high");
+            let narrow = drawn_row_height(&ctx, &state, &mut mem, 400.0, with_name);
+            assert!((narrow - 64.0).abs() < 0.5, "narrow row is {narrow} high");
+        }
+        // A switched-off row keeps its layout.
+        mem.rows[0].enabled = false;
+        let off = drawn_row_height(&ctx, &state, &mut mem, 600.0, true);
+        assert!((off - 32.0).abs() < 0.5, "off row is {off} high");
+    }
+
+    #[test]
+    fn weekday_buttons_use_full_text_when_the_row_is_off() {
+        let p = &theme::DARK;
+        let (fill, fg, stroke) = day_chip_look(p, true, false);
+        assert_eq!((fill, fg), (p.accent_fill, p.on_accent));
+        assert_eq!(stroke, Stroke::NONE);
+        let (fill, fg, stroke) = day_chip_look(p, false, false);
+        assert_eq!((fill, fg), (p.transparent, p.text_muted));
+        assert_eq!(stroke, Stroke::new(1.0, p.border_strong));
+        // At 0.62 opacity muted text is too faint, so an off row draws its letters in `text`.
+        assert_eq!(day_chip_look(p, false, true).1, p.text);
+        assert_eq!(
+            day_chip_look(&theme::LIGHT, false, true).1,
+            theme::LIGHT.text
+        );
     }
 
     #[test]

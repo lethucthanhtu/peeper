@@ -251,7 +251,8 @@ impl ImportState {
 
 fn open(mem: &mut ImportState, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
     mem.opened = true;
-    mem.previous = read_import_done(dialogs.data_dir).map(|d| d.imported_at);
+    mem.previous =
+        read_import_done(dialogs.data_dir).map(|d| i18n::format_local_datetime(&d.imported_at));
     let loaded = load_studio(&studio_roots());
     if let Loaded::Ready { result, .. } = &loaded {
         mem.ips = vec![String::new(); result.cameras.len()];
@@ -484,6 +485,28 @@ fn muted(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// Whether the typed address is text that is not an IP address. An empty box is not invalid, it
+/// is just not filled in yet.
+fn ip_is_invalid(typed: &str) -> bool {
+    let t = typed.trim();
+    !t.is_empty() && t.parse::<IpAddr>().is_err()
+}
+
+/// The title of a camera row: its name, or its serial when it has no name.
+fn camera_title(cam: &ImportedCamera) -> &str {
+    match cam.name.trim() {
+        "" => cam.serial.trim(),
+        n => n,
+    }
+}
+
+/// Whether a camera row prints its serial under the title. A camera with no name (or one named
+/// like its serial) is titled by the serial already, so printing it again would show it twice.
+fn shows_serial(cam: &ImportedCamera) -> bool {
+    let serial = cam.serial.trim();
+    !serial.is_empty() && !camera_title(cam).eq_ignore_ascii_case(serial)
+}
+
 /// Width of the address box of a camera row.
 const IP_FIELD_W: f32 = 140.0;
 
@@ -503,18 +526,20 @@ fn camera_row(
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(
-                RichText::new(&cam.name)
+                RichText::new(camera_title(cam))
                     .font(theme::font(theme::text::BODY_SM))
                     .color(p.text),
             );
-            ui.label(
-                RichText::new(&cam.serial)
-                    .font(egui::FontId::new(
-                        theme::text::CAPTION,
-                        egui::FontFamily::Monospace,
-                    ))
-                    .color(p.text_muted),
-            );
+            if shows_serial(cam) {
+                ui.label(
+                    RichText::new(&cam.serial)
+                        .font(egui::FontId::new(
+                            theme::text::CAPTION,
+                            egui::FontFamily::Monospace,
+                        ))
+                        .color(p.text_muted),
+                );
+            }
         });
         match (found, typed) {
             (Some(ip), _) => {
@@ -530,20 +555,43 @@ fn camera_row(
                     .on_hover_text(i18n::t(Key::ImportIpFoundTip));
             }
             (None, Some(buf)) => {
-                let invalid = !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
+                let invalid = ip_is_invalid(buf);
                 ui.add_space((ui.available_width() - IP_FIELD_W).max(space::MD));
-                let mut edit = egui::TextEdit::singleline(buf)
-                    .hint_text(i18n::t(Key::ImportColIp))
-                    .desired_width(IP_FIELD_W);
-                if invalid {
-                    edit = edit.text_color(p.danger);
-                }
-                let resp = ui.add(edit);
-                theme::focus_if(ui, &resp, std::mem::take(focus_first));
-                field_enter |= theme::text_edit_enter(ui, &resp);
-                if invalid {
-                    resp.on_hover_text(i18n::t(Key::ImportIpInvalid));
-                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.set_width(IP_FIELD_W);
+                    // A label that stays while typing (the hint text disappears).
+                    let label = i18n::t(Key::ImportIpLabel);
+                    ui.label(
+                        RichText::new(label)
+                            .font(theme::font(theme::text::CAPTION))
+                            .color(p.text_muted),
+                    );
+                    let mut edit = egui::TextEdit::singleline(buf)
+                        .hint_text(i18n::t(Key::ImportColIp))
+                        .desired_width(IP_FIELD_W);
+                    if invalid {
+                        edit = edit.text_color(p.danger);
+                    }
+                    let resp = ui.add(edit);
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, label)
+                    });
+                    theme::focus_if(ui, &resp, std::mem::take(focus_first));
+                    field_enter |= theme::text_edit_enter(ui, &resp);
+                    if invalid {
+                        // Not colour alone: an icon and the words.
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::XS;
+                            super::icons::glyph(ui, Icon::Warning, 12.0, p.danger);
+                            ui.label(
+                                RichText::new(i18n::t(Key::ImportIpInvalid))
+                                    .font(theme::font(theme::text::CAPTION))
+                                    .color(p.danger),
+                            );
+                        });
+                    }
+                });
             }
             (None, None) => {
                 ui.add_space((ui.available_width() - 12.0).max(space::MD));
@@ -779,6 +827,32 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn the_serial_is_printed_once() {
+        assert!(shows_serial(&cam("Cổng trước", "FAKESN0001")));
+        assert!(
+            !shows_serial(&cam("", "FAKESN0001")),
+            "no name: the title is the serial"
+        );
+        assert!(
+            !shows_serial(&cam("  fakesn0001 ", "FAKESN0001")),
+            "named like its serial"
+        );
+        assert!(!shows_serial(&cam("Sân sau", " ")), "nothing to print");
+        assert_eq!(camera_title(&cam("", " SN9 ")), "SN9");
+        assert_eq!(camera_title(&cam(" Sân sau ", "SN9")), "Sân sau");
+    }
+
+    #[test]
+    fn an_address_is_invalid_only_when_typed_and_not_an_ip() {
+        assert!(!ip_is_invalid(""));
+        assert!(!ip_is_invalid("   "));
+        assert!(!ip_is_invalid(" 192.168.1.50 "));
+        assert!(!ip_is_invalid("fe80::1"));
+        assert!(ip_is_invalid("192.168.1"));
+        assert!(ip_is_invalid("camera.local"));
     }
 
     #[test]

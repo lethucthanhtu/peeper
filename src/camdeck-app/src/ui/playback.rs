@@ -755,7 +755,7 @@ fn video_area(
     }
 
     let painter = ui.painter_at(rect);
-    let r = egui::CornerRadius::same(radius::SM);
+    let r = egui::CornerRadius::same(radius::MD);
     painter.rect_filled(rect, r, color::BG_TILE);
 
     let texture = mem
@@ -958,7 +958,7 @@ fn paused_badge(painter: &egui::Painter, rect: Rect, picture: bool) {
         rect.min + egui::vec2(space::SM, space::SM),
         galley.size() + 2.0 * pad,
     );
-    painter.rect_filled(badge, egui::CornerRadius::same(radius::SM), color::SCRIM);
+    painter.rect_filled(badge, egui::CornerRadius::same(radius::MD), color::SCRIM);
     painter.galley(badge.min + pad, galley, fg);
 }
 
@@ -980,7 +980,7 @@ fn state_card(
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
     if spec.dim {
-        painter.rect_filled(rect, egui::CornerRadius::same(radius::SM), color::SCRIM);
+        painter.rect_filled(rect, egui::CornerRadius::same(radius::MD), color::SCRIM);
     }
     let width = (rect.width() - 2.0 * space::LG).clamp(160.0, 420.0);
     let area = Rect::from_center_size(rect.center(), egui::vec2(width, rect.height().min(240.0)));
@@ -1476,7 +1476,7 @@ fn speed_chips(ui: &mut egui::Ui, enabled: bool, compact: bool) {
         let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
             .fill(bg)
             .stroke(Stroke::NONE)
-            .corner_radius(radius::SM)
+            .corner_radius(radius::MD)
             .min_size(egui::vec2(0.0, CHIP_H));
         ui.add_enabled(enabled, btn)
             .on_disabled_hover_text(i18n::playback_speed_unsupported());
@@ -1511,10 +1511,10 @@ fn segment_chips(ui: &mut egui::Ui, pb: &PlaybackState, msgs: &mut Vec<Msg>) {
                         } else {
                             Stroke::NONE
                         })
-                        .corner_radius(radius::SM)
+                        .corner_radius(radius::MD)
                         .min_size(egui::vec2(0.0, CHIP_H));
                     let chip_resp = ui.add(btn);
-                    theme::paint_focus_ring(ui, &chip_resp, radius::SM);
+                    theme::paint_focus_ring(ui, &chip_resp, radius::MD);
                     if chip_resp.clicked() {
                         msgs.push(Msg::PlaybackPlay {
                             from_unix: s,
@@ -1575,7 +1575,7 @@ fn event_chip(
     let label = format!("{} {time}", i18n::event_kind_label(kind));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
     if ui.is_rect_visible(rect) {
-        let r = egui::CornerRadius::same(radius::SM);
+        let r = egui::CornerRadius::same(radius::MD);
         let bg = if active {
             p.accent_soft
         } else if enabled && resp.hovered() {
@@ -1616,7 +1616,7 @@ fn event_chip(
             fg,
         );
     }
-    theme::paint_focus_ring(ui, &resp, radius::SM);
+    theme::paint_focus_ring(ui, &resp, radius::MD);
     resp.on_hover_text(label)
 }
 

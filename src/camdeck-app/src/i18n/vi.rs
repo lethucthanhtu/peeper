@@ -592,6 +592,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::BridgeDisconnect => "Ngắt",
         Key::BridgeSignOut => "Đăng xuất",
         Key::BridgeSignIn => "Đăng nhập",
+        Key::BridgeAddAccount => "Thêm tài khoản",
         Key::CloudOnline => "Trực tuyến",
         Key::CloudOffline => "Ngoại tuyến",
         Key::CloudHasPtz => "PTZ",
@@ -614,11 +615,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportColName => "Tên",
         Key::ImportColSerial => "Sê-ri",
         Key::ImportColIp => "IP",
+        Key::ImportIpLabel => "Địa chỉ IP",
         Key::ImportIpFoundTip => "Tự tìm thấy trên mạng",
         Key::ImportIpInvalid => "IP sai",
         Key::ImportScanning => "Đang quét…",
         Key::ImportScanFailed => "Quét mạng thất bại: {error}. Nhập IP thủ công.",
-        Key::ImportFoundDevices => "Tìm thấy {count} thiết bị",
+        Key::ImportFoundDevices => "Tìm thấy {count} trên mạng",
         Key::ImportDetails => "Chi tiết",
         Key::ImportCamerasHeading => "Camera sẽ nhập",
         Key::BridgesAccountsHeading => "Tài khoản",
@@ -714,6 +716,11 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::AreaHumanZone => "Vùng này dùng cho phát hiện người.",
         Key::AreaCells => "Đã đánh dấu {on} / {total} ô",
+        Key::AreaGridName => "Lưới vùng phát hiện",
+        Key::AreaGridCell => "Hàng {row}, cột {col}",
+        Key::AreaHelpKeys => {
+            "Bằng bàn phím: Tab tới hình, phím mũi tên di chuyển giữa các ô, Space đánh dấu hoặc bỏ đánh dấu ô, A đánh dấu tất cả."
+        }
         Key::AreaSelectAll => "Chọn tất cả",
         Key::AreaClear => "Xóa hết",
         Key::AreaLoading => "Đang đọc vùng từ camera…",

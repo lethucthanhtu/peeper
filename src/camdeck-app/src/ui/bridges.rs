@@ -81,6 +81,37 @@ pub fn cloud_row_state(serial: Option<&str>, in_grid: bool, lan: &[LanCamera]) -
     }
 }
 
+/// What the dialog can tell about an account's link to its bridge. There is no per-account flag
+/// in the UI state, so it comes from the bridge's state and whether the bridge lists cameras.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountLink {
+    /// The bridge is not running, so it cannot connect or disconnect anything.
+    BridgeDown,
+    /// The bridge runs and lists cameras: the account is connected.
+    Connected,
+    /// The bridge runs and lists none: the account is not connected (or has no cameras yet).
+    NotConnected,
+}
+
+pub fn account_link(bridge: Option<BridgeState>, lists_cameras: bool) -> AccountLink {
+    match bridge {
+        Some(BridgeState::Running) if lists_cameras => AccountLink::Connected,
+        Some(BridgeState::Running) => AccountLink::NotConnected,
+        _ => AccountLink::BridgeDown,
+    }
+}
+
+/// The actions an account offers, in button order: only the ones that make sense now. "Connect"
+/// is hidden for a connected account and "Disconnect" for one that is not; with the bridge down
+/// neither can work. "Sign out" is always there so an account can be removed.
+pub fn account_actions(link: AccountLink) -> Vec<AccountOp> {
+    match link {
+        AccountLink::BridgeDown => vec![AccountOp::Logout],
+        AccountLink::Connected => vec![AccountOp::Disconnect, AccountOp::Logout],
+        AccountLink::NotConnected => vec![AccountOp::Connect, AccountOp::Logout],
+    }
+}
+
 /// The camera that the cloud "Add" button adds: provider `bridge:<bridge>`, no host.
 fn cloud_camera(d: &CloudDeviceView) -> CameraConfig {
     CameraConfig::new(
@@ -474,6 +505,10 @@ fn bridge_row(
         }
 
         let accounts = cfg.map(|c| c.accounts.as_slice()).unwrap_or_default();
+        let link = account_link(
+            bridge_state,
+            cloud.devices.iter().any(|d| d.bridge_id == row.id),
+        );
         if !accounts.is_empty() {
             theme::settings_divider(ui);
             ui.add_space(space::SM);
@@ -496,23 +531,18 @@ fn bridge_row(
                     );
                     ui.add_space(space::XS);
                     ui.horizontal_wrapped(|ui| {
-                        for (kind, label, op) in [
-                            (
-                                ButtonKind::Secondary,
-                                i18n::t(i18n::Key::BridgeConnect),
-                                AccountOp::Connect,
-                            ),
-                            (
-                                ButtonKind::Secondary,
-                                i18n::t(i18n::Key::BridgeDisconnect),
-                                AccountOp::Disconnect,
-                            ),
-                            (
-                                ButtonKind::Danger,
-                                i18n::t(i18n::Key::BridgeSignOut),
-                                AccountOp::Logout,
-                            ),
-                        ] {
+                        for op in account_actions(link) {
+                            let (kind, label) = match op {
+                                AccountOp::Connect => {
+                                    (ButtonKind::Secondary, i18n::t(i18n::Key::BridgeConnect))
+                                }
+                                AccountOp::Disconnect => {
+                                    (ButtonKind::Secondary, i18n::t(i18n::Key::BridgeDisconnect))
+                                }
+                                AccountOp::Logout => {
+                                    (ButtonKind::Danger, i18n::t(i18n::Key::BridgeSignOut))
+                                }
+                            };
                             if theme::add_button(ui, kind, label, true).clicked() {
                                 msgs.push(Msg::BridgeAccount(
                                     row.id.clone(),
@@ -527,16 +557,20 @@ fn bridge_row(
             }
         }
 
-        cloud_devices(ui, state, cloud, &row.id, &mut msgs);
-
         if row.login.has_accounts() {
             theme::settings_divider(ui);
             ui.add_space(space::SM);
+            // With accounts listed this adds another one, so it is not a second "Connect".
+            let label = if accounts.is_empty() {
+                i18n::t(i18n::Key::BridgeSignIn)
+            } else {
+                i18n::t(i18n::Key::BridgeAddAccount)
+            };
             if theme::icon_text_button(
                 ui,
                 ButtonKind::Secondary,
                 Some(Icon::Plus),
-                i18n::t(i18n::Key::BridgeSignIn),
+                label,
                 true,
                 true,
             )
@@ -554,6 +588,8 @@ fn bridge_row(
                 &mut msgs,
             );
         }
+
+        cloud_devices(ui, state, cloud, &row.id, &mut msgs);
         ui.add_space(space::SM);
     });
     msgs
@@ -788,6 +824,46 @@ mod tests {
             label: label.into(),
             kind,
             image: None,
+        }
+    }
+
+    #[test]
+    fn an_account_offers_only_the_actions_that_apply() {
+        use AccountOp::{Connect, Disconnect, Logout};
+        let up = Some(BridgeState::Running);
+        assert_eq!(account_link(up, true), AccountLink::Connected);
+        assert_eq!(account_link(up, false), AccountLink::NotConnected);
+        for down in [
+            None,
+            Some(BridgeState::Starting),
+            Some(BridgeState::Crashed),
+            Some(BridgeState::Incompatible),
+            Some(BridgeState::Disabled),
+            Some(BridgeState::Backoff(Duration::from_secs(4))),
+        ] {
+            // Cameras listed earlier do not make a dead bridge connected.
+            assert_eq!(account_link(down, true), AccountLink::BridgeDown);
+        }
+        assert_eq!(
+            account_actions(AccountLink::Connected),
+            [Disconnect, Logout]
+        );
+        assert_eq!(
+            account_actions(AccountLink::NotConnected),
+            [Connect, Logout]
+        );
+        assert_eq!(account_actions(AccountLink::BridgeDown), [Logout]);
+        for link in [
+            AccountLink::Connected,
+            AccountLink::NotConnected,
+            AccountLink::BridgeDown,
+        ] {
+            let ops = account_actions(link);
+            assert_eq!(ops.last(), Some(&Logout), "sign out is always last");
+            assert!(
+                !(ops.contains(&Connect) && ops.contains(&Disconnect)),
+                "never both Connect and Disconnect"
+            );
         }
     }
 

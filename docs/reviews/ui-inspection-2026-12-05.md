@@ -141,3 +141,27 @@ P2
 16. Duplicate Eco and search affordances; Ctrl K keycap twice (`mod.rs:799,827`, `shell.rs:554-559`).
 17. Detection grid lines under 3:1 (`detection_area.rs:93-108`).
 18. Update the stale token tables in `ui-redesign.md` and `popups.md`; add PRODUCT.md and DESIGN.md.
+
+## Follow-ups after the UI pass (branch lane/ui3)
+
+Done in `lane/ui3`: items 3 to 11 and 17 of the list above (tile grid and failed card, theme tokens, accounts, import, preset schedule, notification filter row, detection-area keyboard and accessible name, grid line contrast). Left open, with the reason:
+
+Accessibility
+- Popup windows and AccessKit (item 1): not fixable from the app. eframe 0.37 calls `init_accesskit` for the ROOT viewport only (`glow_integration.rs`, in the block after the repaint proxy is set up). Immediate viewports created in `render_immediate_viewport` get a window and an `egui_winit::State` but no AccessKit adapter, and there is no option or per-viewport switch. `Context::enable_accesskit` is global and only fills the tree; nothing delivers it for a popup. Options: wait for or send an upstream change, or draw the popups as an `egui::Area` or `Window` inside the root viewport. Do not hack the winit adapter. Still to check with Narrator on a build.
+- Detection-area editor: the picture now has a keyboard path and a name. A screen reader hears it as one check box (the cell under the cursor) with the grid name and totals; a user may expect a real grid of cells. A selected-cell outline (not only fill colour, 1.4.1) is still open.
+- Detection area has no Settings entry (item 13, mockup `dialogs.js:65`): Settings is global and has no camera picker, and the entry needs the per-camera `detection_area` offer. It is not a small change; the tile More menu remains the only entry.
+
+Not done
+- Fullscreen overlay bars and the PTZ pad (item 12, inspection item 10 of the blueprint).
+- About and Playback P2 items (14, 15), duplicate Eco and search affordances (16).
+- Stale token tables in `ui-redesign.md` and `popups.md`; PRODUCT.md and DESIGN.md (18).
+- Blueprint 9.1 items not applied: Settings margins and `section_heading`, status chip padding, `StatusTone::Idle`, `error_notice` padding, 3 px bar on the selected list row, default sizes of Settings, About and Detection area, tooltip and toast styling, `dialog_actions_with_focus` radius (`radius::MD` versus `radius::CONTROL`).
+- Notifications: no card type tint and no detection boxes on thumbnails. The blueprint does not specify a tint, so none was invented.
+
+Kept on purpose or deviating from the blueprint (decide before changing)
+- Caption bar stays at the top of the tile (blueprint: bottom); tile aspect is a fixed 16:9, not per stream.
+- Focus and selection rings stay inside the tile (blueprint: outside).
+- The cyan outline on a tile is the alarm border, by design.
+- Preset schedule: a row goes to one line at 520 px, not 480, because the run-now button is kept (icon only, no chevron). The camera row thumbnail is an icon tile, not a snapshot.
+- Accounts: link state is inferred from the bridge state and whether cloud devices are listed, so a connected account with no cameras shows Connect. Sign out needs the bridge up.
+- Import: the finding about escaped paths in the details was not reproduced and is untouched.
