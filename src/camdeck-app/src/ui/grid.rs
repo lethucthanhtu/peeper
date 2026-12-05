@@ -240,7 +240,7 @@ pub(crate) fn background(
             && !hidden.contains(&cam.id);
         mem.set_visible(tiles, &cam.id, keep);
         if keep && let Some(f) = tiles.take_frame(&cam.id) {
-            mem.detect.offer(cfg, &cam.id, f);
+            mem.detect.offer(cfg, state.settings.eco, &cam.id, f);
         }
     }
     mem.detect.poll(state)
@@ -433,7 +433,8 @@ pub fn show_with(
             if let Err(e) = mem.textures.upload(gl, frame, &id, &f) {
                 tracing::debug!(device = %id.as_str(), "frame upload skipped: {e}");
             }
-            mem.detect.offer(&state.settings.detection, &id, f);
+            mem.detect
+                .offer(&state.settings.detection, state.settings.eco, &id, f);
         }
         let size = physical_size(rect, ppp);
         if mem.targets.get(&id) != Some(&size) {

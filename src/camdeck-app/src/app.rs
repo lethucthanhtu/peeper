@@ -51,6 +51,8 @@ pub struct CamDeckApp {
     shell: Option<Guard>,
     exe_dir: PathBuf,
     phase: Phase,
+    /// When Eco trims the working set (ADR-0034).
+    trimmer: eco::Trimmer,
     /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
 }
@@ -77,6 +79,7 @@ impl CamDeckApp {
             shell,
             exe_dir,
             phase: Phase::Skeleton,
+            trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
         }
         .with_mcp_gates()
@@ -222,26 +225,45 @@ fn toast_activation(launch: String) -> Msg {
     }
 }
 
+impl CamDeckApp {
+    /// Eco gives cold pages back to Windows after startup and while the window is away.
+    fn trim_when_due(&mut self, window: eco::Window) {
+        let eco = self.state.settings.eco;
+        if self
+            .trimmer
+            .due(std::time::Instant::now(), eco, window.away())
+        {
+            // The call can take tens of milliseconds on a large working set: not on the UI thread.
+            let spawned = std::thread::Builder::new()
+                .name("eco-trim".into())
+                .spawn(|| {
+                    let ok = eco::trim_working_set();
+                    tracing::debug!(ok, "eco trimmed the working set");
+                });
+            if let Err(e) = spawned {
+                tracing::debug!("eco trim thread did not start: {e}");
+            }
+        }
+    }
+}
+
 impl eframe::App for CamDeckApp {
     /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (for
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.phase == Phase::Running {
+            let window = eco::Window::read(ctx);
             // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
-            self.dispatch(vec![Msg::WindowAway(eco::Window::read(ctx).away())]);
+            self.dispatch(vec![Msg::WindowAway(window.away())]);
             self.serve_agents();
             let incoming = self.incoming();
             self.dispatch(incoming);
             // Eco with the window hidden: `ui` does not run, so the streams and the detector
             // feed are managed here.
-            let msgs = ui::grid::background(
-                &self.state,
-                &self.rt.tiles,
-                &mut self.ui.grid,
-                eco::Window::read(ctx),
-            );
+            let msgs = ui::grid::background(&self.state, &self.rt.tiles, &mut self.ui.grid, window);
             self.dispatch(msgs);
+            self.trim_when_due(window);
         }
     }
 

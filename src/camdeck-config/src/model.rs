@@ -237,6 +237,17 @@ impl DetectionConfig {
         std::borrow::Cow::Owned(capped)
     }
 
+    /// The device the model really loads on. Auto means the CPU while `eco` is on: the Windows ML
+    /// engine costs about 300 MB of working set on top of the CPU model (ADR-0034), and the Saver
+    /// speed Eco caps detection at leaves the CPU plenty of time. A device the user picked on
+    /// purpose (Gpu or Cpu) is kept. The saved config is never changed.
+    pub fn device_for(&self, eco: bool) -> DetectDevice {
+        match self.device {
+            DetectDevice::Auto if eco => DetectDevice::Cpu,
+            device => device,
+        }
+    }
+
     /// The settings for one camera; off when none are saved.
     pub fn camera(&self, id: &DeviceId) -> CameraDetection {
         self.cameras.get(id.as_str()).copied().unwrap_or_default()
@@ -1051,6 +1062,20 @@ host = "192.0.2.10"
         assert_eq!((e.fps, e.budget_fps), (1.0, 8.0));
         d.budget_fps = 4.0;
         assert!(matches!(d.effective(true), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn eco_turns_auto_detection_into_the_cpu_and_keeps_a_chosen_device() {
+        let mut d = DetectionConfig::default();
+        assert_eq!(d.device, DetectDevice::Auto);
+        assert_eq!(d.device_for(false), DetectDevice::Auto);
+        assert_eq!(d.device_for(true), DetectDevice::Cpu);
+        d.device = DetectDevice::Gpu;
+        assert_eq!(d.device_for(true), DetectDevice::Gpu, "an explicit choice");
+        assert_eq!(d.device_for(false), DetectDevice::Gpu);
+        d.device = DetectDevice::Cpu;
+        assert_eq!(d.device_for(true), DetectDevice::Cpu);
+        assert_eq!(d.device_for(false), DetectDevice::Cpu);
     }
 
     #[test]

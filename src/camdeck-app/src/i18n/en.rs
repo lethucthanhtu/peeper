@@ -332,7 +332,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectEnable => "Detect people, vehicles and motion on this computer",
         Key::DetectDevice => "Detection device",
         Key::DetectDeviceNote => {
-            "Auto uses the graphics card when it works and the processor otherwise."
+            "Auto uses the graphics card when it works and the processor otherwise. Eco mode runs Auto on the processor to save memory."
         }
         Key::DetectDeviceAuto => "Auto",
         Key::DetectDeviceGpu => "GPU",
@@ -347,6 +347,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectBackendGpu => "GPU (DirectML)",
         Key::DetectBackendCpu => "CPU",
         Key::DetectBackendCpuFallback => "CPU (GPU unavailable)",
+        Key::DetectBackendCpuEco => "CPU (Eco)",
         Key::DetectStatusDevice => "Device:",
         Key::DetectMaxCameras => "Cameras at once",
         Key::DetectSensitivity => "Motion sensitivity",
