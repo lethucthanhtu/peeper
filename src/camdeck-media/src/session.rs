@@ -19,9 +19,7 @@ pub const HEALTHY_RESET: Duration = Duration::from_secs(60);
 pub const REFRESH_LEAD: Duration = Duration::from_secs(30);
 /// A make-before-break refresh that shows no first frame within this time is abandoned.
 pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
-/// Hidden-tile pause threshold.
 pub const HIDDEN_PAUSE: Duration = Duration::from_secs(10);
-/// Retry interval while the secret store is unavailable.
 pub const SECRET_RETRY: Duration = Duration::from_secs(60);
 /// Consecutive invalid-data decode errors before the Image Encryption hint.
 pub const INVALID_DATA_HINT: u32 = 5;

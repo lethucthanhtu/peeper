@@ -15,37 +15,21 @@ pub const RETRY_STEPS: [Duration; 5] = [
 /// Jitter of [`Backoff::retry`]: ±20 %, so tiles that failed together do not retry together.
 pub const RETRY_JITTER: f64 = 0.2;
 
-#[derive(Clone, Debug)]
-enum Schedule {
-    /// `initial`, doubling per attempt, capped at `max`.
-    Doubling { initial: Duration, max: Duration },
-    /// Fixed steps; the last one repeats.
-    Steps(&'static [Duration]),
-}
-
-/// Reconnect backoff, jittered by up to `±jitter` (a fraction; 0.2 = ±20 %). Either doubles
-/// from `initial` up to `max` ([`Backoff::new`]) or walks fixed steps ([`Backoff::stepped`]).
+/// Reconnect backoff, jittered by up to `±jitter` (a fraction; 0.2 = ±20 %). Walks fixed steps
+/// ([`Backoff::stepped`]); [`Backoff::retry`] is the shared schedule.
 #[derive(Clone, Debug)]
 pub struct Backoff {
-    schedule: Schedule,
+    steps: &'static [Duration],
     jitter: f64,
     attempt: u32,
 }
 
 impl Backoff {
-    pub fn new(initial: Duration, max: Duration, jitter: f64) -> Self {
-        Self {
-            schedule: Schedule::Doubling { initial, max },
-            jitter: jitter.clamp(0.0, 1.0),
-            attempt: 0,
-        }
-    }
-
     /// Walks `steps` one per attempt and repeats the last step forever. An empty list means
     /// no delay.
     pub fn stepped(steps: &'static [Duration], jitter: f64) -> Self {
         Self {
-            schedule: Schedule::Steps(steps),
+            steps,
             jitter: jitter.clamp(0.0, 1.0),
             attempt: 0,
         }
@@ -59,16 +43,8 @@ impl Backoff {
     /// Delay before the next attempt. `unit_random` in `0.0..=1.0` maps linearly to
     /// `-jitter..=+jitter`; 0.5 means no jitter. Callers pass [`rand_unit`]; tests pass constants.
     pub fn next_delay(&mut self, unit_random: f64) -> Duration {
-        let base = match &self.schedule {
-            Schedule::Doubling { initial, max } => {
-                let factor = 2u32.checked_pow(self.attempt).unwrap_or(u32::MAX);
-                initial.checked_mul(factor).unwrap_or(*max).min(*max)
-            }
-            Schedule::Steps(steps) => {
-                let i = (self.attempt as usize).min(steps.len().saturating_sub(1));
-                steps.get(i).copied().unwrap_or_default()
-            }
-        };
+        let i = (self.attempt as usize).min(self.steps.len().saturating_sub(1));
+        let base = self.steps.get(i).copied().unwrap_or_default();
         self.attempt = self.attempt.saturating_add(1);
         let offset = self.jitter * (unit_random.clamp(0.0, 1.0) * 2.0 - 1.0);
         let nanos = (base.as_nanos() as f64 * (1.0 + offset)).round();
@@ -95,19 +71,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn backoff_doubles_caps_and_jitters() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(30), 0.2);
-        let d: Vec<_> = (0..7).map(|_| b.next_delay(0.5).as_secs()).collect();
-        assert_eq!(d, [1, 2, 4, 8, 16, 30, 30]); // 0.5 = no jitter
-        b.reset();
-        assert_eq!(b.next_delay(1.0), Duration::from_millis(1200));
-        assert_eq!(
-            Backoff::new(Duration::from_secs(1), Duration::from_secs(30), 0.2).next_delay(0.0),
-            Duration::from_millis(800)
-        );
-    }
-
-    #[test]
     fn retry_schedule_steps_then_repeats_the_last_step() {
         let mut b = Backoff::retry();
         let d: Vec<_> = (0..8).map(|_| b.next_delay(0.5).as_secs()).collect();
@@ -122,9 +85,9 @@ mod tests {
 
     #[test]
     fn attempt_counts_and_never_overflows() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(30), 0.0);
+        let mut b = Backoff::retry();
         for _ in 0..100 {
-            assert!(b.next_delay(0.5) <= Duration::from_secs(30));
+            assert!(b.next_delay(0.5) <= Duration::from_secs(60));
         }
         assert_eq!(b.attempt(), 100);
         b.reset();

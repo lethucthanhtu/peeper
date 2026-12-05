@@ -51,89 +51,9 @@ pub enum MediaError {
     EncryptionKey,
 }
 
-/// How a caller reacts to an error. `Error::retry_policy` is the only place that decides.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RetryPolicy {
-    Never,
-    AskUser,
-    Backoff,
-    After(Duration),
-    CallSite,
-}
-
-/// Retry interval while the secret store is unavailable (arch section 7.1).
-pub const SECRET_STORE_RETRY: Duration = Duration::from_secs(60);
-
-impl Error {
-    pub fn retry_policy(&self) -> RetryPolicy {
-        match self {
-            Error::NotSupported { .. } | Error::Incompatible { .. } | Error::Protocol(_) => {
-                RetryPolicy::Never
-            }
-            Error::Auth { user_action: true } => RetryPolicy::AskUser,
-            Error::Auth { user_action: false } => RetryPolicy::Never,
-            Error::Offline { .. }
-            | Error::Timeout
-            | Error::Media(_)
-            | Error::Io(_)
-            | Error::Internal(_) => RetryPolicy::Backoff,
-            Error::RateLimited { retry_after } => RetryPolicy::After(*retry_after),
-            Error::Vendor { .. } => RetryPolicy::CallSite,
-            Error::SecretStoreUnavailable(_) => RetryPolicy::After(SECRET_STORE_RETRY),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retry_policy_table() {
-        assert_eq!(
-            Error::Auth { user_action: true }.retry_policy(),
-            RetryPolicy::AskUser
-        );
-        assert_eq!(
-            Error::NotSupported {
-                capability: CapabilityKind::Ptz
-            }
-            .retry_policy(),
-            RetryPolicy::Never
-        );
-        assert_eq!(
-            Error::Offline { device: None }.retry_policy(),
-            RetryPolicy::Backoff
-        );
-        assert_eq!(
-            Error::RateLimited {
-                retry_after: Duration::from_secs(7)
-            }
-            .retry_policy(),
-            RetryPolicy::After(Duration::from_secs(7))
-        );
-        assert_eq!(
-            Error::Incompatible { supported: vec![] }.retry_policy(),
-            RetryPolicy::Never
-        );
-        assert_eq!(Error::Timeout.retry_policy(), RetryPolicy::Backoff);
-        assert_eq!(
-            Error::Vendor {
-                code: "E1".into(),
-                message: "busy".into()
-            }
-            .retry_policy(),
-            RetryPolicy::CallSite
-        );
-        assert_eq!(
-            Error::SecretStoreUnavailable("0x5".into()).retry_policy(),
-            RetryPolicy::After(SECRET_STORE_RETRY)
-        );
-        assert_eq!(
-            Error::Media(MediaError::InvalidData).retry_policy(),
-            RetryPolicy::Backoff
-        );
-    }
 
     #[test]
     fn display_never_contains_url_or_secret() {

@@ -1,7 +1,7 @@
 //! Config model (config.toml).
 //!
 //! No field holds a secret: secrets live only in Windows Credential Manager (arch §6.2).
-//! Unknown keys are tolerated (no `deny_unknown_fields`); [`crate::store`] reports them.
+//! Unknown keys are tolerated (no `deny_unknown_fields`).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
