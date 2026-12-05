@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-06
+
 ### Added
 - The detection area editor can also set the camera's own detection area to the preset's area each time the camera stops at that preset. It is off by default and turned on per camera; Peeper writes at most once every 30 seconds per camera and skips it while Tracking is on.
 
