@@ -2585,7 +2585,10 @@ mod tests {
             .map(|(_, r)| r)
             .collect();
         assert_eq!(caps.len(), 1, "one keycap: {caps:?}");
-        assert!(caps[0].center().y < size::TOOLBAR_H, "on the title bar pill");
+        assert!(
+            caps[0].center().y < size::TOOLBAR_H,
+            "on the title bar pill"
+        );
     }
 
     #[test]
@@ -2627,8 +2630,14 @@ mod tests {
     fn dialogs_open_at_the_blueprint_default_sizes() {
         let settings = dialog_spec(&Dialog::Settings);
         assert_eq!(settings.default_size, egui::vec2(940.0, 680.0));
-        assert!(settings.max_width >= settings.default_size.x, "940 fits the width range");
-        assert_eq!(dialog_spec(&Dialog::About).default_size, egui::vec2(440.0, 580.0));
+        assert!(
+            settings.max_width >= settings.default_size.x,
+            "940 fits the width range"
+        );
+        assert_eq!(
+            dialog_spec(&Dialog::About).default_size,
+            egui::vec2(440.0, 580.0)
+        );
     }
 
     #[test]
