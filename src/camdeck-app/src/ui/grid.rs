@@ -62,14 +62,12 @@ pub(super) fn cols(tiles: usize) -> usize {
     (1..=tiles).find(|c| c * c >= tiles).unwrap_or(1)
 }
 
-/// Width over height of a grid cell. Tiles hug the 16:9 picture, so no black strip is left
-/// under it; a camera with another aspect is letterboxed inside its tile (blueprint 5.1).
-pub(super) const TILE_ASPECT: f32 = 16.0 / 9.0;
-
 /// Screen rect of every drawn slot: the whole grid, or only the fullscreen slot.
 ///
-/// Cells are 16:9 and as large as fit `area`. The block is centred horizontally and sits at the
-/// top, so a window taller or wider than the grid never stretches a tile away from its picture.
+/// The cells split `area` evenly into columns x rows (a [`GAP`] between neighbours) and fill all
+/// of it, whatever the window's shape, so no empty strip is left at the bottom or the sides. A
+/// cell is not tied to an aspect: the picture is fitted inside it, centred, with black bars for
+/// the spare space (blueprint 5.1, [`super::zoom::fit`]).
 pub fn tile_rects(
     area: egui::Rect,
     grid: Grid,
@@ -81,17 +79,13 @@ pub fn tile_rects(
     }
     let cols = cols(n);
     let rows = n.div_ceil(cols);
-    let fit_w = ((area.width() - GAP * (cols as f32 - 1.0)) / cols as f32).max(0.0);
-    let fit_h = ((area.height() - GAP * (rows as f32 - 1.0)) / rows as f32).max(0.0);
-    let w = fit_w.min(fit_h * TILE_ASPECT);
-    let h = w / TILE_ASPECT;
-    let block_w = cols as f32 * w + GAP * (cols as f32 - 1.0);
-    let left = area.min.x + ((area.width() - block_w) / 2.0).max(0.0);
+    let w = ((area.width() - GAP * (cols as f32 - 1.0)) / cols as f32).max(0.0);
+    let h = ((area.height() - GAP * (rows as f32 - 1.0)) / rows as f32).max(0.0);
     (0..n)
         .map(|i| {
             let (r, c) = (i / cols, i % cols);
             let min = egui::pos2(
-                left + c as f32 * (w + GAP),
+                area.min.x + c as f32 * (w + GAP),
                 area.min.y + r as f32 * (h + GAP),
             );
             (i, egui::Rect::from_min_size(min, egui::vec2(w, h)))
@@ -99,6 +93,19 @@ pub fn tile_rects(
         .collect()
 }
 
+/// The part of a cell the picture covers: the frame (`frame` pixels wide and high) fitted inside
+/// `cell`, centred and keeping its aspect. Without a frame yet, or a placeholder one, the whole
+/// cell. This is the rect the overlays map picture coordinates through.
+pub fn picture_rect(cell: egui::Rect, frame: Option<(u32, u32)>) -> egui::Rect {
+    match frame {
+        Some((w, h)) if w > 1 && h > 1 => super::zoom::fit(cell, w, h),
+        _ => cell,
+    }
+}
+
+/// The size in physical pixels to ask a stream for: that of `rect`, which is the fitted picture
+/// (see [`picture_rect`]) so the stream choice follows the pixels actually shown, not the black
+/// bars around them.
 pub fn physical_size(rect: egui::Rect, pixels_per_point: f32) -> TileSize {
     let px = |v: f32| ((v * pixels_per_point).round().max(0.0) as u32).max(MIN_TARGET_PX);
     TileSize {
@@ -480,7 +487,11 @@ pub fn show_with(
             mem.detect
                 .offer_in(&state.settings.detection, state.settings.eco, &id, f, view);
         }
-        let size = physical_size(rect, ppp);
+        // The picture sits fitted inside the cell; the stream is sized to it, not to the bars.
+        let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
+        let picture = matches!(texture, Some((_, (w, h))) if w > 1 && h > 1);
+        let video_rect = picture.then(|| picture_rect(rect, texture.map(|(_, s)| s)));
+        let size = physical_size(video_rect.unwrap_or(rect), ppp);
         if mem.targets.get(&id) != Some(&size) {
             tiles.set_target(&id, size);
             mem.targets.insert(id.clone(), size);
@@ -501,11 +512,6 @@ pub fn show_with(
         );
         msgs.extend(mem.choosers.observe(&id, want, now));
 
-        let texture = mem.textures.get(&id).map(|t| (t.texture_id(), t.size()));
-        let picture = matches!(texture, Some((_, (w, h))) if w > 1 && h > 1);
-        let video_rect = texture
-            .filter(|_| picture)
-            .map(|(_, (w, h))| super::zoom::fit(rect, w, h));
         let has_card = state.maint.restarting(&id)
             || state.quick.privacy_on(&id)
             || view.as_ref().and_then(tile::overlay_for).is_some();
@@ -1259,39 +1265,116 @@ pub(crate) mod tests {
         assert!(r.max.y - pad >= p.top.max.y && r.max.y <= p.bottom.min.y);
     }
 
+    /// The union of the cells must be exactly `area`: nothing left over at any edge.
+    fn assert_fills(area: egui::Rect, cells: &[(usize, egui::Rect)]) {
+        let union = cells
+            .iter()
+            .fold(egui::Rect::NOTHING, |acc, (_, r)| acc.union(*r));
+        assert!(
+            (union.min - area.min).length() < 1e-3,
+            "{union:?} vs {area:?}"
+        );
+        assert!(
+            (union.max - area.max).length() < 1e-3,
+            "{union:?} vs {area:?}"
+        );
+    }
+
     #[test]
-    fn tile_rects_hug_a_16_9_picture_or_fill_the_fullscreen_slot() {
-        // Height-bound: the 604 px area allows 298 px high cells, so 16:9 of that is the width.
+    fn tile_rects_fill_a_wide_area_and_the_fullscreen_slot() {
         let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1204.0, 604.0));
         let r = tile_rects(area, Grid::G4, None);
         assert_eq!(r.len(), 4);
-        let h = (604.0 - GAP) / 2.0;
-        let w = h * TILE_ASPECT;
+        assert_fills(area, &r);
+        let (w, h) = ((1204.0 - GAP) / 2.0, (604.0 - GAP) / 2.0);
         for (_, rect) in &r {
-            assert!((rect.width() / rect.height() - TILE_ASPECT).abs() < 1e-3);
+            assert!((rect.width() - w).abs() < 1e-3 && (rect.height() - h).abs() < 1e-3);
         }
-        // Centred horizontally, top aligned, never wider than the area.
-        let block = 2.0 * w + GAP;
-        assert!((r[0].1.min.x - (1204.0 - block) / 2.0).abs() < 1e-3);
-        assert_eq!(r[0].1.min.y, 0.0);
+        assert_eq!(r[0].1.min, egui::pos2(0.0, 0.0));
+        assert!((r[1].1.min.x - (w + GAP)).abs() < 1e-3);
         assert!((r[3].1.min.y - (h + GAP)).abs() < 1e-3);
-        assert!(
-            r.iter()
-                .all(|(_, t)| t.max.x <= 1204.0 && t.max.y <= 604.0 + 1e-3)
-        );
         assert_eq!(tile_rects(area, Grid::G4, Some(1)), vec![(1, area)]);
     }
 
     #[test]
-    fn tile_rects_are_width_bound_in_a_tall_window() {
-        // 928 wide, tall window: three columns of (928 - 12) / 3 as in blueprint 5.1.
+    fn tile_rects_fill_a_tall_area_with_no_strip_at_the_bottom() {
+        // 928 wide, very tall window: three rows reach the bottom edge (the 0.5.0 bug left a strip).
         let area = egui::Rect::from_min_size(egui::pos2(10.0, 8.0), egui::vec2(928.0, 2000.0));
         let r = tile_rects(area, Grid::G9, None);
-        let w = (928.0 - 2.0 * GAP) / 3.0;
-        assert!((r[0].1.width() - w).abs() < 1e-3);
-        assert!((r[0].1.height() - w / TILE_ASPECT).abs() < 1e-3);
+        assert_eq!(r.len(), 9);
+        assert_fills(area, &r);
         assert_eq!(r[0].1.min, egui::pos2(10.0, 8.0));
+        assert!((r[0].1.width() - (928.0 - 2.0 * GAP) / 3.0).abs() < 1e-3);
+        assert!((r[0].1.height() - (2000.0 - 2.0 * GAP) / 3.0).abs() < 1e-3);
         assert!((r[1].1.min.x - r[0].1.max.x - GAP).abs() < 1e-3);
+        assert!((r[3].1.min.y - r[0].1.max.y - GAP).abs() < 1e-3);
+        assert!((r[8].1.max.y - area.max.y).abs() < 1e-3);
+    }
+
+    #[test]
+    fn tile_rects_of_a_collapsed_area_do_not_go_negative() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(4.0, 4.0));
+        for (_, rect) in tile_rects(area, Grid::G16, None) {
+            assert!(rect.width() >= 0.0 && rect.height() >= 0.0);
+        }
+    }
+
+    #[test]
+    fn the_picture_is_fitted_and_centred_in_its_cell() {
+        let cell = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(400.0, 600.0));
+        // 16:9 frame in a tall cell: full width, bars above and below, centred.
+        let p = picture_rect(cell, Some((1920, 1080)));
+        assert!((p.width() - 400.0).abs() < 1e-3);
+        assert!((p.width() / p.height() - 16.0 / 9.0).abs() < 1e-3);
+        assert!((p.center() - cell.center()).length() < 1e-3);
+        assert!(cell.contains_rect(p));
+        // The same frame in a wide cell: full height, bars at the sides.
+        let wide = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1000.0, 300.0));
+        let p = picture_rect(wide, Some((1920, 1080)));
+        assert!((p.height() - 300.0).abs() < 1e-3);
+        assert!((p.center() - wide.center()).length() < 1e-3);
+        // A 4:3 camera keeps its own shape.
+        let p = picture_rect(wide, Some((640, 480)));
+        assert!((p.width() / p.height() - 4.0 / 3.0).abs() < 1e-3);
+        // No frame yet, or the 1x1 placeholder: the whole cell.
+        assert_eq!(picture_rect(cell, None), cell);
+        assert_eq!(picture_rect(cell, Some((1, 1))), cell);
+    }
+
+    #[test]
+    fn overlays_map_through_the_picture_rect_not_the_cell() {
+        use super::super::zoom::{TileZoom, screen_to_video, video_to_screen};
+        let cell = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 600.0));
+        let pic = picture_rect(cell, Some((1920, 1080)));
+        let zoom = TileZoom::default();
+        // The picture's centre is the frame's centre, and its corners are the frame's corners.
+        let (cx, cy) = screen_to_video(pic.center(), pic, zoom).expect("centre is inside");
+        assert!((cx - 0.5).abs() < 1e-3 && (cy - 0.5).abs() < 1e-3);
+        let (x, y) = screen_to_video(pic.min + egui::vec2(0.5, 0.5), pic, zoom).expect("corner");
+        assert!(x < 0.01 && y < 0.01);
+        // A click on a black bar (inside the cell, outside the picture) hits nothing.
+        let bar = egui::pos2(cell.center().x, cell.min.y + 5.0);
+        assert!(cell.contains(bar) && !pic.contains(bar));
+        assert_eq!(screen_to_video(bar, pic, zoom), None);
+        // Mapping back lands on the picture, never on a bar.
+        let back = video_to_screen(0.0, 0.0, pic, zoom).expect("top left");
+        assert!((back - pic.min).length() < 1e-3);
+        // The detection box of the whole frame covers exactly the picture.
+        let full = super::super::detect_overlay::to_screen(
+            crate::detect::NormRect::new(0.0, 0.0, 1.0, 1.0),
+            pic,
+            zoom,
+        );
+        assert_eq!(full, Some(pic));
+    }
+
+    #[test]
+    fn the_stream_target_is_the_fitted_picture_size() {
+        // A 16:9 picture in a tall 400x600 cell is 400x225 points, not 400x600.
+        let cell = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 600.0));
+        let pic = picture_rect(cell, Some((1920, 1080)));
+        assert_eq!(physical_size(pic, 1.0), TileSize { w: 400, h: 225 });
+        assert_eq!(physical_size(cell, 1.0), TileSize { w: 400, h: 600 });
     }
 
     #[test]

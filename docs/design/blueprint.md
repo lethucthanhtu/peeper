@@ -273,8 +273,9 @@ All diagrams are at the reference window of 1280 x 760. Numbers are px. `|` and 
 ```
 
 Content width at the reference size: 1280 - 64 - 260 = 956, minus 28 padding = 928. Three columns
-give tiles of (928 - 12) / 3 = 305.3 wide. Tile aspect follows the stream (16:9 default) and is
-letterboxed inside `bg_tile`, never stretched. Selected tile: 3 px accent ring. Tile caption bar 30
+give tiles of (928 - 12) / 3 = 305.3 wide. The tiles split the whole content area evenly, so a
+taller or wider window stretches the tiles, not the picture: the picture keeps the stream's aspect
+(16:9 default), is centred and letterboxed or pillarboxed inside `bg_tile`, never stretched or cropped. Selected tile: 3 px accent ring. Tile caption bar 30
 at the bottom over a black alpha 140 scrim (white text, 12.5), chips 20 high (existing), recording
 badge 22 high. Collapsed sidebar: the list disappears and the content gains 260 px, nothing else moves.
 Fullscreen: rail, list and title bar hidden (code: `list: sidebar_open && !full`).

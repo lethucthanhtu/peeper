@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Camera tiles now fill the window when it is resized; the picture keeps its shape inside the tile.
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
