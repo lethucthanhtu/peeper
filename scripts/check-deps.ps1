@@ -46,7 +46,8 @@ foreach ($file in $sources) {
 $lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal')
 if ($lines | Where-Object { $_ -match '\bwgpu' }) { throw 'camdeck-app depends on wgpu' }
 
-# 4. TLS lives only in bridge crates (ADR-0012). The app's normal tree must have none.
+# 4. TLS lives only in the cloud bridges and camdeck-mobile, which embeds them (ADR-0012, ADR-0043).
+# The desktop app's normal tree must have none.
 $lines = Get-Tree @('-p', 'camdeck-app', '-e', 'normal', '--prefix', 'none')
 $tls = '^(rustls|ring|aws-lc|native-tls|openssl|hyper-rustls|tokio-rustls|rustls-platform-verifier|webpki)[ -]'
 $bad = $lines | Where-Object { $_ -match $tls } | Sort-Object -Unique

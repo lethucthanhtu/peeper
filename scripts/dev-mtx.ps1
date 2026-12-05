@@ -1,4 +1,4 @@
-# dev-mtx.ps1 - developer helper (Task 21 manual check): a local MediaMTX with looping
+# dev-mtx.ps1 - developer helper: a local MediaMTX with looping
 # publishers of the committed media fixtures, so CamDeck can show a grid of LAN cameras.
 #
 # Usage (Windows PowerShell 5.1 or pwsh 7):

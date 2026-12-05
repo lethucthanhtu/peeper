@@ -33,8 +33,7 @@ dbg_macro = "warn"
 todo = "warn"
 undocumented_unsafe_blocks = "warn"
 
-# Every dependency of every crate is declared here (Task 1), so later tasks never
-# edit a manifest or the lockfile. Crates opt into features locally.
+# Every dependency of every crate is declared here; crates opt into features locally.
 [workspace.dependencies]
 camdeck-core = { path = "src/camdeck-core" }
 camdeck-media = { path = "src/camdeck-media" }
@@ -65,12 +64,14 @@ gilrs = "0.11.2"
 # Local object detection (camdeck-app only): pure-Rust ONNX inference, no DLL, no TLS (ADR-0025).
 tract-onnx = { version = "0.23.11", default-features = false }
 
-# Async and networking. TLS only in camdeck-bridge-ezviz (ADR-0012); every other crate stays TLS-free.
+# Async and networking. TLS only in the cloud bridges and the mobile engine (ADR-0012, ADR-0043);
+# camdeck-app and camdeck-lan stay TLS-free.
 tokio = { version = "1.54.1", default-features = false }
 futures = "0.3.34"
 bytes = "1.12.2"
 reqwest = { version = "0.13.5", default-features = false }
-# TLS: rustls with the ring provider, used only by camdeck-bridge-ezviz (ADR-0012).
+# TLS: rustls with the ring provider, used by the EZVIZ and Imou bridges and camdeck-mobile
+# (ADR-0012, ADR-0043).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # Mobile engine bindings (camdeck-mobile only). MPL-2.0: see deny.toml. Features are chosen locally.
 uniffi = { version = "0.33.0", default-features = false }

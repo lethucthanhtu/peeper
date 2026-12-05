@@ -1,7 +1,6 @@
-# CI for Peeper. The windows job runs scripts\check.ps1, the same gate as a local run (fmt, clippy,
-# typos, machete, bridge builds, 32-bit ezviz-cas helper, package layout, conformance, nextest,
-# deny, audit, dependency-shape checks, third-party notices). The portable job is a cheap early
-# warning that the platform-neutral crates still build on Linux and macOS.
+# CI for Peeper. The windows job runs scripts\check.ps1, the same gate as a local run (see that
+# script for the steps). The portable job is a cheap early warning that the platform-neutral
+# crates still build on Linux and macOS.
 # Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
 name: CI
 

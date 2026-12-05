@@ -81,7 +81,7 @@ Nine packages; the cuts from the first draft are recorded in ADR-0011, and the n
 | `camdeck-config` (`src/camdeck-config`) | lib | `config.toml` / `layout.toml` load, version migration and atomic save, `KeyringSecretStore`, the one-time EZVIZ Studio importer (INI/XML only). | core | `serde`, `toml`, `keyring-core`, `windows-native-keyring-store`, `quick-xml`, `tracing` |
 | `camdeck-app` (`src/camdeck-app`) | bin `camdeck.exe` | eframe UI, GL texture upload from `FrameSlot`s, composition root (wires providers, media and config), logging setup, single instance (named mutex plus hidden top-level window). The only crate that knows every other crate. | all libs above | `eframe` (glow, accesskit), `tracing-subscriber`, `tracing-appender`, `anyhow`, `windows` |
 | `camdeck-bridge-testkit` (`src/camdeck-bridge-testkit`) | bins `camdeck-bridge-fake`, `camdeck-bridge-conformance` | The reference fake bridge (simulated devices, fake credentials, MediaMTX URLs, fault switches `--crash-after`, `--hang`, `--stdout-garbage`, `--leak-secret`, `--slow-ping`) and the conformance runner for any bridge executable (§8, [bridge-protocol §13]). | bridge (`default-features = false`) | `tokio`, `serde_json`, `jsonschema`, `clap` |
-| `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). The only crate with a TLS stack. `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`) | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
+| `camdeck-bridge-ezviz` (`src/camdeck-bridge-ezviz`) | bin `camdeck-bridge-ezviz.exe` | The `ezviz` bridge: EZVIZ account sign-in with MFA, session keep-alive, cloud device list and cloud PTZ, over `camdeck-bridge/1` on stdio (§2.1). One of the crates with a TLS stack (ADR-0012, ADR-0043). `--fake` swaps the HTTPS client for a fixture. | bridge (`default-features = false`) | `reqwest` (`rustls-no-provider`), `rustls` (ring), `tokio`, `serde`, `serde_json`, `secrecy`, `thiserror`, `md-5`, `uuid`, `time` |
 | `camdeck-mobile` (`src/camdeck-mobile`) | lib + `cdylib`/`staticlib` | The headless phone engine (ADR-0042): one camera list, LAN cameras, the EZVIZ and Imou bridges in-process, live access units for the phone's own decoder, snapshot, PTZ, notifications, exposed to Kotlin and Swift with UniFFI. Never part of `camdeck.exe`. | core, config, lan, media, bridge, bridge-ezviz, bridge-imou | `uniffi`, `rustls` (ring), `tokio`, `thiserror`, `tracing` |
 | `camdeck-tests` (`tests/`) | test-only | Integration tests that cross crate or I/O boundaries (MediaMTX, wiremock, bridge supervision, device-loss fault injection, perf probes). | all | `wiremock`, `tokio` |
 
@@ -126,23 +126,30 @@ Dependency rules, enforced in CI with `cargo deny` bans and a workspace dep chec
 ### 2.1 The `ezviz` bridge and the LAN merge
 
 `camdeck-bridge-ezviz` is a normal `camdeck-bridge/1` bridge. It signs in to an EZVIZ
-account, lists the account's cameras and sends PTZ commands through the EZVIZ cloud. It
-gives no live video (`live` is absent), so the video of a camera that is also on the LAN
-always comes from the LAN. Its wire details are in `docs/bridge-protocol.md`, Appendix A.
+account, lists the account's cameras and sends PTZ commands through the EZVIZ cloud. Remote
+live video and SD-card playback come from the `ezviz-cas.exe` helper over a named pipe
+(`live` is `pipe`); a camera that is also on the LAN still takes its live video from the LAN.
+It has no snapshots. Its wire details are in `docs/bridge-protocol.md`, Appendix A.
 
 Inside the crate:
 
 | Module | Job |
 |---|---|
-| `api` | The `CloudApi` trait, `HttpApi` (reqwest, the only TLS) and `FakeApi` (`--fake`, so conformance runs the real code above it). Endpoint names and parameters follow pyezvizapi (THIRD_PARTY_NOTICES.md). |
+| `api` | The `CloudApi` trait, `HttpApi` (reqwest with rustls) and `FakeApi` (`--fake`, so conformance runs the real code above it). Endpoint names and parameters follow pyezvizapi (THIRD_PARTY_NOTICES.md). |
 | `session` | Login, MFA step, session refresh, region redirect (`apiDomain`), credential updates to the host. |
 | `devices` | Cloud device list, mapping to wire devices (`ezviz:<SERIAL>`), change notifications. |
 | `ptz` | Continuous move with the safety timer, stop, presets (the real cloud has no preset API, so only `--fake` devices offer them). |
+| `alarms` | Per-account alarm cache, vendor-kind classification, poll backoff (poll loop lives in `session`). |
+| `controls` | Quick controls (privacy, tracking, alarm light, siren, flip) as `settings.*`. |
+| `maintenance` | `device.reboot` and `device.storage`, the actions that do not fit `settings.*`. |
+| `stream` | Live and playback sessions, supervision of the `ezviz-cas.exe` helper. |
+| `fake_helper` | Stand-in for the helper, used by `--fake` and the tests. |
 | `rpc` | The stdio JSON-RPC loop that dispatches protocol methods to the modules above. |
 
-**TLS boundary.** TLS exists only below `api::HttpApi` (policy in §2.3). Nothing above it,
-and no other crate, links a TLS library. `scripts/check-deps.ps1` and `cargo deny` enforce
-this (ADR-0012).
+**TLS boundary.** In this crate TLS exists only below `api::HttpApi` (policy in §2.3);
+nothing above it links a TLS library. Among the other crates only the cloud bridges and
+`camdeck-mobile` may. `scripts/check-deps.ps1` and `cargo deny` enforce this (ADR-0012,
+ADR-0043).
 
 **Merging a cloud camera with a LAN camera.** The same physical camera can be a LAN tile
 (RTSP, ONVIF) and an EZVIZ cloud device. The app matches them by serial number and shows
@@ -931,7 +938,7 @@ ADR-0011). What it reads ([studio §4]):
 
 - −32601 maps to `NotSupported` everywhere (a bridge that does not implement a method
   simply lacks that capability); it is never a protocol violation.
-- `Error::retry_policy()` is the single place that decides retries. UI strings are
+- Each call site decides its own retry from the error variant, as in the table. UI strings are
   Vietnamese and live in the app. Errors and bridges carry English messages only
   ([bridge §2.7]).
 - `Display` for every error is secret-free by construction, because errors carry

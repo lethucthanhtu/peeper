@@ -1048,7 +1048,6 @@ dependencies = [
  "camdeck-core",
  "camdeck-lan",
  "camdeck-media",
- "futures",
  "secrecy",
  "serde",
  "serde_json",

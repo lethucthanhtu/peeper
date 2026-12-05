@@ -25,7 +25,6 @@ camdeck-bridge-testkit.workspace = true
 camdeck-config.workspace = true
 camdeck-app.workspace = true
 tokio = { workspace = true, features = ["full", "test-util"] }
-futures.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true
 serde.workspace = true
