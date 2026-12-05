@@ -207,6 +207,18 @@ impl TileDevice {
         *lock(&self.cell) = Some(dev.clone());
         Ok(dev)
     }
+
+    /// Whether the provider lists the camera as online right now. The cached device keeps the
+    /// status it had when it was first looked up, so this asks the provider again. `None` for a
+    /// device without a provider (LAN) and for one the provider does not list or cannot reach.
+    pub async fn online(&self) -> Option<bool> {
+        let provider = self.provider.as_ref()?;
+        let listed = provider.devices().await.ok()?;
+        listed
+            .iter()
+            .find(|d| d.id() == &self.id)
+            .map(|d| d.info().online)
+    }
 }
 
 struct LazyOpener {
@@ -234,6 +246,10 @@ impl SourceOpener for LazyOpener {
                 tracing::debug!("closing a stream session failed");
             }
         })
+    }
+
+    fn device_online(&self) -> BoxFuture<'_, Option<bool>> {
+        Box::pin(self.dev.online())
     }
 }
 
@@ -265,6 +281,10 @@ impl SourceOpener for EphemeralOpener {
 
     fn close<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, ()> {
         self.inner.close(session)
+    }
+
+    fn device_online(&self) -> BoxFuture<'_, Option<bool>> {
+        self.inner.device_online()
     }
 }
 
@@ -851,6 +871,136 @@ mod tests {
         assert!(!offers_live_quality(Some(&caps_with(&[StreamId::Main]))));
         assert!(!offers_live_quality(Some(&Capabilities::default())));
         assert!(!offers_live_quality(None));
+    }
+
+    struct ListedDevice {
+        id: DeviceId,
+        online: bool,
+    }
+
+    impl Device for ListedDevice {
+        fn id(&self) -> &DeviceId {
+            &self.id
+        }
+        fn info(&self) -> camdeck_core::caps::DeviceInfo {
+            camdeck_core::caps::DeviceInfo {
+                name: "Door".into(),
+                manufacturer: None,
+                model: None,
+                firmware: None,
+                serial: None,
+                online: self.online,
+                wifi_signal: None,
+            }
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
+            Box::pin(async { Ok(Capabilities::default()) })
+        }
+    }
+
+    /// A provider whose list is rebuilt on every call, like the bridge provider's.
+    struct ListedProvider {
+        id: camdeck_core::ids::ProviderId,
+        tx: tokio::sync::broadcast::Sender<camdeck_core::traits::ProviderEvent>,
+        listed: Mutex<Vec<(DeviceId, bool)>>,
+    }
+
+    impl ListedProvider {
+        fn new(listed: Vec<(DeviceId, bool)>) -> Arc<Self> {
+            Arc::new(Self {
+                id: camdeck_core::ids::ProviderId::bridge("ezviz"),
+                tx: tokio::sync::broadcast::channel(4).0,
+                listed: Mutex::new(listed),
+            })
+        }
+    }
+
+    impl Provider for ListedProvider {
+        fn id(&self) -> &camdeck_core::ids::ProviderId {
+            &self.id
+        }
+        fn capabilities(&self) -> camdeck_core::traits::ProviderCapabilities {
+            camdeck_core::traits::ProviderCapabilities::default()
+        }
+        fn devices(&self) -> BoxFuture<'_, Result<Vec<Arc<dyn Device>>, Error>> {
+            Box::pin(async move {
+                let listed = lock(&self.listed).clone();
+                Ok(listed
+                    .into_iter()
+                    .map(|(id, online)| Arc::new(ListedDevice { id, online }) as Arc<dyn Device>)
+                    .collect())
+            })
+        }
+        fn add_device(
+            &self,
+            _spec: camdeck_core::traits::DeviceSpec,
+        ) -> BoxFuture<'_, Result<Arc<dyn Device>, Error>> {
+            Box::pin(async {
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Other,
+                })
+            })
+        }
+        fn update_device<'a>(
+            &'a self,
+            _id: &'a DeviceId,
+            _spec: camdeck_core::traits::DeviceSpec,
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn remove_device<'a>(&'a self, _id: &'a DeviceId) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn subscribe(
+            &self,
+        ) -> tokio::sync::broadcast::Receiver<camdeck_core::traits::ProviderEvent> {
+            self.tx.subscribe()
+        }
+    }
+
+    /// The lazy tile device must ask the provider again: its cached device keeps the status it
+    /// had when the tile first looked it up.
+    #[tokio::test]
+    async fn a_lazy_tile_device_reads_the_online_status_fresh_from_the_provider() {
+        let id = DeviceId::bridge("ezviz", "FAKE-0001");
+        let other = DeviceId::bridge("ezviz", "FAKE-0002");
+        let provider = ListedProvider::new(vec![(id.clone(), true), (other.clone(), false)]);
+        let dev = TileDevice::lazy(id.clone(), provider.clone());
+        assert_eq!(dev.online().await, Some(true));
+        // Cache the device, then let the cloud say it went offline.
+        dev.get().await.unwrap();
+        *lock(&provider.listed) = vec![(id.clone(), false)];
+        assert_eq!(
+            dev.cached().unwrap().info().online,
+            true,
+            "the cache is stale"
+        );
+        assert_eq!(dev.online().await, Some(false));
+        // A device the provider does not list says nothing either way.
+        *lock(&provider.listed) = vec![(other, true)];
+        assert_eq!(dev.online().await, None);
+        // The opener hands the answer to the tile, also behind the ephemeral secret wrapper.
+        let opener = LazyOpener {
+            dev: dev.clone(),
+            stream: StreamId::Main,
+        };
+        assert_eq!(opener.device_online().await, None);
+        *lock(&provider.listed) = vec![(id, false)];
+        let wrapped = EphemeralOpener {
+            inner: Arc::new(opener),
+            secret: SecretString::from("FAKE-SECRET"),
+        };
+        assert_eq!(wrapped.device_online().await, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_ready_tile_device_has_no_online_status() {
+        let id = DeviceId::bridge("ezviz", "FAKE-0003");
+        let dev = TileDevice::ready(Arc::new(ListedDevice { id, online: false }));
+        assert_eq!(dev.online().await, None);
     }
 
     /// Regression: the runner dropping its sender must not swallow the final view.

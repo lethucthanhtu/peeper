@@ -45,6 +45,8 @@ pub const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the runner checks for stalls (and GPU housekeeping, every
 /// [`HOUSEKEEPING_INTERVAL`]).
 const POLL: Duration = Duration::from_secs(1);
+/// Longest wait for a provider to say whether a failed tile's camera is online.
+const ONLINE_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Background tries per live session for a stream other than the home stream.
 pub const UPGRADE_TRIES: u32 = 3;
 /// Pause between two background tries.
@@ -602,6 +604,9 @@ impl Runner {
                     self.pending_failed(Error::Media(MediaError::EncryptionKey));
                 }
             }
+            Wake::Provider(Ok(ProviderEvent::DevicesChanged | ProviderEvent::DeviceUpdated(_))) => {
+                self.on_devices_changed().await;
+            }
             Wake::Provider(Ok(_)) => {}
             Wake::Provider(Err(broadcast::error::RecvError::Lagged(n))) => {
                 tracing::debug!(skipped = n, "provider events lagged");
@@ -627,6 +632,29 @@ impl Runner {
             Wake::Poll => self.on_poll(now),
         }
         true
+    }
+
+    /// The provider's device list changed: a tile that waits in backoff stops when its camera is
+    /// now listed offline, and one that stopped for that reopens when it is listed online again.
+    async fn on_devices_changed(&mut self) {
+        let listed_as = match self.state {
+            State::Reconnecting { .. } | State::DeviceOffline => self.listed_online().await,
+            _ => return,
+        };
+        match (&self.state, listed_as) {
+            (State::Reconnecting { .. }, Some(false)) => {
+                self.queue.push_back(Event::DeviceOffline);
+            }
+            (State::DeviceOffline, Some(true)) => self.queue.push_back(Event::DeviceOnline),
+            _ => {}
+        }
+    }
+
+    /// What the provider lists for the tile's camera, within [`ONLINE_CHECK_TIMEOUT`].
+    async fn listed_online(&self) -> Option<bool> {
+        tokio::time::timeout(ONLINE_CHECK_TIMEOUT, self.opener.device_online())
+            .await
+            .unwrap_or(None)
     }
 
     async fn on_health(&mut self, level: Level) {
@@ -1039,7 +1067,16 @@ impl Runner {
 
     /// Runs queued events through the machine until it settles, publishing every state.
     async fn drain(&mut self) {
-        while let Some(ev) = self.queue.pop_front() {
+        while let Some(mut ev) = self.queue.pop_front() {
+            // A failure of a camera the provider lists as offline is not retried on a timer.
+            let can_stop = match self.state {
+                State::Opening { .. } | State::Live { .. } => true,
+                State::Refreshing { .. } => !matches!(ev, Event::OpenErr(_)),
+                _ => false,
+            };
+            if can_stop && ev.is_retryable_failure() && self.listed_online().await == Some(false) {
+                ev = Event::DeviceOffline;
+            }
             let now = Instant::now().into_std();
             let state = std::mem::replace(&mut self.state, State::Closed);
             let (next, actions) = self.machine.next(state, ev, now, fastrand::f64());
@@ -2150,5 +2187,126 @@ mod tests {
                 "hidden {hide} s: no retry right after showing again"
             );
         }
+    }
+
+    /// A camera whose open always fails while the provider lists it as `listed`.
+    struct ListedOpener {
+        listed: Mutex<Option<bool>>,
+        started: AtomicUsize,
+    }
+
+    impl ListedOpener {
+        fn new(listed: Option<bool>) -> Arc<Self> {
+            Arc::new(Self {
+                listed: Mutex::new(listed),
+                started: AtomicUsize::new(0),
+            })
+        }
+
+        fn list_as(&self, listed: Option<bool>) {
+            *self.listed.lock().unwrap() = listed;
+        }
+
+        fn opens(&self) -> usize {
+            self.started.load(Ordering::SeqCst)
+        }
+    }
+
+    impl SourceOpener for ListedOpener {
+        fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+            Box::pin(async move {
+                self.started.fetch_add(1, Ordering::SeqCst);
+                Err(Error::Offline { device: None })
+            })
+        }
+
+        fn close<'a>(&'a self, _session: &'a SessionId) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+
+        fn device_online(&self) -> BoxFuture<'_, Option<bool>> {
+            Box::pin(async move { *self.listed.lock().unwrap() })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_camera_listed_offline_is_not_retried_and_shows_offline() {
+        let opener = ListedOpener::new(Some(false));
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(opener.opens(), 1, "one try, then it waits");
+        let v = view.borrow().clone();
+        assert_eq!(v.state, StateKind::DeviceOffline);
+        assert_eq!(v.hint, Some(Hint::DeviceOffline));
+        assert!(v.retry.is_none(), "no retry is scheduled");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_online_or_unlisted_camera_keeps_the_backoff() {
+        for listed in [Some(true), None] {
+            let opener = ListedOpener::new(listed);
+            let rig = spawn_with(opener.clone());
+            let view = rig.handle.state();
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            assert!(opener.opens() >= 4, "{listed:?}: {}", opener.opens());
+            assert_ne!(view.borrow().state, StateKind::DeviceOffline);
+            drop(rig);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_list_that_says_online_again_reopens_the_tile() {
+        let opener = ListedOpener::new(Some(false));
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+
+        // A list change that still says offline changes nothing.
+        rig._events.send(ProviderEvent::DevicesChanged).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opener.opens(), 1);
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+
+        opener.list_as(Some(true));
+        rig._events.send(ProviderEvent::DevicesChanged).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            opener.opens(),
+            2,
+            "reopened as soon as the list says online"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retry_reopens_a_camera_listed_offline() {
+        let opener = ListedOpener::new(Some(false));
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+        rig.handle.retry();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opener.opens(), 2);
+        // The camera is still listed offline, so it settles again.
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_that_turns_offline_stops_a_tile_in_backoff() {
+        let opener = ListedOpener::new(Some(true));
+        let rig = spawn_with(opener.clone());
+        let view = rig.handle.state();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_ne!(view.borrow().state, StateKind::DeviceOffline);
+
+        opener.list_as(Some(false));
+        rig._events.send(ProviderEvent::DevicesChanged).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(view.borrow().state, StateKind::DeviceOffline);
+        let opens = opener.opens();
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(opener.opens(), opens, "no retry once it is offline");
     }
 }

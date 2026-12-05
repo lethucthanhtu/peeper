@@ -21,6 +21,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonOffline => "Camera ngoại tuyến",
         Key::TileWaking => "Đang đánh thức camera",
         Key::TileWakingDetail => "Có thể mất tới một phút",
+        Key::TileDeviceOfflineDetail => {
+            "Đám mây báo camera đang ngoại tuyến. Camera sẽ tự kết nối lại khi trực tuyến, hoặc bấm Thử lại."
+        }
         Key::TileReasonCloud => "Lỗi đám mây",
         Key::TileReasonStream => "Lỗi luồng video",
         Key::TileReasonKicked => "Đang mở ở nơi khác",

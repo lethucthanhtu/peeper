@@ -295,7 +295,7 @@ pub struct CameraInfo {
     /// Opaque, stable id; pass it back as `camera`.
     pub id: String,
     pub name: String,
-    /// `live`, `connecting`, `reconnecting`, `paused`, `sign_in_needed`, `unavailable`, `stopped`.
+    /// `live`, `connecting`, `reconnecting`, `paused`, `sign_in_needed`, `unavailable`, `offline`, `stopped`.
     pub state: String,
     pub recording: bool,
     /// `off`, `motion` or `objects`.

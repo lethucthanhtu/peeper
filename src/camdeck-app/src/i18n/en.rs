@@ -21,6 +21,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonOffline => "Camera offline",
         Key::TileWaking => "Waking the camera",
         Key::TileWakingDetail => "This can take up to a minute",
+        Key::TileDeviceOfflineDetail => {
+            "The cloud reports this camera offline. It reconnects when it is back online, or press Retry."
+        }
         Key::TileReasonCloud => "Cloud error",
         Key::TileReasonStream => "Stream error",
         Key::TileReasonKicked => "Opened elsewhere",

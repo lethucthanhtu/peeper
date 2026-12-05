@@ -140,7 +140,7 @@ pub fn status_tone(view: Option<&TileView>) -> Tone {
         StateKind::AuthFailed
         | StateKind::SecretStoreUnavailable
         | StateKind::ProviderUnavailable => Tone::Danger,
-        StateKind::Paused | StateKind::Closed => Tone::Offline,
+        StateKind::Paused | StateKind::Closed | StateKind::DeviceOffline => Tone::Offline,
     }
 }
 
@@ -202,7 +202,7 @@ impl TileState {
             | StateKind::SecretStoreUnavailable
             | StateKind::ProviderUnavailable => TileState::Failed,
             StateKind::Paused => TileState::Paused,
-            StateKind::Closed => TileState::Offline,
+            StateKind::Closed | StateKind::DeviceOffline => TileState::Offline,
         }
     }
 
@@ -405,6 +405,13 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
             o.icon = Icon::Warning;
             o.detail = Some(i18n::ffmpeg_missing_detail());
         }
+        // The provider lists the camera offline: nothing is retrying; the list or Retry restarts it.
+        Some(Hint::DeviceOffline) => {
+            o.tone = Tone::Offline;
+            o.icon = Icon::CloudOff;
+            o.detail = Some(i18n::t(i18n::Key::TileDeviceOfflineDetail));
+            o.actions.push(TileAction::Retry);
+        }
         // Gave up fast retries: say so, offer Retry; a slow retry runs meanwhile.
         Some(Hint::Unreachable(r)) if view.state == StateKind::Reconnecting => {
             o.tone = Tone::Offline;
@@ -430,6 +437,11 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
             o.busy = true;
         }
         Some(Hint::Retrying(_) | Hint::Unreachable(_) | Hint::Waking) | None => match view.state {
+            StateKind::DeviceOffline => {
+                o.icon = Icon::CloudOff;
+                o.detail = Some(i18n::t(i18n::Key::TileDeviceOfflineDetail));
+                o.actions.push(TileAction::Retry);
+            }
             StateKind::Opening | StateKind::Reconnecting | StateKind::DeviceLost => {
                 o.busy = true;
             }
@@ -2057,6 +2069,24 @@ mod tests {
         assert_eq!(o.actions, vec![TileAction::Retry]);
         let o = overlay_for(&view(StateKind::Closed)).expect("card");
         assert_eq!(o.actions, vec![TileAction::Retry]);
+    }
+
+    #[test]
+    fn a_camera_the_cloud_lists_offline_shows_offline_with_retry_and_no_spinner() {
+        for v in [
+            view(StateKind::DeviceOffline),
+            hinted(StateKind::DeviceOffline, Hint::DeviceOffline),
+        ] {
+            let o = overlay_for(&v).expect("card");
+            assert_eq!(o.title, i18n::t(i18n::Key::TileReasonOffline));
+            assert_eq!(o.tone, Tone::Offline);
+            assert_eq!(o.icon, Icon::CloudOff);
+            assert_eq!(o.detail, Some(i18n::t(i18n::Key::TileDeviceOfflineDetail)));
+            assert!(!o.busy && !o.waking);
+            assert_eq!(o.actions, vec![TileAction::Retry]);
+            assert_eq!(TileState::of(Some(&v), false), TileState::Offline);
+            assert_eq!(status_tone(Some(&v)), Tone::Offline);
+        }
     }
 
     #[test]

@@ -338,7 +338,7 @@ impl PeeperMcp {
     }
 
     #[tool(
-        description = "List the cameras with their state (live, connecting, reconnecting, paused, sign_in_needed, unavailable, stopped), whether each is recording, its local detection mode, whether it has PTZ and which presets, and which page it is on. Gives display names and opaque ids; never serial numbers or addresses.",
+        description = "List the cameras with their state (live, connecting, reconnecting, paused, sign_in_needed, unavailable, offline, stopped), whether each is recording, its local detection mode, whether it has PTZ and which presets, and which page it is on. Gives display names and opaque ids; never serial numbers or addresses.",
         annotations(read_only_hint = true)
     )]
     async fn list_cameras(&self) -> Result<CallToolResult, McpError> {
