@@ -33,6 +33,13 @@ pub fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// The addresses a host name resolved to, if there is at least one and every one is public
+/// (see [`public_ip`]); `None` otherwise. One private address among public ones refuses the
+/// whole set, so a name cannot hide a LAN address behind a public one.
+pub fn only_public_ips(ips: Vec<IpAddr>) -> Option<Vec<IpAddr>> {
+    (!ips.is_empty() && ips.iter().all(|&ip| public_ip(ip))).then_some(ips)
+}
+
 fn public_v4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     !(ip.is_loopback()
@@ -233,6 +240,16 @@ mod tests {
         // IPv4-mapped keeps working both ways.
         assert!(public_ip(ip("::ffff:8.8.8.8")));
         assert!(!public_ip(ip("::ffff:127.0.0.1")));
+    }
+
+    #[test]
+    fn a_resolved_set_is_public_only_when_every_address_is() {
+        let public = vec![ip("8.8.8.8"), ip("2606:4700::1111")];
+        assert_eq!(only_public_ips(public.clone()), Some(public));
+        assert_eq!(only_public_ips(vec![]), None);
+        assert_eq!(only_public_ips(vec![ip("127.0.0.1")]), None);
+        assert_eq!(only_public_ips(vec![ip("8.8.8.8"), ip("10.0.0.1")]), None);
+        assert_eq!(only_public_ips(vec![ip("::ffff:192.168.0.1")]), None);
     }
 
     #[test]
