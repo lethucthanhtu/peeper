@@ -1496,6 +1496,7 @@ fn dialog(
             "import",
             i18n::import_dialog_title(),
         )
+        .icon(Icon::Import)
         .widths(440.0, 620.0)
         .default_size(580.0, 500.0)
         .min_size(440.0, 360.0)
@@ -1505,6 +1506,7 @@ fn dialog(
             "bridges",
             i18n::accounts_and_bridges(),
         )
+        .icon(Icon::Link)
         .widths(420.0, 580.0)
         .default_size(560.0, 520.0)
         .min_size(420.0, 360.0)

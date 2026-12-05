@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eframe::egui;
+use eframe::egui::{self, RichText};
 
 use camdeck_config::import::{
     ImportResult, ImportedCamera, StudioProfile, default_search_roots, find_studio_profile,
@@ -29,8 +29,9 @@ use camdeck_core::sync::lock;
 use camdeck_core::traits::DiscoveredDevice;
 use camdeck_lan::discovery::match_serials;
 
+use super::icons::Icon;
 use super::settings::{DirRejected, accept_dir};
-use super::theme::{self, ButtonKind, DialogAction};
+use super::theme::{self, ButtonKind, DialogAction, space};
 use super::{DialogContext, modal};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
@@ -345,7 +346,7 @@ pub fn show_body(
 
     let can_scan = dialogs.discovery.is_some();
     if !can_scan {
-        ui.weak(i18n::t(Key::ImportNoScanner));
+        muted(ui, i18n::t(Key::ImportNoScanner));
     }
 
     draw_body(ui, mem, can_scan, popup_was_open)
@@ -424,33 +425,134 @@ fn details_section(
     photo: &PhotoDir,
     scan_count: Option<usize>,
 ) {
-    egui::CollapsingHeader::new(i18n::t(Key::ImportDetails))
+    let p = theme::palette();
+    let small = |ui: &mut egui::Ui, text: String, color: egui::Color32| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(text)
+                    .font(theme::font(theme::text::CAPTION))
+                    .color(color),
+            )
+            .wrap(),
+        );
+    };
+    theme::settings_group(ui, |ui| {
+        egui::CollapsingHeader::new(
+            RichText::new(i18n::t(Key::ImportDetails))
+                .font(theme::font(theme::text::BODY_SM))
+                .color(p.text_muted),
+        )
         .id_salt("camdeck.import.details")
         .default_open(false)
         .show(ui, |ui| {
-            ui.label(i18n::import_source(root));
+            small(ui, i18n::import_source(root), p.text);
             if let Some(at) = previous {
-                ui.weak(i18n::import_previous(at));
+                small(ui, i18n::import_previous(at), p.text_muted);
             }
             if let Some(layout) = &result.layout {
-                ui.label(i18n::import_layout(
-                    usize::from(layout.layout_count),
-                    layout.slots.len(),
-                ));
+                small(
+                    ui,
+                    i18n::import_layout(usize::from(layout.layout_count), layout.slots.len()),
+                    p.text,
+                );
             }
             match photo {
                 PhotoDir::None => {}
-                PhotoDir::Accepted(p) => {
-                    ui.label(i18n::import_photo_accepted(p));
-                }
-                PhotoDir::Skipped(p, why) => {
-                    ui.weak(i18n::import_photo_skipped(p, skipped_reason(*why)));
-                }
+                PhotoDir::Accepted(path) => small(ui, i18n::import_photo_accepted(path), p.text),
+                PhotoDir::Skipped(path, why) => small(
+                    ui,
+                    i18n::import_photo_skipped(path, skipped_reason(*why)),
+                    p.text_muted,
+                ),
             }
             if let Some(n) = scan_count {
-                ui.label(i18n::import_found_devices(n));
+                small(ui, i18n::import_found_devices(n), p.text);
             }
         });
+    });
+}
+
+/// A wrapped line of muted body text, the dialog's helper and status voice.
+fn muted(ui: &mut egui::Ui, text: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .font(theme::font(theme::text::BODY_SM))
+                .color(theme::palette().text_muted),
+        )
+        .wrap(),
+    );
+}
+
+/// Width of the address box of a camera row.
+const IP_FIELD_W: f32 = 140.0;
+
+/// One camera of the card: its name and serial on the left, the address on the right (found on
+/// the LAN, or a box to type it in). Returns whether Enter was pressed in the box.
+fn camera_row(
+    ui: &mut egui::Ui,
+    cam: &ImportedCamera,
+    found: Option<IpAddr>,
+    typed: Option<&mut String>,
+    focus_first: &mut bool,
+) -> bool {
+    let p = theme::palette();
+    let mut field_enter = false;
+    ui.add_space(space::SM);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(
+                RichText::new(&cam.name)
+                    .font(theme::font(theme::text::BODY_SM))
+                    .color(p.text),
+            );
+            ui.label(
+                RichText::new(&cam.serial)
+                    .font(egui::FontId::new(
+                        theme::text::CAPTION,
+                        egui::FontFamily::Monospace,
+                    ))
+                    .color(p.text_muted),
+            );
+        });
+        match (found, typed) {
+            (Some(ip), _) => {
+                let font = egui::FontId::new(theme::text::BODY_SM, egui::FontFamily::Monospace);
+                let text = ip.to_string();
+                let w = ui
+                    .painter()
+                    .layout_no_wrap(text.clone(), font.clone(), p.text)
+                    .size()
+                    .x;
+                ui.add_space((ui.available_width() - w).max(space::MD));
+                ui.label(RichText::new(text).font(font).color(p.text))
+                    .on_hover_text(i18n::t(Key::ImportIpFoundTip));
+            }
+            (None, Some(buf)) => {
+                let invalid = !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
+                ui.add_space((ui.available_width() - IP_FIELD_W).max(space::MD));
+                let mut edit = egui::TextEdit::singleline(buf)
+                    .hint_text(i18n::t(Key::ImportColIp))
+                    .desired_width(IP_FIELD_W);
+                if invalid {
+                    edit = edit.text_color(p.danger);
+                }
+                let resp = ui.add(edit);
+                theme::focus_if(ui, &resp, std::mem::take(focus_first));
+                field_enter |= theme::text_edit_enter(ui, &resp);
+                if invalid {
+                    resp.on_hover_text(i18n::t(Key::ImportIpInvalid));
+                }
+            }
+            (None, None) => {
+                ui.add_space((ui.available_width() - 12.0).max(space::MD));
+                ui.label(RichText::new("\u{2014}").color(p.text_faint));
+            }
+        }
+    });
+    ui.add_space(space::SM);
+    field_enter
 }
 
 /// Draws the scrollable body of the dialog and returns data for the sticky footer.
@@ -476,12 +578,8 @@ fn draw_body(
         Some(Loaded::Ready { root, result }) => (root, result),
         other => {
             match other {
-                Some(Loaded::Failed(e)) => {
-                    ui.colored_label(theme::palette().danger, i18n::import_load_failed(e));
-                }
-                _ => {
-                    ui.label(i18n::t(Key::ImportNotFound));
-                }
+                Some(Loaded::Failed(e)) => theme::error_notice(ui, &i18n::import_load_failed(e)),
+                _ => muted(ui, i18n::t(Key::ImportNotFound)),
             }
             return ImportBody {
                 rescan: false,
@@ -493,7 +591,8 @@ fn draw_body(
 
     let photo = photo_dir(result);
     if result.cameras.is_empty() {
-        ui.label(i18n::t(Key::ImportEmpty));
+        muted(ui, i18n::t(Key::ImportEmpty));
+        ui.add_space(space::MD);
         details_section(
             ui,
             root.as_path(),
@@ -509,74 +608,61 @@ fn draw_body(
         };
     }
 
-    ui.label(i18n::t(Key::ImportHelper));
+    muted(ui, i18n::t(Key::ImportHelper));
+    ui.add_space(space::MD);
     let found_list: &[DiscoveredDevice] = match &*found {
         Some(Ok(devices)) => devices,
         _ => &[],
     };
     let discovered = found_ips(&result.cameras, found_list);
-    let danger = theme::palette().danger;
     let mut field_enter = false;
-    egui::Grid::new("camdeck.import.cameras")
-        .num_columns(3)
-        .striped(true)
-        .show(ui, |ui| {
-            ui.strong(i18n::t(Key::ImportColName));
-            ui.strong(i18n::t(Key::ImportColSerial));
-            ui.strong(i18n::t(Key::ImportColIp));
-            ui.end_row();
-            for (i, cam) in result.cameras.iter().enumerate() {
-                ui.label(&cam.name);
-                ui.label(&cam.serial);
-                match (discovered.get(i).copied().flatten(), ips.get_mut(i)) {
-                    (Some(ip), _) => {
-                        ui.label(ip.to_string())
-                            .on_hover_text(i18n::t(Key::ImportIpFoundTip));
-                    }
-                    (None, Some(buf)) => {
-                        let invalid =
-                            !buf.trim().is_empty() && buf.trim().parse::<IpAddr>().is_err();
-                        ui.horizontal(|ui| {
-                            let mut edit = egui::TextEdit::singleline(buf)
-                                .hint_text(i18n::t(Key::ImportColIp))
-                                .desired_width(140.0);
-                            if invalid {
-                                edit = edit.text_color(danger);
-                            }
-                            let resp = ui.add(edit);
-                            theme::focus_if(ui, &resp, std::mem::take(focus_first));
-                            field_enter |= theme::text_edit_enter(ui, &resp);
-                            if invalid {
-                                ui.colored_label(danger, i18n::t(Key::ImportIpInvalid));
-                            }
-                        });
-                    }
-                    (None, None) => {
-                        ui.label("—");
-                    }
+    theme::settings_group(ui, |ui| {
+        ui.add_space(space::SM);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(i18n::t(Key::ImportCamerasHeading))
+                    .font(theme::font(theme::text::BODY))
+                    .strong()
+                    .color(theme::palette().text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::icon_text_button(
+                    ui,
+                    ButtonKind::Secondary,
+                    Some(Icon::Refresh),
+                    i18n::t(Key::AddCamRescan),
+                    true,
+                    can_scan && !scanning,
+                )
+                .clicked()
+                {
+                    rescan = true;
                 }
-                ui.end_row();
-            }
+            });
         });
-
-    ui.horizontal(|ui| {
         if scanning {
-            ui.spinner();
-            ui.label(i18n::t(Key::ImportScanning));
+            ui.add_space(space::XS);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, i18n::t(Key::ImportScanning));
+            });
         } else if let Some(Err(e)) = &*found {
-            ui.colored_label(danger, i18n::import_scan_failed(e));
+            ui.add_space(space::XS);
+            theme::error_notice(ui, &i18n::import_scan_failed(e));
         }
-        if theme::add_button(
-            ui,
-            ButtonKind::Secondary,
-            i18n::t(Key::AddCamRescan),
-            can_scan && !scanning,
-        )
-        .clicked()
-        {
-            rescan = true;
+        ui.add_space(space::SM);
+        for (i, cam) in result.cameras.iter().enumerate() {
+            theme::settings_divider(ui);
+            field_enter |= camera_row(
+                ui,
+                cam,
+                discovered.get(i).copied().flatten(),
+                ips.get_mut(i),
+                focus_first,
+            );
         }
     });
+    ui.add_space(space::MD);
 
     let scan_count = found.as_ref().and_then(|f| f.as_ref().ok()).map(Vec::len);
     details_section(
@@ -1073,5 +1159,75 @@ mod tests {
                     && configs[0].host == "192.168.1.50"
         ));
         assert!(matches!(&msgs[1], Msg::CloseDialog));
+    }
+
+    /// Puts the process-wide language back when the test ends, also when an assertion panics.
+    struct RestoreLang(i18n::Lang);
+
+    impl Drop for RestoreLang {
+        fn drop(&mut self) {
+            i18n::set_lang(self.0);
+        }
+    }
+
+    fn found_device(serial: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            endpoint: "http://192.168.1.10:80/onvif/device_service"
+                .parse()
+                .unwrap(),
+            manufacturer: None,
+            model: None,
+            name: None,
+            serial: Some(serial.into()),
+            suggested_preset: None,
+        }
+    }
+
+    #[test]
+    fn the_dialog_fits_its_width_in_both_languages_for_every_row_kind() {
+        let _restore = RestoreLang(i18n::current());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
+            i18n::set_lang(lang);
+            for (w, h) in [(380.0_f32, 600.0_f32), (560.0, 600.0)] {
+                for found in [
+                    Some(Ok(vec![found_device("FAKESN0001")])),
+                    Some(Err("scan failed".to_owned())),
+                    None,
+                ] {
+                    let mut mem = ImportState {
+                        opened: true,
+                        loaded: Some(Loaded::Ready {
+                            root: PathBuf::from(r"E:\Studio"),
+                            result: result(vec![
+                                cam("Cổng trước với một cái tên khá dài", "FAKESN0001"),
+                                cam("Sân sau", "FAKESN0002"),
+                                cam("Hành lang", "FAKESN0003"),
+                            ]),
+                        }),
+                        ips: vec![String::new(), "192.168.1.20".into(), "not an ip".into()],
+                        found,
+                        ..ImportState::default()
+                    };
+                    let mut used = 0.0_f32;
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(w + 40.0, h + 40.0),
+                        )),
+                        ..Default::default()
+                    };
+                    theme::run_headless(&ctx, input, |ui| {
+                        let body = ui.scope(|ui| {
+                            ui.set_max_size(egui::vec2(w, h));
+                            draw_body(ui, &mut mem, true, false);
+                        });
+                        used = body.response.rect.width();
+                    });
+                    assert!(used <= w + 0.5, "{lang:?} {w}: body is {used} px wide");
+                }
+            }
+        }
     }
 }

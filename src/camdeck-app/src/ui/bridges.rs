@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui;
+use eframe::egui::{self, RichText};
 use secrecy::SecretString;
 
 use base64::Engine as _;
@@ -21,7 +21,8 @@ use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
 
-use super::theme::{self, ButtonKind, DialogAction, radius, space};
+use super::icons::Icon;
+use super::theme::{self, ButtonKind, DialogAction, StatusTone, space};
 use super::{DialogContext, modal};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, Msg};
@@ -312,6 +313,53 @@ pub fn show_footer(ui: &mut egui::Ui) -> Vec<Msg> {
     }
 }
 
+/// How a bridge's supervisor state reads at a glance: green when running, amber while it comes
+/// up or backs off, red when it failed, grey when it is off.
+fn bridge_tone(s: Option<BridgeState>) -> StatusTone {
+    match s {
+        Some(BridgeState::Running) => StatusTone::Good,
+        Some(BridgeState::Starting | BridgeState::Backoff(_)) => StatusTone::Warn,
+        Some(BridgeState::Crashed | BridgeState::Incompatible) => StatusTone::Bad,
+        Some(BridgeState::Disabled) | None => StatusTone::Idle,
+    }
+}
+
+/// A wrapped line of muted body text, the dialog's helper voice.
+fn muted(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .font(theme::font(theme::text::BODY_SM))
+                .color(theme::palette().text_muted),
+        )
+        .wrap(),
+    )
+}
+
+/// One row of a card: `left` takes the width the `right` controls leave over (so its text wraps
+/// instead of running under them), `right` sits flush with the right edge. Controls in `right`
+/// are added from the outside in.
+fn split_row<R>(
+    ui: &mut egui::Ui,
+    left: impl FnOnce(&mut egui::Ui),
+    right: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let out = right(ui);
+            let width = ui.available_width().max(0.0);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(width);
+                left(ui);
+            });
+            out
+        })
+        .inner
+    })
+    .inner
+}
+
 pub fn show_body(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -325,31 +373,37 @@ pub fn show_body(
     if mem.rows.is_none() {
         mem.rows = Some(scan(dialogs.bridges_root));
     }
-    ui.weak(i18n::t(i18n::Key::BridgesHelper));
-    let refresh = theme::add_button(ui, ButtonKind::Secondary, i18n::t(i18n::Key::Refresh), true);
+    muted(ui, i18n::t(i18n::Key::BridgesHelper));
+    ui.add_space(space::SM);
+    let refresh = theme::icon_text_button(
+        ui,
+        ButtonKind::Secondary,
+        Some(Icon::Refresh),
+        i18n::t(i18n::Key::Refresh),
+        true,
+        true,
+    );
     if refresh.clicked() {
         mem.rows = Some(scan(dialogs.bridges_root));
     }
     let rows = mem.rows.clone().unwrap_or_default();
     if rows.is_empty() {
         theme::focus_if(ui, &refresh, std::mem::take(&mut mem.focus_first));
-        ui.weak(i18n::t(i18n::Key::BridgesNone));
+        ui.add_space(space::SM);
+        muted(ui, i18n::t(i18n::Key::BridgesNone));
     }
     for row in &rows {
-        ui.separator();
-        msgs.extend(bridge_row(
-            ui,
-            state,
-            dialogs,
-            cloud,
-            mem,
-            row,
-            popup_was_open,
-        ));
+        ui.add_space(space::MD);
+        let more = theme::settings_group(ui, |ui| {
+            bridge_row(ui, state, dialogs, cloud, mem, row, popup_was_open)
+        });
+        msgs.extend(more);
     }
     msgs
 }
 
+/// One bridge as a card: its name, state and switch, then the disabled hint, the accounts, the
+/// cloud cameras and the sign-in entry.
 fn bridge_row(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -359,98 +413,154 @@ fn bridge_row(
     row: &Row,
     popup_was_open: bool,
 ) -> Vec<Msg> {
+    let p = theme::palette();
     let mut msgs = Vec::new();
     let cfg = state.settings.bridges.get(&row.id);
     let bridge_state = (dialogs.bridge_states)(&row.id);
     ui.push_id(&row.id, |ui| {
-        ui.horizontal(|ui| {
-            let mut enabled = cfg.is_some_and(|c| c.enabled);
-            let title = format!("{} {}", row.name, row.version);
-            let cb = ui.checkbox(&mut enabled, title.trim());
-            theme::focus_if(ui, &cb, std::mem::take(&mut mem.focus_first));
-            theme::paint_focus_ring(ui, &cb, radius::SM);
-            if cb.changed() {
-                msgs.push(Msg::BridgeEnable(row.id.clone(), enabled));
-            }
-            ui.label(state_label(bridge_state));
-        });
+        ui.add_space(space::SM);
+        let mut enabled = cfg.is_some_and(|c| c.enabled);
+        let title = format!("{} {}", row.name, row.version);
+        split_row(
+            ui,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(&row.name)
+                            .font(theme::font(theme::text::BODY))
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.label(
+                        RichText::new(&row.version)
+                            .font(theme::font(theme::text::CAPTION))
+                            .color(p.text_faint),
+                    );
+                });
+            },
+            |ui| {
+                let switch = theme::toggle_switch(ui, &mut enabled, title.trim());
+                theme::focus_if(ui, &switch, std::mem::take(&mut mem.focus_first));
+                if switch.changed() {
+                    msgs.push(Msg::BridgeEnable(row.id.clone(), enabled));
+                }
+                theme::status_chip(ui, bridge_tone(bridge_state), &state_label(bridge_state));
+            },
+        );
 
         if let Some(path) = log_path_if_disabled(&dialogs.data_dir.logs(), &row.id, bridge_state) {
-            ui.horizontal(|ui| {
-                ui.label(i18n::t(i18n::Key::BridgeDisabledHint))
-                    .on_hover_text(i18n::bridge_log_tooltip(&path));
-                if theme::add_button(ui, ButtonKind::Secondary, i18n::retry(), true).clicked() {
-                    msgs.push(Msg::BridgeRetry(row.id.clone()));
-                }
-            });
+            ui.add_space(space::XS);
+            split_row(
+                ui,
+                |ui| {
+                    muted(ui, i18n::t(i18n::Key::BridgeDisabledHint))
+                        .on_hover_text(i18n::bridge_log_tooltip(&path));
+                },
+                |ui| {
+                    if theme::icon_text_button(
+                        ui,
+                        ButtonKind::Secondary,
+                        Some(Icon::Refresh),
+                        i18n::retry(),
+                        true,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        msgs.push(Msg::BridgeRetry(row.id.clone()));
+                    }
+                },
+            );
         }
 
-        for account in cfg.map(|c| c.accounts.as_slice()).unwrap_or_default() {
-            ui.push_id(&account.account_id, |ui| {
-                ui.horizontal(|ui| {
+        let accounts = cfg.map(|c| c.accounts.as_slice()).unwrap_or_default();
+        if !accounts.is_empty() {
+            theme::settings_divider(ui);
+            ui.add_space(space::SM);
+            theme::section_heading(ui, i18n::t(i18n::Key::BridgesAccountsHeading));
+            for (i, account) in accounts.iter().enumerate() {
+                if i > 0 {
+                    theme::settings_divider(ui);
+                }
+                ui.push_id(&account.account_id, |ui| {
+                    ui.add_space(space::XS);
                     ui.label(
-                        account
-                            .display_name
-                            .as_deref()
-                            .unwrap_or(&account.account_id),
+                        RichText::new(
+                            account
+                                .display_name
+                                .as_deref()
+                                .unwrap_or(&account.account_id),
+                        )
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.text),
                     );
-                    for (kind, label, op) in [
-                        (
-                            ButtonKind::Secondary,
-                            i18n::t(i18n::Key::BridgeConnect),
-                            AccountOp::Connect,
-                        ),
-                        (
-                            ButtonKind::Secondary,
-                            i18n::t(i18n::Key::BridgeDisconnect),
-                            AccountOp::Disconnect,
-                        ),
-                        (
-                            ButtonKind::Danger,
-                            i18n::t(i18n::Key::BridgeSignOut),
-                            AccountOp::Logout,
-                        ),
-                    ] {
-                        if theme::add_button(ui, kind, label, true).clicked() {
-                            msgs.push(Msg::BridgeAccount(
-                                row.id.clone(),
-                                account.account_id.clone(),
-                                op,
-                            ));
+                    ui.add_space(space::XS);
+                    ui.horizontal_wrapped(|ui| {
+                        for (kind, label, op) in [
+                            (
+                                ButtonKind::Secondary,
+                                i18n::t(i18n::Key::BridgeConnect),
+                                AccountOp::Connect,
+                            ),
+                            (
+                                ButtonKind::Secondary,
+                                i18n::t(i18n::Key::BridgeDisconnect),
+                                AccountOp::Disconnect,
+                            ),
+                            (
+                                ButtonKind::Danger,
+                                i18n::t(i18n::Key::BridgeSignOut),
+                                AccountOp::Logout,
+                            ),
+                        ] {
+                            if theme::add_button(ui, kind, label, true).clicked() {
+                                msgs.push(Msg::BridgeAccount(
+                                    row.id.clone(),
+                                    account.account_id.clone(),
+                                    op,
+                                ));
+                            }
                         }
-                    }
+                    });
+                    ui.add_space(space::XS);
                 });
-            });
+            }
         }
 
         cloud_devices(ui, state, cloud, &row.id, &mut msgs);
 
-        if !row.login.has_accounts() {
-            return;
+        if row.login.has_accounts() {
+            theme::settings_divider(ui);
+            ui.add_space(space::SM);
+            if theme::icon_text_button(
+                ui,
+                ButtonKind::Secondary,
+                Some(Icon::Plus),
+                i18n::t(i18n::Key::BridgeSignIn),
+                true,
+                true,
+            )
+            .clicked()
+            {
+                msgs.push(Msg::BridgeLoginStart(row.id.clone()));
+            }
+            login_form(
+                ui,
+                dialogs,
+                mem,
+                &row.id,
+                row.login,
+                popup_was_open,
+                &mut msgs,
+            );
         }
-        if theme::add_button(
-            ui,
-            ButtonKind::Secondary,
-            i18n::t(i18n::Key::BridgeSignIn),
-            true,
-        )
-        .clicked()
-        {
-            msgs.push(Msg::BridgeLoginStart(row.id.clone()));
-        }
-        login_form(
-            ui,
-            dialogs,
-            mem,
-            &row.id,
-            row.login,
-            popup_was_open,
-            &mut msgs,
-        );
+        ui.add_space(space::SM);
     });
     msgs
 }
 
+/// The cameras a bridge lists, one row each: a dot for online or not, the name with its model
+/// and abilities, and what can be done with it on the right.
 fn cloud_devices(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -458,52 +568,95 @@ fn cloud_devices(
     bridge_id: &str,
     msgs: &mut Vec<Msg>,
 ) {
-    let mut devices = cloud
+    let p = theme::palette();
+    let devices: Vec<&CloudDeviceView> = cloud
         .devices
         .iter()
         .filter(|d| d.bridge_id == bridge_id)
-        .peekable();
-    if devices.peek().is_none() {
+        .collect();
+    if devices.is_empty() {
         return;
     }
-    egui::Grid::new("camdeck.bridges.cloud")
-        .num_columns(3)
-        .spacing([space::MD, space::XS])
-        .show(ui, |ui| {
-            for d in devices {
-                ui.horizontal(|ui| {
-                    ui.label(state.display_name(&d.id));
-                    if let Some(model) = &d.model {
-                        ui.weak(model);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::cloud_online(d.online));
-                    if d.ptz {
-                        ui.weak(i18n::cloud_has_ptz());
-                    }
-                });
-                let in_grid = state.camera(&d.id).is_some();
-                match cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan) {
-                    CloudRowState::Addable => {
-                        if theme::add_button(ui, ButtonKind::Secondary, i18n::cloud_add(), true)
+    theme::settings_divider(ui);
+    ui.add_space(space::SM);
+    theme::section_heading(ui, i18n::t(i18n::Key::BridgesCloudHeading));
+    for (i, d) in devices.into_iter().enumerate() {
+        if i > 0 {
+            theme::settings_divider(ui);
+        }
+        ui.push_id(i, |ui| {
+            ui.add_space(space::XS);
+            split_row(
+                ui,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        let tone = if d.online {
+                            StatusTone::Good
+                        } else {
+                            StatusTone::Idle
+                        };
+                        theme::status_dot(ui, tone).on_hover_text(i18n::cloud_online(d.online));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                RichText::new(state.display_name(&d.id))
+                                    .font(theme::font(theme::text::BODY_SM))
+                                    .color(p.text),
+                            );
+                            let mut facts = vec![i18n::cloud_online(d.online).to_owned()];
+                            facts.extend(d.model.clone());
+                            if d.ptz {
+                                facts.push(i18n::cloud_has_ptz().to_owned());
+                            }
+                            ui.label(
+                                RichText::new(facts.join(" \u{b7} "))
+                                    .font(theme::font(theme::text::CAPTION))
+                                    .color(p.text_muted),
+                            );
+                        });
+                    });
+                },
+                |ui| {
+                    let in_grid = state.camera(&d.id).is_some();
+                    match cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan) {
+                        CloudRowState::Addable => {
+                            if theme::icon_text_button(
+                                ui,
+                                ButtonKind::Secondary,
+                                Some(Icon::Plus),
+                                i18n::cloud_add(),
+                                true,
+                                true,
+                            )
                             .on_hover_text(i18n::cloud_add_tooltip())
                             .clicked()
-                        {
-                            msgs.push(Msg::AddCamera(cloud_camera(d)));
+                            {
+                                msgs.push(Msg::AddCamera(cloud_camera(d)));
+                            }
+                        }
+                        CloudRowState::InGrid => {
+                            ui.label(
+                                RichText::new(i18n::cloud_in_grid())
+                                    .font(theme::font(theme::text::CAPTION))
+                                    .color(p.text_muted),
+                            );
+                        }
+                        CloudRowState::MatchesLan(lan_id) => {
+                            ui.label(
+                                RichText::new(i18n::cloud_matches_lan(
+                                    &state.display_name(&lan_id),
+                                ))
+                                .font(theme::font(theme::text::CAPTION))
+                                .color(p.text_muted),
+                            )
+                            .on_hover_text(i18n::cloud_matches_lan_tooltip());
                         }
                     }
-                    CloudRowState::InGrid => {
-                        ui.weak(i18n::cloud_in_grid());
-                    }
-                    CloudRowState::MatchesLan(lan_id) => {
-                        ui.weak(i18n::cloud_matches_lan(&state.display_name(&lan_id)))
-                            .on_hover_text(i18n::cloud_matches_lan_tooltip());
-                    }
-                }
-                ui.end_row();
-            }
+                },
+            );
+            ui.add_space(space::XS);
         });
+    }
 }
 
 fn login_form(
@@ -544,6 +697,7 @@ fn login_form(
     let bufs = mem.buffers.entry(id.to_owned()).or_default();
     let mut field_enter = false;
     let mut refresh = false;
+    ui.add_space(space::SM);
     egui::Grid::new(("camdeck.bridges.login", id))
         .num_columns(2)
         .spacing([space::SM, space::SM])
@@ -561,20 +715,26 @@ fn login_form(
                                 );
                             }
                             None => {
-                                ui.weak(i18n::captcha_unreadable());
+                                muted(ui, i18n::captcha_unreadable());
                             }
                         }
-                        refresh |= theme::add_button(
+                        refresh |= theme::icon_text_button(
                             ui,
                             ButtonKind::Secondary,
+                            Some(Icon::Refresh),
                             i18n::captcha_refresh(),
+                            true,
                             true,
                         )
                         .clicked();
                     });
                     ui.end_row();
                 }
-                ui.label(&f.label);
+                ui.label(
+                    RichText::new(&f.label)
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(theme::palette().text_muted),
+                );
                 let buf = bufs.entry(f.name.clone()).or_default();
                 let edit = ui.add(egui::TextEdit::singleline(buf).password(f.secret));
                 if i == 0 {
@@ -585,16 +745,10 @@ fn login_form(
             }
         });
     if let Some(e) = error {
-        let p = theme::palette();
-        egui::Frame::new()
-            .fill(p.danger_bg)
-            .stroke(egui::Stroke::new(1.0, p.danger))
-            .corner_radius(radius::MD)
-            .inner_margin(egui::Margin::same(space::SM as i8))
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(e).color(p.text)).wrap());
-            });
+        ui.add_space(space::SM);
+        theme::error_notice(ui, &e);
     }
+    ui.add_space(space::SM);
     let actions = [
         DialogAction::secondary(i18n::cancel()),
         DialogAction::primary(i18n::t(i18n::Key::Submit)),
@@ -1141,5 +1295,147 @@ mod tests {
         mem.forget_login("ezviz");
         assert!(mem.captcha.is_empty());
         assert!(mem.focused_login.is_empty());
+    }
+
+    #[test]
+    fn bridge_tone_reads_the_supervisor_state() {
+        assert_eq!(bridge_tone(Some(BridgeState::Running)), StatusTone::Good);
+        for s in [
+            BridgeState::Starting,
+            BridgeState::Backoff(Duration::from_secs(5)),
+        ] {
+            assert_eq!(bridge_tone(Some(s)), StatusTone::Warn);
+        }
+        for s in [BridgeState::Crashed, BridgeState::Incompatible] {
+            assert_eq!(bridge_tone(Some(s)), StatusTone::Bad);
+        }
+        assert_eq!(bridge_tone(Some(BridgeState::Disabled)), StatusTone::Idle);
+        assert_eq!(bridge_tone(None), StatusTone::Idle);
+    }
+
+    /// Puts the process-wide language back when the test ends, also when an assertion panics.
+    struct RestoreLang(i18n::Lang);
+
+    impl Drop for RestoreLang {
+        fn drop(&mut self) {
+            i18n::set_lang(self.0);
+        }
+    }
+
+    #[test]
+    fn the_dialog_renders_in_both_languages_and_widths_for_every_state() {
+        use std::sync::Mutex;
+
+        use camdeck_config::model::{AccountMeta, BridgeConfig, Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let _restore = RestoreLang(i18n::current());
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        state.settings.bridges.insert(
+            "ezviz".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: vec![AccountMeta {
+                    account_id: "account-one".into(),
+                    display_name: Some("A fairly long account display name".into()),
+                    credential_refs: Vec::new(),
+                }],
+            },
+        );
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        lock(&login_steps).insert(
+            "ezviz".to_owned(),
+            LoginStep::UserInput {
+                login_id: "login-1".into(),
+                fields: vec![
+                    field("username", "Tên đăng nhập", FieldKind::Text),
+                    field("password", "Mật khẩu", FieldKind::Secret),
+                ],
+                error: Some("A reasonably long error message from the bridge".into()),
+            },
+        );
+        let bridges_root = home.path().join("bridges");
+        let device = |n: u8, online: bool, ptz: bool, serial: &str| CloudDeviceView {
+            bridge_id: "ezviz".into(),
+            id: DeviceId::new(format!("bridge:ezviz:FAKEDEV{n}")),
+            name: format!("Cloud camera {n}"),
+            model: Some("CS-FAKE".into()),
+            serial: Some(serial.into()),
+            online,
+            ptz,
+        };
+        let cloud = CloudSnapshot {
+            devices: vec![
+                device(1, true, true, "FAKESN0001"),
+                device(2, false, false, "FAKESN0002"),
+                device(3, true, false, "FAKESN0003"),
+            ],
+            lan: vec![lan("Gate", Some("FAKESN0003"))],
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+
+        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
+            i18n::set_lang(lang);
+            for (w, h) in [(380.0_f32, 700.0_f32), (540.0, 700.0)] {
+                for bridge_state in [
+                    None,
+                    Some(BridgeState::Running),
+                    Some(BridgeState::Backoff(Duration::from_secs(30))),
+                    Some(BridgeState::Crashed),
+                    Some(BridgeState::Disabled),
+                ] {
+                    let states: StateLookup = Arc::new(move |_| bridge_state);
+                    let dialogs_ctx = DialogContext {
+                        data_dir: &data_dir,
+                        store: &store,
+                        discovery: None,
+                        runtime_handle: tokio.handle(),
+                        bridges_root: &bridges_root,
+                        bridge_states: &states,
+                        login_steps: &login_steps,
+                    };
+                    let mut mem = BridgesState {
+                        rows: Some(vec![Row {
+                            id: "ezviz".into(),
+                            name: "EZVIZ".into(),
+                            version: "1.0".into(),
+                            login: LoginKind::CaptchaSms,
+                        }]),
+                        ..BridgesState::default()
+                    };
+                    let mut used = 0.0_f32;
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(w + 40.0, h + 40.0),
+                        )),
+                        ..Default::default()
+                    };
+                    let mut msgs = Vec::new();
+                    theme::run_headless(&ctx, input, |ui| {
+                        let body = ui.scope(|ui| {
+                            ui.set_max_size(egui::vec2(w, h));
+                            show_body(ui, &state, &dialogs_ctx, &cloud, &mut mem)
+                        });
+                        used = body.response.rect.width();
+                        msgs = body.inner;
+                    });
+                    assert!(
+                        used <= w + 0.5,
+                        "{lang:?} {w} {bridge_state:?}: body is {used} px wide"
+                    );
+                    assert!(msgs.is_empty(), "drawing alone sends nothing");
+                }
+            }
+        }
     }
 }
