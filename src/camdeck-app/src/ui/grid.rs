@@ -57,6 +57,11 @@ pub fn visibility(
     out
 }
 
+/// Columns of a square grid of `tiles`: the smallest `c` with `c * c >= tiles`.
+pub(super) fn cols(tiles: usize) -> usize {
+    (1..=tiles).find(|c| c * c >= tiles).unwrap_or(1)
+}
+
 /// Screen rect of every drawn slot: the whole grid, or only the fullscreen slot.
 pub fn tile_rects(
     area: egui::Rect,
@@ -67,7 +72,7 @@ pub fn tile_rects(
     if let Some(slot) = fullscreen.filter(|s| *s < n) {
         return vec![(slot, area)];
     }
-    let cols = (n as f32).sqrt().round().max(1.0) as usize;
+    let cols = cols(n);
     let rows = n.div_ceil(cols);
     let w = ((area.width() - GAP * (cols as f32 - 1.0)) / cols as f32).max(0.0);
     let h = ((area.height() - GAP * (rows as f32 - 1.0)) / rows as f32).max(0.0);
@@ -455,7 +460,7 @@ pub fn show_with(
         let picture = matches!(texture, Some((_, (w, h))) if w > 1 && h > 1);
         let video_rect = texture
             .filter(|_| picture)
-            .map(|(_, (w, h))| tile::fit(rect, w, h));
+            .map(|(_, (w, h))| super::zoom::fit(rect, w, h));
         let has_card = state.maint.restarting(&id)
             || state.quick.privacy_on(&id)
             || view.as_ref().and_then(tile::overlay_for).is_some();
@@ -1134,6 +1139,11 @@ pub(crate) mod tests {
         assert_eq!(layout_kind(Grid::G9, false), LayoutKind::Nine);
         assert_eq!(layout_kind(Grid::G16, false), LayoutKind::Sixteen);
         assert_eq!(layout_kind(Grid::G16, true), LayoutKind::Fullscreen);
+    }
+
+    #[test]
+    fn grid_columns() {
+        assert_eq!([1, 4, 9, 16].map(cols), [1, 2, 3, 4]);
     }
 
     #[test]

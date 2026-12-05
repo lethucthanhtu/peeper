@@ -6,7 +6,6 @@
 //! are moved into the message (or dropped) and the buffers are emptied.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,8 +15,8 @@ use secrecy::SecretString;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use camdeck_bridge::host::manifest::{LoginKind, discover};
-use camdeck_bridge::host::provider::{FieldKind, LoginImage, LoginStep};
 use camdeck_bridge::host::supervisor::BridgeState;
+use camdeck_bridge::host::{FieldKind, LoginImage, LoginStep};
 use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
@@ -153,23 +152,8 @@ const CAPTCHA_MAX_SIDE: u32 = 1024;
 
 /// Decodes a CAPTCHA picture; `None` when it is not a small PNG or JPEG.
 pub fn decode_login_image(image: &LoginImage) -> Option<egui::ColorImage> {
-    let format = match image.mime.as_str() {
-        "image/png" => image::ImageFormat::Png,
-        "image/jpeg" => image::ImageFormat::Jpeg,
-        _ => return None,
-    };
     let bytes = B64.decode(&image.data).ok()?;
-    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(CAPTCHA_MAX_SIDE);
-    limits.max_image_height = Some(CAPTCHA_MAX_SIDE);
-    reader.limits(limits);
-    let rgba = reader.decode().ok()?.to_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Some(egui::ColorImage::from_rgba_unmultiplied(
-        size,
-        rgba.as_raw(),
-    ))
+    crate::picture_cache::decode_color_image(&bytes, &image.mime, CAPTCHA_MAX_SIDE)
 }
 
 /// The decoded CAPTCHA of one bridge's sign-in. A new picture only arrives in answer to a
@@ -636,9 +620,10 @@ fn login_form(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
     use std::time::Duration;
 
-    use camdeck_bridge::host::provider::LoginField;
+    use camdeck_bridge::host::LoginField;
     use secrecy::ExposeSecret;
 
     use super::*;

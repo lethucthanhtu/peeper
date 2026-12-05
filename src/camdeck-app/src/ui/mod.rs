@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Align, Align2, Color32, Layout, RichText, Sense, Stroke};
 
-use camdeck_bridge::host::provider::LoginStep;
+use camdeck_bridge::host::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::Capabilities;
@@ -304,7 +304,8 @@ pub trait TileSource {
 
 pub(crate) const GAP: f32 = size::TILE_GAP;
 
-const GRIDS: [(Grid, u8); 4] = [(Grid::G1, 1), (Grid::G4, 4), (Grid::G9, 9), (Grid::G16, 16)];
+/// The layouts the switch offers, in cycling order.
+const GRIDS: [Grid; 4] = [Grid::G1, Grid::G4, Grid::G9, Grid::G16];
 
 const TILE_ACTION: f32 = 26.0;
 

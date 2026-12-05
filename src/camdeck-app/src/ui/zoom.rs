@@ -14,6 +14,15 @@ pub const MIN_ZOOM: f32 = 1.0;
 /// Maximum digital zoom factor.
 pub const MAX_ZOOM: f32 = 8.0;
 
+/// `w`×`h` fitted inside `rect`, centred, keeping the aspect ratio.
+pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
+    if w == 0 || h == 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return rect;
+    }
+    let scale = (rect.width() / w as f32).min(rect.height() / h as f32);
+    Rect::from_center_size(rect.center(), egui::vec2(w as f32, h as f32) * scale)
+}
+
 /// Small epsilon above [`MIN_ZOOM`] treated as zoomed.
 const ZOOM_EPS: f32 = 1e-3;
 
@@ -215,17 +224,24 @@ impl ZoomState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::tile;
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
     }
 
     #[test]
+    fn fit_keeps_aspect() {
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+        let f = fit(r, 1600, 900);
+        assert_eq!(f.size(), egui::vec2(400.0, 225.0));
+        assert_eq!(f.center(), r.center());
+    }
+
+    #[test]
     fn letterbox_click_maps_inside_and_ignores_bars() {
         // 16:9 video inside a 400x400 square tile -> 400x225 centred at y in [87.5, 312.5].
         let tile_rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
-        let vrect = tile::fit(tile_rect, 1920, 1080);
+        let vrect = fit(tile_rect, 1920, 1080);
         assert!(approx(vrect.min.y, 87.5));
         assert!(approx(vrect.max.y, 312.5));
 
@@ -253,7 +269,7 @@ mod tests {
     fn pillarbox_click_maps_inside_and_ignores_side_bars() {
         // 4:3 video inside a 600x300 wide tile -> 400x300 centred at x in [100, 500].
         let tile_rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 300.0));
-        let vrect = tile::fit(tile_rect, 800, 600);
+        let vrect = fit(tile_rect, 800, 600);
         assert!(approx(vrect.min.x, 100.0));
         assert!(approx(vrect.max.x, 500.0));
 

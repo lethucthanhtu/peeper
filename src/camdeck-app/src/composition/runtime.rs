@@ -9,12 +9,11 @@ use std::time::Duration;
 
 use camdeck_bridge::host::job::JobSpawner;
 use camdeck_bridge::host::manifest::{Manifest, discover};
-use camdeck_bridge::host::provider::{
-    BridgeAccountStore, BridgeAccounts, BridgeProvider, FieldKind, LoginStep,
-};
+use camdeck_bridge::host::provider::{BridgeAccountStore, BridgeAccounts, BridgeProvider};
 use camdeck_bridge::host::supervisor::{
     BridgeState, Supervisor, SupervisorHandle, SupervisorTuning,
 };
+use camdeck_bridge::host::{FieldKind, LoginStep};
 use camdeck_config::model::CameraConfig;
 use camdeck_config::paths::DataDir;
 use camdeck_config::store::ConfigStore;

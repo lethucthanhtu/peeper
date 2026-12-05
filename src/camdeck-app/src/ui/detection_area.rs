@@ -209,7 +209,7 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
     #[allow(clippy::cast_precision_loss)]
     let height = (width * h as f32 / w as f32).min(420.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
-    let video = super::tile::fit(rect, w, h);
+    let video = super::zoom::fit(rect, w, h);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::color::BG_TILE);
     if let Some((tid, _)) = tex {

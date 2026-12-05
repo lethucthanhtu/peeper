@@ -327,24 +327,11 @@ pub struct NotificationsUiState {
     pub category: NotifCategory,
 }
 
+const ALARM_MAX_SIDE: u32 = 2048;
+
 /// Decodes an alarm picture into an `egui::ColorImage` (full size).
 pub fn decode_alarm_image(image: &Image) -> Option<egui::ColorImage> {
-    let format = match image.mime {
-        "image/png" => image::ImageFormat::Png,
-        "image/jpeg" => image::ImageFormat::Jpeg,
-        _ => return None,
-    };
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    reader.limits(limits);
-    let rgba = reader.decode().ok()?.to_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Some(egui::ColorImage::from_rgba_unmultiplied(
-        size,
-        rgba.as_raw(),
-    ))
+    crate::picture_cache::decode_color_image(&image.bytes, image.mime, ALARM_MAX_SIDE)
 }
 
 /// Saves an alarm picture to `dir` with an atomically allocated timestamped filename and returns

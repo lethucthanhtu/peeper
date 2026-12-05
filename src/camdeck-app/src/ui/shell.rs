@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke};
 
+use camdeck_config::model::Grid;
 use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, DefenceMode};
 use camdeck_core::ids::DeviceId;
 
@@ -902,10 +903,7 @@ pub fn content_header(
     } else {
         0.0
     };
-    let cells = GRIDS
-        .iter()
-        .find(|(g, _)| *g == state.layout.grid)
-        .map_or(9, |(_, c)| *c);
+    let cells = tiles_of(state.layout.grid);
 
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), HEADER_H),
@@ -1047,15 +1045,20 @@ pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = SWITCH_GAP;
-            for (grid, cells) in GRIDS {
+            for grid in GRIDS {
                 let on = state.layout.grid == grid;
-                if switch_segment(ui, cells, on).clicked() && !on {
+                if switch_segment(ui, tiles_of(grid), on).clicked() && !on {
                     msgs.push(Msg::SetGrid(grid));
                 }
             }
         },
     );
     msgs
+}
+
+/// Tile count of `grid` as the layout switch labels it.
+fn tiles_of(grid: Grid) -> u8 {
+    grid.tiles() as u8
 }
 
 /// One segment of the layout switch. The chosen one is a raised pill with a border and strong

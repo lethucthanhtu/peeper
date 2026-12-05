@@ -47,10 +47,15 @@ pub struct Limits {
 
 impl From<&DetectionConfig> for Limits {
     fn from(c: &DetectionConfig) -> Self {
+        let (cams, fps, budget) = (
+            DetectionConfig::MAX_CAMERAS,
+            DetectionConfig::FPS,
+            DetectionConfig::BUDGET_FPS,
+        );
         Limits {
-            max_cameras: usize::from(c.max_cameras.clamp(1, 16)),
-            fps: f64::from(c.fps.clamp(1.0, 15.0)),
-            budget_fps: f64::from(c.budget_fps.clamp(1.0, 40.0)),
+            max_cameras: usize::from(c.max_cameras.clamp(*cams.start(), *cams.end())),
+            fps: f64::from(c.fps.clamp(*fps.start(), *fps.end())),
+            budget_fps: f64::from(c.budget_fps.clamp(*budget.start(), *budget.end())),
         }
     }
 }

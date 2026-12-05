@@ -46,6 +46,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use camdeck_core::sync::lock;
+
 /// Custom window message that asks the primary instance to show its window.
 pub const WM_APP_ACTIVATE: u32 = WM_APP + 1;
 /// Custom window message: an IP address appeared, the network may be back.
@@ -116,10 +118,7 @@ impl Guard {
     /// typically `ctx.request_repaint()` so the UI drains [`Guard::events`] promptly.
     /// Replaces any previous callback.
     pub fn set_wake(&self, f: Box<dyn Fn() + Send>) {
-        match self.wake.lock() {
-            Ok(mut slot) => *slot = Some(f),
-            Err(poisoned) => *poisoned.into_inner() = Some(f),
-        }
+        *lock(&self.wake) = Some(f);
     }
 
     /// Registers the class and creates the window on a new thread, waits until it exists.
@@ -489,7 +488,7 @@ fn publish(event: ShellEvent) {
         let Some(slot) = slot.as_ref() else {
             return;
         };
-        let wake = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let wake = lock(slot);
         if let Some(wake) = wake.as_ref() {
             wake();
         }

@@ -567,15 +567,6 @@ pub fn debug_text(
     format!("{path} {codec} {stream} {size}")
 }
 
-/// `w`×`h` fitted inside `rect`, centred, keeping the aspect ratio.
-pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
-    if w == 0 || h == 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return rect;
-    }
-    let scale = (rect.width() / w as f32).min(rect.height() / h as f32);
-    Rect::from_center_size(rect.center(), egui::vec2(w as f32, h as f32) * scale)
-}
-
 /// The tile outline and how far inside the tile edge it sits: a 3 px accent ring when selected,
 /// a hairline when hovered. The ring sits on the page, so it follows the current theme. While
 /// a detection alarm draws its 3 px border on the edge, the selection moves 3 px in and thins
@@ -1175,7 +1166,7 @@ pub fn show(
     painter.rect_filled(rect, r, color::BG_TILE);
     let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
     if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
-        let fitted = fit(rect, w, h);
+        let fitted = super::zoom::fit(rect, w, h);
         painter.add(
             egui::epaint::RectShape::filled(
                 fitted,
@@ -1910,14 +1901,6 @@ mod tests {
             "HW H265 Main 2560x1440"
         );
         assert_eq!(debug_text(None, None, None), "- - - -");
-    }
-
-    #[test]
-    fn fit_keeps_aspect() {
-        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
-        let f = fit(r, 1600, 900);
-        assert_eq!(f.size(), egui::vec2(400.0, 225.0));
-        assert_eq!(f.center(), r.center());
     }
 
     fn hinted(state: StateKind, hint: Hint) -> TileView {

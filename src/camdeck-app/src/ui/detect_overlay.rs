@@ -859,7 +859,10 @@ pub fn settings_section(
             );
             theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectMaxCameras), None, |ui| {
-                let r = ui.add(egui::Slider::new(&mut cfg.max_cameras, 1..=16));
+                let r = ui.add(egui::Slider::new(
+                    &mut cfg.max_cameras,
+                    DetectionConfig::MAX_CAMERAS,
+                ));
                 theme::paint_focus_ring(ui, &r, theme::radius::SM);
             });
             theme::settings_divider(ui);

@@ -13,6 +13,8 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Shadow, Stroke,
 };
 
+use camdeck_core::sync::lock;
+
 /// Active visual theme mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -422,7 +424,7 @@ fn effective_seed() -> Option<[u8; 3]> {
 fn derived_palette(mode: ThemeMode, seed: [u8; 3], base: &Palette) -> &'static Palette {
     #[cfg(test)]
     SLOW_LOOKUPS.with(|n| n.set(n.get() + 1));
-    let mut cache = DERIVED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = lock(&DERIVED);
     if let Some((_, p)) = cache.iter().find(|(k, _)| *k == (mode, seed)) {
         return p;
     }
@@ -546,7 +548,7 @@ fn refresh_windows_accent() {
 /// [`refresh_windows_accent`] with the clock and the registry read passed in, for tests.
 fn refresh_windows_accent_at(now: Instant, read: impl FnOnce() -> Option<[u8; 3]>) {
     let due = WINDOWS_ACCENT_READ.with(|m| {
-        let mut last = m.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = lock(m);
         if last.is_some_and(|t| now.saturating_duration_since(t) < WINDOWS_ACCENT_REFRESH) {
             return false;
         }
@@ -2713,7 +2715,7 @@ mod tests {
         fn drop(&mut self) {
             set_windows_accent(None);
             set_accent(AccentPref::Blue);
-            WINDOWS_ACCENT_READ.with(|m| *m.lock().unwrap_or_else(|e| e.into_inner()) = None);
+            WINDOWS_ACCENT_READ.with(|m| *lock(m) = None);
         }
     }
 
@@ -2764,7 +2766,7 @@ mod tests {
     }
 
     fn windows_read_stamp() -> Option<Instant> {
-        WINDOWS_ACCENT_READ.with(|m| *m.lock().unwrap_or_else(|e| e.into_inner()))
+        WINDOWS_ACCENT_READ.with(|m| *lock(m))
     }
 
     #[test]
@@ -2859,7 +2861,7 @@ mod tests {
         // No registry read in this test.
         set_windows_accent(Some([200, 40, 90]));
         WINDOWS_ACCENT_READ.with(|m| {
-            *m.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            *lock(m) = Some(Instant::now());
         });
 
         // Let the first frames settle (applying the accent asks for an immediate repaint).

@@ -111,6 +111,7 @@ pub struct PlaybackCandidate {
 }
 
 /// Where playback for a camera goes.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackRoute {
     /// The device itself supports playback.
@@ -137,6 +138,7 @@ pub fn match_cloud_playback_by_serial(
 
 /// The camera's own device when it supports playback, else the matching cloud twin by
 /// serial, else `None` (unsupported).
+#[cfg(test)]
 pub fn playback_route(
     own_playback: bool,
     lan_serial: Option<&str>,

@@ -170,21 +170,54 @@ pub const TOAST_THUMB_MAX: u32 = 180;
 const DECODE_MAX_SIDE: u32 = 8192;
 const DECODE_MAX_ALLOC: u64 = 128 * 1024 * 1024;
 
-/// Decodes a PNG or JPEG and downscales it to fit `max_dim` on its longest side. Pure: no UI
-/// context, so it can run on a blocking worker thread.
-pub fn decode_thumbnail(image: &Image, max_dim: u32) -> Option<ThumbPixels> {
-    let format = match image.mime {
+/// Opens a PNG or JPEG whose sides are at most `max_side`; `None` for any other mime type or a
+/// picture that is corrupt or over the limits. `max_alloc` overrides the decoder's default
+/// allocation cap.
+pub(crate) fn decode_limited(
+    bytes: &[u8],
+    mime: &str,
+    max_side: u32,
+    max_alloc: Option<u64>,
+) -> Option<image::DynamicImage> {
+    let format = match mime {
         "image/png" => image::ImageFormat::Png,
         "image/jpeg" => image::ImageFormat::Jpeg,
         _ => return None,
     };
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(DECODE_MAX_SIDE);
-    limits.max_image_height = Some(DECODE_MAX_SIDE);
-    limits.max_alloc = Some(DECODE_MAX_ALLOC);
+    limits.max_image_width = Some(max_side);
+    limits.max_image_height = Some(max_side);
+    if max_alloc.is_some() {
+        limits.max_alloc = max_alloc;
+    }
     reader.limits(limits);
-    let full = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+/// [`decode_limited`] at full size, as an egui image.
+pub(crate) fn decode_color_image(
+    bytes: &[u8],
+    mime: &str,
+    max_side: u32,
+) -> Option<egui::ColorImage> {
+    let rgba = decode_limited(bytes, mime, max_side, None)?.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        rgba.as_raw(),
+    ))
+}
+
+/// Decodes a PNG or JPEG and downscales it to fit `max_dim` on its longest side. Pure: no UI
+/// context, so it can run on a blocking worker thread.
+pub fn decode_thumbnail(image: &Image, max_dim: u32) -> Option<ThumbPixels> {
+    let full = decode_limited(
+        &image.bytes,
+        image.mime,
+        DECODE_MAX_SIDE,
+        Some(DECODE_MAX_ALLOC),
+    )?;
     // `thumbnail` also scales up, so only shrink pictures that are larger than the box.
     let small = if full.width() > max_dim || full.height() > max_dim {
         full.thumbnail(max_dim, max_dim).to_rgba8()

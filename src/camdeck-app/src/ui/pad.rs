@@ -10,6 +10,7 @@ use eframe::egui;
 use camdeck_config::model::GamepadConfig;
 use camdeck_core::ids::DeviceId;
 
+use super::grid::cols;
 use super::{GRIDS, TileSource, UiState, ptz, theme};
 use crate::gamepad::PadSource;
 use crate::gamepad::controller::{Command, Controller, Live, TickCtx};
@@ -249,9 +250,9 @@ fn action(a: Action, v: &View<'_>, target: Option<&(usize, DeviceId)>, out: &mut
             }
         }
         Action::Layout => {
-            let at = GRIDS.iter().position(|(g, _)| *g == state.layout.grid);
+            let at = GRIDS.iter().position(|g| *g == state.layout.grid);
             let next = at.map_or(0, |i| (i + 1) % GRIDS.len());
-            out.msgs.push(Msg::SetGrid(GRIDS[next].0));
+            out.msgs.push(Msg::SetGrid(GRIDS[next]));
         }
         Action::Prev | Action::Next => {
             let fwd = a == Action::Next;
@@ -294,11 +295,6 @@ fn preset(n: u8, v: &View<'_>, target: Option<&(usize, DeviceId)>, out: &mut Out
         Some(p) if v.presets => out.msgs.push(ptz::preset_goto(id, p)),
         _ => out.notice = Some(i18n::pad_no_preset(n)),
     }
-}
-
-/// Columns of a square grid of `tiles`.
-fn cols(tiles: usize) -> usize {
-    (1..=tiles).find(|c| c * c >= tiles).unwrap_or(1)
 }
 
 /// The next occupied slot from `from` in direction `dir`, skipping empty cells.
@@ -586,10 +582,5 @@ mod tests {
             &view(&st, Some(&a), &cfg),
         );
         assert!(matches!(&out.msgs[0], Msg::Snapshot(_)));
-    }
-
-    #[test]
-    fn grid_columns() {
-        assert_eq!([1, 4, 9, 16].map(cols), [1, 2, 3, 4]);
     }
 }

@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
+
+use camdeck_core::sync::lock;
 
 /// How many guards are alive per marker. Two workers can load at once when the device setting
 /// changes during a load, and the marker has to stay until the last one is done.
@@ -38,7 +40,7 @@ impl Guard {
     /// Writes the marker. A marker that cannot be written (read-only folder) is not an error: the
     /// load goes on without the protection.
     pub fn arm(marker: &Path) -> Guard {
-        let mut armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut armed = lock(&ARMED);
         *armed
             .get_or_insert_with(HashMap::new)
             .entry(marker.to_path_buf())
@@ -54,7 +56,7 @@ impl Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        let mut armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut armed = lock(&ARMED);
         let counts = armed.get_or_insert_with(HashMap::new);
         let last = match counts.get_mut(&self.marker) {
             Some(n) if *n > 1 => {

@@ -50,8 +50,8 @@ use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_d
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
 pub use ptz_routing::{
-    CloudCandidate, PTZ_TIMEOUT, PlaybackCandidate, PlaybackRoute, PtzRoute, match_cloud_by_serial,
-    match_cloud_playback_by_serial, playback_route, ptz_route, serials_match,
+    CloudCandidate, PTZ_TIMEOUT, PlaybackCandidate, PtzRoute, match_cloud_by_serial,
+    match_cloud_playback_by_serial, ptz_route, serials_match,
 };
 
 fn unix_to_system_time(unix: i64) -> SystemTime {
@@ -1259,7 +1259,7 @@ mod ptz_login_tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use camdeck_bridge::host::provider::{FieldKind, LoginField, LoginStep};
+    use camdeck_bridge::host::{FieldKind, LoginField, LoginStep};
     use camdeck_core::caps::{DeviceInfo, PtzCaps};
     use camdeck_core::ids::PresetId;
     use camdeck_core::traits::{BoxFuture, Ptz, PtzVelocity};

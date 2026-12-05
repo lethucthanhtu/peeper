@@ -767,7 +767,7 @@ fn video_area(
         && let Some((tex, (w, h))) = texture.filter(|_| picture)
     {
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
-        painter.image(tex, tile::fit(rect, w, h), uv, color::IMAGE_TINT);
+        painter.image(tex, super::zoom::fit(rect, w, h), uv, color::IMAGE_TINT);
     }
 
     msgs.extend(video_status(

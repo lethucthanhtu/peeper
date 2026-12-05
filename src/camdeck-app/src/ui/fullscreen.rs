@@ -551,7 +551,7 @@ fn thumb(ui: &mut egui::Ui, t: &Thumb) -> egui::Response {
     p.rect_filled(r, rr, color::BG_TILE);
     match t.texture.filter(|(_, (w, h))| *w > 1 && *h > 1) {
         Some((tex, (w, h))) => {
-            let fitted = tile::fit(r, w, h);
+            let fitted = super::zoom::fit(r, w, h);
             p.add(
                 egui::epaint::RectShape::filled(fitted, rr, color::IMAGE_TINT).with_texture(
                     tex,
