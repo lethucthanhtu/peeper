@@ -327,7 +327,7 @@ fn day_strip_view(
         }
         ui.painter().rect_filled(
             cell,
-            CornerRadius::same(radius::SM),
+            CornerRadius::same(radius::MD),
             tone_for(p, preset).gamma_multiply(0.45),
         );
         let label = format!("#{preset}");
@@ -382,7 +382,7 @@ fn day_strip_view(
                 let (swatch, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                 ui.painter().rect_filled(
                     swatch,
-                    CornerRadius::same(radius::SM),
+                    CornerRadius::same(radius::MD),
                     tone_for(p, preset).gamma_multiply(0.7),
                 );
                 ui.label(
@@ -422,12 +422,12 @@ fn day_chips(ui: &mut egui::Ui, row: &mut EditorRow) {
         )
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(radius::SM))
+        .corner_radius(CornerRadius::same(radius::MD))
         .min_size(vec2(DAY_BTN_W, DAY_BTN_H));
         let day_name = i18n::weekday_full(wd);
         let resp = ui.add(btn).on_hover_text(day_name);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, day_name));
-        theme::paint_focus_ring(ui, &resp, radius::SM);
+        theme::paint_focus_ring(ui, &resp, radius::MD);
         if resp.clicked() {
             row.days[day_i] = !row.days[day_i];
         }
@@ -444,7 +444,7 @@ enum RowAction {
 fn flag_invalid(ui: &egui::Ui, resp: &egui::Response) {
     ui.painter().rect_stroke(
         resp.rect,
-        CornerRadius::same(radius::SM),
+        CornerRadius::same(radius::MD),
         Stroke::new(1.0, theme::palette().danger),
         egui::StrokeKind::Inside,
     );

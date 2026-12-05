@@ -573,7 +573,7 @@ fn pad(
     } else {
         color::SCRIM
     };
-    let rr = CornerRadius::same(radius::SM);
+    let rr = CornerRadius::same(radius::MD);
     painter.rect_filled(pill, rr, bg);
     if pr.has_focus() {
         painter.rect_stroke(
@@ -634,7 +634,7 @@ fn point_mode_pill(
         (false, true) => color::BG_ACTIVE,
         (false, false) => color::SCRIM,
     };
-    let rr = CornerRadius::same(radius::SM);
+    let rr = CornerRadius::same(radius::MD);
     painter.rect_filled(pill, rr, bg);
     if resp.has_focus() {
         painter.rect_stroke(

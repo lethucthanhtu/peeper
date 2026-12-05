@@ -866,7 +866,7 @@ pub fn empty(ui: &mut egui::Ui, rect: Rect, id: egui::Id, can_assign: bool) -> e
     };
     let resp = ui.interact(rect, id, sense);
     let painter = ui.painter_at(rect);
-    let r = egui::CornerRadius::same(radius::SM);
+    let r = egui::CornerRadius::same(radius::MD);
     painter.rect_filled(rect, r, p.bg_panel);
     painter.rect_stroke(
         rect,
@@ -1110,7 +1110,7 @@ fn show_badges(
     let (rects, bottom) = layout_badges(&widths, egui::pos2(rect.min.x + space::SM, top), max_x);
     for ((b, g), r) in list.iter().zip(galleys).zip(rects) {
         let (fg, bg) = badge_colors(b.kind);
-        painter.rect_filled(r, egui::CornerRadius::same(radius::SM), bg);
+        painter.rect_filled(r, egui::CornerRadius::same(radius::MD), bg);
         let mut x = r.min.x + PAD;
         let ir = Rect::from_min_size(
             egui::pos2(x, r.center().y - ICON / 2.0),
@@ -1154,7 +1154,7 @@ fn talking_label(phase: crate::talk::TalkPhase) -> String {
 fn pill(painter: &egui::Painter, at: egui::Pos2, label: &str, fg: Color32, bg: Color32) -> Rect {
     let galley = painter.layout_no_wrap(label.to_owned(), theme_font(text::CAPTION), fg);
     let r = Rect::from_min_size(at, galley.size() + egui::vec2(12.0, 4.0));
-    painter.rect_filled(r, egui::CornerRadius::same(radius::SM), bg);
+    painter.rect_filled(r, egui::CornerRadius::same(radius::MD), bg);
     painter.galley(r.min + egui::vec2(6.0, 2.0), galley, fg);
     r
 }

@@ -151,12 +151,12 @@ pub fn segmented<T: Copy + PartialEq>(
                     let btn = egui::Button::new(RichText::new(label).size(text::CAPTION).color(fg))
                         .fill(fill)
                         .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(radius::SM))
+                        .corner_radius(CornerRadius::same(radius::MD))
                         .truncate();
                     let resp = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
                         ui.add_sized(egui::vec2(cell, 24.0), btn)
                     });
-                    theme::paint_focus_ring(ui, &resp, radius::SM);
+                    theme::paint_focus_ring(ui, &resp, radius::MD);
                     resp.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::RadioButton,

@@ -774,10 +774,10 @@ fn paint_badge(
     let pad = egui::vec2(6.0, 2.0);
     let at = egui::pos2(tile.left() + theme::space::SM, top);
     let bg = Rect::from_min_size(at, galley.size() + pad * 2.0);
-    painter.rect_filled(bg, theme::radius::SM, p.scrim.gamma_multiply(alpha));
+    painter.rect_filled(bg, theme::radius::MD, p.scrim.gamma_multiply(alpha));
     painter.rect_stroke(
         bg,
-        theme::radius::SM,
+        theme::radius::MD,
         Stroke::new(1.0, color),
         StrokeKind::Inside,
     );
@@ -868,14 +868,14 @@ pub fn settings_section(
                     &mut cfg.max_cameras,
                     DetectionConfig::MAX_CAMERAS,
                 ));
-                theme::paint_focus_ring(ui, &r, theme::radius::SM);
+                theme::paint_focus_ring(ui, &r, theme::radius::MD);
             });
             theme::settings_divider(ui);
             theme::settings_row(ui, i18n::t(Key::DetectSensitivity), None, |ui| {
                 let r = ui.add(
                     egui::Slider::new(&mut cfg.motion_sensitivity, 0.0..=1.0).fixed_decimals(2),
                 );
-                theme::paint_focus_ring(ui, &r, theme::radius::SM);
+                theme::paint_focus_ring(ui, &r, theme::radius::MD);
             });
             theme::settings_divider(ui);
             theme::toggle_row(

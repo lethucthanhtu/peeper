@@ -267,7 +267,7 @@ fn paint_time_badge(painter: &egui::Painter, rect: egui::Rect, clock: &str) {
         ),
         badge_size,
     );
-    painter.rect_filled(badge_rect, CornerRadius::same(radius::SM), dark.scrim);
+    painter.rect_filled(badge_rect, CornerRadius::same(radius::MD), dark.scrim);
     painter.galley(badge_rect.min + pad, galley, dark.white);
 }
 

@@ -159,12 +159,12 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
     theme::settings_group(ui, |ui| {
         theme::settings_row(ui, i18n::t(Key::PadDeadzone), None, |ui| {
             let r = ui.add(egui::Slider::new(&mut cfg.deadzone, 0.05..=0.5).fixed_decimals(2));
-            theme::paint_focus_ring(ui, &r, theme::radius::SM);
+            theme::paint_focus_ring(ui, &r, theme::radius::MD);
         });
         theme::settings_divider(ui);
         theme::settings_row(ui, i18n::t(Key::PadSpeed), None, |ui| {
             let r = ui.add(egui::Slider::new(&mut cfg.ptz_speed, 0.1..=1.0).fixed_decimals(2));
-            theme::paint_focus_ring(ui, &r, theme::radius::SM);
+            theme::paint_focus_ring(ui, &r, theme::radius::MD);
         });
     });
 
@@ -205,7 +205,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
                                 bindings.button(a).glyph()
                             };
                             let r = ui.selectable_label(waiting, text);
-                            theme::paint_focus_ring(ui, &r, theme::radius::SM);
+                            theme::paint_focus_ring(ui, &r, theme::radius::MD);
                             if r.clicked() {
                                 panel.request = Some((!waiting).then_some(a));
                             }
@@ -265,7 +265,7 @@ fn live_view(ui: &mut egui::Ui, live: &Live) {
             let painter = ui.painter_at(rect);
             painter.rect_stroke(
                 rect,
-                theme::radius::SM,
+                theme::radius::MD,
                 egui::Stroke::new(1.0, p.border_strong),
                 egui::StrokeKind::Inside,
             );
@@ -274,7 +274,7 @@ fn live_view(ui: &mut egui::Ui, live: &Live) {
                 egui::pos2(rect.left(), rect.bottom() - rect.height() * v),
                 rect.max,
             );
-            painter.rect_filled(fill, theme::radius::SM, p.accent);
+            painter.rect_filled(fill, theme::radius::MD, p.accent);
         }
     });
     let held: Vec<&str> = live

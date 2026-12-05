@@ -1188,7 +1188,7 @@ fn saved_camera_list(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let confirming = mem.confirm_delete.as_ref() == Some(&cam.id);
                     let (kind, label) = if confirming {
-                        (ButtonKind::Danger, i18n::t(Key::Confirm))
+                        (ButtonKind::DangerSolid, i18n::t(Key::Confirm))
                     } else {
                         (ButtonKind::Secondary, i18n::t(Key::Delete))
                     };

@@ -96,7 +96,7 @@ fn show_grid(
         ui.separator();
         ui.label(RichText::new(i18n::siren_confirm()).color(p.text));
         ui.horizontal(|ui| {
-            let kind = theme::ButtonKind::Danger;
+            let kind = theme::ButtonKind::DangerSolid;
             if theme::add_kind(ui, kind, theme::button(kind, i18n::siren_start()), true).clicked() {
                 out.push(Msg::Quick(QuickMsg::ConfirmSiren));
             }

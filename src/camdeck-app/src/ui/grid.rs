@@ -700,7 +700,7 @@ fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom:
     } else {
         color::SCRIM
     };
-    let rr = egui::CornerRadius::same(radius::SM);
+    let rr = egui::CornerRadius::same(radius::MD);
     painter.rect_filled(pill, rr, bg);
     if resp.has_focus() {
         painter.rect_stroke(

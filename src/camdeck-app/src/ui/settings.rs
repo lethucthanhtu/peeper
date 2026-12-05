@@ -1516,8 +1516,9 @@ mod tests {
         let right = card_content_right(&painted);
         let start_h = text_rect(&painted, "22");
         let end_m = text_rect(&painted, "45");
+        // The digits sit one button padding (14 px) plus the rim inside the drag field.
         assert!(
-            right - end_m.right() < 14.0,
+            right - end_m.right() < 18.0,
             "the range ends {} px short of the row's right edge",
             right - end_m.right()
         );
