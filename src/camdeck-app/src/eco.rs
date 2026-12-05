@@ -288,7 +288,10 @@ mod tests {
         assert!(!t.due(at(114), true, true));
         assert!(t.due(at(115), true, true));
         for s in 116..400 {
-            assert!(!t.due(at(s), true, true), "one trim per spell, not at {s} s");
+            assert!(
+                !t.due(at(s), true, true),
+                "one trim per spell, not at {s} s"
+            );
         }
         // Back, then away again: a new spell.
         assert!(!t.due(at(400), true, false));
@@ -318,7 +321,10 @@ mod tests {
         assert!(t.due(at(15), true, true));
         assert!(!t.due(at(20), true, true), "settle is held back by the gap");
         assert!(!t.due(at(74), true, true));
-        assert!(t.due(at(75), true, true), "settle fires once the gap has passed");
+        assert!(
+            t.due(at(75), true, true),
+            "settle fires once the gap has passed"
+        );
         assert!(!t.due(at(76), true, true));
     }
 

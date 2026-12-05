@@ -1503,7 +1503,10 @@ mod tests {
         assert_eq!(d.device, DetectDevice::Auto, "Eco off: Auto");
         st.settings.eco = true;
         d.poll(&st);
-        assert!(!d.running(), "Eco on stops the worker that may hold the GPU");
+        assert!(
+            !d.running(),
+            "Eco on stops the worker that may hold the GPU"
+        );
         d.offer(&st.settings.detection, &id, test_frame());
         assert!(d.running());
         assert_eq!(d.device, DetectDevice::Cpu, "Eco on: the CPU");

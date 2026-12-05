@@ -148,7 +148,9 @@ impl PerfApp {
             working_set_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.working_set)),
             private_bytes_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.private_bytes)),
             working_set_mb_30s: self.early.map_or(f64::NAN, |m| bytes_to_mb(m.working_set)),
-            private_bytes_mb_30s: self.early.map_or(f64::NAN, |m| bytes_to_mb(m.private_bytes)),
+            private_bytes_mb_30s: self
+                .early
+                .map_or(f64::NAN, |m| bytes_to_mb(m.private_bytes)),
             peak_working_set_mb: mem.map_or(f64::NAN, |m| bytes_to_mb(m.peak_working_set)),
             peak_private_bytes_mb: mem.map_or(f64::NAN, |m| bytes_to_mb(m.peak_private_bytes)),
             tiles: views.len() as u64,

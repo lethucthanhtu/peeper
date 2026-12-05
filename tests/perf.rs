@@ -246,7 +246,10 @@ fn print_problems(logs: &Path) {
 fn print_log_lines(logs: &Path, needles: &[&str]) {
     for e in std::fs::read_dir(logs).into_iter().flatten().flatten() {
         let text = std::fs::read_to_string(e.path()).unwrap_or_default();
-        for line in text.lines().filter(|l| needles.iter().any(|n| l.contains(n))) {
+        for line in text
+            .lines()
+            .filter(|l| needles.iter().any(|n| l.contains(n)))
+        {
             println!("LOG {line}");
         }
     }
