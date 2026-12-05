@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
 use camdeck_bridge_ezviz::api::{
-    ApiError, AreaEncoding, CloudApi, CloudNightVision, CloudSwitch, Packing, Session,
+    ApiError, AreaEncoding, CloudApi, CloudNightVision, CloudSwitch, Session,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -1011,8 +1011,9 @@ async fn motion_area_get_and_set_match_wire_shapes_and_errors() {
     ));
 }
 
-/// Newer cameras answer the area as base64 of one 4-byte word per row, and take it back the
-/// same way. Synthetic 4 x 2 grid: rows 3 and 5, little-endian, right-aligned.
+/// Newer cameras answer the area as base64 of one 4-byte big-endian word per row, the left
+/// column in bit 0, and take it back the same way. Synthetic 4 x 2 grid: the words 0x0C and
+/// 0x0A are the internal row masks 3 and 5 (left column in bit `width - 1`).
 #[tokio::test]
 async fn a_base64_motion_area_is_read_and_written_in_the_same_form() {
     let server = MockServer::start().await;
@@ -1020,7 +1021,7 @@ async fn a_base64_motion_area_is_read_and_written_in_the_same_form() {
         .and(path("/api/device/queryMotionDetectArea"))
         .respond_with(reply(json!({
             "resultCode": "0",
-            "data": {"width": 4, "height": 2, "area": "AwAAAAUAAAA="}
+            "data": {"width": 4, "height": 2, "area": "AAAADAAAAAo="}
         })))
         .expect(1)
         .mount(&server)
@@ -1029,7 +1030,7 @@ async fn a_base64_motion_area_is_read_and_written_in_the_same_form() {
         .and(path("/api/device/configMotionDetectArea"))
         .and(header("sessionId", SESSION_ID))
         .and(body_string(
-            "subSerial=FAKE0001&channelNo=1&area=AwAAAAUAAAA%3D",
+            "subSerial=FAKE0001&channelNo=1&area=AAAADAAAAAo%3D",
         ))
         .respond_with(reply(json!({"resultCode": "0"})))
         .expect(1)
@@ -1043,14 +1044,8 @@ async fn a_base64_motion_area_is_read_and_written_in_the_same_form() {
         (area.width, area.height, area.rows.clone()),
         (4, 2, vec![3, 5])
     );
-    assert_eq!(
-        area.encoding,
-        AreaEncoding::Packed(Packing {
-            little_endian: true,
-            left_aligned: false
-        })
-    );
-    api.set_motion_area(&s, "FAKE0001", "AwAAAAUAAAA=")
+    assert_eq!(area.encoding, AreaEncoding::Packed);
+    api.set_motion_area(&s, "FAKE0001", "AAAADAAAAAo=")
         .await
         .unwrap();
     server.verify().await;

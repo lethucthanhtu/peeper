@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use super::{AreaEncoding, Packing};
+use super::AreaEncoding;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use camdeck_bridge::proto::codes::AreaReadIssue;
@@ -661,48 +661,31 @@ fn packed_bytes(v: &Value) -> Option<Vec<u8>> {
     B64.decode(text).ok()
 }
 
-/// The layouts whose reading of `bytes` fits the grid, with the rows each reads: one word per
-/// row, no cell outside the `width` columns.
-fn packed_readings(bytes: &[u8], width: u8) -> Vec<(Packing, Vec<u32>)> {
-    Packing::ALL
-        .into_iter()
-        .filter_map(|packing| {
-            let rows = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|w| packing.unpack(*w, width))
-                .collect::<Option<Vec<u32>>>()?;
-            Some((packing, rows))
-        })
-        .collect()
+/// Reverses the order of the low `width` bits of `bits` (`1..=32`). A packed row word keeps
+/// the left column in bit 0 and the internal row mask keeps it in bit `width - 1`, so this
+/// converts either way.
+fn reverse_low_bits(bits: u32, width: u8) -> u32 {
+    bits.reverse_bits() >> (32 - u32::from(width))
 }
 
-/// Rows and form of a base64 `area`. The byte and bit order of a row word are not confirmed
-/// against a camera, so the layout is the one that fits; a reply that two layouts read into
-/// different rows is refused rather than guessed (`NotMasks`), and one that no layout fits
-/// is `MaskTooWide`. An area every layout reads the same (an empty one) takes the first,
-/// most likely, layout; a write is read back and undone when it does not match.
-///
-/// The last value says whether the layout is confirmed: the area is not empty and exactly one
-/// layout fits it. Decoding with a guessed layout cannot tell a right guess from a wrong one,
-/// so an empty area, which every layout reads the same, confirms nothing.
-fn decode_packed(
-    bytes: &[u8],
-    width: u8,
-    height: u8,
-) -> Result<(Vec<u32>, AreaEncoding, bool), AreaReadIssue> {
+/// Rows of a base64 `area`, in the layout of the vendor's desktop client: exactly one 4-byte
+/// big-endian word per row, top row first, the left column in bit 0 (`docs/recon/detection-area.md`).
+/// A length other than `height * 4` is `MaskCount` and a cell past the `width` columns is
+/// `MaskTooWide`.
+fn decode_packed(bytes: &[u8], width: u8, height: u8) -> Result<Vec<u32>, AreaReadIssue> {
     if bytes.len() != usize::from(height) * 4 {
         return Err(AreaReadIssue::MaskCount);
     }
-    let mut fits = packed_readings(bytes, width).into_iter();
-    let (first, rows) = fits.next().ok_or(AreaReadIssue::MaskTooWide)?;
-    let others = fits.collect::<Vec<_>>();
-    if others.iter().any(|(_, other)| *other != rows) {
-        return Err(AreaReadIssue::NotMasks);
-    }
-    let confirmed = others.is_empty() && rows.iter().any(|r| *r != 0);
-    Ok((rows, AreaEncoding::Packed(first), confirmed))
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| {
+            let word = u32::from_be_bytes(*w);
+            (u64::from(word) >> width == 0).then(|| reverse_low_bits(word, width))
+        })
+        .collect::<Option<Vec<u32>>>()
+        .ok_or(AreaReadIssue::MaskTooWide)
 }
 
 /// Parses the grid from `queryMotionDetectArea`: `width`, `height` and `area` (the row
@@ -723,13 +706,11 @@ pub(crate) fn parse_motion_area(body: &Value) -> Result<super::CloudArea, AreaRe
     let area = key_ci(&data, &AREA_KEYS).ok_or(AreaReadIssue::NoGrid)?;
     let Some(masks) = area_masks(area) else {
         let bytes = packed_bytes(area).ok_or(AreaReadIssue::NotMasks)?;
-        let (rows, encoding, packing_confirmed) = decode_packed(&bytes, width, height)?;
         return Ok(super::CloudArea {
             width,
             height,
-            rows,
-            encoding,
-            packing_confirmed,
+            rows: decode_packed(&bytes, width, height)?,
+            encoding: AreaEncoding::Packed,
         });
     };
     if masks.len() != usize::from(height) {
@@ -746,7 +727,6 @@ pub(crate) fn parse_motion_area(body: &Value) -> Result<super::CloudArea, AreaRe
         height,
         rows,
         encoding: AreaEncoding::Decimal,
-        packing_confirmed: false,
     })
 }
 
@@ -781,7 +761,6 @@ pub(crate) fn motion_area_stats(body: &Value) -> Value {
         }
     });
     let masks = area.and_then(area_masks);
-    let width = key_ci(&data, &WIDTH_KEYS).and_then(as_i64);
     let mut stats = serde_json::json!({
         "grid": true,
         "width": logged_dim(key_ci(&data, &WIDTH_KEYS).and_then(as_i64)),
@@ -794,15 +773,9 @@ pub(crate) fn motion_area_stats(body: &Value) -> Value {
             .as_ref()
             .map(|m| m.iter().map(|v| 64 - v.leading_zeros()).max().unwrap_or(0)),
     });
-    // A base64 area adds its byte count and the layouts that read it, so a log shows which
-    // byte and bit order a camera uses without a single mask value.
+    // A base64 area adds its byte count (a grid of `height` rows has `height * 4` bytes).
     if let Some(bytes) = packed {
-        let layouts = width
-            .and_then(|w| u8::try_from(w).ok())
-            .map(|w| packed_readings(&bytes, w))
-            .unwrap_or_default();
         stats["packedBytes"] = Value::from(bytes.len());
-        stats["packing"] = layouts.iter().map(|(p, _)| p.name()).collect();
     }
     stats
 }
@@ -819,7 +792,8 @@ fn json_type(v: &Value) -> &'static str {
 }
 
 /// The `area` form value for `configMotionDetectArea`, in the form the camera used when it
-/// was read: decimal row masks joined by commas, or base64 of one 4-byte word per row.
+/// was read: decimal row masks joined by commas, or base64 of one 4-byte big-endian word per
+/// row (the inverse of [`decode_packed`]).
 pub(crate) fn motion_area_string(rows: &[u32], width: u8, encoding: AreaEncoding) -> String {
     match encoding {
         AreaEncoding::Decimal => rows
@@ -827,9 +801,9 @@ pub(crate) fn motion_area_string(rows: &[u32], width: u8, encoding: AreaEncoding
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(","),
-        AreaEncoding::Packed(packing) => B64.encode(
+        AreaEncoding::Packed => B64.encode(
             rows.iter()
-                .flat_map(|r| packing.pack(*r, width))
+                .flat_map(|r| reverse_low_bits(*r, width).to_be_bytes())
                 .collect::<Vec<u8>>(),
         ),
     }
@@ -1301,53 +1275,94 @@ mod tests {
         );
     }
 
-    /// Synthetic 22 x 18 rows: no row is empty or full, so every layout reads them apart.
-    fn synthetic_rows() -> Vec<u32> {
-        (0..18u32)
-            .map(|r| ((r + 1) * 0x2_5A1B + 0x1_0001) & 0x3F_FFFF)
-            .collect()
+    /// Base64 of raw bytes, as the camera sends `area`.
+    fn b64(bytes: &[u8]) -> String {
+        B64.encode(bytes)
     }
 
-    fn packed_area(rows: &[u32], packing: Packing) -> String {
-        use base64::Engine as _;
-        let bytes: Vec<u8> = rows.iter().flat_map(|r| packing.pack(*r, 22)).collect();
-        base64::engine::general_purpose::STANDARD.encode(bytes)
+    /// The bytes of `words`, each written big-endian, one word per row (the vendor layout).
+    fn be_words(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_be_bytes()).collect()
+    }
+
+    fn grid_of(width: u8, height: u8, area: &str) -> Value {
+        json!({"data": {"width": width, "height": height, "area": area}, "resultCode": "0"})
     }
 
     fn grid(area: &str) -> Value {
-        json!({"data": {"width": 22, "height": 18, "area": area}, "resultCode": "0"})
+        grid_of(22, 18, area)
+    }
+
+    /// The columns (0 = leftmost) a row mask has set, in the internal convention: the left
+    /// column is bit `width - 1`.
+    fn set_columns(row: u32, width: u8) -> Vec<u8> {
+        (0..width)
+            .filter(|c| row >> (width - 1 - c) & 1 == 1)
+            .collect()
     }
 
     #[test]
-    fn a_base64_area_of_one_word_per_row_is_read() {
-        // The owner's reply: a 96-character string for a 22 x 18 grid, which is 72 bytes.
-        let rows = synthetic_rows();
-        for packing in Packing::ALL {
-            let area = packed_area(&rows, packing);
-            assert_eq!(area.len(), 96, "{}", packing.name());
-            let got = parse_motion_area(&grid(&area)).unwrap_or_else(|e| {
-                panic!("{}: {e}", packing.name());
-            });
-            assert_eq!(got.rows, rows, "{}", packing.name());
-            assert_eq!(
-                got.encoding,
-                AreaEncoding::Packed(packing),
-                "{}",
-                packing.name()
-            );
+    fn the_owners_reply_reads_as_the_right_half() {
+        // 22 x 18, 72 bytes, every row word 0x003FFC00 (bits 10..21) written big-endian. The
+        // vendor puts the left column in bit 0, so these are the 12 columns on the right.
+        let area = b64(&be_words(&[0x003F_FC00; 18]));
+        assert_eq!(area.len(), 96);
+        let got = parse_motion_area(&grid(&area)).unwrap();
+        assert_eq!((got.width, got.height), (22, 18));
+        assert_eq!(got.encoding, AreaEncoding::Packed);
+        assert_eq!(got.rows.len(), 18);
+        for row in &got.rows {
+            assert_eq!(set_columns(*row, 22), (10..22).collect::<Vec<u8>>());
         }
     }
 
     #[test]
-    fn a_packed_area_is_written_back_in_the_form_it_was_read() {
-        let rows = synthetic_rows();
-        for packing in Packing::ALL {
-            let encoding = AreaEncoding::Packed(packing);
-            let text = motion_area_string(&rows, 22, encoding);
-            assert_eq!(text, packed_area(&rows, packing));
-            let again = parse_motion_area(&grid(&text)).unwrap();
-            assert_eq!((again.rows, again.encoding), (rows.clone(), encoding));
+    fn the_least_significant_bit_is_the_left_column() {
+        let left = parse_motion_area(&grid(&b64(&be_words(&[1; 18])))).unwrap();
+        assert_eq!(left.rows, vec![1 << 21; 18]);
+        assert_eq!(set_columns(left.rows[0], 22), vec![0]);
+        let right = parse_motion_area(&grid(&b64(&be_words(&[1 << 21; 18])))).unwrap();
+        assert_eq!(right.rows, vec![1; 18]);
+        assert_eq!(set_columns(right.rows[0], 22), vec![21]);
+    }
+
+    #[test]
+    fn a_vendor_byte_vector_is_read_and_written() {
+        // Built by hand from the vendor's layout: row 0 has cells 0, 2 and 21, so its word is
+        // 1 | 1 << 2 | 1 << 21 = 0x0020_0005, written big-endian as 00 20 00 05. The other
+        // rows are empty. The internal mask has the left column in bit 21.
+        let mut bytes = vec![0u8; 72];
+        bytes[..4].copy_from_slice(&[0x00, 0x20, 0x00, 0x05]);
+        let area = b64(&bytes);
+        let got = parse_motion_area(&grid(&area)).unwrap();
+        assert_eq!(set_columns(got.rows[0], 22), vec![0, 2, 21]);
+        assert_eq!(got.rows[0], 0x28_0001);
+        assert!(got.rows[1..].iter().all(|r| *r == 0));
+        assert_eq!(motion_area_string(&got.rows, 22, got.encoding), area);
+    }
+
+    #[test]
+    fn a_packed_area_round_trips_at_every_width() {
+        for width in [1u8, 22, 32] {
+            let full = u32::try_from((1u64 << width) - 1).unwrap();
+            let rows = vec![0, full, 1, 1 << (width - 1), 0xA5A5_A5A5 & full];
+            let text = motion_area_string(&rows, width, AreaEncoding::Packed);
+            let bytes = B64.decode(&text).unwrap();
+            assert_eq!(bytes.len(), rows.len() * 4, "width {width}");
+            let again = parse_motion_area(&grid_of(width, 5, &text)).unwrap();
+            assert_eq!(again.rows, rows, "width {width}");
+            assert_eq!(again.encoding, AreaEncoding::Packed, "width {width}");
         }
+    }
+
+    #[test]
+    fn a_packed_area_is_written_as_the_vendor_words() {
+        // Left column only (internal bit 21) is the word 1; right column only is 1 << 21.
+        let rows = [1u32 << 21, 1];
+        assert_eq!(
+            motion_area_string(&rows, 22, AreaEncoding::Packed),
+            b64(&be_words(&[1, 1 << 21]))
+        );
         // The decimal form is unchanged.
         assert_eq!(
             motion_area_string(&[3, 0, 1], 22, AreaEncoding::Decimal),
@@ -1356,56 +1371,17 @@ mod tests {
     }
 
     #[test]
-    fn a_packed_area_that_all_layouts_read_the_same_is_accepted() {
-        // An empty area is the same in every byte and bit order.
-        let empty = packed_area(&[0; 18], Packing::ALL[0]);
-        let got = parse_motion_area(&grid(&empty)).unwrap();
+    fn an_empty_packed_area_is_read() {
+        let got = parse_motion_area(&grid(&b64(&[0u8; 72]))).unwrap();
         assert_eq!(got.rows, vec![0; 18]);
-    }
-
-    #[test]
-    fn an_empty_packed_area_confirms_no_layout() {
-        // Every layout reads zeros as zeros, so the guessed layout is only a guess.
-        for packing in Packing::ALL {
-            let got = parse_motion_area(&grid(&packed_area(&[0; 18], packing))).unwrap();
-            assert_eq!(got.encoding, AreaEncoding::Packed(Packing::ALL[0]));
-            assert!(!got.packing_confirmed, "{}", packing.name());
-        }
-    }
-
-    #[test]
-    fn a_non_empty_packed_area_that_one_layout_fits_confirms_it() {
-        let rows = synthetic_rows();
-        for packing in Packing::ALL {
-            let got = parse_motion_area(&grid(&packed_area(&rows, packing))).unwrap();
-            assert_eq!(got.encoding, AreaEncoding::Packed(packing));
-            assert!(got.packing_confirmed, "{}", packing.name());
-        }
-        // A decimal area has no layout to confirm.
-        let decimal = json!({"data": {"width": 4, "height": 2, "area": "15,1"}});
-        assert!(!parse_motion_area(&decimal).unwrap().packing_confirmed);
-    }
-
-    #[test]
-    fn a_packed_area_that_two_layouts_read_alike_confirms_none() {
-        // Palindromic words: the same value read in either byte order, and it fits.
-        let mut bytes = Vec::new();
-        for _ in 0..18 {
-            bytes.extend_from_slice(&[0x00, 0x05, 0x05, 0x00]);
-        }
-        use base64::Engine as _;
-        let area = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let got = parse_motion_area(&grid(&area)).unwrap();
-        assert_eq!(got.rows.len(), 18);
-        assert!(!got.packing_confirmed);
+        assert_eq!(got.encoding, AreaEncoding::Packed);
     }
 
     #[test]
     fn a_packed_area_inside_quotes_is_read() {
-        let rows = synthetic_rows();
-        let area = packed_area(&rows, Packing::ALL[0]);
+        let area = b64(&be_words(&[0x003F_FC00; 18]));
         let got = parse_motion_area(&grid(&format!("\"{area}\""))).unwrap();
-        assert_eq!(got.rows, rows);
+        assert_eq!(got.rows, vec![0xFFF; 18]);
         assert_eq!(
             packed_bytes(&json!(format!(" \"{area}\" "))).map(|b| b.len()),
             Some(72)
@@ -1416,34 +1392,35 @@ mod tests {
     }
 
     #[test]
-    fn a_packed_area_two_layouts_read_differently_is_refused() {
-        // 0x80 in the first byte only: 128 read little-endian, 0x2000 (bit 21) read
-        // big-endian and left-aligned. A real area would never be this thin; the point is
-        // that Peeper does not guess between two readings.
-        let mut bytes = vec![0u8; 72];
-        bytes[0] = 0x80;
-        use base64::Engine as _;
-        let area = base64::engine::general_purpose::STANDARD.encode(bytes);
+    fn a_packed_area_with_a_cell_past_the_width_is_too_wide() {
+        // Bit 22 is a 23rd column on a 22-column grid.
+        let mut words = vec![0u32; 18];
+        words[7] = 1 << 22;
         assert_eq!(
-            parse_motion_area(&grid(&area)).map(|_| ()),
-            Err(AreaReadIssue::NotMasks)
+            parse_motion_area(&grid(&b64(&be_words(&words)))).map(|_| ()),
+            Err(AreaReadIssue::MaskTooWide)
         );
-    }
-
-    #[test]
-    fn a_packed_area_with_the_wrong_size_or_cells_is_refused() {
-        use base64::Engine as _;
-        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-        // 17 rows of 4 bytes for an 18-row grid.
-        assert_eq!(
-            parse_motion_area(&grid(&b64(&[1u8; 68]))).map(|_| ()),
-            Err(AreaReadIssue::MaskCount)
-        );
-        // Every row has cells outside 22 columns in every layout.
         assert_eq!(
             parse_motion_area(&grid(&b64(&[0xFFu8; 72]))).map(|_| ()),
             Err(AreaReadIssue::MaskTooWide)
         );
+        // The highest bit is a valid cell on a 32-column grid.
+        assert!(
+            parse_motion_area(&grid_of(32, 1, &b64(&be_words(&[1 << 31])))).is_ok(),
+            "32 columns"
+        );
+    }
+
+    #[test]
+    fn a_packed_area_of_the_wrong_length_is_refused() {
+        // 17 and 19 rows of 4 bytes for an 18-row grid.
+        for len in [68, 76] {
+            assert_eq!(
+                parse_motion_area(&grid(&b64(&vec![0u8; len]))).map(|_| ()),
+                Err(AreaReadIssue::MaskCount),
+                "{len} bytes"
+            );
+        }
         // Not base64 at all.
         assert_eq!(
             parse_motion_area(&grid(&"%".repeat(96))).map(|_| ()),
@@ -1453,21 +1430,13 @@ mod tests {
 
     #[test]
     fn motion_area_stats_name_a_packed_area_without_values() {
-        let rows = synthetic_rows();
-        let area = packed_area(&rows, Packing::ALL[2]);
+        let area = b64(&be_words(&[0x003F_FC00; 18]));
         let s = motion_area_stats(&grid(&area));
         assert_eq!(s["areaChars"], "base64");
         assert_eq!(s["areaLen"], 96);
         assert_eq!(s["packedBytes"], 72);
-        assert_eq!(s["packing"], json!(["be-left"]));
+        assert!(s.get("packing").is_none(), "{s}");
         assert!(!s.to_string().contains(&area));
-        // An area two layouts read differently lists both, so a log shows what is missing.
-        let mut bytes = vec![0u8; 72];
-        bytes[0] = 0x80;
-        use base64::Engine as _;
-        let thin = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let s = motion_area_stats(&grid(&thin));
-        assert_eq!(s["packing"], json!(["le-right", "be-left"]));
     }
 
     #[test]
