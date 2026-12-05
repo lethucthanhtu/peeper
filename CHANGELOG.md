@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
+### Fixed
+- EZVIZ detection area: Peeper now reads the area in the layout the EZVIZ app uses (one
+  big-endian 32-bit word per row, left column in the lowest bit), so **Couldn't read the
+  detection area: the area data is in a format Peeper doesn't understand** no longer appears
+  and the editor shows the same cells as the EZVIZ app.
+
+### Changed
+- Controls follow the design blueprint (`docs/design/blueprint.md`): buttons 34 px, text
+  fields 36 px, switches 40 x 22 px with a clear off state, outlined danger buttons.
+- Camera grid: 6 px gaps, the camera name on a bar over the picture, one state cue per tile,
+  and centred buttons on a failed tile.
+- Accounts show only the actions that fit each account's state; the Import dialog is easier
+  to read.
+- Preset schedule rows fit on one 32 px line; notification chips stay on one line.
+- The detection area editor works from the keyboard and has a name for screen readers.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
