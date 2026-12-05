@@ -61,6 +61,9 @@ pub struct CamDeckApp {
     tray: Option<TrayIcon>,
     /// True while the window is hidden in the notification area.
     hidden_to_tray: Arc<AtomicBool>,
+    /// True once the window was seen minimised while hidden to the tray, so a later
+    /// "not minimised" means the user brought it back rather than the hide not having landed yet.
+    seen_minimized: bool,
     /// True once an explicit quit (tray menu, update installer, perf report) was requested.
     explicit_quit: Arc<AtomicBool>,
 }
@@ -91,6 +94,7 @@ impl CamDeckApp {
             mcp: crate::mcp::Mcp::default(),
             tray: None,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
+            seen_minimized: false,
             explicit_quit: Arc::new(AtomicBool::new(false)),
         }
         .with_mcp_gates()
@@ -280,6 +284,7 @@ impl CamDeckApp {
 
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
         self.hidden_to_tray.store(true, Ordering::Release);
+        self.seen_minimized = false;
         let mut msgs = Vec::new();
         if let Some(id) = self.state.audio.on.clone() {
             msgs.push(Msg::StopAudio(id));
@@ -302,6 +307,25 @@ impl CamDeckApp {
     }
 
     /// Drains commands from the Windows notification-area icon and dispatches them.
+    /// Clears the hidden-to-tray flag once the window is really back. Tray "Open" and a second
+    /// launch clear it through `rt.activate`; this covers a restore from elsewhere. `ui` can run
+    /// in the same pass in which `logic` hid the window (the minimise lands later), so only a
+    /// change from minimised to not minimised counts.
+    fn note_reshown(&mut self, ctx: &egui::Context) {
+        if !self.hidden_to_tray.load(Ordering::Acquire) {
+            self.seen_minimized = false;
+            return;
+        }
+        match ctx.input(|i| i.viewport().minimized) {
+            Some(true) => self.seen_minimized = true,
+            Some(false) if self.seen_minimized => {
+                self.hidden_to_tray.store(false, Ordering::Release);
+                self.seen_minimized = false;
+            }
+            _ => {}
+        }
+    }
+
     fn drain_tray(&mut self, ctx: &egui::Context) {
         let cmds: Vec<_> = match &self.tray {
             Some(tray) => tray.commands().try_iter().collect(),
@@ -363,6 +387,7 @@ impl eframe::App for CamDeckApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_close_request(ctx);
         self.drain_tray(ctx);
+        self.note_reshown(ctx);
         let hidden_to_tray = self.hidden_to_tray.load(Ordering::Acquire);
         if self.phase != Phase::Running {
             if hidden_to_tray {
@@ -400,7 +425,7 @@ impl eframe::App for CamDeckApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        self.hidden_to_tray.store(false, Ordering::Release);
+        self.note_reshown(ui.ctx());
         let first = self.phase != Phase::Running;
         if !first {
             self.serve_agents();
@@ -610,6 +635,47 @@ mod tests {
             !hidden.load(Ordering::Acquire),
             "hidden-to-tray flag cleared when window is shown"
         );
+    }
+
+    /// Regression: `ui` ran in the pass where `logic` hid the window and cleared the flag, so
+    /// the hidden app kept the foreground repaint rate and skipped background detection.
+    #[test]
+    fn hiding_in_logic_survives_the_ui_of_the_same_pass_until_a_real_restore() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app(&tokio, home.path());
+        app.state.settings.close_to_tray = true;
+        let ctx = egui::Context::default();
+        let pass = |app: &mut CamDeckApp, close: bool, minimized: bool| {
+            let mut raw = egui::RawInput::default();
+            raw.viewports.insert(
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    events: if close {
+                        vec![egui::ViewportEvent::Close]
+                    } else {
+                        Vec::new()
+                    },
+                    minimized: Some(minimized),
+                    ..Default::default()
+                },
+            );
+            let _ = ctx.run_logic(&raw, |ctx| {
+                app.handle_close_request(ctx); // what `logic` does
+                app.note_reshown(ctx); // what `ui` does in the same pass
+            });
+            app.hidden_to_tray.load(Ordering::Acquire)
+        };
+        assert!(
+            pass(&mut app, true, false),
+            "the hide survives its own pass"
+        );
+        assert!(
+            pass(&mut app, false, false),
+            "the minimise has not landed yet"
+        );
+        assert!(pass(&mut app, false, true), "minimised and hidden");
+        assert!(!pass(&mut app, false, false), "restored: the flag clears");
     }
 
     #[test]
