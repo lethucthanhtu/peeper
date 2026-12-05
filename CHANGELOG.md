@@ -27,6 +27,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   selection no longer relies on colour alone; the editor opens a little larger (560 px).
 - About: "Third-party notices" (a local file) gets an info icon; "Licences" keeps the link
   icon.
+- Detection in a hidden window with Eco off uses the camera's preset area and waits for the
+  picture to settle after a move, instead of checking the whole picture at once.
+- A preset you move to by hand is no longer shown as active when the move fails, and a
+  scheduled preset that finishes after a manual move no longer marks itself active.
+- The warning for a detection area that cannot be loaded names the preset (and never the
+  camera serial).
+- Closing or starting minimised no longer hides Peeper to the tray when the tray icon could
+  not be created, so the window cannot disappear with no way back.
+- Warning and update notices stay until you close them instead of fading after 5 seconds.
+  A notice cut to two lines shows its full text on hover, and Esc on a notice's close
+  button closes only that notice (it no longer also leaves fullscreen).
+- A broken or empty Segoe UI font file no longer stops Peeper from starting; it falls back to
+  the default fonts (or to the regular weight for a broken Semibold file).
+- A notice raised from a pop-out window shows in the main window at once.
+- `scripts\check.ps1 -E2E` fails when `web\` or pnpm is missing instead of skipping the
+  browser tests.
 
 ## [0.4.1] - 2026-12-05
 
