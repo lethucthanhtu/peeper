@@ -1,4 +1,4 @@
-//! In-app toasts (blueprint 6.6): a short message stack in the bottom-right corner of the root
+//! In-app toasts (blueprint 6.6): a short message stack at the bottom centre of the root
 //! window.
 //!
 //! The logic lives in [`ToastQueue`] and takes elapsed time as an argument, so tests drive it with
@@ -239,7 +239,7 @@ impl ToastHost {
         let mut closed = Vec::new();
         let width = size::TOAST_W.min(ctx.content_rect().width() * 0.92);
         egui::Area::new(egui::Id::unique("camdeck.toasts"))
-            .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-space::LG, -space::LG))
+            .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -space::LG))
             .order(egui::Order::Foreground)
             .interactable(true)
             .show(ctx, |ui| {
@@ -596,19 +596,24 @@ mod tests {
     }
 
     #[test]
-    fn a_toast_sits_in_the_bottom_right_corner() {
+    fn a_toast_sits_at_the_bottom_centre_16_above_the_edge() {
         let ctx = setup();
         let mut host = ToastHost::default();
         let out = settle(&ctx, &mut host, 0.0, &[(ToastKind::Info, "Hello")]);
-        // The close button is the right-most control of the toast.
+        // The close button is the right-most control: the toast is 360 wide and centred on the
+        // 800 px window (x 220 to 580), with 12 px of padding and a 1 px border inside.
         let (_, _, b) = node_named(&out, i18n::dismiss()).expect("node");
+        let right = 400.0 + f64::from(size::TOAST_W) / 2.0 - 13.0;
         assert!(
-            b.x1 > 800.0 - 40.0 && b.x1 <= 800.0 - 16.0,
-            "right edge {}",
+            (b.x1 - right).abs() < 2.0,
+            "right edge {} want {right}",
             b.x1
         );
+        // The toast ends 16 above the bottom edge; its close button ends inside it, less than
+        // the 10 px padding plus a little slack above that.
+        let toast_bottom = 600.0 - f64::from(space::LG);
         assert!(
-            b.y1 > 600.0 - 40.0 && b.y1 <= 600.0 - 16.0,
+            b.y1 <= toast_bottom && b.y1 > toast_bottom - 14.0,
             "bottom edge {}",
             b.y1
         );

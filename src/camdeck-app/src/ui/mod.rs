@@ -1,7 +1,7 @@
 //! egui UI: `ui::draw` and the screens.
 //!
 //! Hearth shell (ADR-0033): a title bar on top, a 64 px rail and a 260 px camera list on the
-//! left, the grid with its header in the centre, toasts bottom-right and dialogs centred.
+//! left, the grid with its header in the centre, toasts bottom-centre and dialogs centred.
 
 pub mod about;
 pub mod add_camera;
@@ -1170,7 +1170,7 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg
     msgs
 }
 
-/// Banners as toasts (blueprint 6.6, [`toast`]), in the bottom-right corner. A banner that the
+/// Banners as toasts (blueprint 6.6, [`toast`]), at the bottom centre. A banner that the
 /// user closed, or that timed out, is removed from the state with `Msg::DismissBanner`.
 fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) -> Vec<Msg> {
     let banners: Vec<(toast::ToastKind, &str)> = state
