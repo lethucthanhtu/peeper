@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::{DecodeMode, LiveQuality};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -48,6 +49,14 @@ pub struct Config {
         deserialize_with = "lenient_schedules"
     )]
     pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
+    /// Per-preset detection areas for Peeper's own detection: `device_id -> (preset_id ->
+    /// area)`. Never written to the camera. Invalid entries are dropped on load.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient_preset_areas"
+    )]
+    pub preset_areas: BTreeMap<String, BTreeMap<String, PresetArea>>,
 }
 
 impl Default for Config {
@@ -70,6 +79,7 @@ impl Default for Config {
             preset_names: BTreeMap::new(),
             live_quality: BTreeMap::new(),
             preset_schedules: BTreeMap::new(),
+            preset_areas: BTreeMap::new(),
         }
     }
 }
@@ -816,6 +826,72 @@ fn lenient_schedules<'de, D: Deserializer<'de>>(
         .collect())
 }
 
+/// A detection area saved for one PTZ preset: the wire form of a
+/// [`camdeck_core::area::DetectionArea`] (`cells` is `rows * cols` characters of `0` / `1`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresetArea {
+    /// `motion` or `human`.
+    #[serde(default = "motion_kind")]
+    pub kind: String,
+    pub rows: u8,
+    pub cols: u8,
+    pub cells: String,
+}
+
+fn motion_kind() -> String {
+    DetectionZone::Motion.as_str().to_owned()
+}
+
+impl PresetArea {
+    #[must_use]
+    pub fn from_area(area: &DetectionArea) -> Self {
+        PresetArea {
+            kind: area.zone().as_str().to_owned(),
+            rows: area.rows(),
+            cols: area.cols(),
+            cells: area.cells_string(),
+        }
+    }
+
+    /// The area, or `None` when the entry is invalid.
+    #[must_use]
+    pub fn to_area(&self) -> Option<DetectionArea> {
+        let zone = DetectionZone::from_wire(&self.kind)?;
+        DetectionArea::from_cells(zone, self.rows, self.cols, &self.cells).ok()
+    }
+}
+
+fn lenient_preset_areas<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, BTreeMap<String, PresetArea>>, D::Error> {
+    let raw = BTreeMap::<String, toml::Value>::deserialize(d)?;
+    let mut out = BTreeMap::new();
+    for (device, v) in raw {
+        let Ok(presets) = v.try_into::<BTreeMap<String, toml::Value>>() else {
+            tracing::warn!("preset detection areas ignored: invalid value");
+            continue;
+        };
+        let areas: BTreeMap<String, PresetArea> = presets
+            .into_iter()
+            .filter_map(|(preset, v)| match v.try_into::<PresetArea>() {
+                Ok(a) if a.to_area().is_some() => Some((preset, a)),
+                Ok(_) => {
+                    tracing::warn!("preset detection area ignored: invalid grid");
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e.message(), "preset detection area ignored: invalid value");
+                    None
+                }
+            })
+            .collect();
+        if !areas.is_empty() {
+            out.insert(device, areas);
+        }
+    }
+    Ok(out)
+}
+
 impl Default for CameraPresetSchedule {
     fn default() -> Self {
         CameraPresetSchedule {
@@ -1358,6 +1434,85 @@ kinds = [\"person\"]
             425
         );
         assert_eq!(ScheduleTime { hour: 7, minute: 5 }.to_string(), "07:05");
+    }
+
+    #[test]
+    fn preset_areas_default_and_round_trip() {
+        let old: Config = toml::from_str(
+            "version = 1
+",
+        )
+        .unwrap();
+        assert!(old.preset_areas.is_empty());
+        assert!(!toml::to_string(&old).unwrap().contains("preset_areas"));
+
+        let area = DetectionArea::from_cells(DetectionZone::Motion, 2, 3, "100011").unwrap();
+        let mut c = Config::default();
+        c.preset_areas.insert(
+            "lan:6f1c".into(),
+            BTreeMap::from([("2".to_owned(), PresetArea::from_area(&area))]),
+        );
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("cells = \"100011\""), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.preset_areas, c.preset_areas);
+        assert_eq!(back.preset_areas["lan:6f1c"]["2"].to_area(), Some(area));
+
+        // `kind` may be left out: it defaults to motion.
+        let minimal: Config = toml::from_str(
+            "[preset_areas.\"lan:6f1c\".\"1\"]
+rows = 1
+cols = 2
+cells = \"01\"
+",
+        )
+        .unwrap();
+        let a = minimal.preset_areas["lan:6f1c"]["1"].to_area().unwrap();
+        assert_eq!(a.zone(), DetectionZone::Motion);
+        assert!(a.get(0, 1));
+    }
+
+    #[test]
+    fn preset_areas_drop_bad_entries_but_keep_the_rest() {
+        let c: Config = toml::from_str(
+            r#"
+[preset_areas."lan:6f1c"."1"]
+rows = 1
+cols = 2
+cells = "10"
+
+[preset_areas."lan:6f1c"."2"]
+rows = 1
+cols = 2
+cells = "1"
+
+[preset_areas."lan:6f1c"."3"]
+kind = "smoke"
+rows = 1
+cols = 1
+cells = "1"
+
+[preset_areas."lan:6f1c"."4"]
+rows = 0
+cols = 0
+cells = ""
+
+[preset_areas."lan:6f1c"."5"]
+rows = "two"
+
+[preset_areas."lan:beef"."1"]
+rows = 1
+cols = 1
+cells = "x"
+
+[preset_areas]
+"lan:cafe" = 3
+"#,
+        )
+        .unwrap();
+        assert_eq!(c.preset_areas.len(), 1, "{:?}", c.preset_areas);
+        let areas = &c.preset_areas["lan:6f1c"];
+        assert_eq!(areas.keys().collect::<Vec<_>>(), ["1"]);
     }
 
     #[test]

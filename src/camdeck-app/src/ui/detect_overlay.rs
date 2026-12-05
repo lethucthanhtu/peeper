@@ -28,10 +28,10 @@ use super::zoom::TileZoom;
 use crate::detect::backend::Backend;
 use crate::detect::sentinel;
 use crate::detect::track::Tracks;
-use crate::detect::worker::{Detector, Limits, LoadError, ModelState, file_loader};
+use crate::detect::worker::{Detector, Limits, LoadError, ModelState, Scope, file_loader};
 use crate::detect::{Class, NormRect};
 use crate::i18n::{self, Key};
-use crate::state::{AlarmView, AppState, Msg};
+use crate::state::{AlarmView, AppState, DetectView, Msg};
 
 /// Seconds between two notification entries for the same camera and class.
 pub const NOTIFY_EVERY: f64 = 60.0;
@@ -300,6 +300,17 @@ pub fn alarm_color(p: &Palette, kind: &EventKind) -> egui::Color32 {
     }
 }
 
+/// Seconds without detection after a camera moved, while the picture still swings.
+pub const SETTLE_SECS: f64 = 2.0;
+
+/// The settle state of one camera (see [`DetectUi::offer_in`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settle {
+    moves: u64,
+    until: f64,
+    fresh: bool,
+}
+
 /// The detection worker, the fading boxes and the notification throttle.
 pub struct DetectUi {
     detector: Option<Detector>,
@@ -312,6 +323,9 @@ pub struct DetectUi {
     /// The device setting at the last `poll`, to notice the user changing it.
     seen_device: Option<DetectDevice>,
     tracks: HashMap<DeviceId, Tracks>,
+    /// Per camera: the move count last seen, until when the picture settles, and whether the
+    /// next analysed frame must start a new motion reference.
+    moves: HashMap<DeviceId, Settle>,
     throttle: Throttle,
     /// Eco mode as of the last `poll` (ADR-0034): analysis runs at the Saver speed and boxes
     /// are redrawn less often.
@@ -362,6 +376,7 @@ impl DetectUi {
             marker: None,
             seen_device: None,
             tracks: HashMap::new(),
+            moves: HashMap::new(),
             throttle: Throttle::default(),
             eco: false,
             clock,
@@ -492,11 +507,42 @@ impl DetectUi {
     /// window offers frames before its first `poll`, and the worker must start on the right
     /// device then (an Auto worker would load the GPU model first).
     pub fn offer(&mut self, cfg: &DetectionConfig, eco: bool, id: &DeviceId, frame: DecodedFrame) {
+        self.offer_in(cfg, eco, id, frame, DetectView::default());
+    }
+
+    /// [`DetectUi::offer`] for a camera that looks where `view` says: only its area is analysed,
+    /// and for [`SETTLE_SECS`] after a move no frame is offered at all; the first frame after
+    /// that starts a new motion reference. Returns whether the worker took the frame.
+    pub fn offer_in(
+        &mut self,
+        cfg: &DetectionConfig,
+        eco: bool,
+        id: &DeviceId,
+        frame: DecodedFrame,
+        view: DetectView,
+    ) -> bool {
         self.eco = eco;
         let mode = mode_of(cfg, id);
         if mode == DetectMode::Off || !active(cfg) {
-            return;
+            return false;
         }
+        let now = self.now();
+        let settle = self.moves.entry(id.clone()).or_insert(Settle {
+            moves: view.moves,
+            until: f64::NEG_INFINITY,
+            fresh: false,
+        });
+        if settle.moves != view.moves {
+            *settle = Settle {
+                moves: view.moves,
+                until: now + SETTLE_SECS,
+                fresh: true,
+            };
+        }
+        if now < settle.until {
+            return false;
+        }
+        let fresh = settle.fresh;
         self.sync_device(cfg);
         if self.detector.is_none() && !self.spawn_failed {
             let device = cfg.device_for(self.eco);
@@ -511,16 +557,24 @@ impl DetectUi {
                 }
             }
         }
-        let now = self.now();
         let limits = self.limits(cfg);
         if self.progress.is_none() && self.detector.is_some() {
             // The wait for a first analysed frame starts when the first frame is offered, not
             // when detection was switched on: a stream that is slow to open is not a stall.
             self.progress = Some((self.analysed(), now));
         }
-        if let Some(d) = &mut self.detector {
-            d.offer(id, frame, mode, cfg.motion_sensitivity, &limits, now);
+        let Some(d) = &mut self.detector else {
+            return false;
+        };
+        let scope = Scope {
+            area: view.area,
+            fresh,
+        };
+        let taken = d.offer_in(id, frame, mode, cfg.motion_sensitivity, &limits, now, scope);
+        if taken && let Some(s) = self.moves.get_mut(id) {
+            s.fresh = false;
         }
+        taken
     }
 
     /// Collects finished results once per frame. Stops the worker when nothing needs it.
@@ -536,6 +590,7 @@ impl DetectUi {
             self.detector = None;
             self.spawn_failed = false;
             self.tracks.clear();
+            self.moves.clear();
             self.progress = None;
             self.last_poll = now;
             let s = self.status(cfg, cameras);
@@ -597,6 +652,7 @@ impl DetectUi {
             t.prune(now);
             mode_of(cfg, id) != DetectMode::Off && !t.is_empty()
         });
+        self.moves.retain(|id, _| state.camera(id).is_some());
         msgs
     }
 
@@ -1406,6 +1462,33 @@ mod tests {
         let mut d = clock.ui();
         d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
         (d, st, id)
+    }
+
+    #[test]
+    fn a_moved_camera_is_not_analysed_until_the_picture_settles() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        let cfg = &st.settings.detection;
+        let view = |moves| DetectView { area: None, moves };
+        // The first frame ever is analysed at once, whatever the count.
+        assert!(d.offer_in(cfg, false, &id, test_frame(), view(3)));
+        wait_analysed(&d, 1);
+        clock.set(1.0);
+        assert!(d.offer_in(cfg, false, &id, test_frame(), view(3)));
+        wait_analysed(&d, 2);
+        // The camera moved: no frame for SETTLE_SECS.
+        clock.set(2.0);
+        assert!(!d.offer_in(cfg, false, &id, test_frame(), view(4)));
+        clock.set(2.0 + SETTLE_SECS - 0.1);
+        assert!(!d.offer_in(cfg, false, &id, test_frame(), view(4)));
+        assert!(d.moves[&id].fresh, "still waiting for a new reference");
+        clock.set(2.0 + SETTLE_SECS);
+        assert!(d.offer_in(cfg, false, &id, test_frame(), view(4)));
+        assert!(
+            !d.moves[&id].fresh,
+            "the new reference frame was handed over"
+        );
+        wait_analysed(&d, 3);
     }
 
     #[test]

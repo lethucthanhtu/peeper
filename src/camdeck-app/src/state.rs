@@ -12,9 +12,10 @@ use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
     DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect,
-    ScheduleTime, ThemePref, UpdatesConfig,
+    PresetArea, ScheduleTime, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
+use camdeck_core::area::DetectionArea;
 use camdeck_core::caps::{
     CameraSettingKey, CameraSettingValue, DecodeMode, EventKind, LiveQuality, QuickControl,
     StreamId,
@@ -273,6 +274,8 @@ pub struct SettingsView {
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
+    /// Local detection areas per PTZ preset: `device_id -> (preset_id -> area)`.
+    pub preset_areas: BTreeMap<String, BTreeMap<String, PresetArea>>,
     /// Per-camera live quality; a camera without an entry plays on `Auto`.
     pub live_quality: BTreeMap<String, LiveQuality>,
     /// Per-camera scheduled PTZ presets: `device_id -> schedule`.
@@ -682,6 +685,14 @@ pub enum Msg {
     },
     /// Periodic local-clock tick for scheduled PTZ presets.
     PresetScheduleTick(time::OffsetDateTime),
+    /// A scheduled preset move reached the camera.
+    ScheduledPresetReached(DeviceId, PresetId),
+    /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
+    SetPresetArea {
+        device: DeviceId,
+        preset: PresetId,
+        area: Option<DetectionArea>,
+    },
     /// A scheduled preset move failed; recorded in the notification centre.
     PresetScheduleFailed {
         device: DeviceId,
@@ -849,6 +860,16 @@ pub enum UpdateStatus {
     Failed(UpdateError),
 }
 
+/// What local detection needs to know about where a camera looks (see
+/// [`AppState::detect_view`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DetectView {
+    /// The preset's detection area; `None` analyses the whole picture.
+    pub area: Option<std::sync::Arc<DetectionArea>>,
+    /// Counts the camera's moves; a change starts a settle time without detection.
+    pub moves: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub cameras: Vec<CameraView>,
@@ -891,6 +912,11 @@ pub struct AppState {
     pub dev_build: bool,
     /// An automatic check is running while an update is ready to install (ADR-0039).
     recheck: bool,
+    /// The preset each camera was last sent to; cleared by a manual move, so a camera whose
+    /// view is unknown has no entry.
+    pub active_preset: HashMap<DeviceId, PresetId>,
+    /// How many times each camera was moved; detection lets the picture settle after a change.
+    pub ptz_moves: HashMap<DeviceId, u64>,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -942,6 +968,7 @@ impl AppState {
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
+                preset_areas: config.preset_areas.clone(),
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
                 snapshots_default: dir.snapshots_default(),
@@ -949,6 +976,8 @@ impl AppState {
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),
+            active_preset: HashMap::new(),
+            ptz_moves: HashMap::new(),
             playback: None,
             recordings: HashMap::new(),
             audio: AudioState::default(),
@@ -1028,6 +1057,7 @@ impl AppState {
         c.mcp.control = self.settings.mcp_control;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
+        c.preset_areas = self.settings.preset_areas.clone();
         c.live_quality = self.settings.live_quality.clone();
         c.preset_schedules = self.settings.preset_schedules.clone();
         c
@@ -1044,6 +1074,47 @@ impl AppState {
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
+    }
+
+    /// The local detection area saved for preset `preset` of camera `id`.
+    pub fn preset_area(&self, id: &DeviceId, preset: &PresetId) -> Option<DetectionArea> {
+        self.settings
+            .preset_areas
+            .get(id.as_str())?
+            .get(preset.as_str())?
+            .to_area()
+    }
+
+    /// Where camera `id` looks, for local detection: the area of its active preset (none when
+    /// the preset has no area, the view is unknown after a manual move, or the camera tracks
+    /// on its own) and how many times it was moved.
+    pub fn detect_view(&self, id: &DeviceId) -> DetectView {
+        let tracking = self.quick.get(id, QuickControl::Tracking) == Some(true);
+        let area = if tracking {
+            None
+        } else {
+            self.active_preset
+                .get(id)
+                .and_then(|p| self.preset_area(id, p))
+                .map(std::sync::Arc::new)
+        };
+        DetectView {
+            area,
+            moves: self.ptz_moves.get(id).copied().unwrap_or(0),
+        }
+    }
+
+    /// Records that camera `id` moved, to `preset` or (with `None`) somewhere unknown.
+    fn note_move(&mut self, id: &DeviceId, preset: Option<PresetId>) {
+        *self.ptz_moves.entry(id.clone()).or_default() += 1;
+        match preset {
+            Some(p) => {
+                self.active_preset.insert(id.clone(), p);
+            }
+            None => {
+                self.active_preset.remove(id);
+            }
+        }
     }
 
     /// The preset schedule saved for `id`, or an empty enabled schedule when absent.
@@ -1209,13 +1280,46 @@ fn cam_settings_effects(state: &mut AppState, out: Vec<CamSettingsOut>) -> Vec<E
     fx
 }
 
-fn area_effects(out: Vec<AreaOut>) -> Vec<Effect> {
-    out.into_iter()
-        .map(|o| match o {
-            AreaOut::Read(id) => Effect::AreaRead(id),
-            AreaOut::Set(id, area, seq) => Effect::AreaSet(id, area, seq),
-        })
-        .collect()
+fn area_effects(state: &mut AppState, out: Vec<AreaOut>) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    for o in out {
+        match o {
+            AreaOut::Read(id) => fx.push(Effect::AreaRead(id)),
+            AreaOut::Set(id, area, seq) => fx.push(Effect::AreaSet(id, area, seq)),
+            AreaOut::SetPreset(id, preset, area) => {
+                fx.extend(set_preset_area(state, &id, &preset, Some(area)));
+            }
+        }
+    }
+    fx
+}
+
+/// Keeps (or with `None` drops) the local detection area of one preset. A grid with every
+/// cell on masks nothing, so it is dropped too. Saves the config when something changed.
+fn set_preset_area(
+    state: &mut AppState,
+    device: &DeviceId,
+    preset: &PresetId,
+    area: Option<DetectionArea>,
+) -> Vec<Effect> {
+    let area = area.filter(|a| a.active_count() < usize::from(a.rows()) * usize::from(a.cols()));
+    let changed = match area {
+        Some(a) => {
+            let entry = PresetArea::from_area(&a);
+            let per_dev = state
+                .settings
+                .preset_areas
+                .entry(device.as_str().to_owned())
+                .or_default();
+            per_dev.insert(preset.as_str().to_owned(), entry.clone()) != Some(entry)
+        }
+        None => clear_preset_name(&mut state.settings.preset_areas, device, preset),
+    };
+    if changed {
+        vec![Effect::SaveConfig]
+    } else {
+        Vec::new()
+    }
 }
 
 fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
@@ -1439,6 +1543,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.chosen.remove(&id);
             state.presets.remove(&id);
             state.settings.preset_names.remove(id.as_str());
+            state.settings.preset_areas.remove(id.as_str());
+            state.active_preset.remove(&id);
+            state.ptz_moves.remove(&id);
             state.settings.live_quality.remove(id.as_str());
             state.settings.preset_schedules.remove(id.as_str());
             state.preset_scheduler.forget(&id);
@@ -1602,6 +1709,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_)
             ) {
                 state.preset_scheduler.note_manual(&id);
+            }
+            match &cmd {
+                PtzCmd::Goto(p) => state.note_move(&id, Some(p.clone())),
+                PtzCmd::Move(_) | PtzCmd::Point { .. } => state.note_move(&id, None),
+                PtzCmd::Stop | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => {}
             }
             vec![Effect::Ptz(id, cmd)]
         }
@@ -2015,6 +2127,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             list,
         } => {
             let had_name = clear_preset_name(&mut state.settings.preset_names, &device, &preset);
+            let had_area = clear_preset_name(&mut state.settings.preset_areas, &device, &preset);
+            state.area.forget_preset(&device, &preset);
+            if state.active_preset.get(&device) == Some(&preset) {
+                state.active_preset.remove(&device);
+            }
             match list {
                 Some(list) => {
                     state.presets.insert(device, list);
@@ -2025,7 +2142,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     }
                 }
             }
-            if had_name {
+            if had_name || had_area {
                 vec![Effect::SaveConfig]
             } else {
                 Vec::new()
@@ -2152,13 +2269,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 AreaMsg::Toggle(id)
                 | AreaMsg::Read(id, _)
                 | AreaMsg::Edit(id)
+                | AreaMsg::EditPreset { id, .. }
                 | AreaMsg::Saved(id, ..) => state.camera(id).is_some(),
                 AreaMsg::Paint { .. } | AreaMsg::Fill(_) | AreaMsg::Save | AreaMsg::Close => true,
             };
             if !known {
                 return Vec::new();
             }
-            area_effects(state.area.update(m))
+            // The saved area of a preset comes from the config, not from the sender.
+            let m = match m {
+                AreaMsg::EditPreset { id, preset, .. } => {
+                    let saved = state.preset_area(&id, &preset);
+                    AreaMsg::EditPreset { id, preset, saved }
+                }
+                m => m,
+            };
+            let out = state.area.update(m);
+            area_effects(state, out)
         }
         Msg::Maint(m) => {
             let known = match &m {
@@ -2774,6 +2901,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             fx
         }
+        Msg::ScheduledPresetReached(device, preset) => {
+            state.note_move(&device, Some(preset));
+            Vec::new()
+        }
+        Msg::SetPresetArea {
+            device,
+            preset,
+            area,
+        } => set_preset_area(state, &device, &preset, area),
         Msg::PresetScheduleFailed {
             device,
             preset,
@@ -2931,8 +3067,8 @@ fn open(state: &mut AppState, d: Dialog) -> Vec<Effect> {
     Vec::new()
 }
 
-fn clear_preset_name(
-    map: &mut BTreeMap<String, BTreeMap<String, String>>,
+fn clear_preset_name<V>(
+    map: &mut BTreeMap<String, BTreeMap<String, V>>,
     device: &DeviceId,
     preset: &PresetId,
 ) -> bool {
@@ -4510,6 +4646,209 @@ mod tests {
         );
         update(&mut st, Msg::RemoveCamera(id.clone()));
         assert!(st.preset_names_for(&id).is_none());
+    }
+
+    fn left_half() -> DetectionArea {
+        use camdeck_core::area::DetectionZone;
+        DetectionArea::from_cells(DetectionZone::Motion, 1, 2, "10").unwrap()
+    }
+
+    fn set_area(st: &mut AppState, id: &DeviceId, preset: &PresetId) -> Vec<Effect> {
+        update(
+            st,
+            Msg::SetPresetArea {
+                device: id.clone(),
+                preset: preset.clone(),
+                area: Some(left_half()),
+            },
+        )
+    }
+
+    #[test]
+    fn a_preset_area_is_saved_and_survives_a_config_round_trip() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        assert!(matches!(
+            set_area(&mut st, &id, &p1).as_slice(),
+            [Effect::SaveConfig]
+        ));
+        assert!(
+            set_area(&mut st, &id, &p1).is_empty(),
+            "same area: nothing to save"
+        );
+        assert_eq!(st.preset_area(&id, &p1), Some(left_half()));
+        let cfg = st.to_config();
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let reloaded = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(reloaded.preset_area(&id, &p1), Some(left_half()));
+        let fx = update(
+            &mut st,
+            Msg::SetPresetArea {
+                device: id.clone(),
+                preset: p1.clone(),
+                area: None,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.preset_areas.is_empty());
+    }
+
+    #[test]
+    fn the_active_preset_follows_gotos_and_a_manual_move_forgets_it() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        set_area(&mut st, &id, &p1);
+        assert_eq!(st.detect_view(&id), DetectView::default());
+
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let v = st.detect_view(&id);
+        assert_eq!(v.area.as_deref(), Some(&left_half()));
+        assert_eq!(v.moves, 1);
+
+        // A preset without an area analyses the whole picture.
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2.clone())));
+        assert_eq!(st.active_preset.get(&id), Some(&p2));
+        assert_eq!(st.detect_view(&id).area, None);
+        assert_eq!(st.detect_view(&id).moves, 2);
+
+        // The scheduler's move counts too.
+        update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
+        assert!(st.detect_view(&id).area.is_some());
+        assert_eq!(st.detect_view(&id).moves, 3);
+
+        // Stop keeps the view; a manual move makes it unknown.
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Stop));
+        assert_eq!(st.detect_view(&id).moves, 3);
+        update(
+            &mut st,
+            Msg::Ptz(
+                id.clone(),
+                PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0)),
+            ),
+        );
+        assert_eq!(st.active_preset.get(&id), None);
+        assert_eq!(st.detect_view(&id).area, None);
+        assert_eq!(st.detect_view(&id).moves, 4);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Point { x: 0.2, y: 0.3 }),
+        );
+        assert_eq!(st.detect_view(&id).area, None);
+    }
+
+    #[test]
+    fn auto_tracking_turns_the_preset_area_off() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        assert!(st.detect_view(&id).area.is_some());
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Read(
+                id.clone(),
+                QuickControl::Tracking,
+                Some(true),
+            )),
+        );
+        assert_eq!(st.detect_view(&id).area, None);
+        update(
+            &mut st,
+            Msg::Quick(QuickMsg::Read(
+                id.clone(),
+                QuickControl::Tracking,
+                Some(false),
+            )),
+        );
+        assert!(st.detect_view(&id).area.is_some());
+    }
+
+    #[test]
+    fn deleting_a_preset_or_camera_drops_its_area() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        set_area(&mut st, &id, &p1);
+        set_area(&mut st, &id, &p2);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let fx = update(
+            &mut st,
+            Msg::PresetDeleted {
+                device: id.clone(),
+                preset: p1.clone(),
+                list: None,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.preset_area(&id, &p1), None);
+        assert_eq!(st.active_preset.get(&id), None);
+        assert!(st.preset_area(&id, &p2).is_some());
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2)));
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(st.settings.preset_areas.is_empty());
+        assert!(st.active_preset.is_empty());
+        assert!(st.ptz_moves.is_empty());
+    }
+
+    #[test]
+    fn the_editor_keeps_a_preset_area_in_the_config_and_a_full_grid_drops_it() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        // The sender cannot pick the saved area: the reducer reads it from the config.
+        let fx = update(
+            &mut st,
+            Msg::Area(AreaMsg::EditPreset {
+                id: id.clone(),
+                preset: p1.clone(),
+                saved: None,
+            }),
+        );
+        assert!(fx.is_empty(), "nothing goes to the camera");
+        assert_eq!(st.area.editor().unwrap().draft, Some(left_half()));
+        update(
+            &mut st,
+            Msg::Area(AreaMsg::Paint {
+                row: 0,
+                col: 1,
+                on: true,
+            }),
+        );
+        let fx = update(&mut st, Msg::Area(AreaMsg::Save));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]), "{fx:?}");
+        assert_eq!(
+            st.preset_area(&id, &p1),
+            None,
+            "every cell on masks nothing"
+        );
+        update(&mut st, Msg::Area(AreaMsg::Fill(false)));
+        let fx = update(&mut st, Msg::Area(AreaMsg::Save));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.preset_area(&id, &p1).unwrap().active_count(), 0);
+        // Deleting the preset closes its editor.
+        update(
+            &mut st,
+            Msg::PresetDeleted {
+                device: id.clone(),
+                preset: p1,
+                list: None,
+            },
+        );
+        assert!(st.area.editor().is_none());
+        // Unknown cameras are dropped.
+        let gone = DeviceId::lan("gone");
+        let msg = AreaMsg::EditPreset {
+            id: gone,
+            preset: PresetId::new("1"),
+            saved: None,
+        };
+        assert!(update(&mut st, Msg::Area(msg)).is_empty());
+        assert!(st.area.editor().is_none());
     }
 
     fn release(version: &str) -> Release {

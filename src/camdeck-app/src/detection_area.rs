@@ -6,9 +6,13 @@
 
 use std::collections::HashMap;
 
-use camdeck_core::area::DetectionArea;
+use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::error::Error;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, PresetId};
+
+/// Grid of a preset area when the camera's own grid is not known yet (the EZVIZ motion grid).
+const DEFAULT_ROWS: u8 = 18;
+const DEFAULT_COLS: u8 = 22;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AreaMsg {
@@ -18,6 +22,13 @@ pub enum AreaMsg {
     Read(DeviceId, Result<DetectionArea, Error>),
     /// Opens the editor for the device (reads the area first).
     Edit(DeviceId),
+    /// Opens the editor on the Peeper-side area of one preset. The reducer fills `saved` from
+    /// the config; nothing is read from or written to the camera.
+    EditPreset {
+        id: DeviceId,
+        preset: PresetId,
+        saved: Option<DetectionArea>,
+    },
     /// Sets one cell of the editor's draft.
     Paint { row: u8, col: u8, on: bool },
     /// Sets every cell of the editor's draft.
@@ -37,6 +48,8 @@ pub enum AreaOut {
     Read(DeviceId),
     /// Write the whole area; `u64` tags the reply.
     Set(DeviceId, DetectionArea, u64),
+    /// Keep the area of one preset in the config (local detection only).
+    SetPreset(DeviceId, PresetId, DetectionArea),
 }
 
 /// What the editor is doing.
@@ -60,6 +73,8 @@ pub enum EditorPhase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Editor {
     pub id: DeviceId,
+    /// The preset whose local area is edited; `None` edits the camera's own area.
+    pub preset: Option<PresetId>,
     /// The area the camera has, as last read or confirmed.
     pub original: Option<DetectionArea>,
     /// The user's edits.
@@ -144,6 +159,29 @@ impl AreaState {
         }
     }
 
+    /// Closes the editor when it shows the area of a deleted preset.
+    pub fn forget_preset(&mut self, id: &DeviceId, preset: &PresetId) {
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| &e.id == id && e.preset.as_ref() == Some(preset))
+        {
+            self.editor = None;
+        }
+    }
+
+    /// An empty grid shaped like the camera's area, as far as it is known.
+    fn camera_shape(&self, id: &DeviceId) -> Option<DetectionArea> {
+        let known = self
+            .editor
+            .as_ref()
+            .filter(|e| &e.id == id && e.preset.is_none())
+            .and_then(|e| e.original.as_ref())
+            .or_else(|| self.overlays.get(id).and_then(|o| o.area.as_ref()));
+        let (rows, cols) = known.map_or((DEFAULT_ROWS, DEFAULT_COLS), |a| (a.rows(), a.cols()));
+        DetectionArea::new(DetectionZone::Motion, rows, cols).ok()
+    }
+
     pub fn update(&mut self, msg: AreaMsg) -> Vec<AreaOut> {
         match msg {
             AreaMsg::Toggle(id) => {
@@ -187,11 +225,34 @@ impl AreaState {
                 }
                 self.editor = Some(Editor {
                     id: id.clone(),
+                    preset: None,
                     original: None,
                     draft: None,
                     phase: EditorPhase::Loading,
                 });
                 vec![AreaOut::Read(id)]
+            }
+            AreaMsg::EditPreset { id, preset, saved } => {
+                if self.editor.as_ref().is_some_and(Editor::busy) {
+                    return Vec::new();
+                }
+                // A preset without an area watches the whole picture: start from a full grid
+                // shaped like the camera's own area, so switching between them lines up.
+                let Some(area) = saved.or_else(|| {
+                    let mut full = self.camera_shape(&id)?;
+                    full.fill(true);
+                    Some(full)
+                }) else {
+                    return Vec::new();
+                };
+                self.editor = Some(Editor {
+                    id,
+                    preset: Some(preset),
+                    original: Some(area.clone()),
+                    draft: Some(area),
+                    phase: EditorPhase::Ready,
+                });
+                Vec::new()
             }
             AreaMsg::Paint { row, col, on } => {
                 if let Some(ed) = self.editor.as_mut().filter(|e| e.editable())
@@ -221,6 +282,12 @@ impl AreaState {
                 let Some(draft) = ed.draft.clone() else {
                     return Vec::new();
                 };
+                // A preset area lives in the config: the write cannot fail or lag.
+                if let Some(preset) = ed.preset.clone() {
+                    ed.original = Some(draft.clone());
+                    ed.phase = EditorPhase::Saved;
+                    return vec![AreaOut::SetPreset(ed.id.clone(), preset, draft)];
+                }
                 self.seq += 1;
                 ed.phase = EditorPhase::Saving(self.seq);
                 vec![AreaOut::Set(ed.id.clone(), draft, self.seq)]
@@ -415,6 +482,79 @@ mod tests {
         s.update(AreaMsg::Saved(a(), 1, Ok(area("111111"))));
         assert_eq!(s.overlay(&a()), Some(&area("111111")));
         s.update(AreaMsg::Close);
+        assert!(s.editor().is_none());
+    }
+
+    fn edit_preset(preset: &str, saved: Option<DetectionArea>) -> AreaMsg {
+        AreaMsg::EditPreset {
+            id: a(),
+            preset: PresetId::new(preset),
+            saved,
+        }
+    }
+
+    #[test]
+    fn a_preset_area_is_edited_locally_without_touching_the_camera() {
+        let mut s = AreaState::default();
+        // The camera's grid is known from the overlay: a new preset area takes its shape, all on.
+        s.update(AreaMsg::Toggle(a()));
+        s.update(AreaMsg::Read(a(), Ok(area("010000"))));
+        assert_eq!(s.update(edit_preset("1", None)), [], "no camera read");
+        let ed = s.editor().unwrap();
+        assert_eq!(ed.preset, Some(PresetId::new("1")));
+        assert_eq!(ed.phase, EditorPhase::Ready);
+        let full = ed.draft.clone().unwrap();
+        assert_eq!((full.rows(), full.cols(), full.active_count()), (2, 3, 6));
+        assert!(!ed.can_save(), "a full grid is what the preset already has");
+        s.update(AreaMsg::Paint {
+            row: 0,
+            col: 0,
+            on: false,
+        });
+        let out = s.update(AreaMsg::Save);
+        let [AreaOut::SetPreset(id, preset, saved)] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert_eq!((id, preset), (&a(), &PresetId::new("1")));
+        assert_eq!(saved.cells_string(), "011111");
+        // Saved at once: nothing is in flight, so the editor can close or switch.
+        let ed = s.editor().unwrap();
+        assert_eq!(ed.phase, EditorPhase::Saved);
+        assert!(!ed.busy() && !ed.can_save());
+        // A saved area opens as it was kept.
+        s.update(edit_preset("2", Some(area("100000"))));
+        assert_eq!(s.editor().unwrap().draft, Some(area("100000")));
+        // Back to the camera default: the camera's area is read again.
+        assert_eq!(s.update(AreaMsg::Edit(a())), [AreaOut::Read(a())]);
+        assert_eq!(s.editor().unwrap().preset, None);
+    }
+
+    #[test]
+    fn a_preset_area_without_a_known_camera_grid_uses_the_default_grid() {
+        let mut s = AreaState::default();
+        s.update(edit_preset("1", None));
+        let draft = s.editor().unwrap().draft.clone().unwrap();
+        assert_eq!((draft.rows(), draft.cols()), (DEFAULT_ROWS, DEFAULT_COLS));
+        assert_eq!(
+            draft.active_count(),
+            usize::from(DEFAULT_ROWS) * usize::from(DEFAULT_COLS)
+        );
+    }
+
+    #[test]
+    fn a_camera_write_in_flight_keeps_its_editor_and_a_deleted_preset_closes_its_own() {
+        let mut s = AreaState::default();
+        s.update(AreaMsg::Edit(a()));
+        s.update(AreaMsg::Read(a(), Ok(area("000000"))));
+        s.update(AreaMsg::Fill(true));
+        s.update(AreaMsg::Save);
+        s.update(edit_preset("1", None));
+        assert_eq!(s.editor().unwrap().preset, None, "the write is in flight");
+        s.update(AreaMsg::Saved(a(), 1, Ok(area("111111"))));
+        s.update(edit_preset("1", None));
+        s.forget_preset(&a(), &PresetId::new("2"));
+        assert!(s.editor().is_some(), "another preset");
+        s.forget_preset(&a(), &PresetId::new("1"));
         assert!(s.editor().is_none());
     }
 

@@ -743,6 +743,18 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaIssueMaskTooWide => "một hàng của vùng rộng hơn lưới",
         Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
         Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
+        Key::AreaTarget => "Vùng cho",
+        Key::AreaTargetCamera => "Camera (mọi góc nhìn)",
+        Key::AreaPresetHelp => {
+            "Lưu trong Peeper: phát hiện cục bộ chỉ xét các ô này khi camera ở vị trí này."
+        }
+        Key::AreaMoveToPreset => "Xoay tới vị trí",
+        Key::AreaMoveToPresetTip => "Xoay camera tới vị trí này để lưới khớp với hình.",
+        Key::AreaTrackingNote => {
+            "Đang bật tự theo dõi: camera tự xoay nên vùng theo vị trí bị tắt, dùng vùng của camera."
+        }
+        Key::AreaPresetSaved => "Đã lưu cho vị trí này.",
+        Key::AreaPresetEmptyWarn => "Chưa đánh dấu ô nào: phát hiện cục bộ bỏ qua vị trí này.",
 
         // Preset schedules
         Key::PresetScheduleTitle => "Lịch vị trí",

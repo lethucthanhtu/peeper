@@ -8,16 +8,17 @@
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke};
 
 use camdeck_core::area::{DetectionArea, DetectionZone};
-use camdeck_core::ids::DeviceId;
+use camdeck_core::caps::QuickControl;
+use camdeck_core::ids::{DeviceId, PresetId};
 
 use super::TileSource;
 use super::modal::{self, ModalSpec};
 use super::theme::{self, space, text};
 use super::zoom::TileZoom;
-use crate::detection_area::{AreaMsg, EditorPhase};
+use crate::detection_area::{AreaMsg, Editor, EditorPhase};
 use crate::gl_upload::TileTextures;
 use crate::i18n::{self, Key};
-use crate::state::{AppState, Msg};
+use crate::state::{AppState, Msg, PtzCmd};
 
 /// What a tile's camera allows with its detection area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,14 +321,96 @@ pub fn menu_section(
     out
 }
 
-/// The status line of the editor: its text and colour.
-pub fn status(phase: &EditorPhase) -> Option<(String, Color32)> {
+/// What the editor can show for camera `id`: its own area (`None`) first, then every preset
+/// with its display name.
+pub fn target_choices(state: &AppState, id: &DeviceId) -> Vec<(Option<PresetId>, String)> {
+    let names = state.preset_names_for(id);
+    let mut out = vec![(None, i18n::t(Key::AreaTargetCamera).to_owned())];
+    if let Some(list) = state.presets.get(id) {
+        out.extend(list.iter().enumerate().map(|(i, p)| {
+            (
+                Some(p.id.clone()),
+                super::ptz::resolve_preset_name(i, p, names),
+            )
+        }));
+    }
+    out
+}
+
+/// The message that shows `target` in the editor of camera `id`.
+fn open_target(id: &DeviceId, target: Option<PresetId>) -> AreaMsg {
+    match target {
+        None => AreaMsg::Edit(id.clone()),
+        Some(preset) => AreaMsg::EditPreset {
+            id: id.clone(),
+            preset,
+            saved: None,
+        },
+    }
+}
+
+/// The area picker, and for a preset its note and the Move button. Opening a preset never moves
+/// the camera: only the button does.
+fn target_row(ui: &mut egui::Ui, state: &AppState, ed: &Editor, out: &mut Vec<Msg>) {
+    let choices = target_choices(state, &ed.id);
+    if choices.len() < 2 {
+        return;
+    }
+    let p = theme::palette();
+    let current = choices
+        .iter()
+        .find(|(t, _)| t.as_ref() == ed.preset.as_ref())
+        .map_or_else(String::new, |(_, label)| label.clone());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(i18n::t(Key::AreaTarget)).size(text::BODY));
+        ui.add_enabled_ui(!ed.busy(), |ui| {
+            egui::ComboBox::from_id_salt("camdeck.area.target")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (target, label) in &choices {
+                        let selected = target.as_ref() == ed.preset.as_ref();
+                        if ui.selectable_label(selected, label).clicked() && !selected {
+                            out.push(Msg::Area(open_target(&ed.id, target.clone())));
+                        }
+                    }
+                });
+        });
+        if let Some(preset) = &ed.preset {
+            let kind = theme::ButtonKind::Secondary;
+            if theme::add_button(ui, kind, i18n::t(Key::AreaMoveToPreset), true)
+                .on_hover_text(i18n::t(Key::AreaMoveToPresetTip))
+                .clicked()
+            {
+                out.push(Msg::Ptz(ed.id.clone(), PtzCmd::Goto(preset.clone())));
+            }
+        }
+    });
+    if ed.preset.is_some() {
+        ui.label(
+            RichText::new(i18n::t(Key::AreaPresetHelp))
+                .size(text::CAPTION)
+                .color(p.text_muted),
+        );
+        if state.quick.get(&ed.id, QuickControl::Tracking) == Some(true) {
+            ui.label(
+                RichText::new(i18n::t(Key::AreaTrackingNote))
+                    .size(text::CAPTION)
+                    .color(p.warning),
+            );
+        }
+    }
+    ui.add_space(space::XS);
+}
+
+/// The status line of the editor: its text and colour. `preset` edits a local preset area.
+pub fn status(phase: &EditorPhase, preset: bool) -> Option<(String, Color32)> {
     let p = theme::palette();
     match phase {
         EditorPhase::Loading => Some((i18n::t(Key::AreaLoading).to_owned(), p.text_muted)),
         EditorPhase::ReadFailed(e) => Some((i18n::area_read_failed(e), p.danger)),
         EditorPhase::Ready => None,
         EditorPhase::Saving(_) => Some((i18n::t(Key::AreaSaving).to_owned(), p.text_muted)),
+        EditorPhase::Saved if preset => Some((i18n::t(Key::AreaPresetSaved).to_owned(), p.success)),
         EditorPhase::Saved => Some((i18n::t(Key::AreaSaved).to_owned(), p.success)),
         EditorPhase::SaveFailed(e) => Some((i18n::area_save_failed(e), p.danger)),
     }
@@ -343,7 +426,8 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
         return;
     };
     let p = theme::palette();
-    if let Some((line, color)) = status(&ed.phase) {
+    target_row(ui, state, ed, out);
+    if let Some((line, color)) = status(&ed.phase, ed.preset.is_some()) {
         ui.label(RichText::new(line).size(text::BODY).color(color));
     }
     let Some(area) = ed.draft.as_ref() else {
@@ -390,8 +474,13 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
             .color(p.text_muted),
     );
     if on == 0 {
+        let warn = if ed.preset.is_some() {
+            Key::AreaPresetEmptyWarn
+        } else {
+            Key::AreaEmptyWarn
+        };
         ui.label(
-            RichText::new(i18n::t(Key::AreaEmptyWarn))
+            RichText::new(i18n::t(warn))
                 .size(text::CAPTION)
                 .color(p.warning),
         );
@@ -886,10 +975,104 @@ mod tests {
         assert!(line.a() >= 100, "alpha {}", line.a());
     }
 
+    /// A camera with presets "1" (named "Door" in Peeper) and "2", its editor on preset "1".
+    fn preset_editor(tracking: bool) -> (AppState, DeviceId) {
+        use camdeck_core::traits::Preset;
+
+        let id = DeviceId::lan("cam-area");
+        let mut st = super::super::shell::tests::state_with(&[(&id, "Gate")], false);
+        let preset = |n: &str| Preset {
+            id: PresetId::new(n),
+            name: String::new(),
+        };
+        st.presets
+            .insert(id.clone(), vec![preset("1"), preset("2")]);
+        st.settings
+            .preset_names
+            .entry(id.as_str().to_owned())
+            .or_default()
+            .insert("1".into(), "Door".into());
+        let quick =
+            crate::quick::QuickMsg::Read(id.clone(), QuickControl::Tracking, Some(tracking));
+        crate::state::update(&mut st, Msg::Quick(quick));
+        let open = AreaMsg::EditPreset {
+            id: id.clone(),
+            preset: PresetId::new("1"),
+            saved: None,
+        };
+        crate::state::update(&mut st, Msg::Area(open));
+        (st, id)
+    }
+
+    /// Draws the target row a few frames; returns the messages and the accessibility labels.
+    fn drive_target_row(st: &AppState) -> (Vec<Msg>, Vec<String>) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let ed = st.area.editor().unwrap();
+        let (mut msgs, mut labels) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 300.0))),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| target_row(ui, st, ed, &mut msgs));
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                labels = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+                    .collect();
+            }
+        }
+        (msgs, labels)
+    }
+
+    #[test]
+    fn the_editor_lists_the_camera_area_then_every_preset_by_name() {
+        i18n::set_lang(i18n::Lang::En);
+        let (st, id) = preset_editor(false);
+        let choices = target_choices(&st, &id);
+        assert_eq!(choices.len(), 3);
+        assert_eq!(
+            choices[0],
+            (None, i18n::t(Key::AreaTargetCamera).to_owned())
+        );
+        assert_eq!(choices[1], (Some(PresetId::new("1")), "Door".to_owned()));
+        assert_eq!(choices[2].0, Some(PresetId::new("2")));
+        // Picking a target never moves the camera.
+        assert_eq!(open_target(&id, None), AreaMsg::Edit(id.clone()));
+        assert!(matches!(
+            open_target(&id, Some(PresetId::new("2"))),
+            AreaMsg::EditPreset { preset, .. } if preset == PresetId::new("2")
+        ));
+    }
+
+    #[test]
+    fn opening_a_preset_offers_a_move_button_but_does_not_move() {
+        i18n::set_lang(i18n::Lang::En);
+        let (st, _) = preset_editor(false);
+        let (msgs, labels) = drive_target_row(&st);
+        assert!(msgs.is_empty(), "no message without a click: {msgs:?}");
+        let has = |k: Key| labels.iter().any(|l| l.contains(i18n::t(k)));
+        assert!(has(Key::AreaMoveToPreset), "{labels:?}");
+        assert!(has(Key::AreaPresetHelp));
+        assert!(!has(Key::AreaTrackingNote));
+        // With auto-tracking on, the note says the preset area is not used.
+        let (st, _) = preset_editor(true);
+        let (_, labels) = drive_target_row(&st);
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.contains(i18n::t(Key::AreaTrackingNote)))
+        );
+    }
+
     #[test]
     fn every_phase_but_ready_has_a_status_line() {
         let e = camdeck_core::error::Error::Timeout;
-        assert!(status(&EditorPhase::Ready).is_none());
+        assert!(status(&EditorPhase::Ready, false).is_none());
         for phase in [
             EditorPhase::Loading,
             EditorPhase::ReadFailed(e.clone()),
@@ -897,7 +1080,14 @@ mod tests {
             EditorPhase::Saved,
             EditorPhase::SaveFailed(e),
         ] {
-            assert!(status(&phase).is_some_and(|(s, _)| !s.is_empty()));
+            assert!(status(&phase, false).is_some_and(|(s, _)| !s.is_empty()));
         }
+        i18n::set_lang(i18n::Lang::En);
+        let saved = |preset| status(&EditorPhase::Saved, preset).unwrap().0;
+        assert_ne!(
+            saved(true),
+            saved(false),
+            "a preset area is not saved to the camera"
+        );
     }
 }
