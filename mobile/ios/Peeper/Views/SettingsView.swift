@@ -19,7 +19,7 @@ struct SettingsView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(account.label).font(.body)
-                                    Text(L10n.format("settings.accounts.row", brandName(account.brand), account.cameras.count))
+                                    Text(L10n.format("settings.accounts.row", brandName(account.brand), Int32(account.cameras)))
                                         .font(.caption).foregroundStyle(Hearth.textMuted)
                                 }
                                 Spacer()

@@ -195,7 +195,7 @@ struct AddCameraView: View {
         errorText = nil
         busy = true
         let input = CloudSignInInput(brand: brand, account: account, secret: secret,
-                                     region: region.isEmpty ? nil : region)
+                                     region: region)
         Task {
             await handle { try await store.signIn(input) }
             busy = false
