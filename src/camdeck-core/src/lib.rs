@@ -12,4 +12,6 @@ pub mod redact;
 pub mod secret;
 pub mod source;
 pub mod sync;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod traits;
