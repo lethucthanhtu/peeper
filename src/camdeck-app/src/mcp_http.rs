@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -94,6 +94,16 @@ pub fn ensure_token(store: &dyn SecretStore) -> Result<SecretString, SecretError
     }
 }
 
+/// The stored token if there is one of ours; never makes one, so a running helper and the
+/// token shown or copied cannot disagree.
+pub fn stored_token(store: &dyn SecretStore) -> Result<SecretString, SecretError> {
+    match store.get(&token_ref()) {
+        Ok(token) if token.expose_secret().starts_with(TOKEN_PREFIX) => Ok(token),
+        Ok(_) => Err(SecretError::NotFound),
+        Err(e) => Err(e),
+    }
+}
+
 /// Replaces the stored token; the old one stops working as soon as the server is restarted.
 pub fn regenerate_token(store: &dyn SecretStore) -> Result<SecretString, SecretError> {
     let token = new_token()?;
@@ -147,6 +157,10 @@ pub struct HttpHost {
     run: Mutex<Option<Run>>,
     status: Status,
     generation: AtomicU64,
+    /// The task that was aborted last; the next run waits for it, so the port is free again.
+    stopping: Mutex<Option<JoinHandle<()>>>,
+    /// The token could not be read or saved: stay stopped until the switch is turned off.
+    held: AtomicBool,
 }
 
 impl HttpHost {
@@ -170,32 +184,31 @@ impl HttpHost {
     pub fn sync(&self, want: Option<u16>) {
         let mut run = lock(&self.run);
         let Some(port) = want else {
-            if let Some(old) = run.take() {
-                old.task.abort();
-            }
+            self.stop(&mut run);
+            self.held.store(false, Ordering::Relaxed);
             self.set(HttpStatus::Off);
             return;
         };
-        if run.as_ref().is_some_and(|r| r.port == port) {
+        if self.held.load(Ordering::Relaxed) || run.as_ref().is_some_and(|r| r.port == port) {
             return;
         }
-        if let Some(old) = run.take() {
-            old.task.abort();
-        }
+        self.stop(&mut run);
         let Some(config) = lock(&self.config).clone() else {
             return;
         };
         let Ok(token) = ensure_token(config.store.as_ref()) else {
             tracing::warn!("the MCP HTTP token could not be read or saved");
+            self.held.store(true, Ordering::Relaxed);
             self.set(HttpStatus::NoToken);
             return;
         };
         self.set(HttpStatus::Starting);
         let status = self.status.clone();
+        let previous = lock(&self.stopping).take();
         let task = config
             .handle
             .clone()
-            .spawn(supervise(config, port, token, status));
+            .spawn(supervise(config, port, token, status, previous));
         *run = Some(Run { port, task });
     }
 
@@ -204,19 +217,26 @@ impl HttpHost {
     pub fn regenerate(&self) -> Result<(), SecretError> {
         let config = lock(&self.config).clone();
         let mut run = lock(&self.run);
-        if let Some(old) = run.take() {
-            old.task.abort();
-        }
+        self.stop(&mut run);
         let Some(config) = config else {
             return Ok(());
         };
         if let Err(e) = regenerate_token(config.store.as_ref()) {
+            self.held.store(true, Ordering::Relaxed);
             self.set(HttpStatus::NoToken);
             return Err(e);
         }
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.set(HttpStatus::Off);
         Ok(())
+    }
+
+    /// Aborts the running helper task and remembers it, so the next run can wait for its end.
+    fn stop(&self, run: &mut Option<Run>) {
+        if let Some(old) = run.take() {
+            old.task.abort();
+            *lock(&self.stopping) = Some(old.task);
+        }
     }
 
     fn set(&self, status: HttpStatus) {
@@ -264,6 +284,15 @@ fn manifest(exe: &Path) -> Manifest {
     }
 }
 
+/// Aborts its task when dropped, so a late stderr line cannot change the status after a stop.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// What ended one run of the helper.
 enum Ended {
     /// Do not start it again: the port is taken, or the start was refused.
@@ -306,7 +335,7 @@ async fn run_once(config: &HostConfig, port: u16, token: &SecretString, status: 
     if handed.is_err() {
         return Ended::Crashed;
     }
-    let watcher = tokio::spawn({
+    let watcher = AbortOnDrop(tokio::spawn({
         let status = status.clone();
         let repaint = config.repaint.clone();
         async move {
@@ -317,9 +346,9 @@ async fn run_once(config: &HostConfig, port: u16, token: &SecretString, status: 
                 }
             }
         }
-    });
+    }));
     let exit = handle.wait().await;
-    watcher.abort();
+    drop(watcher);
     drop((stdin, stdout));
     match exit {
         Some(EXIT_PORT_BUSY) => Ended::ForGood(HttpStatus::PortBusy),
@@ -328,7 +357,16 @@ async fn run_once(config: &HostConfig, port: u16, token: &SecretString, status: 
     }
 }
 
-async fn supervise(config: Arc<HostConfig>, port: u16, token: SecretString, status: Status) {
+async fn supervise(
+    config: Arc<HostConfig>,
+    port: u16,
+    token: SecretString,
+    status: Status,
+    previous: Option<JoinHandle<()>>,
+) {
+    if let Some(previous) = previous {
+        let _ = previous.await;
+    }
     let repaint = config.repaint.clone();
     let mut backoff = Backoff::stepped(config.steps, 0.0);
     let mut crashes: VecDeque<Instant> = VecDeque::new();
@@ -568,7 +606,7 @@ mod tests {
     fn random_ports_are_in_the_dynamic_range_and_differ_from_the_current_one() {
         for _ in 0..20 {
             let port = random_port(FIRST_PORT);
-            assert!(port >= FIRST_PORT && port != FIRST_PORT, "{port}");
+            assert!(port > FIRST_PORT, "{port}");
         }
     }
 
@@ -703,11 +741,47 @@ mod tests {
         .await;
         f.host.sync(Some(50000));
         until("restarted", || lock(&f.probe.tokens).len() == 2).await;
+        assert_eq!(
+            f.probe.killed.load(Ordering::SeqCst),
+            1,
+            "the old helper was already gone when the new one started"
+        );
         let new = lock(&f.probe.tokens)[1].clone();
         assert_ne!(old, new, "the old token is gone");
         assert!(new.starts_with("pmcp_"));
     }
 
+    #[tokio::test]
+    async fn a_failed_regenerate_does_not_bring_the_old_token_back() {
+        let f = fixture();
+        f.host.sync(Some(50000));
+        until("running", || f.host.status() == HttpStatus::Running).await;
+        f.store.set_unavailable(true);
+        assert!(f.host.regenerate().is_err());
+        f.host.sync(Some(50000));
+        f.store.set_unavailable(false);
+        f.host.sync(Some(50000));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(f.probe.spawned.load(Ordering::SeqCst), 1, "stays stopped");
+        assert_eq!(f.host.status(), HttpStatus::NoToken);
+        f.host.sync(None);
+        f.host.sync(Some(50000));
+        until("a switch cycle starts it again", || {
+            f.probe.spawned.load(Ordering::SeqCst) == 2
+        })
+        .await;
+    }
+
+    #[test]
+    fn the_stored_token_is_read_never_made() {
+        let store = InMemorySecretStore::new();
+        assert!(matches!(stored_token(&store), Err(SecretError::NotFound)));
+        let made = ensure_token(&store).unwrap();
+        assert_eq!(
+            stored_token(&store).unwrap().expose_secret(),
+            made.expose_secret()
+        );
+    }
     #[tokio::test]
     async fn an_unavailable_secret_store_means_no_server_and_a_clear_status() {
         let f = fixture();

@@ -298,6 +298,11 @@ fn revealed_id() -> egui::Id {
     egui::Id::unique("camdeck.settings.mcp.http.revealed")
 }
 
+/// Forgets a revealed token; called while the HTTP panel is not shown.
+pub fn forget_revealed(ui: &egui::Ui) {
+    ui.data_mut(|d| d.remove_temp::<String>(revealed_id()));
+}
+
 fn status_key(status: HttpStatus) -> Option<Key> {
     match status {
         HttpStatus::Off => None,
@@ -368,7 +373,7 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
         i18n::t(Key::McpHttpClaudeCode),
         &setup.claude_code(TOKEN_PLACEHOLDER),
         || {
-            let token = mcp_http::ensure_token(store.as_ref()).ok()?;
+            let token = mcp_http::stored_token(store.as_ref()).ok()?;
             Some(setup.claude_code(token.expose_secret()))
         },
     );
@@ -421,7 +426,7 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
         {
             if revealed.is_some() {
                 ui.data_mut(|d| d.remove_temp::<String>(revealed_id()));
-            } else if let Ok(token) = mcp_http::ensure_token(view.store.as_ref()) {
+            } else if let Ok(token) = mcp_http::stored_token(view.store.as_ref()) {
                 let text = token.expose_secret().to_owned();
                 ui.data_mut(|d| d.insert_temp(revealed_id(), text));
             } else {
@@ -442,7 +447,7 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
         )
         .clicked()
         {
-            match mcp_http::ensure_token(view.store.as_ref()) {
+            match mcp_http::stored_token(view.store.as_ref()) {
                 Ok(token) => {
                     ui.ctx().copy_text(token.expose_secret().to_owned());
                     super::toast::notify(

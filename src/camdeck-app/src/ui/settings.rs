@@ -1003,7 +1003,11 @@ fn advanced_section(
                     store: dialogs.store,
                 };
                 msgs.extend(mcp_connect::http_panel(ui, &view));
+            } else {
+                mcp_connect::forget_revealed(ui);
             }
+        } else {
+            mcp_connect::forget_revealed(ui);
         }
         theme::settings_divider(ui);
         let decode_w = theme::segmented_width(

@@ -685,6 +685,7 @@ fn advanced_settings() -> SettingsState {
 /// ADR-0047: the HTTP switch, the port, the masked token with Reveal/Hide and Regenerate, and the
 /// snippets, driven through the AccessKit tree in both languages. The token must not be on screen
 /// (in any label) until Reveal, and must be gone again after Hide or Regenerate.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
 fn mcp_http_panel_flow(lang: Lang) {
     let _restore = setup_english_dark();
     i18n::set_lang(lang);
@@ -700,6 +701,7 @@ fn mcp_http_panel_flow(lang: Lang) {
     let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
     let login_steps = Arc::new(Mutex::new(HashMap::new()));
     let bridges_root = home.path().join("bridges");
+    camdeck_app::mcp_http::ensure_token(store.as_ref()).expect("token");
 
     struct PanelState {
         state: AppState,
