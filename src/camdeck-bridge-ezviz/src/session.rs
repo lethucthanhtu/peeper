@@ -35,8 +35,8 @@ use crate::alarms::{
     MAX_RANGE_DAYS, MAX_RANGE_PAGES, POLL_INITIAL, next_interval, to_wire,
 };
 use crate::api::{
-    ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudPreset, LoginOutcome, LoginRequest,
-    PAGE_SIZE, PtzAction, PtzDirection, Session, account_id_for, mask_account,
+    ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudControls, CloudPreset, LoginOutcome,
+    LoginRequest, PAGE_SIZE, PtzAction, PtzDirection, Session, account_id_for, mask_account,
 };
 use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY};
 use crate::errors::rpc_err;
@@ -715,6 +715,11 @@ impl Accounts {
             }
         }
         Ok(lock(&self.book).list(account_id))
+    }
+
+    /// Cached cloud controls for a camera serial from the latest device sync.
+    pub fn cloud_controls(&self, serial: &str) -> Option<CloudControls> {
+        lock(&self.book).controls_of(serial)
     }
 
     /// Looks a device up by its id. Loads the lists first when the book does not know it.

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New port** button in Settings > MCP: picks another local port when the saved one is busy.
 - Settings > Storage: a **Browse…** button next to each folder field (**Snapshots** and **Recordings**) opens the Windows folder dialog. The window keeps running while the dialog is open. A folder you pick is applied at once, like **Apply**; **Cancel** changes nothing. You can still type or paste a path.
 - Cameras that share a name are now told apart in Settings > Notifications > **Notify for cameras** and in the Preset schedule camera list. Peeper adds only what it needs to make the names differ: where the camera comes from (its bridge, or LAN), then the last four characters of its ID (for example `…1234`). A full serial, ID or IP address is never shown.
+- Imou cameras that advertise `FrameReverse` now support image flip (read and toggle via Imou Open Platform `frameReverseStatus` and `modifyFrameReverseStatus`); cameras without `FrameReverse` keep the Flip control hidden.
 
 ### Changed
 - MCP now runs inside Peeper over local HTTP, like Beeper Desktop. `peeper-mcp.exe`, the stdio connection and the named pipe are removed. AI apps connect to `http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <token>`. The token is in Windows Credential Manager and **Copy token** shows it. Bind is loopback only and exclusive, with Host and Origin checks. The same 13 tools stay; read tools need **Allow AI agents (MCP)** and change tools need **Let AI agents control Peeper**.
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Shortcuts you press once (such as `S` for a snapshot or `2` for the 4 camera layout) keep working while a tile's menu is open, and close that menu. Held keys (talk, pan and tilt) still wait until the menu is closed.
 - The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
+- EZVIZ image flip now reads `FEATURE_INFO` video entries under `Video`, `Video_1` and custom `localIndex` keys and writes to the discovered IoT path, logs sanitised refusal details on cloud errors, stops falling back to the legacy toggle when a pagelist refresh fails on an IoT camera, and stops dropping legacy flip requests behind an uninitialised in-memory latch (marking read-back `unverified` on legacy-only devices).
 
 ## [0.5.9] - 2026-12-06
 

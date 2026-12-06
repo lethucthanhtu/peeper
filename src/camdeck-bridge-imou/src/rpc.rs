@@ -121,6 +121,7 @@ fn capabilities() -> Value {
         "privacy": true,
         "siren": true,
         "alarmLight": true,
+        "imageFlip": true,
         "nightVision": true,
         "nightVisionModes": ["smart", "color", "ir", "off"],
         "humanDetection": true,

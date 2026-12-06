@@ -4,8 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
 use camdeck_bridge_ezviz::api::{
-    ApiError, AreaEncoding, CloudApi, CloudNightVision, CloudSwitch, Session,
+    ApiError, AreaEncoding, CloudApi, CloudNightVision, CloudSwitch, IotFeatureTarget, Session,
 };
+use camdeck_bridge_ezviz::log::{start_capture, take_captured};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, body_string, header, method, path, query_param};
@@ -225,7 +226,27 @@ async fn controls_reject_a_bad_serial_and_send_nothing() {
             Err(ApiError::Protocol(_))
         ));
         assert!(matches!(
-            api.set_image_flip_iot(&s, bad, true).await,
+            api.set_image_flip_iot(&s, bad, true, None).await,
+            Err(ApiError::Protocol(_))
+        ));
+    }
+    for bad_target in [
+        IotFeatureTarget {
+            resource_id: "../Video".into(),
+            local_index: "1".into(),
+        },
+        IotFeatureTarget {
+            resource_id: "Video_1".into(),
+            local_index: "1/2".into(),
+        },
+        IotFeatureTarget {
+            resource_id: String::new(),
+            local_index: "1".into(),
+        },
+    ] {
+        assert!(matches!(
+            api.set_image_flip_iot(&s, "FAKE0001", true, Some(&bad_target))
+                .await,
             Err(ApiError::Protocol(_))
         ));
     }
@@ -362,7 +383,9 @@ async fn iot_feature_smart_fill_light_and_image_flip_send_json_and_map_errors() 
     api.set_smart_fill_light(&s, "fake0001", true)
         .await
         .unwrap();
-    api.set_image_flip_iot(&s, "fake0001", true).await.unwrap();
+    api.set_image_flip_iot(&s, "fake0001", true, None)
+        .await
+        .unwrap();
     server.verify().await;
 
     server.reset().await;
@@ -375,7 +398,7 @@ async fn iot_feature_smart_fill_light_and_image_flip_send_json_and_map_errors() 
         .mount(&server)
         .await;
     assert!(matches!(
-        api.set_image_flip_iot(&s, "FAKE0001", false).await,
+        api.set_image_flip_iot(&s, "FAKE0001", false, None).await,
         Err(ApiError::SessionExpired)
     ));
 }
@@ -1109,4 +1132,282 @@ async fn an_unreadable_setting_reply_carries_its_shape_in_the_error() {
     assert!(err.contains("unreadable sensitivity response"), "{err}");
     assert!(err.contains("items:list[1]<{mode:string}>"), "{err}");
     assert!(!err.contains("SENTINEL"), "{err}");
+}
+
+#[tokio::test]
+async fn optionals_parses_video_1_and_custom_local_index_image_flip() {
+    let cases = [
+        (
+            "nested Video_1 under localIndex 1",
+            json!({
+                "1": {
+                    "Video_1": {
+                        "VideoAdjustment": {
+                            "ImageFlip": { "enabled": true }
+                        }
+                    }
+                }
+            }),
+            "Video_1",
+            "1",
+        ),
+        (
+            "nested Video_1 under custom localIndex 2",
+            json!({
+                "2": {
+                    "Video_1": {
+                        "VideoAdjustment": {
+                            "ImageFlip": { "enabled": true }
+                        }
+                    }
+                }
+            }),
+            "Video_1",
+            "2",
+        ),
+        (
+            "top-level Video_1 without localIndex layer",
+            json!({
+                "Video_1": {
+                    "VideoAdjustment": {
+                        "ImageFlip": { "enabled": true }
+                    }
+                }
+            }),
+            "Video_1",
+            "1",
+        ),
+        (
+            "mixed Video without ImageFlip and Video_1 with ImageFlip",
+            json!({
+                "1": {
+                    "Video": {
+                        "SupplementLightMgr": {
+                            "ImageSupplementLightModeSwitchParams": { "enabled": false }
+                        }
+                    },
+                    "Video_1": {
+                        "VideoAdjustment": {
+                            "ImageFlip": { "enabled": true }
+                        }
+                    }
+                }
+            }),
+            "Video_1",
+            "1",
+        ),
+    ];
+
+    for (label, feature_info, want_res, want_idx) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PAGELIST))
+            .and(query_param("filter", "STATUS,FEATURE_INFO,SWITCH"))
+            .respond_with(reply(json!({
+                "meta": {"code": 200},
+                "page": {"hasNext": false},
+                "FEATURE_INFO": {
+                    "FAKE0001": feature_info
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let opt = api(&server)
+            .optionals(&session(), "FAKE0001")
+            .await
+            .unwrap();
+        assert_eq!(opt.image_flip_iot, Some(true), "{label}");
+        assert_eq!(
+            opt.image_flip_iot_target,
+            Some(IotFeatureTarget {
+                resource_id: want_res.to_string(),
+                local_index: want_idx.to_string(),
+            }),
+            "{label}"
+        );
+        server.verify().await;
+    }
+}
+
+#[tokio::test]
+async fn iot_image_flip_uses_discovered_resource_identifier() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PAGELIST))
+        .and(query_param("filter", "STATUS,FEATURE_INFO,SWITCH"))
+        .respond_with(reply(json!({
+            "meta": {"code": 200},
+            "page": {"hasNext": false},
+            "FEATURE_INFO": {
+                "FAKE0001": {
+                    "1": {
+                        "Video_1": {
+                            "VideoAdjustment": {
+                                "ImageFlip": { "enabled": true }
+                            }
+                        }
+                    }
+                }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(
+            "/v3/iot-feature/feature/FAKE0001/Video_1/1/VideoAdjustment/ImageFlip",
+        ))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({ "value": { "enabled": false } })))
+        .respond_with(reply(meta(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let s = session();
+    let opt = api.optionals(&s, "FAKE0001").await.unwrap();
+    let target = opt
+        .image_flip_iot_target
+        .expect("discovered Video_1 target");
+    api.set_image_flip_iot(&s, "FAKE0001", false, Some(&target))
+        .await
+        .unwrap();
+    server.verify().await;
+
+    // Also verify a custom localIndex (e.g. "2") is routed in the PUT path.
+    server.reset().await;
+    Mock::given(method("PUT"))
+        .and(path(
+            "/v3/iot-feature/feature/FAKE0001/Video_1/2/VideoAdjustment/ImageFlip",
+        ))
+        .and(header("sessionId", SESSION_ID))
+        .and(body_json(json!({ "value": { "enabled": true } })))
+        .respond_with(reply(meta(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let custom = IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "2".into(),
+    };
+    api.set_image_flip_iot(&s, "FAKE0001", true, Some(&custom))
+        .await
+        .unwrap();
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn flip_and_iot_flip_error_mapping_and_redaction() {
+    // Process-global log capture: this is the only test in this binary that calls start_capture.
+    start_capture();
+    let server = MockServer::start().await;
+    let sentinel_serial = "FAKEFLIP9991";
+    let sentinel_sid = "SENTINEL-FLIP-SID-9991";
+    let s = Session {
+        session_id: SecretString::from(sentinel_sid.to_string()),
+        refresh_session_id: SecretString::from("SENTINEL-FLIP-RSID-9991".to_string()),
+        api_domain: "apitest.ezvizlife.com".to_string(),
+        feature_code: FEATURE.to_string(),
+    };
+    let api = api(&server);
+    let legacy_route = format!("/v3/basics/v1/devices/{sentinel_serial}/1/CENTER/mirror");
+    let iot_route =
+        format!("/v3/iot-feature/feature/{sentinel_serial}/Video_1/1/VideoAdjustment/ImageFlip");
+    let iot_target = IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "1".into(),
+    };
+
+    for (code, kind) in [
+        (2009_i64, "offline"),
+        (401_i64, "expired"),
+        (60020_i64, "vendor60020"),
+        (2003_i64, "vendor2003"),
+    ] {
+        server.reset().await;
+        let body = json!({
+            "meta": {
+                "code": code,
+                "message": format!("refused for {sentinel_serial} session {sentinel_sid}")
+            },
+            sentinel_serial: {"secretField": sentinel_sid}
+        });
+        let status = if code == 401 { 401 } else { 200 };
+        Mock::given(method("PUT"))
+            .and(path(&legacy_route))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(&iot_route))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err_legacy = api.flip(&s, sentinel_serial).await.unwrap_err();
+        let err_iot = api
+            .set_image_flip_iot(&s, sentinel_serial, true, Some(&iot_target))
+            .await
+            .unwrap_err();
+        for err in [err_legacy, err_iot] {
+            match kind {
+                "offline" => assert!(matches!(err, ApiError::DeviceOffline), "{err:?}"),
+                "expired" => assert!(matches!(err, ApiError::SessionExpired), "{err:?}"),
+                "vendor60020" => {
+                    assert!(
+                        matches!(err, ApiError::Vendor { ref code } if code == "60020"),
+                        "{err:?}"
+                    )
+                }
+                _ => {
+                    assert!(
+                        matches!(err, ApiError::Vendor { ref code } if code == "2003"),
+                        "{err:?}"
+                    )
+                }
+            }
+        }
+        server.verify().await;
+    }
+
+    let lines = take_captured();
+    let parsed: Vec<Value> = lines
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let flip_refusals: Vec<&Value> = parsed
+        .iter()
+        .filter(|v| {
+            v["msg"] == "cloud call refused"
+                && matches!(
+                    v["fields"]["call"].as_str(),
+                    Some("image flip" | "image flip iot")
+                )
+        })
+        .collect();
+    // 401, 60020, 2003 on both legacy and IoT = 6 refusal log lines (2009 is intentionally silent).
+    assert!(
+        flip_refusals
+            .iter()
+            .any(|v| v["fields"]["call"] == "image flip" && v["fields"]["code"] == 60020),
+        "expected legacy flip refusal log, got: {flip_refusals:?}"
+    );
+    assert!(
+        flip_refusals
+            .iter()
+            .any(|v| v["fields"]["call"] == "image flip iot" && v["fields"]["code"] == 2003),
+        "expected IoT flip refusal log, got: {flip_refusals:?}"
+    );
+    let combined = lines.join("\n");
+    for secret in [sentinel_serial, sentinel_sid] {
+        assert!(
+            !combined.contains(secret),
+            "{secret} leaked in logs: {combined}"
+        );
+    }
 }

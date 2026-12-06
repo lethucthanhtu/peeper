@@ -98,6 +98,7 @@ The resulting MD5 hash is formatted as lowercase 32-character hexadecimal.
     - `"CloseCamera"`, `"Privacy"` -> `capabilities.privacy = true`.
     - `"Siren"`, `"SoundAlarm"` -> `capabilities.siren = true`.
     - `"WhiteLight"`, `"AlarmLight"` -> `capabilities.alarmLight = true`.
+    - `"FrameReverse"` -> `capabilities.imageFlip = true`.
     - `"NightVision"` -> `capabilities.nightVision = true`.
     - `"BreathingLight"` -> `capabilities.deviceSettings.statusLed = true`.
     - `"SmartTracking"` -> `capabilities.tracking = true`.
@@ -123,6 +124,9 @@ The resulting MD5 hash is formatted as lowercase 32-character hexadecimal.
 - **Alarm White Light (`SettingKey::AlarmLight`)**:
   - Endpoint: `POST /openapi/whiteLight`
   - Parameters: `token`, `deviceId`, `channelId`, `status`: `"on"` / `"off"`.
+- **Image Flip (`SettingKey::ImageFlip`)**:
+  - Read: `POST /openapi/frameReverseStatus` (parameters: `token`, `deviceId`, `channelId`; returns `data.direction`: `"normal"` / `"reverse"`).
+  - Write: `POST /openapi/modifyFrameReverseStatus` (parameters: `token`, `deviceId`, `channelId`, `direction`: `"normal"` / `"reverse"`).
 - **Night Vision Mode (`SettingKey::NightVision`)**:
   - Endpoint: `POST /openapi/setNightVisionMode`
   - Parameters: `token`, `deviceId`, `channelId`, `mode`: `"auto"` / `"fullColor"` / `"smartNight"`.

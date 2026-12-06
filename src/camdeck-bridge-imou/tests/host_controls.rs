@@ -332,3 +332,32 @@ async fn detection_area_round_trips_and_writes_fail_safe() {
     assert!(areas.set(want).await.is_err());
     assert_eq!(api.area_writes().len(), before);
 }
+
+#[tokio::test]
+async fn image_flip_round_trip_and_unsupported_refusal_through_host() {
+    let api = Arc::new(FakeApi::standard());
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, cruiser, cue) = signed_in(&api, root.path()).await;
+
+    assert!(cruiser.capabilities().controls.image_flip);
+    assert!(!cue.capabilities().controls.image_flip);
+
+    let qc = cruiser
+        .quick_controls()
+        .expect("Cruiser offers quick controls");
+    assert!(!qc.get(QuickControl::ImageFlip).await.unwrap());
+    assert!(qc.set(QuickControl::ImageFlip, true).await.unwrap());
+    assert!(qc.get(QuickControl::ImageFlip).await.unwrap());
+    assert!(!qc.set(QuickControl::ImageFlip, false).await.unwrap());
+    assert!(!qc.get(QuickControl::ImageFlip).await.unwrap());
+
+    let cue_qc = cue.quick_controls().expect("Cue still offers privacy");
+    assert!(matches!(
+        cue_qc.get(QuickControl::ImageFlip).await,
+        Err(Error::NotSupported { .. })
+    ));
+    assert!(matches!(
+        cue_qc.set(QuickControl::ImageFlip, true).await,
+        Err(Error::NotSupported { .. })
+    ));
+}
