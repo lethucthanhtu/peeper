@@ -51,6 +51,7 @@ struct CameraSettingsState {
     privacy: bool,
     siren: bool,
     alarm_light: bool,
+    image_flip: bool,
     night_vision: String,
     human_detection: bool,
     vehicle_detection: bool,
@@ -65,6 +66,7 @@ impl Default for CameraSettingsState {
             privacy: false,
             siren: false,
             alarm_light: false,
+            image_flip: false,
             night_vision: "smart".into(),
             human_detection: true,
             vehicle_detection: false,
@@ -295,7 +297,7 @@ impl CloudApi for FakeApi {
                 model: Some("IPC-A42P-L".into()),
                 firmware: Some("V2.680.0000000.1.R".into()),
                 online: true,
-                abilities: "PT,PTZ,CloseCamera,Siren,WhiteLight,BreathingLight,NVM,MotionDetect,HeaderDetect,AiCar,SmartTracking,Audio,LocalStorage,CloudStorage,Alarm".into(),
+                abilities: "PT,PTZ,CloseCamera,Siren,WhiteLight,FrameReverse,BreathingLight,NVM,MotionDetect,HeaderDetect,AiCar,SmartTracking,Audio,LocalStorage,CloudStorage,Alarm".into(),
                 channels: vec![CloudChannel {
                     channel_id: "0".into(),
                     name: "Cruiser".into(),
@@ -385,6 +387,7 @@ impl CloudApi for FakeApi {
                 SettingKey::Privacy => Ok(SettingValue::Switch(state.privacy)),
                 SettingKey::Siren => Ok(SettingValue::Switch(state.siren)),
                 SettingKey::AlarmLight => Ok(SettingValue::Switch(state.alarm_light)),
+                SettingKey::ImageFlip => Ok(SettingValue::Switch(state.image_flip)),
                 SettingKey::NightVision => Ok(SettingValue::Mode(state.night_vision.clone())),
                 SettingKey::HumanDetection => Ok(SettingValue::Switch(state.human_detection)),
                 SettingKey::VehicleDetection => Ok(SettingValue::Switch(state.vehicle_detection)),
@@ -423,6 +426,10 @@ impl CloudApi for FakeApi {
                 }
                 (SettingKey::AlarmLight, SettingValue::Switch(v)) => {
                     state.alarm_light = *v;
+                    Ok(SettingValue::Switch(*v))
+                }
+                (SettingKey::ImageFlip, SettingValue::Switch(v)) => {
+                    state.image_flip = *v;
                     Ok(SettingValue::Switch(*v))
                 }
                 (SettingKey::NightVision, SettingValue::Mode(m)) => {
