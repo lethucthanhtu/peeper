@@ -296,10 +296,6 @@ fn glyph(kind: ToastKind) -> (Icon, Color32) {
     }
 }
 
-/// Test builds record the last toast's glyph and text rects under this id.
-#[cfg(test)]
-const LAYOUT_PROBE: &str = "camdeck.toast.layout_probe";
-
 fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
     let p = theme::palette();
     let (icon, tone) = glyph(toast.kind);
@@ -311,8 +307,6 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
     let text_w = content_w - glyph_side - size::TOAST_CLOSE - 2.0 * gap;
     let mut closed = false;
     let mut close_focused = false;
-    let mut glyph_rect = egui::Rect::NOTHING;
-    let mut text_rect = egui::Rect::NOTHING;
 
     let framed = egui::Frame::new()
         .fill(theme::toast_surface())
@@ -343,7 +337,6 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                     let (g, _) =
                         ui.allocate_exact_size(egui::vec2(glyph_side, glyph_side), Sense::hover());
                     icons::paint(ui.painter(), g, icon, tone);
-                    glyph_rect = g;
 
                     ui.allocate_ui_with_layout(
                         egui::vec2(text_w, row_h),
@@ -354,7 +347,6 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                             let (rect, text) =
                                 ui.allocate_exact_size(galley.size(), Sense::hover());
                             ui.painter().galley(rect.min, galley, p.text);
-                            text_rect = rect;
                             // Two lines at most: a longer message is cut with an ellipsis, so the
                             // whole of it shows on hover (screen readers get it from the region).
                             if elided {
@@ -387,11 +379,6 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
             );
         });
     let rect = framed.response.rect;
-    #[cfg(test)]
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::unique(LAYOUT_PROBE), (glyph_rect, text_rect)));
-    #[cfg(not(test))]
-    let _ = (glyph_rect, text_rect);
 
     // Warning and error carry a 4 px left border, so the variant reads without colour.
     if matches!(toast.kind, ToastKind::Warning | ToastKind::Error) {
@@ -664,22 +651,49 @@ mod tests {
             .map(|(_, n)| (n.role(), n.live(), n.bounds().unwrap_or_default()))
     }
 
-    /// The glyph and text rects the last drawn toast recorded (test builds only).
-    fn glyph_and_text(ctx: &egui::Context) -> (egui::Rect, egui::Rect) {
-        ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique(LAYOUT_PROBE)))
-            .expect("a toast was drawn")
+    fn flat(shapes: &[egui::Shape]) -> Vec<&egui::Shape> {
+        let mut out = Vec::new();
+        for s in shapes {
+            match s {
+                egui::Shape::Vec(v) => out.extend(flat(v)),
+                s => out.push(s),
+            }
+        }
+        out
+    }
+
+    /// The painted centre of an info toast's glyph (the centre of its ring, the only stroked
+    /// circle in a toast) and the rect of the painted `message` text.
+    fn glyph_and_text(out: &egui::FullOutput, message: &str) -> (egui::Pos2, egui::Rect) {
+        let shapes: Vec<egui::Shape> = out.shapes.iter().map(|c| c.shape.clone()).collect();
+        let mut glyph = None;
+        let mut text = None;
+        for s in flat(&shapes) {
+            match s {
+                // The toast is still fading in, so tell the ring by its stroke, not its colour.
+                egui::Shape::Circle(c) if c.stroke.width > 0.0 => glyph = Some(c.center),
+                egui::Shape::Text(t) if t.galley.text() == message => {
+                    text = Some(t.galley.rect.translate(t.pos.to_vec2()));
+                }
+                _ => {}
+            }
+        }
+        (
+            glyph.expect("the info glyph is painted"),
+            text.expect("the message is painted"),
+        )
     }
 
     fn assert_glyph_centred_on_text(message: &str) {
         let ctx = setup();
         let mut host = ToastHost::default();
         notify(&ctx, ToastKind::Info, message);
-        settle(&ctx, &mut host, 0.0, &[]);
-        let (glyph, text) = glyph_and_text(&ctx);
+        let out = settle(&ctx, &mut host, 0.0, &[]);
+        let (glyph, text) = glyph_and_text(&out, message);
         assert!(
-            (glyph.center().y - text.center().y).abs() <= 1.0,
+            (glyph.y - text.center().y).abs() <= 1.0,
             "glyph centre {} vs text centre {} for {message:?}",
-            glyph.center().y,
+            glyph.y,
             text.center().y
         );
     }
@@ -695,8 +709,8 @@ mod tests {
         let ctx = setup();
         let mut host = ToastHost::default();
         notify(&ctx, ToastKind::Info, long);
-        settle(&ctx, &mut host, 0.0, &[]);
-        let (_, text) = glyph_and_text(&ctx);
+        let out = settle(&ctx, &mut host, 0.0, &[]);
+        let (_, text) = glyph_and_text(&out, long);
         assert!(
             text.height() > theme::font(text::BODY_SM).size * 1.5,
             "the message wraps to two lines"
