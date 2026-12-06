@@ -99,10 +99,61 @@ impl DataDir {
     }
 }
 
+/// `p` with doubled folder separators collapsed to one (`E:\\a\\b` becomes `E:\a\b`). A leading
+/// `\\` (a network share or a `\\?\` path) is kept.
+pub fn collapse_separators(p: &Path) -> PathBuf {
+    let Some(s) = p.to_str() else {
+        return p.to_path_buf();
+    };
+    let sep = |c: char| c == '\\' || c == '/';
+    let lead = if s.starts_with(r"\\") { 2 } else { 0 };
+    let mut out = String::with_capacity(s.len());
+    out.push_str(&s[..lead]);
+    let mut prev_sep = false;
+    for c in s[lead..].chars() {
+        if sep(c) && prev_sep {
+            continue;
+        }
+        prev_sep = sep(c);
+        out.push(c);
+    }
+    PathBuf::from(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn collapse_separators_turns_doubled_backslashes_into_one() {
+        // Compare the text: `Path` equality ignores repeated separators.
+        let c = |s: &str| collapse_separators(Path::new(s)).into_os_string();
+        assert_eq!(
+            c(r"E:\\Media\\captrue"),
+            std::ffi::OsString::from(r"E:\Media\captrue")
+        );
+        assert_eq!(
+            c(r"E:\\\\Media\\\x\\"),
+            std::ffi::OsString::from(r"E:\Media\x\")
+        );
+        assert_eq!(c("E:/Media//x"), std::ffi::OsString::from("E:/Media/x"));
+        assert_eq!(
+            c(r"E:\Media\x"),
+            std::ffi::OsString::from(r"E:\Media\x"),
+            "already clean"
+        );
+        assert_eq!(
+            c(r"\\nas\\share\cam"),
+            std::ffi::OsString::from(r"\\nas\share\cam"),
+            "share kept"
+        );
+        assert_eq!(
+            c(r"\\?\E:\\x"),
+            std::ffi::OsString::from(r"\\?\E:\x"),
+            "verbatim kept"
+        );
+    }
 
     #[test]
     fn data_dir_prefers_env_then_install_data() {

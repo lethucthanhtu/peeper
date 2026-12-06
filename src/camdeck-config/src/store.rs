@@ -81,8 +81,22 @@ impl ConfigStore {
         &self.dir
     }
 
+    /// Loads `config.toml`. Storage folders saved with doubled separators (an escaped path
+    /// pasted or imported earlier) come back with single ones; the next save writes them clean.
     pub fn load_config(&self) -> LoadOutcome<Config> {
-        load_file(&self.dir.config(), &self.config_read_only)
+        let mut o: LoadOutcome<Config> = load_file(&self.dir.config(), &self.config_read_only);
+        let c = &mut o.value;
+        for dir in [
+            &mut c.snapshots.dir,
+            &mut c.recordings.dir,
+            &mut c.recordings.clip_dir,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *dir = crate::paths::collapse_separators(dir);
+        }
+        o
     }
 
     pub fn load_layout(&self) -> LoadOutcome<Layout> {
@@ -869,5 +883,55 @@ preset = 2
         assert_eq!(sched.entries.len(), 1);
         assert_eq!(sched.entries[0].preset, 2);
         assert!(s.data_dir().config().exists(), "config.toml stays in place");
+    }
+
+    /// A storage folder saved with doubled backslashes (a TOML literal string keeps them) loads
+    /// with single ones, and saving it again round-trips cleanly. Test config only.
+    #[test]
+    fn storage_folders_with_doubled_backslashes_load_normalised_and_round_trip() {
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            r"version = 1
+
+[snapshots]
+dir = 'E:\\Media\\captrue'
+
+[recordings]
+dir = 'E:\\Media\\rec'
+clip_dir = 'E:\\Media\\clips'
+",
+        )
+        .unwrap();
+        // Compared as text: `Path` equality ignores repeated separators.
+        let text_of = |p: &Option<PathBuf>| p.as_deref().map(|p| p.as_os_str().to_owned());
+        let o = s.load_config();
+        assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+        assert_eq!(
+            text_of(&o.value.snapshots.dir),
+            Some(r"E:\Media\captrue".into())
+        );
+        assert_eq!(
+            text_of(&o.value.recordings.dir),
+            Some(r"E:\Media\rec".into())
+        );
+        assert_eq!(
+            text_of(&o.value.recordings.clip_dir),
+            Some(r"E:\Media\clips".into())
+        );
+        s.save_config(&o.value).unwrap();
+        let text = std::fs::read_to_string(s.data_dir().config()).unwrap();
+        let saved: toml::Table = toml::from_str(&text).unwrap();
+        assert_eq!(
+            saved["snapshots"]["dir"].as_str(),
+            Some(r"E:\Media\captrue"),
+            "{text}"
+        );
+        let again = s.load_config();
+        assert_eq!(
+            text_of(&again.value.snapshots.dir),
+            text_of(&o.value.snapshots.dir)
+        );
+        assert_eq!(again.value, o.value);
     }
 }

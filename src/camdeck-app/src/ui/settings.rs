@@ -56,7 +56,7 @@ pub fn accept_dir(p: &Path) -> Result<PathBuf, DirRejected> {
     {
         return Err(DirRejected::SystemDrive);
     }
-    Ok(p.to_path_buf())
+    Ok(camdeck_config::paths::collapse_separators(p))
 }
 
 fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
@@ -996,6 +996,18 @@ mod tests {
         assert_eq!(
             accept_dir(Path::new(r"E:\Photos")),
             Ok(PathBuf::from(r"E:\Photos"))
+        );
+    }
+
+    /// A folder pasted with escaped backslashes is applied with single ones.
+    #[cfg(windows)]
+    #[test]
+    fn pasted_folder_with_doubled_backslashes_is_applied_clean() {
+        let msg = snapshot_dir_msg(r"E:\\Media\\captrue").unwrap();
+        // Compared as text: `Path` equality ignores repeated separators.
+        assert!(
+            matches!(&msg, Msg::SetSnapshotDir(Some(p)) if p.as_os_str() == r"E:\Media\captrue"),
+            "{msg:?}"
         );
     }
 
