@@ -2018,10 +2018,12 @@ mod tests {
             zoom: zoom::TileZoom::default(),
             video_click: None,
         };
-        // The X is the rightmost button of the bar.
+        // The X is the rightmost button of the bar, on the bar's centre line.
+        let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        let bar = tile_actions_rect(&tile, tile_action_count(&state, &id, &menu, true));
         let x = egui::pos2(
-            tile.rect.right() - space::SM - TILE_ACTION_PAD - TILE_ACTION / 2.0,
-            tile.rect.top() + size::TILE_BAR_H / 2.0,
+            bar.right() - TILE_ACTION_PAD - TILE_ACTION / 2.0,
+            bar.center().y,
         );
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -2262,9 +2264,11 @@ mod tests {
         // Button order LTR: Snapshot, Record, Playback, Speaker, More, Fullscreen, Close. More is
         // two steps left of the last button.
         let step = TILE_ACTION + TILE_ACTION_GAP;
+        let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        let bar = tile_actions_rect(&hovered_tile, tile_action_count(&state, &id, &menu, false));
         let more_pos = egui::pos2(
-            tile_rect.right() - space::SM - TILE_ACTION_PAD - TILE_ACTION / 2.0 - 2.0 * step,
-            tile_rect.top() + size::TILE_BAR_H / 2.0,
+            bar.right() - TILE_ACTION_PAD - TILE_ACTION / 2.0 - 2.0 * step,
+            bar.center().y,
         );
 
         let run_bar = |ctx: &egui::Context,
