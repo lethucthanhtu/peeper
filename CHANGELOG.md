@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Regenerate** for the MCP HTTP token now asks first: "Make a new token? Connected AI apps will disconnect until you give them the new token." Only **Confirm** makes a new token. **Cancel** or `Esc` changes nothing and puts the focus back on **Regenerate**. Focus starts on **Cancel**, so pressing Enter is safe.
 
 ### Fixed
-- Settings > Notifications > **At startup** works again. EZVIZ sends event times in your PC's local time but marks them as UTC, so in a zone ahead of UTC (for example UTC+7) Peeper thought events from while it was closed had just happened. It showed a toast for each of them, even with **Nothing**, and never showed the **Summary**. Peeper now corrects these times. Old events go quietly to the notification centre at their real time, **Summary** counts them in one toast, and new events still show their own toast.
+- Settings > Notifications > **At startup** works again. Some EZVIZ cloud events carry their time as your PC's local clock marked as UTC, so in a zone ahead of UTC (for example UTC+7) Peeper thought events from while it was closed had just happened. It showed a toast for each of them, even with **Nothing**, and never showed the **Summary**. The EZVIZ bridge now reads each event time against the local time text sent with it and converts it to true UTC with your PC's time zone on that date (daylight saving time and zones behind UTC included). Old events go quietly to the notification centre at their real time, **Summary** counts them in one toast, and new events still show their own toast.
 
 ## [0.5.9] - 2026-12-06
 

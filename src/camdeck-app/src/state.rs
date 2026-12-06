@@ -1002,9 +1002,6 @@ pub struct AppState {
     pub window_away: bool,
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
-    /// The PC's UTC offset, read at start-up. A bridge that sends local wall time as UTC
-    /// stamps alarms this far ahead; [`receive_alarm`] takes it back off.
-    pub utc_offset: time::UtcOffset,
 }
 
 impl AppState {
@@ -1085,7 +1082,6 @@ impl AppState {
             day_events: Default::default(),
             window_away: false,
             started_at: std::time::SystemTime::now(),
-            utc_offset: time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC),
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen
@@ -1585,28 +1581,6 @@ pub const HISTORY_WINDOW: std::time::Duration = std::time::Duration::from_secs(1
 /// event stamped in the future, by less than this, still counts as history, not as live.
 pub const CLOCK_SKEW_TOLERANCE: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// Takes the PC's UTC offset back off a stamp that is local wall time read as UTC (EZVIZ
-/// sends its alarm times that way): such a stamp lies ahead of the PC clock by more than
-/// [`CLOCK_SKEW_TOLERANCE`] but by no more than the offset (plus that tolerance). No real
-/// alarm is stamped that far ahead, so a correct stamp is never moved. Without this, every
-/// history event at start-up looked live and toasted on its own.
-fn unzone(
-    at: std::time::SystemTime,
-    now: std::time::SystemTime,
-    offset: time::UtcOffset,
-) -> std::time::SystemTime {
-    let Ok(ahead) = u64::try_from(offset.whole_seconds()) else {
-        return at;
-    };
-    let shift = std::time::Duration::from_secs(ahead);
-    match at.duration_since(now) {
-        Ok(lead) if lead > CLOCK_SKEW_TOLERANCE && lead <= shift + CLOCK_SKEW_TOLERANCE => {
-            at - shift
-        }
-        _ => at,
-    }
-}
-
 /// Whether the Do Not Disturb schedule covers the current local time.
 fn dnd_active(cfg: &camdeck_config::model::NotificationConfig) -> bool {
     cfg.dnd.is_some_and(|dnd| {
@@ -1636,11 +1610,9 @@ fn set_notification_center(state: &mut AppState, open: bool) {
 
 fn receive_alarm(
     state: &mut AppState,
-    mut alarm: AlarmEvent,
+    alarm: AlarmEvent,
     preview: Option<crate::notify_toast::Preview>,
 ) -> Vec<Effect> {
-    let now = std::time::SystemTime::now();
-    alarm.at = unzone(alarm.at, now, state.utc_offset);
     let cam_name = state.display_name(&alarm.device_id);
     let alarm_view = AlarmView {
         id: alarm.id.clone(),
@@ -1667,6 +1639,7 @@ fn receive_alarm(
         return Vec::new();
     }
 
+    let now = std::time::SystemTime::now();
     let n = &mut state.notifications;
     let batch_open = |since: &std::time::SystemTime| {
         now.duration_since(*since)
@@ -3461,10 +3434,7 @@ mod tests {
             PresetKey::new("generic"),
             "192.0.2.10",
         ));
-        let mut st = AppState::new(&dir, &cfg, Layout::default());
-        // Tests never depend on the host's time zone.
-        st.utc_offset = time::UtcOffset::UTC;
-        st
+        AppState::new(&dir, &cfg, Layout::default())
     }
 
     fn schedule_at_07(id: &DeviceId, st: &mut AppState) {
@@ -5081,48 +5051,15 @@ mod tests {
         assert!(!far.is_empty());
     }
 
-    /// A bridge that stamps alarms with the PC's local wall time read as UTC (EZVIZ in
-    /// UTC+7, 0.5.9): each stamp is `real + 7 h`.
-    fn plus7() -> time::UtcOffset {
-        time::UtcOffset::from_hms(7, 0, 0).unwrap()
-    }
-
-    fn local_as_utc(real: std::time::SystemTime) -> std::time::SystemTime {
-        real + std::time::Duration::from_secs(7 * 3600)
-    }
-
     fn near(a: std::time::SystemTime, b: std::time::SystemTime) -> bool {
         let d = a.duration_since(b).unwrap_or_else(|e| e.duration());
         d < std::time::Duration::from_secs(5)
     }
 
     #[test]
-    fn unzone_moves_only_stamps_the_local_offset_explains() {
-        let now = std::time::SystemTime::now();
-        let min = std::time::Duration::from_secs(60);
-        let hour = min * 60;
-        // Local-as-UTC, 30 minutes old: moved back by 7 h.
-        assert_eq!(
-            unzone(now + hour * 7 - min * 30, now, plus7()),
-            now - min * 30
-        );
-        // A camera clock 2 minutes ahead is skew, not a zone: kept.
-        assert_eq!(unzone(now + min * 2, now, plus7()), now + min * 2);
-        // Further ahead than the offset explains: kept.
-        assert_eq!(unzone(now + hour * 8, now, plus7()), now + hour * 8);
-        // UTC or a zone behind UTC never moves a stamp.
-        assert_eq!(unzone(now + hour, now, time::UtcOffset::UTC), now + hour);
-        let minus5 = time::UtcOffset::from_hms(-5, 0, 0).unwrap();
-        assert_eq!(unzone(now + hour, now, minus5), now + hour);
-        // The past is never touched.
-        assert_eq!(unzone(now - hour, now, plus7()), now - hour);
-    }
-
-    #[test]
-    fn wrong_zone_history_at_start_up_never_toasts_when_at_startup_is_nothing() {
+    fn bridge_history_at_start_up_never_toasts_when_at_startup_is_nothing() {
         let dev = DeviceId::bridge("ezviz", "cam1");
         let mut st = state_with(&dev);
-        st.utc_offset = plus7();
         st.settings.notifications.at_startup = camdeck_config::model::StartupNotify::Nothing;
         let min = std::time::Duration::from_secs(60);
         let started = st.started_at;
@@ -5131,7 +5068,7 @@ mod tests {
         for (id, age) in [("a", 2), ("b", 10), ("c", 20), ("d", 40)] {
             let fx = update(
                 &mut st,
-                Msg::AlarmReceived(startup_alarm(&dev, id, local_as_utc(started - min * age))),
+                Msg::AlarmReceived(startup_alarm(&dev, id, started - min * age)),
             );
             assert!(fx.is_empty(), "history {id} must not toast: {fx:?}");
         }
@@ -5144,10 +5081,9 @@ mod tests {
     }
 
     #[test]
-    fn wrong_zone_history_at_start_up_becomes_one_summary_when_at_startup_is_summary() {
+    fn bridge_history_at_start_up_becomes_one_summary_when_at_startup_is_summary() {
         let dev = DeviceId::bridge("ezviz", "cam1");
         let mut st = state_with(&dev);
-        st.utc_offset = plus7();
         let min = std::time::Duration::from_secs(60);
         let started = st.started_at;
         st.notifications.seen_before = Some(started - min * 30);
@@ -5155,7 +5091,7 @@ mod tests {
         for (id, age) in [("a", 2), ("b", 10), ("c", 20), ("d", 40)] {
             fxs.push(update(
                 &mut st,
-                Msg::AlarmReceived(startup_alarm(&dev, id, local_as_utc(started - min * age))),
+                Msg::AlarmReceived(startup_alarm(&dev, id, started - min * age)),
             ));
         }
         assert!(
@@ -5172,21 +5108,20 @@ mod tests {
     }
 
     #[test]
-    fn a_live_wrong_zone_alarm_still_toasts_and_is_filed_at_its_real_time() {
+    fn a_live_bridge_alarm_still_toasts_and_is_filed_at_its_real_time() {
         let dev = DeviceId::bridge("ezviz", "cam1");
         let mut st = state_with(&dev);
-        st.utc_offset = plus7();
         let min = std::time::Duration::from_secs(60);
         let started = st.started_at;
         st.notifications.seen_before = Some(started - min * 30);
         update(
             &mut st,
-            Msg::AlarmReceived(startup_alarm(&dev, "old", local_as_utc(started - min * 5))),
+            Msg::AlarmReceived(startup_alarm(&dev, "old", started - min * 5)),
         );
         let now = std::time::SystemTime::now();
         let fx = update(
             &mut st,
-            Msg::AlarmReceived(startup_alarm(&dev, "live", local_as_utc(now))),
+            Msg::AlarmReceived(startup_alarm(&dev, "live", now)),
         );
         assert!(
             matches!(fx.as_slice(), [Effect::FetchToastPicture { .. }]),
@@ -5202,11 +5137,10 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_second_account_with_wrong_zone_history_gets_its_own_summary() {
+    fn a_slow_second_account_with_history_gets_its_own_summary() {
         let fast = DeviceId::bridge("ezviz", "cam1");
         let slow = DeviceId::bridge("imou", "cam2");
         let mut st = state_with(&fast);
-        st.utc_offset = plus7();
         let min = std::time::Duration::from_secs(60);
         // The second account's login took 10 minutes (captcha): start-up was 10 min ago.
         st.started_at -= min * 10;
@@ -5217,10 +5151,10 @@ mod tests {
             fast.clone(),
             std::time::SystemTime::now() - HISTORY_WINDOW - min,
         );
-        // Now the slow account's history arrives, stamped local-as-UTC.
+        // Now the slow account's history arrives.
         let first = update(
             &mut st,
-            Msg::AlarmReceived(startup_alarm(&slow, "s1", local_as_utc(started - min * 3))),
+            Msg::AlarmReceived(startup_alarm(&slow, "s1", started - min * 3)),
         );
         assert!(
             matches!(first.as_slice(), [Effect::StartupSummaryAfter(_)]),
@@ -5228,13 +5162,13 @@ mod tests {
         );
         let second = update(
             &mut st,
-            Msg::AlarmReceived(startup_alarm(&slow, "s2", local_as_utc(started - min * 8))),
+            Msg::AlarmReceived(startup_alarm(&slow, "s2", started - min * 8)),
         );
         assert!(second.is_empty(), "{second:?}");
         // A replay from the fast account (closed batch) adds nothing and never toasts.
         let replay = update(
             &mut st,
-            Msg::AlarmReceived(startup_alarm(&fast, "f1", local_as_utc(started - min * 4))),
+            Msg::AlarmReceived(startup_alarm(&fast, "f1", started - min * 4)),
         );
         assert!(replay.is_empty(), "{replay:?}");
         let fx = update(&mut st, Msg::StartupSummaryDue);
@@ -5253,16 +5187,15 @@ mod tests {
             camdeck_config::model::StartupNotify::Nothing,
         ] {
             let mut st = state_with(&dev);
-            st.utc_offset = plus7();
             st.settings.notifications.at_startup = mode;
             let min = std::time::Duration::from_secs(60);
             let started = st.started_at;
             st.notifications.seen_before = Some(started - min * 30);
             update(
                 &mut st,
-                Msg::AlarmReceived(startup_alarm(&dev, "h", local_as_utc(started - min * 5))),
+                Msg::AlarmReceived(startup_alarm(&dev, "h", started - min * 5)),
             );
-            // Local detection on a LAN camera, stamped by the PC clock (correct UTC).
+            // Local detection on a LAN camera, stamped by the PC clock.
             let now = std::time::SystemTime::now();
             let mut local = startup_alarm(&lan, "lan-1", now);
             local.has_picture = false;
@@ -5277,7 +5210,7 @@ mod tests {
                 .iter()
                 .find(|a| a.id.as_str() == "lan-1")
                 .unwrap();
-            assert_eq!(filed.at, now, "a correct stamp is never shifted");
+            assert_eq!(filed.at, now);
             let expect = usize::from(mode == camdeck_config::model::StartupNotify::Summary);
             assert_eq!(
                 update(&mut st, Msg::StartupSummaryDue).len(),
