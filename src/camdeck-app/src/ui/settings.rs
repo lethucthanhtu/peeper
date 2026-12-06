@@ -739,9 +739,10 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
                 Some(i18n::t(Key::SettingsNotificationsAtStartupHint)),
                 w,
                 |ui, _| {
-                    theme::segmented_control(
+                    theme::segmented_control_named(
                         ui,
                         "camdeck.settings.notif_startup",
+                        i18n::t(Key::SettingsNotificationsAtStartup),
                         Some(notif_cfg.at_startup),
                         &opts,
                     )

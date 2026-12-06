@@ -535,8 +535,10 @@ Peeper never replays old events as toasts when it starts. An event is *old* when
 happened before Peeper started; old events only fill the notification panel. While it runs,
 Peeper writes the time to the file `notify-seen` every 10 seconds and when it closes. Old
 events after that time, which would have notified, are the ones the startup summary counts.
-Old events that arrive more than 2 minutes after start (for example after a reconnect) are
-not counted. On the first start (no `notify-seen` yet) nothing is counted.
+A camera's history counts for 2 minutes after its first old event arrives, however long the
+login took; old events after that (for example after a reconnect) are not counted. During those
+2 minutes, events stamped up to 5 minutes in the future also count as history, in case the
+camera's clock runs ahead. On the first start (no `notify-seen` yet) nothing is counted.
 
 ## Gamepad
 

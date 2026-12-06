@@ -86,8 +86,9 @@ impl DataDir {
         self.root.join("toast-cache")
     }
 
-    /// Last-seen marker for notifications: unix seconds, rewritten every minute while
-    /// Peeper runs. Events between this time and start-up count as missed.
+    /// Last-seen marker for notifications: unix seconds, rewritten every 10 s while
+    /// Peeper runs and once more on a clean exit. Events between this time and start-up
+    /// count as missed.
     pub fn notify_seen(&self) -> PathBuf {
         self.root.join("notify-seen")
     }

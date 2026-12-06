@@ -1399,14 +1399,22 @@ pub fn settings_row_fit<R>(
     }
 }
 
-/// One grouped settings row with a pill [`toggle_switch`] on the right.
+/// One grouped settings row with a pill [`toggle_switch`] on the right. The switch is named by
+/// `label`; `subtitle` becomes its accessible description, so a screen reader reads both.
 pub fn toggle_row(
     ui: &mut egui::Ui,
     label: &str,
     subtitle: Option<&str>,
     checked: &mut bool,
 ) -> egui::Response {
-    settings_row(ui, label, subtitle, |ui| toggle_switch(ui, checked, label))
+    settings_row(ui, label, subtitle, |ui| {
+        let resp = toggle_switch(ui, checked, label);
+        if let Some(sub) = subtitle {
+            ui.ctx()
+                .accesskit_node_builder(resp.id, |node| node.set_description(sub));
+        }
+        resp
+    })
 }
 
 /// One pill navigation item in the left rail of the Settings dialog (Hearth style).
@@ -1694,9 +1702,34 @@ pub fn segmented_width(ui: &egui::Ui, options: &[(Option<super::icons::Icon>, &s
 
 /// Hearth segmented radio control: rounded `bg_rail` pill container with a raised `bg_panel`
 /// active segment. Always lays segments left-to-right so Tab order equals reading order.
+///
+/// The segments sit in an unnamed radio group; prefer [`segmented_control_named`] where the row
+/// has a label.
 pub fn segmented_control<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
+    current: Option<T>,
+    options: &[(T, Option<super::icons::Icon>, &str)],
+) -> Option<T> {
+    segmented_control_in_group(ui, id, None, current, options)
+}
+
+/// [`segmented_control`] whose radio group is named `name` (the row label, e.g. "At startup"), so
+/// a screen reader announces the choice as "<name>, radio group" with the segments inside it.
+pub fn segmented_control_named<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    current: Option<T>,
+    options: &[(T, Option<super::icons::Icon>, &str)],
+) -> Option<T> {
+    segmented_control_in_group(ui, id, Some(name), current, options)
+}
+
+fn segmented_control_in_group<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    name: Option<&str>,
     current: Option<T>,
     options: &[(T, Option<super::icons::Icon>, &str)],
 ) -> Option<T> {
@@ -1710,70 +1743,80 @@ pub fn segmented_control<T: Copy + PartialEq>(
             .collect::<Vec<_>>(),
     );
     ui.push_id(id, |ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(total_w, 34.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                egui::Frame::new()
-                    .fill(p.bg_rail)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(radius::CONTROL)
-                    .inner_margin(Margin::same(2))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let font_id = font(text::BODY_SM);
-                        for &(val, icon, label) in options {
-                            let active = current == Some(val);
-                            let fg = if active { p.text } else { p.text_muted };
-                            let galley =
-                                ui.painter()
-                                    .layout_no_wrap(label.to_owned(), font_id.clone(), fg);
-                            let ic_w = if icon.is_some() { 13.0 + 5.0 } else { 0.0 };
-                            let w = (22.0 + ic_w + galley.size().x).ceil();
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
-                            resp.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::Role::RadioButton,
-                                    ui.is_enabled(),
-                                    active,
-                                    label,
-                                )
-                            });
-                            if ui.is_rect_visible(rect) {
-                                let seg_r = CornerRadius::same(radius::CONTROL.saturating_sub(2));
-                                if active {
-                                    ui.painter().rect_filled(rect, seg_r, p.bg_panel);
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        seg_r,
-                                        Stroke::new(1.0, p.border),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                } else if resp.hovered() && ui.is_enabled() {
-                                    ui.painter().rect_filled(rect, seg_r, p.bg_active);
+        // The group node is the accessibility parent of the segments (Role::RadioButton).
+        let mut group = egui::UiBuilder::new().accessibility_role(egui::Role::RadioGroup);
+        if let Some(name) = name {
+            group = group.accessibility_label(name);
+        }
+        ui.scope_builder(group, |ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(total_w, 34.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    egui::Frame::new()
+                        .fill(p.bg_rail)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(radius::CONTROL)
+                        .inner_margin(Margin::same(2))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let font_id = font(text::BODY_SM);
+                            for &(val, icon, label) in options {
+                                let active = current == Some(val);
+                                let fg = if active { p.text } else { p.text_muted };
+                                let galley = ui.painter().layout_no_wrap(
+                                    label.to_owned(),
+                                    font_id.clone(),
+                                    fg,
+                                );
+                                let ic_w = if icon.is_some() { 13.0 + 5.0 } else { 0.0 };
+                                let w = (22.0 + ic_w + galley.size().x).ceil();
+                                let (rect, resp) = ui
+                                    .allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
+                                resp.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::Role::RadioButton,
+                                        ui.is_enabled(),
+                                        active,
+                                        label,
+                                    )
+                                });
+                                if ui.is_rect_visible(rect) {
+                                    let seg_r =
+                                        CornerRadius::same(radius::CONTROL.saturating_sub(2));
+                                    if active {
+                                        ui.painter().rect_filled(rect, seg_r, p.bg_panel);
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            seg_r,
+                                            Stroke::new(1.0, p.border),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    } else if resp.hovered() && ui.is_enabled() {
+                                        ui.painter().rect_filled(rect, seg_r, p.bg_active);
+                                    }
+                                    let mut x = rect.left() + 11.0;
+                                    if let Some(ic) = icon {
+                                        let ic_rect = egui::Rect::from_center_size(
+                                            egui::pos2(x + 6.5, rect.center().y),
+                                            egui::vec2(13.0, 13.0),
+                                        );
+                                        super::icons::paint(ui.painter(), ic_rect, ic, fg);
+                                        x += 18.0;
+                                    }
+                                    let text_pos =
+                                        egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+                                    ui.painter().galley(text_pos, galley, fg);
+                                    paint_focus_ring(ui, &resp, radius::CONTROL.saturating_sub(2));
                                 }
-                                let mut x = rect.left() + 11.0;
-                                if let Some(ic) = icon {
-                                    let ic_rect = egui::Rect::from_center_size(
-                                        egui::pos2(x + 6.5, rect.center().y),
-                                        egui::vec2(13.0, 13.0),
-                                    );
-                                    super::icons::paint(ui.painter(), ic_rect, ic, fg);
-                                    x += 18.0;
+                                if resp.clicked() && !active {
+                                    picked = Some(val);
                                 }
-                                let text_pos =
-                                    egui::pos2(x, rect.center().y - galley.size().y / 2.0);
-                                ui.painter().galley(text_pos, galley, fg);
-                                paint_focus_ring(ui, &resp, radius::CONTROL.saturating_sub(2));
                             }
-                            if resp.clicked() && !active {
-                                picked = Some(val);
-                            }
-                        }
-                    });
-            },
-        );
+                        });
+                },
+            );
+        });
     });
     picked
 }

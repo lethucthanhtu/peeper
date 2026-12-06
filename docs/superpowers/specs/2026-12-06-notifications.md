@@ -26,8 +26,13 @@ Status: accepted (owner backlog 5.1.5, 5.1.6). Date: 2026-12-06.
   would have toasted (notifications on, camera on, kind on). The marker is the
   file `<data>/notify-seen` holding unix seconds. Peeper rewrites it every
   10 s while it runs and once on a clean exit, so it says when Peeper last ran.
-  Old events that arrive more than 2 minutes after start-up (a reconnect) are
-  not counted.
+- **History batch**: per camera, the 2 minutes after its first old event
+  arrives. The batch opens whenever history arrives, so a slow login (MFA,
+  captcha) still gets its summary. Old events that arrive after the batch has
+  closed (a reconnect) are not counted. Inside an open batch, an event stamped up
+  to 5 minutes in the future (later than it arrived) also counts as old, so a
+  camera clock that runs ahead does not toast its history one by one. An event
+  stamped by the time it arrives, or a camera with no open batch, is live.
   With no marker (first run, or the first run after this change) nothing counts
   as missed.
 - New setting Settings > Notifications > **At startup** (`at_startup` in

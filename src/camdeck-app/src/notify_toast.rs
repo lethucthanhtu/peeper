@@ -1,6 +1,6 @@
 //! Windows OS toast notifications for alarm events.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -237,7 +237,19 @@ pub fn write_seen_marker(path: &Path, at: SystemTime) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, secs.to_string())
+    // Write beside the target, then rename over it: a crash mid-write never leaves a
+    // torn marker behind.
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, secs.to_string())?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Prunes the toast cache once at start-up, so files left by an older naming scheme
+/// (`{alarm_id}.jpg`) go by age and count without waiting for the next preview write.
+pub fn prune_toast_cache_at_startup(toast_cache_dir: &Path) {
+    cleanup_toast_cache(toast_cache_dir);
 }
 
 /// Rewrites the last-seen marker now and every `period` while Peeper runs, so after a
@@ -266,10 +278,15 @@ fn xml_escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// Whether `path` is an absolute path on this machine (not a URL of any kind).
+/// Whether `path` is an absolute path on a local drive (`C:\...` or `\\?\C:\...`).
+/// UNC shares (`\\srv\s`, `\\?\UNC\...`, `//srv/s`) and URLs are not local: the shell
+/// would fetch them over the network.
 fn is_local_file(path: &Path) -> bool {
-    let text = path.to_string_lossy();
-    path.is_absolute() && !text.contains("://") && !text.starts_with("\\\\")
+    let on_a_drive = matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    on_a_drive && path.is_absolute() && !path.to_string_lossy().contains("://")
 }
 
 /// Builds the toast notification XML payload.
@@ -428,10 +445,33 @@ mod tests {
         for url in [
             "https://cloud.example/pic.jpg",
             "http://10.0.0.2/a.jpg",
+            "https://x/a.jpg",
             "relative/pic.jpg",
+            r"\\srv\s\a.jpg",
+            r"\\?\UNC\srv\s\a.jpg",
+            "//srv/s/a.jpg",
         ] {
             let xml = toast_xml("Cam", "Motion", "", Some(Path::new(url)));
             assert!(!xml.contains("<image"), "{url} must not be used: {xml}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_local_drive_path_reaches_the_toast() {
+        for local in [r"C:\Users\a\toast-cache\a.jpg", r"\\?\C:\Users\a\a.jpg"] {
+            let xml = toast_xml("Cam", "Motion", "", Some(Path::new(local)));
+            assert!(xml.contains("<image"), "{local} must be used: {xml}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_relative_or_url_in_a_drive_path_is_refused() {
+        // `C:a.jpg` has a drive but is not absolute; a `://` anywhere is refused.
+        for bad in [r"C:a.jpg", r"C:\x\https://h/a.jpg"] {
+            let xml = toast_xml("Cam", "Motion", "", Some(Path::new(bad)));
+            assert!(!xml.contains("<image"), "{bad} must not be used: {xml}");
         }
     }
 
@@ -491,6 +531,18 @@ mod tests {
         let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
         write_seen_marker(&path, at).unwrap();
         assert_eq!(read_seen_marker(&path), Some(at));
+        assert!(
+            !path.with_extension("tmp").exists(),
+            "the temp file is renamed away"
+        );
+        let later = at + std::time::Duration::from_secs(10);
+        write_seen_marker(&path, later).unwrap();
+        assert_eq!(
+            read_seen_marker(&path),
+            Some(later),
+            "overwrites the old marker"
+        );
+        assert!(!path.with_extension("tmp").exists());
         std::fs::write(&path, "garbage").unwrap();
         assert_eq!(read_seen_marker(&path), None);
     }
@@ -502,6 +554,26 @@ mod tests {
             .unwrap()
             .set_modified(at)
             .unwrap();
+    }
+
+    #[test]
+    fn legacy_cache_files_are_pruned_at_startup_without_a_new_preview() {
+        use std::time::Duration;
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("toast-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let legacy = cache.join("ezviz-SERIAL123-alarm-9.jpg");
+        std::fs::write(&legacy, b"x").unwrap();
+        set_mtime(
+            &legacy,
+            SystemTime::now() - Duration::from_secs(8 * 24 * 3600),
+        );
+        let fresh = cache.join("ezviz-SERIAL123-alarm-10.jpg");
+        std::fs::write(&fresh, b"x").unwrap();
+        prune_toast_cache_at_startup(&cache);
+        assert!(!legacy.exists(), "an old legacy file goes at start-up");
+        assert!(fresh.exists(), "a recent file stays");
+        prune_toast_cache_at_startup(&home.path().join("missing"));
     }
 
     #[test]

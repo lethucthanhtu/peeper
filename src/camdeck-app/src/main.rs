@@ -170,6 +170,8 @@ fn run(
         .enable_all()
         .build()
         .context("starting the async runtime")?;
+    let toast_cache = dir.toast_cache();
+    tokio.spawn_blocking(move || notify_toast::prune_toast_cache_at_startup(&toast_cache));
     tokio.spawn(notify_toast::keep_seen_marker(
         dir.notify_seen(),
         std::time::Duration::from_secs(10),

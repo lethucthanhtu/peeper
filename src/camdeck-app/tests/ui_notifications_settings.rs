@@ -101,6 +101,16 @@ fn notification_kinds_are_labelled_switches_and_at_startup_is_a_radio_choice() {
         harness.get_by_role_and_label(Role::Switch, i18n::event_kind_label(kind));
     }
 
+    // The row description is the switch's accessible description, not only visible text.
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Switch, i18n::event_kind_label(&EventKind::Smoke))
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some(i18n::event_kind_desc(&EventKind::Smoke))
+    );
+
     // Turning a kind off goes to the config.
     let smoke = i18n::event_kind_label(&EventKind::Smoke);
     {
@@ -125,9 +135,23 @@ fn notification_kinds_are_labelled_switches_and_at_startup_is_a_radio_choice() {
         Some(Toggled::False)
     );
 
-    // At startup: Summary is selected; picking Nothing is saved.
+    // At startup: the choices are radio buttons inside a radio group named after the row.
     let summary = i18n::t(Key::SettingsNotificationsAtStartupSummary);
     let nothing = i18n::t(Key::SettingsNotificationsAtStartupNothing);
+    let group = harness.get_by_role_and_label(
+        Role::RadioGroup,
+        i18n::t(Key::SettingsNotificationsAtStartup),
+    );
+    group.get_by_role_and_label(Role::RadioButton, summary);
+    group.get_by_role_and_label(Role::RadioButton, nothing);
+    // The group holds only its own segments.
+    assert!(
+        group
+            .query_by_role_and_label(Role::Switch, i18n::event_kind_label(&EventKind::Smoke))
+            .is_none()
+    );
+
+    // Summary is selected; picking Nothing is saved.
     assert_eq!(
         harness
             .get_by_role_and_label(Role::RadioButton, summary)

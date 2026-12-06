@@ -388,6 +388,9 @@ pub struct NotificationCenter {
     pub missed: usize,
     /// Whether the start-up summary wait has been scheduled.
     pub summary_scheduled: bool,
+    /// Per camera, when its history batch opened: the arrival of its first event stamped
+    /// before start-up. History is classified by this batch, not only by the camera clock.
+    pub history_since: HashMap<DeviceId, std::time::SystemTime>,
 }
 
 impl NotificationCenter {
@@ -1539,9 +1542,15 @@ fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
 /// pages, so this lets the count settle.
 pub const STARTUP_SUMMARY_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Old events that arrive later than this after start-up (a bridge reconnect replaying
-/// history) are not counted as missed, so a reconnect never raises another summary.
-pub const STARTUP_SUMMARY_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long a camera's history batch stays open after its first old event arrives. The
+/// batch opens whenever that first old event comes (a slow login with MFA or a captcha
+/// still gets its summary); old events after the batch closes (a reconnect replaying
+/// history) are not counted, so a reconnect never raises another summary.
+pub const HISTORY_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A camera clock may run this far ahead of the PC: inside an open history batch, an
+/// event stamped in the future, by less than this, still counts as history, not as live.
+pub const CLOCK_SKEW_TOLERANCE: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Whether the Do Not Disturb schedule covers the current local time.
 fn dnd_active(cfg: &camdeck_config::model::NotificationConfig) -> bool {
@@ -1554,7 +1563,9 @@ fn dnd_active(cfg: &camdeck_config::model::NotificationConfig) -> bool {
 
 /// Files an alarm in the notification centre and decides on its toast.
 ///
-/// An alarm stamped before start-up (`started_at`) is *old*: it never toasts on its own.
+/// An alarm stamped before start-up (`started_at`), or one in the same camera's open
+/// history batch stamped in the future by less than [`CLOCK_SKEW_TOLERANCE`] (a camera
+/// clock running ahead), is *old*: it never toasts on its own.
 /// If it is newer than the last-seen marker and would have toasted, it is counted for the
 /// start-up summary instead. `preview` is the local frame for alarms from detection.
 fn receive_alarm(
@@ -1588,15 +1599,33 @@ fn receive_alarm(
         return Vec::new();
     }
 
-    if alarm.at < state.started_at {
-        let n = &mut state.notifications;
+    let now = std::time::SystemTime::now();
+    let n = &mut state.notifications;
+    let batch_open = |since: &std::time::SystemTime| {
+        now.duration_since(*since)
+            .map_or(true, |age| age < HISTORY_WINDOW)
+    };
+    let in_batch = if alarm.at < state.started_at {
+        // Truly old by the camera clock: opens this camera's batch on first arrival.
+        let since = *n
+            .history_since
+            .entry(alarm.device_id.clone())
+            .or_insert(now);
+        batch_open(&since)
+    } else {
+        // A camera clock running ahead stamps history after start-up. Inside the batch, an
+        // event stamped later than it arrived (impossible for a correct clock) by a small
+        // lead still counts as history; one stamped by now is live. No batch: live.
+        let skewed = alarm.at > now && alarm.at < now + CLOCK_SKEW_TOLERANCE;
+        skewed
+            && n.history_since
+                .get(&alarm.device_id)
+                .is_some_and(batch_open)
+    };
+    let old = alarm.at < state.started_at || in_batch;
+    if old {
         let missed = n.seen_before.is_some_and(|seen| alarm.at > seen);
-        let in_window = state
-            .started_at
-            .elapsed()
-            .is_ok_and(|e| e < STARTUP_SUMMARY_WINDOW);
-        if !missed || !in_window || cfg.at_startup != camdeck_config::model::StartupNotify::Summary
-        {
+        if !missed || !in_batch || cfg.at_startup != camdeck_config::model::StartupNotify::Summary {
             return Vec::new();
         }
         n.missed += 1;
@@ -4806,34 +4835,174 @@ mod tests {
         assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
     }
 
+    fn summary_count(fx: &[Effect]) -> Option<String> {
+        match fx {
+            [Effect::ShowToast { kind_label, .. }] => Some(kind_label.clone()),
+            _ => None,
+        }
+    }
+
+    /// A Do Not Disturb range that covers the current local minute.
+    fn dnd_covering_now() -> camdeck_config::model::DndSchedule {
+        let now =
+            time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        let mins = now.hour() as u16 * 60 + now.minute() as u16;
+        let at = |m: u16| (((m % 1440) / 60) as u8, ((m % 1440) % 60) as u8);
+        camdeck_config::model::DndSchedule {
+            start: at(mins + 1440 - 1),
+            end: at(mins + 2),
+        }
+    }
+
     #[test]
-    fn late_history_gets_its_own_summary_but_a_reconnect_after_the_window_does_not() {
+    fn history_after_a_slow_login_still_gets_a_summary_but_a_reconnect_does_not() {
         let dev = DeviceId::bridge("ezviz", "cam1");
         let mut st = state_with(&dev);
         let min = std::time::Duration::from_secs(60);
+        // The login took 10 minutes (MFA, captcha): history arrives long after start-up.
+        st.started_at -= min * 10;
         let started = st.started_at;
         st.notifications.seen_before = Some(started - min * 30);
         let first = update(
             &mut st,
             Msg::AlarmReceived(startup_alarm(&dev, "a", started - min * 10)),
         );
-        assert_eq!(first.len(), 1);
-        assert_eq!(update(&mut st, Msg::StartupSummaryDue).len(), 1);
-        // A second login delivers more history after the first summary: a new summary.
+        assert!(matches!(first.as_slice(), [Effect::StartupSummaryAfter(_)]));
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("1 ")),
+            "{fx:?}"
+        );
+        // A later page of the same batch, after the first summary: its own summary.
         let late = update(
             &mut st,
             Msg::AlarmReceived(startup_alarm(&dev, "b", started - min * 5)),
         );
         assert!(matches!(late.as_slice(), [Effect::StartupSummaryAfter(_)]));
         assert_eq!(update(&mut st, Msg::StartupSummaryDue).len(), 1);
-        // Long after start-up, a reconnect replaying history raises nothing.
-        st.started_at = started - STARTUP_SUMMARY_WINDOW - min;
+        // Once the batch has closed, a reconnect replaying history raises nothing.
+        let since = st.notifications.history_since[&dev];
+        st.notifications
+            .history_since
+            .insert(dev.clone(), since - HISTORY_WINDOW - min);
         let replay = update(
             &mut st,
             Msg::AlarmReceived(startup_alarm(&dev, "c", started - min * 4)),
         );
         assert!(replay.is_empty());
         assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+    }
+
+    #[test]
+    fn a_camera_clock_running_ahead_does_not_toast_its_history_one_by_one() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let other = DeviceId::bridge("ezviz", "cam2");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "a", started - min * 10)),
+        );
+        // Same history batch, stamped in the future by a clock 2 minutes ahead.
+        let ahead = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "b", started + min * 2)),
+        );
+        assert!(ahead.is_empty(), "skewed history must not toast: {ahead:?}");
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("2 ")),
+            "{fx:?}"
+        );
+        // An event stamped by now, inside the batch, is a real live alarm: it toasts.
+        let now_live = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "e", std::time::SystemTime::now())),
+        );
+        assert!(
+            !now_live.is_empty(),
+            "a live alarm after history still toasts"
+        );
+        // A camera without a history batch is live: the same timestamp toasts.
+        let live = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&other, "c", started + min * 2)),
+        );
+        assert!(
+            matches!(
+                live.as_slice(),
+                [Effect::ShowToast { .. } | Effect::FetchToastPicture { .. }]
+            ),
+            "{live:?}"
+        );
+        // Far beyond the tolerance it is live even inside the batch.
+        let far = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(
+                &dev,
+                "d",
+                std::time::SystemTime::now() + CLOCK_SKEW_TOLERANCE + min,
+            )),
+        );
+        assert!(!far.is_empty());
+    }
+
+    #[test]
+    fn the_summary_is_dropped_when_dnd_or_notifications_turn_on_or_off_before_it_is_due() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let min = std::time::Duration::from_secs(60);
+        let setup = || {
+            let mut st = state_with(&dev);
+            let started = st.started_at;
+            st.notifications.seen_before = Some(started - min * 30);
+            let fx = update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, "a", started - min)),
+            );
+            assert_eq!(fx.len(), 1, "the summary is scheduled");
+            st
+        };
+        // Control: unchanged settings show the summary.
+        assert_eq!(update(&mut setup(), Msg::StartupSummaryDue).len(), 1);
+        // Do Not Disturb starts covering now after the events arrived.
+        let mut st = setup();
+        st.settings.notifications.dnd = Some(dnd_covering_now());
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+        // Notifications are switched off after the events arrived.
+        let mut st = setup();
+        st.settings.notifications.enabled = false;
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+    }
+
+    #[test]
+    fn a_camera_turned_off_is_not_counted_in_the_summary() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let other = DeviceId::bridge("ezviz", "cam2");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        st.settings
+            .notifications
+            .cameras
+            .insert(dev.as_str().to_owned(), false);
+        let off = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "a", started - min)),
+        );
+        assert!(off.is_empty());
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+        update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&other, "b", started - min)),
+        );
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("1 ")),
+            "{fx:?}"
+        );
     }
 
     #[test]
