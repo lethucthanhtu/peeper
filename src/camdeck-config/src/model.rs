@@ -31,7 +31,10 @@ pub struct Config {
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
-    #[serde(skip_serializing_if = "ShortcutsConfig::is_empty")]
+    #[serde(
+        skip_serializing_if = "ShortcutsConfig::is_empty",
+        deserialize_with = "lenient_shortcuts"
+    )]
     pub shortcuts: ShortcutsConfig,
     pub updates: UpdatesConfig,
     pub performance: PerformanceConfig,
@@ -177,8 +180,42 @@ impl Default for GamepadConfig {
 pub struct ShortcutsConfig {
     /// Changed actions only: action id -> chords such as `"Ctrl+Comma"`. An empty list means
     /// the user unbound the action.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient_bindings"
+    )]
     pub bindings: BTreeMap<String, Vec<String>>,
+}
+
+/// A `shortcuts` value of the wrong type (a hand-edited file) means no overrides, not a config
+/// that fails to load.
+fn lenient_shortcuts<'de, D: Deserializer<'de>>(d: D) -> Result<ShortcutsConfig, D::Error> {
+    let raw = toml::Value::deserialize(d)?;
+    Ok(raw.try_into().unwrap_or_else(|e: toml::de::Error| {
+        tracing::warn!(error = %e.message(), "[shortcuts] ignored: invalid value");
+        ShortcutsConfig::default()
+    }))
+}
+
+/// `bindings` that is not a table is ignored; an entry that is not a list of strings is dropped
+/// and the others stay.
+fn lenient_bindings<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    let toml::Value::Table(raw) = toml::Value::deserialize(d)? else {
+        tracing::warn!("[shortcuts] bindings ignored: not a table");
+        return Ok(BTreeMap::new());
+    };
+    Ok(raw
+        .into_iter()
+        .filter_map(|(id, v)| match v.try_into::<Vec<String>>() {
+            Ok(chords) => Some((id, chords)),
+            Err(_) => {
+                tracing::warn!(action = %id, "shortcut ignored: not a list of strings");
+                None
+            }
+        })
+        .collect())
 }
 
 impl ShortcutsConfig {
@@ -1158,6 +1195,40 @@ enabled = false
         assert!(text.contains("[shortcuts"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.shortcuts, c.shortcuts);
+    }
+
+    #[test]
+    fn a_shortcuts_table_of_the_wrong_type_loads_as_the_defaults() {
+        for text in [
+            "version = 1
+shortcuts = 5
+",
+            "version = 1
+shortcuts = [1, 2]
+",
+            "version = 1
+[shortcuts]
+bindings = \"x\"
+",
+            "version = 1
+[shortcuts]
+bindings = [1, 2]
+",
+        ] {
+            let c: Config = toml::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(c.shortcuts, ShortcutsConfig::default(), "{text}");
+        }
+        // One bad entry is dropped; the good one stays.
+        let c: Config = toml::from_str(
+            "version = 1
+[shortcuts.bindings]
+\"camera.mute\" = 5
+\"camera.snapshot\" = [\"Ctrl+S\"]
+",
+        )
+        .unwrap();
+        assert_eq!(c.shortcuts.bindings.len(), 1);
+        assert_eq!(c.shortcuts.bindings["camera.snapshot"], vec!["Ctrl+S"]);
     }
 
     #[test]

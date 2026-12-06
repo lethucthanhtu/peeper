@@ -397,8 +397,9 @@ folder.
 - **Unmute** and **Mute** turn the camera's sound on and off. Tiles of cameras without audio
   show no speaker button.
 - **Hold to talk** is two-way audio. The button appears only when the camera advertises
-  talk support. Hold the mic button, or hold `Space` while the tile is focused and you are
-  not typing in a text field. Talk is off during playback.
+  talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
+  in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
+  is off during playback.
 - If Windows blocks the microphone, allow it in Settings > Privacy > Microphone.
 
 ## Quick controls
@@ -587,7 +588,7 @@ the selected tile.
 | **Camera** | **Take a snapshot** | `S` |
 | | **Start or stop recording** | `R` |
 | | **Sound on or off** | `M` |
-| | **Hold to talk** | not set |
+| | **Hold to talk** | `Space` (hold) |
 | **Pan and tilt** | **Tilt up**, **Tilt down**, **Pan left**, **Pan right** | arrow keys (hold) |
 | | **Zoom in** / **Zoom out** | `+` or `=` / `-` (hold) |
 | **App** | **Eco mode on or off** | `Ctrl+E` |
@@ -598,8 +599,10 @@ Change them in **Settings > Shortcuts**. Each action shows its keys as key caps;
 
 - Click **Change** next to an action, then press the new key with any of `Ctrl`, `Shift` and
   `Alt` ("Press a key for "…". Esc cancels."). Click **Cancel** or press `Esc` to stop.
-- Keys that Windows or Peeper already use, such as `Tab`, `Enter`, `Space`, `Esc`, `F10`,
+- Keys that Windows or Peeper already use, such as `Tab`, `Enter`, `Esc`, `F10`, `Alt+Tab`,
   `Alt+F4` and `Ctrl+C`, can't be picked ("… is reserved and can't be used."); press another.
+  `Space` is kept for **Hold to talk**: no other action can take it, but you can give **Hold to
+  talk** another key.
 - If the key belongs to another action, Peeper says so ("… is used by "…".") and offers
   **Replace**, which moves the key to this action and leaves the other one without it, or
   **Cancel**.

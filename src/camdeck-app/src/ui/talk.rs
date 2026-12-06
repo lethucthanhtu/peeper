@@ -1,4 +1,5 @@
-//! Push-to-talk controls (ADR-0017): the mic button of a tile and the Space hold.
+//! Push-to-talk controls (ADR-0017): the mic button of a tile and the talk key hold (Space unless
+//! the user rebound it in Settings > Shortcuts).
 //!
 //! The UI collects each frame which tile the user holds talk on and reports changes as
 //! [`Msg::TalkHold`]; [`crate::talk::TalkState`] decides what starts and stops.
@@ -9,6 +10,7 @@ use eframe::egui;
 
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
+use crate::actions::{ActionId, Keymap};
 use crate::i18n;
 use crate::state::{AppState, Msg};
 
@@ -24,9 +26,11 @@ pub fn button(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, side: f32) -> 
         .is_pointer_button_down_on()
 }
 
-/// Space is held on the tile the keyboard drives, outside text fields.
-pub fn space_held(ctx: &egui::Context, tile: &OverlayCtx) -> bool {
-    tile.keyboard && !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::Space))
+/// A talk key from the keymap is held on the tile the keyboard drives, outside text fields.
+pub fn key_held(ctx: &egui::Context, tile: &OverlayCtx, keymap: &Keymap) -> bool {
+    tile.keyboard
+        && !ctx.egui_wants_keyboard_input()
+        && ctx.input(|i| keymap.is_held(ActionId::Talk, i.modifiers, |k| i.key_down(k)))
 }
 
 /// The hold to report: none while the window is unfocused or playback is open.

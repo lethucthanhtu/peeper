@@ -257,6 +257,7 @@ pub fn show(
     caps: Option<&Capabilities>,
     tile: &OverlayCtx,
     ptz_state: &mut PtzState,
+    keymap: &crate::actions::Keymap,
 ) -> Vec<Msg> {
     let controls = caps.map(ptz_controls).unwrap_or_default();
     let mut msgs = Vec::new();
@@ -381,10 +382,7 @@ pub fn show(
     }
 
     let keys = if tile.keyboard && !keyboard_blocked(state) && !ctx.egui_wants_keyboard_input() {
-        keyboard(
-            &ctx,
-            &crate::actions::Keymap::from_config(&state.settings.shortcuts),
-        )
+        keyboard(&ctx, keymap)
     } else {
         HeldKeys::default()
     };
@@ -444,16 +442,12 @@ fn keyboard_blocked(state: &AppState) -> bool {
     state.dialogs.open.is_some() || state.notifications.viewing_picture.is_some()
 }
 
-/// The PTZ chords from the keymap (arrows and `+`/`=`/`-` unless the user changed them).
+/// The PTZ chords from the keymap (arrows and `+`/`=`/`-` unless the user changed them). Extra
+/// modifiers don't stop a held key, unless that modified chord is bound to another action.
 fn keyboard(ctx: &egui::Context, keymap: &crate::actions::Keymap) -> HeldKeys {
     use crate::actions::ActionId as A;
     ctx.input(|i| {
-        let down = |a: A| {
-            keymap
-                .chords(a)
-                .iter()
-                .any(|c| i.key_down(c.key) && c.mods_match(i.modifiers))
-        };
+        let down = |a: A| keymap.is_held(a, i.modifiers, |k| i.key_down(k));
         HeldKeys {
             up: down(A::PtzUp),
             down: down(A::PtzDown),
@@ -840,6 +834,7 @@ fn presets<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::Keymap;
     use camdeck_core::caps::PtzCaps;
     use camdeck_core::ids::PresetId;
 
@@ -1165,7 +1160,15 @@ mod tests {
 
         // Frame 1: hovered tile shows closed presets ComboBox.
         theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
-            let msgs = show(ui, &state, &id, Some(&caps), &hovered_tile, &mut ptz_state);
+            let msgs = show(
+                ui,
+                &state,
+                &id,
+                Some(&caps),
+                &hovered_tile,
+                &mut ptz_state,
+                &Keymap::default(),
+            );
             assert!(msgs.is_empty());
         });
         assert!(!ptz_state.tiles[&id].presets_open);
@@ -1187,7 +1190,15 @@ mod tests {
                 },
             ]),
             |ui| {
-                let _ = show(ui, &state, &id, Some(&caps), &hovered_tile, &mut ptz_state);
+                let _ = show(
+                    ui,
+                    &state,
+                    &id,
+                    Some(&caps),
+                    &hovered_tile,
+                    &mut ptz_state,
+                    &Keymap::default(),
+                );
             },
         );
         theme::run_headless(
@@ -1202,7 +1213,15 @@ mod tests {
                 },
             ]),
             |ui| {
-                let _ = show(ui, &state, &id, Some(&caps), &hovered_tile, &mut ptz_state);
+                let _ = show(
+                    ui,
+                    &state,
+                    &id,
+                    Some(&caps),
+                    &hovered_tile,
+                    &mut ptz_state,
+                    &Keymap::default(),
+                );
             },
         );
         assert!(
@@ -1219,6 +1238,7 @@ mod tests {
                 Some(&caps),
                 &unhovered_tile,
                 &mut ptz_state,
+                &Keymap::default(),
             );
         });
         assert!(
@@ -1228,7 +1248,15 @@ mod tests {
 
         // Frame 5: without presets capability, presets_open resets to false.
         theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
-            let _ = show(ui, &state, &id, None, &unhovered_tile, &mut ptz_state);
+            let _ = show(
+                ui,
+                &state,
+                &id,
+                None,
+                &unhovered_tile,
+                &mut ptz_state,
+                &Keymap::default(),
+            );
         });
         assert!(!ptz_state.tiles[&id].presets_open);
 
@@ -1327,7 +1355,15 @@ mod tests {
                 ..egui::RawInput::default()
             },
             |ui| {
-                sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+                sent = show(
+                    ui,
+                    &state,
+                    &id,
+                    Some(&caps),
+                    &tile,
+                    &mut ptz_state,
+                    &Keymap::default(),
+                );
             },
         );
         assert!(matches!(
@@ -1346,7 +1382,15 @@ mod tests {
                 ..egui::RawInput::default()
             },
             |ui| {
-                sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+                sent = show(
+                    ui,
+                    &state,
+                    &id,
+                    Some(&caps),
+                    &tile,
+                    &mut ptz_state,
+                    &Keymap::default(),
+                );
             },
         );
         assert!(sent.is_empty());
@@ -1360,7 +1404,15 @@ mod tests {
                 ..egui::RawInput::default()
             },
             |ui| {
-                sent = show(ui, &state, &id, None, &tile, &mut ptz_state);
+                sent = show(
+                    ui,
+                    &state,
+                    &id,
+                    None,
+                    &tile,
+                    &mut ptz_state,
+                    &Keymap::default(),
+                );
             },
         );
         assert!(!ptz_state.tiles[&id].point_mode);
@@ -1417,7 +1469,15 @@ mod tests {
         let mut ptz_state = PtzState::default();
         let mut sent = Vec::new();
         theme::run_headless(&ctx, arrow_left(), |ui| {
-            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+            sent = show(
+                ui,
+                &state,
+                &id,
+                Some(&caps),
+                &tile,
+                &mut ptz_state,
+                &Keymap::default(),
+            );
         });
         assert!(
             sent.is_empty(),
@@ -1432,7 +1492,15 @@ mod tests {
         let mut ptz_state = PtzState::default();
         sent.clear();
         theme::run_headless(&ctx, arrow_left(), |ui| {
-            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+            sent = show(
+                ui,
+                &state,
+                &id,
+                Some(&caps),
+                &tile,
+                &mut ptz_state,
+                &Keymap::default(),
+            );
         });
         assert!(
             sent.is_empty(),
@@ -1446,7 +1514,15 @@ mod tests {
         let mut ptz_state = PtzState::default();
         sent.clear();
         theme::run_headless(&ctx, arrow_left(), |ui| {
-            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+            sent = show(
+                ui,
+                &state,
+                &id,
+                Some(&caps),
+                &tile,
+                &mut ptz_state,
+                &Keymap::default(),
+            );
         });
         assert!(
             sent.iter()
@@ -1457,7 +1533,7 @@ mod tests {
 
     #[test]
     fn keyboard_ptz_follows_the_rebound_keys() {
-        use crate::actions::{ActionId, Chord, Keymap};
+        use crate::actions::{ActionId, Chord};
         use camdeck_config::model::{Config, Layout};
         use camdeck_config::paths::DataDir;
 
@@ -1506,7 +1582,15 @@ mod tests {
             let mut ptz_state = PtzState::default();
             let mut sent = Vec::new();
             theme::run_headless(&ctx, press(key), |ui| {
-                sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+                sent = show(
+                    ui,
+                    &state,
+                    &id,
+                    Some(&caps),
+                    &tile,
+                    &mut ptz_state,
+                    &Keymap::from_config(&state.settings.shortcuts),
+                );
             });
             sent.iter()
                 .any(|m| matches!(m, Msg::Ptz(d, PtzCmd::Move(_)) if *d == id))
@@ -1517,5 +1601,81 @@ mod tests {
             moves(egui::Key::ArrowRight),
             "other arrows keep their defaults"
         );
+    }
+
+    /// Shows a PTZ tile for one frame with `key` pressed under `mods`; true when it pans.
+    fn pans(map: &Keymap, key: egui::Key, mods: egui::Modifiers) -> bool {
+        let state = test_state();
+        let id = DeviceId::bridge("ezviz", "FAKE0000001");
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let tile = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: true,
+            focused: false,
+            reveal: 1.0,
+            keyboard: true,
+            video_rect: None,
+            zoom: TileZoom::default(),
+            video_click: None,
+        };
+        let raw = egui::RawInput {
+            time: Some(1.0),
+            screen_rect: Some(tile_rect),
+            events: vec![
+                egui::Event::ModifiersChanged(mods),
+                egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: mods,
+                },
+            ],
+            ..egui::RawInput::default()
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut ptz_state = PtzState::default();
+        let mut sent = Vec::new();
+        theme::run_headless(&ctx, raw, |ui| {
+            sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state, map);
+        });
+        sent.iter()
+            .any(|m| matches!(m, Msg::Ptz(d, PtzCmd::Move(_)) if *d == id))
+    }
+
+    fn test_state() -> AppState {
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        AppState::new(&data_dir, &Config::default(), Layout::default())
+    }
+
+    #[test]
+    fn a_held_arrow_still_pans_with_extra_modifiers() {
+        let map = Keymap::default();
+        assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::NONE));
+        assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::SHIFT));
+        assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::ALT));
+    }
+
+    #[test]
+    fn a_modified_chord_bound_to_another_action_does_not_pan() {
+        use crate::actions::{ActionId, Chord};
+        let mut map = Keymap::default();
+        map.bind(ActionId::Snapshot, Chord::ctrl(egui::Key::ArrowLeft));
+        assert!(!pans(&map, egui::Key::ArrowLeft, egui::Modifiers::COMMAND));
+        assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::NONE));
+        assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::SHIFT));
     }
 }

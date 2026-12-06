@@ -193,8 +193,7 @@ impl ActionId {
         }
     }
 
-    /// The keys an action has before the user changes them. Talk has none: the tile's
-    /// push-to-talk button already covers it.
+    /// The keys an action has before the user changes them. Talk holds Space.
     pub fn defaults(self) -> &'static [Chord] {
         match self {
             ActionId::Fullscreen => const { &[Chord::key(K::F)] },
@@ -208,7 +207,7 @@ impl ActionId {
             ActionId::Snapshot => const { &[Chord::key(K::S)] },
             ActionId::Record => const { &[Chord::key(K::R)] },
             ActionId::Mute => const { &[Chord::key(K::M)] },
-            ActionId::Talk => &[],
+            ActionId::Talk => const { &[Chord::key(K::Space)] },
             ActionId::PtzUp => const { &[Chord::key(K::ArrowUp)] },
             ActionId::PtzDown => const { &[Chord::key(K::ArrowDown)] },
             ActionId::PtzLeft => const { &[Chord::key(K::ArrowLeft)] },
@@ -221,11 +220,15 @@ impl ActionId {
     }
 }
 
-/// Chords the app, egui or Windows already own. They can't be bound.
-pub const RESERVED: [Chord; 15] = [
+/// Chords the app, egui or Windows already own. They can't be bound, except Space for Talk (see
+/// [`is_reserved_for`]).
+pub const RESERVED: [Chord; 18] = [
     Chord::key(K::Escape),
+    Chord::ctrl(K::Escape),
+    Chord::shift(K::Escape),
     Chord::key(K::Tab),
     Chord::shift(K::Tab),
+    Chord::alt(K::Tab),
     Chord::key(K::Enter),
     Chord::key(K::Space),
     Chord::key(K::F3),
@@ -242,6 +245,12 @@ pub const RESERVED: [Chord; 15] = [
 
 pub fn is_reserved(c: Chord) -> bool {
     RESERVED.contains(&c)
+}
+
+/// Whether `c` can't be bound to `a`: [`is_reserved`], except that Space is Talk's own key (it
+/// activates the focused button for every other action).
+pub fn is_reserved_for(c: Chord, a: ActionId) -> bool {
+    is_reserved(c) && !(a == ActionId::Talk && c == Chord::key(K::Space))
 }
 
 #[cfg(test)]
@@ -266,10 +275,29 @@ mod tests {
         for a in ActionId::ALL {
             for c in a.defaults() {
                 assert!(seen.insert(*c), "{c} is a default of two actions");
-                assert!(!is_reserved(*c), "{c} of {} is reserved", a.id());
+                assert!(!is_reserved_for(*c, a), "{c} of {} is reserved", a.id());
             }
         }
-        assert!(ActionId::Talk.defaults().is_empty());
+        assert_eq!(ActionId::Talk.defaults(), &[Chord::key(K::Space)]);
+    }
+
+    #[test]
+    fn space_is_reserved_for_every_action_but_talk() {
+        let space = Chord::key(K::Space);
+        assert!(is_reserved(space));
+        assert!(!is_reserved_for(space, ActionId::Talk));
+        for a in ActionId::ALL.into_iter().filter(|a| *a != ActionId::Talk) {
+            assert!(is_reserved_for(space, a), "{a:?}");
+        }
+        // Only Space is let through, and only for Talk.
+        assert!(is_reserved_for(Chord::key(K::Escape), ActionId::Talk));
+        for c in [
+            Chord::alt(K::Tab),
+            Chord::ctrl(K::Escape),
+            Chord::shift(K::Escape),
+        ] {
+            assert!(is_reserved(c), "{c}");
+        }
     }
 
     #[test]

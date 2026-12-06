@@ -386,13 +386,10 @@ pub fn draw(
         &mut ui_state.sidebar_open,
         &mut ui_state.list,
         &mut ui_state.keys,
-    );
-    msgs.extend(crate::actions::dispatch::frame(
-        &ctx,
-        state,
-        &mut ui_state.keys,
         &mut ui_state.grid.selected,
-    ));
+    );
+    // Fullscreen reads key activity here, because the shortcuts take their key events away.
+    ui_state.grid.fullscreen.key_activity = ui_state.keys.activity;
     let hidden = grid::hidden_bridge_cameras(state, tiles);
 
     let frameless = !state.settings.system_title_bar;
@@ -535,6 +532,7 @@ pub fn draw(
             }
             ui_state.ptz.retain(|id| state.camera(id).is_some());
             ui_state.tile_menus.retain(|id| state.camera(id).is_some());
+            let keymap = ui_state.keys.keymap(&state.settings.shortcuts);
             let ptz_state = &mut ui_state.ptz;
             let tile_menus = &mut ui_state.tile_menus;
             let held = &mut talk_held;
@@ -585,10 +583,10 @@ pub fn draw(
                         *held = Some(id.clone());
                     }
                 }
-                if can_talk && talk::space_held(ui.ctx(), tile) {
+                if can_talk && talk::key_held(ui.ctx(), tile, keymap) {
                     *held = Some(id.clone());
                 }
-                out.extend(ptz::show(ui, state, id, caps, tile, ptz_state));
+                out.extend(ptz::show(ui, state, id, caps, tile, ptz_state, keymap));
                 out
             };
             msgs.extend(grid::show_with(

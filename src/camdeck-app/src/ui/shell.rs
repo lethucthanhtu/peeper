@@ -91,40 +91,25 @@ pub fn list_entries(
     out
 }
 
-/// Global shortcuts of the main window (ADR-0041): Eco mode (Ctrl+E by default) and the camera
-/// list search (Ctrl+K by default); their chords come from the keymap (`crate::actions`). They
-/// stay quiet while a dialog is open, so they never act behind it, and while a text field has the
-/// keyboard, so typing stays typing.
+/// Global shortcuts of the main window (ADR-0041). `crate::actions::dispatch::frame` reads the
+/// keymap once for every action, Eco (Ctrl+E by default) and the camera list search (Ctrl+K by
+/// default) included, so they match modifiers exactly and ignore key repeats like the rest. It
+/// stays quiet while a dialog is open, so nothing acts behind it, and while a text field has the
+/// keyboard, so typing stays typing. This adds what only the shell can do: a fired Search opens
+/// the list and asks for the search focus.
 pub fn shortcuts(
     ctx: &egui::Context,
     state: &AppState,
     sidebar_open: &mut bool,
     ls: &mut ListState,
     keys: &mut crate::actions::dispatch::KeyState,
+    selected: &mut Option<camdeck_core::ids::DeviceId>,
 ) -> Vec<Msg> {
-    use crate::actions::ActionId;
-    let mut msgs = Vec::new();
-    if state.dialogs.open.is_some() || ctx.egui_wants_keyboard_input() {
-        return msgs;
+    let msgs = crate::actions::dispatch::frame(ctx, state, keys, selected);
+    if keys.search {
+        *sidebar_open = true;
+        ls.focus_search = true;
     }
-    let keymap = keys.keymap(&state.settings.shortcuts);
-    let pressed = |i: &mut egui::InputState, a: ActionId| {
-        // Consume every chord of the action, not only the first that matches.
-        let mut hit = false;
-        for c in keymap.chords(a) {
-            hit |= i.consume_shortcut(&egui::KeyboardShortcut::new(c.modifiers(), c.key));
-        }
-        hit
-    };
-    ctx.input_mut(|i| {
-        if pressed(i, ActionId::Eco) {
-            msgs.push(Msg::SetEco(!state.settings.eco));
-        }
-        if pressed(i, ActionId::Search) {
-            *sidebar_open = true;
-            ls.focus_search = true;
-        }
-    });
     msgs
 }
 
@@ -2482,6 +2467,7 @@ pub(crate) mod tests {
                     &mut open.borrow_mut(),
                     &mut ls.borrow_mut(),
                     &mut Default::default(),
+                    &mut None,
                 );
                 got.borrow_mut().extend(msgs);
             };
@@ -2520,6 +2506,7 @@ pub(crate) mod tests {
                 &mut open.borrow_mut(),
                 &mut ls.borrow_mut(),
                 &mut Default::default(),
+                &mut None,
             );
             got.borrow_mut().extend(msgs);
         };
@@ -2551,6 +2538,7 @@ pub(crate) mod tests {
                 &mut open.borrow_mut(),
                 &mut ls.borrow_mut(),
                 &mut Default::default(),
+                &mut None,
             );
             got.borrow_mut().extend(msgs);
             list(ui);

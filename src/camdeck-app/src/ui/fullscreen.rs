@@ -52,6 +52,9 @@ pub struct FullscreenMemory {
     /// The fullscreen tool bar's talk button is held on this camera this frame. `ui/mod.rs`
     /// takes it into the push-to-talk hold.
     pub mic: Option<DeviceId>,
+    /// A key went down this frame. `ui/mod.rs` sets it before the shortcuts take their key
+    /// events, so a key bound to an action still wakes the bars.
+    pub key_activity: bool,
 }
 
 impl FullscreenMemory {
@@ -287,6 +290,7 @@ pub fn show(
             i.pointer.any_pressed() || i.events.iter().any(is_key_down),
         )
     });
+    let pressed = pressed || std::mem::take(&mut mem.key_activity);
     mem.observe(now, pos, pressed);
     let on_bar = pos.is_some_and(|p| parts.top.contains(p) || parts.bottom.contains(p));
     let focus_in_bar = ctx
@@ -1049,6 +1053,50 @@ mod tests {
             (r.center().y - bottom.center().y).abs() < 1.0,
             "centred like the tool bar: {r:?} in {bottom:?}"
         );
+    }
+
+    #[test]
+    fn a_key_the_shortcuts_took_still_wakes_the_bars() {
+        let a = dev(0);
+        let state = super::super::shell::tests::state_with(&[(&a, "Gate")], false);
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        let p = parts(area);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut mem = FullscreenMemory::default();
+        let frame = |time: f64, mem: &mut FullscreenMemory| {
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let top = TopInfo {
+                    slot: 0,
+                    name: "Gate",
+                    state: TileState::Live,
+                    resolution: None,
+                    recording: None,
+                };
+                let tool = ToolInfo {
+                    id: &a,
+                    can_talk: false,
+                    speaker: SpeakerButton::Hidden,
+                    presets: false,
+                };
+                let _ = show(ui, &state, p, &top, &tool, &[], mem);
+            });
+            out.textures_delta.clear();
+        };
+        frame(0.0, &mut mem);
+        assert!(!mem.shown(10.0, false), "idle for a while: hidden");
+        // The key event itself was removed from the input; only the flag is left.
+        mem.key_activity = true;
+        frame(10.0, &mut mem);
+        assert!(mem.shown(10.5, false), "the key press woke the bars");
+        assert!(!mem.key_activity, "the flag is used once");
+        frame(10.1, &mut mem);
+        assert!(!mem.shown(14.0, false), "and they hide again");
     }
 
     #[test]

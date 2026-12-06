@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows notifications for camera events now show a small picture of the event: the cloud event picture, or for local detection (motion, people and other objects inside the detection area) the frame that was analysed. Pictures are small JPEG files kept on your PC in the `toast-cache` folder of the data folder; Peeper keeps at most 300 and deletes any older than 7 days. Without a picture you get the text notification as before.
 - Settings > Notifications > **At startup**: **Summary** (default) shows one notification such as "3 events while Peeper was closed" when you start Peeper, and nothing when there were none. **Nothing** shows no startup notification.
 - Settings > Shortcuts lists every keyboard shortcut by group with its keys. Click **Change** and press a new key to rebind an action; a key that another action uses names that action and offers **Replace** or **Cancel**. **Reset** restores one action and **Reset all shortcuts** restores them all. New keys: `F` fullscreen, `.` and `,` to move between cameras, `1` to `4` for the layouts, `S` snapshot, `R` record and `M` sound for the focused camera, and `Ctrl+,` for Settings. Shortcuts pause while you type in a text field.
+- Space (push to talk) can now be rebound in Settings > Shortcuts.
 
 ### Changed
 - Peeper no longer shows a notification for every old event when it starts. Events from before the start only fill the notification panel.

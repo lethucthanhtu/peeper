@@ -1,8 +1,9 @@
 //! Runs actions. [`run`] maps an action to messages and is pure, so the keyboard now and the
 //! palette, hover actions and gamepad later share it. [`frame`] reads the keyboard each frame.
 //!
-//! Some actions keep their older home and only take their keys from the keymap: PTZ is driven by
-//! `ui::ptz` (held keys), and Search and Eco by `ui::shell::shortcuts`.
+//! Held actions keep their older home and only take their keys from the keymap: PTZ is driven by
+//! `ui::ptz` and talk by `ui::talk` (both read [`Keymap::is_held`]). Every press action, Search and
+//! Eco included, fires here.
 
 use eframe::egui;
 
@@ -27,7 +28,7 @@ pub struct Out {
     pub msgs: Vec<Msg>,
     /// The new selected tile.
     pub select: Option<DeviceId>,
-    /// Open the camera list with the c‍ursor in its search.
+    /// Open the camera list with the cursor in its search.
     pub search: bool,
 }
 
@@ -102,6 +103,10 @@ pub struct KeyState {
     /// The camera a held talk key talks to this frame. `ui::talk` merges it with the mic
     /// buttons and sends the `TalkHold` change.
     pub talk: Option<DeviceId>,
+    /// Search fired this frame: the shell opens the camera list and focuses its search.
+    pub search: bool,
+    /// A key went down this frame, whether or not a shortcut took it. Fullscreen wakes on it.
+    pub activity: bool,
 }
 
 impl KeyState {
@@ -112,7 +117,7 @@ impl KeyState {
         }
         &self
             .keymap
-            .get_or_insert_with(|| (saved.clone(), Keymap::from_config(saved)))
+            .get_or_insert_with(|| (saved.clone(), Keymap::from_config_logged(saved)))
             .1
     }
 }
@@ -127,9 +132,9 @@ pub fn gate_open(ctx: &egui::Context, state: &AppState) -> bool {
         && state.notifications.viewing_picture.is_none()
 }
 
-/// Actions [`frame`] fires on a key press. The others have their own handler.
+/// Actions [`frame`] fires on a key press. Held ones have their own handler.
 fn fired_here(a: ActionId) -> bool {
-    a.trigger() == Trigger::Press && !matches!(a, ActionId::Search | ActionId::Eco)
+    a.trigger() == Trigger::Press
 }
 
 /// Takes the key presses bound to an action out of `events`, in order. Repeats are left alone.
@@ -159,8 +164,9 @@ pub fn take_presses(events: &mut Vec<egui::Event>, keymap: &Keymap) -> Vec<Actio
     fired
 }
 
-/// One frame of keyboard shortcuts. Returns the messages; selection changes go to `selected`
-/// and the held talk target to `keys.talk`.
+/// One frame of keyboard shortcuts. Returns the messages; selection changes go to `selected`,
+/// the held talk target to `keys.talk`, a fired Search to `keys.search`, and any key press to
+/// `keys.activity`.
 pub fn frame(
     ctx: &egui::Context,
     state: &AppState,
@@ -169,6 +175,12 @@ pub fn frame(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     keys.talk = None;
+    keys.search = false;
+    keys.activity = ctx.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+    });
     if !gate_open(ctx, state) {
         return msgs;
     }
@@ -183,16 +195,12 @@ pub fn frame(
             },
         );
         msgs.extend(out.msgs);
+        keys.search |= out.search;
         if let Some(id) = out.select {
             *selected = Some(id);
         }
     }
-    let held = ctx.input(|i| {
-        keymap
-            .chords(ActionId::Talk)
-            .iter()
-            .any(|c| i.key_down(c.key) && c.mods_match(i.modifiers))
-    });
+    let held = ctx.input(|i| keymap.is_held(ActionId::Talk, i.modifiers, |k| i.key_down(k)));
     if held {
         keys.talk = pad::current(state, selected.as_ref()).map(|(_, id)| id);
     }
@@ -311,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn presses_match_modifiers_exactly_and_skip_repeats_and_other_homes() {
+    fn presses_match_modifiers_exactly_and_skip_repeats_and_held_actions() {
         let map = Keymap::default();
         let mut events = vec![
             press(Key::S, Modifiers::NONE),
@@ -328,9 +336,12 @@ mod tests {
             },
         ];
         let fired = take_presses(&mut events, &map);
-        assert_eq!(fired, vec![ActionId::Snapshot, ActionId::Settings]);
-        // Shift+S, Ctrl+E (shell), ArrowUp (PTZ) stay; the R repeat is swallowed.
-        assert_eq!(events.len(), 3, "{events:?}");
+        assert_eq!(
+            fired,
+            vec![ActionId::Snapshot, ActionId::Settings, ActionId::Eco]
+        );
+        // Shift+S and ArrowUp (PTZ) stay; the R repeat is swallowed.
+        assert_eq!(events.len(), 2, "{events:?}");
     }
 
     /// Runs `frame` on the driver and collects the messages and the selection.
@@ -424,5 +435,99 @@ mod tests {
         rig.step(&st, vec![], None);
         assert_eq!(rig.keys.borrow().talk, None);
         assert!(rig.got.borrow().is_empty(), "{:?}", rig.got.borrow());
+    }
+
+    fn eco_state(rebind: impl FnOnce(&mut Keymap)) -> AppState {
+        let (_, _, mut st) = two();
+        let mut map = Keymap::default();
+        rebind(&mut map);
+        st.settings.shortcuts = map.to_config();
+        st
+    }
+
+    #[test]
+    fn eco_and_search_follow_the_keymap_with_exact_modifiers() {
+        let st = eco_state(|m| {
+            m.bind(ActionId::Eco, Chord::key(Key::E));
+            let ctrl_shift_e = Chord {
+                ctrl: true,
+                shift: true,
+                ..Chord::key(Key::E)
+            };
+            m.bind(ActionId::Snapshot, ctrl_shift_e);
+            m.bind(ActionId::Search, Chord::key(Key::F2));
+        });
+        let rig = Rig::new();
+        rig.step(&st, vec![], None);
+        // egui turns a press of a key that is already down into a repeat, so let go in between.
+        rig.step(&st, vec![press(Key::E, Modifiers::SHIFT)], None);
+        rig.step(&st, vec![release(Key::E)], None);
+        rig.step(
+            &st,
+            vec![press(Key::E, Modifiers::COMMAND | Modifiers::SHIFT)],
+            None,
+        );
+        rig.step(&st, vec![release(Key::E)], None);
+        let eco = |rig: &Rig| {
+            rig.got
+                .borrow()
+                .iter()
+                .filter(|m| matches!(m, Msg::SetEco(_)))
+                .count()
+        };
+        assert_eq!(eco(&rig), 0, "{:?}", rig.got.borrow());
+        assert!(!rig.keys.borrow().search);
+        rig.step(&st, vec![press(Key::E, Modifiers::NONE)], None);
+        assert_eq!(eco(&rig), 1, "{:?}", rig.got.borrow());
+        rig.step(&st, vec![release(Key::E)], None);
+        rig.step(&st, vec![press(Key::F2, Modifiers::NONE)], None);
+        assert!(rig.keys.borrow().search);
+        rig.step(&st, vec![], None);
+        assert!(!rig.keys.borrow().search, "search is per frame");
+    }
+
+    #[test]
+    fn a_held_eco_chord_toggles_once() {
+        let st = eco_state(|m| {
+            m.bind(ActionId::Eco, Chord::key(Key::E));
+        });
+        let rig = Rig::new();
+        let repeat = egui::Event::Key {
+            key: Key::E,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: Modifiers::NONE,
+        };
+        rig.step(&st, vec![], None);
+        rig.step(&st, vec![press(Key::E, Modifiers::NONE)], None);
+        for _ in 0..3 {
+            rig.step(&st, vec![repeat.clone()], None);
+        }
+        let n = rig
+            .got
+            .borrow()
+            .iter()
+            .filter(|m| matches!(m, Msg::SetEco(_)))
+            .count();
+        assert_eq!(n, 1, "{:?}", rig.got.borrow());
+    }
+
+    #[test]
+    fn any_key_press_is_recorded_even_when_a_shortcut_or_the_gate_took_it() {
+        let (a, _, mut st) = two();
+        let rig = Rig::new();
+        *rig.sel.borrow_mut() = Some(a);
+        rig.step(&st, vec![], None);
+        assert!(!rig.keys.borrow().activity);
+        rig.step(&st, vec![press(Key::S, Modifiers::NONE)], None);
+        assert!(rig.keys.borrow().activity, "a shortcut press");
+        rig.step(&st, vec![release(Key::S)], None);
+        assert!(!rig.keys.borrow().activity, "a release is not a press");
+        rig.step(&st, vec![press(Key::Q, Modifiers::NONE)], None);
+        assert!(rig.keys.borrow().activity, "an unbound press");
+        st.dialogs.open = Some(Dialog::About);
+        rig.step(&st, vec![press(Key::Q, Modifiers::NONE)], None);
+        assert!(rig.keys.borrow().activity, "behind a dialog");
     }
 }

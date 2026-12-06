@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use camdeck_config::model::ShortcutsConfig;
+use eframe::egui::{Key, Modifiers};
 
 use super::{ActionId, Chord};
 
@@ -27,12 +28,32 @@ impl Keymap {
     /// Defaults with the saved overrides on top. Unknown ids, unparsable or reserved chords are
     /// skipped. A chord saved for two actions stays with the first one in registry order.
     pub fn from_config(saved: &ShortcutsConfig) -> Keymap {
+        Keymap::build(saved).0
+    }
+
+    /// [`Keymap::from_config`] that also logs a chord saved for two actions, by action ids
+    /// only. For the one place that rebuilds the live keymap when the config changes; the
+    /// Settings page, which builds one every frame, uses `from_config`.
+    pub fn from_config_logged(saved: &ShortcutsConfig) -> Keymap {
+        let (map, dropped) = Keymap::build(saved);
+        for (loser, owner) in dropped {
+            tracing::warn!(
+                action = loser.id(),
+                kept_by = owner.id(),
+                "shortcut ignored: its key is saved for two actions"
+            );
+        }
+        map
+    }
+
+    /// The keymap, and for each chord a later action lost the pair (loser, keeper).
+    fn build(saved: &ShortcutsConfig) -> (Keymap, Vec<(ActionId, ActionId)>) {
         let mut map = Keymap::default();
         for (id, texts) in &saved.bindings {
             if let Some(a) = ActionId::from_id(id) {
                 let mut list: Vec<Chord> = Vec::new();
                 for c in texts.iter().filter_map(|t| Chord::parse(t)) {
-                    if !super::is_reserved(c) && !list.contains(&c) {
+                    if !super::is_reserved_for(c, a) && !list.contains(&c) {
                         list.push(c);
                     }
                 }
@@ -40,13 +61,20 @@ impl Keymap {
             }
         }
         // Drop chords a later action shares with an earlier one.
-        let mut seen = Vec::new();
+        let mut seen: Vec<(Chord, ActionId)> = Vec::new();
+        let mut dropped = Vec::new();
         for a in ActionId::ALL {
             let list = map.chords.entry(a).or_default();
-            list.retain(|c| !seen.contains(c));
-            seen.extend(list.iter().copied());
+            list.retain(|c| match seen.iter().find(|(s, _)| s == c) {
+                Some((_, owner)) => {
+                    dropped.push((a, *owner));
+                    false
+                }
+                None => true,
+            });
+            seen.extend(list.iter().map(|c| (*c, a)));
         }
-        map
+        (map, dropped)
     }
 
     /// Only the actions whose chords differ from the defaults; an empty list means unbound.
@@ -82,12 +110,29 @@ impl Keymap {
         self.chords(a) == a.defaults()
     }
 
-    /// Makes `c` the only chord of `a`, taking it from any other action.
-    pub fn bind(&mut self, a: ActionId, c: Chord) {
+    /// Makes `c` the only chord of `a`, taking it from any other action. A reserved chord is
+    /// refused (returns false) and nothing changes.
+    pub fn bind(&mut self, a: ActionId, c: Chord) -> bool {
+        if super::is_reserved_for(c, a) {
+            return false;
+        }
         for list in self.chords.values_mut() {
             list.retain(|x| *x != c);
         }
         self.chords.insert(a, vec![c]);
+        true
+    }
+
+    /// Whether the held-type action `a` is held: one of its keys is down (`key_down`) while
+    /// `m` are the modifiers. Extra modifiers don't matter, unless that modified chord belongs
+    /// to another action: Shift+ArrowUp pans, Ctrl+ArrowUp bound to Snapshot does not.
+    pub fn is_held(&self, a: ActionId, m: Modifiers, key_down: impl Fn(Key) -> bool) -> bool {
+        self.chords(a).iter().any(|c| {
+            key_down(c.key)
+                && self
+                    .action_for(Chord::from_event(c.key, m))
+                    .is_none_or(|owner| owner == a)
+        })
     }
 
     pub fn unbind(&mut self, a: ActionId) {
@@ -113,8 +158,6 @@ impl Keymap {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Key;
-
     use super::*;
 
     fn saved(pairs: &[(&str, &[&str])]) -> ShortcutsConfig {
@@ -186,5 +229,80 @@ mod tests {
         assert!(map.chords(ActionId::Record).is_empty());
         map.reset_all();
         assert_eq!(map, Keymap::default());
+    }
+
+    #[test]
+    fn bind_refuses_reserved_chords_but_lets_talk_have_space() {
+        let mut map = Keymap::default();
+        let before = map.clone();
+        for c in [
+            Chord::key(Key::Escape),
+            Chord::alt(Key::Tab),
+            Chord::ctrl(Key::Escape),
+            Chord::shift(Key::Escape),
+            Chord::ctrl(Key::C),
+            Chord::key(Key::Space),
+        ] {
+            assert!(!map.bind(ActionId::Snapshot, c), "{c}");
+        }
+        assert_eq!(map, before, "a refused bind changes nothing");
+        assert!(map.bind(ActionId::Snapshot, Chord::key(Key::P)));
+        assert!(!map.bind(ActionId::Talk, Chord::alt(Key::Tab)));
+        map.bind(ActionId::Talk, Chord::key(Key::T));
+        assert!(map.bind(ActionId::Talk, Chord::key(Key::Space)));
+        assert_eq!(map.action_for(Chord::key(Key::Space)), Some(ActionId::Talk));
+    }
+
+    #[test]
+    fn talk_holds_space_by_default_and_a_saved_space_works_for_talk_only() {
+        let map = Keymap::default();
+        assert_eq!(map.chords(ActionId::Talk), &[Chord::key(Key::Space)]);
+        assert!(map.to_config().bindings.is_empty());
+        let map = Keymap::from_config(&saved(&[
+            ("camera.talk", &["T"]),
+            ("camera.mute", &["Space"]),
+        ]));
+        assert_eq!(map.chords(ActionId::Talk), &[Chord::key(Key::T)]);
+        assert!(
+            map.chords(ActionId::Mute).is_empty(),
+            "Space stays reserved"
+        );
+        assert_eq!(map.action_for(Chord::key(Key::Space)), None);
+        let map = Keymap::from_config(&saved(&[("camera.talk", &["Space", "T"])]));
+        assert_eq!(
+            map.chords(ActionId::Talk),
+            &[Chord::key(Key::Space), Chord::key(Key::T)]
+        );
+    }
+
+    #[test]
+    fn a_chord_saved_for_two_actions_is_reported_with_both_ids() {
+        let (map, dropped) = Keymap::build(&saved(&[("camera.mute", &["F", "M"])]));
+        assert_eq!(dropped, vec![(ActionId::Mute, ActionId::Fullscreen)]);
+        assert_eq!(map.chords(ActionId::Mute), &[Chord::key(Key::M)]);
+        assert!(Keymap::build(&ShortcutsConfig::default()).1.is_empty());
+    }
+
+    #[test]
+    fn a_held_key_works_with_extra_modifiers_unless_another_action_owns_that_chord() {
+        let map = Keymap::default();
+        let up = |m: Modifiers| map.is_held(ActionId::PtzUp, m, |k| k == Key::ArrowUp);
+        assert!(up(Modifiers::NONE));
+        assert!(up(Modifiers::SHIFT), "Shift+ArrowUp still pans");
+        assert!(up(Modifiers::CTRL | Modifiers::ALT));
+        assert!(!map.is_held(ActionId::PtzUp, Modifiers::NONE, |k| k == Key::ArrowDown));
+
+        let mut map = Keymap::default();
+        map.bind(ActionId::Snapshot, Chord::ctrl(Key::ArrowUp));
+        let up = |m: Modifiers| map.is_held(ActionId::PtzUp, m, |k| k == Key::ArrowUp);
+        assert!(up(Modifiers::NONE));
+        assert!(up(Modifiers::SHIFT));
+        assert!(!up(Modifiers::COMMAND), "Ctrl+ArrowUp is Snapshot's");
+        assert!(!up(Modifiers::CTRL));
+        // The same for Talk: Space holds, Ctrl+Space too, Shift+Space bound elsewhere does not.
+        map.bind(ActionId::Mute, Chord::shift(Key::Space));
+        assert!(!map.is_held(ActionId::Talk, Modifiers::SHIFT, |k| k == Key::Space));
+        assert!(map.is_held(ActionId::Talk, Modifiers::NONE, |k| k == Key::Space));
+        assert!(map.is_held(ActionId::Talk, Modifiers::ALT, |k| k == Key::Space));
     }
 }
