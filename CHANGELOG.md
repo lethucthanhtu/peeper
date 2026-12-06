@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Eco button in the toolbar is green while Eco mode is on, instead of the app colour, and its tint gets stronger under the pointer.
 - The icon in a notice now lines up with the middle of its message, for one-line and two-line messages.
 - The buttons that appear when you point at a camera tile now sit a little in from its corner, instead of touching the rounded edge.
-- In a camera's More menu, Preset schedule and Device are now plain menu rows with an icon, instead of boxed buttons that looked like text fields. The whole row lights up when you point at it, and the groups have the same space around each divider.
-- The layout picker in the title bar shows small grid pictures (one, four, nine or sixteen squares) instead of the numbers 1, 4, 9 and 16. Screen readers and the tooltip still say how many tiles each layout has.
+- In a camera's More menu, Preset schedule and Device are now plain menu rows with an icon, instead of boxed buttons that looked like text fields. The whole row lights up when you point at it, and the groups have the same space around each divider. A row name that is too long to fit shows in full when you point at it, and a row you cannot use has its icon greyed out as well as its name.
+- The layout picker in the title bar shows small grid pictures (one, four, nine or sixteen squares) instead of the numbers 1, 4, 9 and 16. The pictures stay sharp when Windows display scaling is on. Screen readers and the tooltip still say how many tiles each layout has.
 - Camera pictures now follow the tile's rounded corners, even when the picture leaves thin bars at the sides or top.
 - The dark strip across the top of every camera picture is gone. The camera name and the green live dot now have a thin dark outline so they stay readable on a bright picture, and the top of the picture only darkens slightly while the pointer is on the tile.
 - Settings > Storage no longer shows folders with doubled backslashes (such as `E:\\Media\\photos`). Folders imported from EZVIZ Studio, pasted in, or already saved that way now show and save with single backslashes.
