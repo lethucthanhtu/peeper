@@ -19,6 +19,7 @@ use camdeck_core::traits::Preset;
 use super::icons::{self, Icon};
 use super::ptz::resolve_preset_name;
 use super::theme::{self, ButtonKind, DialogAction, Palette, radius, size, space, text};
+use crate::camera_label::{camera_label, camera_labels_for};
 use crate::i18n::{self, Key};
 use crate::preset_schedule::{
     DAY_MINUTES, EditorRow, ScheduleEditorState, StripSegment, day_span, day_strip, next_run,
@@ -287,6 +288,11 @@ fn camera_row(
     resp
 }
 
+/// The ids of every camera, in list order: the list that same-named cameras are told apart in.
+fn camera_ids(state: &AppState) -> Vec<DeviceId> {
+    state.cameras.iter().map(|c| c.id.clone()).collect()
+}
+
 /// The left column: every camera, the open one picked.
 fn camera_column(
     ui: &mut egui::Ui,
@@ -316,10 +322,10 @@ fn camera_column(
                     );
                     ui.add_space(space::XS);
                     let blocked = !mem.can_save();
-                    for cam in &state.cameras {
+                    let labels = camera_labels_for(state, &camera_ids(state));
+                    for (cam, name) in state.cameras.iter().zip(labels) {
                         let selected = &cam.id == device;
                         let (count, active) = camera_summary(state, mem, &cam.id);
-                        let name = state.display_name(&cam.id);
                         let sub = i18n::preset_schedule_count(count);
                         let cant_leave = blocked && !selected;
                         let resp = camera_row(ui, &name, &sub, active, selected, cant_leave);
@@ -712,7 +718,7 @@ fn editor_pane(
     let next = next_run_line(mem, now, &title);
     let header = |ui: &mut egui::Ui| {
         ui.label(
-            RichText::new(state.display_name(device))
+            RichText::new(camera_label(state, &camera_ids(state), device))
                 .font(theme::font(text::TITLE))
                 .color(p.text)
                 .strong(),
@@ -969,6 +975,47 @@ mod tests {
             ));
         }
         (AppState::new(&dir, &cfg, Layout::default()), a, b)
+    }
+
+    #[test]
+    fn two_cameras_with_one_name_get_different_labels_in_the_column() {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let (a, b) = (
+            DeviceId::lan("cam1"),
+            DeviceId::bridge("ezviz", "FAKE123456789"),
+        );
+        let mut cfg = Config::default();
+        for (id, provider) in [(&a, ProviderId::lan()), (&b, ProviderId::bridge("ezviz"))] {
+            cfg.camera.push(CameraConfig::new(
+                id.clone(),
+                "Door",
+                provider,
+                PresetKey::new("ezviz-h8c"),
+                "192.0.2.10",
+            ));
+        }
+        let state = AppState::new(&dir, &cfg, Layout::default());
+        let ids = camera_ids(&state);
+        let labels = camera_labels_for(&state, &ids);
+        assert_eq!(labels, ["Door · LAN", "Door · ezviz"]);
+        assert_eq!(
+            camera_label(&state, &ids, &b),
+            labels[1],
+            "the header agrees"
+        );
+        assert!(
+            labels
+                .iter()
+                .all(|l| !l.contains("FAKE123456789") && !l.contains("192.0.2.10"))
+        );
+    }
+
+    #[test]
+    fn a_unique_camera_name_stays_as_it_is_in_the_column() {
+        let (state, a, _) = two_cameras();
+        let ids = camera_ids(&state);
+        assert_eq!(camera_labels_for(&state, &ids), ["Front gate", "Garden"]);
+        assert_eq!(camera_label(&state, &ids, &a), "Front gate");
     }
 
     fn presets() -> Vec<Preset> {

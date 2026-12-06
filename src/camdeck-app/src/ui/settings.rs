@@ -19,6 +19,7 @@ use camdeck_core::caps::{DecodeMode, EventKind};
 use super::icons::{self, Icon};
 use super::theme::{self, size, space, text};
 use super::{DialogContext, mcp_connect, modal};
+use crate::camera_label::camera_labels_for;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -830,15 +831,17 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
             ui.add_space(space::MD);
             theme::section_heading(ui, i18n::t(Key::SettingsNotificationsCameras));
             section_hint(ui, i18n::t(Key::SettingsNotificationsCamerasHint));
+            // Two cameras may share a name; the shared helper tells them apart.
+            let cam_ids: Vec<_> = state.cameras.iter().map(|c| c.id.clone()).collect();
+            let cam_labels = camera_labels_for(state, &cam_ids);
             theme::settings_group(ui, |ui| {
-                for (idx, cam) in state.cameras.iter().enumerate() {
+                for (idx, (cam, name)) in state.cameras.iter().zip(&cam_labels).enumerate() {
                     if idx > 0 {
                         theme::settings_divider(ui);
                     }
                     let cam_id_str = cam.id.as_str();
                     let mut enabled = notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
-                    let name = state.display_name(&cam.id);
-                    if theme::toggle_row(ui, &name, None, &mut enabled).changed() {
+                    if theme::toggle_row(ui, name, None, &mut enabled).changed() {
                         notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
                         notif_changed = true;
                     }

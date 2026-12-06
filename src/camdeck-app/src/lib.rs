@@ -10,6 +10,7 @@ pub mod area_sync;
 pub mod autostart;
 pub mod brand;
 pub mod cam_settings;
+pub mod camera_label;
 pub mod clip;
 pub mod composition;
 pub mod day_events;
