@@ -513,6 +513,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMcpGeneric => "Any other MCP app: a local (stdio) server with these values",
         Key::SettingsMcpCopy => "Copy",
+        Key::SettingsMcpCopyWhat => "Copy: {what}",
         Key::SettingsMcpCopied => "Copied",
         Key::SettingsMcpHttp => "Allow AI apps to connect over HTTP",
         Key::SettingsMcpHttpHint => {

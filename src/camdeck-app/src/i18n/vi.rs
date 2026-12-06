@@ -507,6 +507,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMcpGeneric => "Ứng dụng MCP khác: máy chủ cục bộ (stdio) với các giá trị này",
         Key::SettingsMcpCopy => "Sao chép",
+        Key::SettingsMcpCopyWhat => "Sao chép: {what}",
         Key::SettingsMcpCopied => "Đã sao chép",
         Key::SettingsMcpHttp => "Cho phép ứng dụng AI kết nối qua HTTP",
         Key::SettingsMcpHttpHint => {

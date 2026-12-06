@@ -210,6 +210,33 @@ fn take_pick(slot: &mut PickSlot, input: &mut String) -> bool {
         .is_some_and(|outcome| folder_picker::apply_to_field(input, outcome))
 }
 
+/// Applies a folder picked in either Browse… dialog. Runs every frame from [`show_body`], not only
+/// while Storage is shown, so a folder chosen after the user moved to another tab is applied at
+/// once instead of on the next visit to Storage.
+fn apply_finished_picks(mem: &mut SettingsState, msgs: &mut Vec<Msg>) {
+    if take_pick(&mut mem.pick, &mut mem.input) {
+        mem.loaded = true;
+        match snapshot_dir_msg(&mem.input) {
+            Ok(msg) => {
+                mem.error = None;
+                msgs.push(msg);
+            }
+            Err(e) => mem.error = Some(e),
+        }
+    }
+    let field = &mut mem.record;
+    if take_pick(&mut field.pick, &mut field.input) {
+        field.loaded = true;
+        match record_dir_msg(&field.input) {
+            Ok(msg) => {
+                field.error = None;
+                msgs.push(msg);
+            }
+            Err(e) => field.error = Some(e),
+        }
+    }
+}
+
 fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
     accept_dir(Path::new(input.trim())).map(|p| Msg::SetRecordDir(Some(p)))
 }
@@ -275,6 +302,7 @@ fn record_dir_row(
     state: &AppState,
     field: &mut RecordDirField,
     picker: &PickerHandle,
+    browsing: bool,
 ) -> Option<Msg> {
     let mut msg = None;
     ui.push_id("camdeck.settings.record_dir", |ui| {
@@ -283,20 +311,19 @@ fn record_dir_row(
             field.input = state.record_dir().display().to_string();
             field.loaded = true;
         }
-        let picked = take_pick(&mut field.pick, &mut field.input);
         let ev = folder_field(
             ui,
             i18n::record_dir(),
             &mut field.input,
             custom,
             false,
-            field.pick.busy(),
+            browsing,
         );
         if ev.browse {
             let start = browse_start(&field.input);
             field.pick.start(picker.0.clone(), start, ui.ctx());
         }
-        if ev.apply || ev.enter || picked {
+        if ev.apply || ev.enter {
             match record_dir_msg(&field.input) {
                 Ok(m) => {
                     field.error = None;
@@ -382,6 +409,7 @@ pub fn show_body(
     let content_w = (total.x - nav_w - 1.0).max(200.0);
 
     let mut msgs = Vec::new();
+    apply_finished_picks(mem, &mut msgs);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
 
@@ -666,20 +694,21 @@ fn storage_section(
             mem.input = state.snapshot_dir().display().to_string();
             mem.loaded = true;
         }
-        let picked = take_pick(&mut mem.pick, &mut mem.input);
+        // One folder dialog at a time: both Browse… actions wait while either is open.
+        let browsing = mem.pick.busy() || mem.record.pick.busy();
         let ev = folder_field(
             ui,
             i18n::t(Key::SettingsSnapshotsDir),
             &mut mem.input,
             custom,
             std::mem::take(&mut mem.focus_first),
-            mem.pick.busy(),
+            browsing,
         );
         if ev.browse {
             let start = browse_start(&mem.input);
             mem.pick.start(mem.picker.0.clone(), start, ui.ctx());
         }
-        let apply = ev.apply || picked || theme::dialog_enter(ui, ev.enter, popup_was_open);
+        let apply = ev.apply || theme::dialog_enter(ui, ev.enter, popup_was_open);
         if apply {
             match snapshot_dir_msg(&mem.input) {
                 Ok(msg) => {
@@ -696,7 +725,13 @@ fn storage_section(
         error_line(ui, mem.error);
 
         theme::settings_divider(ui);
-        msgs.extend(record_dir_row(ui, state, &mut mem.record, &mem.picker));
+        msgs.extend(record_dir_row(
+            ui,
+            state,
+            &mut mem.record,
+            &mem.picker,
+            browsing,
+        ));
     });
 }
 

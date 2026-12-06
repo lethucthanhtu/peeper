@@ -555,6 +555,7 @@ define_keys! {
     SettingsMcpClaudeDesktop,
     SettingsMcpGeneric,
     SettingsMcpCopy,
+    SettingsMcpCopyWhat,
     SettingsMcpCopied,
     SettingsMcpHttp,
     SettingsMcpHttpHint,
@@ -1875,6 +1876,11 @@ pub fn record_elapsed(d: std::time::Duration) -> String {
     } else {
         format!("{m:02}:{s:02}")
     }
+}
+
+/// The name of a copy button that copies the block captioned `what`: "Copy: <what>".
+pub fn copy_what(what: &str) -> String {
+    fmt1(current(), Key::SettingsMcpCopyWhat, "{what}", what)
 }
 
 pub fn record_dir() -> &'static str {

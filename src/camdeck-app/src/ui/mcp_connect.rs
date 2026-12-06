@@ -178,7 +178,9 @@ fn block_as(
         });
     ui.add_space(space::XS);
     let ctx = ui.ctx().clone();
-    super::copy_button::show(ui, ("block", index), None, || match copied() {
+    // Name the button after its caption so a screen reader can tell the blocks apart.
+    let name = i18n::copy_what(caption);
+    super::copy_button::show(ui, ("block", index), Some(&name), || match copied() {
         Some(what) => {
             copy(&ctx, what);
             // The icon changes too, but a toast reaches a screen reader and shows after the
@@ -394,6 +396,13 @@ fn live(ui: &egui::Ui, resp: &egui::Response, mode: egui::accesskit::Live) {
     });
 }
 
+/// Gives a widget an accessible description, read after its name.
+fn describe(ui: &egui::Ui, resp: &egui::Response, description: &str) {
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_description(description);
+    });
+}
+
 /// The Regenerate button, or its inline question with Cancel and Confirm. Regenerating cuts off
 /// every connected AI app, so it asks first (as "Reset all shortcuts" does). Only Confirm returns
 /// true; Cancel and Esc change nothing and send the focus back to the Regenerate button.
@@ -439,6 +448,7 @@ fn regenerate(ui: &mut egui::Ui) -> bool {
         // Cancel is first in the focus order and holds the focus: Enter is the safe answer.
         let cancel =
             theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);
+        describe(ui, &cancel, i18n::t(Key::McpHttpRegenerateAsk));
         if std::mem::take(&mut ask.focus_cancel) {
             cancel.request_focus();
         }
@@ -448,6 +458,7 @@ fn regenerate(ui: &mut egui::Ui) -> bool {
         }
         let confirm =
             theme::add_button(ui, theme::ButtonKind::Primary, i18n::t(Key::Confirm), true);
+        describe(ui, &confirm, i18n::t(Key::McpHttpRegenerateAsk));
         if confirm.clicked() {
             ask.asking = false;
             ask.focus_regenerate = true;

@@ -1758,13 +1758,28 @@ fn the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup() {
         .with_context_setup(install_app_look)
         .build_ui(move |ui| mcp_connect::panel(ui, &setup));
     harness.run();
-    let copy = i18n::t(Key::SettingsMcpCopy);
+    // Each button names what it copies, so a screen reader can tell the four apart.
+    for caption in [
+        Key::SettingsMcpProgram,
+        Key::SettingsMcpClaudeCode,
+        Key::SettingsMcpClaudeDesktop,
+        Key::SettingsMcpGeneric,
+    ] {
+        let name = i18n::copy_what(i18n::t(caption));
+        assert_eq!(
+            harness
+                .query_all_by_role_and_label(Role::Button, &name)
+                .count(),
+            1,
+            "one copy button is named {name:?}"
+        );
+    }
     assert_eq!(
         harness
-            .query_all_by_role_and_label(Role::Button, copy)
+            .query_all_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopy))
             .count(),
-        4,
-        "the program and each of the three setups"
+        0,
+        "no copy button is a bare \"Copy\""
     );
 }
 
@@ -1837,7 +1852,17 @@ fn regenerate_asks_first_and_cancel_changes_nothing() {
         button_has_focus_in(&h, i18n::t(Key::Cancel)),
         "Cancel holds the focus"
     );
-    let _ = h.get_by_role_and_label(Role::Button, i18n::t(Key::Confirm));
+    // A screen reader that lands on either answer hears what it answers.
+    for answer in [Key::Cancel, Key::Confirm] {
+        assert_eq!(
+            h.get_by_role_and_label(Role::Button, i18n::t(answer))
+                .accesskit_node()
+                .description()
+                .as_deref(),
+            Some(ask),
+            "{answer:?} carries the question"
+        );
+    }
 
     h.get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
         .click();
@@ -1938,16 +1963,42 @@ fn button_has_focus_in(h: &Harness<'_, HttpPanelHs>, name: &str) -> bool {
 
 // ---- w4-settings: storage folder picker ----
 
-/// A folder dialog that answers at once with a fixed result and remembers that it was asked.
+/// A folder dialog that answers with a fixed result and remembers that it was asked. While
+/// `hold` is set it waits, as if the user were still choosing.
 struct FakeFolderPicker {
     answer: Option<PathBuf>,
     asked: Mutex<u32>,
+    hold: std::sync::atomic::AtomicBool,
+}
+
+impl FakeFolderPicker {
+    fn new(answer: Option<PathBuf>, hold: bool) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            asked: Mutex::new(0),
+            hold: std::sync::atomic::AtomicBool::new(hold),
+        })
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.lock().map(|n| *n).unwrap_or(0)
+    }
+
+    fn release(&self) {
+        self.hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl camdeck_app::ui::folder_picker::FolderPicker for FakeFolderPicker {
     fn pick(&self, _start: Option<&Path>) -> Option<PathBuf> {
         if let Ok(mut n) = self.asked.lock() {
             *n += 1;
+        }
+        for _ in 0..2000 {
+            if !self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
         self.answer.clone()
     }
@@ -1959,11 +2010,9 @@ struct PickerHs {
     msgs: Vec<Msg>,
 }
 
-/// Opens Settings > Storage with `answer` as the folder dialog's reply, clicks the snapshot
-/// folder's Browse…, and waits for the worker thread to answer.
+/// Settings > Storage with `picker` as the folder dialog.
 #[allow(clippy::expect_used)] // a test helper: a failed setup should panic
-fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
-    let _restore = setup_english_dark();
+fn picker_harness(picker: Arc<FakeFolderPicker>) -> Harness<'static, PickerHs> {
     let home = tempfile::tempdir().expect("tempdir");
     let data_dir = test_data_dir(home.path());
     let state = AppState::new(&data_dir, &Config::default(), Layout::default());
@@ -1975,13 +2024,9 @@ fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
     let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
     let login_steps = Arc::new(Mutex::new(HashMap::new()));
     let bridges_root = home.path().join("bridges");
-    let picker = Arc::new(FakeFolderPicker {
-        answer,
-        asked: Mutex::new(0),
-    });
     let mut mem = SettingsState::default();
     mem.section = SettingsSection::Storage;
-    mem.set_folder_picker(picker.clone());
+    mem.set_folder_picker(picker);
     let initial = PickerHs {
         state,
         mem,
@@ -1992,7 +2037,8 @@ fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
         .allow_missing_glyphs()
         .with_context_setup(install_app_look)
         .build_ui_state(
-            |ui, hs: &mut PickerHs| {
+            move |ui, hs: &mut PickerHs| {
+                let _home = &home;
                 let dialogs = DialogContext {
                     data_dir: &data_dir,
                     store: &store,
@@ -2009,10 +2055,35 @@ fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
             initial,
         );
     harness.run();
-    let field_before = harness
+    harness
+}
+
+fn snapshot_field(harness: &Harness<'_, PickerHs>) -> String {
+    harness
         .get_by_role_and_label(Role::TextInput, i18n::t(Key::SettingsSnapshotsDir))
         .value()
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// Steps frames until `done` holds or about a second has passed.
+fn step_until(harness: &mut Harness<'_, PickerHs>, done: impl Fn(&PickerHs) -> bool) {
+    for _ in 0..200 {
+        harness.step();
+        if done(harness.state()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    harness.run();
+}
+
+/// Opens Settings > Storage with `answer` as the folder dialog's reply, clicks the snapshot
+/// folder's Browse…, and waits for the worker thread to answer.
+fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
+    let _restore = setup_english_dark();
+    let picker = FakeFolderPicker::new(answer, false);
+    let mut harness = picker_harness(picker.clone());
+    let field_before = snapshot_field(&harness);
 
     let browse = i18n::t(Key::SettingsBrowse);
     let buttons: Vec<_> = harness
@@ -2020,21 +2091,9 @@ fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
         .collect();
     assert_eq!(buttons.len(), 2, "both folder fields offer Browse…");
     buttons[0].click();
-    // The fake answers on a worker thread; give it a moment, frame by frame.
-    for _ in 0..100 {
-        harness.step();
-        let done = picker.asked.lock().map(|n| *n > 0).unwrap_or(false);
-        if done && !harness.state().msgs.is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    harness.run();
-    let field_after = harness
-        .get_by_role_and_label(Role::TextInput, i18n::t(Key::SettingsSnapshotsDir))
-        .value()
-        .unwrap_or_default();
-    let asked = picker.asked.lock().map(|n| *n).unwrap_or(0);
+    let p = picker.clone();
+    step_until(&mut harness, move |hs| p.asked() > 0 && !hs.msgs.is_empty());
+    let field_after = snapshot_field(&harness);
     let msgs = std::mem::take(&mut harness.state_mut().msgs);
     // Cancel must keep the text exactly as it was.
     if msgs.is_empty() {
@@ -2043,7 +2102,7 @@ fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
             "a cancelled pick keeps the old folder"
         );
     }
-    (msgs, field_after, asked)
+    (msgs, field_after, picker.asked())
 }
 
 /// Settings item 12: a folder picked in the dialog is filled in and applied.
@@ -2069,4 +2128,42 @@ fn storage_browse_cancel_keeps_the_old_folder() {
         !msgs.iter().any(|m| matches!(m, Msg::SetSnapshotDir(_))),
         "a cancelled pick sends nothing"
     );
+}
+
+/// While one folder dialog is open, neither field offers another, and a folder picked after the
+/// user moved to another tab is still applied right away (not on the next visit to Storage).
+#[test]
+#[allow(clippy::expect_used)]
+fn storage_browse_survives_a_tab_switch_and_blocks_a_second_dialog() {
+    let _restore = setup_english_dark();
+    let picked = accepted_folder("PickedLater");
+    let picker = FakeFolderPicker::new(Some(PathBuf::from(&picked)), true);
+    let mut harness = picker_harness(picker.clone());
+    let browse = i18n::t(Key::SettingsBrowse);
+    harness
+        .get_all_by_role_and_label(Role::Button, browse)
+        .next()
+        .expect("the snapshot field has a Browse… button")
+        .click();
+    let p = picker.clone();
+    step_until(&mut harness, move |_| p.asked() > 0);
+    let disabled = harness
+        .get_all_by_role_and_label(Role::Button, browse)
+        .filter(|b| b.accesskit_node().is_disabled())
+        .count();
+    assert_eq!(disabled, 2, "both Browse… actions wait for the open dialog");
+
+    harness.state_mut().mem.section = SettingsSection::Appearance;
+    harness.run();
+    picker.release();
+    step_until(&mut harness, |hs| !hs.msgs.is_empty());
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetSnapshotDir(Some(p)) if p == Path::new(&picked))),
+        "the folder picked while on another tab is applied"
+    );
+    assert_eq!(picker.asked(), 1);
 }
