@@ -636,6 +636,9 @@ impl DetectUi {
             if o.mode != cam.mode {
                 continue;
             }
+            if o.scene_jump {
+                msgs.push(Msg::SceneJumped(o.id.clone()));
+            }
             let dets: Vec<_> = o
                 .detections
                 .into_iter()
