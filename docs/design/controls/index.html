@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peeper Controls &amp; Gamepad — Design Options</title>
+<style>
+  :root {
+    --bg-app: #141517;
+    --bg-panel: #1C1E21;
+    --bg-card: #2A2D32;
+    --bg-hover: #2E3238;
+    --border: #2F3338;
+    --text: #ECEAE6;
+    --text-muted: #B4B1AA;
+    --accent: #5B9BFF;
+    --accent-soft: #263245;
+    --success: #3DD68C;
+    --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font: 400 14px/20px var(--font);
+    background: var(--bg-app);
+    color: var(--text);
+    padding: 28px 24px 48px;
+    max-width: 1360px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 26px; line-height: 32px; font-weight: 600; }
+  .lead { color: var(--text-muted); max-width: 78ch; margin: 8px 0 24px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card.rec { border-color: var(--accent); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card h2 { font-size: 16px; line-height: 22px; font-weight: 600; }
+  .badge {
+    padding: 2px 10px; border-radius: 9999px;
+    background: #213B32; color: var(--success);
+    font-size: 11.5px; font-weight: 600;
+  }
+  .shot {
+    display: block; position: relative; width: 100%; aspect-ratio: 980 / 640;
+    border-radius: 10px; overflow: hidden; background: #090A0C;
+    border: 1px solid var(--border); container-type: inline-size;
+  }
+  .shot iframe {
+    position: absolute; left: 0; top: 0; width: 980px; height: 640px; border: 0;
+    transform-origin: 0 0; transform: scale(calc(100cqw / 980px)); pointer-events: none;
+  }
+  .sub { font-size: 12.5px; color: var(--text-muted); }
+  ul { padding-left: 18px; color: var(--text-muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+  .open-link {
+    margin-top: auto; padding-top: 6px;
+    display: inline-flex; align-items: center; gap: 6px;
+    color: var(--accent); text-decoration: none; font-weight: 600;
+  }
+  .open-link:hover { text-decoration: underline; }
+  table {
+    width: 100%; border-collapse: collapse; margin-top: 24px;
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    font-size: 13px;
+  }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-muted); font-weight: 600; background: var(--bg-card); }
+  tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+  <h1>Peeper Controls &amp; Gamepad &mdash; Three Design Options</h1>
+  <p class="lead">
+    Self-contained interactive mockups in the Peeper dark theme (commit <code>35c1166</code>, v0.5.9). All three assume the parallel Settings lane has split <strong>Accounts &amp; bridges</strong> and <strong>MCP</strong> into their own top-level tabs. Open any mockup to test capture, conflicts, clear/reset, disconnected controller states, and narrow/short window sizing.
+  </p>
+
+  <div class="cards">
+    <article class="card rec">
+      <a class="shot" href="option-a-controls-subtabs.html" aria-label="Open Option A mockup">
+        <iframe src="option-a-controls-subtabs.html" title="Option A preview" tabindex="-1" loading="lazy"></iframe>
+      </a>
+      <div class="card-head">
+        <h2>Option A &mdash; Unified Controls (Sub-tabs)</h2>
+        <span class="badge">Recommended</span>
+      </div>
+      <p class="sub">One <strong>Controls</strong> tab (9 tabs total) with a top <code>Keyboard | Gamepad</code> segmented switcher.</p>
+      <ul>
+        <li>Saves 40 px in the Settings nav rail (9 tabs vs 10).</li>
+        <li>Full card width at 540 px minimum dialog width and 150% text scale.</li>
+        <li>100% shared visual grammar with Shortcuts (closes UI DNA #19 &amp; #20).</li>
+      </ul>
+      <a class="open-link" href="option-a-controls-subtabs.html">Open interactive mockup &rarr;</a>
+    </article>
+
+    <article class="card">
+      <a class="shot" href="option-b-controls-matrix.html" aria-label="Open Option B mockup">
+        <iframe src="option-b-controls-matrix.html" title="Option B preview" tabindex="-1" loading="lazy"></iframe>
+      </a>
+      <div class="card-head">
+        <h2>Option B &mdash; Unified Controls (Matrix)</h2>
+      </div>
+      <p class="sub">One <strong>Controls</strong> tab (9 tabs total) showing Keyboard and Gamepad columns side by side per action.</p>
+      <ul>
+        <li>Fast cross-input comparison at wide (940 px) dialog widths.</li>
+        <li>Breaks down at 540 px min width (287 px inner card forces 3-line stacks).</li>
+        <li>Shows an empty Gamepad column on every row for keyboard-only users.</li>
+      </ul>
+      <a class="open-link" href="option-b-controls-matrix.html">Open interactive mockup &rarr;</a>
+    </article>
+
+    <article class="card">
+      <a class="shot" href="option-c-separate-tabs.html" aria-label="Open Option C mockup">
+        <iframe src="option-c-separate-tabs.html" title="Option C preview" tabindex="-1" loading="lazy"></iframe>
+      </a>
+      <div class="card-head">
+        <h2>Option C &mdash; Separate Tabs (10-Tab Rail)</h2>
+      </div>
+      <p class="sub">Keep <strong>Gamepad</strong> and <strong>Shortcuts</strong> as separate top-level tabs while upgrading Gamepad to full parity.</p>
+      <ul>
+        <li>Smallest change to existing tab structure and mental model.</li>
+        <li>10 tabs (422 px) overflows 348 px min body by 74 px (hides 2 tabs).</li>
+        <li>Splits one 21-action registry across two peer tabs, inviting drift.</li>
+      </ul>
+      <a class="open-link" href="option-c-separate-tabs.html">Open interactive mockup &rarr;</a>
+    </article>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Criterion</th>
+        <th>Option A (Sub-tabs) &mdash; Rec</th>
+        <th>Option B (Matrix)</th>
+        <th>Option C (Separate tabs)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Settings nav tabs (with Accounts &amp; MCP)</td>
+        <td>9 tabs (382 px; scrollable)</td>
+        <td>9 tabs (382 px; scrollable)</td>
+        <td>10 tabs (422 px; clips 2 at min height)</td>
+      </tr>
+      <tr>
+        <td>540 px min width &amp; 150% text scale</td>
+        <td>Clean single-device rows</td>
+        <td>Severe squeeze; drops reserved Reset slots</td>
+        <td>Clean single-device rows</td>
+      </tr>
+      <tr>
+        <td>Keyboard-only user cleanliness</td>
+        <td>Keyboard sub-tab stays clean</td>
+        <td>Permanent empty Gamepad column</td>
+        <td>Shortcuts tab stays clean</td>
+      </tr>
+      <tr>
+        <td>Code reuse &amp; egui effort</td>
+        <td>High reuse (shared capture/conflict/reset helpers)</td>
+        <td>Custom responsive 3-column grid</td>
+        <td>High reuse, higher tab clutter</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

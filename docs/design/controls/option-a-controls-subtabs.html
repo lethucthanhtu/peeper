@@ -1,0 +1,1093 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Option A — Unified Controls tab with Keyboard / Gamepad sub-tabs (Peeper)</title>
+<style>
+  :root {
+    --bg-app: #141517;
+    --bg-panel: #1C1E21;
+    --bg-raised: #25282C;
+    --bg-card: #2A2D32;
+    --bg-input: #141517;
+    --bg-hover: #2E3238;
+    --bg-active: #383D44;
+    --bg-rail: #25282C;
+    --border: #2F3338;
+    --border-strong: #7E8590;
+    --text: #ECEAE6;
+    --text-muted: #B4B1AA;
+    --text-faint: #9C998F;
+    --accent: #5B9BFF;
+    --accent-fill: #2868D6;
+    --accent-fill-hover: #215CC4;
+    --accent-soft: #263245;
+    --on-accent: #FFFFFF;
+    --success: #3DD68C;
+    --warning: #F5B544;
+    --warning-bg: #42300C;
+    --danger: #F27B7B;
+    --offline: #9AA3B1;
+    --r-md: 6px;
+    --r-control: 10px;
+    --r-card: 16px;
+    --r-pill: 9999px;
+    --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  }
+  [data-accent="rose"] {
+    --accent: #F48FB1;
+    --accent-fill: #B82962;
+    --accent-fill-hover: #9C1F52;
+    --accent-soft: #3D2430;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font: 400 14px/20px var(--font);
+    background: #090A0C;
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px 24px 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    border: none;
+    background: none;
+  }
+  button:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  /* Demo chrome bar (outside the app window) */
+  .demo-bar {
+    width: 100%;
+    max-width: 940px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .demo-bar strong { color: var(--text); font-weight: 600; }
+  .demo-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .demo-pill {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-pill);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .demo-pill:hover { background: var(--bg-hover); color: var(--text); }
+  .demo-pill.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .demo-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border-radius: var(--r-pill);
+    background: #213B32;
+    color: var(--success);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .demo-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .demo-link:hover { text-decoration: underline; }
+
+  /* Settings dialog window (940x680 default) */
+  .window {
+    width: 100%;
+    max-width: 940px;
+    height: 700px;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: max-width 0.12s ease-out;
+  }
+  .window.narrow { max-width: 540px; }
+
+  /* 52 px dialog header */
+  .win-header {
+    height: 52px;
+    flex: 0 0 52px;
+    padding: 0 16px 0 20px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .win-title { font-size: 20px; line-height: 26px; font-weight: 600; color: var(--text); }
+  .win-close {
+    width: 28px; height: 28px;
+    border-radius: var(--r-pill);
+    display: grid; place-items: center;
+    color: var(--text-muted);
+  }
+  .win-close:hover { background: var(--bg-hover); color: var(--text); }
+
+  /* Split body: 216 px nav rail + content */
+  .win-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .nav-rail {
+    width: 216px;
+    flex: 0 0 216px;
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border);
+    padding: 12px 10px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .window.narrow .nav-rail { width: 184px; flex-basis: 184px; }
+  .nav-item {
+    position: relative;
+    height: 38px;
+    flex: 0 0 38px;
+    width: 100%;
+    border-radius: var(--r-md);
+    display: flex;
+    align-items: center;
+    padding: 0 12px 0 38px;
+    color: var(--text-muted);
+    text-align: left;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nav-item svg {
+    position: absolute;
+    left: 12px;
+    width: 16px;
+    height: 16px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text); }
+  .nav-item.active {
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .nav-item.active svg { color: var(--accent); }
+  .nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 0 2px 2px 0;
+    background: var(--accent);
+  }
+  .nav-note {
+    margin-top: auto;
+    padding: 10px 8px 2px;
+    font-size: 11.5px;
+    line-height: 16px;
+    color: var(--text-faint);
+  }
+
+  /* Main scrollable settings pane */
+  .pane {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-app);
+    padding: 18px 20px 24px;
+    overflow-y: auto;
+  }
+  .pane-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .pane-title { font-size: 16px; line-height: 22px; font-weight: 600; color: var(--text); }
+  .pane-sub { font-size: 12.5px; line-height: 18px; color: var(--text-muted); margin-top: 2px; }
+
+  /* Segmented control (theme::segmented_control) */
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-rail);
+    border: 1px solid var(--border);
+    border-radius: var(--r-control);
+    padding: 2px;
+    height: 34px;
+    gap: 2px;
+  }
+  .seg-btn {
+    height: 28px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    line-height: 18px;
+    font-weight: 600;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .seg-btn:hover { background: var(--bg-active); color: var(--text); }
+  .seg-btn.active {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .seg-btn svg {
+    width: 14px; height: 14px; stroke: currentColor; fill: none;
+    stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  }
+
+  /* Section heading + settings_group card */
+  .sec-label {
+    font-size: 12.5px;
+    line-height: 18px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin: 14px 0 6px;
+  }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    padding: 6px 16px;
+  }
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 0;
+  }
+
+  /* Settings row */
+  .row {
+    min-height: 44px;
+    padding: 6px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .row-left { min-width: 0; flex: 1; }
+  .row-label {
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row-hint {
+    font-size: 12.5px;
+    line-height: 18px;
+    color: var(--text-muted);
+  }
+  .row-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  /* Toggle 40x22 */
+  .toggle {
+    width: 40px; height: 22px;
+    border-radius: var(--r-pill);
+    background: var(--bg-active);
+    border: 1px solid var(--border-strong);
+    position: relative;
+    transition: background 0.12s ease-out, border-color 0.12s ease-out;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    left: 2px; top: 2px;
+    width: 16px; height: 16px;
+    border-radius: var(--r-pill);
+    background: #FFFFFF;
+    transition: transform 0.12s ease-out;
+  }
+  .toggle.on { background: var(--accent-fill); border-color: var(--accent-fill); }
+  .toggle.on::after { transform: translateX(18px); }
+
+  /* Slider */
+  .slider-wrap { display: flex; align-items: center; gap: 10px; }
+  input[type="range"] {
+    width: 140px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .slider-val {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-muted);
+    min-width: 38px;
+    text-align: right;
+  }
+
+  /* Keycap (theme::kbd_cap) */
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    min-width: 28px;
+    padding: 0 8px;
+    border-radius: var(--r-md);
+    background: var(--bg-active);
+    border: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 16px;
+    color: var(--text);
+  }
+  .unbound {
+    font-size: 12.5px;
+    color: var(--text-faint);
+    padding: 0 4px;
+  }
+
+  /* Dashed capture cell (matches shortcut_settings.rs) */
+  .capture-cell {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+    border: 1.5px dashed var(--accent);
+    font-size: 12.5px;
+    line-height: 18px;
+    color: var(--text);
+  }
+
+  /* Buttons (theme::button) */
+  .btn {
+    height: 34px;
+    min-width: 68px;
+    padding: 0 14px;
+    border-radius: var(--r-control);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn-primary { background: var(--accent-fill); color: var(--on-accent); }
+  .btn-primary:hover { background: var(--accent-fill-hover); }
+  .btn-secondary { background: var(--bg-hover); border: 1px solid var(--border-strong); color: var(--text); }
+  .btn-secondary:hover { background: var(--bg-active); }
+  .btn-secondary:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-ghost { background: transparent; color: var(--accent); padding: 0 10px; min-width: 58px; }
+  .btn-ghost:hover { background: var(--accent-soft); }
+  .btn-slot { display: inline-block; width: 64px; }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12.5px; min-width: 0; }
+
+  /* Row notes: capture prompt, clear button, conflict row */
+  .row-note {
+    padding: 2px 0 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .capture-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .note-caption { font-size: 11.5px; line-height: 16px; color: var(--text-muted); }
+  .sim-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .sim-chip {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--r-md);
+    background: var(--bg-raised);
+    border: 1px solid var(--border-strong);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text);
+  }
+  .sim-chip:hover { background: var(--bg-hover); border-color: var(--accent); }
+
+  .conflict-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--r-control);
+    background: var(--warning-bg);
+    border: 1px solid var(--warning);
+  }
+  .conflict-head { display: flex; align-items: flex-start; gap: 8px; }
+  .conflict-head svg {
+    flex: 0 0 16px; width: 16px; height: 16px; margin-top: 1px;
+    stroke: var(--warning); fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .conflict-title { font-size: 12px; line-height: 16px; color: var(--warning); font-weight: 600; }
+  .conflict-desc { font-size: 11.5px; line-height: 16px; color: var(--text-muted); margin-top: 2px; }
+  .conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  /* Controller status header */
+  .pad-status { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .dot { width: 8px; height: 8px; border-radius: var(--r-pill); flex: 0 0 8px; }
+  .dot.online { background: var(--success); }
+  .dot.offline { background: var(--offline); }
+  .pad-name { font-size: 14px; font-weight: 600; color: var(--text); }
+  .pad-meta { font-size: 11.5px; color: var(--text-muted); }
+
+  /* Live test stick wells with deadzone circle */
+  .test-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 20px;
+    padding: 10px 0 6px;
+  }
+  .stick-well {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .stick-caption { font-size: 11.5px; color: var(--text-muted); }
+  .triggers-viz { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 8px; }
+  .trig-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); }
+  .trig-bar {
+    flex: 1; height: 8px; border-radius: var(--r-pill);
+    background: var(--bg-input); border: 1px solid var(--border);
+    position: relative; overflow: hidden;
+  }
+  .trig-fill { height: 100%; background: var(--accent); border-radius: var(--r-pill); }
+  .trig-thresh {
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 1.5px; background: var(--border-strong);
+  }
+
+  /* Reset all footer */
+  .reset-area {
+    margin-top: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .hidden { display: none !important; }
+  .window.narrow .row { flex-wrap: wrap; }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <div class="demo-group">
+    <a class="demo-link" href="index.html">&larr; All options</a>
+    <span>&middot;</span>
+    <strong>Option A: Unified Controls (Keyboard | Gamepad sub-tabs)</strong>
+    <span class="demo-badge">Recommended</span>
+  </div>
+  <div class="demo-group" role="group" aria-label="Mockup preview controls">
+    <button class="demo-pill on" id="btn-demo-gamepad">Gamepad</button>
+    <button class="demo-pill" id="btn-demo-keyboard">Keyboard</button>
+    <button class="demo-pill" id="btn-demo-padconn">Disconnected</button>
+    <button class="demo-pill" id="btn-demo-narrow">540 px min</button>
+    <button class="demo-pill" id="btn-demo-rose">Rose accent</button>
+  </div>
+</div>
+
+<main class="window" id="win" aria-label="Settings dialog mockup">
+  <header class="win-header">
+    <h1 class="win-title">Settings</h1>
+    <button class="win-close" aria-label="Close settings" title="Close">
+      <svg width="12" height="12" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round">
+        <path d="M3 3l10 10M13 3L3 13"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="win-body">
+    <nav class="nav-rail" role="tablist" aria-label="Settings sections">
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg>
+        Appearance
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 9.5h12M11 11.5h1"/></svg>
+        Storage
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><path d="M4 7a4 4 0 0 1 8 0v3l1.5 1.5H2.5L4 10V7z"/><path d="M6.5 13.5a1.5 1.5 0 0 0 3 0"/></svg>
+        Notifications
+      </button>
+      <button class="nav-item active" role="tab" aria-selected="true">
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7.5" rx="3.5"/><path d="M5 7v3M3.5 8.5h3"/><circle cx="10.8" cy="7.6" r=".7" fill="currentColor"/><circle cx="12.2" cy="9.2" r=".7" fill="currentColor"/></svg>
+        Controls
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></svg>
+        Detection
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.5"/><path d="M2 13a4 4 0 0 1 8 0"/><circle cx="11.5" cy="6.5" r="1.8"/><path d="M11 12.5h3.2a2.5 2.5 0 0 0-2.5-2.5"/></svg>
+        Accounts &amp; bridges
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><path d="M5.5 10.5l5-5M3.5 7.5l2-2a2.5 2.5 0 0 1 3.5 3.5l-2 2M12.5 8.5l-2 2a2.5 2.5 0 0 1-3.5-3.5l2-2"/></svg>
+        MCP
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><path d="M8 2v5.5"/><path d="M4.6 4.2a5.5 5.5 0 1 0 6.8 0"/></svg>
+        Start-up &amp; updates
+      </button>
+      <button class="nav-item" role="tab" aria-selected="false">
+        <svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h12"/><circle cx="5.5" cy="4.5" r="1.5" fill="var(--bg-panel)"/><circle cx="10.5" cy="8" r="1.5" fill="var(--bg-panel)"/><circle cx="7" cy="11.5" r="1.5" fill="var(--bg-panel)"/></svg>
+        Advanced
+      </button>
+      <div class="nav-note">9 tabs &middot; scrollable rail</div>
+    </nav>
+
+    <section class="pane" aria-label="Controls settings">
+      <div class="pane-head">
+        <div>
+          <h2 class="pane-title">Controls</h2>
+          <p class="pane-sub" id="pane-sub">Bind any controller button or trigger to any Peeper action.</p>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Input device">
+          <button class="seg-btn" id="sub-kb" role="radio" aria-checked="false">
+            <svg viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="2"/><path d="M4 6.5h1M7 6.5h1M10 6.5h2M4.5 9.5h7"/></svg>
+            Keyboard
+          </button>
+          <button class="seg-btn active" id="sub-pad" role="radio" aria-checked="true">
+            <svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7.5" rx="3.5"/><path d="M5 7v3M3.5 8.5h3"/></svg>
+            Gamepad
+          </button>
+        </div>
+      </div>
+
+      <!-- GAMEPAD SUB-TAB -->
+      <div id="view-gamepad">
+        <div class="card">
+          <div class="row">
+            <div class="row-left">
+              <div class="row-label">Use gamepad</div>
+            </div>
+            <div class="row-right">
+              <button class="toggle on" role="switch" aria-checked="true" aria-label="Use gamepad" onclick="toggleSwitch(this)"></button>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row" id="pad-connected-row">
+            <div class="pad-status">
+              <span class="dot online"></span>
+              <div>
+                <div class="pad-name">Xbox Wireless Controller</div>
+                <div class="pad-meta">Connected &middot; Xbox layout</div>
+              </div>
+            </div>
+            <div class="row-right">
+              <div class="seg" style="height:30px" role="radiogroup" aria-label="Button labels">
+                <button class="seg-btn active" style="height:24px;padding:0 10px" role="radio" aria-checked="true" data-glyph="xbox">Auto</button>
+                <button class="seg-btn" style="height:24px;padding:0 10px" role="radio" aria-checked="false" data-glyph="xbox">Xbox</button>
+                <button class="seg-btn" style="height:24px;padding:0 10px" role="radio" aria-checked="false" data-glyph="ps">PS</button>
+              </div>
+            </div>
+          </div>
+          <div class="row hidden" id="pad-disconnected-row">
+            <div class="pad-status">
+              <span class="dot offline"></span>
+              <div>
+                <div class="pad-name" style="font-weight:400;color:var(--text-muted)">No gamepad connected</div>
+                <div class="pad-meta">Plug in or wake a controller to press-to-bind. You can still clear or reset bindings.</div>
+              </div>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left">
+              <div class="row-label">Live test</div>
+              <div class="row-hint">Move sticks to check the deadzone ring</div>
+            </div>
+            <div class="row-right">
+              <button class="btn btn-ghost btn-sm" id="btn-toggle-test">Hide</button>
+            </div>
+          </div>
+          <div class="test-box" id="test-box">
+            <div class="stick-well">
+              <svg width="68" height="68" viewBox="0 0 68 68" aria-label="Left stick preview with 20 percent deadzone">
+                <circle cx="34" cy="34" r="31" fill="#141517" stroke="#2F3338" stroke-width="1"/>
+                <line x1="34" y1="6" x2="34" y2="62" stroke="#2F3338" stroke-width="1"/>
+                <line x1="6" y1="34" x2="62" y2="34" stroke="#2F3338" stroke-width="1"/>
+                <circle id="dz-ring-l" cx="34" cy="34" r="6.2" fill="var(--accent)" fill-opacity="0.14" stroke="var(--accent)" stroke-dasharray="3 2" stroke-width="1"/>
+                <circle cx="34" cy="34" r="4" fill="#ECEAE6"/>
+              </svg>
+              <span class="stick-caption">Left stick (PTZ)</span>
+            </div>
+            <div class="stick-well">
+              <svg width="68" height="68" viewBox="0 0 68 68" aria-label="Right stick preview with 20 percent deadzone">
+                <circle cx="34" cy="34" r="31" fill="#141517" stroke="#2F3338" stroke-width="1"/>
+                <line x1="34" y1="6" x2="34" y2="62" stroke="#2F3338" stroke-width="1"/>
+                <line x1="6" y1="34" x2="62" y2="34" stroke="#2F3338" stroke-width="1"/>
+                <circle id="dz-ring-r" cx="34" cy="34" r="6.2" fill="var(--accent)" fill-opacity="0.14" stroke="var(--accent)" stroke-dasharray="3 2" stroke-width="1"/>
+                <circle cx="34" cy="34" r="4" fill="#ECEAE6"/>
+              </svg>
+              <span class="stick-caption">Right stick (Pan zoom)</span>
+            </div>
+            <div class="triggers-viz">
+              <div class="trig-row"><span style="width:22px">LT</span><div class="trig-bar"><div class="trig-fill" style="width:0%"></div><div class="trig-thresh" title="50% button threshold"></div></div><span>0%</span></div>
+              <div class="trig-row"><span style="width:22px">RT</span><div class="trig-bar"><div class="trig-fill" style="width:28%"></div><div class="trig-thresh" title="50% button threshold"></div></div><span>28%</span></div>
+              <div class="note-caption">Dashed line shows the 50% digital bind threshold.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-label">Sticks &amp; triggers</div>
+        <div class="card">
+          <div class="row">
+            <div class="row-left"><div class="row-label">Deadzone</div></div>
+            <div class="row-right slider-wrap">
+              <input type="range" min="5" max="50" value="20" id="dz-slider" aria-label="Deadzone">
+              <span class="slider-val" id="dz-val">20%</span>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">PTZ speed</div></div>
+            <div class="row-right slider-wrap">
+              <input type="range" min="10" max="100" value="60" id="spd-slider" aria-label="PTZ speed">
+              <span class="slider-val" id="spd-val">60%</span>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left">
+              <div class="row-label">Triggers</div>
+              <div class="row-hint">Choose whether LT / RT zoom the picture, drive optical PTZ zoom, or act as mappable buttons</div>
+            </div>
+            <div class="row-right">
+              <div class="seg" style="height:30px" role="radiogroup" aria-label="Trigger mode" id="trig-mode">
+                <button class="seg-btn active" style="height:24px;padding:0 10px" role="radio" aria-checked="true">Digital zoom</button>
+                <button class="seg-btn" style="height:24px;padding:0 10px" role="radio" aria-checked="false">Optical PTZ</button>
+                <button class="seg-btn" style="height:24px;padding:0 10px" role="radio" aria-checked="false">Buttons</button>
+              </div>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">Invert vertical tilt</div></div>
+            <div class="row-right"><button class="toggle" role="switch" aria-checked="false" aria-label="Invert vertical tilt" onclick="toggleSwitch(this)"></button></div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">Swap left and right sticks</div></div>
+            <div class="row-right"><button class="toggle" role="switch" aria-checked="false" aria-label="Swap left and right sticks" onclick="toggleSwitch(this)"></button></div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left">
+              <div class="row-label">Accept input in background</div>
+              <div class="row-hint">Keep responding while another window is focused</div>
+            </div>
+            <div class="row-right"><button class="toggle" role="switch" aria-checked="false" aria-label="Accept input in background" onclick="toggleSwitch(this)"></button></div>
+          </div>
+        </div>
+
+        <div id="pad-groups"></div>
+
+        <div class="reset-area" id="pad-reset-area"></div>
+      </div>
+
+      <!-- KEYBOARD SUB-TAB -->
+      <div id="view-keyboard" class="hidden">
+        <p class="note-caption" style="margin-bottom:8px">Click Change and press a key combination. Esc cancels without closing Settings.</p>
+        <div class="sec-label">View</div>
+        <div class="card">
+          <div class="row">
+            <div class="row-left"><div class="row-label">Toggle fullscreen</div></div>
+            <div class="row-right"><span class="kbd">F</span><span class="btn-slot"></span><button class="btn btn-secondary">Change</button></div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">Search cameras</div></div>
+            <div class="row-right"><span class="kbd">Ctrl+K</span><span class="btn-slot"></span><button class="btn btn-secondary">Change</button></div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">Open notifications</div></div>
+            <div class="row-right"><span class="kbd">N</span><span class="btn-slot"></span><button class="btn btn-secondary">Change</button></div>
+          </div>
+        </div>
+        <div class="sec-label">Camera</div>
+        <div class="card">
+          <div class="row">
+            <div class="row-left"><div class="row-label">Take a snapshot</div></div>
+            <div class="row-right"><span class="kbd">S</span><span class="btn-slot"></span><button class="btn btn-secondary">Change</button></div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">Start or stop recording</div></div>
+            <div class="row-right"><span class="kbd">R</span><span class="btn-slot"></span><button class="btn btn-secondary">Change</button></div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <div class="row-left"><div class="row-label">Hold to talk</div><div class="row-hint">Held while pressed</div></div>
+            <div class="row-right"><span class="kbd">Space</span><span class="btn-slot"></span><button class="btn btn-secondary">Change</button></div>
+          </div>
+        </div>
+        <div class="reset-area">
+          <button class="btn btn-secondary" disabled>Reset all shortcuts</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const GLYPHS = {
+  xbox: { A:"A", B:"B", X:"X", Y:"Y", LB:"LB", RB:"RB", LT:"LT", RT:"RT", LS:"L3", RS:"R3", Start:"Menu", Select:"View", DUp:"D-pad \u2191", DDown:"D-pad \u2193", DLeft:"D-pad \u2190", DRight:"D-pad \u2192" },
+  ps:   { A:"Cross", B:"Circle", X:"Square", Y:"Triangle", LB:"L1", RB:"R1", LT:"L2", RT:"R2", LS:"L3", RS:"R3", Start:"Options", Select:"Share", DUp:"D-pad \u2191", DDown:"D-pad \u2193", DLeft:"D-pad \u2190", DRight:"D-pad \u2192" }
+};
+const GROUPS = [
+  { name: "View", rows: [
+    { id:"view.fullscreen", label:"Toggle fullscreen", def:"A", cur:"A" },
+    { id:"view.focus_next", label:"Focus next camera", def:"RB", cur:"RB" },
+    { id:"view.focus_prev", label:"Focus previous camera", def:"LB", cur:"LB" },
+    { id:"view.search", label:"Search cameras", def:null, cur:null },
+    { id:"view.notifications", label:"Open notifications", def:null, cur:null }
+  ]},
+  { name: "Camera", rows: [
+    { id:"camera.snapshot", label:"Take a snapshot", def:"X", cur:"X" },
+    { id:"camera.record", label:"Start or stop recording", def:null, cur:"LS" },
+    { id:"camera.mute", label:"Mute or unmute", def:"Y", cur:"Y" },
+    { id:"camera.talk", label:"Hold to talk", hint:"Held while pressed", def:null, cur:"RT" }
+  ]},
+  { name: "PTZ (digital override)", rows: [
+    { id:"ptz.zoom_in", label:"Zoom in (optical PTZ)", hint:"Held while pressed", def:null, cur:null },
+    { id:"ptz.zoom_out", label:"Zoom out (optical PTZ)", hint:"Held while pressed", def:null, cur:null }
+  ]},
+  { name: "App & Layout", rows: [
+    { id:"app.eco", label:"Toggle Eco mode", def:null, cur:null },
+    { id:"app.settings", label:"Open settings", def:null, cur:null },
+    { id:"layout.1", label:"1-tile grid", def:null, cur:null }
+  ]},
+  { name: "Navigation & presets", rows: [
+    { id:"pad.back", label:"Back / close overlay", def:"B", cur:"B" },
+    { id:"pad.more", label:"Open tile menu", def:"Start", cur:"Start" },
+    { id:"pad.cycle_layout", label:"Cycle grid layout", def:"Select", cur:"Select" },
+    { id:"pad.grid_up", label:"Select camera above", def:"DUp", cur:"DUp" }
+  ]}
+];
+const ALL_ROWS = GROUPS.flatMap(g => g.rows);
+let state = {
+  glyph: "xbox",
+  connected: true,
+  capturing: "camera.record",   // Pre-open capture so reviewer sees it immediately
+  conflict: { id: "app.eco", input: "X", otherId: "camera.snapshot" }, // Pre-open conflict example too!
+  confirmResetAll: false
+};
+
+function labelOf(code) { return code ? (GLYPHS[state.glyph][code] || code) : null; }
+function anyChanged() { return ALL_ROWS.some(r => r.cur !== r.def); }
+
+function renderPadGroups() {
+  const host = document.getElementById("pad-groups");
+  host.innerHTML = "";
+  GROUPS.forEach(group => {
+    const lbl = document.createElement("div");
+    lbl.className = "sec-label";
+    lbl.textContent = group.name;
+    host.appendChild(lbl);
+
+    const card = document.createElement("div");
+    card.className = "card";
+    group.rows.forEach((r, idx) => {
+      if (idx > 0) {
+        const div = document.createElement("div");
+        div.className = "divider";
+        card.appendChild(div);
+      }
+      const waiting = state.capturing === r.id;
+      const changed = r.cur !== r.def;
+      const row = document.createElement("div");
+      row.className = "row";
+
+      const left = document.createElement("div");
+      left.className = "row-left";
+      left.innerHTML = `<div class="row-label">${r.label}</div>` + (r.hint ? `<div class="row-hint">${r.hint}</div>` : "");
+      row.appendChild(left);
+
+      const right = document.createElement("div");
+      right.className = "row-right";
+
+      if (waiting) {
+        const cell = document.createElement("span");
+        cell.className = "capture-cell";
+        cell.textContent = "Press a button\u2026";
+        right.appendChild(cell);
+      } else if (r.cur) {
+        const cap = document.createElement("span");
+        cap.className = "kbd";
+        cap.textContent = labelOf(r.cur);
+        right.appendChild(cap);
+      } else {
+        const un = document.createElement("span");
+        un.className = "unbound";
+        un.textContent = "Not set";
+        right.appendChild(un);
+      }
+
+      if (changed) {
+        const resetBtn = document.createElement("button");
+        resetBtn.className = "btn btn-ghost";
+        resetBtn.textContent = "Reset";
+        resetBtn.setAttribute("aria-label", `Reset: ${r.label}`);
+        resetBtn.onclick = () => { r.cur = r.def; if (state.conflict?.id === r.id) state.conflict = null; renderPadGroups(); };
+        right.appendChild(resetBtn);
+      } else {
+        const slot = document.createElement("span");
+        slot.className = "btn-slot";
+        right.appendChild(slot);
+      }
+
+      const changeBtn = document.createElement("button");
+      changeBtn.className = "btn btn-secondary";
+      changeBtn.textContent = waiting ? "Cancel" : "Change";
+      changeBtn.setAttribute("aria-label", `${waiting ? "Cancel" : "Change"}: ${r.label} (${r.cur ? labelOf(r.cur) : "Not set"})`);
+      changeBtn.onclick = () => {
+        state.capturing = waiting ? null : r.id;
+        if (!waiting) state.conflict = null;
+        state.confirmResetAll = false;
+        renderPadGroups();
+      };
+      right.appendChild(changeBtn);
+      row.appendChild(right);
+      card.appendChild(row);
+
+      // Capture note + Clear binding + interactive simulator
+      if (waiting) {
+        const note = document.createElement("div");
+        note.className = "row-note";
+        note.setAttribute("aria-live", "polite");
+        const bar = document.createElement("div");
+        bar.className = "capture-bar";
+        bar.innerHTML = `<span class="note-caption">${state.connected ? `Listening for \u201C${r.label}\u201D \u2014 press any controller button or trigger. Esc cancels.` : `No controller connected. Connect a pad to bind, or clear this action below.`}</span>`;
+        if (r.cur) {
+          const clr = document.createElement("button");
+          clr.className = "btn btn-ghost btn-sm";
+          clr.textContent = "Clear binding";
+          clr.onclick = () => { r.cur = null; state.capturing = null; renderPadGroups(); };
+          bar.appendChild(clr);
+        }
+        note.appendChild(bar);
+        if (state.connected) {
+          const sim = document.createElement("div");
+          sim.className = "sim-inputs";
+          sim.innerHTML = `<span class="note-caption">Simulate press:</span>`;
+          ["RS", "LT", "X", "A"].forEach(code => {
+            const b = document.createElement("button");
+            b.className = "sim-chip";
+            b.textContent = labelOf(code);
+            b.onclick = () => simulatePress(r, code);
+            sim.appendChild(b);
+          });
+          note.appendChild(sim);
+        }
+        card.appendChild(note);
+      }
+
+      // Conflict note
+      if (state.conflict && state.conflict.id === r.id) {
+        const other = ALL_ROWS.find(x => x.id === state.conflict.otherId);
+        const inp = labelOf(state.conflict.input);
+        const note = document.createElement("div");
+        note.className = "row-note";
+        note.setAttribute("aria-live", "assertive");
+        note.innerHTML = `
+          <div class="conflict-box">
+            <div class="conflict-head">
+              <svg viewBox="0 0 16 16"><path d="M8 2.2 14.2 13H1.8L8 2.2z"/><path d="M8 6.2v3.2M8 11.3h.01"/></svg>
+              <div>
+                <div class="conflict-title">Conflict: ${inp} is used by \u201C${other.label}\u201D.</div>
+                <div class="conflict-desc">\u201C${other.label}\u201D will become Not set.</div>
+              </div>
+            </div>
+            <div class="conflict-actions">
+              <button class="btn btn-primary btn-sm" data-act="use">Use ${inp} here</button>
+              <button class="btn btn-secondary btn-sm" data-act="cancel">Cancel</button>
+            </div>
+          </div>`;
+        note.querySelector('[data-act="use"]').onclick = () => {
+          other.cur = null;
+          r.cur = state.conflict.input;
+          state.conflict = null;
+          renderPadGroups();
+        };
+        note.querySelector('[data-act="cancel"]').onclick = () => {
+          state.conflict = null;
+          renderPadGroups();
+        };
+        card.appendChild(note);
+      }
+    });
+    host.appendChild(card);
+  });
+
+  // Reset all
+  const ra = document.getElementById("pad-reset-area");
+  ra.innerHTML = "";
+  if (!state.confirmResetAll) {
+    const b = document.createElement("button");
+    b.className = "btn btn-secondary";
+    b.textContent = "Reset all gamepad controls";
+    b.disabled = !anyChanged();
+    b.onclick = () => { state.capturing = null; state.conflict = null; state.confirmResetAll = true; renderPadGroups(); };
+    ra.appendChild(b);
+  } else {
+    ra.innerHTML = `<span style="font-size:12.5px;color:var(--text)" aria-live="polite">Reset all gamepad bindings to defaults?</span>`;
+    const c = document.createElement("button");
+    c.className = "btn btn-secondary";
+    c.textContent = "Cancel";
+    c.onclick = () => { state.confirmResetAll = false; renderPadGroups(); };
+    const ok = document.createElement("button");
+    ok.className = "btn btn-primary";
+    ok.textContent = "Confirm";
+    ok.onclick = () => { ALL_ROWS.forEach(x => x.cur = x.def); state.confirmResetAll = false; renderPadGroups(); };
+    ra.appendChild(c);
+    ra.appendChild(ok);
+  }
+}
+
+function simulatePress(row, code) {
+  const other = ALL_ROWS.find(x => x.id !== row.id && x.cur === code);
+  if (other) {
+    state.capturing = null;
+    state.conflict = { id: row.id, input: code, otherId: other.id };
+  } else {
+    row.cur = code;
+    state.capturing = null;
+    state.conflict = null;
+  }
+  renderPadGroups();
+}
+
+function toggleSwitch(el) {
+  const on = el.classList.toggle("on");
+  el.setAttribute("aria-checked", String(on));
+}
+
+// Sub-tab switcher
+function setSubTab(tab) {
+  const isPad = tab === "gamepad";
+  document.getElementById("view-gamepad").classList.toggle("hidden", !isPad);
+  document.getElementById("view-keyboard").classList.toggle("hidden", isPad);
+  document.getElementById("sub-pad").classList.toggle("active", isPad);
+  document.getElementById("sub-kb").classList.toggle("active", !isPad);
+  document.getElementById("sub-pad").setAttribute("aria-checked", String(isPad));
+  document.getElementById("sub-kb").setAttribute("aria-checked", String(!isPad));
+  document.getElementById("btn-demo-gamepad").classList.toggle("on", isPad);
+  document.getElementById("btn-demo-keyboard").classList.toggle("on", !isPad);
+  document.getElementById("pane-sub").textContent = isPad
+    ? "Bind any controller button or trigger to any Peeper action."
+    : "Choose the keys that trigger each Peeper action.";
+  state.capturing = null;
+  state.conflict = null;
+  state.confirmResetAll = false;
+  renderPadGroups();
+}
+document.getElementById("sub-pad").onclick = () => setSubTab("gamepad");
+document.getElementById("sub-kb").onclick = () => setSubTab("keyboard");
+document.getElementById("btn-demo-gamepad").onclick = () => setSubTab("gamepad");
+document.getElementById("btn-demo-keyboard").onclick = () => setSubTab("keyboard");
+
+// Demo toggles
+document.getElementById("btn-demo-padconn").onclick = function() {
+  state.connected = !state.connected;
+  this.classList.toggle("on", !state.connected);
+  document.getElementById("pad-connected-row").classList.toggle("hidden", !state.connected);
+  document.getElementById("pad-disconnected-row").classList.toggle("hidden", state.connected);
+  renderPadGroups();
+};
+document.getElementById("btn-demo-narrow").onclick = function() {
+  const w = document.getElementById("win");
+  w.classList.toggle("narrow");
+  this.classList.toggle("on", w.classList.contains("narrow"));
+};
+document.getElementById("btn-demo-rose").onclick = function() {
+  const on = document.documentElement.getAttribute("data-accent") !== "rose";
+  document.documentElement.setAttribute("data-accent", on ? "rose" : "");
+  this.classList.toggle("on", on);
+};
+document.getElementById("btn-toggle-test").onclick = function() {
+  const box = document.getElementById("test-box");
+  const hidden = box.classList.toggle("hidden");
+  this.textContent = hidden ? "Show" : "Hide";
+};
+document.getElementById("dz-slider").oninput = function() {
+  document.getElementById("dz-val").textContent = this.value + "%";
+  const r = (Number(this.value) / 100) * 31;
+  document.getElementById("dz-ring-l").setAttribute("r", r.toFixed(1));
+  document.getElementById("dz-ring-r").setAttribute("r", r.toFixed(1));
+};
+document.getElementById("spd-slider").oninput = function() {
+  document.getElementById("spd-val").textContent = this.value + "%";
+};
+document.querySelectorAll("[data-glyph]").forEach(btn => {
+  btn.onclick = () => {
+    btn.parentElement.querySelectorAll("button").forEach(b => { b.classList.remove("active"); b.setAttribute("aria-checked", "false"); });
+    btn.classList.add("active");
+    btn.setAttribute("aria-checked", "true");
+    state.glyph = btn.dataset.glyph;
+    renderPadGroups();
+  };
+});
+document.querySelectorAll("#trig-mode button").forEach(btn => {
+  btn.onclick = () => {
+    btn.parentElement.querySelectorAll("button").forEach(b => { b.classList.remove("active"); b.setAttribute("aria-checked", "false"); });
+    btn.classList.add("active");
+    btn.setAttribute("aria-checked", "true");
+  };
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (state.capturing || state.conflict || state.confirmResetAll) {
+      state.capturing = null;
+      state.conflict = null;
+      state.confirmResetAll = false;
+      renderPadGroups();
+    }
+  }
+});
+renderPadGroups();
+</script>
+</body>
+</html>
