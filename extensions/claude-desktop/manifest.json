@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "peeper",
   "display_name": "Peeper",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "description": "Read and control the cameras in the running Peeper app on this PC: list cameras, take snapshots, read alarms, change the layout, start recording and move PTZ cameras.",
   "author": {
     "name": "Peeper"
