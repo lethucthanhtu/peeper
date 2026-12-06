@@ -2017,10 +2017,7 @@ mod tests {
         nearest.distance(p) <= r + 0.01
     }
 
-    /// The picture never shows outside the tile's rounded corners: a full-bleed picture, one
-    /// letterboxed by a few points (its square corner would poke past the arc), and one with
-    /// wide bars, each against a normal grid tile.
-    /// Every shape `show` paints for `input` in one 220 x 130 frame at (10, 10).
+    /// Every shape `show` paints for `input` in one frame, in the 220 x 130 tile at (10, 10).
     fn painted_shapes(input: &TileInput<'_>, hovered: bool) -> Vec<egui::Shape> {
         fn flat(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
             match shape {
@@ -2164,6 +2161,9 @@ mod tests {
         assert_eq!(top, color::SCRIM_SOFT.a(), "the top is the soft scrim");
     }
 
+    /// The picture never shows outside the tile's rounded corners: a full-bleed picture, one
+    /// letterboxed by a few points (its square corner would poke past the arc), and one with
+    /// wide bars, each against a normal grid tile.
     #[test]
     fn the_picture_is_clipped_to_the_rounded_tile() {
         let tile = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(320.0, 180.0));
@@ -2208,6 +2208,139 @@ mod tests {
                 full.iter().all(|p| p.distance(c) > r / 4.0),
                 "corner {c:?} is square"
             );
+        }
+    }
+
+    /// The painted picture mesh of a real tile: it stays inside the rounded tile and the fitted
+    /// picture, leaves the tile corners bare, covers the rest, and maps the frame (or the zoomed
+    /// part of it) onto the picture. Picture rects and UV rects are worked out by hand.
+    #[test]
+    fn the_painted_picture_follows_the_rounded_tile_and_maps_the_frame() {
+        let tile = caption_tile(); // 220 x 130 at (10, 10)
+        let r = radius::TILE as f32;
+        let tex = egui::TextureId::User(7);
+        let zoom = |scale: f32, x: f32, y: f32| crate::ui::zoom::TileZoom {
+            scale,
+            center: egui::vec2(x, y),
+        };
+        let unit = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        // 16:9 is 220 x 123.75, bars of 3.125 above and below (less than the radius).
+        let wide = Rect::from_min_max(egui::pos2(10.0, 13.125), egui::pos2(230.0, 136.875));
+        // 4:3 is 173.33 x 130, bars of 23.33 at the sides.
+        let tall = Rect::from_min_max(egui::pos2(33.333, 10.0), egui::pos2(206.667, 140.0));
+        let cases = [
+            ("letterboxed", (1920, 1080), zoom(1.0, 0.5, 0.5), wide, unit),
+            ("pillarboxed", (640, 480), zoom(1.0, 0.5, 0.5), tall, unit),
+            (
+                "zoomed",
+                (1920, 1080),
+                zoom(2.0, 0.5, 0.5),
+                wide,
+                Rect::from_min_max(egui::pos2(0.25, 0.25), egui::pos2(0.75, 0.75)),
+            ),
+            (
+                "zoomed off centre",
+                (640, 480),
+                zoom(2.0, 0.3, 0.6),
+                tall,
+                Rect::from_min_max(egui::pos2(0.05, 0.35), egui::pos2(0.55, 0.85)),
+            ),
+        ];
+        let in_tri = |p: egui::Pos2, [a, b, c]: [egui::Pos2; 3]| {
+            let d = |u: egui::Pos2, v: egui::Pos2| (v - u).x * (p - u).y - (v - u).y * (p - u).x;
+            let (d1, d2, d3) = (d(a, b), d(b, c), d(c, a));
+            !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+        };
+        let id = DeviceId::lan("cam-1");
+        for (name, size, z, picture, uv) in cases {
+            let mut input = idle_input(&id);
+            input.texture = Some((tex, size));
+            input.zoom = z;
+            let shapes = painted_shapes(&input, false);
+            let mesh = shapes
+                .iter()
+                .find_map(|s| match s {
+                    egui::Shape::Mesh(m) if m.texture_id == tex => Some(m),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{name}: no picture mesh"));
+            let tris: Vec<[egui::Pos2; 3]> = mesh
+                .indices
+                .chunks_exact(3)
+                .map(|t| [0, 1, 2].map(|k| mesh.vertices[t[k] as usize].pos))
+                .collect();
+            // Triangles whose corners are all opaque: the fill without its 1 px feather.
+            let fill: Vec<[egui::Pos2; 3]> = mesh
+                .indices
+                .chunks_exact(3)
+                .filter(|t| t.iter().all(|&i| mesh.vertices[i as usize].color.a() > 0))
+                .map(|t| [0, 1, 2].map(|k| mesh.vertices[t[k] as usize].pos))
+                .collect();
+            let covered = |p: egui::Pos2| tris.iter().any(|&t| in_tri(p, t));
+            // Inside the rounded tile and the picture (the feather reaches out half a point).
+            for v in &mesh.vertices {
+                assert!(
+                    inside_rounded(tile.expand(0.5), r + 0.5, v.pos),
+                    "{name}: {:?} is outside the rounded tile",
+                    v.pos
+                );
+                assert!(
+                    picture.expand(0.51).contains(v.pos),
+                    "{name}: {:?} is outside the picture {picture:?}",
+                    v.pos
+                );
+            }
+            // The tile corners stay bare.
+            for c in [
+                tile.left_top() + egui::vec2(1.0, 1.0),
+                tile.right_top() + egui::vec2(-1.0, 1.0),
+                tile.left_bottom() + egui::vec2(1.0, -1.0),
+                tile.right_bottom() + egui::vec2(-1.0, -1.0),
+            ] {
+                assert!(!covered(c), "{name}: the corner {c:?} is painted");
+            }
+            // Everything one point in from the edges is painted, and the area adds up.
+            let (mut want, mut misses) = (0.0, Vec::new());
+            let step = 0.5;
+            let mut y = picture.top() + step / 2.0;
+            while y < picture.bottom() {
+                let mut x = picture.left() + step / 2.0;
+                while x < picture.right() {
+                    let p = egui::pos2(x, y);
+                    if inside_rounded(tile, r, p) {
+                        want += step * step;
+                        if picture.shrink(1.0).contains(p)
+                            && inside_rounded(tile.shrink(1.0), r - 1.0, p)
+                            && !fill.iter().any(|&t| in_tri(p, t))
+                        {
+                            misses.push(p);
+                        }
+                    }
+                    x += step;
+                }
+                y += step;
+            }
+            assert!(misses.is_empty(), "{name}: bare inside: {:?}", &misses[..1]);
+            let area: f32 = fill
+                .iter()
+                .map(|&[a, b, c]| ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0)
+                .sum();
+            assert!(
+                area > want * 0.97 && area <= want * 1.001,
+                "{name}: painted {area:.0} of {want:.0}"
+            );
+            // Every vertex shows the frame point under it, so the picture corners carry the
+            // corners of the shown part of the frame.
+            for v in &mesh.vertices {
+                let t = (v.pos - picture.min) / picture.size();
+                let expect = uv.min + t * uv.size();
+                assert!(
+                    (v.uv - expect).length() < 2e-3,
+                    "{name}: {:?} has uv {:?}, not {expect:?}",
+                    v.pos,
+                    v.uv
+                );
+            }
         }
     }
 
