@@ -320,7 +320,7 @@ fn open_empty_tile_picker(harness: &mut Harness<'_, WindowHs>) -> usize {
     harness
         .query_all_by_label(i18n::assign_camera())
         .next()
-        .expect("an empty tile")
+        .unwrap_or_else(|| panic!("an empty tile"))
         .click();
     harness.run();
     harness.query_all_by_role(Role::MenuItem).count()
