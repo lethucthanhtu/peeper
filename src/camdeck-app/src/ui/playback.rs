@@ -651,21 +651,45 @@ pub fn playback_tools(
 
 /// What the header shows for this playback. Playback plays the SD card (through the
 /// matching cloud device when [`TileSource::playback_via_cloud`]); cloud recordings are
-/// listed on the timeline but cannot play yet, so SD is always the selected source.
+/// listed on the timeline but cannot play yet, so SD is always the selected source. A
+/// camera known to have no card (`sd_card` is `Some(false)`) has its SD chip disabled.
 pub fn header_input<'a>(
     camera: &'a str,
     pb: &PlaybackState,
     today: (i32, u8, u8),
     via_cloud: bool,
+    sd_card: Option<bool>,
 ) -> HeaderInput<'a> {
     HeaderInput {
         camera,
         day: pb.day,
         today,
         source: playback_header::Source::Sd,
-        sd: true,
+        sd: sd_card != Some(false),
+        sd_card,
         cloud: !pb.cloud_segments.is_empty(),
         sd_hint: via_cloud.then(i18n::playback_via_cloud_badge),
+    }
+}
+
+/// What the camera reports about its SD card: `None` while it is unknown.
+fn sd_card_of(tiles: &dyn TileSource, id: &DeviceId) -> Option<bool> {
+    tiles
+        .capabilities(id)
+        .and_then(|caps| caps.playback)
+        .and_then(|playback| playback.sd_card)
+}
+
+/// The title and detail of the empty day: a camera with no card says so instead of
+/// suggesting a recording is missing.
+fn empty_texts(sd_card: Option<bool>) -> (&'static str, Option<&'static str>) {
+    if sd_card == Some(false) {
+        (i18n::playback_no_card_title(), None)
+    } else {
+        (
+            i18n::playback_empty_title(),
+            Some(i18n::playback_empty_detail()),
+        )
     }
 }
 
@@ -699,6 +723,7 @@ fn header(
         pb,
         today_local().0,
         tiles.playback_via_cloud(&pb.device),
+        sd_card_of(tiles, &pb.device),
     );
     playback_header::show(ui, rect, &input)
         .into_iter()
@@ -843,14 +868,15 @@ fn video_status(
             ));
         }
         PlaybackStatus::Ready if pb.segments.is_empty() => {
+            let (title, detail) = empty_texts(sd_card_of(tiles, &pb.device));
             msgs.extend(state_card(
                 ui,
                 rect,
                 CardSpec {
                     icon: Some((Icon::Playback, color::TEXT_FAINT)),
                     busy: None,
-                    title: i18n::playback_empty_title(),
-                    detail: Some(i18n::playback_empty_detail()),
+                    title,
+                    detail,
                     dim: false,
                     actions: Vec::new(),
                 },
@@ -2276,15 +2302,85 @@ mod tests {
     fn header_input_shows_sd_and_the_days_cloud_recordings() {
         use playback_header::Source;
         let mut p = pb(vec![(10, 20)], vec![]);
-        let i = header_input("Gate", &p, (2026, 12, 1), false);
+        let i = header_input("Gate", &p, (2026, 12, 1), false, None);
         assert_eq!((i.camera, i.day, i.today), ("Gate", p.day, (2026, 12, 1)));
         assert_eq!(i.source, Source::Sd);
         assert!(i.sd && !i.cloud);
         assert_eq!(i.sd_hint, None);
         p.cloud_segments = vec![(30, 40)];
-        let i = header_input("Gate", &p, (2026, 12, 1), true);
+        let i = header_input("Gate", &p, (2026, 12, 1), true, None);
         assert!(i.cloud);
         assert_eq!(i.sd_hint, Some(i18n::playback_via_cloud_badge()));
+    }
+
+    #[test]
+    fn sd_chip_disabled_when_camera_has_no_card() {
+        let p = pb(vec![], vec![(30, 40)]);
+        let i = header_input("Gate", &p, (2026, 12, 1), false, Some(false));
+        assert!(!i.sd);
+        assert_eq!(i.sd_card, Some(false));
+        assert!(i.cloud);
+    }
+
+    #[test]
+    fn sd_chip_enabled_when_unknown() {
+        let p = pb(vec![], vec![]);
+        for sd_card in [None, Some(true)] {
+            let i = header_input("Gate", &p, (2026, 12, 1), false, sd_card);
+            assert!(i.sd, "{sd_card:?}");
+            assert_eq!(i.sd_card, sd_card);
+        }
+    }
+
+    #[test]
+    fn empty_state_says_no_sd_card_when_card_is_known_absent() {
+        assert_eq!(
+            empty_texts(Some(false)),
+            (i18n::playback_no_card_title(), None)
+        );
+        for sd_card in [None, Some(true)] {
+            assert_eq!(
+                empty_texts(sd_card),
+                (
+                    i18n::playback_empty_title(),
+                    Some(i18n::playback_empty_detail())
+                )
+            );
+        }
+        assert_ne!(i18n::playback_no_card_title(), i18n::playback_empty_title());
+    }
+
+    #[test]
+    fn the_card_state_comes_from_the_camera_capabilities() {
+        struct Caps(Option<camdeck_core::caps::Capabilities>);
+        impl TileSource for Caps {
+            fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
+                None
+            }
+            fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+                None
+            }
+            fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+            fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+            fn capabilities(&self, _id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
+                self.0.clone()
+            }
+        }
+        let with_card = |sd_card: Option<bool>| {
+            Caps(Some(camdeck_core::caps::Capabilities {
+                playback: Some(camdeck_core::caps::PlaybackCaps {
+                    sd: true,
+                    cloud: false,
+                    sd_card,
+                }),
+                ..camdeck_core::caps::Capabilities::default()
+            }))
+        };
+        let id = DeviceId::new("cam");
+        assert_eq!(sd_card_of(&with_card(Some(false)), &id), Some(false));
+        assert_eq!(sd_card_of(&with_card(Some(true)), &id), Some(true));
+        assert_eq!(sd_card_of(&with_card(None), &id), None);
+        assert_eq!(sd_card_of(&Caps(None), &id), None);
     }
 
     #[test]

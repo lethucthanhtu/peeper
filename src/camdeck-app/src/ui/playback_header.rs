@@ -44,8 +44,10 @@ pub struct HeaderInput<'a> {
     pub today: (i32, u8, u8),
     /// The selected source.
     pub source: Source,
-    /// The SD card has recordings to play.
+    /// The SD source can be picked: false when the camera is known to have no card.
     pub sd: bool,
+    /// What the camera reports about its card: present, absent, or unknown.
+    pub sd_card: Option<bool>,
     /// The cloud has recordings to play (a cloud plan, or a matching cloud device).
     pub cloud: bool,
     /// Hover text for the SD chip, such as how the card is reached.
@@ -276,8 +278,9 @@ fn source_chips(ui: &mut egui::Ui, input: &HeaderInput<'_>, actions: &mut Vec<He
         (Source::Sd, i18n::pb_source_sd(), input.sd),
     ] {
         let selected = input.source == source;
-        let mut resp = chip(ui, label, selected, available);
+        let mut resp = chip(ui, label, selected, available, missing_hint(input, source));
         if source == Source::Sd
+            && available
             && let Some(hint) = input.sd_hint
         {
             resp = resp.on_hover_text(hint);
@@ -288,8 +291,24 @@ fn source_chips(ui: &mut egui::Ui, input: &HeaderInput<'_>, actions: &mut Vec<He
     }
 }
 
+/// The hover text of a disabled source chip: a camera with no card says so; otherwise the
+/// source simply has no recordings.
+fn missing_hint(input: &HeaderInput<'_>, source: Source) -> &'static str {
+    if source == Source::Sd && input.sd_card == Some(false) {
+        i18n::pb_source_no_card()
+    } else {
+        i18n::pb_source_missing()
+    }
+}
+
 /// Mockup `.chip` / `.chip.on`: a 26-point pill; the selected one sits on the soft accent.
-fn chip(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::Response {
+fn chip(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+    missing: &str,
+) -> egui::Response {
     let p = theme::palette();
     let fg = if !enabled {
         p.text_faint
@@ -344,7 +363,7 @@ fn chip(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::
     if enabled {
         resp
     } else {
-        resp.on_hover_text(i18n::pb_source_missing())
+        resp.on_hover_text(missing)
     }
 }
 
@@ -363,6 +382,7 @@ mod tests {
             today: TODAY,
             source,
             sd,
+            sd_card: None,
             cloud,
             sd_hint: None,
         }
@@ -554,6 +574,31 @@ mod tests {
         let cloud_on = input(TODAY, Source::Cloud, false, true);
         let (a, _) = render(&cloud_on, 1280.0, Some(&sd_label()));
         assert!(a.is_empty(), "{a:?}");
+    }
+
+    #[test]
+    fn disabled_sd_chip_shows_no_card_hint() {
+        let mut no_card = input(TODAY, Source::Cloud, false, true);
+        no_card.sd_card = Some(false);
+        assert_eq!(
+            missing_hint(&no_card, Source::Sd),
+            i18n::pb_source_no_card()
+        );
+        assert_eq!(
+            missing_hint(&no_card, Source::Cloud),
+            i18n::pb_source_missing()
+        );
+        let (_, nodes) = render(&no_card, 1280.0, None);
+        assert!(!node(&nodes, &sd_label()).2);
+        let (a, _) = render(&no_card, 1280.0, Some(&sd_label()));
+        assert!(a.is_empty(), "{a:?}");
+
+        let empty_day = input(TODAY, Source::Cloud, false, true);
+        assert_eq!(
+            missing_hint(&empty_day, Source::Sd),
+            i18n::pb_source_missing()
+        );
+        assert_ne!(i18n::pb_source_no_card(), i18n::pb_source_missing());
     }
 
     #[test]
