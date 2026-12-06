@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Add camera** is now the one way to add cameras. The separate **Import** buttons in the camera list and on the empty grid are gone; importing an EZVIZ Studio profile is the **Import from EZVIZ Studio** method inside **Add camera**. The first-start import offer is unchanged.
+- The title bar no longer has a search box. It only opened the camera list; `Ctrl+K` still opens the list and puts the cursor in its search field.
+
+### Fixed
+- Keyboard shortcuts keep working while a tile's menu is open.
+- The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
+
 ## [0.5.9] - 2026-12-06
 
 ### Added

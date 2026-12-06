@@ -43,12 +43,12 @@ switch to English under [Settings](#settings).
    [release.md](release.md).
 2. The first window is empty and says **No cameras yet**: "Add a LAN camera, import from
    EZVIZ Studio, or sign in to view cloud cameras."
-3. Pick one of the three ways to add cameras:
+3. Pick one of the ways to add cameras:
    - **Add camera** for a camera on your network (RTSP/ONVIF). See
-     [Add a LAN camera](#add-a-lan-camera).
+     [Add a LAN camera](#add-a-lan-camera). To bring over cameras from an existing EZVIZ
+     Studio profile, choose **Import from EZVIZ Studio** inside **Add camera**.
    - **Accounts & bridges** to sign in to EZVIZ or Imou and list the cameras of your account.
      See [Sign in to a cloud account](#sign-in-to-a-cloud-account).
-   - **Import** to bring over cameras from an existing EZVIZ Studio profile.
 
 The toolbar also holds **Cameras** (toggle the camera list), **Settings** and the
 notification bell.
@@ -62,7 +62,7 @@ Dahua cameras with LAN RTSP enabled.
    - **Scan my network** (recommended default) discovers ONVIF/WS-Discovery cameras on your Wi-Fi/LAN.
    - **Enter manually** lets you type an IP address or RTSP details directly.
    - **Through a vendor bridge** opens **Accounts & bridges** for cloud-only cameras.
-   - **Import from file** opens the EZVIZ Studio profile importer.
+   - **Import from EZVIZ Studio** opens the EZVIZ Studio profile importer.
 2. Click **Continue** to move to **Connect**:
    - With **Scan my network**, Peeper scans automatically (**Rescan** runs it again) and lists
      discovered cameras as selectable rows. Pick one to pre-fill the host, ONVIF port, brand and
@@ -185,8 +185,8 @@ A crashing bridge never takes the app down. Other cameras keep playing.
 
 ## Import from EZVIZ Studio
 
-On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. You can
-also open **Import** from the toolbar.
+On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. Later,
+click **Add camera** and choose **Import from EZVIZ Studio**.
 
 1. The dialog is titled **Import from EZVIZ Studio**. Its helper text reads "Check IPs, then
    click Import. Passwords come later."
@@ -576,7 +576,8 @@ Settings under **Gamepad**:
 ## Keyboard shortcuts
 
 Peeper has keys for the main window. They pause while you type in a text field (such as the
-camera search) and while a dialog is open. Camera keys act on the fullscreen camera, or else on
+camera search) and while a dialog is open. They keep working while a small menu, such as a
+tile's menu, is open. Camera keys act on the fullscreen camera, or else on
 the selected tile.
 
 | Group | Action | Default key |
