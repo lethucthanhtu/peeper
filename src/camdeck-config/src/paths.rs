@@ -100,16 +100,22 @@ impl DataDir {
 }
 
 /// `p` with doubled folder separators collapsed to one (`E:\\a\\b` becomes `E:\a\b`). A leading
-/// `\\` (a network share or a `\\?\` path) is kept.
+/// pair of separators (a network share `\\nas`, `//nas`, or a `\\?\` path) is kept exactly as
+/// written; any further separators straight after it are dropped (`\\\\nas` becomes `\\nas`).
+/// Each kept separator keeps its own kind; `\` and `/` are not converted.
 pub fn collapse_separators(p: &Path) -> PathBuf {
     let Some(s) = p.to_str() else {
         return p.to_path_buf();
     };
     let sep = |c: char| c == '\\' || c == '/';
-    let lead = if s.starts_with(r"\\") { 2 } else { 0 };
+    let mut chars = s.chars();
+    let lead = match (chars.next(), chars.next()) {
+        (Some(a), Some(b)) if sep(a) && sep(b) => 2,
+        _ => 0,
+    };
     let mut out = String::with_capacity(s.len());
     out.push_str(&s[..lead]);
-    let mut prev_sep = false;
+    let mut prev_sep = lead > 0;
     for c in s[lead..].chars() {
         if sep(c) && prev_sep {
             continue;
@@ -153,6 +159,16 @@ mod tests {
             std::ffi::OsString::from(r"\\?\E:\x"),
             "verbatim kept"
         );
+    }
+
+    #[test]
+    fn collapse_separators_keeps_a_share_prefix_and_collapses_after_it() {
+        let c = |s: &str| collapse_separators(Path::new(s)).into_os_string();
+        let s = |s: &str| std::ffi::OsString::from(s);
+        assert_eq!(c(r"\\\\nas\\share"), s(r"\\nas\share"), "escaped share");
+        assert_eq!(c("//nas//share"), s("//nas/share"), "forward-slash share");
+        assert_eq!(c(""), s(""), "empty");
+        assert_eq!(c(r"E:\/Media/\x"), s(r"E:\Media/x"), "mixed separators");
     }
 
     #[test]
