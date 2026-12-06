@@ -215,6 +215,7 @@ pub struct Outcome {
     pub detections: Vec<Detection>,
     /// A small copy of the analysed frame for the toast, only when something was found.
     pub preview: Option<crate::notify_toast::Preview>,
+    pub scene_jump: bool,
 }
 
 /// Counters for the status line and the CPU measurement.
@@ -431,15 +432,15 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             stride: job.frame.stride as usize,
             data: &job.frame.data,
         };
-        let detections = match job.mode {
-            DetectMode::Off => Vec::new(),
+        let (detections, scene_jump) = match job.mode {
+            DetectMode::Off => (Vec::new(), false),
             DetectMode::Motion => {
                 let (m, last) = motion.entry(job.id.clone()).or_default();
                 if job.scope.fresh || job.at - *last > MOTION_STALE {
                     m.reset();
                 }
                 *last = job.at;
-                m.detect_in(&frame, job.sensitivity, job.scope.area.as_deref())
+                m.detect_in_with_scene_jump(&frame, job.sensitivity, job.scope.area.as_deref())
             }
             DetectMode::Objects => {
                 if model.is_none()
@@ -470,16 +471,16 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                             if let Some(area) = &job.scope.area {
                                 d.retain(|det| det.rect.in_area(area));
                             }
-                            d
+                            (d, false)
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "detection failed; model disabled");
                             *lock(&shared.model) = ModelState::Unavailable(LoadError::Failed(e));
                             model = None;
-                            Vec::new()
+                            (Vec::new(), false)
                         }
                     },
-                    None => Vec::new(),
+                    None => (Vec::new(), false),
                 }
             }
         };
@@ -507,6 +508,7 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             mode,
             detections,
             preview,
+            scene_jump,
         });
         drop(out);
         shared.analysed.fetch_add(1, Ordering::Relaxed);

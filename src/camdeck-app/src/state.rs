@@ -480,6 +480,8 @@ pub enum Msg {
     Retry(DeviceId),
     EphemeralSecret(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
+    PtzObserved(DeviceId, PtzObservation),
+    SceneJumped(DeviceId),
     Snapshot(DeviceId),
     /// Starts or stops recording a live tile.
     ToggleRecord(DeviceId),
@@ -750,6 +752,13 @@ pub enum Msg {
     ),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PtzObservation {
+    Preset(PresetId),
+    Elsewhere,
+    Unknown,
+}
+
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
 #[derive(Debug)]
 pub enum Effect {
@@ -991,6 +1000,7 @@ pub struct AppState {
     pub active_preset: HashMap<DeviceId, PresetId>,
     /// How many times each camera was moved; detection lets the picture settle after a change.
     pub ptz_moves: HashMap<DeviceId, u64>,
+    ptz_activity: HashMap<DeviceId, Instant>,
     /// The camera's `ptz_moves` when its scheduled goto was sent: a late "reached" counts only
     /// when no other move came in between.
     pending_scheduled: HashMap<DeviceId, u64>,
@@ -1058,6 +1068,7 @@ impl AppState {
             presets: HashMap::new(),
             active_preset: HashMap::new(),
             ptz_moves: HashMap::new(),
+            ptz_activity: HashMap::new(),
             pending_scheduled: HashMap::new(),
             playback: None,
             recordings: HashMap::new(),
@@ -1988,6 +1999,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_)
             ) {
                 state.preset_scheduler.note_manual(&id);
+                state.ptz_activity.insert(id.clone(), Instant::now());
             }
             match &cmd {
                 PtzCmd::Goto(p) => state.note_move(&id, Some(p.clone())),
@@ -1997,6 +2009,30 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let mut fx = area_sync_schedule(state, &id);
             fx.push(Effect::Ptz(id, cmd));
             fx
+        }
+        Msg::PtzObserved(id, observed) => {
+            match observed {
+                PtzObservation::Preset(preset)
+                    if state.active_preset.get(&id) != Some(&preset) =>
+                {
+                    state.note_move(&id, Some(preset));
+                }
+                PtzObservation::Elsewhere if state.active_preset.contains_key(&id) => {
+                    state.note_move(&id, None);
+                }
+                PtzObservation::Preset(_) | PtzObservation::Elsewhere | PtzObservation::Unknown => {}
+            }
+            Vec::new()
+        }
+        Msg::SceneJumped(id) => {
+            let recent_move = state
+                .ptz_activity
+                .get(&id)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+            if !recent_move {
+                state.note_move(&id, None);
+            }
+            Vec::new()
         }
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
@@ -5624,6 +5660,71 @@ mod tests {
             Msg::Ptz(id.clone(), PtzCmd::Point { x: 0.2, y: 0.3 }),
         );
         assert_eq!(st.detect_view(&id).area, None);
+    }
+
+    #[test]
+    fn stable_position_observation_switches_the_active_area_only_on_change() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        set_area(&mut st, &id, &p1);
+        set_area(&mut st, &id, &p2);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let before = st.detect_view(&id).moves;
+
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p1.clone())),
+        );
+        assert_eq!(st.detect_view(&id).moves, before);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p2.clone())),
+        );
+        assert_eq!(st.active_preset.get(&id), Some(&p2));
+        assert_eq!(st.detect_view(&id).area.as_deref(), Some(&left_half()));
+        assert_eq!(st.detect_view(&id).moves, before + 1);
+    }
+
+    #[test]
+    fn elsewhere_clears_the_mask_and_unknown_observation_changes_nothing() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let before = st.detect_view(&id).moves;
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Unknown),
+        );
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert_eq!(st.detect_view(&id).moves, before);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Elsewhere),
+        );
+        assert!(!st.active_preset.contains_key(&id));
+        assert_eq!(st.detect_view(&id).area, None);
+        assert_eq!(st.detect_view(&id).moves, before + 1);
+    }
+
+    #[test]
+    fn scene_jump_clears_stale_preset_but_not_after_a_recent_own_move() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let before = st.detect_view(&id).moves;
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert_eq!(st.detect_view(&id).moves, before);
+
+        st.ptz_activity.remove(&id);
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert!(!st.active_preset.contains_key(&id));
+        assert_eq!(st.detect_view(&id).moves, before + 1);
     }
 
     /// Regression: a manual goto that failed left its preset active, so the preset's area was

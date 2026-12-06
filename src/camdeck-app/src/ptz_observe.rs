@@ -53,6 +53,32 @@ impl PositionObservation {
     }
 }
 
+/// Computes the matching tolerance for a preset from its nearest other preset.
+/// Distances use only scene axes present in both positions; zoom does not identify a scene.
+pub fn preset_tolerance(target: PtzPosition, others: &[PtzPosition]) -> f64 {
+    let nearest = others
+        .iter()
+        .filter_map(|other| scene_distance(target, *other))
+        .filter(|distance| *distance > 0.0)
+        .reduce(f64::min);
+    nearest.map_or(0.02, |distance| 0.02_f64.min(0.35 * distance))
+}
+
+fn scene_distance(left: PtzPosition, right: PtzPosition) -> Option<f64> {
+    let mut squared = 0.0;
+    let mut count = 0;
+    for (left, right) in [(left.pan, right.pan), (left.tilt, right.tilt)] {
+        if let (Some(left), Some(right)) = (left, right) {
+            if !left.is_finite() || !right.is_finite() {
+                return None;
+            }
+            squared += (left - right).powi(2);
+            count += 1;
+        }
+    }
+    (count > 0).then(|| squared.sqrt())
+}
+
 /// Returns the id of the only preset whose saved position matches within `tolerance`.
 /// Returns `None` when nothing matches or several presets do, so a preset is never guessed.
 pub fn matching_preset<'a>(
@@ -63,6 +89,28 @@ pub fn matching_preset<'a>(
     let mut found = None;
     for (id, position) in presets {
         if observed.matches(*position, tolerance) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(id.as_str());
+        }
+    }
+    found
+}
+
+/// Matches with a candidate-specific tolerance that narrows near another preset.
+pub fn matching_preset_nearest<'a>(
+    observed: PtzPosition,
+    presets: &'a [(String, PtzPosition)],
+) -> Option<&'a str> {
+    let mut found = None;
+    for (index, (id, position)) in presets.iter().enumerate() {
+        let others: Vec<_> = presets
+            .iter()
+            .enumerate()
+            .filter_map(|(other_index, (_, other))| (other_index != index).then_some(*other))
+            .collect();
+        if observed.matches(*position, preset_tolerance(*position, &others)) {
             if found.is_some() {
                 return None;
             }
@@ -134,5 +182,30 @@ mod tests {
         assert!(!observation.probe_due(Duration::from_secs(11), Duration::from_secs(2)));
         assert!(observation.probe_due(Duration::from_secs(12), Duration::from_secs(2)));
         assert!(!observation.probe_due(Duration::from_secs(9), Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn tolerance_shrinks_to_keep_nearby_presets_distinct() {
+        let target = PtzPosition::new(Some(0.0), Some(0.0), None);
+        let far = PtzPosition::new(Some(0.5), Some(0.0), None);
+        let near = PtzPosition::new(Some(0.04), Some(0.0), None);
+        assert_eq!(preset_tolerance(target, &[far]), 0.02);
+        assert!((preset_tolerance(target, &[near]) - 0.014).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn nearest_tolerance_does_not_alias_close_presets() {
+        let presets = vec![
+            ("a".to_owned(), PtzPosition::new(Some(0.0), Some(0.0), None)),
+            ("b".to_owned(), PtzPosition::new(Some(0.04), Some(0.0), None)),
+        ];
+        assert_eq!(
+            matching_preset_nearest(PtzPosition::new(Some(0.0), Some(0.0), None), &presets),
+            Some("a")
+        );
+        assert_eq!(
+            matching_preset_nearest(PtzPosition::new(Some(0.02), Some(0.0), None), &presets),
+            None
+        );
     }
 }
