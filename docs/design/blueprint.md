@@ -87,6 +87,7 @@ Add `space::XXS = 2`, `space::S6 = 6`, `space::S10 = 10`, `space::S14 = 14`, `sp
 | Tile caption bar | 30 | `TILE_BAR_H` |
 | Tile hover action bar | 8 in from the tile top and right, pill radius 10 (inside the tile radius 12) | `tile::ACTIONS_INSET`, `ACTIONS_RADIUS` |
 | Menu minimum width | 180 | `MENU_MIN_W` |
+| Menu action row | full width, 32 tall, 16 icon 8 in from the left, label 8 after it; no frame, `bg_hover` fill on hover or focus (radius 6), focus ring; groups split by a separator with 8 above and below | `MENU_ITEM_H`, `MENU_ICON`, `menu::action`, `menu::separator` |
 
 ### 1.3 Egui style values to set in `apply_palette`
 

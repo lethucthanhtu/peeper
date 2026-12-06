@@ -2,13 +2,14 @@
 //!
 //! The "More" menu of a tile (and any entry added to it later) goes through [`anchored`], so
 //! it has the same width on every tile, never outgrows the window, scrolls when the window is
-//! short, and closes on Escape or an outside click. [`heading`] and [`segmented`] are the
-//! shared building blocks of its sections.
+//! short, and closes on Escape or an outside click. [`heading`], [`segmented`], [`action`]
+//! and [`separator`] are the shared building blocks of its sections.
 
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 
+use super::icons::{self, Icon};
 use super::modal;
-use super::theme::{self, radius, space, text};
+use super::theme::{self, radius, size, space, text};
 
 /// Preferred content width of a tile menu, in points.
 pub const WIDTH: f32 = 264.0;
@@ -102,10 +103,63 @@ pub fn item(ui: &mut egui::Ui, label: &str) -> egui::Response {
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(radius::MD))
         .truncate()
-        .min_size(egui::vec2(ui.available_width(), 28.0));
+        .min_size(egui::vec2(ui.available_width(), size::BUTTON_H_SM));
     let resp = ui.add(btn).on_hover_text(label);
     theme::paint_focus_ring(ui, &resp, radius::MD);
     resp
+}
+
+/// One action row of a menu: a leading icon and a label, full width and
+/// [`size::MENU_ITEM_H`] tall, with no frame. Hover and press fill the whole row; keyboard
+/// focus draws the focus ring. A long label is cut with an ellipsis.
+pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+    let p = theme::palette();
+    let enabled = ui.is_enabled();
+    let w = ui.available_width();
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(w, size::MENU_ITEM_H), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, label));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if enabled && (resp.hovered() || resp.has_focus()) {
+            let fill = if resp.is_pointer_button_down_on() {
+                p.bg_active
+            } else {
+                p.bg_hover
+            };
+            painter.rect_filled(rect, CornerRadius::same(radius::MD), fill);
+        }
+        let (fg, icon_fg) = if enabled {
+            (p.text, p.text_muted)
+        } else {
+            (p.text_muted, p.text_muted)
+        };
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(
+                rect.left() + space::SM + size::MENU_ICON / 2.0,
+                rect.center().y,
+            ),
+            egui::Vec2::splat(size::MENU_ICON),
+        );
+        icons::paint(painter, icon_rect, icon, icon_fg);
+        let text_left = icon_rect.right() + space::SM;
+        let galley = egui::WidgetText::from(RichText::new(label).size(text::BODY).color(fg))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                (rect.right() - space::SM - text_left).max(0.0),
+                egui::TextStyle::Body,
+            );
+        let pos = egui::pos2(text_left, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, fg);
+    }
+    theme::paint_focus_ring(ui, &resp, radius::MD);
+    resp
+}
+
+/// The line between two groups of a menu, with the same space above and below.
+pub fn separator(ui: &mut egui::Ui) {
+    ui.add(egui::Separator::default().spacing(space::SM));
 }
 
 /// A small muted section title.

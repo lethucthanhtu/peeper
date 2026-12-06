@@ -775,6 +775,10 @@ pub mod size {
     pub const TILE_GAP: f32 = 6.0;
     /// Minimum width of a popup menu (tile assignment, tile overflow).
     pub const MENU_MIN_W: f32 = 180.0;
+    /// One action row of a popup menu (icon + label); above the 24 px minimum target.
+    pub const MENU_ITEM_H: f32 = 32.0;
+    /// The leading icon of a menu action row.
+    pub const MENU_ICON: f32 = 16.0;
 }
 
 /// Visual role of a button across dialogs and panels.

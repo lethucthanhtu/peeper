@@ -180,7 +180,7 @@ pub fn show_sized(
         let mut first = true;
         let mut next = |ui: &mut egui::Ui| {
             if !first {
-                ui.separator();
+                super::menu::separator(ui);
             }
             first = false;
         };
@@ -222,18 +222,16 @@ pub fn show_sized(
         }
         if menu.preset_schedule {
             next(ui);
-            let kind = theme::ButtonKind::Secondary;
             let label = i18n::t(i18n::Key::PresetScheduleTitle);
-            if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
+            if super::menu::action(ui, Icon::Calendar, label).clicked() {
                 out.push(Msg::OpenPresetSchedule(id.clone()));
                 ui.close();
             }
         }
         if menu.device {
             next(ui);
-            let kind = theme::ButtonKind::Secondary;
             let label = i18n::t(i18n::Key::DeviceSheet);
-            if theme::add_kind(ui, kind, theme::button(kind, label), true).clicked() {
+            if super::menu::action(ui, Icon::Camera, label).clicked() {
                 out.push(Msg::Maint(crate::maintenance::MaintMsg::Open(id.clone())));
                 ui.close();
             }

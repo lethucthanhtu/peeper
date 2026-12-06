@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Eco button in the toolbar is green while Eco mode is on, instead of the app colour.
 - The icon in a notice now lines up with the middle of its message, for one-line and two-line messages.
 - The buttons that appear when you point at a camera tile now sit a little in from its corner, instead of touching the rounded edge.
+- In a camera's More menu, Preset schedule and Device are now plain menu rows with an icon, instead of boxed buttons that looked like text fields. The whole row lights up when you point at it, and the groups have the same space around each divider.
 
 ## [0.5.5] - 2026-12-06
 

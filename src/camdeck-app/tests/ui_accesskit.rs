@@ -626,3 +626,63 @@ fn detection_area_editor_shows_the_whole_grid_above_the_footer() {
         );
     }
 }
+
+#[test]
+fn tile_more_menu_actions_are_full_width_menu_rows() {
+    use camdeck_app::ui::audio::{self, MoreMenu, TileAudio};
+    use camdeck_app::ui::{menu, theme::size};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let more = MoreMenu {
+        device: true,
+        preset_schedule: true,
+        ..MoreMenu::audio(TileAudio::None)
+    };
+
+    let mut open = false;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(820.0, 520.0))
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| {
+            let (_, now) = audio::show_sized(ui, &state, &id, &more, size::ICON_BUTTON, open);
+            open = now;
+        });
+    harness.run();
+    harness.get_by_label(i18n::tile_more()).click();
+    harness.run();
+
+    assert_eq!(
+        harness.query_all_by_role(Role::TextInput).count(),
+        0,
+        "no menu row is a text field"
+    );
+    let row = |label: &str| {
+        let node = harness
+            .query_by_role_and_label(Role::MenuItem, label)
+            .or_else(|| harness.query_by_role_and_label(Role::Button, label))
+            .unwrap_or_else(|| panic!("menu row {label:?} is a menu item or button"));
+        node.rect()
+    };
+    let schedule = row(i18n::t(Key::PresetScheduleTitle));
+    let device = row(i18n::t(Key::DeviceSheet));
+    for r in [schedule, device] {
+        assert!(
+            r.width() >= menu::WIDTH - 0.5,
+            "a menu row fills the menu width: {r:?}"
+        );
+        assert!(
+            (r.height() - size::MENU_ITEM_H).abs() < 0.5,
+            "a menu row has the menu row height: {r:?}"
+        );
+    }
+    assert!(
+        schedule.intersect(device).area() <= 0.0 || schedule.bottom() <= device.top(),
+        "menu rows do not overlap: {schedule:?} {device:?}"
+    );
+    assert!(
+        (schedule.left() - device.left()).abs() < 0.5,
+        "rows share one left edge"
+    );
+}
