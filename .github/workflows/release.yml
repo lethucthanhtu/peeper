@@ -201,26 +201,27 @@ jobs:
         run: |
           set -euo pipefail
           mkdir release-assets
-          only_file() {
-            local dir="$1" glob="$2" n
-            n="$(find "$dir" -maxdepth 1 -type f -name "$glob" | wc -l)"
-            test "$n" -eq 1 || { echo "::error::expected one $glob in $dir, found $n"; exit 1; }
-            find "$dir" -maxdepth 1 -type f -name "$glob"
-          }
+          # add <dir> <glob> <asset name>: copies the one file in <dir> matching <glob> and writes its
+          # .sha256. It runs in this shell, never inside $(...), so its ::error:: and exit stop the step.
           add() {
-            local src="$1" name="$2"
-            cp "$src" "release-assets/$name"
+            local dir="$1" glob="$2" name="$3" files
+            mapfile -t files < <(find "$dir" -maxdepth 1 -type f -name "$glob")
+            if [ "${#files[@]}" -ne 1 ]; then
+              echo "::error::expected one $glob in $dir, found ${#files[@]}"
+              exit 1
+            fi
+            cp "${files[0]}" "release-assets/$name"
             (cd release-assets && printf '%s  %s\n' "$(sha256sum "$name" | cut -d' ' -f1)" "$name" > "$name.sha256")
           }
           cp "artifacts/peeper-release-assets/Peeper-${VERSION}-x64.msi" \
              "artifacts/peeper-release-assets/Peeper-${VERSION}-x64.msi.sha256" release-assets/
-          add "$(only_file artifacts/peeper-android-debug '*.apk')" "Peeper-${VERSION}-android-debug.apk"
+          add artifacts/peeper-android-debug '*.apk' "Peeper-${VERSION}-android-debug.apk"
           if [ -d artifacts/peeper-android-release ]; then
-            add "$(only_file artifacts/peeper-android-release '*.apk')" "Peeper-${VERSION}-android.apk"
+            add artifacts/peeper-android-release '*.apk' "Peeper-${VERSION}-android.apk"
           else
             echo "::notice title=No signed APK::mobile.yml did not build a signed release APK, so only the debug APK is published."
           fi
-          add "$(only_file artifacts/peeper-ios-unsigned '*.ipa')" "Peeper-${VERSION}-ios-unsigned.ipa"
+          add artifacts/peeper-ios-unsigned '*.ipa' "Peeper-${VERSION}-ios-unsigned.ipa"
           ls -l release-assets
 
       - name: Verify the assets
