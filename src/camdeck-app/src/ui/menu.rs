@@ -496,7 +496,7 @@ mod tests {
     fn menu_layout() -> (egui::Rect, Vec<egui::Rect>) {
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        let id = egui::Id::new("test.menu.layout");
+        let id = egui::Id::unique("test.menu.layout");
         egui::Popup::open_id(&ctx, id);
         let rows = std::cell::RefCell::new(Vec::new());
         for _ in 0..4 {
@@ -532,7 +532,7 @@ mod tests {
         // after that frame overflows into a scroll bar, which narrows every row below it.
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        let id = egui::Id::new("test.menu.segmented");
+        let id = egui::Id::unique("test.menu.segmented");
         egui::Popup::open_id(&ctx, id);
         let mut rows = Vec::new();
         for _ in 0..4 {

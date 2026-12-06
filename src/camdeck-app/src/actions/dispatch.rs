@@ -422,7 +422,7 @@ mod tests {
         fn step(&self, st: &AppState, events: Vec<egui::Event>, text: Option<&RefCell<String>>) {
             let mut run = |ui: &mut egui::Ui| {
                 if self.popup.get() {
-                    egui::Popup::open_id(ui.ctx(), egui::Id::new("rig menu"));
+                    egui::Popup::open_id(ui.ctx(), egui::Id::unique("rig menu"));
                 }
                 if let Some(t) = text {
                     let r = ui.text_edit_singleline(&mut *t.borrow_mut());
