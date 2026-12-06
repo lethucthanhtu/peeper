@@ -334,6 +334,7 @@ define_keys! {
     PlaybackUnsupportedDetail,
     PlaybackEmptyTitle,
     PlaybackEmptyDetail,
+    PlaybackNoCardTitle,
     PlaybackFailedTitle,
     PlaybackPickSegment,
     PlaybackPlayLatest,
@@ -953,6 +954,7 @@ define_keys! {
     PbSourceSd,
     PbSourceCloud,
     PbSourceMissing,
+    PbSourceNoCard,
     // Hearth panels & dialogs (notifications, lightbox, settings, add camera, about)
     NotifFilterAll,
     NotifFilterPeople,
@@ -1934,6 +1936,16 @@ pub fn playback_unsupported_title() -> &'static str {
 
 pub fn playback_unsupported_detail() -> &'static str {
     t(Key::PlaybackUnsupportedDetail)
+}
+
+/// Tooltip on the disabled SD chip when the camera has no card.
+pub fn pb_source_no_card() -> &'static str {
+    t(Key::PbSourceNoCard)
+}
+
+/// Empty-state title when the camera is known to have no SD card.
+pub fn playback_no_card_title() -> &'static str {
+    t(Key::PlaybackNoCardTitle)
 }
 
 pub fn playback_empty_title() -> &'static str {

@@ -333,7 +333,8 @@ Playback shows recordings stored on a camera's SD card. It needs a cloud-connect
 whose bridge reports the playback capability.
 
 > LAN cameras do not support playback yet. Sign in to a cloud account to view SD card
-> recordings. Cloud recordings can't play in Peeper yet.
+> recordings. Cloud recordings can't play in Peeper yet. If the camera has no SD card, the
+> **SD card** source is disabled with the hint "No SD card".
 
 1. Click **Playback** on a tile. A badge shows the source: **SD card** or **SD card · Cloud**.
 2. Pick the day with **Previous day**, **Next day** or **Today**. Click **Reload recordings**
@@ -927,8 +928,11 @@ email code again.
 
 ### No picture or no recordings in Playback
 
-Playback needs a cloud-connected camera with an SD card. LAN cameras do not support it yet,
-and cloud recordings cannot play in Peeper yet.
+Playback needs a cloud-connected camera with an SD card. When Peeper knows the camera has no
+card, the **SD card** source is greyed with "No SD card" and the empty view says so. Peeper checks
+again each time you open Playback (at most every 30 seconds), so after you insert a card, close and
+reopen Playback. LAN cameras do
+not support it yet, and cloud recordings cannot play in Peeper yet.
 
 ### Peeper will not start
 

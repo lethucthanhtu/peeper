@@ -302,6 +302,7 @@ pub struct AudioCaps {
 pub struct PlaybackCaps {
     pub sd: bool,
     pub cloud: bool,
+    pub sd_card: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

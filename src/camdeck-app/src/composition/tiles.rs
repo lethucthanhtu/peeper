@@ -346,6 +346,8 @@ pub struct Tiles {
     pub(super) bridge_names: HashMap<String, String>,
     /// The last [`crate::names::NameBook`] sent and when it was built.
     names: (crate::names::NameBook, Option<Instant>),
+    /// When each device's card state was last re-read for the playback view.
+    pub(super) card_refreshes: super::maintenance::CardRefreshes,
 }
 
 /// The view of a tile that cannot play because FFmpeg is missing.
@@ -360,6 +362,15 @@ pub fn ffmpeg_missing_view() -> TileView {
 }
 
 impl Tiles {
+    /// The cloud device whose serial matches the LAN camera `id` and that lists playback.
+    fn matched_cloud_playback(&self, id: &DeviceId) -> Option<Arc<dyn Device>> {
+        self.serial(id)
+            .and_then(|serial| {
+                match_cloud_playback_by_serial(&serial, &self.cloud.playback_candidates())
+            })
+            .and_then(|cloud_id| self.cloud.find(&cloud_id))
+    }
+
     /// What every running device reports about itself, for the display names.
     pub fn name_book(&self) -> crate::names::NameBook {
         use crate::names::VendorInfo;
@@ -693,6 +704,15 @@ impl TileSource for Tiles {
         if lock(&self.talk_probes).get(id).copied().unwrap_or(false) {
             caps.audio.get_or_insert_default().talk = true;
         }
+        let cloud_card = (!id.is_bridge())
+            .then(|| self.matched_cloud_playback(id))
+            .flatten()
+            .and_then(|cloud| cloud.capabilities().playback)
+            .and_then(|cloud| cloud.sd_card);
+        if cloud_card.is_some() {
+            let playback = caps.playback.get_or_insert_default();
+            playback.sd_card = playback.sd_card.or(cloud_card);
+        }
         Some(caps)
     }
 
@@ -789,9 +809,8 @@ impl TileSource for Tiles {
     fn playback_via_cloud(&self, id: &DeviceId) -> bool {
         !id.is_bridge()
             && self
-                .serial(id)
-                .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
-                .is_some()
+                .matched_cloud_playback(id)
+                .is_some_and(|dev| cloud_plays_back(&dev.capabilities()))
     }
 
     /// Asks the device that plays back: the camera itself, or its matching cloud device.
@@ -806,12 +825,9 @@ impl TileSource for Tiles {
             let caps = self.cloud.find(id).map(|d| d.capabilities()).or_else(own);
             return caps.is_some_and(|c| crate::clip::export_allowed(&c, true));
         }
-        if let Some(cloud) = self
-            .serial(id)
-            .and_then(|s| match_cloud_playback_by_serial(&s, &self.cloud.playback_candidates()))
-            .and_then(|cid| self.cloud.find(&cid))
-        {
-            return crate::clip::export_allowed(&cloud.capabilities(), true);
+        if let Some(cloud) = self.matched_cloud_playback(id) {
+            let caps = cloud.capabilities();
+            return cloud_plays_back(&caps) && crate::clip::export_allowed(&caps, true);
         }
         own().is_some_and(|c| crate::clip::export_allowed(&c, false))
     }
@@ -839,6 +855,13 @@ impl TileSource for Tiles {
             }
         }
     }
+}
+
+/// Whether a cloud device has something to play: cloud recordings, or an SD card that is
+/// not known to be absent.
+fn cloud_plays_back(caps: &Capabilities) -> bool {
+    caps.playback
+        .is_some_and(|p| p.cloud || (p.sd && p.sd_card != Some(false)))
 }
 
 #[cfg(test)]
@@ -898,6 +921,95 @@ mod tests {
         }
         fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
             Box::pin(async { Ok(Capabilities::default()) })
+        }
+    }
+
+    struct CloudDevice {
+        id: DeviceId,
+        caps: Capabilities,
+    }
+
+    impl Device for CloudDevice {
+        fn id(&self) -> &DeviceId {
+            &self.id
+        }
+        fn info(&self) -> camdeck_core::caps::DeviceInfo {
+            camdeck_core::caps::DeviceInfo {
+                name: "Door".into(),
+                manufacturer: None,
+                model: None,
+                firmware: None,
+                serial: Some("FAKE0001".into()),
+                online: true,
+                wifi_signal: None,
+            }
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.caps.clone()
+        }
+        fn probe(&self) -> BoxFuture<'_, Result<Capabilities, Error>> {
+            let caps = self.caps.clone();
+            Box::pin(async move { Ok(caps) })
+        }
+    }
+
+    fn tiles_with_cloud_card(sd_card: Option<bool>, cloud: bool) -> (Tiles, DeviceId) {
+        let mut caps = Capabilities {
+            playback: Some(camdeck_core::caps::PlaybackCaps {
+                sd: true,
+                cloud,
+                sd_card,
+            }),
+            ..Capabilities::default()
+        };
+        caps.controls.clip_export = true;
+        let mut tiles = Tiles::default();
+        tiles.cloud.set(
+            "ezviz",
+            vec![Arc::new(CloudDevice {
+                id: DeviceId::bridge("ezviz", "FAKE0001"),
+                caps,
+            }) as Arc<dyn Device>],
+        );
+        let lan = DeviceId::lan("door");
+        tiles.lan_serials.insert(lan.clone(), "FAKE0001".into());
+        (tiles, lan)
+    }
+
+    #[test]
+    fn a_cloud_device_without_a_card_or_cloud_does_not_play_back_or_export() {
+        let (tiles, lan) = tiles_with_cloud_card(Some(false), false);
+        assert!(!tiles.playback_via_cloud(&lan));
+        assert!(!tiles.clip_export(&lan));
+    }
+
+    #[test]
+    fn a_cloud_device_without_a_card_still_plays_its_cloud_recordings() {
+        let (tiles, lan) = tiles_with_cloud_card(Some(false), true);
+        assert!(tiles.playback_via_cloud(&lan));
+        assert!(tiles.clip_export(&lan));
+    }
+
+    #[test]
+    fn a_lan_tile_reports_the_card_state_of_its_matched_cloud_device() {
+        let (mut tiles, lan) = tiles_with_cloud_card(Some(false), true);
+        tiles.devices.insert(
+            lan.clone(),
+            TileDevice::ready(Arc::new(ListedDevice {
+                id: lan.clone(),
+                online: true,
+            })),
+        );
+        let caps = tiles.capabilities(&lan).expect("capabilities");
+        assert_eq!(caps.playback.expect("playback").sd_card, Some(false));
+    }
+
+    #[test]
+    fn a_cloud_device_with_a_card_or_an_unknown_one_plays_back_and_exports() {
+        for sd_card in [Some(true), None] {
+            let (tiles, lan) = tiles_with_cloud_card(sd_card, false);
+            assert!(tiles.playback_via_cloud(&lan), "{sd_card:?}");
+            assert!(tiles.clip_export(&lan), "{sd_card:?}");
         }
     }
 

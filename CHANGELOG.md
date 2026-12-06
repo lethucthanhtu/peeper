@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A camera that Peeper last saw without an SD card is checked again when you open Playback (at most once every 30 seconds, read-only), so inserting a card no longer leaves the **SD card** source and clip export greyed out. The EZVIZ and Imou bridges also forget the card state of a camera that disappears from the account's device list.
+
 ## [0.5.10] - 2026-12-07
 
 ### Added
@@ -29,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Popups no longer block the rest of Peeper. Settings, About, Add camera, the accounts and bridges dialog, the update dialog and the other panels leave the main window usable. The small confirmations (verification code, save or rename a preset and the camera group) now open inside the main window: `Tab` stays inside them, `Esc` closes them and the focus goes back to the button that opened them. The picture viewer is the only popup window that still blocks the main window (ADR-0048).
 
 ### Fixed
+- Playback no longer offers the **SD card** source for a camera that has no SD card: the source is greyed with "No SD card" and the empty view says so. Peeper learns this from the camera's storage status (EZVIZ and Imou); while it is unknown, nothing changes. EZVIZ storage replies that carry the list as text or as an object are now read too.
 - Shortcuts you press once (such as `S` for a snapshot or `2` for the 4 camera layout) keep working while a tile's menu is open, and close that menu. Held keys (talk, pan and tilt) still wait until the menu is closed.
 - The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
 - You can always Alt+Tab away from Peeper while a popup is open. Popup windows now belong to the main window: Alt+Tab and the taskbar show one Peeper entry, a popup goes behind the app you switch to, comes back with Peeper, and hides while Peeper is minimized. Popups no longer jump above other apps when they open; **Keep popups on top of other windows** in Settings > Appearance still pins them if you want that.

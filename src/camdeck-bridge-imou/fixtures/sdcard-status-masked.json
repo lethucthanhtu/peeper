@@ -1,0 +1,12 @@
+{
+  "_note": "Masked deviceSdcardStatus answers for the fake camera FAKE0001; no real data.",
+  "serial": "FAKE0001",
+  "variants": {
+    "empty": {"result": {"code": "0", "msg": "fake", "data": {"status": "empty"}}},
+    "normal": {"result": {"code": "0", "msg": "fake", "data": {"status": "normal"}}},
+    "abnormal": {"result": {"code": "0", "msg": "fake", "data": {"status": "abnormal"}}},
+    "recovering": {"result": {"code": "0", "msg": "fake", "data": {"status": "recovering"}}},
+    "unreadable": {"result": {"code": "0", "msg": "fake", "data": {}}}
+  },
+  "storage": {"totalBytes": 31254904832, "usedBytes": 27553759232}
+}

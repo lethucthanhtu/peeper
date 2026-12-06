@@ -260,6 +260,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PlaybackEmptyTitle => "No recordings for this day",
         Key::PlaybackEmptyDetail => "Choose another date above to check.",
+        Key::PlaybackNoCardTitle => "No SD card in this camera",
         Key::PlaybackFailedTitle => "Could not load recordings",
         Key::PlaybackPickSegment => "Select a segment on the timeline below to play",
         Key::PlaybackPlayLatest => "Play latest",
@@ -983,6 +984,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PbSourceSd => "SD card",
         Key::PbSourceCloud => "Cloud",
         Key::PbSourceMissing => "No recordings from this source",
+        Key::PbSourceNoCard => "No SD card",
         // Hearth panels & dialogs
         Key::NotifFilterAll => "All",
         Key::NotifFilterPeople => "People",

@@ -1892,6 +1892,7 @@ mod tests {
                 playback: Some(camdeck_core::caps::PlaybackCaps {
                     sd: true,
                     cloud: false,
+                    sd_card: None,
                 }),
                 ..camdeck_core::caps::Capabilities::default()
             })

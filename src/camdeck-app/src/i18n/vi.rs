@@ -256,6 +256,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PlaybackEmptyTitle => "Không có bản ghi trong ngày này",
         Key::PlaybackEmptyDetail => "Chọn ngày khác ở thanh phía trên để kiểm tra.",
+        Key::PlaybackNoCardTitle => "Camera này không có thẻ SD",
         Key::PlaybackFailedTitle => "Không tải được danh sách bản ghi",
         Key::PlaybackPickSegment => "Chọn một đoạn trên dòng thời gian bên dưới để phát",
         Key::PlaybackPlayLatest => "Phát bản ghi mới nhất",
@@ -965,6 +966,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PbSourceSd => "Thẻ nhớ",
         Key::PbSourceCloud => "Cloud",
         Key::PbSourceMissing => "Nguồn này không có bản ghi",
+        Key::PbSourceNoCard => "Không có thẻ SD",
         // Hearth panels & dialogs
         Key::NotifFilterAll => "Tất cả",
         Key::NotifFilterPeople => "Người",

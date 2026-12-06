@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 use camdeck_bridge_ezviz::api::http::{HttpApi, install_crypto_provider};
 use camdeck_bridge_ezviz::api::{ApiError, CloudApi, CloudStorageState, Session};
+use camdeck_bridge_ezviz::log::{start_capture, take_captured};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, header, method, path};
@@ -15,6 +16,7 @@ const SESSION_ID: &str = "FAKE-SESSION-ID-aaa";
 const SYS_OPER: &str = "/api/device/v2/sysOper/FAKE0001";
 const STORAGE: &str = "/api/device/queryStorageStatus";
 const MIB: u64 = 1024 * 1024;
+const STORAGE_FIXTURE: &str = include_str!("../fixtures/storage-status-masked.json");
 
 fn session() -> Session {
     Session {
@@ -149,6 +151,70 @@ async fn storage_without_a_card_is_an_empty_list() {
     .await;
     let cards = api(&server).storage(&session(), "FAKE0001").await.unwrap();
     assert!(cards.is_empty());
+}
+
+#[tokio::test]
+async fn storage_string_encoded_list_reads_cards() {
+    let server = MockServer::start().await;
+    let body: Value = serde_json::from_str(STORAGE_FIXTURE).unwrap();
+    assert!(body["storageStatus"].is_string());
+    answer(&server, "POST", STORAGE, body).await;
+    let cards = api(&server).storage(&session(), "FAKE0001").await.unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].index, 1);
+    assert_eq!(cards[0].state, CloudStorageState::Normal);
+    assert_eq!(cards[0].total_bytes, Some(29_808 * MIB));
+    assert_eq!(cards[0].free_bytes, Some(3_530 * MIB));
+}
+
+#[tokio::test]
+async fn storage_unknown_shape_logs_keys_only() {
+    const VALUE: &str = "SENTINEL-VALUE-c41d";
+    const OTHER_SESSION: &str = "SENTINEL-SESSION-ID-zzz";
+    start_capture();
+    let server = MockServer::start().await;
+    answer(
+        &server,
+        "POST",
+        STORAGE,
+        json!({"resultCode": "0", "storageStatus": 7, "note": VALUE, "info": {"unit": VALUE}}),
+    )
+    .await;
+    let mut other = session();
+    other.session_id = SecretString::from(OTHER_SESSION.to_string());
+    let err = api(&server).storage(&other, "FAKE0001").await.unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+
+    let parsed: Vec<Value> = take_captured()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let text = parsed
+        .iter()
+        .map(|line| {
+            let mut line = line.clone();
+            line.as_object_mut().unwrap().remove("ts");
+            line.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    for secret in [VALUE, OTHER_SESSION, "127.0.0.1"] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+    let logged = parsed
+        .iter()
+        .find(|line| {
+            line["msg"] == "storage reply"
+                && line["fields"]["shape"]
+                    .as_str()
+                    .is_some_and(|shape| shape.contains("note:string"))
+        })
+        .expect("the storage reply shape is logged");
+    assert_eq!(logged["level"], "info");
+    let shape = logged["fields"]["shape"].as_str().unwrap();
+    assert!(shape.contains("storageStatus:int"), "{shape}");
+    assert!(shape.contains("info:{unit:string}"), "{shape}");
+    assert!(shape.contains("resultCode:string"), "{shape}");
 }
 
 #[tokio::test]

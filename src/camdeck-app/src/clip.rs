@@ -82,9 +82,14 @@ impl ClipJob {
 
 /// Whether the playback of a device with `caps` can be saved as a clip. Bridge devices say
 /// so with `controls.clip_export`; a LAN camera's own SD playback always can, because the
-/// export only remuxes the stream the app already plays.
+/// export only remuxes the stream the app already plays. A camera known to have no card
+/// has nothing to play, so it cannot.
 pub fn export_allowed(caps: &camdeck_core::caps::Capabilities, bridge: bool) -> bool {
-    caps.controls.clip_export || (!bridge && caps.playback.is_some_and(|p| p.sd))
+    caps.controls.clip_export
+        || (!bridge
+            && caps
+                .playback
+                .is_some_and(|p| p.sd && p.sd_card != Some(false)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,6 +499,7 @@ mod tests {
             playback: Some(PlaybackCaps {
                 sd: true,
                 cloud: false,
+                sd_card: None,
             }),
             ..Capabilities::default()
         };
@@ -504,6 +510,25 @@ mod tests {
         let none = Capabilities::default();
         assert!(!export_allowed(&none, false));
         assert!(!export_allowed(&none, true));
+    }
+
+    #[test]
+    fn export_is_off_for_a_lan_camera_known_to_have_no_card() {
+        use camdeck_core::caps::{Capabilities, PlaybackCaps};
+        let with_card = |sd_card: Option<bool>| Capabilities {
+            playback: Some(PlaybackCaps {
+                sd: true,
+                cloud: false,
+                sd_card,
+            }),
+            ..Capabilities::default()
+        };
+        assert!(!export_allowed(&with_card(Some(false)), false));
+        assert!(export_allowed(&with_card(Some(true)), false));
+        assert!(export_allowed(&with_card(None), false));
+        let mut bridge = with_card(Some(false));
+        bridge.controls.clip_export = true;
+        assert!(export_allowed(&bridge, true));
     }
 
     #[test]

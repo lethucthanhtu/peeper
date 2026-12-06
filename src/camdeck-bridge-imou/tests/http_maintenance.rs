@@ -7,15 +7,18 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 
-use camdeck_bridge::proto::methods::{SettingKey, SettingValue, StorageState};
+use camdeck_bridge::proto::methods::{SecretValue, SettingKey, SettingValue, StorageState};
 use camdeck_bridge_imou::api::client::{HttpApi, install_crypto_provider};
-use camdeck_bridge_imou::api::{ApiError, CloudApi, Session};
+use camdeck_bridge_imou::api::{ApiError, BoxFut, CloudApi, Session};
+use camdeck_bridge_imou::session::Accounts;
+use camdeck_bridge_sdk::Notify;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SERIAL: &str = "FAKEIMOU0001";
+const SD_FIXTURE: &str = include_str!("../fixtures/sdcard-status-masked.json");
 
 fn session(base_url: &str) -> Session {
     Session {
@@ -184,4 +187,163 @@ async fn breathing_light_reads_and_writes_on_off() {
         .unwrap();
     assert_eq!(set, SettingValue::Switch(false));
     assert_eq!(params(&server, 1).await["status"], "off");
+}
+
+#[derive(Default)]
+struct Recorder(std::sync::Mutex<Vec<(String, Value)>>);
+
+impl Notify for Recorder {
+    fn notify<'a>(&'a self, method: &'static str, params: Value) -> BoxFut<'a, ()> {
+        self.0.lock().unwrap().push((method.to_string(), params));
+        Box::pin(async {})
+    }
+}
+
+fn variant(name: &str) -> Value {
+    let fixture: Value = serde_json::from_str(SD_FIXTURE).unwrap();
+    fixture["variants"][name].clone()
+}
+
+async fn mount_sd_status(server: &MockServer, name: &str) {
+    Mock::given(method("POST"))
+        .and(path("/openapi/deviceSdcardStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(variant(name)))
+        .mount(server)
+        .await;
+}
+
+async fn connected_accounts(server: &MockServer) -> (Arc<Accounts>, Arc<Recorder>) {
+    answer(
+        server,
+        "listDeviceDetailsByPage",
+        "0",
+        json!({
+            "count": 1,
+            "deviceList": [{
+                "deviceId": SERIAL,
+                "deviceName": "Fake Cam",
+                "deviceModel": "FAKE-MODEL",
+                "deviceVersion": "V1",
+                "status": "online",
+                "deviceAbility": "LocalStorage,CloudStorage",
+                "channels": [{
+                    "channelId": "0",
+                    "channelName": "Fake Cam",
+                    "status": "online",
+                    "channelAbility": ""
+                }]
+            }]
+        }),
+    )
+    .await;
+    answer(
+        server,
+        "deviceStorage",
+        "0",
+        json!({"totalBytes": 100, "usedBytes": 40}),
+    )
+    .await;
+    let recorder = Arc::new(Recorder::default());
+    let api = Arc::new(HttpApi::with_base_url(&server.uri()).unwrap());
+    let accounts = Accounts::new(api, recorder.clone());
+    let credentials: std::collections::BTreeMap<String, SecretValue> = [
+        ("appId", "test-app-id"),
+        ("appSecret", "test-app-secret"),
+        ("accessToken", "test-access-token"),
+        ("apiDomain", server.uri().as_str()),
+        ("tokenExpiresAt", "4102444800"),
+    ]
+    .into_iter()
+    .map(|(key, value)| {
+        (
+            key.to_string(),
+            SecretValue {
+                secret: value.to_string(),
+            },
+        )
+    })
+    .collect();
+    let account_id = camdeck_bridge_imou::api::account_id_for("test-app-id");
+    accounts.connect(&account_id, &credentials).await;
+    (accounts, recorder)
+}
+
+async fn wire_sd_card(accounts: &Accounts) -> Option<bool> {
+    let device = accounts.device(&format!("imou:{SERIAL}")).await.unwrap();
+    let playback = device.capabilities.playback.unwrap();
+    assert!(playback.sd, "sd stays true");
+    playback.sd_card
+}
+
+fn device_changes(recorder: &Recorder) -> usize {
+    recorder
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "devices.changed")
+        .count()
+}
+
+#[tokio::test]
+async fn playback_sd_false_when_card_empty() {
+    let (server, _api) = start().await;
+    mount_sd_status(&server, "empty").await;
+    let (accounts, recorder) = connected_accounts(&server).await;
+    assert_eq!(wire_sd_card(&accounts).await, None);
+    let before = device_changes(&recorder);
+
+    let cards = accounts.storage(SERIAL).await.unwrap();
+    assert_eq!(cards[0].state, StorageState::Absent);
+    assert_eq!(wire_sd_card(&accounts).await, Some(false));
+    assert_eq!(device_changes(&recorder), before + 1);
+
+    accounts.storage(SERIAL).await.unwrap();
+    assert_eq!(device_changes(&recorder), before + 1, "unchanged: no delta");
+}
+
+#[tokio::test]
+async fn playback_sd_true_for_normal_recovering_and_abnormal_cards() {
+    for name in ["normal", "recovering", "abnormal"] {
+        let (server, _api) = start().await;
+        mount_sd_status(&server, name).await;
+        let (accounts, _recorder) = connected_accounts(&server).await;
+        accounts.storage(SERIAL).await.unwrap();
+        assert_eq!(wire_sd_card(&accounts).await, Some(true), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn playback_sd_card_unknown_when_status_is_unreadable() {
+    let (server, _api) = start().await;
+    mount_sd_status(&server, "unreadable").await;
+    let (accounts, _recorder) = connected_accounts(&server).await;
+    let err = accounts.storage(SERIAL).await.unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+    assert_eq!(wire_sd_card(&accounts).await, None);
+}
+
+#[tokio::test]
+async fn an_unreadable_status_clears_a_known_card_state() {
+    let (server, _api) = start().await;
+    mount_sd_status(&server, "empty").await;
+    let (accounts, _recorder) = connected_accounts(&server).await;
+    accounts.storage(SERIAL).await.unwrap();
+    assert_eq!(wire_sd_card(&accounts).await, Some(false));
+    server.reset().await;
+    mount_sd_status(&server, "unreadable").await;
+    accounts.storage(SERIAL).await.unwrap_err();
+    assert_eq!(wire_sd_card(&accounts).await, None);
+}
+
+#[tokio::test]
+async fn a_cloud_error_keeps_the_last_known_card_state() {
+    let (server, _api) = start().await;
+    mount_sd_status(&server, "empty").await;
+    let (accounts, _recorder) = connected_accounts(&server).await;
+    accounts.storage(SERIAL).await.unwrap();
+    server.reset().await;
+    answer(&server, "deviceSdcardStatus", "DV1007", json!({})).await;
+    accounts.storage(SERIAL).await.unwrap_err();
+    assert_eq!(wire_sd_card(&accounts).await, Some(false));
 }

@@ -34,6 +34,7 @@ use crate::alarms::{AlarmBook, AlarmRecord, POLL_INITIAL, next_interval};
 use crate::api::{ApiError, BoxFut, CloudApi, CloudPreset, CloudRecord, Session, mask_app_id};
 use crate::devices::{Delta, DeviceBook, FRESH_FOR, POLL_EVERY, device_id, serial_of};
 use crate::log::log;
+use crate::maintenance::sd_card_known;
 use crate::ptz::PtzSink;
 
 const MSG_SESSION_EXPIRED: &str = "Phiên đăng nhập hết hạn, hãy đăng nhập lại";
@@ -672,12 +673,25 @@ impl Accounts {
 
     pub async fn storage(&self, serial: &str) -> Result<Vec<StorageCard>, ApiError> {
         let account = self.account_for_serial(serial).await?;
-        let serial = serial.to_string();
-        self.with_session(&account, move |api, s| {
-            let serial = serial.clone();
-            Box::pin(async move { api.storage(&s, &serial).await })
-        })
-        .await
+        let owned_serial = serial.to_string();
+        let read = self
+            .with_session(&account, move |api, s| {
+                let serial = owned_serial.clone();
+                Box::pin(async move { api.storage(&s, &serial).await })
+            })
+            .await;
+        let known = match &read {
+            Ok(cards) => Some(sd_card_known(cards)),
+            Err(ApiError::Protocol(_)) => Some(None),
+            Err(_) => None,
+        };
+        if let Some(sd_card) = known {
+            let deltas = lock(&self.book).set_sd_card(serial, sd_card);
+            for delta in deltas {
+                self.emit_delta(delta).await;
+            }
+        }
+        read
     }
 
     pub async fn cloud_records(

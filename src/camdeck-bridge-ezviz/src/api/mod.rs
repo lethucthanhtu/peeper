@@ -731,7 +731,8 @@ pub trait CloudApi: Send + Sync + 'static {
         let _ = (s, serial);
         Box::pin(async { Err(ApiError::NotSupported) })
     }
-    /// Reads the camera's storage cards. An empty list means no card.
+    /// Reads the camera's storage cards. An empty list means no card;
+    /// [`ApiError::Protocol`] means the reply did not say whether there is one.
     fn storage<'a>(
         &'a self,
         s: &'a Session,

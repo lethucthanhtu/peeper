@@ -605,6 +605,13 @@ impl Accounts {
         .await;
     }
 
+    /// Records whether a camera has an SD card (`None`: unknown) and tells the host when
+    /// its capabilities change.
+    pub async fn set_sd_card(&self, serial: &str, sd_card: Option<bool>) {
+        let deltas = lock(&self.book).set_sd_card(serial, sd_card);
+        self.emit_deltas(deltas).await;
+    }
+
     async fn emit_deltas(&self, deltas: Vec<Delta>) {
         for d in deltas {
             let params = wire(DevicesChanged {

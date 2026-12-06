@@ -29,7 +29,7 @@ fakes; no real camera or account was touched.
 | Feature | Call | Notes |
 |---|---|---|
 | Reboot | `POST /api/device/v2/sysOper/{serial}`, form `oper=1&deviceSerial=…&delay=1` | serial validated before any request |
-| Storage | `POST /api/device/queryStorageStatus`, form `subSerial=…` | `storageStatus[]`: `status` 0 normal, 1 error, 2 unformatted, 3 formatting; `capacity` / `freeSpace` |
+| Storage | `POST /api/device/queryStorageStatus`, form `subSerial=…` | `storageStatus`: an array, an object, or a string-encoded JSON array or object; `status` 0 normal, 1 error, 2 unformatted, 3 formatting, -1 unsupported; `capacity` / `freeSpace`. An absent list means unknown, an explicit empty list means no card; the shape is logged as key names and types only |
 | Status LED | switch type 3 (existing switch path) | flag only when the device lists switch 3 |
 | Wi-Fi | `WIFI.{serial}.signal` in the pagelist response | clamped to 0–100 |
 
@@ -42,7 +42,7 @@ Check against the EZVIZ app on the real H8c.
 | Feature | Call | Notes |
 |---|---|---|
 | Reboot | `restartDevice { deviceId }` | |
-| Storage | `deviceSdcardStatus { deviceId }`, then `deviceStorage` only when `normal` | `empty` → absent, `abnormal` → error, `recovering` → formatting; free = total − used |
+| Storage | `deviceSdcardStatus { deviceId }`, then `deviceStorage` only when `normal` | `empty` → absent, `abnormal` → error, `recovering` → formatting; free = total − used. `empty` also sets `playback.sdCard` false (ADR-0049) |
 | Status LED | read `getDeviceCameraStatus { enableType: "breathingLight" }`, set `modifyBreathingLight { status: "on"/"off" }` | flag from the `BreathingLight` ability |
 | Wi-Fi | not reported by the device list | shown as unknown |
 

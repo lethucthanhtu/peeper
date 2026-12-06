@@ -258,6 +258,7 @@ MUST ignore a flag it does not know, so a later MINOR can add more.
 | `events` | object | as in 1.1 | — |
 | `ptz.presets` / `ptz.tapToPoint` | bool | presets as in 1.0; `tapToPoint`: the camera can centre on a point of the picture | — |
 | `playback.sd` / `playback.cloud` | bool | as in 1.0 | — |
+| `playback.sdCard` | bool, optional | additive (ADR-0049) | `true` card read, `false` no card, absent unknown |
 | `privacy` | bool | lens cover / privacy mode | `privacy` |
 | `siren` | bool | sound the siren | `siren` |
 | `alarmLight` | bool | strobe or white light | `alarmLight` |
