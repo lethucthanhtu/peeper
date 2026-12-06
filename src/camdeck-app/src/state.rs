@@ -1718,8 +1718,11 @@ fn receive_alarm(
 /// Agent access as loaded. Before ADR-0047's addendum, access meant a same-user pipe and HTTP was a
 /// second switch; now access opens a loopback port. A config that allowed agents without HTTP
 /// never agreed to a port, so access starts off (once: the next save records `http = allow`).
+/// Agent access stays on only for a config that agreed to HTTP and has a port: a stdio-era file
+/// (`http = false`) or one without a port (`http_port = 0`) starts with access off, so the switch
+/// never shows on while nothing listens, and turning it on again picks a port.
 fn mcp_allow_after_migration(mcp: &camdeck_config::model::McpConfig) -> bool {
-    mcp.allow && mcp.http
+    mcp.allow && mcp.http && mcp.http_port != 0
 }
 
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -6462,9 +6465,30 @@ mod tests {
         assert!(!next.mcp_migrated_off, "told once");
 
         old.mcp.http = true;
+        old.mcp.http_port = 51_234;
         let kept = AppState::new(&dir, &old, Layout::default());
         assert!(kept.settings.mcp_allow && kept.settings.mcp_control);
         assert!(!kept.mcp_migrated_off, "HTTP was already agreed to");
+    }
+
+    #[test]
+    fn a_config_that_allows_agents_without_a_port_counts_as_off() {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut odd = Config::default();
+        odd.mcp.allow = true;
+        odd.mcp.control = true;
+        odd.mcp.http = true;
+        odd.mcp.http_port = 0;
+        let mut st = AppState::new(&dir, &odd, Layout::default());
+        assert!(
+            !st.settings.mcp_allow && !st.settings.mcp_control,
+            "the switch never shows on while nothing listens"
+        );
+        assert!(st.mcp_migrated_off, "the user is told access is off");
+        let saved = st.to_config();
+        assert!(!saved.mcp.allow && !saved.mcp.control);
+        update(&mut st, Msg::SetMcpAllow(true));
+        assert!(st.settings.mcp_http_port >= 49152, "turning it on picks a port");
     }
 
     #[test]

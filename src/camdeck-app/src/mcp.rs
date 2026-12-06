@@ -322,6 +322,49 @@ fn fail(code: ErrorCode, message: impl Into<String>) -> Plan {
     Plan::Now(Err(Failure::new(code, message)))
 }
 
+/// Runs one call with `run` and makes sure the agent gets an answer. A panic in `run` (a bug in a
+/// tool handler) is caught here, on the UI thread, so it cannot take the window down: the agent
+/// gets a plain internal error (never the panic text or the call's arguments) and the next call
+/// runs as usual. An answer that `run` sends later, from a spawned task, is passed on when it
+/// comes; one that never comes (its sender dropped) also becomes an internal error.
+pub fn guarded<A>(
+    app: &mut A,
+    handle: &tokio::runtime::Handle,
+    job: Job,
+    run: impl FnOnce(&mut A, Job),
+) {
+    let Job { call, reply } = job;
+    let tool = call.name();
+    let (inner, mut answer) = oneshot::channel();
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run(app, Job { call, reply: inner });
+    }));
+    if ran.is_err() {
+        tracing::warn!(tool, "an AI agent tool call failed inside Peeper");
+    }
+    match answer.try_recv() {
+        Ok(result) => {
+            let _ = reply.send(result);
+        }
+        Err(oneshot::error::TryRecvError::Closed) => {
+            let _ = reply.send(Err(internal_failure()));
+        }
+        Err(oneshot::error::TryRecvError::Empty) => {
+            handle.spawn(async move {
+                let result = answer.await.unwrap_or_else(|_| Err(internal_failure()));
+                let _ = reply.send(result);
+            });
+        }
+    }
+}
+
+fn internal_failure() -> Failure {
+    Failure::new(
+        ErrorCode::Internal,
+        "Something went wrong inside Peeper while running this tool.",
+    )
+}
+
 /// Runs one call on the UI thread. The answer goes to the agent, possibly later.
 pub fn handle(app: &mut CamDeckApp, job: Job) {
     let Job { call, reply } = job;
@@ -1136,6 +1179,61 @@ mod tests {
     }
 
     // ---- the endpoint ----------------------------------------------------------------------
+
+    fn job(call: Call) -> (Job, oneshot::Receiver<Result<Reply, Failure>>) {
+        let (reply, answer) = oneshot::channel();
+        (Job { call, reply }, answer)
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_panic_while_handling_a_call_answers_an_internal_error_and_the_next_call_still_runs() {
+        let rt = rt();
+        let mut served = 0u32;
+        let (first, first_answer) = job(Call::FocusCamera {
+            camera: "argument-that-must-not-leak".into(),
+        });
+        guarded(&mut served, rt.handle(), first, |_, _| {
+            panic!("a bug in a tool handler");
+        });
+        let failure = rt.block_on(first_answer).unwrap().unwrap_err();
+        assert_eq!(failure.code, ErrorCode::Internal);
+        assert!(!failure.message.contains("argument-that-must-not-leak"));
+        assert!(!failure.message.contains("a bug in a tool handler"));
+
+        let (second, second_answer) = job(Call::AppStatus);
+        guarded(&mut served, rt.handle(), second, |n, job| {
+            *n += 1;
+            let _ = job.reply.send(Ok(done("ok")));
+        });
+        assert_eq!(rt.block_on(second_answer).unwrap(), Ok(done("ok")));
+        assert_eq!(served, 1);
+    }
+
+    #[test]
+    fn a_guarded_call_answered_later_still_reaches_the_agent() {
+        let rt = rt();
+        let (call, answer) = job(Call::AppStatus);
+        let handle = rt.handle().clone();
+        guarded(&mut (), rt.handle(), call, move |_, job| {
+            handle.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let _ = job.reply.send(Ok(done("later")));
+            });
+        });
+        assert_eq!(rt.block_on(answer).unwrap(), Ok(done("later")));
+
+        let (call, answer) = job(Call::AppStatus);
+        guarded(&mut (), rt.handle(), call, |_, job| drop(job));
+        let dropped = rt.block_on(answer).unwrap().unwrap_err();
+        assert_eq!(dropped.code, ErrorCode::Internal);
+    }
 
     fn ctx(allow: bool, control: bool) -> (Arc<Ctx>, Receiver<Job>) {
         let (tx, rx) = std::sync::mpsc::channel();

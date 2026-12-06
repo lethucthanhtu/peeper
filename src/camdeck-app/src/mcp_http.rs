@@ -35,8 +35,9 @@ const PORT_COUNT: u32 = 65536 - FIRST_PORT as u32;
 pub const TOKEN_PREFIX: &str = "pmcp_";
 /// Worker threads of the server's own runtime.
 const WORKERS: usize = 2;
-/// How long a stop waits for the old listener to close, so its port can be bound again.
-const STOP_WAIT: Duration = Duration::from_secs(2);
+/// How long dropping the host (at exit) waits for the listeners to close. Stops while the app runs
+/// never wait: see [`HttpHost::sync`].
+const DROP_WAIT: Duration = Duration::from_secs(2);
 
 /// What the panel says about the HTTP server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -146,6 +147,13 @@ struct Serving {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// A server that was told to stop and may still hold its port for a moment.
+struct Closing {
+    port: u16,
+    ended: mpsc::Receiver<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
 /// Keeps the HTTP server running while wanted. [`HttpHost::sync`] is cheap to call often.
 #[derive(Default)]
 pub struct HttpHost {
@@ -153,6 +161,8 @@ pub struct HttpHost {
     /// Made on the first start and kept until the host is dropped.
     runtime: Mutex<Option<Runtime>>,
     run: Mutex<Option<Run>>,
+    /// Stopped servers whose tasks may not have ended yet.
+    closing: Mutex<Vec<Closing>>,
     status: Status,
     generation: AtomicU64,
     /// The token could not be read or saved: stay stopped until the switch is turned off.
@@ -177,10 +187,13 @@ impl HttpHost {
     /// Brings the server in line with `want`: `Some(port)` serves on that port, `None` stops it
     /// and drops every connection. A port that could not be opened is not tried again until the
     /// port changes or `want` goes `None` and back.
+    ///
+    /// Called on the UI thread, so it never waits: a stop only cancels the server, and a start on
+    /// the port a stopped server may still hold waits for that server on the server's own runtime.
     pub fn sync(&self, want: Option<u16>) {
         let mut run = lock(&self.run);
         let Some(port) = want else {
-            Self::stop(&mut run);
+            self.stop(&mut run);
             self.held.store(false, Ordering::Relaxed);
             self.set(HttpStatus::Off);
             return;
@@ -188,7 +201,7 @@ impl HttpHost {
         if self.held.load(Ordering::Relaxed) || run.as_ref().is_some_and(|r| r.port == port) {
             return;
         }
-        Self::stop(&mut run);
+        self.stop(&mut run);
         let Some(config) = lock(&self.config).clone() else {
             return;
         };
@@ -208,7 +221,7 @@ impl HttpHost {
     pub fn regenerate(&self) -> Result<(), SecretError> {
         let config = lock(&self.config).clone();
         let mut run = lock(&self.run);
-        Self::stop(&mut run);
+        self.stop(&mut run);
         let Some(config) = config else {
             return Ok(());
         };
@@ -222,24 +235,15 @@ impl HttpHost {
         Ok(())
     }
 
-    /// Binds the port and spawns the server on the host's runtime.
+    /// Binds the port and spawns the server on the host's runtime. When a stopped server may
+    /// still hold the port, the bind happens in the spawned task once that server has ended, and
+    /// a bind that fails there reports its status then.
     fn start(
         &self,
         config: &Arc<HostConfig>,
         port: u16,
         token: SecretString,
     ) -> (Option<Serving>, HttpStatus) {
-        let listener = match peeper_mcp::bind::bind_exclusive(port) {
-            Ok(listener) => listener,
-            Err(e) if is_busy(&e) => {
-                tracing::warn!("the MCP HTTP port is in use by another program");
-                return (None, HttpStatus::PortBusy);
-            }
-            Err(e) => {
-                tracing::warn!(kind = ?e.kind(), "the MCP HTTP server could not open its port");
-                return (None, HttpStatus::Failed);
-            }
-        };
         let mut runtime = lock(&self.runtime);
         if runtime.is_none() {
             match tokio::runtime::Builder::new_multi_thread()
@@ -258,28 +262,44 @@ impl HttpHost {
         let Some(rt) = runtime.as_ref() else {
             return (None, HttpStatus::Failed);
         };
-        let listener = {
-            let _entered = rt.enter();
-            match tokio::net::TcpListener::from_std(listener) {
-                Ok(listener) => listener,
-                Err(_) => return (None, HttpStatus::Failed),
-            }
-        };
+        let before = self.closing_on(port);
         let cancel = CancellationToken::new();
         let (done, ended) = mpsc::sync_channel::<()>(0);
-        let link = Arc::new(Link::new(config.connector.clone(), "http"));
-        let status = self.status.clone();
-        let repaint = config.repaint.clone();
-        let log = config.log.clone();
-        let stop = cancel.clone();
-        let task = rt.spawn(async move {
-            let _done = done;
-            let result = peeper_mcp::http::serve(listener, link, token, stop.clone(), log).await;
-            if result.is_err() && !stop.is_cancelled() {
-                tracing::warn!("the MCP HTTP server stopped");
-                set_status(&status, Some(&repaint), HttpStatus::Failed);
-            }
-        });
+        let launch = Launch {
+            link: Arc::new(Link::new(config.connector.clone(), "http")),
+            token,
+            stop: cancel.clone(),
+            log: config.log.clone(),
+            status: self.status.clone(),
+            repaint: config.repaint.clone(),
+        };
+        let task = if before.is_empty() {
+            let listener = {
+                let _entered = rt.enter();
+                match bind(port) {
+                    Ok(listener) => listener,
+                    Err(status) => return (None, status),
+                }
+            };
+            rt.spawn(async move {
+                let _done = done;
+                launch.serve(listener).await;
+            })
+        } else {
+            rt.spawn(async move {
+                let _done = done;
+                for old in before {
+                    let _ = old.await;
+                }
+                if launch.stop.is_cancelled() {
+                    return;
+                }
+                match bind(port) {
+                    Ok(listener) => launch.serve(listener).await,
+                    Err(status) => set_status(&launch.status, Some(&launch.repaint), status),
+                }
+            })
+        };
         tracing::info!("the MCP HTTP server is listening on loopback");
         (
             Some(Serving {
@@ -291,18 +311,31 @@ impl HttpHost {
         )
     }
 
-    /// Stops the server and waits (briefly) until its listener is closed, so the port can be
-    /// bound again at once and no connection with the old token outlives the stop.
-    fn stop(run: &mut Option<Run>) {
+    /// Takes the stopped servers on `port` that have not ended yet; forgets the ended ones.
+    fn closing_on(&self, port: u16) -> Vec<tokio::task::JoinHandle<()>> {
+        let mut closing = lock(&self.closing);
+        closing.retain(|c| !c.task.is_finished());
+        let (same, other): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *closing).into_iter().partition(|c| c.port == port);
+        *closing = other;
+        same.into_iter().map(|c| c.task).collect()
+    }
+
+    /// Cancels the server and drops its connections without waiting for the task to end, so the
+    /// UI thread is never held up. A later start on the same port waits for it off this thread.
+    fn stop(&self, run: &mut Option<Run>) {
         if let Some(Run {
+            port,
             serving: Some(serving),
-            ..
         }) = run.take()
         {
             serving.cancel.cancel();
             serving.task.abort();
-            // Disconnected once the task is gone; the runtime is ours, so this cannot deadlock.
-            let _ = serving.ended.recv_timeout(STOP_WAIT);
+            lock(&self.closing).push(Closing {
+                port,
+                ended: serving.ended,
+                task: serving.task,
+            });
         }
     }
 
@@ -313,12 +346,56 @@ impl HttpHost {
 }
 
 impl Drop for HttpHost {
+    /// At exit (or in tests) the listeners are closed before the host is gone, so the port is
+    /// free afterwards. The runtime is ours, so waiting for its tasks cannot deadlock.
     fn drop(&mut self) {
-        Self::stop(&mut lock(&self.run));
+        let mut run = lock(&self.run).take();
+        self.stop(&mut run);
+        for closing in lock(&self.closing).drain(..) {
+            let _ = closing.ended.recv_timeout(DROP_WAIT);
+        }
         if let Some(rt) = lock(&self.runtime).take() {
             rt.shutdown_background();
         }
     }
+}
+
+/// What a server task needs once its port is bound.
+struct Launch {
+    link: Arc<Link>,
+    token: SecretString,
+    stop: CancellationToken,
+    log: Log,
+    status: Status,
+    repaint: RepaintFn,
+}
+
+impl Launch {
+    async fn serve(self, listener: tokio::net::TcpListener) {
+        let result =
+            peeper_mcp::http::serve(listener, self.link, self.token, self.stop.clone(), self.log)
+                .await;
+        if result.is_err() && !self.stop.is_cancelled() {
+            tracing::warn!("the MCP HTTP server stopped");
+            set_status(&self.status, Some(&self.repaint), HttpStatus::Failed);
+        }
+    }
+}
+
+/// Binds `127.0.0.1:port` exclusively. Must run inside the host's runtime.
+fn bind(port: u16) -> Result<tokio::net::TcpListener, HttpStatus> {
+    let listener = match peeper_mcp::bind::bind_exclusive(port) {
+        Ok(listener) => listener,
+        Err(e) if is_busy(&e) => {
+            tracing::warn!("the MCP HTTP port is in use by another program");
+            return Err(HttpStatus::PortBusy);
+        }
+        Err(e) => {
+            tracing::warn!(kind = ?e.kind(), "the MCP HTTP server could not open its port");
+            return Err(HttpStatus::Failed);
+        }
+    };
+    tokio::net::TcpListener::from_std(listener).map_err(|_| HttpStatus::Failed)
 }
 
 /// Another socket holds the port. Windows reports an exclusive holder as access denied.
@@ -505,6 +582,30 @@ mod tests {
         peeper_mcp::bind::bind_exclusive(port).is_ok()
     }
 
+    /// A stop does not wait for the server task, so the port frees a moment later.
+    async fn eventually_free(port: u16) -> bool {
+        for _ in 0..200 {
+            if port_is_free(port) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    /// A restart on the same port binds once the old server has ended.
+    async fn eventually_serving(port: u16, token: &str) -> u16 {
+        let mut last = 0;
+        for _ in 0..200 {
+            last = initialize(port, token).await;
+            if last != 0 {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        last
+    }
+
     async fn client(port: u16, token: &str) -> RunningService<RoleClient, ()> {
         let config =
             StreamableHttpClientTransportConfig::with_uri(format!("http://127.0.0.1:{port}/mcp"))
@@ -565,7 +666,21 @@ mod tests {
 
         f.host.sync(None);
         assert_eq!(f.host.status(), HttpStatus::Off);
-        assert!(port_is_free(port), "the port is free right after the stop");
+        assert!(eventually_free(port).await, "the port is freed after the stop");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_and_an_immediate_restart_on_the_same_port_serve_again() {
+        let f = fixture();
+        let port = random_port(0);
+        f.host.sync(Some(port));
+        let token = token(&f);
+        assert_eq!(initialize(port, &token).await, 200);
+        f.host.sync(None);
+        f.host.sync(Some(port));
+        assert_eq!(f.host.status(), HttpStatus::Running);
+        assert_eq!(eventually_serving(port, &token).await, 200);
+        assert_eq!(f.host.status(), HttpStatus::Running);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -637,7 +752,7 @@ mod tests {
         let new = token(&f);
         assert_ne!(old, new);
         assert_eq!(
-            initialize(port, &old).await,
+            eventually_serving(port, &old).await,
             401,
             "the old token is refused"
         );
@@ -682,16 +797,19 @@ mod tests {
         let port = random_port(0);
         f.host.sync(Some(port));
         let good = token(&f);
-        assert_eq!(
-            initialize(port, "pmcp_wrong-wrong-wrong-wrong-wrong-wrong").await,
-            401
-        );
+        let wrong = "pmcp_test_not_a_real_token_wrong_wrong";
+        assert_eq!(initialize(port, wrong).await, 401);
         assert_eq!(initialize(port, &good).await, 200);
         f.host.sync(None);
         let lines = lock(&f.lines).clone();
         assert!(!lines.is_empty(), "the refusal was logged");
+        let good_body = &good[TOKEN_PREFIX.len()..];
         for line in lines {
-            assert!(!line.contains(TOKEN_PREFIX), "{line}");
+            // Never the line itself: a failure must not print the token either.
+            assert!(!line.contains(&good), "the full token was logged");
+            assert!(!line.contains(good_body), "the token body was logged");
+            assert!(!line.contains(wrong), "the presented token was logged");
+            assert!(!line.contains(TOKEN_PREFIX), "a token prefix was logged");
         }
     }
 
@@ -715,7 +833,7 @@ mod tests {
         f.store.set_unavailable(false);
         f.host.sync(Some(port));
         assert_eq!(f.host.status(), HttpStatus::NoToken, "stays stopped");
-        assert!(port_is_free(port));
+        assert!(eventually_free(port).await);
         f.host.sync(None);
         f.host.sync(Some(port));
         assert_eq!(

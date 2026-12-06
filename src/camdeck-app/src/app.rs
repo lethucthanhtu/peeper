@@ -186,8 +186,9 @@ impl CamDeckApp {
 
     /// Runs the tool calls AI agents sent since the last frame.
     fn serve_agents(&mut self) {
+        let handle = self.rt.handle.clone();
         for job in self.mcp.take_jobs() {
-            crate::mcp::handle(self, job);
+            crate::mcp::guarded(self, &handle, job, crate::mcp::handle);
         }
         self.state.mcp_agents = self.mcp.shared.agents();
     }
