@@ -19,8 +19,8 @@ use super::wire::{motion_area_string, parse_motion_area};
 use super::{
     AlarmPicture, ApiError, AreaEncoding, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea,
     CloudControls, CloudDevice, CloudNightVision, CloudOptionals, CloudPreset, CloudStorage,
-    CloudStorageState, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest, PtzAction,
-    PtzDirection, Session,
+    CloudStorageState, CloudSwitch, CloudVideo, IotFeatureTarget, LoginOutcome, LoginRequest,
+    PtzAction, PtzDirection, Session,
 };
 
 /// The verification code a fixture with `mfa: true` expects when it names none.
@@ -123,6 +123,9 @@ pub struct FakeDevice {
     /// Starting IoT image flip state, if supported.
     #[serde(default)]
     pub image_flip_iot: Option<bool>,
+    /// Custom IoT `(resource_id, local_index)` for `image_flip_iot`; defaults to `Video`/`1`.
+    #[serde(default)]
+    pub image_flip_iot_target: Option<IotFeatureTarget>,
     /// Wi-Fi signal in percent, if on Wi-Fi.
     #[serde(default)]
     pub wifi_signal: Option<u8>,
@@ -313,6 +316,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             night_vision_off: true,
             smart_fill_light: None,
             image_flip_iot: None,
+            image_flip_iot_target: None,
             wifi_signal: Some(78),
             storage: vec![FakeStorageDef {
                 status: 0,
@@ -349,6 +353,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             night_vision_off: false,
             smart_fill_light: None,
             image_flip_iot: None,
+            image_flip_iot_target: None,
             wifi_signal: None,
             storage: Vec::new(),
             cloud: None,
@@ -495,6 +500,8 @@ pub enum FakeCall {
         serial: String,
         /// Enabled.
         enabled: bool,
+        /// Discovered IoT feature target.
+        target: IotFeatureTarget,
     },
 }
 
@@ -529,6 +536,8 @@ struct State {
     image_flip_iot: HashMap<String, bool>,
     /// Vendor code every control call fails with, when set.
     fail_controls: Option<String>,
+    /// Vendor code the next `optionals()` call fails with (consumed once), when set.
+    fail_optionals_once: Option<String>,
     /// How many more `alarms()` pages are served before the cloud throttles
     /// (`RateLimited`); unlimited when absent.
     alarm_budget: Option<u32>,
@@ -632,6 +641,7 @@ impl FakeApi {
                 smart_fill_light,
                 image_flip_iot,
                 fail_controls: None,
+                fail_optionals_once: None,
                 alarm_budget: None,
                 ptz_points: Vec::new(),
             }),
@@ -676,6 +686,12 @@ impl FakeApi {
     /// vendor code.
     pub fn fail_controls(&self, code: &str) {
         self.st().fail_controls = Some(code.to_string());
+    }
+
+    /// Makes the next `optionals()` call fail once with this vendor code (simulating a
+    /// transient pagelist error).
+    pub fn fail_optionals_once(&self, code: &str) {
+        self.st().fail_optionals_once = Some(code.to_string());
     }
 
     /// Lets only the next `n` alarm pages through; later ones fail with `RateLimited`.
@@ -852,6 +868,9 @@ impl FakeApi {
                     night_vision_off: d.night_vision_off,
                     smart_fill_light: d.smart_fill_light.is_some(),
                     image_flip_iot: d.image_flip_iot.is_some(),
+                    image_flip_iot_target: d
+                        .image_flip_iot
+                        .map(|_| d.image_flip_iot_target.clone().unwrap_or_default()),
                     defence_mode: false, // Not supported in fake yet
                 },
             })
@@ -1317,6 +1336,9 @@ impl CloudApi for FakeApi {
                 serial: serial.to_string(),
             });
             self.check(&st, s)?;
+            if let Some(code) = st.fail_optionals_once.take() {
+                return Err(ApiError::Vendor { code });
+            }
             let d = self.device(serial)?;
             Ok(CloudOptionals {
                 night_vision: st.night_vision.get(serial).copied(),
@@ -1324,6 +1346,10 @@ impl CloudApi for FakeApi {
                 vehicle_detect_type: st.vehicle_detect.get(serial).copied(),
                 smart_fill_light: st.smart_fill_light.get(serial).copied(),
                 image_flip_iot: st.image_flip_iot.get(serial).copied(),
+                image_flip_iot_target: st
+                    .image_flip_iot
+                    .get(serial)
+                    .map(|_| d.image_flip_iot_target.clone().unwrap_or_default()),
                 switches: Self::switches_of(&st, d),
             })
         })
@@ -1413,12 +1439,14 @@ impl CloudApi for FakeApi {
         s: &'a Session,
         serial: &'a str,
         enabled: bool,
+        target: Option<&'a IotFeatureTarget>,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
             let mut st = self.st();
             st.calls.push(FakeCall::SetImageFlipIot {
                 serial: serial.to_string(),
                 enabled,
+                target: target.cloned().unwrap_or_default(),
             });
             self.control(&st, s, serial, |d| d.image_flip_iot.is_some())?;
             st.image_flip_iot.insert(serial.to_string(), enabled);

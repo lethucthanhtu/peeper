@@ -7,15 +7,15 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::super::wire::{
-    SwitchList, decode_json_object, describe_shape, feature_video_section, meta_code,
-    motion_area_stats, parse_motion_area, parse_sensitivity, status_optionals, support_ext_has,
-    value_as_bool, value_as_i64,
+    SwitchList, decode_json_object, describe_shape, feature_info_shape, feature_video_entries,
+    meta_code, motion_area_stats, parse_motion_area, parse_sensitivity, status_optionals,
+    support_ext_has, valid_iot_segment, value_as_bool, value_as_i64,
 };
 use super::{HttpApi, MAX_PAGES, Reply, unreadable, valid_serial};
 use crate::api::http::map_code;
 use crate::api::{
     ApiError, CloudArea, CloudControls, CloudNightVision, CloudOptionals, CloudSwitch, IR_SWITCH,
-    Session,
+    IotFeatureTarget, Session,
 };
 
 /// `supportExt` keys: siren (SupportAlarmVoice 7, SupportSiren 214).
@@ -83,22 +83,50 @@ pub(super) fn parse_optionals(
         .and_then(decode_json_object)
         .and_then(|m| m.get("type").and_then(value_as_i64));
 
-    let video = feature_video_section(feature_info);
-    let smart_fill_light = video
-        .as_ref()
-        .and_then(|v| v.get("SupplementLightMgr"))
-        .and_then(decode_json_object)
-        .and_then(|m| {
-            m.get("ImageSupplementLightModeSwitchParams")
+    let video_entries = feature_video_entries(feature_info);
+    let smart_fill_light = video_entries.iter().find_map(|(_, _, v)| {
+        v.get("SupplementLightMgr")
+            .and_then(decode_json_object)
+            .and_then(|m| {
+                m.get("ImageSupplementLightModeSwitchParams")
+                    .and_then(decode_json_object)
+            })
+            .map(|p| p.get("enabled").and_then(value_as_bool).unwrap_or(false))
+    });
+    let (image_flip_iot, image_flip_iot_target) = video_entries
+        .iter()
+        .find_map(|(resource_id, local_index, v)| {
+            let enabled = v
+                .get("VideoAdjustment")
                 .and_then(decode_json_object)
+                .and_then(|m| m.get("ImageFlip").and_then(decode_json_object))
+                .and_then(|p| p.get("enabled").and_then(value_as_bool))?;
+            Some((
+                enabled,
+                IotFeatureTarget {
+                    resource_id: resource_id.clone(),
+                    local_index: local_index.clone(),
+                },
+            ))
         })
-        .map(|p| p.get("enabled").and_then(value_as_bool).unwrap_or(false));
-    let image_flip_iot = video
-        .as_ref()
-        .and_then(|v| v.get("VideoAdjustment"))
-        .and_then(decode_json_object)
-        .and_then(|m| m.get("ImageFlip").and_then(decode_json_object))
-        .and_then(|p| p.get("enabled").and_then(value_as_bool));
+        .map_or((None, None), |(enabled, target)| {
+            (Some(enabled), Some(target))
+        });
+
+    if let Some(fi) = feature_info {
+        let video_resources: Vec<&str> = video_entries.iter().map(|(r, _, _)| r.as_str()).collect();
+        crate::log::log(
+            "info",
+            "feature info parsed",
+            json!({
+                "shape": feature_info_shape(fi),
+                "videoResources": video_resources,
+                "hasImageFlip": image_flip_iot.is_some(),
+                "imageFlipResource": image_flip_iot_target.as_ref().map(|t| t.resource_id.as_str()),
+                "imageFlipLocalIndex": image_flip_iot_target.as_ref().map(|t| t.local_index.as_str()),
+            }),
+        );
+    }
 
     CloudOptionals {
         night_vision,
@@ -106,6 +134,7 @@ pub(super) fn parse_optionals(
         vehicle_detect_type,
         smart_fill_light,
         image_flip_iot,
+        image_flip_iot_target,
         switches: switches.map(to_switches).unwrap_or_default(),
     }
 }
@@ -134,6 +163,7 @@ pub(super) fn from_page(
         night_vision_off: support_ext_has(support_ext, &CLOSE_IR_KEYS) || has_ir_switch,
         smart_fill_light: opt.smart_fill_light.is_some(),
         image_flip_iot: opt.image_flip_iot.is_some(),
+        image_flip_iot_target: opt.image_flip_iot_target,
         // Defence mode: available when the group switchDefenceMode endpoint exists
         // This is not detectable from device-level APIs; we'll enable it based on account-level check
         defence_mode: false,
@@ -260,7 +290,11 @@ impl HttpApi {
             &session.feature_code,
             Some(&session.session_id),
         )?;
-        device_call(self.authorised(rb).await)
+        device_call(
+            self.read_reply(rb, "image flip")
+                .await
+                .map(|reply| reply.body),
+        )
     }
 
     /// `GET /v3/devconfig/v1/sensitivity/{serial}/1` — reads motion detection sensitivity (1..=6).
@@ -482,17 +516,26 @@ impl HttpApi {
         device_call(self.authorised(rb).await)
     }
 
-    /// `PUT /v3/iot-feature/feature/{SERIAL}/Video/1/VideoAdjustment/ImageFlip`.
+    /// `PUT /v3/iot-feature/feature/{SERIAL}/{resource_id}/{local_index}/VideoAdjustment/ImageFlip`.
     pub(super) async fn set_image_flip_iot_impl(
         &self,
         session: &Session,
         serial: &str,
         enabled: bool,
+        target: Option<&IotFeatureTarget>,
     ) -> Result<(), ApiError> {
         check_serial(serial)?;
+        let default_target = IotFeatureTarget::default();
+        let target = target.unwrap_or(&default_target);
+        if !valid_iot_segment(&target.resource_id) || !valid_iot_segment(&target.local_index) {
+            return Err(ApiError::Protocol("invalid IoT feature target".into()));
+        }
         let host = Self::session_host(session)?;
         let upper = serial.to_ascii_uppercase();
-        let path = format!("/v3/iot-feature/feature/{upper}/Video/1/VideoAdjustment/ImageFlip");
+        let path = format!(
+            "/v3/iot-feature/feature/{upper}/{}/{}/VideoAdjustment/ImageFlip",
+            target.resource_id, target.local_index
+        );
         let rb = self
             .builder(
                 Method::PUT,
@@ -502,7 +545,11 @@ impl HttpApi {
                 Some(&session.session_id),
             )?
             .json(&json!({ "value": { "enabled": enabled } }));
-        device_call(self.authorised(rb).await)
+        device_call(
+            self.read_reply(rb, "image flip iot")
+                .await
+                .map(|reply| reply.body),
+        )
     }
 
     /// `PUT /v3/iot-feature/action/{SERIAL}/Video_1/1/PTZManualCtrl/CtrlPTZ3DPosition`
@@ -659,6 +706,31 @@ mod tests {
         assert!(c.siren && c.image_flip && !c.alarm_light);
         assert!(c.detection_sensitivity && c.human_detection && !c.vehicle_detection);
         assert!(c.night_vision_model && c.smart_fill_light && c.image_flip_iot);
+        assert_eq!(
+            c.image_flip_iot_target,
+            Some(IotFeatureTarget {
+                resource_id: "Video".into(),
+                local_index: "1".into(),
+            })
+        );
         assert_eq!(from_page(None, None, None, None), CloudControls::default());
+
+        // Video_1 under custom localIndex sets image_flip, image_flip_iot, and target even without supportExt["37"].
+        let feat_v1 = json!({
+            "2": {
+                "Video_1": {
+                    "VideoAdjustment": { "ImageFlip": { "enabled": false } }
+                }
+            }
+        });
+        let c_v1 = from_page(None, None, None, Some(&feat_v1));
+        assert!(c_v1.image_flip && c_v1.image_flip_iot);
+        assert_eq!(
+            c_v1.image_flip_iot_target,
+            Some(IotFeatureTarget {
+                resource_id: "Video_1".into(),
+                local_index: "2".into(),
+            })
+        );
     }
 }

@@ -274,6 +274,25 @@ impl Default for CloudNightVision {
     }
 }
 
+/// Target `(resource_id, local_index)` for an IoT feature endpoint, e.g. `("Video_1", "1")`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IotFeatureTarget {
+    /// Resource identifier under `FEATURE_INFO`, e.g. `"Video"` or `"Video_1"`.
+    pub resource_id: String,
+    /// Local index (channel), e.g. `"1"`.
+    pub local_index: String,
+}
+
+impl Default for IotFeatureTarget {
+    fn default() -> Self {
+        Self {
+            resource_id: "Video".to_string(),
+            local_index: "1".to_string(),
+        }
+    }
+}
+
 /// Camera configuration fields read from pagelist `STATUS`, `SWITCH` and `FEATURE_INFO`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloudOptionals {
@@ -283,10 +302,12 @@ pub struct CloudOptionals {
     pub human_detect_type: Option<i64>,
     /// `STATUS.optionals.Alarm_AdvancedDetect.type` (`2` vehicle/car).
     pub vehicle_detect_type: Option<i64>,
-    /// `FEATURE_INFO.*.Video.SupplementLightMgr.ImageSupplementLightModeSwitchParams.enabled`.
+    /// `FEATURE_INFO.*.Video*.SupplementLightMgr.ImageSupplementLightModeSwitchParams.enabled`.
     pub smart_fill_light: Option<bool>,
-    /// `FEATURE_INFO.*.Video.VideoAdjustment.ImageFlip.enabled`.
+    /// `FEATURE_INFO.*.Video*.VideoAdjustment.ImageFlip.enabled`.
     pub image_flip_iot: Option<bool>,
+    /// Discovered `(resource_id, local_index)` for IoT `ImageFlip` when present in `FEATURE_INFO`.
+    pub image_flip_iot_target: Option<IotFeatureTarget>,
     /// Switch rows from the same pagelist call.
     pub switches: Vec<CloudSwitch>,
 }
@@ -317,6 +338,8 @@ pub struct CloudControls {
     pub smart_fill_light: bool,
     /// `FEATURE_INFO` reports `VideoAdjustment.ImageFlip`.
     pub image_flip_iot: bool,
+    /// Discovered `(resource_id, local_index)` for IoT `ImageFlip` when present in `FEATURE_INFO`.
+    pub image_flip_iot_target: Option<IotFeatureTarget>,
     /// Defence mode: group switchDefenceMode endpoint available.
     pub defence_mode: bool,
     /// Motion detection area editing. No `supportExt` key is known for it, so it
@@ -671,14 +694,17 @@ pub trait CloudApi: Send + Sync + 'static {
         let _ = (s, serial, enabled);
         Box::pin(async { Err(ApiError::NotSupported) })
     }
-    /// Sets image flip explicitly via `/v3/iot-feature/feature/{SERIAL}/Video/1/VideoAdjustment/ImageFlip`.
+    /// Sets image flip explicitly via
+    /// `/v3/iot-feature/feature/{SERIAL}/{resource_id}/{local_index}/VideoAdjustment/ImageFlip`
+    /// (defaulting to `Video` / `1` when `target` is `None`).
     fn set_image_flip_iot<'a>(
         &'a self,
         s: &'a Session,
         serial: &'a str,
         enabled: bool,
+        target: Option<&'a IotFeatureTarget>,
     ) -> BoxFut<'a, Result<(), ApiError>> {
-        let _ = (s, serial, enabled);
+        let _ = (s, serial, enabled, target);
         Box::pin(async { Err(ApiError::NotSupported) })
     }
     /// Switches the defence mode for a device group: 0=off, 1=away, 2=home/sleep.

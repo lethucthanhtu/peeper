@@ -28,7 +28,7 @@ use tokio::time::Instant;
 use crate::api::wire::motion_area_string;
 use crate::api::{
     ALARM_LIGHT, ApiError, BoxFut, CloudApi, CloudArea, CloudNightVision, CloudOptionals,
-    CloudSwitch, IR_SWITCH, PRIVACY, STATUS_LED, Session, TRACKING, pick,
+    CloudSwitch, IR_SWITCH, IotFeatureTarget, PRIVACY, STATUS_LED, Session, TRACKING, pick,
 };
 use crate::errors::rpc_err;
 use crate::session::Accounts;
@@ -60,12 +60,17 @@ fn switch_kinds(key: SettingKey) -> Option<&'static [u32]> {
     }
 }
 
-/// Runtime state per camera serial for command-driven keys.
-#[derive(Clone, Copy, Debug, Default)]
+/// Runtime state per camera serial for command-driven keys and cached IoT flip metadata.
+#[derive(Clone, Debug, Default)]
 struct Latched {
     /// When set and still in the future, the siren is considered sounding.
     siren_until: Option<Instant>,
+    /// Last read/sent flip state (best-effort only on stateless legacy `CENTER/mirror`).
     flipped: bool,
+    /// Cached IoT `ImageFlip` presence from device sync or an `optionals()` read.
+    image_flip_iot: Option<bool>,
+    /// Cached IoT `(resource_id, local_index)` for `ImageFlip`.
+    image_flip_iot_target: Option<IotFeatureTarget>,
 }
 
 /// Settings handlers plus per-camera siren timer and flip fallback state.
@@ -220,11 +225,47 @@ impl Controls {
     }
 
     fn latched(&self, serial: &str) -> Latched {
-        self.lock().get(serial).copied().unwrap_or_default()
+        self.lock().get(serial).cloned().unwrap_or_default()
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Latched>> {
         lock(&self.latched)
+    }
+
+    /// Resolves cached IoT `ImageFlip` capability and target from `DeviceBook` (latest sync)
+    /// and this controller's own runtime cache.
+    fn cached_iot_flip(
+        &self,
+        accounts: &Accounts,
+        serial: &str,
+    ) -> (bool, Option<IotFeatureTarget>) {
+        let from_book = accounts.cloud_controls(serial);
+        let mut map = self.lock();
+        let slot = map.entry(serial.to_string()).or_default();
+        if let Some(c) = from_book {
+            if c.image_flip_iot {
+                slot.image_flip_iot = Some(true);
+                if c.image_flip_iot_target.is_some() {
+                    slot.image_flip_iot_target = c.image_flip_iot_target;
+                }
+            } else if slot.image_flip_iot.is_none() {
+                slot.image_flip_iot = Some(false);
+            }
+        }
+        (
+            slot.image_flip_iot.unwrap_or(false),
+            slot.image_flip_iot_target.clone(),
+        )
+    }
+
+    fn record_iot_flip(&self, serial: &str, flipped: bool, target: Option<IotFeatureTarget>) {
+        let mut map = self.lock();
+        let slot = map.entry(serial.to_string()).or_default();
+        slot.flipped = flipped;
+        slot.image_flip_iot = Some(true);
+        if target.is_some() {
+            slot.image_flip_iot_target = target;
+        }
     }
 
     fn siren_active(&self, serial: &str, now: Instant) -> bool {
@@ -278,13 +319,17 @@ impl Controls {
                 self.siren_active(serial, Instant::now()),
             )),
             SettingKey::ImageFlip => {
-                if let Ok(opt) = optionals(accounts, serial).await
-                    && let Some(real) = opt.image_flip_iot
-                {
-                    self.lock().entry(serial.to_string()).or_default().flipped = real;
+                let _ = self.cached_iot_flip(accounts, serial);
+                let opt = optionals(accounts, serial).await?;
+                if let Some(real) = opt.image_flip_iot {
+                    self.record_iot_flip(serial, real, opt.image_flip_iot_target);
                     return Ok(switch_result(key, real));
                 }
-                Ok(switch_result(key, self.latched(serial).flipped))
+                Ok(SettingResult {
+                    key,
+                    value: SettingValue::Switch(self.latched(serial).flipped),
+                    unverified: true,
+                })
             }
             SettingKey::DetectionSensitivity => {
                 let level = accounts
@@ -379,25 +424,35 @@ impl Controls {
                 Ok(switch_result(key, on))
             }
             (SettingKey::ImageFlip, &SettingValue::Switch(on)) => {
-                let iot = optionals(accounts, serial)
-                    .await
-                    .ok()
-                    .and_then(|o| o.image_flip_iot);
-                if iot.is_some() {
+                let (known_iot, cached_target) = self.cached_iot_flip(accounts, serial);
+                let opt = optionals(accounts, serial).await?;
+                if opt.image_flip_iot.is_some() || known_iot {
+                    let target = opt.image_flip_iot_target.or(cached_target);
+                    let call_target = target.clone();
                     self.call(accounts, serial, move |api, s, serial| {
-                        Box::pin(async move { api.set_image_flip_iot(&s, &serial, on).await })
+                        let call_target = call_target.clone();
+                        Box::pin(async move {
+                            api.set_image_flip_iot(&s, &serial, on, call_target.as_ref())
+                                .await
+                        })
                     })
                     .await?;
-                    self.lock().entry(serial.to_string()).or_default().flipped = on;
-                } else if self.latched(serial).flipped != on {
-                    // Legacy mirror endpoint only toggles, so skip if already matching.
+                    self.record_iot_flip(serial, on, target);
+                    Ok(switch_result(key, on))
+                } else {
+                    // Legacy CENTER/mirror is a stateless 180° toggle with no read-back:
+                    // always send the request instead of suppressing behind an unverified latch.
                     self.call(accounts, serial, |api, s, serial| {
                         Box::pin(async move { api.flip(&s, &serial).await })
                     })
                     .await?;
                     self.lock().entry(serial.to_string()).or_default().flipped = on;
+                    Ok(SettingResult {
+                        key,
+                        value: SettingValue::Switch(on),
+                        unverified: true,
+                    })
                 }
-                Ok(switch_result(key, on))
             }
             (SettingKey::DetectionArea, SettingValue::Area(want)) => {
                 self.set_area(accounts, serial, want).await
@@ -665,7 +720,7 @@ mod tests {
             "S1".into(),
             Latched {
                 siren_until: Some(t0 + Duration::from_secs(30)),
-                flipped: false,
+                ..Latched::default()
             },
         );
         assert!(controls.siren_active("S1", t0 + Duration::from_secs(10)));

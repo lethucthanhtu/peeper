@@ -220,6 +220,18 @@ impl DeviceBook {
         })
     }
 
+    /// The cached cloud controls of a camera from the owning account.
+    pub fn controls_of(&self, serial: &str) -> Option<CloudControls> {
+        self.order.iter().find_map(|a| {
+            self.cache
+                .get(a)?
+                .devices
+                .iter()
+                .find(|d| d.serial == serial)
+                .map(|d| d.controls.clone())
+        })
+    }
+
     /// Every serial the book knows, with the owning account.
     fn visible_ordered(&self) -> Vec<WireDevice> {
         let mut seen = std::collections::HashSet::new();
@@ -511,6 +523,7 @@ mod tests {
             night_vision_off: false,
             smart_fill_light: false,
             image_flip_iot: false,
+            image_flip_iot_target: None,
             defence_mode: false,
             detection_area: true,
         });
