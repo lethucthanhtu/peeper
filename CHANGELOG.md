@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Android and iOS apps now show the same version as Peeper on Windows (they said 0.1.0). Their version comes from the workspace version, and their build number grows with every release, so a newer APK installs over an older one. CI fails if a built APK or IPA has another version.
 - The Eco button in the toolbar is green while Eco mode is on, instead of the app colour.
 - The icon in a notice now lines up with the middle of its message, for one-line and two-line messages.
+- The buttons that appear when you point at a camera tile now sit a little in from its corner, instead of touching the rounded edge.
 
 ## [0.5.5] - 2026-12-06
 

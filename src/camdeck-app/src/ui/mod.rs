@@ -644,18 +644,13 @@ fn tile_action_count(
     n
 }
 
-/// The rect of a tile's action bar: right-aligned in the header, `n` buttons wide.
+/// The rect of a tile's action bar: inset in the top right corner, `n` buttons wide.
 fn tile_actions_rect(tile: &grid::OverlayCtx, n: usize) -> egui::Rect {
     let w = n as f32 * TILE_ACTION
         + n.saturating_sub(1) as f32 * TILE_ACTION_GAP
         + 2.0 * TILE_ACTION_PAD;
-    let right = tile.rect.right() - space::SM;
-    let mid = tile.rect.top() + size::TILE_BAR_H / 2.0;
     let h = TILE_ACTION + 2.0 * TILE_ACTION_PAD;
-    egui::Rect::from_min_max(
-        egui::pos2(right - w, mid - h / 2.0),
-        egui::pos2(right, mid + h / 2.0),
-    )
+    tile::actions_rect(tile.rect, egui::vec2(w, h))
 }
 
 /// Snapshot, record, playback, push-to-talk, speaker, overflow, fullscreen and remove-from-grid,
@@ -699,7 +694,7 @@ fn tile_actions(
             ui.set_opacity(shown);
             ui.painter().rect_filled(
                 bar,
-                egui::CornerRadius::same(radius::CONTROL),
+                egui::CornerRadius::same(tile::ACTIONS_RADIUS),
                 theme::dark().scrim,
             );
             ui.spacing_mut().item_spacing.x = TILE_ACTION_GAP;

@@ -85,6 +85,7 @@ Add `space::XXS = 2`, `space::S6 = 6`, `space::S10 = 10`, `space::S14 = 14`, `sp
 | Icon button | 30 (24 inside dense rows) | |
 | Control heights | button 34 (small 28), input 36 (small 28), chip 26, badge 18, toggle 22 | section 6 |
 | Tile caption bar | 30 | `TILE_BAR_H` |
+| Tile hover action bar | 8 in from the tile top and right, pill radius 10 (inside the tile radius 12) | `tile::ACTIONS_INSET`, `ACTIONS_RADIUS` |
 | Menu minimum width | 180 | `MENU_MIN_W` |
 
 ### 1.3 Egui style values to set in `apply_palette`

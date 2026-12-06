@@ -579,6 +579,25 @@ pub fn debug_text(
     format!("{path} {codec} {stream} {size}")
 }
 
+/// How far the hover action bar keeps from the tile's top and right edges.
+pub const ACTIONS_INSET: f32 = space::SM;
+/// The corner radius of the hover action bar's backing pill.
+pub const ACTIONS_RADIUS: u8 = radius::CONTROL;
+
+/// Where a tile's hover action bar of size `wh` goes: in the top right corner of `tile`,
+/// `ACTIONS_INSET` in from both edges. With that inset the pill's own corners (radius
+/// `ACTIONS_RADIUS`) stay inside the tile's rounded corner, so it never pokes out; centring it
+/// on the 30 px caption put its 32 px height 1 px above the tile.
+pub fn actions_rect(tile: Rect, wh: egui::Vec2) -> Rect {
+    Rect::from_min_size(
+        egui::pos2(
+            tile.right() - ACTIONS_INSET - wh.x,
+            tile.top() + ACTIONS_INSET,
+        ),
+        wh,
+    )
+}
+
 /// The tile outline and how far inside the tile edge it sits: a 3 px accent ring when selected,
 /// a hairline when hovered. The ring sits on the page, so it follows the current theme. While
 /// a detection alarm draws its 3 px border on the edge, the selection moves 3 px in and thins
@@ -1911,6 +1930,56 @@ mod tests {
             TileState::of(Some(&view(StateKind::AuthFailed)), false),
             TileState::Failed
         );
+    }
+
+    /// Whether `p` is inside `rect` with all four corners rounded by `r`.
+    fn inside_rounded(rect: Rect, r: f32, p: egui::Pos2) -> bool {
+        if !rect.expand(0.01).contains(p) {
+            return false;
+        }
+        let inner = rect.shrink(r);
+        let nearest = inner.clamp(p);
+        nearest.distance(p) <= r + 0.01
+    }
+
+    #[test]
+    fn the_hover_action_bar_is_inset_by_the_padding_and_clear_of_the_rounded_corner() {
+        let tile = Rect::from_min_size(egui::pos2(40.0, 60.0), egui::vec2(420.0, 300.0));
+        let bar = actions_rect(tile, egui::vec2(220.0, 32.0));
+        let pad = ACTIONS_INSET;
+        assert!(
+            pad >= space::SM,
+            "the bar keeps at least {} px from the edges",
+            space::SM
+        );
+        assert!(
+            tile.shrink(pad).contains_rect(bar),
+            "{bar:?} sits inside {tile:?} by {pad} px"
+        );
+        assert_eq!(
+            bar.right(),
+            tile.right() - pad,
+            "right-aligned at the padding"
+        );
+        assert_eq!(bar.top(), tile.top() + pad, "top at the padding");
+        // Every point on the bar's rounded outline is inside the tile's rounded outline.
+        let r = f32::from(ACTIONS_RADIUS);
+        for i in 0..=16 {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 16.0;
+            let (dx, dy) = (a.cos() * r, a.sin() * r);
+            for (c, sx, sy) in [
+                (bar.left_top() + egui::vec2(r, r), -1.0, -1.0),
+                (bar.right_top() + egui::vec2(-r, r), 1.0, -1.0),
+                (bar.left_bottom() + egui::vec2(r, -r), -1.0, 1.0),
+                (bar.right_bottom() + egui::vec2(-r, -r), 1.0, 1.0),
+            ] {
+                let p = c + egui::vec2(sx * dx, sy * dy);
+                assert!(
+                    inside_rounded(tile, f32::from(radius::TILE), p),
+                    "{p:?} of the bar pokes out of the tile's rounded corner"
+                );
+            }
+        }
     }
 
     #[test]
