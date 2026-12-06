@@ -1,10 +1,10 @@
 //! Peeper's side of the AI agent (MCP) link (ADR-0038).
 //!
-//! `peeper-mcp` (the stdio server an AI client launches) connects to a named pipe only this
-//! Windows user can open ([`crate::mcp_pipe`]) and sends one tool call per line
-//! ([`camdeck_mcp_proto`]). This module has two halves:
+//! Peeper's in-process MCP server ([`crate::mcp_http`], ADR-0047) opens in-memory connections to
+//! this module through [`Mcp::connector`] and sends one tool call per line ([`camdeck_mcp_proto`]).
+//! This module has two halves:
 //!
-//! - the **endpoint** runs on the async runtime: it accepts connections, answers `hello`, refuses
+//! - the **endpoint** runs on the MCP server's runtime: it answers `hello`, refuses
 //!   calls the two Settings switches do not allow, logs the tool name of every call (never an
 //!   argument or a result) and hands the rest to the UI thread over a channel;
 //! - the **handler** runs on the UI thread, between frames, because it reads and changes
@@ -14,6 +14,7 @@
 //! name and an opaque id ([`camdeck_mcp_proto::camera_id`]).
 
 use std::collections::HashMap;
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -35,7 +36,6 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, JoinSet};
 
 use crate::app::CamDeckApp;
 use crate::state::{AppState, Msg, PtzCmd, UpdateStatus};
@@ -75,7 +75,7 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// Mirrors Settings > Advanced; the app calls this after every message it handles.
+    /// Mirrors Settings > MCP; the app calls this after every message it handles.
     pub fn set_gates(&self, allow: bool, control: bool) {
         self.allow.store(allow, Ordering::Relaxed);
         // Control without access would be meaningless; the reducer keeps them consistent too.
@@ -99,11 +99,13 @@ struct AgentGuard(Arc<Shared>);
 
 impl AgentGuard {
     fn enter(shared: &Arc<Shared>) -> Option<AgentGuard> {
-        // The accept loop is the only place that adds, so a plain check then add is enough.
-        if shared.agents.load(Ordering::Relaxed) >= MAX_AGENTS {
-            return None;
-        }
-        shared.agents.fetch_add(1, Ordering::Relaxed);
+        // Connections may open on several runtime threads at once, so reserve a place atomically.
+        shared
+            .agents
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < MAX_AGENTS).then_some(n + 1)
+            })
+            .ok()?;
         Some(AgentGuard(shared.clone()))
     }
 }
@@ -124,26 +126,11 @@ pub struct Ctx {
 /// Answers "is my command still the newest one for this camera?".
 pub type StillLatest = Box<dyn FnOnce() -> bool + Send>;
 
-/// Where and how the pipe server runs, once the window can wake the UI.
-struct Setup {
-    handle: tokio::runtime::Handle,
-    pipe: String,
-    repaint: RepaintFn,
-}
-
-#[derive(Default)]
-struct Listener {
-    setup: Option<Setup>,
-    task: Option<JoinHandle<()>>,
-}
-
-/// The app's end of the link: the shared switches, the calls waiting for the UI thread, and the
-/// pipe server, which exists only while "Allow AI agents" is on.
+/// The app's end of the link: the shared switches and the calls waiting for the UI thread.
 pub struct Mcp {
     pub shared: Arc<Shared>,
     tx: Sender<Job>,
     rx: Mutex<Receiver<Job>>,
-    listener: Mutex<Listener>,
     /// Per camera, how many timed PTZ moves an agent has started.
     moves: Mutex<HashMap<DeviceId, Arc<AtomicU64>>>,
 }
@@ -155,46 +142,24 @@ impl Default for Mcp {
             shared: Arc::default(),
             tx,
             rx: Mutex::new(rx),
-            listener: Mutex::default(),
             moves: Mutex::default(),
         }
     }
 }
 
 impl Mcp {
-    /// Remembers where the pipe server runs and brings it in line with the switch. Nothing
-    /// listens until "Allow AI agents" is on.
-    pub fn configure(&self, handle: &tokio::runtime::Handle, pipe: String, repaint: RepaintFn) {
-        lock(&self.listener).setup = Some(Setup {
-            handle: handle.clone(),
-            pipe,
+    /// Opens in-memory connections to this app for the in-process MCP server. Each connection
+    /// is served on the caller's runtime until the other end drops it or it idles out.
+    pub fn connector(&self, repaint: RepaintFn) -> peeper_mcp::Connector {
+        let ctx = Arc::new(Ctx {
+            shared: self.shared.clone(),
+            jobs: self.tx.clone(),
             repaint,
         });
-        self.sync();
-    }
-
-    /// Starts the pipe server when access is on and it is not running; stops it, with every
-    /// connection it owns, when access is off. Cheap: the app calls it after every message.
-    pub fn sync(&self) {
-        let (allow, _) = self.shared.gates();
-        let mut l = lock(&self.listener);
-        if allow {
-            if l.task.is_none()
-                && let Some(s) = &l.setup
-            {
-                let ctx = Arc::new(Ctx {
-                    shared: self.shared.clone(),
-                    jobs: self.tx.clone(),
-                    repaint: s.repaint.clone(),
-                });
-                let task = s.handle.spawn(serve(s.pipe.clone(), ctx));
-                l.task = Some(task);
-            }
-        } else if let Some(task) = l.task.take() {
-            // Dropping the server task drops its connections too, so no agent stays attached.
-            task.abort();
-            tracing::info!("AI agent access is off; the pipe is closed");
-        }
+        Arc::new(move || {
+            let ctx = ctx.clone();
+            Box::pin(async move { open(ctx) })
+        })
     }
 
     /// Marks a new PTZ command of an agent for `id`. The returned check is true only while no
@@ -219,44 +184,25 @@ impl Mcp {
 // ---------------------------------------------------------------------------------------------
 // The endpoint
 
-/// Accepts connections on `pipe` until the task is aborted; aborting also ends the connections.
-pub async fn serve(pipe: String, ctx: Arc<Ctx>) {
-    let mut connections = JoinSet::new();
-    let mut server = match crate::mcp_pipe::new_server(&pipe, true) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(error = %e, "the AI agent pipe could not be created");
-            return;
-        }
-    };
-    loop {
-        if server.connect().await.is_ok() {
-            match AgentGuard::enter(&ctx.shared) {
-                Some(guard) => {
-                    let conn = ctx.clone();
-                    tracing::info!("AI agent connected");
-                    while connections.try_join_next().is_some() {}
-                    connections.spawn(async move {
-                        connection(server, &conn).await;
-                        drop(guard);
-                        tracing::info!("AI agent disconnected");
-                        (conn.repaint)();
-                    });
-                    (ctx.repaint)();
-                }
-                None => tracing::warn!("too many AI agents; one was turned away"),
-            }
-        }
-        server = loop {
-            match crate::mcp_pipe::new_server(&pipe, false) {
-                Ok(s) => break s,
-                Err(e) => {
-                    tracing::warn!(error = %e, "the AI agent pipe could not be renewed");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            }
-        };
+/// One new connection: refused while access is off or [`MAX_AGENTS`] are already connected.
+pub fn open(ctx: Arc<Ctx>) -> io::Result<Box<dyn camdeck_mcp_proto::Duplex>> {
+    if !ctx.shared.gates().0 {
+        return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
     }
+    let Some(guard) = AgentGuard::enter(&ctx.shared) else {
+        tracing::warn!("too many AI agents; one was turned away");
+        return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
+    };
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    tracing::info!("AI agent connected");
+    (ctx.repaint)();
+    tokio::spawn(async move {
+        connection(ours, &ctx).await;
+        drop(guard);
+        tracing::info!("AI agent disconnected");
+        (ctx.repaint)();
+    });
+    Ok(Box::new(theirs))
 }
 
 /// Serves one connection until the agent hangs up or sends nothing for [`IDLE_SECS`].
@@ -866,11 +812,6 @@ fn update_info(status: &UpdateStatus) -> UpdateInfo {
     }
 }
 
-/// The pipe name for this data directory (see [`camdeck_mcp_proto::pipe_name`]).
-pub fn pipe_name(dir: &camdeck_config::paths::DataDir) -> String {
-    camdeck_mcp_proto::pipe_name(&dir.canonical_hash16())
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -883,7 +824,6 @@ mod tests {
     use camdeck_core::traits::Preset;
     use camdeck_mcp_proto::Outcome;
     use camdeck_media::path::TileView;
-    use tokio::net::windows::named_pipe::ClientOptions;
 
     use super::*;
 
@@ -1307,17 +1247,7 @@ mod tests {
     async fn the_agent_count_follows_the_connections() {
         let (ctx, rx) = ctx(true, false);
         answer_jobs(rx);
-        let name = format!(
-            r"\\.\pipe\peeper-mcp-test-{}",
-            uuid::Uuid::new_v4().simple()
-        );
-        tokio::spawn(serve(name.clone(), ctx.clone()));
-        let mut client = loop {
-            match ClientOptions::new().open(&name) {
-                Ok(c) => break c,
-                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
-            }
-        };
+        let mut client = open(ctx.clone()).unwrap();
         let (r, mut w) = tokio::io::split(&mut client);
         let mut r = BufReader::new(r);
         let got = outcome(ask(&mut w, &mut r, 1, Call::GetEco).await).unwrap();
@@ -1508,54 +1438,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_pipe_exists_only_while_access_is_on() {
-        let name = format!(
-            r"\\.\pipe\peeper-mcp-test-{}",
-            uuid::Uuid::new_v4().simple()
-        );
-        let mcp = Mcp::default();
-        mcp.shared.set_gates(false, false);
-        mcp.configure(
-            &tokio::runtime::Handle::current(),
-            name.clone(),
-            Arc::new(|| {}),
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(
-            ClientOptions::new().open(&name).is_err(),
-            "no pipe while off"
-        );
-
-        mcp.shared.set_gates(true, false);
-        mcp.sync();
-        let client = loop {
-            match ClientOptions::new().open(&name) {
-                Ok(c) => break c,
-                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
-            }
-        };
-        drop(client);
-
-        mcp.shared.set_gates(false, false);
-        mcp.sync();
-        let mut gone = false;
-        for _ in 0..100 {
-            if ClientOptions::new().open(&name).is_err() {
-                gone = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(gone, "the pipe closes when access is turned off");
+    async fn no_connection_opens_while_access_is_off() {
+        let (ctx, _rx) = ctx(false, false);
+        assert!(open(ctx.clone()).is_err(), "access off");
+        ctx.shared.set_gates(true, false);
+        let first = open(ctx.clone()).unwrap();
+        drop(first);
     }
 
-    #[test]
-    fn the_pipe_belongs_to_the_data_directory() {
-        let a = DataDir::resolve(Some("E:\\one".into()), Path::new("."));
-        let b = DataDir::resolve(Some("E:\\two".into()), Path::new("."));
-        assert_ne!(pipe_name(&a), pipe_name(&b));
-        assert!(pipe_name(&a).starts_with(r"\\.\pipe\peeper-mcp-"));
-        assert!(!pipe_name(&a).contains("one"), "no path in the name");
+    #[tokio::test]
+    async fn more_than_the_agent_limit_is_turned_away() {
+        let (ctx, _rx) = ctx(true, false);
+        let held: Vec<_> = (0..MAX_AGENTS).map(|_| open(ctx.clone()).unwrap()).collect();
+        assert_eq!(ctx.shared.agents(), MAX_AGENTS);
+        assert!(open(ctx.clone()).is_err(), "one too many");
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn the_connector_reaches_the_app_and_respects_the_switches() {
+        let mcp = Mcp::default();
+        mcp.shared.set_gates(true, false);
+        let link = peeper_mcp::Link::new(mcp.connector(Arc::new(|| {})), "test");
+        let refused = link.call(Call::SetEco { on: true }).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::ControlDisabled);
     }
 
     #[test]

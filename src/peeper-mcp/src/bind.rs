@@ -1,9 +1,9 @@
-//! The listening socket of `peeper-mcp --http` (ADR-0047).
+//! The listening socket of Peeper's in-process MCP server (ADR-0047).
 //!
 //! Windows lets a second program bind a port that already has a listener when it asks for
 //! `SO_REUSEADDR`, and then receive some of the connections. `SO_EXCLUSIVEADDRUSE`, set before
 //! `bind`, refuses that, so nobody can share or hijack the port while this process holds it.
-//! Only `127.0.0.1` is ever bound. This is the only unsafe code besides the pipe owner check.
+//! Only `127.0.0.1` is ever bound. This is the only unsafe code in the crate.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};

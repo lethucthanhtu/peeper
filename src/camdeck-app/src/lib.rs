@@ -27,7 +27,6 @@ pub mod mcp;
 pub mod mcp_clipboard;
 pub mod mcp_http;
 #[allow(unsafe_code)]
-pub mod mcp_pipe;
 pub mod names;
 pub mod notify_toast;
 pub mod paths;
