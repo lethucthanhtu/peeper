@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::AreaEncoding;
 use base64::Engine as _;
@@ -1050,9 +1051,34 @@ fn parse_wall_clock(text: &str) -> Option<PrimitiveDateTime> {
 }
 
 /// The PC's UTC offset at `t`, as the OS rule gives it (DST included); `None` when the OS
-/// cannot say, and the caller then reads local text as UTC.
+/// cannot say, and the caller then reads local text as UTC (see [`zone_or_utc`]).
 fn pc_offset_at(t: OffsetDateTime) -> Option<UtcOffset> {
     UtcOffset::local_offset_at(t).ok()
+}
+
+/// Set once the first failed zone lookup has been logged, so the warn shows once per process.
+static ZONE_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// The looked-up offset, or UTC with a warn when the PC zone is unknown: local text read as
+/// UTC is off by the real offset, so the log has to say why event times may be wrong.
+fn zone_or_utc(offset: Option<UtcOffset>, warned: &AtomicBool) -> UtcOffset {
+    offset.unwrap_or_else(|| {
+        note_unknown_zone(warned);
+        UtcOffset::UTC
+    })
+}
+
+/// Logs the unknown-zone warn the first time for `warned`; `true` when it logged.
+fn note_unknown_zone(warned: &AtomicBool) -> bool {
+    if warned.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    crate::log::log(
+        "warn",
+        "PC time zone unknown; EZVIZ event times are read as UTC and may be off",
+        serde_json::json!({}),
+    );
+    true
 }
 
 /// A local wall time in `zone` as UTC. The offset is looked up at the instant it names,
@@ -1061,7 +1087,7 @@ fn local_to_utc(
     wall: PrimitiveDateTime,
     zone: &dyn Fn(OffsetDateTime) -> Option<UtcOffset>,
 ) -> OffsetDateTime {
-    let first = zone(wall.assume_utc()).unwrap_or(UtcOffset::UTC);
+    let first = zone_or_utc(zone(wall.assume_utc()), &ZONE_WARNED);
     let guess = wall.assume_offset(first);
     let offset = zone(guess).unwrap_or(first);
     wall.assume_offset(offset).to_offset(UtcOffset::UTC)
@@ -1072,6 +1098,11 @@ const AGREE_SECS: i64 = 120;
 
 /// Picks between an epoch and the wall-clock text sent with it (see
 /// [`UnifiedMsgItem::at_in`]).
+///
+/// Assumption: the text is the camera's local wall clock. An epoch whose UTC wall clock
+/// equals the text is therefore the legacy local-clock epoch and is moved to true UTC. A
+/// genuine UTC epoch sent with text that is also UTC looks the same and is shifted by the
+/// PC offset too; the two cannot be told apart from the payload.
 fn resolve_alarm_time(
     epoch: OffsetDateTime,
     wall: PrimitiveDateTime,
@@ -1435,6 +1466,49 @@ mod tests {
                 Some("2025-01-01T10:00:00Z")
             );
         }
+    }
+
+    #[test]
+    fn time_str_is_assumed_camera_local_so_a_utc_epoch_with_a_utc_time_str_is_shifted() {
+        // Assumption: `timeStr` is the camera's local wall clock. A genuine UTC epoch sent
+        // with a `timeStr` that is also UTC looks exactly like the legacy local-clock epoch,
+        // so it is read as local and moved by the PC offset. This pins that choice.
+        let e = ms(time::macros::datetime!(2025-01-01 10:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T03:00:00Z"));
+        assert_eq!(item.at_in(&minus5).as_deref(), Some("2025-01-01T15:00:00Z"));
+    }
+
+    fn unknown(_: time::OffsetDateTime) -> Option<time::UtcOffset> {
+        None
+    }
+
+    #[test]
+    fn an_unknown_pc_zone_reads_local_text_as_utc() {
+        let item = msg(json!({"timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(
+            item.at_in(&unknown).as_deref(),
+            Some("2025-01-01T10:00:00Z")
+        );
+        let e = ms(time::macros::datetime!(2025-01-01 10:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(
+            item.at_in(&unknown).as_deref(),
+            Some("2025-01-01T10:00:00Z")
+        );
+    }
+
+    #[test]
+    fn an_unknown_pc_zone_warns_once_per_flag() {
+        let warned = std::sync::atomic::AtomicBool::new(false);
+        let offset = time::UtcOffset::from_hms(7, 0, 0).unwrap();
+        assert_eq!(zone_or_utc(Some(offset), &warned), offset);
+        assert!(!warned.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(zone_or_utc(None, &warned), time::UtcOffset::UTC);
+        assert!(warned.load(std::sync::atomic::Ordering::Relaxed));
+        // A second failure keeps the flag set and does not need a new warn.
+        assert_eq!(zone_or_utc(None, &warned), time::UtcOffset::UTC);
+        assert!(!note_unknown_zone(&warned));
     }
 
     #[test]

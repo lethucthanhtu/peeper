@@ -55,7 +55,10 @@ sign-on nonce scheme are not reproduced here.
   read in the PC's zone but its own UTC wall clock equals the text (within 120 s), the
   bridge uses the text in the PC's zone at that instant (DST-correct). Text with no epoch
   is read the same way; an epoch with no text is taken as UTC (2026-12-06, the owner's
-  UTC+7 start-up toasts). The picture is `pic`, else the first
+  UTC+7 start-up toasts). Assumption: the text is the camera's local wall clock. A
+  genuine UTC epoch sent with text that is also UTC cannot be told apart from the legacy
+  form and is shifted by the PC offset too. If the OS cannot give the PC's zone, the text
+  is read as UTC and the bridge logs one warn per process. The picture is `pic`, else the first
   `;`-separated entry of `ext.pics`, else `defaultPic`. A body without `meta.code` or
   `resultCode` falls back to a top-level numeric `status` (gateway error bodies); any
   other shape fails with its top-level key names only, never values.
