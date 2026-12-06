@@ -69,7 +69,9 @@ ratios above. Never hard-code the blue. `accent_fill` is a fill, never a text co
 
 | Token | Dark | Light | Meaning |
 |---|---|---|---|
-| `success` (= `online`) | `#3DD68C` | `#0E6844` | Live or online, success toast, **eco** |
+| `success` (= `online`) | `#3DD68C` | `#0E6844` | Live or online, success toast |
+| `eco` (= `success`) | `#3DD68C` | `#0E6844` | Eco mode on: the toolbar leaf glyph |
+| `eco_soft` | `#213B32` | `#E2EDE9` | Square behind the Eco leaf while on |
 | `warning` | `#F5B544` | `#865000` | Needs attention |
 | `danger` (= `error` = `recording`) | `#F27B7B` | `#AE2A2A` | Error text, REC dot |
 | `danger_fill` | `#B82A2E` | `#B8262A` | DangerSolid button, close caption hover |
@@ -81,17 +83,20 @@ ratios above. Never hard-code the blue. `accent_fill` is a fill, never a text co
 | `danger_bg` | `#4A181A` | `#FDE8E9` | Error notice fill |
 
 **Semantic green (success / eco).** `success` is the one green: live, saved, and the Eco
-(power-saving) state all use it. The legacy dark constant `color::SUCCESS` already exists.
-A named eco alias, `color::ECO` (with `success` and `color::SUCCESS` as the same value), is
-**added in 0.5.6**. Use the `success` token for any eco affordance. Never use the
-detection green (`animal #6EE65A`) or the brand Porch Amber for status.
+(power-saving) state all use it. The palette fields `eco` and `eco_soft` name the Eco state:
+`eco` is the same value as `success`, and `eco_soft` is `eco` at 16% (dark) or 12% (light) over
+`bg_panel`, built like `accent_soft`. `eco` on `eco_soft` reads at 6.45:1 (dark) and 5.69:1
+(light). Eco is semantic, so a custom accent never changes it. A `theme.rs` test checks all of
+this. There is no `color::ECO` constant; use the palette fields. Never use the detection green
+(`animal #6EE65A`) or the brand Porch Amber for status.
 
 ### 2.4 Colour: overlays, detection and shadow
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `scrim` | black α176 | — | Tile hover action pill |
-| `scrim_soft` | black α140 | — | Tile chips, caption bar |
+| `scrim_soft` | black α140 | — | Tile chips, hover top fade |
+| `color::TEXT_HALO` | black α160 | — | 1 px halo under the tile name |
 | `scrim_modal` | black α140 | black α120 | Main window behind a native modal |
 | `window_shadow` | black α150 | black α44 | egui windows |
 | `popup_shadow` | black α90 | black α36 | Menus, toasts |
@@ -167,6 +172,8 @@ and shows the full text in a tooltip. List rows never wrap. Toast text wraps to 
 | `BUTTON_H_SM` | 28 | | `TOAST_CLOSE` | 24 |
 | `TILE_BAR_H` | 30 | | `ACCENT_SWATCH` | 26 |
 | `TILE_GAP` | 6 | | `MENU_MIN_W` | 180 |
+| `TOAST_ICON` | 16 | | `MENU_ITEM_H` | 32 |
+| `LAYOUT_ICON` | 16 | | `MENU_ICON` | 16 |
 
 Title bar caption buttons are 46 px wide (`titlebar::CAPTION_BTN_W`). The resize border is
 6 px and the resize corner 12 px.
@@ -200,20 +207,25 @@ is open, the main window gets `scrim_modal`.
 ### 3.1 Camera tile and hover bar (`ui/tile.rs`, `ui/mod.rs`)
 
 - Tile: `bg_tile` fill, radius `TILE` 12. Tiles sit 6 px apart in the grid (`TILE_GAP`).
-- Caption bar: a flat black scrim (α140) at the top, `TILE_BAR_H` 30 tall, with top corners at
-  the tile radius. The camera name sits on the left. State chips start from the right edge
-  (`rect.max.x − MD`).
+- Picture: clipped to the rounded tile (`tile::picture_outline`) wherever it reaches the tile
+  edge, letterboxed or not, so video never pokes past the 12 px corners.
+- Caption row: there is **no caption strip**. The camera name sits on the left of the top
+  `TILE_BAR_H` 30 row, painted white over a 1 px `color::TEXT_HALO` halo (the name drawn at the
+  4 offsets in `tile::NAME_HALO`), so it reads on any picture. State chips start from the right
+  edge (`rect.max.x − MD`).
+- Hover fade: on hover only, a `scrim_soft` gradient runs from the tile top down to transparent
+  at 30 px (`caption_fade`), clipped to the tile radius.
 - Chips: 20 high, 7 px padding, 6 px gap, 12 px icon, 6 px dot, `scrim_soft` fill, `PILL`
   radius. A live tile shows only the dot. Any other state shows an icon and a word, with no dot.
-- Badges: 22 high, 14 px icon, 6 px padding, radius `MD`. They sit under the caption bar at
+- Badges: 22 high, 14 px icon, 6 px padding, radius `MD`. They sit under the caption row at
   `TILE_BAR_H + SM`. The siren badge is clickable.
-- **Hover action bar.** It is right-aligned at `tile.right − 8`, centred vertically on the
-  caption bar.
+- **Hover action bar.** It is inset in the top right corner, `ACTIONS_INSET` 8 px in from the
+  tile top and right edges (`tile::actions_rect`), clear of the rounded corner.
   - Layout: buttons are `TILE_ACTION` 26 square with a 2 px gap. They sit on a backing pill with
     **3 px inset padding** on every side (`TILE_ACTION_PAD`), so the pill is
     `n·26 + (n−1)·2 + 6` wide and 32 high.
-  - Look: the pill fill is `scrim` (black α176) with radius `CONTROL` 10. Buttons use
-    `icons::button_on_dark`.
+  - Look: the pill fill is `scrim` (black α176) with radius `ACTIONS_RADIUS` (`CONTROL` 10).
+    Buttons use `icons::button_on_dark`.
   - Button order: snapshot, record, playback, talk (if supported), More / audio, fullscreen,
     remove from grid.
   - Visibility: the bar fades in over 0.12 s on hover or focus. It stays while focus is inside
@@ -228,7 +240,9 @@ is open, the main window gets `scrim_modal`.
 
 | Do | Don't |
 |---|---|
-| Put tile controls on the dark scrim pill with its 3 px inset | Put buttons straight on video, or flush against the pill edge |
+| Put tile controls on the dark scrim pill with its 3 px inset, 8 px in from the corner | Put buttons straight on video, flush against the pill edge, or on the rounded corner |
+| Keep the name readable with its halo; fade a scrim in on hover only | Paint a permanent black strip over the video |
+| Clip the picture to the tile radius | Let square video corners show past the rounded tile |
 | Show state as dot or chip plus a word | Show state by colour alone, or animate a REC pulse |
 | Keep the bar visible while it has focus or its menu is open | Hide controls a keyboard user is inside |
 | Use `color::*` dark tokens on the tile (it is dark in both themes) | Use light-theme palette colours on video |
@@ -243,6 +257,14 @@ is open, the main window gets `scrim_modal`.
   - Hover: `bg_hover` with a `text` icon. Pressed: `bg_active`.
   - **Close** hovers `danger_fill` and presses `danger_fill_hover`, with an `on_danger` icon.
 - A setting can switch to the system title bar (`sync_decorations`).
+- Eco toggle (`eco_colors`):
+  - On: an `eco_soft` square with an `eco` filled leaf (`LeafFilled`).
+  - Off: transparent with a `text_muted` outline leaf (`Leaf`); hover fills `bg_hover` with a
+    `text` leaf.
+  - The eco green never follows the accent.
+- Layout switch: each segment shows a grid glyph (`Icon::Grid`, 1/4/9/16 cells) at
+  `LAYOUT_ICON` 16, centred 2 px above the middle so the selected underline clears it. The
+  accessible name and tooltip stay the tile count ("4-tile grid").
 
 | Do | Don't |
 |---|---|
@@ -296,14 +318,18 @@ Semibold 600 `BODY` label.
   - Width: 264 by default, 168 minimum, 220 for lists.
   - Height: capped by `modal::max_popup_height` (65% of the viewport), and the menu scrolls.
   - It closes on an outside click or Esc.
-- **Item** (`menu::item`): full width, at least 28 high, transparent fill, no stroke, radius
-  `MD` 6, `BODY` label.
-  - Hover: the egui hovered fill.
-  - Long labels truncate and show a tooltip. Each item has a focus ring.
-  - Rows that need an icon are built by the caller: a 16 px glyph, an 8 px gap, then the
-    label, using the same row look (inconsistency 11).
+- **Action row** (`menu::action(ui, icon, label)`): the standard menu row for actions.
+  - Full width, `MENU_ITEM_H` 32 high, no frame, Role::MenuItem.
+  - A `MENU_ICON` 16 `text_muted` glyph 8 px in from the content edge, then the `BODY` `text`
+    label 8 px after it. Long labels truncate with an ellipsis.
+  - Fill: `bg_hover` on hover or focus, `bg_active` when pressed, radius `MD` 6. Disabled rows
+    use `text_muted`. Each row has a focus ring.
+  - Example: the tile More menu (`audio.rs`).
+- **Plain item** (`menu::item`): a label-only choice, full width, at least `BUTTON_H_SM` 28 high,
+  transparent fill, no stroke, radius `MD` 6, `BODY` label, egui hovered fill. Long labels
+  truncate and show a tooltip. Use `menu::action` when the row is an action with an icon.
 - Heading (`menu::heading`): `CAPTION`, strong, `text_muted`.
-- Separator: a 1 px `border` line.
+- Separator (`menu::separator`): a 1 px `border` line with 8 px above and below.
 - Inline choice (`menu::segmented`):
   - Container: `bg_input` with a 1 px border, radius 6, margin 2.
   - Cells: 24 high, `CAPTION`, Role::RadioButton.
@@ -323,9 +349,10 @@ Semibold 600 `BODY` label.
   - Width `min(360, 92%)`, at least 44 high.
 - Frame: `toast_surface` (`bg_raised` dark, `bg_panel` light), 1 px `border`, radius 16,
   E1 shadow, padding 12×10.
-- Row: one horizontal row whose items are **centred vertically**. It holds a 16 px glyph, the
+- Row: one horizontal row whose items are **centred vertically**. It holds a `TOAST_ICON` 16 px glyph, the
   `BODY_SM` text (2 rows at most, then an ellipsis and tooltip), and a 24 px close button.
-  Items are 8 px apart. The glyph stays centred against both one-line and two-line text.
+  Items are 8 px apart. The glyph is centred on the text block (within 1 px) for both one-line
+  and two-line messages.
 - Kinds:
 
 | Kind | Glyph and colour | Timeout | Strip |
@@ -426,7 +453,7 @@ Semibold 600 `BODY` label.
 - No looping animation, shimmer or spinner. Busy states change their label.
 - No dialog slide or scale. Popups appear immediately.
 - The app repaints only on input, a video frame or a fade in progress. Idle cost is zero.
-- Reduce motion: the blueprint asks for it, but the code has no switch yet (inconsistency 23).
+- Reduce motion: the blueprint asks for it, but the code has no switch yet (inconsistency 21).
 
 ## 5. Icons
 
@@ -452,7 +479,7 @@ Semibold 600 `BODY` label.
   - Esc closes the top popup, menu, toast or dialog.
   - Enter runs the dialog Primary (`dialog_enter`).
   - Segmented controls and the grid move with Tab today. Arrow keys are not wired
-    (inconsistency 24).
+    (inconsistency 22).
   - Focus returns to the opener when a popup closes.
 - **AccessKit.** Each widget sets a role, a name and a state:
 
@@ -466,7 +493,7 @@ Semibold 600 `BODY` label.
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
 
 - Hit targets are at least 28×28. The 26 px tile buttons are a known exception
-  (inconsistency 9).
+  (inconsistency 8).
 - Contrast is at least 4.5:1 for text and 3:1 for UI parts, and `theme.rs` tests check it.
   Banned pairs (from blueprint §0):
   - `text_faint` on `bg_active` (dark).
@@ -483,13 +510,13 @@ Run this for every UI change:
   each new literal has a comment explaining why.
 - [ ] The change works in dark **and** light mode, and with a non-blue accent preset such as Rose.
 - [ ] Contrast is at least 4.5:1 for text and 3:1 for UI. None of the banned pairs appear.
-- [ ] Status shows colour plus an icon or word. Eco uses the `success` green.
+- [ ] Status shows colour plus an icon or word. Eco uses the `eco` / `eco_soft` palette fields.
 - [ ] No new looping animation and no idle repaint. Any fade is 0.12 s.
 - [ ] Every interactive widget has an AccessKit role and name, plus a state where relevant.
   Icon buttons have tooltips.
 - [ ] The focus ring is visible on every new focusable widget. Tab order matches the visual order.
 - [ ] Esc and Enter behave as described in section 6. Focus returns to the opener.
-- [ ] Menu items are rows (icon + label + hover fill), never input-styled boxes.
+- [ ] Menu actions use `menu::action` rows (icon + label + hover fill), never input-styled boxes.
 - [ ] Dialogs have one Primary on the right, with actions in the sticky footer.
 - [ ] Toast glyphs are centred vertically. Errors and warnings stay until dismissed.
 - [ ] Tile chrome sits on a dark scrim with inset padding and stays while focused.
@@ -501,7 +528,8 @@ Run this for every UI change:
 ## 8. Open inconsistencies
 
 Each entry records a place where the code and the docs disagree, or where the code disagrees
-with itself. Each one says what the code does today. Nothing here has been changed yet.
+with itself. Each one says what the code does today. Nothing here has been changed yet. The
+0.5.6 UI fixes resolved the old Eco token and menu item entries (see 2.3 and 3.5).
 
 1. **Card radius.** The `radius::CARD` comment says 10 for "settings cards and toasts". The
    code uses `MODAL` 16 for `settings_group` and `TOAST` 16 for toasts. Blueprint R3 agrees with
@@ -509,60 +537,53 @@ with itself. Each one says what the code does today. Nothing here has been chang
 2. **Two Secondary button looks.** `theme::button` Secondary is `bg_hover` with a 1 px
    `border_strong` outline. `icon_text_button` Secondary is `bg_active`, turns `bg_rail` on
    hover, and uses a 1 px `border` stroke.
-3. **Eco token.** `color::SUCCESS` already exists (the dark `success`). No `ECO` name exists in
-   0.5.5. A parallel worker adds `color::ECO` / `color::SUCCESS` in 0.5.6.
-4. **Light palette comment.** The LIGHT palette comment says "cool paper". The values are warm
+3. **Light palette comment.** The LIGHT palette comment says "cool paper". The values are warm
    cream (`#F6F3EE`, `#EFEBE4`), which matches brand.md.
-5. **Legacy `color` module** holds dark values only. Code that uses it outside dark-only surfaces
+4. **Legacy `color` module** holds dark values only. Code that uses it outside dark-only surfaces
    ignores light mode.
-6. **Shared values.** `danger`, `error` and `recording` are one colour, and `online` and
+5. **Shared values.** `danger`, `error` and `recording` are one colour, and `online` and
    `success` are one colour. A REC dot and an error look the same.
-7. **Spacing literals.** The `space` module says there is "no other gap". The code still uses
+6. **Spacing literals.** The `space` module says there is "no other gap". The code still uses
    literals such as 2, 3, 5, 11, 22 and 38 (tile action pad and gap, status chip margin, nav
    label x).
-8. **Segmented controls (3 versions).**
+7. **Segmented controls (3 versions).**
    - Blueprint §6.4: `bg_input` container, selected `accent_soft` with an `accent` bold label.
    - `theme::segmented_control`: `bg_rail` container, selected `bg_panel` with a border and
      `text` colour.
    - `menu::segmented`: `bg_input` container, radius 6, selected `accent_fill` with
      `on_accent` text.
-9. **Hit target.** The blueprint §7 minimum is 28×28. Tile action buttons are 26, and
+8. **Hit target.** The blueprint §7 minimum is 28×28. Tile action buttons are 26, and
    ui-redesign.md documents 26.
-10. **Icon button look.** The blueprint says icon buttons have radius 10 and press to
-    `bg_active`. `icons::icon_button` uses radius `MD` 6 and presses to `border_strong`.
-11. **Menu item.**
-    - Blueprint §6.8: items 32 high, radius 8, padding 0 10, a 16 px icon, an 8 px gap, then
-      the label.
-    - `menu::item`: at least 28 high, radius 6, **label only**. It has no icon slot. Icons in
-      menus come from callers that compose their own rows.
-12. **Nav label x.** The blueprint says 44. `nav_item` puts the label at x+38.
-13. **Tile gap.** ui-redesign.md says 4 px. `TILE_GAP` is 6.
-14. **Ghost hover.** The blueprint says `bg_hover` on hover and `accent_soft` when pressed. The
+9. **Icon button look.** The blueprint says icon buttons have radius 10 and press to
+   `bg_active`. `icons::icon_button` uses radius `MD` 6 and presses to `border_strong`.
+10. **Nav label x.** The blueprint says 44. `nav_item` puts the label at x+38.
+11. **Tile gap.** ui-redesign.md says 4 px. `TILE_GAP` is 6.
+12. **Ghost hover.** The blueprint says `bg_hover` on hover and `accent_soft` when pressed. The
     code fills `accent_soft` on hover.
-15. **Toasts.**
+13. **Toasts.**
     - Error uses the Warning glyph. There is no separate error glyph; the strip and colour tell
       them apart.
     - The blueprint says toasts with an action last 8 s. The code only times Info and Success
       (5 s), and Warning and Error never expire.
-16. **E2 shadow.** The blueprint defines E2 ([0,14] / 44). Nothing uses it, because dialogs are
+14. **E2 shadow.** The blueprint defines E2 ([0,14] / 44). Nothing uses it, because dialogs are
     OS windows.
-17. **Popup accessibility.** Native popup viewports expose an empty UIA tree. eframe 0.37 runs
+15. **Popup accessibility.** Native popup viewports expose an empty UIA tree. eframe 0.37 runs
     AccessKit only for the root viewport (see ui-inspection-2026-12-05). Every AccessKit rule
     above currently holds only in the main window and in embedded fallbacks.
-18. **Stale token tables.** The token tables in ui-redesign.md and popups.md predate the
+16. **Stale token tables.** The token tables in ui-redesign.md and popups.md predate the
     current `theme.rs` values. This file and `theme.rs` replace them.
-19. **Tile focus ring placement.** The blueprint §2.3 draws the tile focus ring outside the
+17. **Tile focus ring placement.** The blueprint §2.3 draws the tile focus ring outside the
     tile. The code draws it inside, on purpose, so neighbouring tiles and clipping don't hide
     it.
-20. **Font weight.** Blueprint §0.7 says only bold weights are used. The code uses Semibold 600
+18. **Font weight.** Blueprint §0.7 says only bold weights are used. The code uses Semibold 600
     for buttons and headings.
-21. **Remap conflict state.** The task brief and blueprint expect a press-to-bind conflict
+19. **Remap conflict state.** The task brief and blueprint expect a press-to-bind conflict
     state. The code has none, because binding swaps the two actions silently. The user gets no
     message saying which action lost its button.
-22. **Remap cell style.** The press-to-bind cell is a plain egui `selectable_label`, not a
+20. **Remap cell style.** The press-to-bind cell is a plain egui `selectable_label`, not a
     `kbd_cap`. The keycap reference grid and the binding list therefore look different.
-23. **Reduce motion.** Blueprint §7 says the app respects reduce motion. No code reads the OS
+21. **Reduce motion.** Blueprint §7 says the app respects reduce motion. No code reads the OS
     setting, so the 0.12 s fades always run.
-24. **Arrow keys.** Blueprint §8 expects arrow keys inside segmented controls and the grid.
+22. **Arrow keys.** Blueprint §8 expects arrow keys inside segmented controls and the grid.
     `segmented_control` and `menu::segmented` cells are separate Tab stops with no arrow
     handling.

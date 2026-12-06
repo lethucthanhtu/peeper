@@ -18,6 +18,8 @@ colors:
   accent-fill: "#2868D6"
   accent-soft: "#263245"
   success: "#3DD68C"
+  eco: "#3DD68C"
+  eco-soft: "#213B32"
   warning: "#F5B544"
   danger: "#F27B7B"
   danger-fill: "#B82A2E"
@@ -27,6 +29,8 @@ colors:
   light-text: "#1F1D1A"
   light-accent: "#1A5FCC"
   light-success: "#0E6844"
+  light-eco: "#0E6844"
+  light-eco-soft: "#E2EDE9"
   light-warning: "#865000"
   light-danger: "#AE2A2A"
 typography:
@@ -60,8 +64,9 @@ spacing:
 components:
   button: { height: 34, min-width: 76, radius: 10, padding-x: 14, weight: 600, primary-fill: "accent-fill" }
   icon-button: { size: 30, tile-size: 26, radius: 6, glyph-stroke: 1.5, hover: "bg-hover" }
-  tile-action-bar: { button: 26, gap: 2, inset: 3, radius: 10, fill: "black/176", fade: "120ms" }
-  menu: { radius: 16, padding: 6, width: 264, item-height: 28, item-radius: 6, fill: "bg-raised" }
+  tile-action-bar: { button: 26, gap: 2, inset: 3, corner-inset: 8, radius: 10, fill: "black/176", fade: "120ms" }
+  tile-caption: { height: 30, name-halo: "black/160", hover-fade: "black/140 to 0", strip: "none" }
+  menu: { radius: 16, padding: 6, width: 264, item-height: 32, item-icon: 16, item-radius: 6, fill: "bg-raised" }
   toast: { width: 360, min-height: 44, radius: 16, padding: "12 10", glyph: 16, align: "center" }
   settings-group: { radius: 16, fill: "bg-card", padding: "16 6", row-min-height: 30, gap: 12 }
   toggle: { width: 40, height: 22, knob: 16, inset: 3, motion: "120ms" }
@@ -89,7 +94,8 @@ exclamation marks), and **Beeper-like** (soft 16 px cards and popups, pill chips
 Dark is the default. Light mode is warm cream paper (`#F6F3EE`), not cool grey. There is one
 user-selectable accent: Blue by default, or one of 7 other presets, each derived with WCAG
 guarantees. The status colours are `success`, `warning`, `danger` and `info`. Green `success` is
-the one semantic green: live, saved and **eco**. The named alias `color::ECO` is added in 0.5.6.
+the one semantic green: live, saved and **eco**. The palette fields `eco` (equal to `success`)
+and `eco_soft` (the tint behind the Eco leaf) name it, and a custom accent never changes them.
 Detection colours (person, vehicle, animal, motion) and brand Porch Amber never stand for status.
 
 **The Not-Colour-Alone Rule.** Every status pairs its colour with an icon or a word.
@@ -125,14 +131,17 @@ outer radius minus the inset.
 
 ## Components
 
-- **Camera tile:** 30 px caption scrim and state chips (a dot when live, icon and word
-  otherwise).
-  - Hover bar: 26 px buttons, 2 px gap, 3 px inset, on a black α176 pill with radius 10.
+- **Camera tile:** the picture is clipped to the 12 px rounded tile. There is no caption strip:
+  the name carries a 1 px black halo, and a soft top fade appears on hover only. State chips
+  show a dot when live, and an icon and word otherwise.
+  - Hover bar: 26 px buttons, 2 px gap, 3 px inset, on a black α176 pill with radius 10, set
+    8 px in from the top right corner.
   - Focus and selection rings are drawn inside the tile.
-- **Menu:** container with radius 16 and padding 6. Items are rows (glyph + label + hover fill),
+- **Menu:** container with radius 16 and padding 6. Actions are full-width 32 px rows
+  (`menu::action`: 16 px glyph + label + hover fill), split by separators with 8 px around them,
   never shaped like text inputs.
 - **Toast:** bottom centre, 360 wide, radius 16.
-  - The glyph is centred vertically.
+  - The 16 px glyph is centred on the text, one line or two.
   - Warnings and errors stay until dismissed and carry a 4 px strip.
 - **Settings:** 16 px radius cards, label on the left and control on the right, divided rows,
   40×22 toggles.
