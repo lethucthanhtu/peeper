@@ -316,17 +316,20 @@ pub fn badge_text(n: usize) -> String {
     }
 }
 
-/// An unread count on a red disc of `radius` centred on `c`.
+/// An unread count on a red disc of `radius` centred on `c`. The count is in the caption size
+/// (the smallest step of the type scale), so the disc grows to hold it: taller than `radius`
+/// when the line needs it, and a pill when the count is wider than the disc ("99+").
 pub fn paint_badge(painter: &egui::Painter, c: egui::Pos2, radius: f32, n: usize) {
     let p = theme::palette();
-    painter.circle_filled(c, radius, p.danger_fill);
-    painter.text(
-        c,
-        egui::Align2::CENTER_CENTER,
-        badge_text(n),
-        egui::FontId::proportional(10.0),
-        p.on_danger,
+    let galley = painter.layout_no_wrap(badge_text(n), theme::font(text::CAPTION), p.on_danger);
+    let half_h = radius.max(galley.size().y / 2.0);
+    let half_w = half_h.max(galley.size().x / 2.0 + space::XS);
+    painter.rect_filled(
+        egui::Rect::from_center_size(c, egui::vec2(2.0 * half_w, 2.0 * half_h)),
+        half_h,
+        p.danger_fill,
     );
+    painter.galley(c - galley.size() / 2.0, galley, p.on_danger);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -388,9 +391,8 @@ pub fn list(
 
     ui.label(
         RichText::new(i18n::t(Key::ListTitle))
-            .font(theme::font(text::HEADING))
-            .color(p.text)
-            .strong(),
+            .font(theme::font_semibold(text::HEADING))
+            .color(p.text),
     );
     ui.label(
         RichText::new(i18n::list_watching(live, cams.len()))
@@ -489,7 +491,8 @@ pub fn list(
                     ui.ctx(),
                     ("camdeck.list.row", &cam.id),
                     |ui| {
-                        if super::menu::item(ui, i18n::t(Key::ListSetGroup)).clicked() {
+                        if super::menu::action(ui, Icon::Edit, i18n::t(Key::ListSetGroup)).clicked()
+                        {
                             msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
                         }
                     },
@@ -561,8 +564,9 @@ pub(crate) fn row_state(state: &AppState, tiles: &dyn TileSource, id: &DeviceId)
     TileState::of(tile::view_now(state, tiles, id).as_ref(), false)
 }
 
-/// A group header in the camera list: a chevron, the group name in capitals and its count. It is
-/// one Tab stop; a click, Enter or Space folds or opens the group.
+/// A group header in the camera list: a chevron, the group name as typed and its count. It is
+/// one Tab stop; a click, Enter or Space folds or opens the group. A cut name shows in full on
+/// hover.
 fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui::Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, GROUP_H), Sense::click());
@@ -592,7 +596,7 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
         },
         pal.text_muted,
     );
-    // The count follows the name, as in the mockup's "TRONG NHÀ 4"; a long name is cut so the
+    // The count follows the name, as in the mockup's "Trong nhà 4"; a long name is cut so the
     // count always shows.
     let count_galley = p.layout_no_wrap(
         count.to_string(),
@@ -603,16 +607,12 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
     let gap = 6.0;
     let name_max = (rect.right() - 8.0 - count_galley.size().x - gap - name_left).max(0.0);
     let mut job = egui::text::LayoutJob::single_section(
-        name.to_uppercase(),
-        egui::TextFormat {
-            font_id: theme::font(text::CAPTION),
-            color: pal.text_muted,
-            extra_letter_spacing: 0.6,
-            ..Default::default()
-        },
+        name.to_owned(),
+        egui::TextFormat::simple(theme::font(text::CAPTION), pal.text_muted),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
     let galley = p.layout_job(job);
+    let cut = galley.elided;
     let count_x = group_count_x(name_left, galley.size().x, gap);
     p.galley(
         egui::pos2(name_left, cy - galley.size().y / 2.0),
@@ -624,6 +624,7 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
         count_galley,
         pal.text_muted,
     );
+    let resp = if cut { resp.on_hover_text(name) } else { resp };
     theme::paint_focus_ring(ui, &resp, radius::CONTROL);
     resp
 }
@@ -640,6 +641,16 @@ fn hover_fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
 /// Where a group header's count starts: right after the name and a small gap.
 pub(crate) fn group_count_x(name_left: f32, name_w: f32, gap: f32) -> f32 {
     name_left + name_w + gap
+}
+
+/// `tip` with the full `name` on top when the name is cut to its row, so hovering a cut name
+/// reads it in full.
+pub(crate) fn with_full_name(name: &str, elided: bool, tip: String) -> String {
+    if elided {
+        format!("{name}\n{tip}")
+    } else {
+        tip
+    }
 }
 
 /// The hover text of a list row: the source (LAN or Cloud), and a note when the camera is on
@@ -678,8 +689,8 @@ fn camera_row(
             format!("{name}, {status}"),
         )
     });
-    // The mockup's rows carry no LAN/Cloud chip; the source is in the hover text instead.
-    let resp = resp.on_hover_text(row_tooltip(source, in_grid));
+    // The mockup's rows carry no LAN/Cloud chip; the source is in the hover text instead, and a
+    // cut name is added to it in full below.
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -718,6 +729,11 @@ fn camera_row(
     job.wrap =
         egui::text::TextWrapping::truncate_at_width((rect.right() - 8.0 - name_left).max(0.0));
     let galley = p.layout_job(job);
+    let resp = resp.on_hover_text(with_full_name(
+        name,
+        galley.elided,
+        row_tooltip(source, in_grid),
+    ));
     p.galley(
         egui::pos2(name_left, top_y - galley.size().y / 2.0),
         galley,
@@ -771,13 +787,26 @@ fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
             egui::vec2(15.0, 15.0),
         );
         icons::paint(p, icon_rect, icon, fg);
-        p.text(
-            egui::pos2(rect.left() + 32.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::font(text::BODY),
+        // A long label (a big text scale, a long translation) is cut to the row, not painted
+        // over its edge, and shown in full on hover.
+        let text_left = rect.left() + 32.0;
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(theme::font(text::BODY), fg),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(
+            (rect.right() - space::SM - text_left).max(0.0),
+        );
+        let galley = p.layout_job(job);
+        let cut = galley.elided;
+        p.galley(
+            egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
+            galley,
             fg,
         );
+        if cut {
+            return resp.on_hover_text(label);
+        }
     }
     resp
 }
@@ -792,10 +821,12 @@ pub fn grid_side(cells: u8) -> u8 {
 }
 
 /// Inner padding of the layout switch's track and the gap between its segments.
-const SWITCH_PAD: f32 = 2.0;
-const SWITCH_GAP: f32 = 2.0;
+const SWITCH_PAD: f32 = space::XXS;
+const SWITCH_GAP: f32 = space::XXS;
 /// Width of one segment of the layout switch ("1", "4", "9", "16").
 const SEGMENT_W: f32 = 32.0;
+/// Height of the layout switch's track: its segments are 28 px, the smallest hit target.
+const SWITCH_H: f32 = size::BUTTON_H_SM + 2.0 * SWITCH_PAD;
 
 /// The width of the layout switch: four grid-icon segments on a track.
 pub const SWITCH_W: f32 = 4.0 * SEGMENT_W + 3.0 * SWITCH_GAP + 2.0 * SWITCH_PAD;
@@ -866,9 +897,8 @@ pub fn content_header(
             ui.spacing_mut().item_spacing.x = gap;
             ui.label(
                 RichText::new(i18n::content_title())
-                    .font(theme::font(text::HEADING))
-                    .color(p.text)
-                    .strong(),
+                    .font(theme::font_semibold(text::HEADING))
+                    .color(p.text),
             );
             ui.add_space(space::SM);
             ui.label(
@@ -987,8 +1017,7 @@ fn eco_colors(p: &theme::Palette, eco: bool, hovered: bool) -> (egui::Color32, e
 pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
-    let (track, _) =
-        ui.allocate_exact_size(egui::vec2(SWITCH_W, size::ICON_BUTTON), Sense::hover());
+    let (track, _) = ui.allocate_exact_size(egui::vec2(SWITCH_W, SWITCH_H), Sense::hover());
     ui.painter().rect(
         track,
         egui::CornerRadius::same(radius::CONTROL),
@@ -996,10 +1025,13 @@ pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
     );
+    // The segments are radio buttons; the group node names them for a screen reader.
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(track.shrink(SWITCH_PAD))
-            .layout(Layout::left_to_right(Align::Center)),
+            .layout(Layout::left_to_right(Align::Center))
+            .accessibility_role(egui::Role::RadioGroup)
+            .accessibility_label(i18n::t(Key::ShortcutCatLayout)),
         |ui| {
             ui.spacing_mut().item_spacing.x = SWITCH_GAP;
             for grid in GRIDS {
@@ -1021,11 +1053,11 @@ fn tiles_of(grid: Grid) -> u8 {
 /// One segment of the layout switch. The chosen one is a raised pill with a border and strong
 /// text, so it is not told apart by colour alone.
 fn switch_segment(ui: &mut egui::Ui, cells: u8, on: bool) -> egui::Response {
-    let h = size::ICON_BUTTON - 2.0 * SWITCH_PAD;
+    let h = SWITCH_H - 2.0 * SWITCH_PAD;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(SEGMENT_W, h), Sense::click());
     let tip = i18n::grid_layout(cells);
     let resp = resp.on_hover_text(&tip);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &tip));
     if ui.is_rect_visible(rect) {
         let p = theme::palette();
         let r = radius::CONTROL - 2;
@@ -1056,7 +1088,7 @@ fn switch_segment(ui: &mut egui::Ui, cells: u8, on: bool) -> egui::Response {
         icons::paint(painter, glyph, Icon::Grid(cells), fg);
         if on {
             // A short underline under the icon: the chosen segment reads without colour.
-            let y = rect.bottom() - 4.0;
+            let y = rect.bottom() - space::XS;
             painter.line_segment(
                 [
                     egui::pos2(rect.center().x - 5.0, y),
@@ -1190,6 +1222,7 @@ pub(crate) mod tests {
     impl Default for Driver {
         fn default() -> Self {
             let ctx = egui::Context::default();
+            i18n::install_fonts(&ctx);
             theme::install(&ctx);
             Driver { ctx }
         }
@@ -1676,7 +1709,7 @@ pub(crate) mod tests {
                 .map(|(_, r)| *r)
                 .unwrap_or_else(|| panic!("no {want:?} in {texts:?}"))
         };
-        let name = find("TRONG NHÀ");
+        let name = find("Trong nhà");
         let count = texts
             .iter()
             .find(|(t, r)| t == "2" && (r.center().y - name.center().y).abs() < 2.0)
@@ -2029,7 +2062,7 @@ pub(crate) mod tests {
             out = ctx.run_ui(input, |ui| {
                 let at = ui.cursor().min;
                 let _ = layout_switch(ui, &st);
-                track = egui::Rect::from_min_size(at, egui::vec2(SWITCH_W, size::ICON_BUTTON));
+                track = egui::Rect::from_min_size(at, egui::vec2(SWITCH_W, SWITCH_H));
             });
         }
         out.textures_delta.clear();
@@ -2092,12 +2125,12 @@ pub(crate) mod tests {
                     ui.add_space(5.7);
                     let at = ui.cursor().min;
                     let _ = layout_switch(ui, st);
-                    track = egui::Rect::from_min_size(at, egui::vec2(SWITCH_W, size::ICON_BUTTON));
+                    track = egui::Rect::from_min_size(at, egui::vec2(SWITCH_W, SWITCH_H));
                 });
             });
         }
         out.textures_delta.clear();
-        let h = size::ICON_BUTTON - 2.0 * SWITCH_PAD;
+        let h = SWITCH_H - 2.0 * SWITCH_PAD;
         (0..GRIDS.len())
             .map(|i| {
                 let seg = egui::Rect::from_min_size(
@@ -2702,5 +2735,311 @@ pub(crate) mod tests {
         }
         assert_eq!(seen[0], 0.0, "a row that was never hovered has no tint");
         assert!(seen.iter().all(|v| (0.0..=1.0).contains(v)), "{seen:?}");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // UI DNA (docs/reviews/ui-dna-gaps-2026-12.md P0-1, P0-5 to P0-8)
+    // -----------------------------------------------------------------------------------------
+
+    /// The galley of every text shape one frame paints.
+    fn galleys(
+        d: &Driver,
+        run: &mut dyn FnMut(&mut egui::Ui),
+    ) -> Vec<std::sync::Arc<egui::Galley>> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            ..egui::RawInput::default()
+        };
+        d.ctx
+            .run_ui(input, run)
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many times `text` is painted once the pointer rests on `at`: the label itself, plus
+    /// a tooltip when one opens.
+    fn painted_on_hover(
+        d: &Driver,
+        at: egui::Pos2,
+        text: &str,
+        run: &mut dyn FnMut(&mut egui::Ui),
+    ) -> usize {
+        hover_texts(d, at, run)
+            .iter()
+            .filter(|(t, _)| t == text)
+            .count()
+    }
+
+    /// Every text painted after the pointer rested at `at` long enough to open a tooltip.
+    fn hover_texts(
+        d: &Driver,
+        at: egui::Pos2,
+        run: &mut dyn FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Rect)> {
+        d.ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+        for _ in 0..4 {
+            d.frame(vec![egui::Event::PointerMoved(at)], run);
+        }
+        d.texts(run)
+    }
+
+    /// The AccessKit nodes one `run` frame hands to a screen reader.
+    fn kit_nodes(run: &mut dyn FnMut(&mut egui::Ui)) -> Vec<egui::accesskit::Node> {
+        let d = Driver::default();
+        d.ctx.enable_accesskit();
+        let mut nodes = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                ..egui::RawInput::default()
+            };
+            let mut out = d.ctx.run_ui(input, &mut *run);
+            out.textures_delta.clear();
+            nodes = out
+                .platform_output
+                .accesskit_update
+                .map(|u| u.nodes.into_iter().map(|(_, n)| n).collect())
+                .unwrap_or_default();
+        }
+        nodes
+    }
+
+    #[test]
+    fn the_layout_switch_is_a_radio_group_of_four_buttons_each_at_least_28_px_tall() {
+        use egui::accesskit::{Role, Toggled};
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let nodes = kit_nodes(&mut |ui| {
+            let _ = layout_switch(ui, &st);
+        });
+        let groups = nodes
+            .iter()
+            .filter(|n| n.role() == Role::RadioGroup)
+            .count();
+        assert_eq!(groups, 1, "the four segments are one radio group");
+        let radios: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.role() == Role::RadioButton)
+            .collect();
+        assert_eq!(radios.len(), 4, "one radio button per layout");
+        for n in &radios {
+            let b = n.bounds().expect("a radio button has bounds");
+            assert!(b.y1 - b.y0 >= 28.0, "hit target {} px tall", b.y1 - b.y0);
+            assert!(b.x1 - b.x0 >= 28.0, "hit target {} px wide", b.x1 - b.x0);
+        }
+        let chosen = radios
+            .iter()
+            .filter(|n| n.toggled() == Some(Toggled::True))
+            .count();
+        assert_eq!(chosen, 1, "exactly one layout is selected");
+        assert!(
+            !nodes
+                .iter()
+                .any(|n| n.role() == Role::Button && n.label() == Some(&*i18n::grid_layout(4))),
+            "no segment is announced as a plain button"
+        );
+    }
+
+    #[test]
+    fn the_layout_switch_spacing_comes_from_the_space_tokens() {
+        assert_eq!(SWITCH_PAD, space::XXS);
+        assert_eq!(SWITCH_GAP, space::XXS);
+        const { assert!(SWITCH_H - 2.0 * SWITCH_PAD >= 28.0) };
+    }
+
+    #[test]
+    fn a_group_header_keeps_the_name_as_typed_with_no_letter_spacing() {
+        let (st, _) = grouped_state();
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let all = galleys(&d, &mut run);
+        let name = all
+            .iter()
+            .find(|g| g.job.text == "Trong nhà")
+            .unwrap_or_else(|| panic!("the name is not upper-cased"));
+        assert!(
+            name.job
+                .sections
+                .iter()
+                .all(|s| s.format.extra_letter_spacing == 0.0),
+            "no letter spacing on the name"
+        );
+        assert!(
+            !all.iter().any(|g| g.job.text == "TRONG NHÀ"),
+            "no capitals"
+        );
+    }
+
+    #[test]
+    fn a_cut_group_name_shows_in_full_on_hover() {
+        let long = "Khu vực phía sau nhà kho và bãi đậu xe của công ty";
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Alpha")], false);
+        st.groups.insert(a, long.into());
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let at = d
+            .texts(&mut run)
+            .into_iter()
+            .find(|(t, _)| t == long)
+            .map(|(_, r)| r.left_center() + egui::vec2(8.0, 0.0))
+            .expect("the group name is painted");
+        assert!(
+            galleys(&d, &mut run)
+                .iter()
+                .any(|g| g.job.text == long && g.elided),
+            "the name is cut to the row"
+        );
+        assert!(
+            painted_on_hover(&d, at, long, &mut run) >= 2,
+            "the whole name opens in a tooltip"
+        );
+    }
+
+    #[test]
+    fn a_cut_camera_name_shows_in_full_on_hover() {
+        let long = "Front garden camera with the very long name that cannot fit";
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, long)], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let at = d
+            .texts(&mut run)
+            .into_iter()
+            .find(|(t, _)| t == long)
+            .map(|(_, r)| r.left_center() + egui::vec2(8.0, 0.0))
+            .expect("the camera name is painted");
+        let tip = format!(
+            "{long}
+"
+        );
+        assert!(
+            hover_texts(&d, at, &mut run)
+                .iter()
+                .any(|(t, _)| t.starts_with(&tip)),
+            "the whole name opens the tooltip, above the source"
+        );
+    }
+
+    #[test]
+    fn a_short_camera_name_adds_no_name_to_its_tooltip() {
+        assert_eq!(with_full_name("Front", false, "LAN".into()), "LAN");
+        assert_eq!(
+            with_full_name("Front gate", true, "LAN".into()),
+            "Front gate\nLAN"
+        );
+    }
+
+    #[test]
+    fn a_side_action_cuts_a_long_label_to_its_row_and_shows_it_in_full_on_hover() {
+        let long = "Accounts and bridges with a label far too long for the narrow list";
+        let rect =
+            egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(size::LIST_W / 2.0, 80.0));
+        let mut run = |ui: &mut egui::Ui| {
+            in_rect(ui, rect, |ui| {
+                let _ = side_action(ui, Icon::Link, long);
+            });
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        let painted = d.texts(&mut run);
+        let (_, label) = painted
+            .iter()
+            .find(|(t, _)| t == long)
+            .expect("the label is painted");
+        assert!(
+            label.right() <= rect.right() + 0.5,
+            "the label stays inside its row: {label:?} vs {rect:?}"
+        );
+        let at = label.left_center() + egui::vec2(8.0, 0.0);
+        assert!(
+            painted_on_hover(&d, at, long, &mut run) >= 2,
+            "the whole label opens in a tooltip"
+        );
+    }
+
+    #[test]
+    fn the_unread_badge_text_is_on_the_caption_size_and_fits_its_disc() {
+        for n in [3usize, 42, 150] {
+            let d = Driver::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                ..egui::RawInput::default()
+            };
+            let mut out = d.ctx.run_ui(input, |ui| {
+                paint_badge(ui.painter(), egui::pos2(100.0, 100.0), 8.0, n);
+            });
+            out.textures_delta.clear();
+            let label = badge_text(n);
+            let mut text = None;
+            let mut disc = None;
+            for c in &out.shapes {
+                match &c.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == label => {
+                        text = Some((
+                            egui::Rect::from_min_size(t.pos, t.galley.size()),
+                            t.galley.job.sections[0].format.font_id.clone(),
+                        ));
+                    }
+                    s => disc = disc.or(Some(s.visual_bounding_rect())),
+                }
+            }
+            let (text, font) = text.expect("the count is painted");
+            assert_eq!(font, theme::font(text::CAPTION), "no raw 10 px font");
+            let disc = disc.expect("the red disc is painted");
+            assert!(
+                disc.contains_rect(text.shrink(0.5)),
+                "the {label:?} fits its disc: {text:?} vs {disc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_page_headings_are_semibold_not_just_strong() {
+        let (st, _) = grouped_state();
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut list = list_run(&st, &sel, &ls, &got);
+        let mut head = header_run(&st, &got);
+        let d = Driver::default();
+        d.settle(&mut list);
+        d.settle(&mut head);
+        let want = theme::font_semibold(text::HEADING);
+        for (title, all) in [
+            (i18n::t(Key::ListTitle), galleys(&d, &mut list)),
+            (i18n::content_title(), galleys(&d, &mut head)),
+        ] {
+            let g = all
+                .iter()
+                .find(|g| g.job.text == title)
+                .unwrap_or_else(|| panic!("no {title:?} heading"));
+            assert_eq!(g.job.sections[0].format.font_id, want, "{title:?}");
+        }
     }
 }
