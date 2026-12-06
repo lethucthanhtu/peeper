@@ -381,6 +381,13 @@ pub struct NotificationCenter {
     pub viewing_picture: Option<(DeviceId, AlarmId, Option<Image>, Option<usize>)>,
     /// List previews that are loading, waiting for upload, or known to be unavailable.
     pub thumbs: HashMap<(DeviceId, AlarmId), ThumbState>,
+    /// The last-seen marker read at start-up (when Peeper last ran). `None` on the first
+    /// run, and then nothing counts as missed.
+    pub seen_before: Option<std::time::SystemTime>,
+    /// Old events stamped after `seen_before` that would have toasted.
+    pub missed: usize,
+    /// Whether the start-up summary wait has been scheduled.
+    pub summary_scheduled: bool,
 }
 
 impl NotificationCenter {
@@ -647,6 +654,10 @@ pub enum Msg {
 
     // Notifications (V3)
     AlarmReceived(AlarmEvent),
+    /// An alarm from local detection, with the analysed frame for the toast picture.
+    LocalAlarm(AlarmEvent, Option<crate::notify_toast::Preview>),
+    /// The start-up wait is over: show the "events while Peeper was closed" summary.
+    StartupSummaryDue,
     ToggleNotificationCenter,
     CloseNotificationCenter,
     MarkAllAlarmsRead,
@@ -851,6 +862,19 @@ pub enum Effect {
         kind_label: String,
         time_label: String,
     },
+    /// Saves a local frame preview under the toast image cache and shows the toast with
+    /// it (or without a picture if saving fails).
+    ShowPreviewToast {
+        device_id: DeviceId,
+        alarm_id: AlarmId,
+        preview: crate::notify_toast::Preview,
+        camera_name: String,
+        kind_label: String,
+        time_label: String,
+    },
+    /// Sends [`Msg::StartupSummaryDue`] after the wait, so history that arrives in
+    /// several pages is counted once.
+    StartupSummaryAfter(std::time::Duration),
     FetchAlarmPicture(DeviceId, AlarmId, Option<usize>),
     /// Fetches and downscales an alarm's list preview.
     FetchAlarmThumb(DeviceId, AlarmId),
@@ -1509,6 +1533,115 @@ fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     };
     update(state, Msg::PlaybackPlay { from_unix, to_unix })
+}
+
+/// How long after the first missed event the start-up summary shows; history comes in
+/// pages, so this lets the count settle.
+pub const STARTUP_SUMMARY_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Old events that arrive later than this after start-up (a bridge reconnect replaying
+/// history) are not counted as missed, so a reconnect never raises another summary.
+pub const STARTUP_SUMMARY_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Whether the Do Not Disturb schedule covers the current local time.
+fn dnd_active(cfg: &camdeck_config::model::NotificationConfig) -> bool {
+    cfg.dnd.is_some_and(|dnd| {
+        let now =
+            time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        dnd.is_active_at(now.hour(), now.minute())
+    })
+}
+
+/// Files an alarm in the notification centre and decides on its toast.
+///
+/// An alarm stamped before start-up (`started_at`) is *old*: it never toasts on its own.
+/// If it is newer than the last-seen marker and would have toasted, it is counted for the
+/// start-up summary instead. `preview` is the local frame for alarms from detection.
+fn receive_alarm(
+    state: &mut AppState,
+    alarm: AlarmEvent,
+    preview: Option<crate::notify_toast::Preview>,
+) -> Vec<Effect> {
+    let cam_name = state.display_name(&alarm.device_id);
+    let alarm_view = AlarmView {
+        id: alarm.id.clone(),
+        device_id: alarm.device_id.clone(),
+        camera_name: cam_name.clone(),
+        kind: alarm.kind.clone(),
+        at: alarm.at,
+        has_picture: alarm.has_picture,
+        read: false,
+        detail: None,
+    };
+    if !state.notifications.push(alarm_view) {
+        return Vec::new();
+    }
+
+    let cfg = &state.settings.notifications;
+    let camera_on = cfg
+        .cameras
+        .get(alarm.device_id.as_str())
+        .copied()
+        .unwrap_or(true);
+    let wanted = cfg.enabled && camera_on && cfg.kind_enabled(alarm.kind.filter_key());
+    if !wanted {
+        return Vec::new();
+    }
+
+    if alarm.at < state.started_at {
+        let n = &mut state.notifications;
+        let missed = n.seen_before.is_some_and(|seen| alarm.at > seen);
+        let in_window = state
+            .started_at
+            .elapsed()
+            .is_ok_and(|e| e < STARTUP_SUMMARY_WINDOW);
+        if !missed || !in_window || cfg.at_startup != camdeck_config::model::StartupNotify::Summary
+        {
+            return Vec::new();
+        }
+        n.missed += 1;
+        if n.summary_scheduled {
+            return Vec::new();
+        }
+        n.summary_scheduled = true;
+        return vec![Effect::StartupSummaryAfter(STARTUP_SUMMARY_DELAY)];
+    }
+
+    if dnd_active(cfg) {
+        return Vec::new();
+    }
+
+    let kind_label = crate::i18n::event_kind_label(&alarm.kind).to_owned();
+    let time_label = crate::i18n::format_relative_time(alarm.at);
+
+    if let Some(preview) = preview {
+        vec![Effect::ShowPreviewToast {
+            device_id: alarm.device_id,
+            alarm_id: alarm.id,
+            preview,
+            camera_name: cam_name,
+            kind_label,
+            time_label,
+        }]
+    } else if alarm.has_picture {
+        // Fetch the picture for the toast image (separate from the picture viewer's own
+        // fetch so showing a toast never opens the viewer).
+        vec![Effect::FetchToastPicture {
+            device_id: alarm.device_id,
+            alarm_id: alarm.id,
+            camera_name: cam_name,
+            kind_label,
+            time_label,
+        }]
+    } else {
+        vec![Effect::ShowToast {
+            camera_name: cam_name,
+            kind_label,
+            time_label,
+            picture_path: None,
+            device_id: alarm.device_id,
+        }]
+    }
 }
 
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -2670,76 +2803,29 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.names = book;
             Vec::new()
         }
-        Msg::AlarmReceived(alarm) => {
-            let cam_name = state.display_name(&alarm.device_id);
-            let alarm_view = AlarmView {
-                id: alarm.id.clone(),
-                device_id: alarm.device_id.clone(),
-                camera_name: cam_name.clone(),
-                kind: alarm.kind.clone(),
-                at: alarm.at,
-                has_picture: alarm.has_picture,
-                read: false,
-                detail: None,
-            };
-            if !state.notifications.push(alarm_view) {
-                return Vec::new();
-            }
-
-            // Past alarms (history fetched at login) fill the centre but never toast.
-            // Then check the toggles for this camera, event kind, and DND schedule.
-            let notif_cfg = &state.settings.notifications;
-            let mut should_toast = notif_cfg.enabled && alarm.at >= state.started_at;
-
-            // Camera toggle
-            if should_toast
-                && let Some(&cam_enabled) = notif_cfg.cameras.get(alarm.device_id.as_str())
-                && !cam_enabled
+        Msg::AlarmReceived(alarm) => receive_alarm(state, alarm, None),
+        Msg::LocalAlarm(alarm, preview) => receive_alarm(state, alarm, preview),
+        Msg::StartupSummaryDue => {
+            // History that arrives after this (a slow second login) gets its own summary.
+            state.notifications.summary_scheduled = false;
+            let n = std::mem::take(&mut state.notifications.missed);
+            let cfg = &state.settings.notifications;
+            if n == 0
+                || !cfg.enabled
+                || cfg.at_startup != camdeck_config::model::StartupNotify::Summary
+                || dnd_active(cfg)
             {
-                should_toast = false;
-            }
-
-            // Kind toggle
-            if should_toast && !notif_cfg.kind_enabled(alarm.kind.filter_key()) {
-                should_toast = false;
-            }
-
-            // Do Not Disturb schedule
-            if should_toast && let Some(dnd) = &notif_cfg.dnd {
-                let now = time::OffsetDateTime::now_local()
-                    .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-                if dnd.is_active_at(now.hour(), now.minute()) {
-                    should_toast = false;
-                }
-            }
-
-            if !should_toast {
                 return Vec::new();
             }
-
-            let kind_label = crate::i18n::event_kind_label(&alarm.kind).to_owned();
-            let time_label = crate::i18n::format_relative_time(alarm.at);
-
-            if alarm.has_picture {
-                // Fetch the picture for the toast image (separate from the picture
-                // viewer's own fetch so showing a toast never opens the viewer).
-                vec![Effect::FetchToastPicture {
-                    device_id: alarm.device_id,
-                    alarm_id: alarm.id,
-                    camera_name: cam_name,
-                    kind_label,
-                    time_label,
-                }]
-            } else {
-                // No picture - show toast immediately
-                vec![Effect::ShowToast {
-                    camera_name: cam_name,
-                    kind_label,
-                    time_label,
-                    picture_path: None,
-                    device_id: alarm.device_id,
-                }]
-            }
+            vec![Effect::ShowToast {
+                camera_name: crate::brand::APP_NAME.to_owned(),
+                kind_label: crate::i18n::t(crate::i18n::Key::NotifyStartupSummary)
+                    .replace("{n}", &n.to_string())
+                    .replace("{app}", crate::brand::APP_NAME),
+                time_label: String::new(),
+                picture_path: None,
+                device_id: DeviceId::new(""),
+            }]
         }
         Msg::ToggleNotificationCenter => {
             let n = &mut state.notifications;
@@ -4632,6 +4718,168 @@ mod tests {
         assert_eq!(st.notifications.unread, 3);
     }
 
+    fn startup_alarm(dev: &DeviceId, id: &str, at: std::time::SystemTime) -> AlarmEvent {
+        AlarmEvent {
+            id: AlarmId::new(id),
+            device_id: dev.clone(),
+            kind: EventKind::Motion,
+            at,
+            has_picture: true,
+        }
+    }
+
+    #[test]
+    fn events_missed_while_closed_become_one_summary_toast() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        // Two events after the marker: missed. The first schedules the summary once.
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "a", started - min * 10)),
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::StartupSummaryAfter(d)] if *d == STARTUP_SUMMARY_DELAY
+        ));
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "b", started - min * 5)),
+        );
+        assert!(fx.is_empty(), "old events never toast on their own");
+        // Before the marker: Peeper was running then, so not missed.
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "c", started - min * 60)),
+        );
+        assert!(fx.is_empty());
+        assert_eq!(
+            st.notifications.alarms.len(),
+            3,
+            "the centre still gets them all"
+        );
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        let [
+            Effect::ShowToast {
+                kind_label,
+                picture_path: None,
+                ..
+            },
+        ] = fx.as_slice()
+        else {
+            panic!("expected one summary toast, got {fx:?}");
+        };
+        assert!(kind_label.starts_with("2 "), "{kind_label}");
+        // The count is consumed: a second due shows nothing.
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+    }
+
+    #[test]
+    fn no_missed_events_or_no_marker_means_no_summary() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let started = st.started_at;
+        let min = std::time::Duration::from_secs(60);
+        // No marker (first run): nothing counts as missed.
+        assert_eq!(st.notifications.seen_before, None);
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "a", started - min)),
+        );
+        assert!(fx.is_empty());
+        assert!(
+            update(&mut st, Msg::StartupSummaryDue).is_empty(),
+            "N = 0 shows nothing"
+        );
+        // A muted kind is not missed either.
+        st.notifications.seen_before = Some(started - min * 30);
+        st.settings
+            .notifications
+            .set_kind_enabled(EventKind::Motion.filter_key(), false);
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "b", started - min)),
+        );
+        assert!(fx.is_empty());
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+    }
+
+    #[test]
+    fn late_history_gets_its_own_summary_but_a_reconnect_after_the_window_does_not() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        let first = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "a", started - min * 10)),
+        );
+        assert_eq!(first.len(), 1);
+        assert_eq!(update(&mut st, Msg::StartupSummaryDue).len(), 1);
+        // A second login delivers more history after the first summary: a new summary.
+        let late = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "b", started - min * 5)),
+        );
+        assert!(matches!(late.as_slice(), [Effect::StartupSummaryAfter(_)]));
+        assert_eq!(update(&mut st, Msg::StartupSummaryDue).len(), 1);
+        // Long after start-up, a reconnect replaying history raises nothing.
+        st.started_at = started - STARTUP_SUMMARY_WINDOW - min;
+        let replay = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "c", started - min * 4)),
+        );
+        assert!(replay.is_empty());
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+    }
+
+    #[test]
+    fn at_startup_nothing_shows_no_summary() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let started = st.started_at;
+        let min = std::time::Duration::from_secs(60);
+        st.notifications.seen_before = Some(started - min * 30);
+        st.settings.notifications.at_startup = camdeck_config::model::StartupNotify::Nothing;
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "a", started - min)),
+        );
+        assert!(fx.is_empty());
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+        assert_eq!(st.notifications.alarms.len(), 1);
+    }
+
+    #[test]
+    fn a_local_alarm_with_a_frame_shows_the_preview_toast_and_without_one_the_text_toast() {
+        let dev = DeviceId::lan("a");
+        let mut st = state_with(&dev);
+        let now = std::time::SystemTime::now();
+        let mut ev = startup_alarm(&dev, "peeper-local-1", now);
+        ev.has_picture = false;
+        let preview = crate::notify_toast::Preview(std::sync::Arc::new(image::RgbImage::new(4, 2)));
+        let fx = update(&mut st, Msg::LocalAlarm(ev.clone(), Some(preview.clone())));
+        assert!(
+            matches!(fx.as_slice(), [Effect::ShowPreviewToast { preview: p, .. }] if *p == preview),
+            "{fx:?}"
+        );
+        ev.id = AlarmId::new("peeper-local-2");
+        let fx = update(&mut st, Msg::LocalAlarm(ev, None));
+        assert!(
+            matches!(
+                fx.as_slice(),
+                [Effect::ShowToast {
+                    picture_path: None,
+                    ..
+                }]
+            ),
+            "{fx:?}"
+        );
+    }
+
     #[test]
     fn alarm_settings_gate_toast_but_not_history() {
         let dev = DeviceId::bridge("ezviz", "cam1");
@@ -5326,7 +5574,7 @@ mod tests {
         assert!(update(&mut st, Msg::SetRunOnStartup(false)).is_empty());
         // The setting is never written to config.toml.
         let toml = serde_json::to_string(&st.to_config()).unwrap();
-        assert!(!toml.contains("startup"), "{toml}");
+        assert!(!toml.contains("run_on_startup"), "{toml}");
     }
 
     #[test]

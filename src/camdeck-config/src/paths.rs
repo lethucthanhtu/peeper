@@ -81,9 +81,15 @@ impl DataDir {
     }
 
     /// Directory for toast notification images (one file per alarm).
-    /// Files are named `{alarm_id}.jpg` or `{alarm_id}.png`.
+    /// Files are named after a hash of the alarm id and hold a downscaled JPEG.
     pub fn toast_cache(&self) -> PathBuf {
         self.root.join("toast-cache")
+    }
+
+    /// Last-seen marker for notifications: unix seconds, rewritten every minute while
+    /// Peeper runs. Events between this time and start-up count as missed.
+    pub fn notify_seen(&self) -> PathBuf {
+        self.root.join("notify-seen")
     }
 
     /// First 16 hex chars of sha256 of the canonical, lowercased root path.

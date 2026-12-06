@@ -649,7 +649,7 @@ impl DetectUi {
             if cfg.notify {
                 for class in started {
                     if self.throttle.allow(&o.id, class, now) {
-                        msgs.push(self.alarm(&o.id, class));
+                        msgs.push(self.alarm(&o.id, class, o.preview.clone()));
                     }
                 }
             }
@@ -687,10 +687,15 @@ impl DetectUi {
         self.logged = now;
     }
 
-    fn alarm(&mut self, id: &DeviceId, class: Class) -> Msg {
+    fn alarm(
+        &mut self,
+        id: &DeviceId,
+        class: Class,
+        preview: Option<crate::notify_toast::Preview>,
+    ) -> Msg {
         self.seq += 1;
         // The run's start time is a prefix so local alarm ids never repeat across restarts.
-        Msg::AlarmReceived(AlarmEvent {
+        let event = AlarmEvent {
             id: AlarmId::new(format!(
                 "peeper-local-{}-{}",
                 self.started_unix_ms, self.seq
@@ -699,7 +704,8 @@ impl DetectUi {
             kind: event_kind(class),
             at: SystemTime::now(),
             has_picture: false,
-        })
+        };
+        Msg::LocalAlarm(event, preview)
     }
 
     /// Whether boxes are still fading somewhere, so the UI keeps repainting.

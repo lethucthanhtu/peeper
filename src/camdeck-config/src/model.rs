@@ -562,6 +562,23 @@ pub struct NotificationConfig {
     /// Optional Do Not Disturb schedule (start hour/min, end hour/min, 24-hour local time).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dnd: Option<DndSchedule>,
+    /// What to show at start-up for events that happened while Peeper was closed.
+    pub at_startup: StartupNotify,
+}
+
+/// Start-up behaviour for events missed while Peeper was closed.
+///
+/// An event is *old* when it is stamped before Peeper started; old events never
+/// toast one by one. A *missed* event is an old event stamped after the last-seen
+/// marker (`DataDir::notify_seen`) that would otherwise have toasted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartupNotify {
+    /// One toast "N events while Peeper was closed", none when N is 0.
+    #[default]
+    Summary,
+    /// No start-up toast at all.
+    Nothing,
 }
 
 impl Default for NotificationConfig {
@@ -579,6 +596,7 @@ impl Default for NotificationConfig {
             // EZVIZ does not push "back online" by default; neither do we.
             off_kinds: vec!["online".into()],
             dnd: None,
+            at_startup: StartupNotify::Summary,
         }
     }
 }
@@ -1383,6 +1401,27 @@ dir = 'E:/Rec'
             assert!(n.kind_enabled(k), "{k}");
         }
         assert!(!n.kind_enabled("online"));
+    }
+
+    #[test]
+    fn at_startup_defaults_to_summary_and_old_files_load() {
+        assert_eq!(
+            NotificationConfig::default().at_startup,
+            StartupNotify::Summary
+        );
+        // A config written before the setting existed.
+        let old: NotificationConfig = toml::from_str(
+            "enabled = true
+off_kinds = [\"online\"]
+",
+        )
+        .unwrap();
+        assert_eq!(old.at_startup, StartupNotify::Summary);
+        assert!(old.enabled);
+        let set: NotificationConfig = toml::from_str("at_startup = \"nothing\"\n").unwrap();
+        assert_eq!(set.at_startup, StartupNotify::Nothing);
+        let back = toml::to_string(&set).unwrap();
+        assert!(back.contains("at_startup = \"nothing\""), "{back}");
     }
 
     #[test]

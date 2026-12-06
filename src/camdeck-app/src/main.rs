@@ -13,7 +13,7 @@ use camdeck_app::single_instance::{self, Instance};
 use camdeck_app::state::AppState;
 use camdeck_app::ui::import;
 use camdeck_app::wiring::Runtime;
-use camdeck_app::{i18n, logging, paths, perf, update};
+use camdeck_app::{i18n, logging, notify_toast, paths, perf, update};
 use camdeck_config::keyring_store::KeyringSecretStore;
 use camdeck_config::store::ConfigStore;
 use camdeck_core::secret::SecretStore;
@@ -161,6 +161,8 @@ fn run(
     }
     let layout = store.load_layout().value;
     let mut state = AppState::new(&dir, &loaded.value, layout);
+    // Read when Peeper last ran before the heartbeat below overwrites it.
+    state.notifications.seen_before = notify_toast::read_seen_marker(&dir.notify_seen());
 
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -168,6 +170,11 @@ fn run(
         .enable_all()
         .build()
         .context("starting the async runtime")?;
+    tokio.spawn(notify_toast::keep_seen_marker(
+        dir.notify_seen(),
+        std::time::Duration::from_secs(10),
+    ));
+    let seen_path = dir.notify_seen();
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
     let discovery = Arc::new(WsDiscovery::new(Targets::Multicast));
     let lan = Arc::new(LanProvider::new(secrets.clone(), Some(discovery.clone())));
@@ -216,7 +223,7 @@ fn run(
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         camdeck_app::brand::APP_NAME,
         options,
         Box::new(move |cc| {
@@ -306,5 +313,10 @@ fn run(
             })
         }),
     )
-    .map_err(|e| anyhow::anyhow!("window: {e}"))
+    .map_err(|e| anyhow::anyhow!("window: {e}"));
+    // A clean exit stamps the marker so events seen just before closing are not "missed".
+    if let Err(e) = notify_toast::write_seen_marker(&seen_path, std::time::SystemTime::now()) {
+        tracing::debug!(error = %e, "notify-seen marker not written on exit");
+    }
+    result
 }

@@ -892,6 +892,50 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsCurrentVersion => "Current version {version}.",
         Key::SettingsNotificationsEnabledHint => "Shown with a snapshot when an event happens.",
         Key::SettingsNotificationsDndHint => "Events are recorded, no notification is shown.",
+        Key::NotifyStartupSummary => "{n} events while Peeper was closed",
+        Key::SettingsNotificationsGeneral => "General",
+        Key::SettingsNotificationsAtStartup => "At startup",
+        Key::SettingsNotificationsAtStartupHint => {
+            "For events that happened while Peeper was closed."
+        }
+        Key::SettingsNotificationsAtStartupSummary => "Summary",
+        Key::SettingsNotificationsAtStartupNothing => "Nothing",
+        Key::SettingsNotificationsKindsHint => {
+            "Choose which events notify you. These apply to every camera."
+        }
+        Key::SettingsNotificationsGroupPeople => "People and movement",
+        Key::SettingsNotificationsGroupSound => "Sound and doors",
+        Key::SettingsNotificationsGroupSafety => "Safety",
+        Key::SettingsNotificationsGroupSystem => "Camera and system",
+        Key::SettingsNotificationsCamerasHint => {
+            "Turn a camera off to silence it. The event kinds above apply to the cameras left on."
+        }
+        Key::EventDescMotion => "Something moved in view.",
+        Key::EventDescPerson => "A person was seen.",
+        Key::EventDescVehicle => "A car, bike or other vehicle was seen.",
+        Key::EventDescPet => "A pet was seen.",
+        Key::EventDescFace => "A face was seen.",
+        Key::EventDescLineCrossing => "Something crossed a line you drew.",
+        Key::EventDescIntrusion => "Something entered a guarded area.",
+        Key::EventDescPir => "The body heat sensor fired.",
+        Key::EventDescSound => "A loud sound was heard.",
+        Key::EventDescBabyCry => "A baby was heard crying.",
+        Key::EventDescDoorbell => "Someone pressed the doorbell.",
+        Key::EventDescDoorContact => "A door or window sensor opened.",
+        Key::EventDescEmergency => "Someone pressed an emergency button.",
+        Key::EventDescSmoke => "A smoke alarm fired.",
+        Key::EventDescGas => "A gas leak was sensed.",
+        Key::EventDescWaterLeak => "A water leak was sensed.",
+        Key::EventDescTamper => "The lens was covered or moved.",
+        Key::EventDescSceneChange => "The view changed suddenly.",
+        Key::EventDescVideoLoss => "The camera stopped sending video.",
+        Key::EventDescLowBattery => "The camera battery is low.",
+        Key::EventDescStorage => "The memory card has a problem.",
+        Key::EventDescOffline => "The camera went offline.",
+        Key::EventDescOnline => "The camera came back online.",
+        Key::EventDescPrivacy => "Privacy mode was turned on or off.",
+        Key::EventDescDefence => "Arming was turned on or off.",
+        Key::EventDescOther => "Any other alert from the camera.",
         Key::SettingsGamepadConnected => "Connected",
         Key::SettingsGamepadMapLeftStick => "Left stick",
         Key::SettingsGamepadMapPanTilt => "Pan and tilt",

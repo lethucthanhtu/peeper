@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use camdeck_config::model::{AccentPref, LanguagePref, ThemePref};
-use camdeck_core::caps::DecodeMode;
+use camdeck_core::caps::{DecodeMode, EventKind};
 
 use super::icons::{self, Icon};
 use super::theme::{self, size, space, text};
@@ -615,10 +615,68 @@ fn decode_controls(ui: &mut egui::Ui, current: DecodeMode, msgs: &mut Vec<Msg>) 
     }
 }
 
+/// The event kinds of Settings > Notifications, in their groups (ui-dna §3.7: grouped rows).
+/// Every [`EventKind::KNOWN`] kind and `Other` sits in exactly one group.
+pub(crate) fn notification_kind_groups() -> [(Key, Vec<EventKind>); 4] {
+    use EventKind as K;
+    [
+        (
+            Key::SettingsNotificationsGroupPeople,
+            vec![
+                K::Motion,
+                K::Person,
+                K::Vehicle,
+                K::Pet,
+                K::Face,
+                K::LineCrossing,
+                K::Intrusion,
+                K::Pir,
+            ],
+        ),
+        (
+            Key::SettingsNotificationsGroupSound,
+            vec![K::Sound, K::BabyCry, K::Doorbell, K::DoorContact],
+        ),
+        (
+            Key::SettingsNotificationsGroupSafety,
+            vec![K::Emergency, K::Smoke, K::Gas, K::WaterLeak, K::Tamper],
+        ),
+        (
+            Key::SettingsNotificationsGroupSystem,
+            vec![
+                K::SceneChange,
+                K::VideoLoss,
+                K::LowBattery,
+                K::Storage,
+                K::Offline,
+                K::Online,
+                K::Privacy,
+                K::Defence,
+                K::Other("".into()),
+            ],
+        ),
+    ]
+}
+
+/// A muted one-line explanation under a section heading.
+fn section_hint(ui: &mut egui::Ui, hint: &str) {
+    ui.label(
+        RichText::new(hint)
+            .font(theme::font(text::BODY_SM))
+            .color(theme::palette().text_muted),
+    );
+    ui.add_space(space::XS);
+}
+
+/// Settings > Notifications: General (on/off, Do Not Disturb, At startup), one card per group
+/// of event kinds, then the per-camera switches.
 fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    use camdeck_config::model::StartupNotify;
+
     let mut notif_cfg = state.settings.notifications.clone();
     let mut notif_changed = false;
 
+    theme::section_heading(ui, i18n::t(Key::SettingsNotificationsGeneral));
     theme::settings_group(ui, |ui| {
         if theme::toggle_row(
             ui,
@@ -666,70 +724,92 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
                     },
                 );
             }
+
+            theme::settings_divider(ui);
+            let summary = i18n::t(Key::SettingsNotificationsAtStartupSummary);
+            let nothing = i18n::t(Key::SettingsNotificationsAtStartupNothing);
+            let opts = [
+                (StartupNotify::Summary, None, summary),
+                (StartupNotify::Nothing, None, nothing),
+            ];
+            let w = theme::segmented_width(ui, &[(None, summary), (None, nothing)]);
+            if let Some(mode) = theme::settings_row_fit(
+                ui,
+                i18n::t(Key::SettingsNotificationsAtStartup),
+                Some(i18n::t(Key::SettingsNotificationsAtStartupHint)),
+                w,
+                |ui, _| {
+                    theme::segmented_control(
+                        ui,
+                        "camdeck.settings.notif_startup",
+                        Some(notif_cfg.at_startup),
+                        &opts,
+                    )
+                },
+            ) && mode != notif_cfg.at_startup
+            {
+                notif_cfg.at_startup = mode;
+                notif_changed = true;
+            }
         }
     });
 
     if notif_cfg.enabled {
         ui.add_space(space::MD);
-        theme::settings_group(ui, |ui| {
-            ui.add_space(space::XS);
-            egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsKinds))
-                .id_salt("camdeck.settings.notif_kinds")
-                .default_open(false)
-                .show(ui, |ui| {
-                    let other = camdeck_core::caps::EventKind::Other("".into());
-                    let kinds = camdeck_core::caps::EventKind::KNOWN
-                        .iter()
-                        .chain(std::iter::once(&other));
-                    let fg = theme::palette().text_muted;
-                    egui::Grid::new("camdeck.settings.notif_kinds.grid")
-                        .num_columns(2)
-                        .spacing([space::LG, space::XS])
-                        .show(ui, |ui| {
-                            for (i, kind) in kinds.enumerate() {
-                                let key = kind.filter_key();
-                                let mut enabled = notif_cfg.kind_enabled(key);
-                                ui.horizontal(|ui| {
-                                    icons::glyph(ui, icons::event_kind_icon(kind), 14.0, fg);
-                                    let lbl = i18n::event_kind_label(kind);
-                                    if theme::toggle_switch(ui, &mut enabled, lbl).changed() {
-                                        notif_cfg.set_kind_enabled(key, enabled);
-                                        notif_changed = true;
-                                    }
-                                    ui.label(lbl);
-                                });
-                                if i % 2 == 1 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                });
-            ui.add_space(space::XS);
-
-            if !state.cameras.is_empty() {
-                theme::settings_divider(ui);
-                ui.add_space(space::XS);
-                egui::CollapsingHeader::new(i18n::t(Key::SettingsNotificationsCameras))
-                    .id_salt("camdeck.settings.notif_cameras")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        for (idx, cam) in state.cameras.iter().enumerate() {
-                            if idx > 0 {
-                                theme::settings_divider(ui);
-                            }
-                            let cam_id_str = cam.id.as_str();
-                            let mut enabled =
-                                notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
-                            let name = state.display_name(&cam.id);
-                            if theme::toggle_row(ui, &name, None, &mut enabled).changed() {
-                                notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
-                                notif_changed = true;
-                            }
-                        }
-                    });
-                ui.add_space(space::XS);
+        theme::section_heading(ui, i18n::t(Key::SettingsNotificationsKinds));
+        section_hint(ui, i18n::t(Key::SettingsNotificationsKindsHint));
+        for (gi, (group, kinds)) in notification_kind_groups().iter().enumerate() {
+            if gi > 0 {
+                ui.add_space(space::SM);
             }
-        });
+            ui.label(
+                RichText::new(i18n::t(*group))
+                    .font(theme::font(text::BODY_SM))
+                    .color(theme::palette().text_muted)
+                    .strong(),
+            );
+            ui.add_space(space::XS);
+            theme::settings_group(ui, |ui| {
+                for (i, kind) in kinds.iter().enumerate() {
+                    if i > 0 {
+                        theme::settings_divider(ui);
+                    }
+                    let key = kind.filter_key();
+                    let mut enabled = notif_cfg.kind_enabled(key);
+                    if theme::toggle_row(
+                        ui,
+                        i18n::event_kind_label(kind),
+                        Some(i18n::event_kind_desc(kind)),
+                        &mut enabled,
+                    )
+                    .changed()
+                    {
+                        notif_cfg.set_kind_enabled(key, enabled);
+                        notif_changed = true;
+                    }
+                }
+            });
+        }
+
+        if !state.cameras.is_empty() {
+            ui.add_space(space::MD);
+            theme::section_heading(ui, i18n::t(Key::SettingsNotificationsCameras));
+            section_hint(ui, i18n::t(Key::SettingsNotificationsCamerasHint));
+            theme::settings_group(ui, |ui| {
+                for (idx, cam) in state.cameras.iter().enumerate() {
+                    if idx > 0 {
+                        theme::settings_divider(ui);
+                    }
+                    let cam_id_str = cam.id.as_str();
+                    let mut enabled = notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
+                    let name = state.display_name(&cam.id);
+                    if theme::toggle_row(ui, &name, None, &mut enabled).changed() {
+                        notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
+                        notif_changed = true;
+                    }
+                }
+            });
+        }
     }
 
     if notif_changed {
@@ -1552,6 +1632,30 @@ mod tests {
             auto.left() - label.right() > 20.0,
             "the radios hug the row label instead of the right edge"
         );
+    }
+
+    #[test]
+    fn every_event_kind_sits_in_exactly_one_notification_group() {
+        let mut seen: Vec<String> = notification_kind_groups()
+            .iter()
+            .flat_map(|(_, kinds)| kinds.iter().map(|k| k.filter_key().to_owned()))
+            .collect();
+        let total = seen.len();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), total, "a kind is listed twice");
+        assert_eq!(
+            total,
+            EventKind::KNOWN.len() + 1,
+            "every known kind plus Other"
+        );
+        for k in EventKind::KNOWN.iter() {
+            assert!(
+                seen.iter().any(|s| s == k.filter_key()),
+                "{k:?} has no group"
+            );
+            assert!(!i18n::event_kind_desc(k).is_empty());
+        }
     }
 
     #[test]

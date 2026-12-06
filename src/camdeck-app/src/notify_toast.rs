@@ -8,7 +8,7 @@ static PENDING_ACTIVATIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WAKE_FN: Mutex<Option<Box<dyn Fn() + Send + Sync>>> = Mutex::new(None);
 
 /// Maximum number of toast image files to keep.
-const MAX_TOAST_IMAGES: usize = 50;
+const MAX_TOAST_IMAGES: usize = 300;
 /// Maximum age of toast image files (7 days).
 const MAX_TOAST_IMAGE_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -37,47 +37,128 @@ pub fn take_pending_activations() -> Vec<String> {
     }
 }
 
-/// Saves a decoded alarm picture to the toast cache directory and returns the file path.
-/// Also cleans up old files beyond the count/age limits.
-///
-/// Returns `None` if the image bytes are empty or saving fails.
+/// Largest preview a toast shows without cropping (Windows hero/inline image box).
+pub const PREVIEW_MAX_W: u32 = 364;
+/// See [`PREVIEW_MAX_W`].
+pub const PREVIEW_MAX_H: u32 = 180;
+
+/// A frame picture for a toast, already inside the preview box. `Debug` shows the size
+/// only, so a message carrying one never dumps pixels into a log.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Preview(pub std::sync::Arc<image::RgbImage>);
+
+impl std::fmt::Debug for Preview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Preview({}x{})", self.0.width(), self.0.height())
+    }
+}
+
+/// Size that fits `w`x`h` inside the preview box, keeping the aspect ratio and never
+/// scaling up.
+fn fit_preview(w: u32, h: u32) -> (u32, u32) {
+    if w <= PREVIEW_MAX_W && h <= PREVIEW_MAX_H {
+        return (w.max(1), h.max(1));
+    }
+    let scale = (PREVIEW_MAX_W as f64 / w as f64).min(PREVIEW_MAX_H as f64 / h as f64);
+    (
+        ((w as f64 * scale).round() as u32).clamp(1, PREVIEW_MAX_W),
+        ((h as f64 * scale).round() as u32).clamp(1, PREVIEW_MAX_H),
+    )
+}
+
+/// A small RGB copy of a BGRA frame (nearest-neighbour), already inside the preview box.
+/// Cheap enough to run on the detection worker for every frame that has a hit.
+/// Returns `None` for an empty or short buffer.
+pub fn bgra_preview(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+) -> Option<image::RgbImage> {
+    if width == 0 || height == 0 || stride < width as usize * 4 {
+        return None;
+    }
+    if data.len() < stride * (height as usize - 1) + width as usize * 4 {
+        return None;
+    }
+    let (tw, th) = fit_preview(width, height);
+    let mut out = image::RgbImage::new(tw, th);
+    for y in 0..th {
+        let sy = (y as u64 * height as u64 / th as u64) as usize;
+        let row = &data[sy * stride..];
+        for x in 0..tw {
+            let sx = (x as u64 * width as u64 / tw as u64) as usize * 4;
+            out.put_pixel(x, y, image::Rgb([row[sx + 2], row[sx + 1], row[sx]]));
+        }
+    }
+    Some(out)
+}
+
+/// The cache file for `alarm_id`: a hash of the id, so ids (which can carry device
+/// serials) never reach the file system.
+pub fn preview_path(toast_cache_dir: &Path, alarm_id: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(alarm_id.as_bytes());
+    let name: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    toast_cache_dir.join(format!("{name}.jpg"))
+}
+
+/// Downscales `picture` into the preview box, writes it as JPEG into the toast cache and
+/// prunes the cache. Returns the local file path, or `None` when writing fails.
+pub fn save_toast_preview(
+    toast_cache_dir: &Path,
+    alarm_id: &str,
+    picture: &image::RgbImage,
+) -> Option<PathBuf> {
+    if picture.width() == 0 || picture.height() == 0 {
+        return None;
+    }
+    let (tw, th) = fit_preview(picture.width(), picture.height());
+    let small;
+    let picture = if (tw, th) == picture.dimensions() {
+        picture
+    } else {
+        small = image::imageops::resize(picture, tw, th, image::imageops::FilterType::Triangle);
+        &small
+    };
+    if let Err(e) = std::fs::create_dir_all(toast_cache_dir) {
+        tracing::warn!(error = %e, "failed to create toast cache dir");
+        return None;
+    }
+    let path = preview_path(toast_cache_dir, alarm_id);
+    let mut bytes = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80);
+    if let Err(e) = picture.write_with_encoder(encoder) {
+        tracing::warn!(error = %e, "failed to encode toast preview");
+        return None;
+    }
+    if let Err(e) = std::fs::write(&path, &bytes) {
+        tracing::warn!(error = %e, "failed to write toast preview");
+        return None;
+    }
+    cleanup_toast_cache(toast_cache_dir);
+    Some(path)
+}
+
+/// Decodes an alarm picture (JPEG or PNG bytes) and saves it like
+/// [`save_toast_preview`]. Returns `None` for empty or undecodable bytes, so the
+/// caller falls back to the text toast.
 pub fn save_toast_image(
     toast_cache_dir: &Path,
     alarm_id: &str,
     image: &camdeck_core::traits::Image,
 ) -> Option<PathBuf> {
-    use std::fs;
-
     if image.bytes.is_empty() {
         return None;
     }
-
-    // Create directory if needed
-    if let Err(e) = fs::create_dir_all(toast_cache_dir) {
-        tracing::warn!(error = %e, "failed to create toast cache dir");
-        return None;
-    }
-
-    // Determine extension from MIME type
-    let ext = match image.mime {
-        "image/jpeg" => "jpg",
-        "image/png" => "png",
-        _ => "jpg", // default
+    let decoded = match image::load_from_memory(&image.bytes) {
+        Ok(img) => img.to_rgb8(),
+        Err(e) => {
+            tracing::debug!(error = %e, "alarm picture did not decode; text toast");
+            return None;
+        }
     };
-
-    let file_name = format!("{alarm_id}.{ext}");
-    let file_path = toast_cache_dir.join(&file_name);
-
-    // Write the image bytes
-    if let Err(e) = fs::write(&file_path, &image.bytes) {
-        tracing::warn!(error = %e, path = %file_path.display(), "failed to write toast image");
-        return None;
-    }
-
-    // Cleanup old files (cap count + age)
-    cleanup_toast_cache(toast_cache_dir);
-
-    Some(file_path)
+    save_toast_preview(toast_cache_dir, alarm_id, &decoded)
 }
 
 /// Cleans up the toast cache: removes files beyond MAX_TOAST_IMAGES (oldest first)
@@ -139,6 +220,43 @@ fn cleanup_toast_cache(toast_cache_dir: &Path) {
     }
 }
 
+/// Reads the notification last-seen marker: unix seconds written by
+/// [`keep_seen_marker`]. `None` when the file is missing or unreadable.
+pub fn read_seen_marker(path: &Path) -> Option<SystemTime> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let secs: u64 = text.trim().parse().ok()?;
+    Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+}
+
+/// Writes `at` as the notification last-seen marker.
+pub fn write_seen_marker(path: &Path, at: SystemTime) -> std::io::Result<()> {
+    let secs = at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, secs.to_string())
+}
+
+/// Rewrites the last-seen marker now and every `period` while Peeper runs, so after a
+/// close it tells roughly when Peeper last ran. Read it before starting this.
+pub async fn keep_seen_marker(path: PathBuf, period: std::time::Duration) {
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut warned = false;
+    loop {
+        interval.tick().await;
+        if let Err(e) = write_seen_marker(&path, SystemTime::now())
+            && !warned
+        {
+            warned = true;
+            tracing::warn!(error = %e, "could not write the notification last-seen marker");
+        }
+    }
+}
+
 /// Escapes special XML characters for safe inclusion in toast XML.
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -146,6 +264,12 @@ fn xml_escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+/// Whether `path` is an absolute path on this machine (not a URL of any kind).
+fn is_local_file(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    path.is_absolute() && !text.contains("://") && !text.starts_with("\\\\")
 }
 
 /// Builds the toast notification XML payload.
@@ -179,7 +303,8 @@ pub fn toast_xml_with_launch(
     if !time_label.is_empty() {
         xml.push_str(&format!("<text>{}</text>", xml_escape(time_label)));
     }
-    if let Some(path) = picture_path {
+    // Only a local absolute file path goes into the toast; never a URL.
+    if let Some(path) = picture_path.filter(|p| is_local_file(p)) {
         xml.push_str(&format!(
             "<image src=\"{}\"/>",
             xml_escape(&path.to_string_lossy())
@@ -268,7 +393,8 @@ mod tests {
 
     #[test]
     fn test_toast_xml_with_picture_and_launch() {
-        let path = PathBuf::from("E:\\data\\snapshot.jpg");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snapshot.jpg");
         let xml = toast_xml_with_launch(
             "Gate & Alley",
             "Person <100%>",
@@ -279,6 +405,132 @@ mod tests {
         assert!(xml.contains("launch=\"bridge:ezviz:cam1\""));
         assert!(xml.contains("<text>Gate &amp; Alley</text>"));
         assert!(xml.contains("<text>Person &lt;100%&gt;</text>"));
-        assert!(xml.contains("<image src=\"E:\\data\\snapshot.jpg\"/>"));
+        assert!(xml.contains(&format!("<image src=\"{}\"/>", path.display())));
+    }
+
+    fn jpeg_bytes(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(w, h, image::Rgb([200, 40, 40]));
+        let mut out = Vec::new();
+        img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new(&mut out))
+            .unwrap();
+        out
+    }
+
+    fn picture(bytes: Vec<u8>) -> camdeck_core::traits::Image {
+        camdeck_core::traits::Image {
+            mime: "image/jpeg",
+            bytes,
+        }
+    }
+
+    #[test]
+    fn a_url_never_reaches_the_toast() {
+        for url in [
+            "https://cloud.example/pic.jpg",
+            "http://10.0.0.2/a.jpg",
+            "relative/pic.jpg",
+        ] {
+            let xml = toast_xml("Cam", "Motion", "", Some(Path::new(url)));
+            assert!(!xml.contains("<image"), "{url} must not be used: {xml}");
+        }
+    }
+
+    #[test]
+    fn the_preview_is_a_small_local_jpeg_inside_the_cache_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("toast-cache");
+        let id = "ezviz-SERIAL123-alarm-9";
+        let path = save_toast_image(&cache, id, &picture(jpeg_bytes(1920, 1080))).unwrap();
+        assert!(path.is_absolute());
+        assert_eq!(path.parent(), Some(cache.as_path()));
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("jpg"));
+        assert!(
+            !path.to_string_lossy().contains("SERIAL123"),
+            "the alarm id must not show in the file name"
+        );
+        let saved = image::open(&path).unwrap();
+        assert_eq!((saved.width(), saved.height()), (320, 180));
+        let xml = toast_xml("Cam", "Motion", "", Some(&path));
+        assert!(xml.contains(&format!("<image src=\"{}\"/>", path.display())));
+    }
+
+    #[test]
+    fn no_or_broken_picture_falls_back_to_the_text_toast() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("toast-cache");
+        assert_eq!(save_toast_image(&cache, "a", &picture(Vec::new())), None);
+        assert_eq!(
+            save_toast_image(&cache, "a", &picture(b"not a jpeg".to_vec())),
+            None
+        );
+        assert!(!cache.exists() || std::fs::read_dir(&cache).unwrap().count() == 0);
+        assert_eq!(bgra_preview(&[], 0, 0, 0), None);
+        assert_eq!(bgra_preview(&[0; 16], 4, 4, 16), None, "short buffer");
+    }
+
+    #[test]
+    fn bgra_frames_shrink_into_the_preview_box_as_rgb() {
+        let (w, h) = (1280u32, 720u32);
+        let stride = w as usize * 4 + 64;
+        let mut data = vec![0u8; stride * h as usize];
+        for px in data.as_chunks_mut::<4>().0 {
+            *px = [10, 20, 30, 255]; // B, G, R, A
+        }
+        let preview = bgra_preview(&data, w, h, stride).unwrap();
+        assert_eq!(preview.dimensions(), (320, 180));
+        assert_eq!(preview.get_pixel(5, 5).0, [30, 20, 10]);
+        let small = bgra_preview(&[1, 2, 3, 4], 1, 1, 4).unwrap();
+        assert_eq!(small.dimensions(), (1, 1), "never scaled up");
+    }
+
+    #[test]
+    fn the_seen_marker_round_trips_in_whole_seconds() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("notify-seen");
+        assert_eq!(read_seen_marker(&path), None, "no marker on the first run");
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+        write_seen_marker(&path, at).unwrap();
+        assert_eq!(read_seen_marker(&path), Some(at));
+        std::fs::write(&path, "garbage").unwrap();
+        assert_eq!(read_seen_marker(&path), None);
+    }
+
+    fn set_mtime(path: &Path, at: SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[test]
+    fn the_cache_is_pruned_by_count_and_age() {
+        use std::time::Duration;
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("toast-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let stale = cache.join("stale.jpg");
+        std::fs::write(&stale, b"x").unwrap();
+        set_mtime(
+            &stale,
+            SystemTime::now() - Duration::from_secs(8 * 24 * 3600),
+        );
+        let img = image::RgbImage::from_pixel(8, 8, image::Rgb([1, 2, 3]));
+        let base = SystemTime::now() - Duration::from_secs(3600);
+        let mut last = PathBuf::new();
+        for i in 0..(MAX_TOAST_IMAGES + 5) {
+            last = save_toast_preview(&cache, &format!("alarm-{i}"), &img).unwrap();
+            // Spread the times so "oldest first" is well defined.
+            set_mtime(&last, base + Duration::from_secs(i as u64));
+        }
+        let left = std::fs::read_dir(&cache).unwrap().count();
+        assert!(!stale.exists(), "files older than 7 days go");
+        assert!(left <= MAX_TOAST_IMAGES, "{left} files left");
+        assert!(last.exists(), "the newest preview stays");
+        assert!(
+            !preview_path(&cache, "alarm-0").exists(),
+            "the oldest goes first"
+        );
     }
 }

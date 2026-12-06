@@ -980,11 +980,21 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 let picture_path = match target_dev {
                     Some(dev) => match dev.events() {
                         Some(ev) => match ev.picture(&alarm_id).await {
-                            Ok(img) => crate::notify_toast::save_toast_image(
-                                &toast_cache_dir,
-                                alarm_id.as_str(),
-                                &img,
-                            ),
+                            // Decoding and downscaling is CPU work: keep it off the
+                            // async workers.
+                            Ok(img) => {
+                                let id = alarm_id.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    crate::notify_toast::save_toast_image(
+                                        &toast_cache_dir,
+                                        id.as_str(),
+                                        &img,
+                                    )
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            }
                             Err(_) => None,
                         },
                         None => None,
@@ -1003,6 +1013,48 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
                 // No Msg needed: the toast is shown as a side effect here.
                 let _ = &n;
+            });
+        }
+        Effect::ShowPreviewToast {
+            device_id,
+            alarm_id,
+            preview,
+            camera_name,
+            kind_label,
+            time_label,
+        } => {
+            // The frame stays on this machine: it is written as a small JPEG under the
+            // toast cache and the toast points at that file. Paths are never logged.
+            let toast_cache_dir = rt.data_dir().toast_cache();
+            rt.handle.spawn(async move {
+                let id = alarm_id.clone();
+                let picture_path = tokio::task::spawn_blocking(move || {
+                    crate::notify_toast::save_toast_preview(
+                        &toast_cache_dir,
+                        id.as_str(),
+                        &preview.0,
+                    )
+                })
+                .await
+                .ok()
+                .flatten();
+                let xml = crate::notify_toast::toast_xml_with_launch(
+                    &camera_name,
+                    &kind_label,
+                    &time_label,
+                    picture_path.as_deref(),
+                    device_id.as_str(),
+                );
+                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                    tracing::warn!(error = %e, "showing OS toast failed");
+                }
+            });
+        }
+        Effect::StartupSummaryAfter(wait) => {
+            let n = n.clone();
+            rt.handle.spawn(async move {
+                tokio::time::sleep(wait).await;
+                n.send(Msg::StartupSummaryDue);
             });
         }
         Effect::FetchAlarmPicture(dev_id, alarm_id, index) => {

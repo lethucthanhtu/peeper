@@ -213,6 +213,8 @@ pub struct Outcome {
     pub id: DeviceId,
     pub mode: DetectMode,
     pub detections: Vec<Detection>,
+    /// A small copy of the analysed frame for the toast, only when something was found.
+    pub preview: Option<crate::notify_toast::Preview>,
 }
 
 /// Counters for the status line and the CPU measurement.
@@ -484,6 +486,17 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
         if shared.stop.load(Ordering::Acquire) {
             break;
         }
+        let preview = (!detections.is_empty())
+            .then(|| {
+                crate::notify_toast::bgra_preview(
+                    &job.frame.data,
+                    job.frame.width,
+                    job.frame.height,
+                    job.frame.stride as usize,
+                )
+            })
+            .flatten()
+            .map(|p| crate::notify_toast::Preview(Arc::new(p)));
         let Job { id, mode, .. } = job;
         let mut out = lock(&shared.out);
         if out.len() >= MAX_PENDING {
@@ -493,6 +506,7 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             id,
             mode,
             detections,
+            preview,
         });
         drop(out);
         shared.analysed.fetch_add(1, Ordering::Relaxed);
