@@ -36,6 +36,11 @@ impl HttpApi {
                 json!({"token": token, "deviceId": serial}),
             )
             .await?;
+        if !sd_status_readable(&status) {
+            return Err(ApiError::Protocol(
+                "deviceSdcardStatus returned no readable status".into(),
+            ));
+        }
         let state = parse_sd_state(&status);
         let (total_bytes, free_bytes) = if state == StorageState::Normal {
             let url = self.resolve_url(&s.api_domain, "openapi/deviceStorage");
@@ -60,6 +65,17 @@ impl HttpApi {
             format_progress: None,
         }])
     }
+}
+
+/// Whether `data.status` of `deviceSdcardStatus` is one of the documented values.
+pub(crate) fn sd_status_readable(data: &Value) -> bool {
+    matches!(
+        data.get("status")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("normal" | "empty" | "recovering" | "abnormal")
+    )
 }
 
 /// Maps `data.status` of `deviceSdcardStatus`.
@@ -116,6 +132,16 @@ mod tests {
             StorageState::Formatting
         );
         assert_eq!(parse_sd_state(&json!({})), StorageState::Error);
+    }
+
+    #[test]
+    fn only_documented_statuses_are_readable() {
+        for status in ["normal", "empty", "recovering", "abnormal", "NORMAL"] {
+            assert!(sd_status_readable(&json!({"status": status})), "{status}");
+        }
+        assert!(!sd_status_readable(&json!({})));
+        assert!(!sd_status_readable(&json!({"status": 3})));
+        assert!(!sd_status_readable(&json!({"status": "weird"})));
     }
 
     #[test]

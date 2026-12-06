@@ -39,6 +39,16 @@ pub fn serial_of(device_id: &str) -> Option<&str> {
 /// Converts a cloud device to the wire representation.
 #[must_use]
 pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
+    to_wire_with_sd_card(account_id, d, None)
+}
+
+/// Converts a cloud device to the wire representation with a known SD card state.
+#[must_use]
+pub fn to_wire_with_sd_card(
+    account_id: &str,
+    d: &CloudDevice,
+    sd_card: Option<bool>,
+) -> WireDevice {
     let mut tokens: Vec<String> = d
         .abilities
         .split(',')
@@ -164,7 +174,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             playback: Some(PlaybackCaps {
                 sd: true,
                 cloud: has_token("cloudstorage"),
-                sd_card: None,
+                sd_card,
             }),
             events: Some(EventCaps {
                 kinds: vec![
@@ -198,6 +208,7 @@ struct Entry {
 pub struct DeviceBook {
     order: Vec<String>,
     by_account: HashMap<String, Entry>,
+    sd_card: HashMap<String, Option<bool>>,
 }
 
 impl DeviceBook {
@@ -225,11 +236,18 @@ impl DeviceBook {
     pub fn disconnect(&mut self, account_id: &str) -> Option<Delta> {
         self.order.retain(|id| id != account_id);
         let entry = self.by_account.remove(account_id)?;
-        let removed = entry
+        let removed: Vec<String> = entry
             .devices
             .into_iter()
             .map(|d| device_id(&d.serial))
             .collect();
+        let remaining: Vec<&str> = self
+            .by_account
+            .values()
+            .flat_map(|e| e.devices.iter().map(|d| d.serial.as_str()))
+            .collect();
+        self.sd_card
+            .retain(|serial, _| remaining.contains(&serial.as_str()));
         Some(Delta {
             account_id: account_id.to_string(),
             added: Vec::new(),
@@ -265,8 +283,8 @@ impl DeviceBook {
         for d in fresh {
             seen.insert(d.serial.clone(), ());
             match old_map.get(&d.serial) {
-                None => added.push(to_wire(account_id, &d)),
-                Some(old) if old != &d => updated.push(to_wire(account_id, &d)),
+                None => added.push(self.wire_of(account_id, &d)),
+                Some(old) if old != &d => updated.push(self.wire_of(account_id, &d)),
                 Some(_) => {}
             }
         }
@@ -283,6 +301,50 @@ impl DeviceBook {
             updated,
             removed,
         }
+    }
+
+    fn wire_of(&self, account_id: &str, d: &CloudDevice) -> WireDevice {
+        let sd_card = self.sd_card.get(&d.serial).copied().flatten();
+        to_wire_with_sd_card(account_id, d, sd_card)
+    }
+
+    /// Records whether a camera has an SD card; returns one delta per account listing the
+    /// camera when the value changed, and nothing otherwise.
+    pub fn set_sd_card(&mut self, serial: &str, sd_card: Option<bool>) -> Vec<Delta> {
+        let known = self
+            .by_account
+            .values()
+            .any(|entry| entry.devices.iter().any(|d| d.serial == serial));
+        if !known {
+            return Vec::new();
+        }
+        let previous = self.sd_card.get(serial).copied().flatten();
+        if previous == sd_card {
+            return Vec::new();
+        }
+        match sd_card {
+            Some(_) => {
+                self.sd_card.insert(serial.to_string(), sd_card);
+            }
+            None => {
+                self.sd_card.remove(serial);
+            }
+        }
+        let mut deltas = Vec::new();
+        for account_id in &self.order {
+            let Some(entry) = self.by_account.get(account_id) else {
+                continue;
+            };
+            if let Some(device) = entry.devices.iter().find(|d| d.serial == serial) {
+                deltas.push(Delta {
+                    account_id: account_id.clone(),
+                    added: Vec::new(),
+                    updated: vec![self.wire_of(account_id, device)],
+                    removed: Vec::new(),
+                });
+            }
+        }
+        deltas
     }
 
     /// Returns all known devices, deduplicated by serial across accounts.
@@ -305,7 +367,7 @@ impl DeviceBook {
             if let Some(entry) = self.by_account.get(acc) {
                 for d in &entry.devices {
                     if seen_serials.insert(d.serial.clone(), ()).is_none() {
-                        out.push(to_wire(acc, d));
+                        out.push(self.wire_of(acc, d));
                     }
                 }
             }
@@ -331,5 +393,72 @@ impl DeviceBook {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camera(serial: &str) -> CloudDevice {
+        CloudDevice {
+            serial: serial.to_string(),
+            name: "Fake".to_string(),
+            model: Some("FAKE-MODEL".to_string()),
+            firmware: Some("V1".to_string()),
+            online: true,
+            abilities: "LocalStorage".to_string(),
+            channels: Vec::new(),
+            local_ip: None,
+        }
+    }
+
+    fn sd_card_of(book: &DeviceBook, serial: &str) -> Option<bool> {
+        book.find(&device_id(serial))
+            .and_then(|device| device.capabilities.playback)
+            .and_then(|playback| playback.sd_card)
+    }
+
+    #[test]
+    fn set_sd_card_changes_the_wire_caps_and_returns_a_delta() {
+        let mut book = DeviceBook::new();
+        book.update("imo-fake", vec![camera("FAKE0001")]);
+        assert_eq!(sd_card_of(&book, "FAKE0001"), None);
+
+        let deltas = book.set_sd_card("FAKE0001", Some(false));
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].account_id, "imo-fake");
+        assert_eq!(deltas[0].updated.len(), 1);
+        assert_eq!(
+            deltas[0].updated[0]
+                .capabilities
+                .playback
+                .as_ref()
+                .and_then(|playback| playback.sd_card),
+            Some(false)
+        );
+        assert_eq!(sd_card_of(&book, "FAKE0001"), Some(false));
+        assert!(book.set_sd_card("FAKE0001", Some(false)).is_empty());
+        assert_eq!(book.set_sd_card("FAKE0001", None).len(), 1);
+        assert_eq!(sd_card_of(&book, "FAKE0001"), None);
+    }
+
+    #[test]
+    fn set_sd_card_ignores_an_unknown_serial() {
+        let mut book = DeviceBook::new();
+        book.update("imo-fake", vec![camera("FAKE0001")]);
+        assert!(book.set_sd_card("FAKE9999", Some(true)).is_empty());
+    }
+
+    #[test]
+    fn the_cached_value_survives_a_refresh_and_drops_on_disconnect() {
+        let mut book = DeviceBook::new();
+        book.update("imo-fake", vec![camera("FAKE0001")]);
+        book.set_sd_card("FAKE0001", Some(true));
+        book.update("imo-fake", vec![camera("FAKE0001")]);
+        assert_eq!(sd_card_of(&book, "FAKE0001"), Some(true));
+        book.disconnect("imo-fake");
+        book.update("imo-fake", vec![camera("FAKE0001")]);
+        assert_eq!(sd_card_of(&book, "FAKE0001"), None);
     }
 }
