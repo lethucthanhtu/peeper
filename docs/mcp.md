@@ -8,7 +8,7 @@ It is **off by default**. Nothing is exposed until you switch it on.
 
 ## Turn it on
 
-Open **Settings > Advanced** in Peeper. There are two main switches (a third, for HTTP, is described under [HTTP (optional)](#http-optional)):
+Open **Settings > MCP** in Peeper. There are two main switches (a third, for HTTP, is described under [HTTP (optional)](#http-optional)):
 
 | Switch | What it allows |
 |--------|----------------|
@@ -25,11 +25,12 @@ Settings shows "An AI agent is connected." while one is. Every tool call is writ
 `C:\Program Files\Peeper\peeper-mcp.exe`). The AI app starts it when it needs it; you do not run
 it yourself. Peeper must be running, because the server only relays calls to the open app.
 
-You do not have to type the path. While **Allow AI agents (MCP)** is on, **Settings > Advanced**
+You do not have to type the path. While **Allow AI agents (MCP)** is on, **Settings > MCP**
 shows **Connect an AI app** under the two switches: the exact path of `peeper-mcp.exe` for the
 Peeper that is running, the `claude mcp add` command for Claude Code, the `mcpServers` block for
 Claude Desktop, and the plain values (stdio, command, no arguments) for any other MCP app. Each has
-a **Copy** button. If Peeper was started with `CAMDECK_HOME` set, the same variable is added to
+a **Copy** button: an icon that turns into a check mark and reads "Copied" for about 2 seconds.
+If Peeper was started with `CAMDECK_HOME` set, the same variable is added to
 each setup, because the AI app does not inherit Peeper's environment and the pipe name depends on
 the data folder. The examples below are what the panel gives for a default install.
 
@@ -70,7 +71,7 @@ and no arguments.
 By default AI apps reach Peeper over stdio (see above). Some apps, such as Claude Code, VS Code and
 Cursor, can also connect to a local web address. Claude Desktop cannot, so it stays on stdio.
 
-It is **off by default**. To use it, open **Settings > Advanced** and turn on **Allow AI apps to
+It is **off by default**. To use it, open **Settings > MCP** and turn on **Allow AI apps to
 connect over HTTP**. It needs **Allow AI agents (MCP)**; turning that off turns HTTP (and
 **Let AI agents control Peeper**) off too. The switch applies at once. Turning it off stops the
 server and drops every connection.
@@ -117,11 +118,15 @@ server and drops every connection.
 - It is stored in the Windows Credential Manager as `camdeck/mcp/http-token`. It is never in
   `config.toml`, the logs or a command line; Peeper gives it to the helper on stdin. It goes only
   in the header, never in the URL.
-- The panel shows it masked, with **Reveal/Hide**, **Copy token** and **Regenerate**. A revealed
-  token hides itself after 30 seconds and when you leave the page. After **Regenerate**, the old
-  token stops working at once, so update your AI apps. The "new token" message appears only
-  after Windows has saved the new token; if saving fails you get an error instead and HTTP stays
-  off until you turn the switch off and on.
+- The panel shows it masked, with **Reveal/Hide**, a **Copy token** button and **Regenerate**. A
+  revealed token hides itself after 30 seconds and when you leave the page.
+- **Regenerate** asks first. The button is replaced by "Make a new token? Connected AI apps will
+  disconnect until you give them the new token." with **Cancel** and **Confirm**. Focus starts on
+  Cancel. Cancel, or Esc, changes nothing. Only Confirm makes a new token. After either answer the
+  focus returns to **Regenerate**.
+- After **Regenerate**, the old token stops working at once, so update your AI apps. The "new
+  token" message appears only after Windows has saved the new token; if saving fails you get an
+  error instead and HTTP stays off until you turn the switch off and on.
 - A **Copy** button that includes the token puts it on the clipboard. Peeper clears the clipboard
   after 60 seconds if it still holds that token. It cannot remove it from **Windows clipboard
   history (Win+V)** or from a clipboard manager, which may keep a copied token. Turn clipboard
@@ -130,7 +135,7 @@ server and drops every connection.
 
 ### Connect an AI app over HTTP
 
-While the HTTP switch is on, **Settings > Advanced > Connect an AI app** also shows a status line,
+While the HTTP switch is on, **Settings > MCP > Connect an AI app** also shows a status line,
 the URL `http://127.0.0.1:<port>/mcp`, the token row and ready snippets. The `${...}` forms keep the
 token out of the client's JSON file: set the environment variable `PEEPER_MCP_TOKEN` to the token
 first.
@@ -240,7 +245,7 @@ the last digits of the serial that the Peeper window uses.
 - Before it sends anything, `peeper-mcp.exe` checks that the pipe belongs to the `peeper.exe` in
   its own folder. Another program on that pipe is refused.
 - If Peeper is not running, or **Allow AI agents** is off, the tools answer "Peeper is not
-  running, or its AI agent access is off. Start Peeper and turn on Settings > Advanced > "Allow AI
+  running, or its AI agent access is off. Start Peeper and turn on Settings > MCP > "Allow AI
   agents (MCP)", then try again."
 - Anything an agent reads goes to the AI app you connected, and from there to its provider. Camera
   pictures and alarm pictures included. Switch **Allow AI agents** off when you do not want that.
@@ -249,10 +254,10 @@ the last digits of the serial that the Peeper window uses.
 
 - **"Peeper is not running, or its AI agent access is off"**: start Peeper and turn on **Allow AI
   agents (MCP)**. The server reconnects by itself.
-- **"AI agent access is off. In Peeper, open Settings > Advanced and turn on "Allow AI agents
+- **"AI agent access is off. In Peeper, open Settings > MCP and turn on "Allow AI agents
   (MCP)"."** (Peeper switched it off while the AI app was connected): turn the switch back on.
 - **"This tool changes something and control is off. ..."**: turn on **Let AI agents control
-  Peeper** in **Settings > Advanced**.
+  Peeper** in **Settings > MCP**.
 - **"The program on Peeper's pipe is not the peeper.exe installed next to peeper-mcp.exe"**: the
   pipe belongs to another program, so nothing was sent. Make sure `peeper-mcp.exe` and `peeper.exe`
   are from the same install, and close any other program using the pipe.

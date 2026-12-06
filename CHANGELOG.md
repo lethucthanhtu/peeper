@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Settings > Storage: a **Browse…** button next to each folder field (**Snapshots** and **Recordings**) opens the Windows folder dialog. The window keeps running while the dialog is open. A folder you pick is applied at once, like **Apply**; **Cancel** changes nothing. You can still type or paste a path.
+- Cameras that share a name are now told apart in Settings > Notifications > **Notify for cameras** and in the Preset schedule camera list. Peeper adds only what it needs to make the names differ: where the camera comes from (its bridge, or LAN), then the last four characters of its ID (for example `…1234`). A full serial, ID or IP address is never shown.
+
+### Changed
+- Settings has two new tabs, **Accounts & bridges** and **MCP**. The tabs are now Appearance, Accounts & bridges, Storage, Notifications, Gamepad, Shortcuts, Local detection, Start-up and updates, MCP and Advanced. **Accounts & bridges** has the **Manage** button that opens the accounts and bridges dialog. **MCP** holds the AI agent switches, the HTTP switch and token, and **Connect an AI app**, which were in **Advanced**. **Advanced** keeps Eco mode, Decoding, Log level and Data folder.
+- Every copy button now looks the same: a copy icon that turns into a check mark and "Copied" for about 2 seconds, then goes back by itself. It has a tooltip and a name for screen readers. If the copy fails, the button stays as it was. This covers the **Connect an AI app** blocks and **Copy token**. Peeper still clears a copied token from the clipboard after 60 seconds.
+- **Regenerate** for the MCP HTTP token now asks first: "Make a new token? Connected AI apps will disconnect until you give them the new token." Only **Confirm** makes a new token. **Cancel** or `Esc` changes nothing and puts the focus back on **Regenerate**. Focus starts on **Cancel**, so pressing Enter is safe.
+
 ## [0.5.9] - 2026-12-06
 
 ### Added
