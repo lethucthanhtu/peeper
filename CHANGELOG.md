@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-06
+
 ### Added
 - Settings > Shortcuts lists every keyboard shortcut by group with its keys. Click **Change** and press a new key to rebind an action; a key that another action uses names that action and offers **Use … here** (the other action becomes "Not set") or **Cancel**. **Reset** restores one action and **Reset all shortcuts** restores them all after you confirm. New keys: `F` fullscreen, `.` and `,` to move between cameras, `1` to `4` for the layouts, `S` snapshot, `R` record and `M` sound for the focused camera, and `Ctrl+,` for Settings. Shortcuts pause while you type in a text field.
 - Space (push to talk) can now be rebound in Settings > Shortcuts.
