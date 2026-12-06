@@ -550,6 +550,154 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
 }
 
+/// Settings > Shortcuts by screen reader and keyboard: press-to-bind, a reserved key, the inline
+/// "used by" conflict with Cancel and Replace, then reset one and reset all.
+#[test]
+fn shortcuts_bind_and_resolve_a_conflict_via_accesskit() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct Hs {
+        state: AppState,
+        mem: SettingsState,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 560.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+            },
+            Hs {
+                state,
+                mem: SettingsState::default(),
+            },
+        );
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsShortcuts))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.section, SettingsSection::Shortcuts);
+    let saved = |h: &Harness<'_, Hs>, id: &str| {
+        h.state().state.settings.shortcuts.bindings.get(id).cloned()
+    };
+    let record = i18n::t(Key::ActRecord);
+    let snapshot = i18n::t(Key::ActSnapshot);
+    let change =
+        |name: &str, keys: &str| format!("{}: {name} ({keys})", i18n::t(Key::ShortcutChange));
+
+    // 1. Change Record, press Ctrl+R: bound and saved.
+    harness
+        .get_by_role_and_label(Role::Button, &change(record, "R"))
+        .click_accesskit();
+    harness.run();
+    let _ = harness.get_by_label(&i18n::shortcut_press(record));
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    harness.run();
+    assert_eq!(
+        saved(&harness, "camera.record"),
+        Some(vec!["Ctrl+R".to_string()])
+    );
+
+    // 2. A reserved key is refused and the capture goes on; Esc cancels it.
+    harness
+        .get_by_role_and_label(Role::Button, &change(record, "Ctrl+R"))
+        .click_accesskit();
+    harness.run();
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    let _ = harness.get_by_label(&i18n::shortcut_reserved("Tab"));
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&i18n::shortcut_press(record))
+            .is_none()
+    );
+    assert_eq!(
+        saved(&harness, "camera.record"),
+        Some(vec!["Ctrl+R".to_string()])
+    );
+
+    // 3. S belongs to Snapshot: the note names it; Cancel keeps both as they were.
+    let used_by = i18n::shortcut_used_by("S", snapshot);
+    harness
+        .get_by_role_and_label(Role::Button, &change(record, "Ctrl+R"))
+        .click_accesskit();
+    harness.run();
+    harness.key_press(egui::Key::S);
+    harness.run();
+    let _ = harness.get_by_label(&used_by);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click_accesskit();
+    harness.run();
+    assert!(harness.query_by_label(&used_by).is_none());
+    assert_eq!(saved(&harness, "camera.snapshot"), None);
+
+    // 4. Again, and Replace: Record takes S, Snapshot is left unbound.
+    harness
+        .get_by_role_and_label(Role::Button, &change(record, "Ctrl+R"))
+        .click_accesskit();
+    harness.run();
+    harness.key_press(egui::Key::S);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutReplace))
+        .click_accesskit();
+    harness.run();
+    assert_eq!(
+        saved(&harness, "camera.record"),
+        Some(vec!["S".to_string()])
+    );
+    assert_eq!(saved(&harness, "camera.snapshot"), Some(Vec::new()));
+    let _ = harness.get_by_role_and_label(
+        Role::Button,
+        &change(snapshot, i18n::t(Key::ShortcutUnbound)),
+    );
+
+    // 5. Reset Snapshot takes S back; Reset all clears every override.
+    harness
+        .get_by_role_and_label(
+            Role::Button,
+            &format!("{}: {snapshot}", i18n::t(Key::ResetDefault)),
+        )
+        .click_accesskit();
+    harness.run();
+    assert_eq!(saved(&harness, "camera.snapshot"), None);
+    assert_eq!(saved(&harness, "camera.record"), Some(Vec::new()));
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutResetAll))
+        .click_accesskit();
+    harness.run();
+    assert!(harness.state().state.settings.shortcuts.bindings.is_empty());
+}
+
 /// The owner's report (2026-12-06): saving a preset area always kept the last two rows
 /// selected. A preset without an area opens as a full 22 x 18 grid, and in a dialog about as
 /// tall as the owner's the bottom rows sat below the fold, under the footer, so they could not

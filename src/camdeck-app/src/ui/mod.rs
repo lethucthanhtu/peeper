@@ -30,6 +30,7 @@ pub mod quick;
 pub mod record;
 pub mod settings;
 pub mod shell;
+pub mod shortcut_settings;
 pub mod snapshot;
 pub mod talk;
 pub mod theme;

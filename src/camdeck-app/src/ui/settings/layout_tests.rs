@@ -267,6 +267,7 @@ fn the_other_sections_fit_the_narrowest_dialog() {
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
+        SettingsSection::Shortcuts,
         SettingsSection::Advanced,
     ] {
         check(sec, Status::Off);

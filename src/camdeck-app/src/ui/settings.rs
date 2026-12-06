@@ -78,17 +78,19 @@ pub enum SettingsSection {
     Storage,
     Notifications,
     Gamepad,
+    Shortcuts,
     Detection,
     Startup,
     Advanced,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 7] = [
+    pub const ALL: [SettingsSection; 8] = [
         SettingsSection::Appearance,
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
+        SettingsSection::Shortcuts,
         SettingsSection::Detection,
         SettingsSection::Startup,
         SettingsSection::Advanced,
@@ -100,6 +102,7 @@ impl SettingsSection {
             SettingsSection::Storage => Key::SettingsStorage,
             SettingsSection::Notifications => Key::SettingsNotifications,
             SettingsSection::Gamepad => Key::SettingsGamepad,
+            SettingsSection::Shortcuts => Key::SettingsShortcuts,
             SettingsSection::Detection => Key::SettingsDetection,
             SettingsSection::Startup => Key::SettingsStartup,
             SettingsSection::Advanced => Key::SettingsAdvanced,
@@ -112,6 +115,7 @@ impl SettingsSection {
             SettingsSection::Storage => Icon::Disk,
             SettingsSection::Notifications => Icon::Bell,
             SettingsSection::Gamepad => Icon::Gamepad,
+            SettingsSection::Shortcuts => Icon::Keyboard,
             SettingsSection::Detection => Icon::Cpu,
             SettingsSection::Startup => Icon::Power,
             SettingsSection::Advanced => Icon::Sliders,
@@ -128,6 +132,7 @@ pub struct SettingsState {
     focus_first: bool,
     record: RecordDirField,
     pub pad: super::pad_settings::PadPanel,
+    pub shortcuts: super::shortcut_settings::ShortcutPanel,
     /// Whether local detection works, copied from the grid each frame.
     pub detect_status: super::detect_overlay::Status,
     /// What the detection model runs on once loaded, copied from the grid each frame.
@@ -368,6 +373,13 @@ pub fn show_body(
                                 }
                                 SettingsSection::Gamepad => {
                                     msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
+                                }
+                                SettingsSection::Shortcuts => {
+                                    msgs.extend(super::shortcut_settings::show(
+                                        ui,
+                                        state,
+                                        &mut mem.shortcuts,
+                                    ));
                                 }
                                 SettingsSection::Detection => {
                                     msgs.extend(super::detect_overlay::settings_section(
@@ -1771,6 +1783,7 @@ mod tests {
         for sec in [
             SettingsSection::Notifications,
             SettingsSection::Gamepad,
+            SettingsSection::Shortcuts,
             SettingsSection::Detection,
             SettingsSection::Startup,
             SettingsSection::Advanced,

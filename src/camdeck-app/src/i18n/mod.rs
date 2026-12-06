@@ -2863,6 +2863,25 @@ pub fn pad_no_preset(n: u8) -> String {
     fmt1(current(), Key::PadNoPreset, "{n}", &n.to_string())
 }
 
+pub fn shortcut_press(action: &str) -> String {
+    fmt1(current(), Key::ShortcutPress, "{action}", action)
+}
+
+pub fn shortcut_reserved(key: &str) -> String {
+    fmt1(current(), Key::ShortcutReserved, "{key}", key)
+}
+
+pub fn shortcut_used_by(key: &str, action: &str) -> String {
+    fmt2(
+        current(),
+        Key::ShortcutUsedBy,
+        "{key}",
+        key,
+        "{action}",
+        action,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
