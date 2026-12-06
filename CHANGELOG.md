@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The title bar no longer has a search box. It only opened the camera list; `Ctrl+K` still opens the list and puts the cursor in its search field.
 
 ### Fixed
+- Playback no longer offers the **SD card** source for a camera that has no SD card: the source is greyed with "No SD card" and the empty view says so. Peeper learns this from the camera's storage status (EZVIZ and Imou); while it is unknown, nothing changes. EZVIZ storage replies that carry the list as text or as an object are now read too.
 - Shortcuts you press once (such as `S` for a snapshot or `2` for the 4 camera layout) keep working while a tile's menu is open, and close that menu. Held keys (talk, pan and tilt) still wait until the menu is closed.
 - The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
 - EZVIZ image flip now reads `FEATURE_INFO` video entries under `Video`, `Video_1` and custom `localIndex` keys and writes to the discovered IoT path, logs sanitised refusal details on cloud errors, stops falling back to the legacy toggle when a pagelist refresh fails on an IoT camera, and stops dropping legacy flip requests behind an uninitialised in-memory latch (marking read-back `unverified` on legacy-only devices).
