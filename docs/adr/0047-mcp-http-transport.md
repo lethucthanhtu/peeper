@@ -1,6 +1,6 @@
 # ADR-0047: MCP over Streamable HTTP (loopback, opt-in) next to stdio
 
-- Status: Proposed (the owner decides)
+- Status: Accepted (owner, 2026-12-06); Phase 3 pending
 - Date: 2026-12-06
 - Relates to: ADR-0038 (MCP over stdio and a named pipe), ADR-0045 (Web UI sidecar), ADR-0012
   (no TLS in `camdeck-app`), ADR-0007 (secrets in Credential Manager), ADR-0010 (supervision)
