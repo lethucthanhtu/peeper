@@ -164,6 +164,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             playback: Some(PlaybackCaps {
                 sd: true,
                 cloud: has_token("cloudstorage"),
+                sd_card: None,
             }),
             events: Some(EventCaps {
                 kinds: vec![

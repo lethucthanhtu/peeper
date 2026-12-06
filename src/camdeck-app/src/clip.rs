@@ -494,6 +494,7 @@ mod tests {
             playback: Some(PlaybackCaps {
                 sd: true,
                 cloud: false,
+                sd_card: None,
             }),
             ..Capabilities::default()
         };

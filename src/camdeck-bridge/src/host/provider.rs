@@ -885,6 +885,7 @@ fn map_caps(d: &WireDevice) -> Capabilities {
         playback: c.playback.as_ref().map(|p| PlaybackCaps {
             sd: p.sd,
             cloud: p.cloud,
+            sd_card: p.sd_card,
         }),
         events: c.events.as_ref().map(|e| EventCaps {
             kinds: e
@@ -2139,9 +2140,24 @@ mod tests {
             caps.playback,
             Some(PlaybackCaps {
                 sd: true,
-                cloud: false
+                cloud: false,
+                sd_card: None
             })
         );
+    }
+
+    #[test]
+    fn playback_sd_card_is_carried_as_a_tri_state() {
+        let parse = |playback: &str| {
+            let text = format!(
+                r#"{{"id":"ezviz:C1","accountId":"a","name":"Cam","online":true,"capabilities":{{"playback":{playback}}}}}"#
+            );
+            let wire: WireDevice = serde_json::from_str(&text).unwrap();
+            map_caps(&wire).playback.unwrap().sd_card
+        };
+        assert_eq!(parse(r#"{"sd":true,"sdCard":true}"#), Some(true));
+        assert_eq!(parse(r#"{"sd":true,"sdCard":false}"#), Some(false));
+        assert_eq!(parse(r#"{"sd":true}"#), None);
     }
 
     #[test]

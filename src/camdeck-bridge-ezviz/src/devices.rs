@@ -65,6 +65,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             playback: Some(PlaybackCaps {
                 sd: true,
                 cloud: d.cloud_plan,
+                sd_card: None,
             }),
             snapshot: false,
             audio: Some(AudioCaps {
