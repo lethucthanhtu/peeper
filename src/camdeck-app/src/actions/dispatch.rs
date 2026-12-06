@@ -108,9 +108,12 @@ impl KeyState {
     /// The keymap of `saved`, rebuilt only when the config changes.
     pub fn keymap(&mut self, saved: &ShortcutsConfig) -> &Keymap {
         if self.keymap.as_ref().map(|(s, _)| s) != Some(saved) {
-            self.keymap = Some((saved.clone(), Keymap::from_config(saved)));
+            self.keymap = None;
         }
-        &self.keymap.as_ref().expect("set above").1
+        &self
+            .keymap
+            .get_or_insert_with(|| (saved.clone(), Keymap::from_config(saved)))
+            .1
     }
 }
 

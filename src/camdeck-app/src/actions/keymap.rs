@@ -24,7 +24,7 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Defaults with the saved overrides on top. Unknown ids, unparseable or reserved chords are
+    /// Defaults with the saved overrides on top. Unknown ids, unparsable or reserved chords are
     /// skipped. A chord saved for two actions stays with the first one in registry order.
     pub fn from_config(saved: &ShortcutsConfig) -> Keymap {
         let mut map = Keymap::default();

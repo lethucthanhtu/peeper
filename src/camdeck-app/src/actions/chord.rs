@@ -63,13 +63,13 @@ impl Chord {
     pub fn modifiers(self) -> Modifiers {
         let mut m = Modifiers::NONE;
         if self.ctrl {
-            m = m | Modifiers::COMMAND;
+            m |= Modifiers::COMMAND;
         }
         if self.shift {
-            m = m | Modifiers::SHIFT;
+            m |= Modifiers::SHIFT;
         }
         if self.alt {
-            m = m | Modifiers::ALT;
+            m |= Modifiers::ALT;
         }
         m
     }

@@ -109,9 +109,12 @@ pub fn shortcuts(
     }
     let keymap = keys.keymap(&state.settings.shortcuts);
     let pressed = |i: &mut egui::InputState, a: ActionId| {
-        keymap.chords(a).iter().fold(false, |hit, c| {
-            i.consume_shortcut(&egui::KeyboardShortcut::new(c.modifiers(), c.key)) || hit
-        })
+        // Consume every chord of the action, not only the first that matches.
+        let mut hit = false;
+        for c in keymap.chords(a) {
+            hit |= i.consume_shortcut(&egui::KeyboardShortcut::new(c.modifiers(), c.key));
+        }
+        hit
     };
     ctx.input_mut(|i| {
         if pressed(i, ActionId::Eco) {
