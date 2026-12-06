@@ -454,6 +454,10 @@ fn is_video_resource_key(key: &str) -> bool {
     key.starts_with("Video") && valid_iot_segment(key)
 }
 
+fn is_numeric_local_index(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 16 && key.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn cmp_key(a: &str, b: &str) -> std::cmp::Ordering {
     match (a.parse::<u32>(), b.parse::<u32>()) {
         (Ok(na), Ok(nb)) => na.cmp(&nb).then_with(|| a.cmp(b)),
@@ -495,9 +499,9 @@ pub(crate) fn feature_video_entries(
         }
     }
 
-    // Nested `FEATURE_INFO[serial][localIndex][resource]`.
+    // Nested `FEATURE_INFO[serial][localIndex][resource]` (localIndex must be numeric).
     for local_index in &root_keys {
-        if is_video_resource_key(local_index) || !valid_iot_segment(local_index) {
+        if !is_numeric_local_index(local_index) {
             continue;
         }
         let Some(entry) = root.get(*local_index).and_then(decode_json_object) else {
@@ -1726,11 +1730,9 @@ mod tests {
         let (res, idx, _) = feature_video_entry(Some(&flat)).expect("flat video entry");
         assert_eq!((res.as_str(), idx.as_str()), ("Video_1", "1"));
 
-        // Arbitrary Video* prefix with deterministic total-order sorting across mixed numeric/non-numeric keys
-        // (regression check: "10", "1a", "2" must not form a comparator cycle).
+        // Arbitrary Video* prefix with deterministic total-order sorting across numeric localIndex keys.
         let multi = json!({
             "10": { "Video_2": { "a": 1 } },
-            "1a": { "VideoAlpha": { "d": 4 } },
             "2": { "VideoCustom": { "b": 2 }, "Video": { "c": 3 } }
         });
         let entries: Vec<(String, String)> = feature_video_entries(Some(&multi))
@@ -1743,7 +1745,6 @@ mod tests {
                 ("Video".to_string(), "2".to_string()),
                 ("VideoCustom".to_string(), "2".to_string()),
                 ("Video_2".to_string(), "10".to_string()),
-                ("VideoAlpha".to_string(), "1a".to_string()),
             ]
         );
 
@@ -1753,6 +1754,22 @@ mod tests {
             "1": { "Video/../evil": { "a": 1 } }
         });
         assert!(feature_video_entry(Some(&unsafe_keys)).is_none());
+    }
+
+    #[test]
+    fn feature_video_entries_requires_numeric_local_index() {
+        let mixed = json!({
+            "1a": { "Video_1": { "a": 1 } },
+            "Audio": { "Video": { "b": 2 } },
+            "+1": { "Video_1": { "c": 3 } },
+            "v1": { "Video_1": { "d": 4 } },
+            "2": { "Video_1": { "e": 5 } }
+        });
+        let entries: Vec<(String, String)> = feature_video_entries(Some(&mixed))
+            .into_iter()
+            .map(|(r, i, _)| (r, i))
+            .collect();
+        assert_eq!(entries, vec![("Video_1".to_string(), "2".to_string())]);
     }
 
     #[test]

@@ -694,6 +694,12 @@ impl FakeApi {
         self.st().fail_optionals_once = Some(code.to_string());
     }
 
+    /// Removes IoT `image_flip_iot` state for `serial` so subsequent `optionals()` and
+    /// `devices()` reads report no IoT `ImageFlip` entry.
+    pub fn clear_image_flip_iot(&self, serial: &str) {
+        self.st().image_flip_iot.remove(serial);
+    }
+
     /// Lets only the next `n` alarm pages through; later ones fail with `RateLimited`.
     pub fn throttle_alarms_after(&self, n: u32) {
         self.st().alarm_budget = Some(n);

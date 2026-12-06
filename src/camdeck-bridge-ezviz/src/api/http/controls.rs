@@ -3,6 +3,10 @@
 //! `NightVision_Model`), and IoT feature endpoints (smart fill light and IoT image flip).
 //! Request shapes follow pyezvizapi; see `docs/recon/ezviz-quick-controls.md`.
 
+use std::collections::VecDeque;
+use std::sync::{LazyLock, Mutex};
+
+use camdeck_bridge_sdk::lock;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -39,6 +43,26 @@ const CLOSE_IR_KEYS: [&str; 1] = ["48"];
 const SIREN_ON: &str = "2";
 /// `sendAlarm` form value that stops the siren.
 const SIREN_OFF: &str = "1";
+
+/// Maximum distinct sanitized `FEATURE_INFO` log fingerprints remembered so periodic polls do
+/// not spam `info` logs while still surfacing every newly observed camera shape.
+const MAX_FEATURE_INFO_SEEN: usize = 64;
+
+static FEATURE_INFO_SEEN: LazyLock<Mutex<VecDeque<String>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+/// Returns `"info"` the first time a sanitized `FEATURE_INFO` summary is seen and `"debug"`
+/// while it remains unchanged.
+fn feature_info_log_level(seen: &mut VecDeque<String>, fingerprint: String) -> &'static str {
+    if seen.iter().any(|entry| entry == &fingerprint) {
+        return "debug";
+    }
+    if seen.len() >= MAX_FEATURE_INFO_SEEN {
+        seen.pop_front();
+    }
+    seen.push_back(fingerprint);
+    "info"
+}
 
 /// Parses `STATUS.optionals`, `FEATURE_INFO` and `SWITCH` rows for one camera.
 pub(super) fn parse_optionals(
@@ -115,17 +139,15 @@ pub(super) fn parse_optionals(
 
     if let Some(fi) = feature_info {
         let video_resources: Vec<&str> = video_entries.iter().map(|(r, _, _)| r.as_str()).collect();
-        crate::log::log(
-            "info",
-            "feature info parsed",
-            json!({
-                "shape": feature_info_shape(fi),
-                "videoResources": video_resources,
-                "hasImageFlip": image_flip_iot.is_some(),
-                "imageFlipResource": image_flip_iot_target.as_ref().map(|t| t.resource_id.as_str()),
-                "imageFlipLocalIndex": image_flip_iot_target.as_ref().map(|t| t.local_index.as_str()),
-            }),
-        );
+        let fields = json!({
+            "shape": feature_info_shape(fi),
+            "videoResources": video_resources,
+            "hasImageFlip": image_flip_iot.is_some(),
+            "imageFlipResource": image_flip_iot_target.as_ref().map(|t| t.resource_id.as_str()),
+            "imageFlipLocalIndex": image_flip_iot_target.as_ref().map(|t| t.local_index.as_str()),
+        });
+        let level = feature_info_log_level(&mut lock(&FEATURE_INFO_SEEN), fields.to_string());
+        crate::log::log(level, "feature info parsed", fields);
     }
 
     CloudOptionals {
@@ -732,5 +754,25 @@ mod tests {
                 local_index: "2".into(),
             })
         );
+    }
+
+    #[test]
+    fn feature_info_log_level_is_info_on_change_and_debug_when_unchanged() {
+        let mut seen = VecDeque::new();
+        assert_eq!(feature_info_log_level(&mut seen, "shape-a".into()), "info");
+        assert_eq!(feature_info_log_level(&mut seen, "shape-a".into()), "debug");
+        assert_eq!(feature_info_log_level(&mut seen, "shape-b".into()), "info");
+        assert_eq!(feature_info_log_level(&mut seen, "shape-b".into()), "debug");
+        assert_eq!(feature_info_log_level(&mut seen, "shape-a".into()), "debug");
+
+        // Bounded cache evicts oldest fingerprint after MAX_FEATURE_INFO_SEEN entries.
+        for i in 0..MAX_FEATURE_INFO_SEEN {
+            assert_eq!(
+                feature_info_log_level(&mut seen, format!("extra-{i}")),
+                "info"
+            );
+        }
+        assert_eq!(seen.len(), MAX_FEATURE_INFO_SEEN);
+        assert_eq!(feature_info_log_level(&mut seen, "shape-a".into()), "info");
     }
 }

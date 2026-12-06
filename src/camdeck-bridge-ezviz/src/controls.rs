@@ -65,12 +65,16 @@ fn switch_kinds(key: SettingKey) -> Option<&'static [u32]> {
 struct Latched {
     /// When set and still in the future, the siren is considered sounding.
     siren_until: Option<Instant>,
-    /// Last read/sent flip state (best-effort only on stateless legacy `CENTER/mirror`).
-    flipped: bool,
+    /// Last read/sent flip state (`None` on a fresh bridge so the first user request is never
+    /// dropped; `Some(on)` thereafter so repeated identical writes skip the stateless toggle).
+    flipped: Option<bool>,
     /// Cached IoT `ImageFlip` presence from device sync or an `optionals()` read.
     image_flip_iot: Option<bool>,
     /// Cached IoT `(resource_id, local_index)` for `ImageFlip`.
     image_flip_iot_target: Option<IotFeatureTarget>,
+    /// Last `DeviceBook` `image_flip_iot` value applied to this slot so fresh device syncs can
+    /// update `image_flip_iot` in either direction without clobbering fresher `optionals()` reads.
+    last_book_iot: Option<bool>,
 }
 
 /// Settings handlers plus per-camera siren timer and flip fallback state.
@@ -242,15 +246,16 @@ impl Controls {
         let from_book = accounts.cloud_controls(serial);
         let mut map = self.lock();
         let slot = map.entry(serial.to_string()).or_default();
-        if let Some(c) = from_book {
-            if c.image_flip_iot {
-                slot.image_flip_iot = Some(true);
-                if c.image_flip_iot_target.is_some() {
-                    slot.image_flip_iot_target = c.image_flip_iot_target;
-                }
-            } else if slot.image_flip_iot.is_none() {
-                slot.image_flip_iot = Some(false);
-            }
+        if let Some(c) = from_book
+            && slot.last_book_iot != Some(c.image_flip_iot)
+        {
+            slot.last_book_iot = Some(c.image_flip_iot);
+            slot.image_flip_iot = Some(c.image_flip_iot);
+            slot.image_flip_iot_target = if c.image_flip_iot {
+                c.image_flip_iot_target
+            } else {
+                None
+            };
         }
         (
             slot.image_flip_iot.unwrap_or(false),
@@ -261,11 +266,18 @@ impl Controls {
     fn record_iot_flip(&self, serial: &str, flipped: bool, target: Option<IotFeatureTarget>) {
         let mut map = self.lock();
         let slot = map.entry(serial.to_string()).or_default();
-        slot.flipped = flipped;
+        slot.flipped = Some(flipped);
         slot.image_flip_iot = Some(true);
         if target.is_some() {
             slot.image_flip_iot_target = target;
         }
+    }
+
+    fn clear_iot_flip(&self, serial: &str) {
+        let mut map = self.lock();
+        let slot = map.entry(serial.to_string()).or_default();
+        slot.image_flip_iot = Some(false);
+        slot.image_flip_iot_target = None;
     }
 
     fn siren_active(&self, serial: &str, now: Instant) -> bool {
@@ -319,15 +331,21 @@ impl Controls {
                 self.siren_active(serial, Instant::now()),
             )),
             SettingKey::ImageFlip => {
-                let _ = self.cached_iot_flip(accounts, serial);
-                let opt = optionals(accounts, serial).await?;
-                if let Some(real) = opt.image_flip_iot {
-                    self.record_iot_flip(serial, real, opt.image_flip_iot_target);
-                    return Ok(switch_result(key, real));
+                let (known_iot, _) = self.cached_iot_flip(accounts, serial);
+                match optionals(accounts, serial).await {
+                    Ok(opt) => {
+                        if let Some(real) = opt.image_flip_iot {
+                            self.record_iot_flip(serial, real, opt.image_flip_iot_target);
+                            return Ok(switch_result(key, real));
+                        }
+                        self.clear_iot_flip(serial);
+                    }
+                    Err(err) if known_iot => return Err(err),
+                    Err(_) => {}
                 }
                 Ok(SettingResult {
                     key,
-                    value: SettingValue::Switch(self.latched(serial).flipped),
+                    value: SettingValue::Switch(self.latched(serial).flipped.unwrap_or(false)),
                     unverified: true,
                 })
             }
@@ -425,9 +443,17 @@ impl Controls {
             }
             (SettingKey::ImageFlip, &SettingValue::Switch(on)) => {
                 let (known_iot, cached_target) = self.cached_iot_flip(accounts, serial);
-                let opt = optionals(accounts, serial).await?;
-                if opt.image_flip_iot.is_some() || known_iot {
-                    let target = opt.image_flip_iot_target.or(cached_target);
+                let opt = match optionals(accounts, serial).await {
+                    Ok(opt) => Some(opt),
+                    Err(err) if known_iot => return Err(err),
+                    Err(err) if accounts.cloud_controls(serial).is_none() => return Err(err),
+                    Err(_) => None,
+                };
+                if let Some(iot_target) = opt
+                    .as_ref()
+                    .and_then(|o| o.image_flip_iot.map(|_| o.image_flip_iot_target.clone()))
+                {
+                    let target = iot_target.or(cached_target);
                     let call_target = target.clone();
                     self.call(accounts, serial, move |api, s, serial| {
                         let call_target = call_target.clone();
@@ -440,13 +466,19 @@ impl Controls {
                     self.record_iot_flip(serial, on, target);
                     Ok(switch_result(key, on))
                 } else {
-                    // Legacy CENTER/mirror is a stateless 180° toggle with no read-back:
-                    // always send the request instead of suppressing behind an unverified latch.
-                    self.call(accounts, serial, |api, s, serial| {
-                        Box::pin(async move { api.flip(&s, &serial).await })
-                    })
-                    .await?;
-                    self.lock().entry(serial.to_string()).or_default().flipped = on;
+                    if opt.is_some() {
+                        self.clear_iot_flip(serial);
+                    }
+                    // Legacy CENTER/mirror is a stateless 180° toggle with no read-back: skip
+                    // repeated identical writes once latched so a duplicate set(true) does not
+                    // un-flip the camera while reporting on.
+                    if self.latched(serial).flipped != Some(on) {
+                        self.call(accounts, serial, |api, s, serial| {
+                            Box::pin(async move { api.flip(&s, &serial).await })
+                        })
+                        .await?;
+                        self.lock().entry(serial.to_string()).or_default().flipped = Some(on);
+                    }
                     Ok(SettingResult {
                         key,
                         value: SettingValue::Switch(on),
