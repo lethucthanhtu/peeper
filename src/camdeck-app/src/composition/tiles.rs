@@ -346,6 +346,8 @@ pub struct Tiles {
     pub(super) bridge_names: HashMap<String, String>,
     /// The last [`crate::names::NameBook`] sent and when it was built.
     names: (crate::names::NameBook, Option<Instant>),
+    /// When each device's card state was last re-read for the playback view.
+    pub(super) card_refreshes: super::maintenance::CardRefreshes,
 }
 
 /// The view of a tile that cannot play because FFmpeg is missing.

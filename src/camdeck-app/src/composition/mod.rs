@@ -758,6 +758,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             to_unix,
             request_id,
         } => {
+            maintenance::refresh_absent_card(rt, &device, n.clone());
             let Some((dev, _)) = playback_device_of(&device, &rt.tiles, &rt.bridges) else {
                 n.send(Msg::PlaybackSegmentsLoaded {
                     request_id,

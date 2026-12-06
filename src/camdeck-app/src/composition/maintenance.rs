@@ -1,8 +1,9 @@
 //! Device sheet commands: storage, restart and the restart reconnect timers. A LAN tile has
 //! no maintenance of its own, so it uses its cloud twin's (matched by serial).
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use camdeck_core::caps::DeviceInfo;
 use camdeck_core::ids::DeviceId;
@@ -116,6 +117,48 @@ pub(super) fn read_storage(rt: &Runtime, id: DeviceId, n: Notifier) {
     });
 }
 
+/// Shortest time between two card re-reads of one device when playback opens.
+const CARD_REFRESH_EVERY: Duration = Duration::from_secs(30);
+
+/// Rate limit of the read-only card refresh that playback does for a device cached as
+/// having no card.
+#[derive(Default)]
+pub(super) struct CardRefreshes(HashMap<DeviceId, Instant>);
+
+impl CardRefreshes {
+    /// Whether `id` may be re-read at `now`: only a cached no-card state is
+    /// re-read, and not twice within [`CARD_REFRESH_EVERY`]. Records the read when it may.
+    fn take(&mut self, id: &DeviceId, cached: Option<bool>, now: Instant) -> bool {
+        if cached != Some(false) {
+            return false;
+        }
+        let due = self
+            .0
+            .get(id)
+            .is_none_or(|last| now.saturating_duration_since(*last) >= CARD_REFRESH_EVERY);
+        if due {
+            self.0.insert(id.clone(), now);
+        }
+        due
+    }
+}
+
+/// Re-reads the storage cards of `id` when playback opens on a device cached as having no
+/// card, so a card inserted after the first read is noticed. The read is the same
+/// read-only status query as the device sheet's; the bridge records the answer in its
+/// capabilities. At most once per [`CARD_REFRESH_EVERY`].
+pub(super) fn refresh_absent_card(rt: &mut Runtime, id: &DeviceId, n: Notifier) {
+    let cached = rt
+        .tiles
+        .capabilities(id)
+        .and_then(|caps| caps.playback)
+        .and_then(|playback| playback.sd_card);
+    if !rt.tiles.card_refreshes.take(id, cached, Instant::now()) {
+        return;
+    }
+    read_storage(rt, id.clone(), n);
+}
+
 /// Restarts tile `id`'s device and reports whether it accepted.
 pub(super) fn reboot(rt: &Runtime, id: DeviceId, n: Notifier) {
     let dev = rt.tiles.maintenance_device(&id).filter(|d| {
@@ -177,6 +220,31 @@ mod tests {
         assert_eq!(m.serial.as_deref(), Some("BD1234"));
         assert_eq!(m.wifi_signal, Some(70));
         assert_eq!(merge(None, None), DeviceInfo::default());
+    }
+
+    #[test]
+    fn a_card_refresh_is_rate_limited_per_device() {
+        let (first, second) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let absent = Some(false);
+        let start = Instant::now();
+        let mut refreshes = CardRefreshes::default();
+        assert!(refreshes.take(&first, absent, start));
+        assert!(!refreshes.take(&first, absent, start + Duration::from_secs(5)));
+        assert!(refreshes.take(&second, absent, start + Duration::from_secs(5)));
+        assert!(refreshes.take(&first, absent, start + CARD_REFRESH_EVERY));
+    }
+
+    #[test]
+    fn only_a_cached_no_card_state_is_refreshed() {
+        let id = DeviceId::lan("a");
+        let start = Instant::now();
+        let mut refreshes = CardRefreshes::default();
+        assert!(!refreshes.take(&id, Some(true), start));
+        assert!(!refreshes.take(&id, None, start));
+        assert!(
+            refreshes.take(&id, Some(false), start),
+            "unknown and present cost nothing"
+        );
     }
 
     #[test]

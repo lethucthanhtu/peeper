@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A camera that Peeper last saw without an SD card is checked again when you open Playback (at most once every 30 seconds, read-only), so inserting a card no longer leaves the **SD card** source and clip export greyed out. The EZVIZ and Imou bridges also forget the card state of a camera that disappears from the account's device list.
+
 ## [0.5.10] - 2026-12-07
 
 ### Added

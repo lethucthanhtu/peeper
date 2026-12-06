@@ -929,7 +929,9 @@ email code again.
 ### No picture or no recordings in Playback
 
 Playback needs a cloud-connected camera with an SD card. When Peeper knows the camera has no
-card, the **SD card** source is greyed with "No SD card" and the empty view says so. LAN cameras do
+card, the **SD card** source is greyed with "No SD card" and the empty view says so. Peeper checks
+again each time you open Playback (at most every 30 seconds), so after you insert a card, close and
+reopen Playback. LAN cameras do
 not support it yet, and cloud recordings cannot play in Peeper yet.
 
 ### Peeper will not start

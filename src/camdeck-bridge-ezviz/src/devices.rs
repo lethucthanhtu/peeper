@@ -201,6 +201,7 @@ impl DeviceBook {
                 devices,
             },
         );
+        self.prune_sd_cards();
         diff(&before, &self.visible())
     }
 
@@ -526,6 +527,23 @@ mod tests {
         let d = book.set_sd_card("S1", None);
         assert_eq!(sd_state(&d), (None, true));
         assert!(book.set_sd_card("S9", None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_camera_dropped_by_a_refresh_forgets_its_card_state() {
+        let mut book = DeviceBook::new();
+        book.connect("a");
+        book.update("a", vec![cam("S1", "x"), cam("S2", "y")]);
+        book.set_sd_card("S1", Some(false));
+        book.set_sd_card("S2", Some(true));
+        book.update("a", vec![cam("S2", "y")]);
+        book.update("a", vec![cam("S1", "x"), cam("S2", "y")]);
+        let cards: Vec<Option<bool>> = book
+            .list(None)
+            .iter()
+            .map(|d| d.capabilities.playback.as_ref().unwrap().sd_card)
+            .collect();
+        assert_eq!(cards, vec![None, Some(true)]);
     }
 
     #[tokio::test]

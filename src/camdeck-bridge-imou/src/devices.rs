@@ -241,13 +241,7 @@ impl DeviceBook {
             .into_iter()
             .map(|d| device_id(&d.serial))
             .collect();
-        let remaining: Vec<&str> = self
-            .by_account
-            .values()
-            .flat_map(|e| e.devices.iter().map(|d| d.serial.as_str()))
-            .collect();
-        self.sd_card
-            .retain(|serial, _| remaining.contains(&serial.as_str()));
+        self.prune_sd_cards();
         Some(Delta {
             account_id: account_id.to_string(),
             added: Vec::new(),
@@ -270,6 +264,7 @@ impl DeviceBook {
             )
             .map(|e| e.devices)
             .unwrap_or_default();
+        self.prune_sd_cards();
 
         let old_map: HashMap<String, CloudDevice> = previous
             .into_iter()
@@ -301,6 +296,16 @@ impl DeviceBook {
             updated,
             removed,
         }
+    }
+
+    fn prune_sd_cards(&mut self) {
+        let held: std::collections::HashSet<&str> = self
+            .by_account
+            .values()
+            .flat_map(|e| e.devices.iter().map(|d| d.serial.as_str()))
+            .collect();
+        self.sd_card
+            .retain(|serial, _| held.contains(serial.as_str()));
     }
 
     fn wire_of(&self, account_id: &str, d: &CloudDevice) -> WireDevice {
@@ -448,6 +453,18 @@ mod tests {
         let mut book = DeviceBook::new();
         book.update("imo-fake", vec![camera("FAKE0001")]);
         assert!(book.set_sd_card("FAKE9999", Some(true)).is_empty());
+    }
+
+    #[test]
+    fn a_camera_dropped_by_a_refresh_forgets_its_card_state() {
+        let mut book = DeviceBook::new();
+        book.update("imo-fake", vec![camera("FAKE0001"), camera("FAKE0002")]);
+        book.set_sd_card("FAKE0001", Some(false));
+        book.set_sd_card("FAKE0002", Some(true));
+        book.update("imo-fake", vec![camera("FAKE0002")]);
+        book.update("imo-fake", vec![camera("FAKE0001"), camera("FAKE0002")]);
+        assert_eq!(sd_card_of(&book, "FAKE0001"), None);
+        assert_eq!(sd_card_of(&book, "FAKE0002"), Some(true));
     }
 
     #[test]
