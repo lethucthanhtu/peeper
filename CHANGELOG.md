@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Windows notifications for camera events now show a small picture of the event: the cloud event picture, or for local detection (motion, people and other objects inside the detection area) the frame that was analysed. Pictures are small JPEG files kept on your PC in the `toast-cache` folder of the data folder; Peeper keeps at most 300 and deletes any older than 7 days. Without a picture you get the text notification as before.
+- Settings > Notifications > **At startup**: **Summary** (default) shows one notification such as "3 events while Peeper was closed" when you start Peeper, and nothing when there were none. **Nothing** shows no startup notification.
+
+### Changed
+- Peeper no longer shows a notification for every old event when it starts. Events from before the start only fill the notification panel.
+- Settings > Notifications is regrouped: a General card, the event kinds in four groups (People and movement, Sound and doors, Safety, Camera and system) with a one-line description and a switch on every row, then the camera switches with a note on how they work together with the event kinds. Screen readers read each switch with the event name.
+
 ## [0.5.6] - 2026-12-06
 
 ### Changed

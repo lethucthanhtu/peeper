@@ -514,9 +514,29 @@ battery**, **Storage error**, **Went offline**, **Back online**, **Privacy chang
 
 In **Settings > Notifications**:
 
-- **Enable system notifications** shows Windows toasts for events.
-- **Do Not Disturb** with a **Time range:** silences toasts during those hours.
-- **Notify for cameras** and **Event kinds** choose which cameras and event kinds notify.
+- **General**
+  - **Enable system notifications** shows Windows toasts for events.
+  - **Do Not Disturb** with a **Time range:** silences toasts during those hours.
+  - **At startup** decides what happens with events from while Peeper was closed:
+    **Summary** (default) shows one toast such as "3 events while Peeper was closed", and
+    nothing when there were none. **Nothing** shows no startup toast.
+- **Event kinds** lists every kind in four groups (People and movement, Sound and doors,
+  Safety, Camera and system). Each row has a short description and a switch. These choices
+  apply to every camera.
+- **Notify for cameras** has one switch per camera. Turn a camera off to silence it; the
+  event kinds apply to the cameras left on.
+
+A toast shows a small picture of the event when Peeper has one: the event picture from the
+cloud, or for local detection the frame that was analysed. Peeper keeps these pictures on
+your PC in the `toast-cache` folder of the data folder, at most 300 of them and none older
+than 7 days. With no picture you get the text toast.
+
+Peeper never replays old events as toasts when it starts. An event is *old* when it
+happened before Peeper started; old events only fill the notification panel. While it runs,
+Peeper writes the time to the file `notify-seen` every 10 seconds and when it closes. Old
+events after that time, which would have notified, are the ones the startup summary counts.
+Old events that arrive more than 2 minutes after start (for example after a reconnect) are
+not counted. On the first start (no `notify-seen` yet) nothing is counted.
 
 ## Gamepad
 
@@ -765,6 +785,8 @@ You can see the active path in **Settings > Advanced > Data folder**.
   import-done.toml   marks the one-time EZVIZ Studio import as done
   logs\              log files
   bridges\<id>\      per-bridge working data
+  toast-cache\       small pictures for Windows notifications (pruned automatically)
+  notify-seen        when Peeper last ran, for the startup summary
   snapshots\         default snapshot folder
 ```
 
