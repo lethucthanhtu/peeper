@@ -115,6 +115,7 @@ pub fn item(ui: &mut egui::Ui, label: &str) -> egui::Response {
 /// One action row of a menu: a leading icon and a label, full width and
 /// [`size::MENU_ITEM_H`] tall, with no frame. Hover and press fill the whole row; keyboard
 /// focus draws the focus ring. A long label is cut with an ellipsis and shown whole on hover.
+/// When disabled, both the label and the icon are dimmed.
 pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     let p = theme::palette();
     let enabled = ui.is_enabled();
@@ -135,7 +136,7 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
         let (fg, icon_fg) = if enabled {
             (p.text, p.text_muted)
         } else {
-            (p.text_muted, p.text_muted)
+            (p.text_muted, p.text_faint)
         };
         let icon_rect = egui::Rect::from_center_size(
             egui::pos2(
@@ -319,6 +320,25 @@ mod tests {
         }
     }
 
+    /// Height of the two reference lines [`painted_row`] adds: `text_muted` at x 10, then
+    /// `text_faint` at x 30.
+    const PROBE_Y: f32 = 300.0;
+
+    /// The painted colours of the `text_muted` and `text_faint` reference lines.
+    fn probes(shapes: &[egui::epaint::Shape]) -> Vec<egui::Color32> {
+        let mut out: Vec<(f32, egui::Color32)> = flat(shapes)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::epaint::Shape::LineSegment { points, stroke } if points[0].y == PROBE_Y => {
+                    Some((points[0].x, stroke.color))
+                }
+                _ => None,
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|(_, c)| c).collect()
+    }
+
     /// Every shape painted when [`action`] shows `label` in a row
     /// `w` points wide at (10, 10), after a few frames with the pointer on the row (`hover`)
     /// or away from it. Tooltips show at once.
@@ -340,6 +360,12 @@ mod tests {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
                     ui.add_enabled_ui(enabled, |ui| {
                         let _ = action(ui, Icon::Camera, label);
+                        // Reference colours, faded the same way as the row when disabled.
+                        let p = theme::palette();
+                        for (x, c) in [(10.0, p.text_muted), (30.0, p.text_faint)] {
+                            let a = egui::pos2(x, PROBE_Y);
+                            ui.painter().line_segment([a, a + egui::vec2(8.0, 0.0)], (1.0, c));
+                        }
                     });
                 });
             });
@@ -393,6 +419,52 @@ mod tests {
             1,
             "a label that fits gets no tooltip: {short:?}"
         );
+    }
+
+    /// The colours of every non-text, non-rect shape in `shapes`: the icon strokes and fills.
+    fn icon_colors(shapes: &[egui::epaint::Shape]) -> Vec<egui::Color32> {
+        use egui::epaint::{ColorMode, Shape};
+        let mut out = Vec::new();
+        for s in flat(shapes) {
+            match s {
+                Shape::Path(p) => {
+                    out.push(p.fill);
+                    if let ColorMode::Solid(c) = p.stroke.color {
+                        out.push(c);
+                    }
+                }
+                Shape::LineSegment { points, stroke } if points[0].y != PROBE_Y => {
+                    out.push(stroke.color)
+                }
+                Shape::Circle(c) => {
+                    out.push(c.fill);
+                    out.push(c.stroke.color);
+                }
+                Shape::Ellipse(e) => {
+                    out.push(e.fill);
+                    out.push(e.stroke.color);
+                }
+                _ => {}
+            }
+        }
+        out.retain(|c| c.a() > 0);
+        out
+    }
+
+    #[test]
+    fn a_disabled_action_dims_its_icon_too() {
+        for enabled in [true, false] {
+            let shapes = painted_row("Device", 240.0, enabled, false);
+            let [muted, faint] = probes(&shapes)[..] else {
+                panic!("two reference lines")
+            };
+            let want = if enabled { muted } else { faint };
+            let icon = icon_colors(&shapes);
+            assert!(
+                !icon.is_empty() && icon.iter().all(|&c| c == want),
+                "enabled {enabled}: icon {icon:?}, want {want:?}"
+            );
+        }
     }
 
     #[test]
