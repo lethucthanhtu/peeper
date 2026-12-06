@@ -2266,13 +2266,17 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name}: no picture mesh"));
             let tris: Vec<[egui::Pos2; 3]> = mesh
                 .indices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|t| [0, 1, 2].map(|k| mesh.vertices[t[k] as usize].pos))
                 .collect();
             // Triangles whose corners are all opaque: the fill without its 1 px feather.
             let fill: Vec<[egui::Pos2; 3]> = mesh
                 .indices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .filter(|t| t.iter().all(|&i| mesh.vertices[i as usize].color.a() > 0))
                 .map(|t| [0, 1, 2].map(|k| mesh.vertices[t[k] as usize].pos))
                 .collect();
