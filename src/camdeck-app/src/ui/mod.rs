@@ -497,6 +497,9 @@ pub fn draw(
     msgs.extend(toasts(&ctx, state, &mut ui_state.toasts));
 
     let mut talk_held: Option<DeviceId> = None;
+    // The talk key reaches a tile only when no dialog, popup or text field covers it, the same
+    // gate the shortcut dispatcher uses.
+    let keys_open = crate::actions::dispatch::gate_open(&ctx, state);
     egui::CentralPanel::no_frame()
         .frame(
             egui::Frame::new()
@@ -583,7 +586,7 @@ pub fn draw(
                         *held = Some(id.clone());
                     }
                 }
-                if can_talk && talk::key_held(ui.ctx(), tile, keymap) {
+                if can_talk && keys_open && talk::key_held(ui.ctx(), tile, keymap) {
                     *held = Some(id.clone());
                 }
                 out.extend(ptz::show(ui, state, id, caps, tile, ptz_state, keymap));
@@ -2880,6 +2883,200 @@ mod tests {
         assert!(
             stops.iter().all(|s| bar.contains_rect(*s)),
             "every stop sits on the action pill {bar:?}: {stops:?}"
+        );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The whole frame: `draw` itself
+    // -----------------------------------------------------------------------------------------
+
+    /// Runs the real [`draw`], not a copy of its panels, one frame at a time on one context.
+    struct WholeFrame {
+        ctx: egui::Context,
+        frame: eframe::Frame,
+        runtime: tokio::runtime::Runtime,
+        home: tempfile::TempDir,
+        data_dir: DataDir,
+        store: Arc<dyn SecretStore>,
+        states: bridges::StateLookup,
+        login_steps: Arc<Mutex<HashMap<String, LoginStep>>>,
+    }
+
+    impl WholeFrame {
+        fn new() -> Self {
+            let home = tempfile::tempdir().expect("tempdir");
+            let ctx = egui::Context::default();
+            i18n::install_fonts(&ctx);
+            theme::install(&ctx);
+            Self {
+                ctx,
+                frame: eframe::Frame::_new_kittest(),
+                runtime: tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("runtime"),
+                data_dir: DataDir::resolve(Some(home.path().join("data").into()), home.path()),
+                home,
+                store: Arc::new(camdeck_core::secret::InMemorySecretStore::new()),
+                states: Arc::new(|_| None),
+                login_steps: Arc::new(Mutex::new(HashMap::new())),
+            }
+        }
+
+        /// One frame at `time` seconds with `events`. The messages are returned, not applied.
+        fn run(
+            &mut self,
+            time: f64,
+            events: Vec<egui::Event>,
+            state: &AppState,
+            ui_state: &mut UiState,
+        ) -> Vec<Msg> {
+            self.run_with(&shell::tests::NoTiles, time, events, state, ui_state)
+        }
+
+        /// [`WholeFrame::run`] with the given tiles.
+        fn run_with(
+            &mut self,
+            tiles: &dyn TileSource,
+            time: f64,
+            events: Vec<egui::Event>,
+            state: &AppState,
+            ui_state: &mut UiState,
+        ) -> Vec<Msg> {
+            let bridges_root = self.home.path().join("bridges");
+            let dialogs = DialogContext {
+                data_dir: &self.data_dir,
+                store: &self.store,
+                discovery: None,
+                runtime_handle: self.runtime.handle(),
+                bridges_root: &bridges_root,
+                bridge_states: &self.states,
+                login_steps: &self.login_steps,
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    shell::tests::SCREEN,
+                )),
+                time: Some(time),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut msgs = Vec::new();
+            let frame = &mut self.frame;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                msgs = draw(ui, frame, state, tiles, &dialogs, ui_state);
+            });
+            out.textures_delta.clear();
+            msgs
+        }
+    }
+
+    fn key_press(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// A state with one camera shown fullscreen, with the system title bar so the frame needs no
+    /// native window.
+    fn fullscreen_state() -> AppState {
+        let mut st = shell::tests::state_with(&[(&DeviceId::lan("cam-1"), "Gate")], false);
+        st.settings.system_title_bar = true;
+        st.fullscreen = Some(0);
+        st
+    }
+
+    #[test]
+    fn a_shortcut_key_in_fullscreen_wakes_the_bars_through_the_whole_frame() {
+        let st = fullscreen_state();
+        let mut ui_state = UiState::default();
+        let mut whole = WholeFrame::new();
+        whole.run(0.0, Vec::new(), &st, &mut ui_state);
+        whole.run(10.0, Vec::new(), &st, &mut ui_state);
+        assert!(
+            !ui_state.grid.fullscreen.shown(10.0, false),
+            "left alone for a while, the bars are hidden"
+        );
+        // F is the Fullscreen action's own key: the shortcuts take the event away, so only
+        // `KeyState::activity` can still tell the fullscreen view that a key went down.
+        let msgs = whole.run(11.0, vec![key_press(egui::Key::F)], &st, &mut ui_state);
+        assert!(
+            msgs.iter().any(|m| matches!(m, Msg::ToggleFullscreen(_))),
+            "the shortcut took the key: {msgs:?}"
+        );
+        assert!(
+            ui_state.grid.fullscreen.shown(11.5, false),
+            "a key the shortcuts took still wakes the bars"
+        );
+        whole.run(11.6, Vec::new(), &st, &mut ui_state);
+        assert!(
+            !ui_state.grid.fullscreen.shown(15.0, false),
+            "and they hide again"
+        );
+    }
+
+    /// Every camera can talk, so the tile reads the talk key.
+    struct TalkTiles;
+
+    impl TileSource for TalkTiles {
+        fn view(&self, _id: &DeviceId) -> Option<TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+        fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+            Some(Capabilities {
+                audio: Some(camdeck_core::caps::AudioCaps {
+                    listen: true,
+                    talk: true,
+                }),
+                ..Capabilities::default()
+            })
+        }
+    }
+
+    /// Holds Space for a few frames over one selected camera that can talk, and returns every
+    /// message the frames produced.
+    fn hold_the_talk_key(open_dialog: Option<Dialog>) -> Vec<Msg> {
+        let cam = DeviceId::lan("cam-1");
+        let mut st = shell::tests::state_with(&[(&cam, "Gate")], false);
+        st.settings.system_title_bar = true;
+        st.dialogs.open = open_dialog;
+        let mut ui_state = UiState::default();
+        ui_state.grid.selected = Some(cam);
+        let mut whole = WholeFrame::new();
+        let mut msgs = Vec::new();
+        for (i, events) in [Vec::new(), Vec::new(), vec![key_press(egui::Key::Space)]]
+            .into_iter()
+            .chain([Vec::new(), Vec::new()])
+            .enumerate()
+        {
+            msgs.extend(whole.run_with(&TalkTiles, i as f64 * 0.1, events, &st, &mut ui_state));
+        }
+        msgs
+    }
+
+    #[test]
+    fn holding_the_talk_key_talks_only_when_nothing_covers_the_window() {
+        let free = hold_the_talk_key(None);
+        assert!(
+            free.iter().any(|m| matches!(m, Msg::TalkHold(Some(_)))),
+            "the held Space talks to the selected camera: {free:?}"
+        );
+        let behind_a_dialog = hold_the_talk_key(Some(Dialog::About));
+        assert!(
+            !behind_a_dialog
+                .iter()
+                .any(|m| matches!(m, Msg::TalkHold(Some(_)))),
+            "Space behind a dialog does not talk: {behind_a_dialog:?}"
         );
     }
 }

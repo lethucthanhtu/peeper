@@ -2519,6 +2519,117 @@ pub(crate) mod tests {
         assert!(!ls.borrow().focus_search);
     }
 
+    /// A key event as the shortcut tests send it.
+    fn key_event(
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+        pressed: bool,
+        repeat: bool,
+    ) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat,
+            modifiers,
+        }
+    }
+
+    /// Runs `shortcuts` over one frame per entry of `frames`, on a state whose Eco and Search
+    /// chords are `eco` and `search` when given. Returns the messages and how many frames
+    /// opened the list and asked it for the search focus. (egui itself marks a key event as a
+    /// repeat only when the key is already down, so a repeat has to follow a press.)
+    fn shortcut_frames(
+        eco: Option<&str>,
+        search: Option<&str>,
+        frames: Vec<Vec<egui::Event>>,
+    ) -> (Vec<Msg>, usize) {
+        let a = DeviceId::lan("cam-1");
+        let mut st = state_with(&[(&a, "Front")], false);
+        for (id, chord) in [("app.eco", eco), ("view.search", search)] {
+            if let Some(chord) = chord {
+                st.settings
+                    .shortcuts
+                    .bindings
+                    .insert(id.to_string(), vec![chord.to_string()]);
+            }
+        }
+        let (open, ls, got) = (
+            RefCell::new(false),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = |ui: &mut egui::Ui| {
+            let msgs = shortcuts(
+                ui.ctx(),
+                &st,
+                &mut open.borrow_mut(),
+                &mut ls.borrow_mut(),
+                &mut Default::default(),
+                &mut None,
+            );
+            got.borrow_mut().extend(msgs);
+        };
+        let d = Driver::default();
+        d.settle(&mut run);
+        let mut searches = 0;
+        for events in frames {
+            *open.borrow_mut() = false;
+            ls.borrow_mut().focus_search = false;
+            d.frame(events, &mut run);
+            if *open.borrow() && ls.borrow().focus_search {
+                searches += 1;
+            }
+        }
+        let msgs = got.take();
+        (msgs, searches)
+    }
+
+    #[test]
+    fn eco_and_search_match_their_chord_exactly_and_ignore_key_repeats() {
+        use egui::{Key, Modifiers as M};
+        let ctrl = M::COMMAND;
+        let ctrl_shift = M::COMMAND | M::SHIFT;
+        let down = |key, m| vec![key_event(key, m, true, false)];
+        let held = |key, m| vec![key_event(key, m, true, true)];
+
+        // The default chord fires once, however long the key is held.
+        let (msgs, _) = shortcut_frames(
+            None,
+            None,
+            vec![down(Key::E, ctrl), held(Key::E, ctrl), held(Key::E, ctrl)],
+        );
+        assert!(
+            matches!(msgs.as_slice(), [Msg::SetEco(_)]),
+            "held Ctrl+E flips Eco once: {msgs:?}"
+        );
+        let (_, searches) = shortcut_frames(
+            None,
+            None,
+            vec![down(Key::K, ctrl), held(Key::K, ctrl), held(Key::K, ctrl)],
+        );
+        assert_eq!(searches, 1, "held Ctrl+K searches once");
+
+        // An extra Shift makes another chord, which is not bound.
+        let (msgs, _) = shortcut_frames(None, None, vec![down(Key::E, ctrl_shift)]);
+        assert!(msgs.is_empty(), "Ctrl+Shift+E is not Eco: {msgs:?}");
+        let (_, searches) = shortcut_frames(None, None, vec![down(Key::K, ctrl_shift)]);
+        assert_eq!(searches, 0, "Ctrl+Shift+K is not Search");
+
+        // A rebound chord replaces the default.
+        let (msgs, _) = shortcut_frames(Some("F6"), None, vec![down(Key::F6, M::NONE)]);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::SetEco(_)]),
+            "F6 flips Eco once rebound: {msgs:?}"
+        );
+        let (msgs, _) = shortcut_frames(Some("F6"), None, vec![down(Key::E, ctrl)]);
+        assert!(msgs.is_empty(), "the old Ctrl+E is free: {msgs:?}");
+        let (_, searches) = shortcut_frames(None, Some("F7"), vec![down(Key::F7, M::NONE)]);
+        assert_eq!(searches, 1, "F7 searches once rebound");
+        let (_, searches) = shortcut_frames(None, Some("F7"), vec![down(Key::K, ctrl)]);
+        assert_eq!(searches, 0, "the old Ctrl+K is free");
+    }
+
     #[test]
     fn ctrl_e_typed_in_the_search_box_leaves_eco_alone() {
         let (a, b) = two_cameras();
