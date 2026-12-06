@@ -364,9 +364,103 @@ fn hide(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove_temp::<Revealed>(revealed_id()));
 }
 
-/// Forgets a revealed token; called while the HTTP panel is not shown.
+/// Forgets a revealed token and an open Regenerate question; called while the HTTP panel is not
+/// shown.
 pub fn forget_revealed(ui: &egui::Ui) {
     hide(ui.ctx());
+    ui.data_mut(|d| d.remove_temp::<RegenerateAsk>(regenerate_ask_id()));
+}
+
+/// Where the Regenerate button is: its own button, or the question with Cancel and Confirm.
+/// Kept in egui's temporary memory.
+#[derive(Clone, Copy, Debug, Default)]
+struct RegenerateAsk {
+    /// The question is on screen.
+    asking: bool,
+    /// Move the focus to Cancel when the question is drawn.
+    focus_cancel: bool,
+    /// Move the focus back to Regenerate when its button is drawn.
+    focus_regenerate: bool,
+}
+
+fn regenerate_ask_id() -> egui::Id {
+    egui::Id::unique("camdeck.settings.mcp.http.regenerate_ask")
+}
+
+/// Marks a label as a live region: a screen reader reads it out when it appears.
+fn live(ui: &egui::Ui, resp: &egui::Response, mode: egui::accesskit::Live) {
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_live(mode);
+    });
+}
+
+/// The Regenerate button, or its inline question with Cancel and Confirm. Regenerating cuts off
+/// every connected AI app, so it asks first (as "Reset all shortcuts" does). Only Confirm returns
+/// true; Cancel and Esc change nothing and send the focus back to the Regenerate button.
+fn regenerate(ui: &mut egui::Ui) -> bool {
+    let p = theme::palette();
+    let mut ask: RegenerateAsk = ui
+        .data(|d| d.get_temp(regenerate_ask_id()))
+        .unwrap_or_default();
+    let before = ask;
+    let mut confirmed = false;
+    // Esc answers the question with Cancel.
+    if ask.asking
+        && ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        ask.asking = false;
+        ask.focus_regenerate = true;
+    }
+    if !ask.asking {
+        let button = theme::icon_text_button(
+            ui,
+            theme::ButtonKind::Danger,
+            None,
+            i18n::t(Key::McpHttpRegenerate),
+            true,
+            true,
+        );
+        if std::mem::take(&mut ask.focus_regenerate) {
+            button.request_focus();
+        }
+        if button.clicked() {
+            ask.asking = true;
+            ask.focus_cancel = true;
+        }
+    } else {
+        let question = ui.label(
+            RichText::new(i18n::t(Key::McpHttpRegenerateAsk))
+                .font(theme::font(text::BODY_SM))
+                .color(p.text),
+        );
+        live(ui, &question, egui::accesskit::Live::Polite);
+        // Cancel is first in the focus order and holds the focus: Enter is the safe answer.
+        let cancel =
+            theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);
+        if std::mem::take(&mut ask.focus_cancel) {
+            cancel.request_focus();
+        }
+        if cancel.clicked() {
+            ask.asking = false;
+            ask.focus_regenerate = true;
+        }
+        let confirm =
+            theme::add_button(ui, theme::ButtonKind::Primary, i18n::t(Key::Confirm), true);
+        if confirm.clicked() {
+            ask.asking = false;
+            ask.focus_regenerate = true;
+            confirmed = true;
+        }
+    }
+    if (ask.asking, ask.focus_cancel, ask.focus_regenerate)
+        != (before.asking, before.focus_cancel, before.focus_regenerate)
+    {
+        ui.data_mut(|d| d.insert_temp(regenerate_ask_id(), ask));
+        ui.ctx().request_repaint();
+    }
+    confirmed
 }
 
 /// The toast that answers a token replacement, shown once the Credential Manager has answered.
@@ -566,16 +660,7 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
                 }
             }
         });
-        if theme::icon_text_button(
-            ui,
-            theme::ButtonKind::Danger,
-            None,
-            i18n::t(Key::McpHttpRegenerate),
-            true,
-            true,
-        )
-        .clicked()
-        {
+        if regenerate(ui) {
             hide(ui.ctx());
             msgs.push(Msg::McpHttpRegenerate);
         }

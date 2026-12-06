@@ -673,6 +673,15 @@ fn mcp_http_panel_flow(lang: Lang) {
         .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
         .click();
     harness.run();
+    assert_eq!(
+        harness.state().state.mcp_http_epoch,
+        0,
+        "Regenerate asks first and changes nothing yet"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Confirm))
+        .click();
+    harness.run();
     assert_eq!(harness.state().state.mcp_http_epoch, 1);
     assert!(
         harness.query_by_label_contains("pmcp_").is_none(),
@@ -1757,6 +1766,174 @@ fn the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup() {
         4,
         "the program and each of the three setups"
     );
+}
+
+/// The HTTP panel on its own, with the messages it sends collected.
+struct HttpPanelHs {
+    store: Arc<dyn SecretStore>,
+    msgs: Vec<Msg>,
+}
+
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn http_panel_harness() -> Harness<'static, HttpPanelHs> {
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    camdeck_app::mcp_http::ensure_token(store.as_ref()).expect("token");
+    Harness::builder()
+        .with_size(egui::vec2(760.0, 1800.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut HttpPanelHs| {
+                let view = camdeck_app::ui::mcp_connect::HttpView {
+                    port: 49200,
+                    status: camdeck_app::mcp_http::HttpStatus::Running,
+                    store: &hs.store,
+                };
+                let msgs = camdeck_app::ui::mcp_connect::http_panel(ui, &view);
+                hs.msgs.extend(msgs);
+            },
+            HttpPanelHs {
+                store,
+                msgs: Vec::new(),
+            },
+        )
+}
+
+fn regenerations(h: &Harness<'_, HttpPanelHs>) -> usize {
+    h.state()
+        .msgs
+        .iter()
+        .filter(|m| matches!(m, Msg::McpHttpRegenerate))
+        .count()
+}
+
+#[test]
+fn regenerate_asks_first_and_cancel_changes_nothing() {
+    let _restore = setup_english_dark();
+    let mut h = http_panel_harness();
+    h.run();
+    let regenerate = i18n::t(Key::McpHttpRegenerate);
+    let ask = i18n::t(Key::McpHttpRegenerateAsk);
+    assert!(
+        h.query_by_label(ask).is_none(),
+        "no question before the click"
+    );
+
+    h.get_by_role_and_label(Role::Button, regenerate).click();
+    h.run();
+    assert_eq!(regenerations(&h), 0, "the click only asks");
+    let question = h.get_by_label(ask);
+    assert_eq!(
+        question.accesskit_node().live(),
+        Live::Polite,
+        "the question is read out when it appears"
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, regenerate)
+            .is_none(),
+        "the question takes the place of the button"
+    );
+    assert!(
+        button_has_focus_in(&h, i18n::t(Key::Cancel)),
+        "Cancel holds the focus"
+    );
+    let _ = h.get_by_role_and_label(Role::Button, i18n::t(Key::Confirm));
+
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click();
+    h.run();
+    assert_eq!(regenerations(&h), 0, "Cancel sends no message");
+    assert!(h.query_by_label(ask).is_none());
+    assert!(
+        button_has_focus_in(&h, regenerate),
+        "the focus goes back to the Regenerate button"
+    );
+}
+
+#[test]
+fn regenerate_confirm_sends_the_message_once() {
+    let _restore = setup_english_dark();
+    let mut h = http_panel_harness();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::Confirm))
+        .click();
+    h.run();
+    assert_eq!(regenerations(&h), 1);
+    assert!(
+        h.query_by_label(i18n::t(Key::McpHttpRegenerateAsk))
+            .is_none()
+    );
+    assert!(
+        button_has_focus_in(&h, i18n::t(Key::McpHttpRegenerate)),
+        "the focus is back on Regenerate"
+    );
+}
+
+#[test]
+fn regenerate_question_works_from_the_keyboard_and_esc_cancels() {
+    let _restore = setup_english_dark();
+    let mut h = http_panel_harness();
+    h.run();
+    let regenerate = i18n::t(Key::McpHttpRegenerate);
+
+    // Enter on the focused Regenerate button asks; Enter on Cancel (focused) answers no.
+    h.get_by_role_and_label(Role::Button, regenerate).focus();
+    h.run();
+    h.key_press(EguiKey::Enter);
+    h.run();
+    let _ = h.get_by_label(i18n::t(Key::McpHttpRegenerateAsk));
+    assert!(button_has_focus_in(&h, i18n::t(Key::Cancel)));
+    h.key_press(EguiKey::Enter);
+    h.run();
+    assert_eq!(regenerations(&h), 0, "Enter lands on the safe answer");
+    assert!(
+        h.query_by_label(i18n::t(Key::McpHttpRegenerateAsk))
+            .is_none()
+    );
+
+    // Esc is Cancel too.
+    h.get_by_role_and_label(Role::Button, regenerate).click();
+    h.run();
+    let _ = h.get_by_label(i18n::t(Key::McpHttpRegenerateAsk));
+    h.key_press(EguiKey::Escape);
+    h.run();
+    assert_eq!(regenerations(&h), 0);
+    assert!(
+        h.query_by_label(i18n::t(Key::McpHttpRegenerateAsk))
+            .is_none()
+    );
+    assert!(button_has_focus_in(&h, regenerate));
+
+    // Tab reaches Confirm after Cancel, and Enter there regenerates.
+    h.get_by_role_and_label(Role::Button, regenerate).click();
+    h.run();
+    h.key_press(EguiKey::Tab);
+    h.run();
+    assert!(button_has_focus_in(&h, i18n::t(Key::Confirm)));
+    h.key_press(EguiKey::Enter);
+    h.run();
+    assert_eq!(regenerations(&h), 1);
+}
+
+#[test]
+fn regenerate_question_is_translated() {
+    let _restore = setup_english_dark();
+    i18n::set_lang(Lang::Vi);
+    let mut h = http_panel_harness();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
+        .click();
+    h.run();
+    let ask = i18n::t(Key::McpHttpRegenerateAsk);
+    assert!(ask.contains("mã mới"), "{ask}");
+    let _ = h.get_by_label(ask);
+}
+
+fn button_has_focus_in(h: &Harness<'_, HttpPanelHs>, name: &str) -> bool {
+    h.get_by_role_and_label(Role::Button, name).is_focused()
 }
 
 // ---- w4-settings: storage folder picker ----

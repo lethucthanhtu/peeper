@@ -530,6 +530,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpHide => "Ẩn",
         Key::McpHttpCopyToken => "Sao chép mã",
         Key::McpHttpRegenerate => "Tạo mã mới",
+        Key::McpHttpRegenerateAsk => {
+            "Tạo mã mới? Các ứng dụng AI đang kết nối sẽ bị ngắt cho đến khi bạn đưa mã mới cho chúng."
+        }
         Key::McpHttpRegenerated => {
             "Đã tạo mã mới. Mã cũ không còn dùng được; hãy cập nhật các ứng dụng AI."
         }

@@ -536,6 +536,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpHide => "Hide",
         Key::McpHttpCopyToken => "Copy token",
         Key::McpHttpRegenerate => "Regenerate",
+        Key::McpHttpRegenerateAsk => {
+            "Make a new token? Connected AI apps will disconnect until you give them the new token."
+        }
         Key::McpHttpRegenerated => {
             "New token made. The old one no longer works; update your AI apps."
         }

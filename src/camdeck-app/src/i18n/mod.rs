@@ -572,6 +572,7 @@ define_keys! {
     McpHttpHide,
     McpHttpCopyToken,
     McpHttpRegenerate,
+    McpHttpRegenerateAsk,
     McpHttpRegenerated,
     McpHttpRegenerateFailed,
     McpHttpClaudeCode,
