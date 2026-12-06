@@ -318,6 +318,10 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsStorage => "Storage",
         Key::SettingsAdvanced => "Advanced",
+        Key::SettingsAccounts => "Accounts & bridges",
+        Key::SettingsBrowse => "Browse…",
+        Key::CameraLabelChannel => "Ch",
+        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Gamepad",
         Key::PadEnable => "Use a gamepad",
         Key::DetectTitle => "Detection",
@@ -509,6 +513,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMcpGeneric => "Any other MCP app: a local (stdio) server with these values",
         Key::SettingsMcpCopy => "Copy",
+        Key::SettingsMcpCopyWhat => "Copy: {what}",
         Key::SettingsMcpCopied => "Copied",
         Key::SettingsMcpHttp => "Allow AI apps to connect over HTTP",
         Key::SettingsMcpHttpHint => {
@@ -532,6 +537,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpHide => "Hide",
         Key::McpHttpCopyToken => "Copy token",
         Key::McpHttpRegenerate => "Regenerate",
+        Key::McpHttpRegenerateAsk => {
+            "Make a new token? Connected AI apps will disconnect until you give them the new token."
+        }
         Key::McpHttpRegenerated => {
             "New token made. The old one no longer works; update your AI apps."
         }

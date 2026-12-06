@@ -718,7 +718,7 @@ as usual, so the window never disappears with no way back.
 ## AI agents (MCP)
 
 Peeper can let an AI app such as Claude Code, Claude Desktop or Cursor look at your cameras and,
-if you allow it, control Peeper. It is off by default. Turn it on in **Settings > Advanced**:
+if you allow it, control Peeper. It is off by default. Turn it on in **Settings > MCP**:
 **Allow AI agents (MCP)** gives read-only tools (camera list, pictures, alarms, status) and **Let
 AI agents control Peeper** adds actions (open a camera, layout, recording, Eco mode, detection,
 PTZ). Only programs running as your Windows user can connect, and there is no network port.
@@ -735,9 +735,10 @@ camera without a password plays when the password is left empty. How to build, i
 
 ## Settings
 
-Open **Settings** from the toolbar. Sections are listed in the left sidebar (**Appearance**,
-**Storage**, **Notifications**, **Gamepad**, **Shortcuts**, **Local detection**, **Start-up and updates**,
-**Advanced**) with grouped cards and toggles on the right.
+Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
+**Appearance**, **Accounts & bridges**, **Storage**, **Notifications**, **Gamepad**,
+**Shortcuts**, **Local detection**, **Start-up and updates**, **MCP**, **Advanced**. The
+selected tab shows grouped cards and toggles on the right.
 
 | Section | Setting | Notes |
 |---------|---------|-------|
@@ -745,7 +746,8 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | | **Theme** | **System**, **Light** or **Dark**. |
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
-| **Storage** | **Snapshots** | Full path outside drive C:, then **Apply**. |
+| **Accounts & bridges** | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
+| **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
 | **Gamepad** | See [Gamepad](#gamepad). | |
@@ -757,15 +759,41 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | | **Check for updates automatically** | On by default. Checks at start and every 6 hours. See [About and updates](#about-and-updates). |
 | | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |
-| **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
-| | **Allow AI agents (MCP)** | Off by default. Lets a connected AI app read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). |
+| **MCP** | **Allow AI agents (MCP)** | Off by default. Lets a connected AI app read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). |
 | | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
+| | **Allow AI apps to connect over HTTP** | Off by default; needs **Allow AI agents (MCP)**. Shows the address, the token and **Regenerate**; see [Peeper and AI agents](mcp.md#http-optional). |
+| | **Connect an AI app** | Ready-to-copy setup for Claude Code, Claude Desktop and other MCP apps. |
+| **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Data folder** | Shows where Peeper keeps its data. |
 
-A folder you enter must be a full path such as `E:\Peeper`. Peeper rejects relative paths
-("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
+A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
+paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
+
+### Browse for a folder
+
+Each storage folder has a **Browse…** button next to **Reset** and **Apply**.
+
+1. Click **Browse…**. The Windows folder dialog opens. Peeper keeps running while it is open, and
+   both **Browse…** buttons stay off until you close the dialog.
+2. Pick a folder and confirm. Peeper puts the path in the field and applies it, as if you had
+   clicked **Apply**. If the folder is not allowed (for example, it is on drive C:), the field
+   shows the same message as for a typed path.
+3. If you cancel the dialog, nothing changes.
+
+The text field stays editable, so you can still type or paste a path and click **Apply**.
+
+### Cameras with the same name
+
+When two cameras in a list have the same name, Peeper adds only what it needs to make the
+names differ. It adds where the camera comes from (its bridge, or LAN), then the last four
+characters of its ID. For example, a LAN camera and a bridge camera both named Garden show as
+`Garden · LAN` and `Garden · ezviz`; two Garden cameras on the same bridge show as
+`Garden · …1234` and `Garden · …5678`. Cameras with a unique name show only the name. Peeper never
+shows a full serial, ID or IP address in these lists.
+This applies to **Notify for cameras** in **Settings > Notifications** and to the camera list in
+**Preset schedule**.
 
 ## About and updates
 

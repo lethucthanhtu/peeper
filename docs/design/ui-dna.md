@@ -318,6 +318,32 @@ Semibold 600 `BODY` label.
 - `close_icon_button` is a 28×28 pill with a 12 px Close glyph. It fills `bg_hover` on hover and
   `bg_active` when pressed.
 
+### 3.4.1 Copy button (`ui/copy_button.rs`)
+
+- Every "copy to the clipboard" spot uses `copy_button::show`. It is an `icons::button`, so it
+  has the icon-button size, radius `MD` 6 and `text_muted` glyph at rest from 3.4.
+- Rest: Copy icon. The tooltip and accessible name are given by the caller ("Copy token" for the
+  MCP token, "Copy: <caption>" for each Connect an AI app block); with none given they read
+  "Copy".
+- After a successful copy, for `FEEDBACK_SECS` (2 s): Check icon, `bg_active` fill (the selected
+  fill), and the tooltip and accessible name read "Copied".
+  - The click schedules one `request_repaint_after` for the end of the window, so the button
+    goes back by itself with no input and no looping repaint. A second click restarts the 2 s.
+  - The timing lives in `CopyFeedback`, which takes the time as an argument so tests need no
+    clock.
+- The button reports success only when the `copy` closure returns true. A failed copy stays at
+  rest and does not claim "Copied".
+- The caller shows any toast. The button itself paints none.
+- Token clipboard clearing (60 s, only if the clipboard still holds the token) is separate and
+  unchanged.
+
+| Do | Don't |
+|---|---|
+| Use `copy_button::show` for every copy action | Draw a one-off text "Copy" button |
+| Give the button a name that says what it copies, when there is more than one | Leave several identical "Copy" names on one page |
+| Let the check revert on its own after 2 s | Hold the check until the next input, or loop a repaint |
+| Keep the rest state when the copy failed | Show "Copied" for a copy that did not happen |
+
 ### 3.5 Menus (`ui/menu.rs`)
 
 - Container: an egui popup menu with `bg_raised` fill, 1 px `border`, radius `POPUP` 16, 6 px
@@ -395,6 +421,10 @@ Semibold 600 `BODY` label.
 - A group action that discards data (Reset all shortcuts) asks in place, never in a modal: the
   question (`BODY_SM`, polite live region), then Cancel and a Primary Confirm. Cancel is first in
   Tab order and holds the focus, so Enter is the safe answer. Esc answers Cancel.
+  - Regenerate token (MCP tab) uses the same pattern. The Danger **Regenerate** button is replaced
+    by the question and Cancel (Secondary) and Confirm (Primary). Nothing is sent until Confirm.
+    After either answer, focus returns to Regenerate. Cancel and Confirm carry the question as
+    their accessible description, so a screen reader that lands on either hears what it answers.
 - Chips: 28 high, `PILL` radius.
 - Status chips have a 10×5 margin.
 - Error notices: radius 10, padding 12×10, a `*_bg` fill, a status-colour border, a 16 px glyph
@@ -402,6 +432,33 @@ Semibold 600 `BODY` label.
 - Settings navigation:
   - The column is 216 wide.
   - `nav_item` is 38 high with Role::Tab. The icon is 16 px at x+20 and the label starts at x+38.
+  - Tabs, top to bottom (`SettingsSection::ALL`, so Tab order matches the picture):
+
+    | Tab | Icon | Holds |
+    |---|---|---|
+    | Appearance | `Sun` | Theme and accent colour |
+    | Accounts & bridges | `Link` | One row: Bridges, with a Secondary "Manage" button that opens the bridges dialog |
+    | Storage | `Disk` | Snapshot and recording folders |
+    | Notifications | `Bell` | Notification kinds and cameras |
+    | Gamepad | `Gamepad` | Pad bindings |
+    | Shortcuts | `Keyboard` | Shortcut remap rows |
+    | Local detection | `Cpu` | On-device detection options |
+    | Start-up and updates | `Power` | Start-up, tray and update options |
+    | MCP | `Plug` | AI agent access and control, the HTTP switch and token, Connect an AI app |
+    | Advanced | `Sliders` | Eco mode, Decoding, Log level, Data folder |
+
+  - Put a setting on the tab named for its job. Do not park a feature on Advanced because no tab
+    fits yet: Advanced holds only low-level tuning.
+  - Each tab is one or more `settings_group` cards. A tab with a single row, like Accounts &
+    bridges, still uses a card so it matches the others.
+- Folder rows (Storage, `folder_field`): a `BODY` Semibold label, a monospace path field, then
+  one `dialog_actions` row: Secondary **Browse…**, Ghost Reset, Primary Apply (Primary last).
+  - Browse opens the native folder dialog on a worker thread, so the window keeps painting and
+    stays usable. Both Browse buttons are disabled while either dialog is open, so there is only
+    one at a time. A folder picked after the user moved to another tab is still applied at once.
+  - A picked folder goes through the same check as Apply. Cancel changes nothing. Typing a path
+    still works.
+  - Reset is enabled only when a custom folder is set.
 - `segmented_control` (in settings and dialogs):
   - Container: `bg_rail` fill with a 1 px border, radius 10, margin 2, 34 high.
   - Segments: 28 high, `BODY_SM`, Role::RadioButton.
@@ -515,7 +572,7 @@ Semibold 600 `BODY` label.
   reorder Tab with `focus` tricks.
 - **Keys:**
   - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key
-    capture, a shortcut conflict, the reset-all question) takes the Esc first and cancels
+    capture, a shortcut conflict, the reset-all question, the regenerate-token question) takes the Esc first and cancels
     itself; the dialog stays open.
   - A key capture takes every key but Tab (and Esc) as input. Tab and Shift+Tab end it and move
     the focus.
@@ -534,6 +591,7 @@ Semibold 600 `BODY` label.
 | Settings nav | Tab | Label, selected |
 | List rows | ListItem | Camera name, selected |
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
+| Copy button | Button | Caller name ("Copy token", "Copy: <caption>"; "Copy" by default), then "Copied" for 2 s |
 | Shortcut Change / Reset | Button | "Change: {action} ({keys in words})", "Reset: {action}" |
 | Shortcut prompt, refused key, reset question | Label | Text, live region polite |
 | Shortcut conflict note | Label | Text with the consequence, live region assertive |

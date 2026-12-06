@@ -131,6 +131,10 @@ pub enum Icon {
     ArrowRight,
     /// Drive / storage icon: Storage settings section.
     Disk,
+    /// Plug: the MCP (AI agent connection) settings section.
+    Plug,
+    /// Two overlapping sheets: the Copy button.
+    Copy,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -836,6 +840,36 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             );
             line(&[(2.0, 9.0), (14.0, 9.0)]);
             painter.circle_filled(p(11.0, 11.0), 0.9 * s, fg);
+        }
+        Icon::Plug => {
+            // Two prongs, the plug body and the cord.
+            line(&[(6.0, 1.5), (6.0, 5.0)]);
+            line(&[(10.0, 1.5), (10.0, 5.0)]);
+            line(&[(3.5, 5.0), (12.5, 5.0)]);
+            line(&[
+                (4.5, 5.0),
+                (4.5, 8.0),
+                (8.0, 11.0),
+                (11.5, 8.0),
+                (11.5, 5.0),
+            ]);
+            line(&[(8.0, 11.0), (8.0, 14.5)]);
+        }
+        Icon::Copy => {
+            // The sheet behind (an L along its top and left), then the sheet in front.
+            line(&[
+                (10.5, 4.0),
+                (10.5, 2.5),
+                (2.5, 2.5),
+                (2.5, 10.5),
+                (4.0, 10.5),
+            ]);
+            painter.rect_stroke(
+                Rect::from_min_max(p(5.5, 5.5), p(13.5, 13.5)),
+                1.5 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
         }
     }
 }

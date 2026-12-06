@@ -550,9 +550,9 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
 }
 
-fn advanced_settings() -> SettingsState {
+fn mcp_settings() -> SettingsState {
     let mut mem = SettingsState::default();
-    mem.section = SettingsSection::Advanced;
+    mem.section = SettingsSection::Mcp;
     mem
 }
 
@@ -583,7 +583,7 @@ fn mcp_http_panel_flow(lang: Lang) {
     }
     let initial = PanelState {
         state,
-        mem: advanced_settings(),
+        mem: mcp_settings(),
     };
     let mut harness = Harness::builder()
         .with_size(egui::vec2(760.0, 1800.0))
@@ -673,6 +673,15 @@ fn mcp_http_panel_flow(lang: Lang) {
         .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
         .click();
     harness.run();
+    assert_eq!(
+        harness.state().state.mcp_http_epoch,
+        0,
+        "Regenerate asks first and changes nothing yet"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Confirm))
+        .click();
+    harness.run();
     assert_eq!(harness.state().state.mcp_http_epoch, 1);
     assert!(
         harness.query_by_label_contains("pmcp_").is_none(),
@@ -724,7 +733,7 @@ fn mcp_http_switch_needs_agent_access() {
     }
     let initial = PanelState {
         state,
-        mem: advanced_settings(),
+        mem: mcp_settings(),
     };
     let mut harness = Harness::builder()
         .with_size(egui::vec2(760.0, 900.0))
@@ -1508,4 +1517,653 @@ fn pick_list_rows_and_action_rows_are_both_menu_items() {
             "{label:?} is not also a button"
         );
     }
+}
+
+// ---- w4-settings: settings tabs ----
+
+/// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
+/// under MCP only (no longer under Advanced).
+#[test]
+fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct TabsState {
+        state: AppState,
+        mem: SettingsState,
+        msgs: Vec<Msg>,
+    }
+    let initial = TabsState {
+        state,
+        mem: SettingsState::default(),
+        msgs: Vec::new(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut TabsState| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                hs.msgs.extend(msgs);
+            },
+            initial,
+        );
+    harness.run();
+
+    for section in SettingsSection::ALL {
+        let _ = harness.get_by_role_and_label(Role::Tab, section.label());
+    }
+    let allow = i18n::t(Key::SettingsMcpAllow);
+
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Switch, allow)
+            .is_none()
+    );
+    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco));
+
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.section, SettingsSection::Mcp);
+    let _ = harness.get_by_role_and_label(Role::Switch, allow);
+    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl));
+    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpHttp));
+
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAccounts))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SettingsAdvancedManage))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenBridges)),
+        "Manage opens the bridges dialog"
+    );
+}
+
+// ---- w4-settings: copy button and regenerate confirm ----
+
+/// Moves the harness clock to `seconds` after `start` and runs one frame.
+fn advance_clock(harness: &mut Harness<'_, CopyState>, start: f64, seconds: f64) {
+    harness.input_mut().time = Some(start + seconds);
+    harness.step();
+}
+
+struct CopyState {
+    /// What the next click reports: did the copy work.
+    works: bool,
+    clicks: u32,
+}
+
+#[test]
+fn copy_button_says_copied_for_two_seconds_then_goes_back() {
+    use camdeck_app::ui::copy_button;
+
+    let _restore = setup_english_dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(200.0, 80.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, s: &mut CopyState| {
+                let works = s.works;
+                let clicks = &mut s.clicks;
+                copy_button::show(ui, "one", None, || {
+                    *clicks += 1;
+                    works
+                });
+            },
+            CopyState {
+                works: true,
+                clicks: 0,
+            },
+        );
+    harness.run();
+    let copy = i18n::t(Key::SettingsMcpCopy);
+    let copied = i18n::t(Key::SettingsMcpCopied);
+    let start = harness.ctx.input(|i| i.time);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, copied)
+            .is_none()
+    );
+
+    harness.get_by_role_and_label(Role::Button, copy).click();
+    // `step` runs one frame per queued event; the last one is the release, which is the click.
+    harness.step();
+    let now = harness.ctx.input(|i| i.time);
+    harness.run();
+    assert_eq!(harness.state().clicks, 1);
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, copy)
+            .is_none()
+    );
+    let delay = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(
+        delay > std::time::Duration::ZERO && delay <= std::time::Duration::from_secs(2),
+        "the revert is scheduled, not left to the next input: {delay:?}"
+    );
+
+    advance_clock(&mut harness, now, 1.5);
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    advance_clock(&mut harness, now, 2.5);
+    let _ = harness.get_by_role_and_label(Role::Button, copy);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, copied)
+            .is_none()
+    );
+    assert!(harness.ctx.input(|i| i.time) > start + 2.0);
+
+    // A second click starts the window again.
+    harness.get_by_role_and_label(Role::Button, copy).click();
+    harness.step();
+    let again = harness.ctx.input(|i| i.time);
+    harness.run();
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    advance_clock(&mut harness, again, 1.9);
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    advance_clock(&mut harness, again, 2.1);
+    let _ = harness.get_by_role_and_label(Role::Button, copy);
+}
+
+#[test]
+fn copy_button_keeps_its_name_and_stays_idle_when_the_copy_fails() {
+    use camdeck_app::ui::copy_button;
+
+    let _restore = setup_english_dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(200.0, 80.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, s: &mut CopyState| {
+                let works = s.works;
+                let clicks = &mut s.clicks;
+                copy_button::show(ui, "named", Some("Copy token"), || {
+                    *clicks += 1;
+                    works
+                });
+            },
+            CopyState {
+                works: false,
+                clicks: 0,
+            },
+        );
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Copy token")
+        .click();
+    harness.run();
+    assert_eq!(harness.state().clicks, 1);
+    let _ = harness.get_by_role_and_label(Role::Button, "Copy token");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopied))
+            .is_none(),
+        "a copy that failed does not claim success"
+    );
+
+    harness.state_mut().works = true;
+    harness
+        .get_by_role_and_label(Role::Button, "Copy token")
+        .click();
+    harness.run();
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopied));
+}
+
+#[test]
+fn the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup() {
+    use camdeck_app::ui::mcp_connect::{self, Setup};
+
+    let _restore = setup_english_dark();
+    let setup = Setup::new(r"C:\Peeper\peeper-mcp.exe".to_owned(), None);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| mcp_connect::panel(ui, &setup));
+    harness.run();
+    // Each button names what it copies, so a screen reader can tell the four apart.
+    for caption in [
+        Key::SettingsMcpProgram,
+        Key::SettingsMcpClaudeCode,
+        Key::SettingsMcpClaudeDesktop,
+        Key::SettingsMcpGeneric,
+    ] {
+        let name = i18n::copy_what(i18n::t(caption));
+        assert_eq!(
+            harness
+                .query_all_by_role_and_label(Role::Button, &name)
+                .count(),
+            1,
+            "one copy button is named {name:?}"
+        );
+    }
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopy))
+            .count(),
+        0,
+        "no copy button is a bare \"Copy\""
+    );
+}
+
+/// The HTTP panel on its own, with the messages it sends collected.
+struct HttpPanelHs {
+    store: Arc<dyn SecretStore>,
+    msgs: Vec<Msg>,
+}
+
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn http_panel_harness() -> Harness<'static, HttpPanelHs> {
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    camdeck_app::mcp_http::ensure_token(store.as_ref()).expect("token");
+    Harness::builder()
+        .with_size(egui::vec2(760.0, 1800.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut HttpPanelHs| {
+                let view = camdeck_app::ui::mcp_connect::HttpView {
+                    port: 49200,
+                    status: camdeck_app::mcp_http::HttpStatus::Running,
+                    store: &hs.store,
+                };
+                let msgs = camdeck_app::ui::mcp_connect::http_panel(ui, &view);
+                hs.msgs.extend(msgs);
+            },
+            HttpPanelHs {
+                store,
+                msgs: Vec::new(),
+            },
+        )
+}
+
+fn regenerations(h: &Harness<'_, HttpPanelHs>) -> usize {
+    h.state()
+        .msgs
+        .iter()
+        .filter(|m| matches!(m, Msg::McpHttpRegenerate))
+        .count()
+}
+
+#[test]
+fn regenerate_asks_first_and_cancel_changes_nothing() {
+    let _restore = setup_english_dark();
+    let mut h = http_panel_harness();
+    h.run();
+    let regenerate = i18n::t(Key::McpHttpRegenerate);
+    let ask = i18n::t(Key::McpHttpRegenerateAsk);
+    assert!(
+        h.query_by_label(ask).is_none(),
+        "no question before the click"
+    );
+
+    h.get_by_role_and_label(Role::Button, regenerate).click();
+    h.run();
+    assert_eq!(regenerations(&h), 0, "the click only asks");
+    let question = h.get_by_label(ask);
+    assert_eq!(
+        question.accesskit_node().live(),
+        Live::Polite,
+        "the question is read out when it appears"
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, regenerate)
+            .is_none(),
+        "the question takes the place of the button"
+    );
+    assert!(
+        button_has_focus_in(&h, i18n::t(Key::Cancel)),
+        "Cancel holds the focus"
+    );
+    // A screen reader that lands on either answer hears what it answers.
+    for answer in [Key::Cancel, Key::Confirm] {
+        assert_eq!(
+            h.get_by_role_and_label(Role::Button, i18n::t(answer))
+                .accesskit_node()
+                .description()
+                .as_deref(),
+            Some(ask),
+            "{answer:?} carries the question"
+        );
+    }
+
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click();
+    h.run();
+    assert_eq!(regenerations(&h), 0, "Cancel sends no message");
+    assert!(h.query_by_label(ask).is_none());
+    assert!(
+        button_has_focus_in(&h, regenerate),
+        "the focus goes back to the Regenerate button"
+    );
+}
+
+#[test]
+fn regenerate_confirm_sends_the_message_once() {
+    let _restore = setup_english_dark();
+    let mut h = http_panel_harness();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::Confirm))
+        .click();
+    h.run();
+    assert_eq!(regenerations(&h), 1);
+    assert!(
+        h.query_by_label(i18n::t(Key::McpHttpRegenerateAsk))
+            .is_none()
+    );
+    assert!(
+        button_has_focus_in(&h, i18n::t(Key::McpHttpRegenerate)),
+        "the focus is back on Regenerate"
+    );
+}
+
+#[test]
+fn regenerate_question_works_from_the_keyboard_and_esc_cancels() {
+    let _restore = setup_english_dark();
+    let mut h = http_panel_harness();
+    h.run();
+    let regenerate = i18n::t(Key::McpHttpRegenerate);
+
+    // Enter on the focused Regenerate button asks; Enter on Cancel (focused) answers no.
+    h.get_by_role_and_label(Role::Button, regenerate).focus();
+    h.run();
+    h.key_press(EguiKey::Enter);
+    h.run();
+    let _ = h.get_by_label(i18n::t(Key::McpHttpRegenerateAsk));
+    assert!(button_has_focus_in(&h, i18n::t(Key::Cancel)));
+    h.key_press(EguiKey::Enter);
+    h.run();
+    assert_eq!(regenerations(&h), 0, "Enter lands on the safe answer");
+    assert!(
+        h.query_by_label(i18n::t(Key::McpHttpRegenerateAsk))
+            .is_none()
+    );
+
+    // Esc is Cancel too.
+    h.get_by_role_and_label(Role::Button, regenerate).click();
+    h.run();
+    let _ = h.get_by_label(i18n::t(Key::McpHttpRegenerateAsk));
+    h.key_press(EguiKey::Escape);
+    h.run();
+    assert_eq!(regenerations(&h), 0);
+    assert!(
+        h.query_by_label(i18n::t(Key::McpHttpRegenerateAsk))
+            .is_none()
+    );
+    assert!(button_has_focus_in(&h, regenerate));
+
+    // Tab reaches Confirm after Cancel, and Enter there regenerates.
+    h.get_by_role_and_label(Role::Button, regenerate).click();
+    h.run();
+    h.key_press(EguiKey::Tab);
+    h.run();
+    assert!(button_has_focus_in(&h, i18n::t(Key::Confirm)));
+    h.key_press(EguiKey::Enter);
+    h.run();
+    assert_eq!(regenerations(&h), 1);
+}
+
+#[test]
+fn regenerate_question_is_translated() {
+    let _restore = setup_english_dark();
+    i18n::set_lang(Lang::Vi);
+    let mut h = http_panel_harness();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
+        .click();
+    h.run();
+    let ask = i18n::t(Key::McpHttpRegenerateAsk);
+    assert!(ask.contains("mã mới"), "{ask}");
+    let _ = h.get_by_label(ask);
+}
+
+fn button_has_focus_in(h: &Harness<'_, HttpPanelHs>, name: &str) -> bool {
+    h.get_by_role_and_label(Role::Button, name).is_focused()
+}
+
+// ---- w4-settings: storage folder picker ----
+
+/// A folder dialog that answers with a fixed result and remembers that it was asked. While
+/// `hold` is set it waits, as if the user were still choosing.
+struct FakeFolderPicker {
+    answer: Option<PathBuf>,
+    asked: Mutex<u32>,
+    hold: std::sync::atomic::AtomicBool,
+}
+
+impl FakeFolderPicker {
+    fn new(answer: Option<PathBuf>, hold: bool) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            asked: Mutex::new(0),
+            hold: std::sync::atomic::AtomicBool::new(hold),
+        })
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.lock().map(|n| *n).unwrap_or(0)
+    }
+
+    fn release(&self) {
+        self.hold.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl camdeck_app::ui::folder_picker::FolderPicker for FakeFolderPicker {
+    fn pick(&self, _start: Option<&Path>) -> Option<PathBuf> {
+        if let Ok(mut n) = self.asked.lock() {
+            *n += 1;
+        }
+        for _ in 0..2000 {
+            if !self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.answer.clone()
+    }
+}
+
+struct PickerHs {
+    state: AppState,
+    mem: SettingsState,
+    msgs: Vec<Msg>,
+}
+
+/// Settings > Storage with `picker` as the folder dialog.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn picker_harness(picker: Arc<FakeFolderPicker>) -> Harness<'static, PickerHs> {
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Storage;
+    mem.set_folder_picker(picker);
+    let initial = PickerHs {
+        state,
+        mem,
+        msgs: Vec::new(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, hs: &mut PickerHs| {
+                let _home = &home;
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                hs.msgs.extend(msgs);
+            },
+            initial,
+        );
+    harness.run();
+    harness
+}
+
+fn snapshot_field(harness: &Harness<'_, PickerHs>) -> String {
+    harness
+        .get_by_role_and_label(Role::TextInput, i18n::t(Key::SettingsSnapshotsDir))
+        .value()
+        .unwrap_or_default()
+}
+
+/// Steps frames until `done` holds or about a second has passed.
+fn step_until(harness: &mut Harness<'_, PickerHs>, done: impl Fn(&PickerHs) -> bool) {
+    for _ in 0..200 {
+        harness.step();
+        if done(harness.state()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    harness.run();
+}
+
+/// Opens Settings > Storage with `answer` as the folder dialog's reply, clicks the snapshot
+/// folder's Browse…, and waits for the worker thread to answer.
+fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
+    let _restore = setup_english_dark();
+    let picker = FakeFolderPicker::new(answer, false);
+    let mut harness = picker_harness(picker.clone());
+    let field_before = snapshot_field(&harness);
+
+    let browse = i18n::t(Key::SettingsBrowse);
+    let buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, browse)
+        .collect();
+    assert_eq!(buttons.len(), 2, "both folder fields offer Browse…");
+    buttons[0].click();
+    let p = picker.clone();
+    step_until(&mut harness, move |hs| p.asked() > 0 && !hs.msgs.is_empty());
+    let field_after = snapshot_field(&harness);
+    let msgs = std::mem::take(&mut harness.state_mut().msgs);
+    // Cancel must keep the text exactly as it was.
+    if msgs.is_empty() {
+        assert_eq!(
+            field_after, field_before,
+            "a cancelled pick keeps the old folder"
+        );
+    }
+    (msgs, field_after, picker.asked())
+}
+
+/// Settings item 12: a folder picked in the dialog is filled in and applied.
+#[test]
+fn storage_browse_applies_the_picked_folder() {
+    let picked = accepted_folder("PickedSnaps");
+    let (msgs, field, asked) = browse_snapshot_folder(Some(PathBuf::from(&picked)));
+    assert_eq!(asked, 1);
+    assert_eq!(field, picked);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Msg::SetSnapshotDir(Some(p)) if p == Path::new(&picked))),
+        "the picked folder is applied"
+    );
+}
+
+/// Settings item 12: cancelling the dialog changes nothing.
+#[test]
+fn storage_browse_cancel_keeps_the_old_folder() {
+    let (msgs, _field, asked) = browse_snapshot_folder(None);
+    assert_eq!(asked, 1);
+    assert!(
+        !msgs.iter().any(|m| matches!(m, Msg::SetSnapshotDir(_))),
+        "a cancelled pick sends nothing"
+    );
+}
+
+/// While one folder dialog is open, neither field offers another, and a folder picked after the
+/// user moved to another tab is still applied right away (not on the next visit to Storage).
+#[test]
+#[allow(clippy::expect_used)]
+fn storage_browse_survives_a_tab_switch_and_blocks_a_second_dialog() {
+    let _restore = setup_english_dark();
+    let picked = accepted_folder("PickedLater");
+    let picker = FakeFolderPicker::new(Some(PathBuf::from(&picked)), true);
+    let mut harness = picker_harness(picker.clone());
+    let browse = i18n::t(Key::SettingsBrowse);
+    harness
+        .get_all_by_role_and_label(Role::Button, browse)
+        .next()
+        .expect("the snapshot field has a Browse… button")
+        .click();
+    let p = picker.clone();
+    step_until(&mut harness, move |_| p.asked() > 0);
+    let disabled = harness
+        .get_all_by_role_and_label(Role::Button, browse)
+        .filter(|b| b.accesskit_node().is_disabled())
+        .count();
+    assert_eq!(disabled, 2, "both Browse… actions wait for the open dialog");
+
+    harness.state_mut().mem.section = SettingsSection::Appearance;
+    harness.run();
+    picker.release();
+    step_until(&mut harness, |hs| !hs.msgs.is_empty());
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetSnapshotDir(Some(p)) if p == Path::new(&picked))),
+        "the folder picked while on another tab is applied"
+    );
+    assert_eq!(picker.asked(), 1);
 }

@@ -1,23 +1,28 @@
 //! UI: settings.
 //!
 //! Beeper-inspired two-pane settings layout (`docs/design/popups.md`): left section navigation
-//! rail (Appearance, Storage, Notifications, Gamepad, Advanced) and right scrollable content pane
-//! with grouped rounded cards and pill toggles. There is no native folder picker (no `rfd`
-//! dependency), so the folder text fields are the picker: the user types or pastes a path and
-//! presses Apply. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
+//! rail (order in [`SettingsSection::ALL`]: Appearance, Accounts & bridges, Storage, Notifications,
+//! Gamepad, Shortcuts, Detection, Start-up, MCP, Advanced) and right scrollable content pane
+//! with grouped rounded cards and pill toggles. Each folder field stays editable (type or paste a
+//! path, then Apply) and has a Browse… action that opens the Windows folder dialog on a worker
+//! thread ([`super::folder_picker`]); a picked folder is applied like Apply, a cancel changes
+//! nothing. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
 //! Studio import for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use camdeck_config::model::{AccentPref, LanguagePref, ThemePref};
 use camdeck_core::caps::{DecodeMode, EventKind};
 
+use super::folder_picker::{self, FolderPicker, PickSlot};
 use super::icons::{self, Icon};
 use super::theme::{self, size, space, text};
 use super::{DialogContext, mcp_connect, modal};
+use crate::camera_label::camera_labels_for;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -75,36 +80,44 @@ fn rejected_text(e: DirRejected) -> &'static str {
 pub enum SettingsSection {
     #[default]
     Appearance,
+    Accounts,
     Storage,
     Notifications,
     Gamepad,
     Shortcuts,
     Detection,
     Startup,
+    Mcp,
     Advanced,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 8] = [
+    /// The nav rail order: how the app looks and which cameras it reaches first, then where files
+    /// go and how you are told, then input, then the rarely touched pages, with Advanced last.
+    pub const ALL: [SettingsSection; 10] = [
         SettingsSection::Appearance,
+        SettingsSection::Accounts,
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
         SettingsSection::Shortcuts,
         SettingsSection::Detection,
         SettingsSection::Startup,
+        SettingsSection::Mcp,
         SettingsSection::Advanced,
     ];
 
     pub fn label(self) -> &'static str {
         i18n::t(match self {
             SettingsSection::Appearance => Key::SettingsAppearance,
+            SettingsSection::Accounts => Key::SettingsAccounts,
             SettingsSection::Storage => Key::SettingsStorage,
             SettingsSection::Notifications => Key::SettingsNotifications,
             SettingsSection::Gamepad => Key::SettingsGamepad,
             SettingsSection::Shortcuts => Key::SettingsShortcuts,
             SettingsSection::Detection => Key::SettingsDetection,
             SettingsSection::Startup => Key::SettingsStartup,
+            SettingsSection::Mcp => Key::SettingsMcp,
             SettingsSection::Advanced => Key::SettingsAdvanced,
         })
     }
@@ -112,12 +125,14 @@ impl SettingsSection {
     pub fn icon(self) -> Icon {
         match self {
             SettingsSection::Appearance => Icon::Sun,
+            SettingsSection::Accounts => Icon::Link,
             SettingsSection::Storage => Icon::Disk,
             SettingsSection::Notifications => Icon::Bell,
             SettingsSection::Gamepad => Icon::Gamepad,
             SettingsSection::Shortcuts => Icon::Keyboard,
             SettingsSection::Detection => Icon::Cpu,
             SettingsSection::Startup => Icon::Power,
+            SettingsSection::Mcp => Icon::Plug,
             SettingsSection::Advanced => Icon::Sliders,
         }
     }
@@ -131,6 +146,10 @@ pub struct SettingsState {
     error: Option<DirRejected>,
     focus_first: bool,
     record: RecordDirField,
+    /// The folder dialog behind both Browse… actions; tests swap in a fake.
+    picker: PickerHandle,
+    /// The snapshot folder's pick in flight, if any.
+    pick: PickSlot,
     pub pad: super::pad_settings::PadPanel,
     pub shortcuts: super::shortcut_settings::ShortcutPanel,
     /// Whether local detection works, copied from the grid each frame.
@@ -145,21 +164,93 @@ struct RecordDirField {
     input: String,
     loaded: bool,
     error: Option<DirRejected>,
+    pick: PickSlot,
+}
+
+/// The folder picker Settings opens. Defaults to the native Windows dialog.
+#[derive(Clone)]
+struct PickerHandle(Arc<dyn FolderPicker>);
+
+impl Default for PickerHandle {
+    fn default() -> Self {
+        PickerHandle(folder_picker::native())
+    }
+}
+
+impl fmt::Debug for PickerHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PickerHandle")
+    }
+}
+
+/// What a folder field reported this frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct FieldEvents {
+    /// Enter was pressed in the text field.
+    enter: bool,
+    /// Browse… was clicked.
+    browse: bool,
+    /// Reset was clicked.
+    reset: bool,
+    /// Apply was clicked.
+    apply: bool,
+}
+
+/// Where the folder dialog opens: the typed folder when it is an absolute path, else the
+/// dialog's own default.
+fn browse_start(input: &str) -> Option<PathBuf> {
+    let p = Path::new(input.trim());
+    p.is_absolute().then(|| p.to_path_buf())
+}
+
+/// Takes a finished pick for one folder field. Returns true when a folder was picked (the field
+/// text now holds it and the caller applies it); a cancel leaves the text alone.
+fn take_pick(slot: &mut PickSlot, input: &mut String) -> bool {
+    slot.poll()
+        .is_some_and(|outcome| folder_picker::apply_to_field(input, outcome))
+}
+
+/// Applies a folder picked in either Browse… dialog. Runs every frame from [`show_body`], not only
+/// while Storage is shown, so a folder chosen after the user moved to another tab is applied at
+/// once instead of on the next visit to Storage.
+fn apply_finished_picks(mem: &mut SettingsState, msgs: &mut Vec<Msg>) {
+    if take_pick(&mut mem.pick, &mut mem.input) {
+        mem.loaded = true;
+        match snapshot_dir_msg(&mem.input) {
+            Ok(msg) => {
+                mem.error = None;
+                msgs.push(msg);
+            }
+            Err(e) => mem.error = Some(e),
+        }
+    }
+    let field = &mut mem.record;
+    if take_pick(&mut field.pick, &mut field.input) {
+        field.loaded = true;
+        match record_dir_msg(&field.input) {
+            Ok(msg) => {
+                field.error = None;
+                msgs.push(msg);
+            }
+            Err(e) => field.error = Some(e),
+        }
+    }
 }
 
 fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
     accept_dir(Path::new(input.trim())).map(|p| Msg::SetRecordDir(Some(p)))
 }
 
-/// A labelled folder field inside a grouped card with Reset / Apply actions. Returns whether Enter
-/// was pressed in the field and which action (0 = reset, 1 = apply) was clicked.
+/// A labelled folder field inside a grouped card with Browse… / Reset / Apply actions. The text
+/// stays editable; Browse… is disabled while its dialog is open (`browsing`).
 fn folder_field(
     ui: &mut egui::Ui,
     label: &str,
     input: &mut String,
     custom: bool,
     focus: bool,
-) -> (bool, Option<usize>) {
+    browsing: bool,
+) -> FieldEvents {
     let p = theme::palette();
     ui.add_space(space::XS);
     let label = ui.label(
@@ -180,12 +271,18 @@ fn folder_field(
     let field_enter = theme::text_edit_enter(ui, &edit);
     ui.add_space(space::SM);
     let actions = [
+        theme::DialogAction::secondary(i18n::t(Key::SettingsBrowse)).enabled(!browsing),
         theme::DialogAction::ghost(i18n::t(Key::ResetDefault)).enabled(custom),
         theme::DialogAction::primary(i18n::t(Key::Apply)),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
     ui.add_space(space::XS);
-    (field_enter, clicked)
+    FieldEvents {
+        enter: field_enter,
+        browse: clicked == Some(0),
+        reset: clicked == Some(1),
+        apply: clicked == Some(2),
+    }
 }
 
 fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
@@ -200,7 +297,13 @@ fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
 
 /// The recordings folder row. Enter only submits from its own field, so it never steals the
 /// dialog's Enter from the snapshot folder.
-fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirField) -> Option<Msg> {
+fn record_dir_row(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    field: &mut RecordDirField,
+    picker: &PickerHandle,
+    browsing: bool,
+) -> Option<Msg> {
     let mut msg = None;
     ui.push_id("camdeck.settings.record_dir", |ui| {
         let custom = state.settings.record_dir.is_some();
@@ -208,9 +311,19 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
             field.input = state.record_dir().display().to_string();
             field.loaded = true;
         }
-        let (field_enter, clicked) =
-            folder_field(ui, i18n::record_dir(), &mut field.input, custom, false);
-        if clicked == Some(1) || field_enter {
+        let ev = folder_field(
+            ui,
+            i18n::record_dir(),
+            &mut field.input,
+            custom,
+            false,
+            browsing,
+        );
+        if ev.browse {
+            let start = browse_start(&field.input);
+            field.pick.start(picker.0.clone(), start, ui.ctx());
+        }
+        if ev.apply || ev.enter {
             match record_dir_msg(&field.input) {
                 Ok(m) => {
                     field.error = None;
@@ -218,7 +331,7 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
                 }
                 Err(e) => field.error = Some(e),
             }
-        } else if clicked == Some(0) {
+        } else if ev.reset {
             field.error = None;
             field.loaded = false;
             msg = Some(Msg::SetRecordDir(None));
@@ -230,7 +343,15 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
 
 impl SettingsState {
     pub fn reset(&mut self) {
+        // The picker is a dependency, not dialog state, so it survives a reset.
+        let picker = self.picker.clone();
         *self = Self::default();
+        self.picker = picker;
+    }
+
+    /// Replaces the folder dialog behind the Browse… actions (tests inject a fake).
+    pub fn set_folder_picker(&mut self, picker: Arc<dyn FolderPicker>) {
+        self.picker = PickerHandle(picker);
     }
 
     pub fn request_focus(&mut self) {
@@ -288,6 +409,7 @@ pub fn show_body(
     let content_w = (total.x - nav_w - 1.0).max(200.0);
 
     let mut msgs = Vec::new();
+    apply_finished_picks(mem, &mut msgs);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
 
@@ -396,6 +518,12 @@ pub fn show_body(
                                 }
                                 SettingsSection::Startup => {
                                     msgs.extend(startup_section(ui, state));
+                                }
+                                SettingsSection::Accounts => {
+                                    accounts_section(ui, &mut msgs);
+                                }
+                                SettingsSection::Mcp => {
+                                    mcp_section(ui, state, dialogs, &mut msgs);
                                 }
                                 SettingsSection::Advanced => {
                                     advanced_section(ui, state, dialogs, &mut msgs);
@@ -566,14 +694,21 @@ fn storage_section(
             mem.input = state.snapshot_dir().display().to_string();
             mem.loaded = true;
         }
-        let (field_enter, clicked) = folder_field(
+        // One folder dialog at a time: both Browse… actions wait while either is open.
+        let browsing = mem.pick.busy() || mem.record.pick.busy();
+        let ev = folder_field(
             ui,
             i18n::t(Key::SettingsSnapshotsDir),
             &mut mem.input,
             custom,
             std::mem::take(&mut mem.focus_first),
+            browsing,
         );
-        let apply = clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open);
+        if ev.browse {
+            let start = browse_start(&mem.input);
+            mem.pick.start(mem.picker.0.clone(), start, ui.ctx());
+        }
+        let apply = ev.apply || theme::dialog_enter(ui, ev.enter, popup_was_open);
         if apply {
             match snapshot_dir_msg(&mem.input) {
                 Ok(msg) => {
@@ -582,7 +717,7 @@ fn storage_section(
                 }
                 Err(e) => mem.error = Some(e),
             }
-        } else if clicked == Some(0) {
+        } else if ev.reset {
             mem.error = None;
             mem.loaded = false;
             msgs.push(Msg::SetSnapshotDir(None));
@@ -590,7 +725,13 @@ fn storage_section(
         error_line(ui, mem.error);
 
         theme::settings_divider(ui);
-        msgs.extend(record_dir_row(ui, state, &mut mem.record));
+        msgs.extend(record_dir_row(
+            ui,
+            state,
+            &mut mem.record,
+            &mem.picker,
+            browsing,
+        ));
     });
 }
 
@@ -813,15 +954,17 @@ fn notifications_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg
             ui.add_space(space::MD);
             theme::section_heading(ui, i18n::t(Key::SettingsNotificationsCameras));
             section_hint(ui, i18n::t(Key::SettingsNotificationsCamerasHint));
+            // Two cameras may share a name; the shared helper tells them apart.
+            let cam_ids: Vec<_> = state.cameras.iter().map(|c| c.id.clone()).collect();
+            let cam_labels = camera_labels_for(state, &cam_ids);
             theme::settings_group(ui, |ui| {
-                for (idx, cam) in state.cameras.iter().enumerate() {
+                for (idx, (cam, name)) in state.cameras.iter().zip(&cam_labels).enumerate() {
                     if idx > 0 {
                         theme::settings_divider(ui);
                     }
                     let cam_id_str = cam.id.as_str();
                     let mut enabled = notif_cfg.cameras.get(cam_id_str).copied().unwrap_or(true);
-                    let name = state.display_name(&cam.id);
-                    if theme::toggle_row(ui, &name, None, &mut enabled).changed() {
+                    if theme::toggle_row(ui, name, None, &mut enabled).changed() {
                         notif_cfg.cameras.insert(cam_id_str.to_string(), enabled);
                         notif_changed = true;
                     }
@@ -921,27 +1064,40 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     msgs
 }
 
-/// The rows of the Advanced section: Eco mode (first), decode mode, log level, bridges and data folder.
-fn advanced_section(
+/// The Accounts & bridges section: where the vendor accounts and bridges are managed. The manager
+/// itself is its own dialog because it runs logins and needs the live cloud state.
+fn accounts_section(ui: &mut egui::Ui, msgs: &mut Vec<Msg>) {
+    theme::settings_group(ui, |ui| {
+        theme::settings_row(
+            ui,
+            i18n::t(Key::SettingsAdvancedBridges),
+            Some(i18n::t(Key::SettingsAdvancedBridgesHint)),
+            |ui| {
+                if theme::icon_text_button(
+                    ui,
+                    theme::ButtonKind::Secondary,
+                    Some(Icon::Link),
+                    i18n::t(Key::SettingsAdvancedManage),
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::OpenBridges);
+                }
+            },
+        );
+    });
+}
+
+/// The MCP section: agent access, agent control, the HTTP endpoint and how to connect an AI app.
+fn mcp_section(
     ui: &mut egui::Ui,
     state: &AppState,
     dialogs: &DialogContext<'_>,
     msgs: &mut Vec<Msg>,
 ) {
-    let pal = theme::palette();
     theme::settings_group(ui, |ui| {
-        let mut eco = state.settings.eco;
-        if theme::toggle_row(
-            ui,
-            i18n::t(Key::SettingsEco),
-            Some(i18n::t(Key::SettingsEcoHint)),
-            &mut eco,
-        )
-        .changed()
-        {
-            msgs.push(Msg::SetEco(eco));
-        }
-        theme::settings_divider(ui);
         let mut allow = state.settings.mcp_allow;
         if theme::toggle_row(
             ui,
@@ -1009,6 +1165,29 @@ fn advanced_section(
         } else {
             mcp_connect::forget_revealed(ui);
         }
+    });
+}
+
+/// The rows of the Advanced section: Eco mode (first), decode mode, log level and data folder.
+fn advanced_section(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    msgs: &mut Vec<Msg>,
+) {
+    let pal = theme::palette();
+    theme::settings_group(ui, |ui| {
+        let mut eco = state.settings.eco;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsEco),
+            Some(i18n::t(Key::SettingsEcoHint)),
+            &mut eco,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetEco(eco));
+        }
         theme::settings_divider(ui);
         let decode_w = theme::segmented_width(
             ui,
@@ -1052,27 +1231,6 @@ fn advanced_section(
                 .response
                 .on_hover_text(i18n::t(Key::SettingsLogRestartTip));
         });
-        theme::settings_divider(ui);
-
-        theme::settings_row(
-            ui,
-            i18n::t(Key::SettingsAdvancedBridges),
-            Some(i18n::t(Key::SettingsAdvancedBridgesHint)),
-            |ui| {
-                if theme::icon_text_button(
-                    ui,
-                    theme::ButtonKind::Secondary,
-                    Some(Icon::Link),
-                    i18n::t(Key::SettingsAdvancedManage),
-                    true,
-                    true,
-                )
-                .clicked()
-                {
-                    msgs.push(Msg::OpenBridges);
-                }
-            },
-        );
         theme::settings_divider(ui);
 
         // A path has no fixed length, so it goes under its label and wraps instead of pushing the
@@ -1558,17 +1716,81 @@ mod tests {
     }
 
     #[test]
-    fn the_advanced_section_offers_the_two_agent_switches_after_eco() {
+    fn the_tabs_give_accounts_and_mcp_their_own_pages_in_a_fixed_order() {
+        assert_eq!(
+            SettingsSection::ALL,
+            [
+                SettingsSection::Appearance,
+                SettingsSection::Accounts,
+                SettingsSection::Storage,
+                SettingsSection::Notifications,
+                SettingsSection::Gamepad,
+                SettingsSection::Shortcuts,
+                SettingsSection::Detection,
+                SettingsSection::Startup,
+                SettingsSection::Mcp,
+                SettingsSection::Advanced,
+            ]
+        );
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        assert_eq!(SettingsSection::Accounts.label(), "Accounts & bridges");
+        assert_eq!(SettingsSection::Mcp.label(), "MCP");
+    }
+
+    #[test]
+    fn the_advanced_section_keeps_no_agent_or_bridge_rows() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.settings.mcp_allow = true;
+        state.settings.mcp_http = true;
+        state.settings.mcp_http_port = 50123;
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        for gone in [
+            Key::SettingsMcpAllow,
+            Key::SettingsMcpControl,
+            Key::SettingsMcpHttp,
+            Key::SettingsMcpConnectTitle,
+            Key::McpHttpTitle,
+            Key::SettingsAdvancedBridges,
+        ] {
+            assert!(
+                painted.texts.iter().all(|(t, _)| t != i18n::t(gone)),
+                "{gone:?} moved out of Advanced"
+            );
+        }
+        // What is left: Eco, decoding, log level and the data folder.
+        for kept in [
+            Key::SettingsEco,
+            Key::SettingsDecode,
+            Key::SettingsLogLevel,
+            Key::SettingsDataDir,
+        ] {
+            let _ = text_rect(&painted, i18n::t(kept));
+        }
+    }
+
+    #[test]
+    fn the_accounts_section_opens_the_bridges_manager() {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (state, _home) = empty_state();
-        let painted = paint_section(&state, SettingsSection::Advanced);
-        let eco = text_rect(&painted, i18n::t(Key::SettingsEco));
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let _ = text_rect(&painted, i18n::t(Key::SettingsAdvancedBridges));
+        let _ = text_rect(&painted, i18n::t(Key::SettingsAdvancedManage));
+    }
+
+    #[test]
+    fn the_mcp_section_offers_the_two_agent_switches_first() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Mcp);
         let allow = text_rect(&painted, i18n::t(Key::SettingsMcpAllow));
         let control = text_rect(&painted, i18n::t(Key::SettingsMcpControl));
-        let decode = text_rect(&painted, i18n::t(Key::SettingsDecode));
-        assert!(eco.top() < allow.top() && allow.top() < control.top());
-        assert!(control.top() < decode.top());
+        let http = text_rect(&painted, i18n::t(Key::SettingsMcpHttp));
+        assert!(allow.top() < control.top() && control.top() < http.top());
         assert!(
             painted
                 .texts
@@ -1584,7 +1806,7 @@ mod tests {
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
             crate::i18n::set_lang(lang);
             let (mut state, _home) = empty_state();
-            let off = paint_section(&state, SettingsSection::Advanced);
+            let off = paint_section(&state, SettingsSection::Mcp);
             let title = i18n::t(Key::SettingsMcpConnectTitle);
             assert!(
                 off.texts.iter().all(|(t, _)| t != title),
@@ -1592,7 +1814,7 @@ mod tests {
             );
 
             state.settings.mcp_allow = true;
-            let on = paint_section(&state, SettingsSection::Advanced);
+            let on = paint_section(&state, SettingsSection::Mcp);
             let at = |text: &str| on.texts.iter().find(|(t, _)| t.starts_with(text));
             let title_rect = at(title).expect("the connect help is titled").1;
             let control = text_rect(&on, i18n::t(Key::SettingsMcpControl));
@@ -1616,12 +1838,8 @@ mod tests {
                     .any(|(t, _)| t.starts_with("transport: stdio")),
                 "the generic setup is on screen"
             );
-            let copies = on
-                .texts
-                .iter()
-                .filter(|(t, _)| t == i18n::t(Key::SettingsMcpCopy))
-                .count();
-            assert_eq!(copies, 4, "the program and each setup have a copy button");
+            // The copy buttons are icon-only; their names are checked through AccessKit in
+            // `the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup`.
         }
     }
 
@@ -1632,11 +1850,10 @@ mod tests {
             crate::i18n::set_lang(lang);
             let (mut state, _home) = empty_state();
             state.settings.mcp_allow = true;
-            let off = paint_section(&state, SettingsSection::Advanced);
+            let off = paint_section(&state, SettingsSection::Mcp);
             let control = text_rect(&off, i18n::t(Key::SettingsMcpControl));
             let http = text_rect(&off, i18n::t(Key::SettingsMcpHttp));
-            let decode = text_rect(&off, i18n::t(Key::SettingsDecode));
-            assert!(control.top() < http.top() && http.top() < decode.top());
+            assert!(control.top() < http.top());
             assert!(
                 off.texts
                     .iter()
@@ -1645,7 +1862,7 @@ mod tests {
 
             state.settings.mcp_http = true;
             state.settings.mcp_http_port = 50123;
-            let on = paint_section(&state, SettingsSection::Advanced);
+            let on = paint_section(&state, SettingsSection::Mcp);
             let title = text_rect(&on, i18n::t(Key::McpHttpTitle));
             assert!(
                 text_rect(&on, i18n::t(Key::SettingsMcpConnectTitle)).top() < title.top(),
