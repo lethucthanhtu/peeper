@@ -6488,7 +6488,10 @@ mod tests {
         let saved = st.to_config();
         assert!(!saved.mcp.allow && !saved.mcp.control);
         update(&mut st, Msg::SetMcpAllow(true));
-        assert!(st.settings.mcp_http_port >= 49152, "turning it on picks a port");
+        assert!(
+            st.settings.mcp_http_port >= 49152,
+            "turning it on picks a port"
+        );
     }
 
     #[test]

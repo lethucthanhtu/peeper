@@ -315,8 +315,9 @@ impl HttpHost {
     fn closing_on(&self, port: u16) -> Vec<tokio::task::JoinHandle<()>> {
         let mut closing = lock(&self.closing);
         closing.retain(|c| !c.task.is_finished());
-        let (same, other): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut *closing).into_iter().partition(|c| c.port == port);
+        let (same, other): (Vec<_>, Vec<_>) = std::mem::take(&mut *closing)
+            .into_iter()
+            .partition(|c| c.port == port);
         *closing = other;
         same.into_iter().map(|c| c.task).collect()
     }
@@ -666,7 +667,10 @@ mod tests {
 
         f.host.sync(None);
         assert_eq!(f.host.status(), HttpStatus::Off);
-        assert!(eventually_free(port).await, "the port is freed after the stop");
+        assert!(
+            eventually_free(port).await,
+            "the port is freed after the stop"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
