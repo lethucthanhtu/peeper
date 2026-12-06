@@ -551,8 +551,10 @@ minimum 32 wide (icon only) or label + 12 padding, radius 8, label 12.5. Selecte
 fill, `accent` label bold. Unselected: transparent, `text_muted`. Hover: `bg_hover`.
 
 The title-bar layout switch is icon only: each segment shows a 16 px grid glyph (`size::LAYOUT_ICON`,
-`Icon::Grid`) of 1, 4, 9 or 16 squares, 2 above centre so the selected underline clears it. Its
-accessible name and tooltip stay the tile count ("4-tile grid").
+`Icon::Grid`) of 1, 4, 9 or 16 squares, centred; only the selected glyph sits 2 above centre so
+its underline clears it. The squares are laid out in device pixels, all the same whole-pixel size,
+so even the 16-square glyph stays sharp at 125 % and 150 % scaling. Its accessible name and
+tooltip stay the tile count ("4-tile grid").
 
 Page tabs (inside dialogs, e.g. filters): 36 high row, label 14, gap 20, bottom line 1 px `border`;
 selected: label bold `text` plus a 2 px `accent` underline across the label width; unselected

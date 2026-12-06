@@ -1081,9 +1081,11 @@ fn switch_segment(ui: &mut egui::Ui, cells: u8, on: bool) -> egui::Response {
         } else {
             p.text_muted
         };
-        // The grid glyph sits a little above centre so the chosen underline clears it.
+        // The chosen glyph sits a little above centre so its underline clears it; the others
+        // stay centred.
+        let lift = if on { space::XXS } else { 0.0 };
         let glyph = egui::Rect::from_center_size(
-            rect.center() - egui::vec2(0.0, space::XXS),
+            rect.center() - egui::vec2(0.0, lift),
             egui::Vec2::splat(size::LAYOUT_ICON),
         );
         icons::paint(painter, glyph, Icon::Grid(cells), fg);
@@ -2099,6 +2101,92 @@ pub(crate) mod tests {
                 names.contains(&want),
                 "{want:?} is still the accessible name"
             );
+        }
+    }
+
+    /// The grid cells the layout switch paints at `zoom`, one list per segment from left to
+    /// right, with each segment's rect.
+    fn switch_glyphs(st: &AppState, zoom: f32) -> Vec<(egui::Rect, Vec<egui::Rect>)> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.set_zoom_factor(zoom);
+        let mut track = egui::Rect::NOTHING;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 80.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            out.textures_delta.clear();
+            out = ctx.run_ui(input, |ui| {
+                ui.add_space(3.3);
+                ui.horizontal(|ui| {
+                    ui.add_space(5.7);
+                    let at = ui.cursor().min;
+                    let _ = layout_switch(ui, st);
+                    track = egui::Rect::from_min_size(at, egui::vec2(SWITCH_W, size::ICON_BUTTON));
+                });
+            });
+        }
+        out.textures_delta.clear();
+        let h = size::ICON_BUTTON - 2.0 * SWITCH_PAD;
+        (0..GRIDS.len())
+            .map(|i| {
+                let seg = egui::Rect::from_min_size(
+                    track.min + egui::vec2(SWITCH_PAD + i as f32 * (SEGMENT_W + SWITCH_GAP), SWITCH_PAD),
+                    egui::vec2(SEGMENT_W, h),
+                );
+                let cells = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Rect(r)
+                            if r.stroke.is_empty()
+                                && r.rect.width() < SEGMENT_W / 2.0
+                                && seg.contains(r.rect.center()) =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                (seg, cells)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_layout_glyphs_sit_on_whole_pixels_and_only_the_chosen_one_is_raised() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let chosen = GRIDS.iter().position(|&g| g == st.layout.grid).unwrap();
+        for zoom in [1.0, 1.25, 1.5] {
+            let segs = switch_glyphs(&st, zoom);
+            for (i, (seg, cells)) in segs.iter().enumerate() {
+                assert_eq!(cells.len(), usize::from(tiles_of(GRIDS[i])), "zoom {zoom}, segment {i}");
+                let whole = |v: f32| ((v * zoom) - (v * zoom).round()).abs() < 1e-3;
+                for c in cells {
+                    assert!(
+                        whole(c.min.x) && whole(c.min.y) && whole(c.max.x) && whole(c.max.y),
+                        "zoom {zoom}, segment {i}: cell {c:?} is not on whole pixels"
+                    );
+                    assert!(
+                        (c.size() - cells[0].size()).length() < 1e-3,
+                        "zoom {zoom}, segment {i}: cells differ in size {c:?} vs {:?}",
+                        cells[0]
+                    );
+                }
+                let glyph = cells.iter().fold(egui::Rect::NOTHING, |a, c| a.union(*c));
+                let lift = seg.center().y - glyph.center().y;
+                let want = if i == chosen { space::XXS } else { 0.0 };
+                assert!(
+                    (lift - want).abs() <= 0.5 / zoom + 1e-3,
+                    "zoom {zoom}, segment {i}: the glyph is lifted {lift}, want {want}"
+                );
+            }
         }
     }
 

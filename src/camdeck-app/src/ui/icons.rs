@@ -186,13 +186,24 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 9 => 3,
                 _ => 4,
             };
-            let gap = if cells == 4 { 1.0 } else { 1.5 };
-            let cell = (13.0 - gap * (cells as f32 - 1.0)) / cells as f32;
+            // Laid out in device pixels so every square has the same whole-pixel size and
+            // sharp edges, even 16 small ones at 125 % or 150 % scaling.
+            let ppp = painter.pixels_per_point();
+            let gap_pt = if cells == 4 { 1.0 } else { 1.5 };
+            let gap = (gap_pt * s * ppp).round().max(1.0);
+            let span = (13.0 * s * ppp).round();
+            let cell = ((span - gap * (cells as f32 - 1.0)) / cells as f32)
+                .floor()
+                .max(1.0);
+            let used = cell * cells as f32 + gap * (cells as f32 - 1.0);
+            let left = (rect.center().x * ppp - used / 2.0).round();
+            let top = (rect.center().y * ppp - used / 2.0).round();
             for r in 0..cells {
                 for c in 0..cells {
-                    let x = 1.5 + c as f32 * (cell + gap);
-                    let y = 1.5 + r as f32 * (cell + gap);
-                    painter.rect_filled(Rect::from_min_max(p(x, y), p(x + cell, y + cell)), s, fg);
+                    let x = left + c as f32 * (cell + gap);
+                    let y = top + r as f32 * (cell + gap);
+                    let px = Rect::from_min_size(Pos2::new(x, y), egui::vec2(cell, cell));
+                    painter.rect_filled(px / ppp, s, fg);
                 }
             }
         }
