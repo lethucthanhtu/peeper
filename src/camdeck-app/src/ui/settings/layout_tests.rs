@@ -11,6 +11,7 @@ use eframe::egui::{self, Rect};
 use super::*;
 use crate::i18n::Lang;
 use crate::ui::detect_overlay::Status;
+use crate::ui::shortcut_settings::ShortcutPanel;
 use crate::ui::theme::ThemeMode;
 
 /// The narrowest Settings dialog: `min_size(540.0, 400.0)` in `ui::dialog`.
@@ -18,7 +19,7 @@ const MIN_W: f32 = 540.0;
 /// The default Settings dialog: `default_size(720.0, 540.0)` in `ui::dialog`.
 const DEFAULT_W: f32 = 720.0;
 /// Tall enough that the scroll area never clips vertically: only the width is under test.
-const TALL: f32 = 1800.0;
+const TALL: f32 = 3200.0;
 /// The inner margin of a settings card, see [`theme::settings_group`].
 const CARD_MARGIN: f32 = 14.0;
 /// Rounding slack for text measured in float pixels.
@@ -80,6 +81,18 @@ fn setup(status: Status) -> Setup {
 
 /// Renders the Settings body (rail and pane) at `width` and returns what it painted.
 fn render(s: &Setup, section: SettingsSection, width: f32, lang: Lang, mode: ThemeMode) -> Frame {
+    render_with(s, section, width, lang, mode, ShortcutPanel::default())
+}
+
+/// [`render`] with the Shortcuts page already in a given state (capturing, reserved, conflict).
+fn render_with(
+    s: &Setup,
+    section: SettingsSection,
+    width: f32,
+    lang: Lang,
+    mode: ThemeMode,
+    shortcuts: ShortcutPanel,
+) -> Frame {
     crate::i18n::set_lang(lang);
     let tokio = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -114,6 +127,7 @@ fn render(s: &Setup, section: SettingsSection, width: f32, lang: Lang, mode: The
         // Short folders: a text field scrolls a long path by design, so it is not a defect.
         input: r"E:\Snaps".to_owned(),
         loaded: true,
+        shortcuts,
         record: RecordDirField {
             input: r"E:\Rec".to_owned(),
             loaded: true,
@@ -272,4 +286,71 @@ fn the_other_sections_fit_the_narrowest_dialog() {
     ] {
         check(sec, Status::Off);
     }
+}
+
+/// The pending states of the Shortcuts page, built fresh because a panel is consumed per render.
+fn shortcut_states() -> Vec<(&'static str, ShortcutPanel)> {
+    use crate::actions::{ActionId, Chord};
+    use eframe::egui::Key as K;
+    vec![
+        ("capturing", ShortcutPanel::waiting_for(ActionId::Record)),
+        (
+            "reserved",
+            ShortcutPanel::reserved(ActionId::Record, Chord::key(K::Enter)),
+        ),
+        (
+            "conflict",
+            ShortcutPanel::conflicting(ActionId::Record, Chord::key(K::S), ActionId::Snapshot),
+        ),
+        ("reset all", ShortcutPanel::asking_reset_all()),
+    ]
+}
+
+/// Every pending state of the Shortcuts page at the narrowest dialog, in both languages and
+/// themes: the dashed "Press a key" cell, a reserved key, a conflict with its two buttons and the
+/// reset-all question. A rebound action also shows its Reset button.
+#[test]
+fn the_shortcuts_page_fits_while_capturing_and_while_asking() {
+    use crate::actions::{ActionId, Chord, Keymap};
+    use eframe::egui::Key as K;
+
+    let _restore = RestoreLang;
+    let mut s = setup(Status::Off);
+    let mut map = Keymap::default();
+    map.bind(ActionId::Record, Chord::ctrl(K::R));
+    s.state.settings.shortcuts = map.to_config();
+    let mut all = Vec::new();
+    for n in 0..shortcut_states().len() {
+        for lang in [Lang::Vi, Lang::En] {
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                for width in [MIN_W, DEFAULT_W] {
+                    let (name, panel) = shortcut_states().remove(n);
+                    let f = render_with(&s, SettingsSection::Shortcuts, width, lang, mode, panel);
+                    let want = match name {
+                        "conflict" => crate::i18n::shortcut_use_here("S"),
+                        "reset all" => crate::i18n::t(Key::ShortcutResetAllAsk).to_owned(),
+                        _ => crate::i18n::t(Key::ShortcutPressKey).to_owned(),
+                    };
+                    assert!(
+                        f.texts.iter().any(|t| t.s.contains(&want)),
+                        "[{name} {lang:?} {width}] {want:?} was not painted in {:?}",
+                        f.texts.iter().map(|t| t.s.as_str()).collect::<Vec<_>>()
+                    );
+                    for d in defects(&f, width) {
+                        all.push(format!("[{name} {lang:?} {mode:?} {width}] {d}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        all.is_empty(),
+        "{} defects:
+{}",
+        all.len(),
+        all.join(
+            "
+"
+        )
+    );
 }

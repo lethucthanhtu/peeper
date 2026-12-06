@@ -57,7 +57,7 @@ only. Use them only on surfaces that are dark in both themes, such as tiles and 
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `accent` | `#5B9BFF` | `#1A5FCC` | Accent text, focus ring, links, c‍ursor |
+| `accent` | `#5B9BFF` | `#1A5FCC` | Accent text, focus ring, links, cursor |
 | `accent_fill` | `#2868D6` | `#2060CE` | Primary button fill, text selection |
 | `accent_fill_hover` | `#215CC4` | `#1850B4` | Primary button hover |
 | `accent_soft` | `#263245` | `#E4ECF9` | Selected row, Ghost hover |
@@ -191,7 +191,7 @@ Title bar caption buttons are 46 px wide (`titlebar::CAPTION_BTN_W`). The resize
 | Selected tile | 3 px `accent` | Tile outline |
 | Status strip | 4 px left | Warning and error toasts |
 | Icon | 1.5 × scale (min 1.25) | All vector icons |
-| Text c‍ursor | 2 px `accent` | Text fields |
+| Text cursor | 2 px `accent` | Text fields |
 
 ### 2.10 Elevation
 
@@ -390,6 +390,11 @@ Semibold 600 `BODY` label.
   - The knob animates over 0.12 s.
   - AccessKit Role::Switch.
 - Rows inside a card are separated by `settings_divider` (a 1 px `border` line).
+- A control that appears only sometimes (the Reset button of a changed shortcut) keeps its slot
+  when hidden, so the controls beside it do not move.
+- A group action that discards data (Reset all shortcuts) asks in place, never in a modal: the
+  question (`BODY_SM`, polite live region), then Cancel and a Primary Confirm. Cancel is first in
+  Tab order and holds the focus, so Enter is the safe answer. Esc answers Cancel.
 - Chips: 28 high, `PILL` radius.
 - Status chips have a 10×5 margin.
 - Error notices: radius 10, padding 12×10, a `*_bg` fill, a status-colour border, a 16 px glyph
@@ -409,31 +414,57 @@ Semibold 600 `BODY` label.
 | Group related rows in one card with dividers | Float rows on the panel with no card |
 | Use a toggle for on/off, and a segmented control for 2–4 choices | Use a checkbox for a live on/off setting |
 
-### 3.8 Gamepad and shortcut remap rows (`ui/pad_settings.rs`)
+### 3.8 Gamepad and shortcut remap rows (`ui/pad_settings.rs`, `ui/shortcut_settings.rs`)
 
-- **Keycap reference grid**:
-  - `kbd_cap`: `CAPTION` mono text, 22 high, 14 px padding, minimum width 68, radius `MD`,
-    `bg_active` fill, 1 px `border`.
-  - Each cap is followed by a `BODY_SM` `text_muted` description.
-  - The grid has two columns when the width is at least 360, otherwise one.
-- **Press to bind** (the collapsible "Buttons" section): a 2-column grid. The left column is the
+- **Keycap** (`kbd_cap`): `CAPTION` mono text, 22 high, 14 px padding, minimum width 68 in the
+  reference grid and 28 in a shortcut row, radius `MD`, `bg_active` fill, 1 px `border`. It is
+  display only: the Change button beside it is the control.
+  - The reference grid pairs each cap with a `BODY_SM` `text_muted` description. It has two
+    columns when the width is at least 360, otherwise one.
+  - A shortcut row shows one cap per binding, or "Not set" in `text_faint` when there is none.
+  - A cap reads as text, so an action's keys are spoken in words ("Control plus Shift plus Up
+    arrow") in the Change button's accessible name, not as symbols.
+- **Shortcut row** (Settings > Shortcuts): the action name (and a `BODY_SM` hint for a held key)
+  on the left, then keycaps, Reset (Ghost, only when changed) and Change (Secondary).
+  - Widgets are made left to right, Reset then Change, so Tab matches the picture. Reset keeps
+    its width when hidden. Both sit under a stable id per action, so focus survives Reset
+    appearing.
+  - Change reads "Change: {action} ({keys})" to a screen reader, Reset "{Reset}: {action}".
+- **Capture state** (Shortcuts): clicking Change swaps the keycaps for a **capture cell** in the
+  row, and the button reads Cancel.
+  - The cell is `accent_soft` with a 1.5 px dashed `accent` outline, radius `MD`, and the words
+    "Press a key..." in `BODY_SM`: the state shows by shape and text, not by colour alone.
+  - Under the row, a `CAPTION` `text_muted` prompt names the action (polite live region). A
+    refused key adds a `warning` line saying why (polite), and the capture goes on.
+  - Esc cancels the capture and never closes the dialog. Tab and Shift+Tab also end it and then
+    move the focus as usual. Focus returns to that action's Change button.
+- **Conflict row** (Shortcuts): a key already used by another action does not bind. Under the row:
+  - A 16 px Warning glyph and a `CAPTION` note in `warning`: "Conflict: {key} is used by "{other}".",
+    then in `text_muted` what happens: ""{other}" will become Not set." (or "will lose {key}."
+    when it has another key).
+    The two lines are one assertive live region, so the consequence is read with the conflict.
+  - Primary "Use {key} here" (focused first) and Secondary Cancel.
+  - Esc means Cancel and never closes the dialog. After either answer, focus returns to that
+    action's Change button.
+  - Never blocks with a modal.
+- **Press to bind** (the gamepad "Buttons" section): a 2-column grid. The left column is the
   action label. The right column is a `selectable_label` showing the bound button glyph, with
   a focus ring.
   - Click it to start capture. The cell turns selected and reads "press a button"
     (`PadPressButton`).
   - Click it again to cancel.
-- **Conflict state.** No conflict UI ships. Binding a button that is already in use **swaps**
-  the two actions (`Bindings::bind`), so no button ever has two actions. Any future conflict
-  message must:
-  - Pair the `warning` colour with the Warning glyph and a word.
-  - Name the action that loses the button.
-  - Never block with a modal.
+- **Gamepad conflict.** No conflict UI ships there. Binding a button that is already in use
+  **swaps** the two actions (`Bindings::bind`), so no button ever has two actions (inconsistency
+  19).
+- Leaving the Shortcuts page, or closing the dialog, forgets a pending capture, conflict or
+  reset question.
 
 | Do | Don't |
 |---|---|
-| Show the listening state in the cell itself, with selected fill and text | Open a modal to capture a button |
-| Show bindings as keycaps (`kbd_cap`) | Show raw button IDs |
-| Let a second click or Esc cancel the capture | Leave capture stuck with no way out |
+| Show the listening state in the row itself, with a cell and words | Open a modal to capture a key |
+| Show bindings as keycaps (`kbd_cap`) | Show raw key IDs |
+| Let Esc, a second click or Tab leave the capture | Leave capture stuck with no way out |
+| Pair the warning colour with the glyph and a word, and say what the other action becomes | Say only that the key is taken |
 
 ### 3.9 Dialogs and popups (`ui/modal.rs`)
 
@@ -483,11 +514,16 @@ Semibold 600 `BODY` label.
 - **Tab order** matches the visual order. Create widgets left to right and top to bottom. Never
   reorder Tab with `focus` tricks.
 - **Keys:**
-  - Esc closes the top popup, menu, toast or dialog.
+  - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key
+    capture, a shortcut conflict, the reset-all question) takes the Esc first and cancels
+    itself; the dialog stays open.
+  - A key capture takes every key but Tab (and Esc) as input. Tab and Shift+Tab end it and move
+    the focus.
   - Enter runs the dialog Primary (`dialog_enter`).
   - Segmented controls and the grid move with Tab today. Arrow keys are not wired
     (inconsistency 22).
-  - Focus returns to the opener when a popup closes.
+  - Focus returns to the opener when a popup closes, and to the Change button when a capture,
+    conflict or reset question ends.
 - **AccessKit.** Each widget sets a role, a name and a state:
 
 | Widget | Role | Name and state |
@@ -498,6 +534,9 @@ Semibold 600 `BODY` label.
 | Settings nav | Tab | Label, selected |
 | List rows | ListItem | Camera name, selected |
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
+| Shortcut Change / Reset | Button | "Change: {action} ({keys in words})", "Reset: {action}" |
+| Shortcut prompt, refused key, reset question | Label | Text, live region polite |
+| Shortcut conflict note | Label | Text with the consequence, live region assertive |
 
 - Hit targets are at least 28×28. The 26 px tile buttons are a known exception
   (inconsistency 8).
@@ -585,11 +624,13 @@ with itself. Each one says what the code does today. Nothing here has been chang
     it.
 18. **Font weight.** Blueprint §0.7 says only bold weights are used. The code uses Semibold 600
     for buttons and headings.
-19. **Remap conflict state.** The task brief and blueprint expect a press-to-bind conflict
-    state. The code has none, because binding swaps the two actions silently. The user gets no
-    message saying which action lost its button.
-20. **Remap cell style.** The press-to-bind cell is a plain egui `selectable_label`, not a
-    `kbd_cap`. The keycap reference grid and the binding list therefore look different.
+19. **Gamepad conflict state.** Keyboard shortcuts have a conflict row (3.8). Gamepad binding
+    still has none: binding swaps the two actions silently, so the user gets no message saying
+    which action lost its button.
+20. **Gamepad remap cell style.** The keyboard capture cell is a dashed accent cell that
+    replaces the keycaps. The gamepad press-to-bind cell is still a plain egui
+    `selectable_label`, not a `kbd_cap`, so the gamepad list and the keycap reference grid look
+    different from the shortcut rows.
 21. **Reduce motion.** Blueprint §7 says the app respects reduce motion. No code reads the OS
     setting, so the 0.12 s fades always run.
 22. **Arrow keys.** Blueprint §8 expects arrow keys inside segmented controls and the grid.

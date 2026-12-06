@@ -146,8 +146,11 @@ outer radius minus the inset.
   - Warnings and errors stay until dismissed and carry a 4 px strip.
 - **Settings:** 16 px radius cards, label on the left and control on the right, divided rows,
   40×22 toggles.
-- **Remap:** keycaps (`kbd_cap`) and press-to-bind cells. Binding swaps actions, so no button
-  ever has two.
+- **Remap:** keycaps (`kbd_cap`) are display only. A shortcut row swaps its keycaps for a dashed
+  accent capture cell ("Press a key...") while it listens. A key already in use opens an inline
+  conflict row: a warning glyph, colour and word, what the other action becomes, a Primary "Use
+  {key} here" and Cancel. Esc cancels it and never closes the dialog. Reset all asks in place.
+  Gamepad binding still swaps actions, so no button ever has two.
 - **Dialog:** one Primary, on the right in the sticky footer. Enter runs it and Esc closes the
   dialog.
 

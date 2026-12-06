@@ -235,6 +235,8 @@ impl SettingsState {
 
     pub fn request_focus(&mut self) {
         self.focus_first = true;
+        // A reopened dialog never waits for a key left over from the last visit.
+        self.shortcuts.clear();
     }
 }
 
@@ -361,6 +363,9 @@ pub fn show_body(
                                 });
                             }
                             ui.add_space(space::MD);
+                            if mem.section != SettingsSection::Shortcuts {
+                                mem.shortcuts.clear();
+                            }
                             match mem.section {
                                 SettingsSection::Appearance => {
                                     appearance_section(ui, state, &mut msgs);

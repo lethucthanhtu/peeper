@@ -480,8 +480,26 @@ define_keys! {
     ShortcutUnbound,
     ShortcutReserved,
     ShortcutUsedBy,
-    ShortcutReplace,
     ShortcutHoldHint,
+    ShortcutPressKey,
+    ShortcutUseHere,
+    ShortcutConflictUnset,
+    ShortcutConflictLose,
+    ShortcutResetAllAsk,
+    ShortcutKeyCtrl,
+    ShortcutKeyShift,
+    ShortcutKeyAlt,
+    ShortcutKeyJoin,
+    ShortcutKeyUp,
+    ShortcutKeyDown,
+    ShortcutKeyLeft,
+    ShortcutKeyRight,
+    ShortcutKeyComma,
+    ShortcutKeyPeriod,
+    ShortcutKeyMinus,
+    ShortcutKeyPlus,
+    ShortcutKeyEquals,
+    ShortcutKeySpace,
     ActFullscreen,
     ActFocusNext,
     ActFocusPrev,
@@ -2880,6 +2898,28 @@ pub fn shortcut_used_by(key: &str, action: &str) -> String {
         "{action}",
         action,
     )
+}
+
+/// "Use {key} here": the button that takes a chord from another action.
+pub fn shortcut_use_here(key: &str) -> String {
+    fmt1(current(), Key::ShortcutUseHere, "{key}", key)
+}
+
+/// What the other action loses when its chord is taken: "will become Not set" when that was its
+/// only key, else "will lose {key}".
+pub fn shortcut_conflict_hint(action: &str, key: &str, last_key: bool) -> String {
+    if last_key {
+        fmt1(current(), Key::ShortcutConflictUnset, "{action}", action)
+    } else {
+        fmt2(
+            current(),
+            Key::ShortcutConflictLose,
+            "{action}",
+            action,
+            "{key}",
+            key,
+        )
+    }
 }
 
 #[cfg(test)]

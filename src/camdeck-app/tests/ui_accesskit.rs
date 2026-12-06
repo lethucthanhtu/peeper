@@ -14,7 +14,7 @@ use camdeck_app::i18n::{self, Key, Lang};
 use camdeck_app::preset_schedule::ScheduleEditorState;
 use camdeck_app::state::{AppState, Msg, PtzCmd, update};
 use camdeck_app::ui::detection_area::AreaOffer;
-use camdeck_app::ui::modal::PopupManager;
+use camdeck_app::ui::modal::{self, ModalSpec, PopupManager};
 use camdeck_app::ui::settings::{SettingsSection, SettingsState};
 use camdeck_app::ui::theme::{self, ThemeMode};
 use camdeck_app::ui::{DialogContext, TileSource};
@@ -27,7 +27,7 @@ use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::{InMemorySecretStore, SecretStore};
 use camdeck_core::traits::Preset;
 use camdeck_media::path::TileView;
-use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::accesskit::{Live, Role, Toggled};
 use eframe::egui::{self, Key as EguiKey};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -550,88 +550,211 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
 }
 
-/// Settings > Shortcuts by screen reader and keyboard: press-to-bind, a reserved key, the inline
-/// "used by" conflict with Cancel and Replace, then reset one and reset all.
-#[test]
-fn shortcuts_bind_and_resolve_a_conflict_via_accesskit() {
-    let _restore = setup_english_dark();
-    let home = tempfile::tempdir().expect("tempdir");
-    let data_dir = test_data_dir(home.path());
-    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
-    let tokio_rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
-    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
-    let login_steps = Arc::new(Mutex::new(HashMap::new()));
-    let bridges_root = home.path().join("bridges");
+/// What the Settings dialog needs that outlives a harness.
+struct Env {
+    _home: tempfile::TempDir,
+    data_dir: DataDir,
+    bridges_root: PathBuf,
+    tokio_rt: tokio::runtime::Runtime,
+    store: Arc<dyn SecretStore>,
+    states: camdeck_app::ui::bridges::StateLookup,
+    login_steps: Arc<Mutex<HashMap<String, camdeck_bridge::host::LoginStep>>>,
+}
 
-    struct Hs {
-        state: AppState,
-        mem: SettingsState,
+impl Env {
+    // A helper outside a `#[test]` fn: a failed setup should stop the test with its cause.
+    #[allow(clippy::expect_used)]
+    fn new() -> Env {
+        let home = tempfile::tempdir().expect("tempdir");
+        Env {
+            data_dir: test_data_dir(home.path()),
+            bridges_root: home.path().join("bridges"),
+            _home: home,
+            tokio_rt: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime"),
+            store: Arc::new(InMemorySecretStore::new()),
+            states: Arc::new(|_| None),
+            login_steps: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
+
+    fn dialogs(&self) -> DialogContext<'_> {
+        DialogContext {
+            data_dir: &self.data_dir,
+            store: &self.store,
+            discovery: None,
+            runtime_handle: self.tokio_rt.handle(),
+            bridges_root: &self.bridges_root,
+            bridge_states: &self.states,
+            login_steps: &self.login_steps,
+        }
+    }
+}
+
+/// The Settings body (rail and Shortcuts page) or, with `chrome`, the whole dialog window.
+struct ShortcutsHs {
+    state: AppState,
+    mem: SettingsState,
+    popups: PopupManager,
+    /// The dialog is open (only used with the window chrome).
+    open: bool,
+}
+
+/// Settings > Shortcuts inside the real dialog window (`modal::show_window`), so the dialog's own
+/// Esc-to-close check runs after the page, as it does in the app.
+fn shortcuts_dialog(env: &Env) -> Harness<'_, ShortcutsHs> {
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Shortcuts;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 600.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut ShortcutsHs| {
+                if !hs.open {
+                    return;
+                }
+                let dialogs = env.dialogs();
+                let spec = ModalSpec::new(
+                    egui::Id::unique(("camdeck.dialog", "settings")),
+                    "settings",
+                    "Settings",
+                )
+                .widths(540.0, 940.0)
+                .default_size(720.0, 560.0)
+                .min_size(540.0, 400.0)
+                .resizable(true)
+                .body_padding(false)
+                .show_footer(false);
+                let ShortcutsHs {
+                    state,
+                    mem,
+                    popups,
+                    open,
+                } = hs;
+                let out = modal::show_window(
+                    ui.ctx(),
+                    popups,
+                    spec,
+                    mem,
+                    |ui, mem| camdeck_app::ui::settings::show_body(ui, state, &dialogs, mem),
+                    |_ui, _mem, msgs| msgs,
+                );
+                for msg in out.value.unwrap_or_default() {
+                    let _ = update(state, msg);
+                }
+                if out.closed {
+                    *open = false;
+                }
+            },
+            ShortcutsHs {
+                state,
+                mem,
+                popups,
+                open: true,
+            },
+        );
+    harness.run();
+    harness
+}
+
+/// The Settings body alone, opened on the Shortcuts page.
+fn shortcuts_page(env: &Env) -> Harness<'_, ShortcutsHs> {
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Shortcuts;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(720.0, 560.0))
         .allow_missing_glyphs()
         .with_context_setup(install_app_look)
         .build_ui_state(
-            |ui, hs: &mut Hs| {
-                let dialogs = DialogContext {
-                    data_dir: &data_dir,
-                    store: &store,
-                    discovery: None,
-                    runtime_handle: tokio_rt.handle(),
-                    bridges_root: &bridges_root,
-                    bridge_states: &states,
-                    login_steps: &login_steps,
-                };
+            |ui, hs: &mut ShortcutsHs| {
+                let dialogs = env.dialogs();
                 let msgs =
                     camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
                 for msg in msgs {
                     let _ = update(&mut hs.state, msg);
                 }
             },
-            Hs {
+            ShortcutsHs {
                 state,
-                mem: SettingsState::default(),
+                mem,
+                popups: PopupManager::default(),
+                open: true,
             },
         );
     harness.run();
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsShortcuts))
-        .click();
-    harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Shortcuts);
-    let saved = |h: &Harness<'_, Hs>, id: &str| {
-        h.state().state.settings.shortcuts.bindings.get(id).cloned()
-    };
+}
+
+/// The accessible name of an action's Change button, as the page builds it.
+fn change_name(action: Key, keys: &str) -> String {
+    format!(
+        "{}: {} ({keys})",
+        i18n::t(Key::ShortcutChange),
+        i18n::t(action)
+    )
+}
+
+/// The same button while its action waits for a key: it reads Cancel.
+fn cancel_name(action: Key, keys: &str) -> String {
+    format!("{}: {} ({keys})", i18n::t(Key::Cancel), i18n::t(action))
+}
+
+fn saved_chords(h: &Harness<'_, ShortcutsHs>, id: &str) -> Option<Vec<String>> {
+    h.state().state.settings.shortcuts.bindings.get(id).cloned()
+}
+
+/// Whether the button with this name holds the keyboard focus.
+fn button_has_focus(h: &Harness<'_, ShortcutsHs>, name: &str) -> bool {
+    h.get_by_role_and_label(Role::Button, name).is_focused()
+}
+
+/// Settings > Shortcuts by screen reader and keyboard: press-to-bind, a reserved key, the inline
+/// conflict with Use here and Cancel, then reset one and reset all (asked first).
+#[test]
+fn shortcuts_bind_and_resolve_a_conflict_via_accesskit() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = shortcuts_page(&env);
     let record = i18n::t(Key::ActRecord);
     let snapshot = i18n::t(Key::ActSnapshot);
-    let change =
-        |name: &str, keys: &str| format!("{}: {name} ({keys})", i18n::t(Key::ShortcutChange));
 
-    // 1. Change Record, press Ctrl+R: bound and saved.
+    // 1. Change Record: the keycaps give way to the "Press a key" cell; Ctrl+R binds and saves.
     harness
-        .get_by_role_and_label(Role::Button, &change(record, "R"))
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "R"))
         .click_accesskit();
     harness.run();
     let _ = harness.get_by_label(&i18n::shortcut_press(record));
+    let _ = harness.get_by_label(i18n::t(Key::ShortcutPressKey));
+    let _ = harness.get_by_role_and_label(Role::Button, &cancel_name(Key::ActRecord, "R"));
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
     harness.run();
     assert_eq!(
-        saved(&harness, "camera.record"),
+        saved_chords(&harness, "camera.record"),
         Some(vec!["Ctrl+R".to_string()])
     );
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::ShortcutPressKey))
+            .is_none()
+    );
 
-    // 2. A reserved key is refused and the capture goes on; Esc cancels it.
+    // 2. A reserved key is refused and the capture goes on; Esc cancels it and the focus comes
+    // back to Change.
     harness
-        .get_by_role_and_label(Role::Button, &change(record, "Ctrl+R"))
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "Control plus R"))
         .click_accesskit();
     harness.run();
-    harness.key_press(egui::Key::Tab);
+    harness.key_press(egui::Key::Enter);
     harness.run();
-    let _ = harness.get_by_label(&i18n::shortcut_reserved("Tab"));
+    let _ = harness.get_by_label(&i18n::shortcut_reserved("Enter"));
+    let _ = harness.get_by_label(i18n::t(Key::ShortcutPressKey));
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(
@@ -639,49 +762,73 @@ fn shortcuts_bind_and_resolve_a_conflict_via_accesskit() {
             .query_by_label(&i18n::shortcut_press(record))
             .is_none()
     );
+    assert!(button_has_focus(
+        &harness,
+        &change_name(Key::ActRecord, "Control plus R")
+    ));
     assert_eq!(
-        saved(&harness, "camera.record"),
+        saved_chords(&harness, "camera.record"),
         Some(vec!["Ctrl+R".to_string()])
     );
 
-    // 3. S belongs to Snapshot: the note names it; Cancel keeps both as they were.
-    let used_by = i18n::shortcut_used_by("S", snapshot);
+    // 3. S belongs to Snapshot: the note names it and what Snapshot will become; Cancel keeps
+    // both as they were and gives the focus back to Change.
+    let note = format!(
+        "{}\n{}",
+        i18n::shortcut_used_by("S", snapshot),
+        i18n::shortcut_conflict_hint(snapshot, "S", true)
+    );
     harness
-        .get_by_role_and_label(Role::Button, &change(record, "Ctrl+R"))
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "Control plus R"))
         .click_accesskit();
     harness.run();
     harness.key_press(egui::Key::S);
     harness.run();
-    let _ = harness.get_by_label(&used_by);
+    let _ = harness.get_by_label(&note);
     harness
         .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
         .click_accesskit();
     harness.run();
-    assert!(harness.query_by_label(&used_by).is_none());
-    assert_eq!(saved(&harness, "camera.snapshot"), None);
+    assert!(harness.query_by_label(&note).is_none());
+    assert_eq!(saved_chords(&harness, "camera.snapshot"), None);
+    assert!(button_has_focus(
+        &harness,
+        &change_name(Key::ActRecord, "Control plus R")
+    ));
 
-    // 4. Again, and Replace: Record takes S, Snapshot is left unbound.
+    // 4. Again, and "Use S here": Record takes S, Snapshot is left unbound, the focus is back.
     harness
-        .get_by_role_and_label(Role::Button, &change(record, "Ctrl+R"))
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "Control plus R"))
         .click_accesskit();
     harness.run();
     harness.key_press(egui::Key::S);
     harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &i18n::shortcut_use_here("S"))
+            .is_focused(),
+        "a conflict puts the focus on its first button"
+    );
     harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutReplace))
+        .get_by_role_and_label(Role::Button, &i18n::shortcut_use_here("S"))
         .click_accesskit();
     harness.run();
     assert_eq!(
-        saved(&harness, "camera.record"),
+        saved_chords(&harness, "camera.record"),
         Some(vec!["S".to_string()])
     );
-    assert_eq!(saved(&harness, "camera.snapshot"), Some(Vec::new()));
+    assert_eq!(saved_chords(&harness, "camera.snapshot"), Some(Vec::new()));
     let _ = harness.get_by_role_and_label(
         Role::Button,
-        &change(snapshot, i18n::t(Key::ShortcutUnbound)),
+        &change_name(Key::ActSnapshot, i18n::t(Key::ShortcutUnbound)),
     );
+    assert!(button_has_focus(
+        &harness,
+        &change_name(Key::ActRecord, "S")
+    ));
 
-    // 5. Reset Snapshot takes S back; Reset all clears every override.
+    // 5. Reset Snapshot takes S back; Reset all asks first, Cancel changes nothing, Confirm
+    // clears every override.
     harness
         .get_by_role_and_label(
             Role::Button,
@@ -689,13 +836,305 @@ fn shortcuts_bind_and_resolve_a_conflict_via_accesskit() {
         )
         .click_accesskit();
     harness.run();
-    assert_eq!(saved(&harness, "camera.snapshot"), None);
-    assert_eq!(saved(&harness, "camera.record"), Some(Vec::new()));
+    assert_eq!(saved_chords(&harness, "camera.snapshot"), None);
+    assert_eq!(saved_chords(&harness, "camera.record"), Some(Vec::new()));
     harness
         .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutResetAll))
         .click_accesskit();
     harness.run();
+    let _ = harness.get_by_label(i18n::t(Key::ShortcutResetAllAsk));
+    assert!(
+        !harness.state().state.settings.shortcuts.bindings.is_empty(),
+        "nothing is reset before Confirm"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click_accesskit();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::ShortcutResetAllAsk))
+            .is_none()
+    );
+    assert_eq!(saved_chords(&harness, "camera.record"), Some(Vec::new()));
+    assert!(button_has_focus(&harness, i18n::t(Key::ShortcutResetAll)));
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutResetAll))
+        .click_accesskit();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Confirm))
+        .click_accesskit();
+    harness.run();
     assert!(harness.state().state.settings.shortcuts.bindings.is_empty());
+    // Reset all is dimmed now, so the focus lands on the first row's Change button.
+    let focused = harness
+        .get_all_by_role(Role::Button)
+        .find(|b| b.is_focused())
+        .expect("a button holds the focus after Confirm");
+    let label = focused.accesskit_node().label().unwrap_or_default();
+    assert!(
+        label.starts_with(&format!(
+            "{}: {}",
+            i18n::t(Key::ShortcutChange),
+            i18n::t(Key::ActFullscreen)
+        )),
+        "unexpected focus: {label}"
+    );
+}
+
+/// The prompt, the reserved reason and the reset-all question are polite live regions; a
+/// conflict (it needs an answer) is assertive.
+#[test]
+fn shortcut_prompts_are_live_regions_and_the_conflict_is_assertive() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = shortcuts_page(&env);
+    let record = i18n::t(Key::ActRecord);
+    let live =
+        |h: &Harness<'_, ShortcutsHs>, label: &str| h.get_by_label(label).accesskit_node().live();
+
+    harness
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "R"))
+        .click_accesskit();
+    harness.run();
+    assert_eq!(live(&harness, &i18n::shortcut_press(record)), Live::Polite);
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(
+        live(&harness, &i18n::shortcut_reserved("Enter")),
+        Live::Polite
+    );
+    harness.key_press(egui::Key::S);
+    harness.run();
+    let note = format!(
+        "{}\n{}",
+        i18n::shortcut_used_by("S", i18n::t(Key::ActSnapshot)),
+        i18n::shortcut_conflict_hint(i18n::t(Key::ActSnapshot), "S", true)
+    );
+    assert_eq!(live(&harness, &note), Live::Assertive);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click_accesskit();
+    harness.run();
+    // Reset all is offered once something differs from the defaults.
+    harness
+        .state_mut()
+        .state
+        .settings
+        .shortcuts
+        .bindings
+        .insert("camera.record".to_owned(), vec!["Ctrl+R".to_owned()]);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutResetAll))
+        .click_accesskit();
+    harness.run();
+    assert_eq!(
+        live(&harness, i18n::t(Key::ShortcutResetAllAsk)),
+        Live::Polite
+    );
+}
+
+/// Esc answers a pending conflict with Cancel and must not close the Settings dialog; with
+/// nothing pending, the same Esc closes it. Checked through the dialog window itself.
+#[test]
+fn esc_cancels_a_conflict_and_the_question_without_closing_the_dialog() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = shortcuts_dialog(&env);
+    let open_conflict = |h: &mut Harness<'_, ShortcutsHs>| {
+        h.get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "R"))
+            .click_accesskit();
+        h.run();
+        h.key_press(egui::Key::S);
+        h.run();
+    };
+    let use_here = i18n::shortcut_use_here("S");
+
+    open_conflict(&mut harness);
+    let _ = harness.get_by_role_and_label(Role::Button, &use_here);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.state().open, "Esc on a conflict closed the dialog");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &use_here)
+            .is_none()
+    );
+    assert_eq!(
+        saved_chords(&harness, "camera.record"),
+        None,
+        "Esc binds nothing"
+    );
+    assert!(button_has_focus(
+        &harness,
+        &change_name(Key::ActRecord, "R")
+    ));
+
+    // The reset-all question is answered the same way.
+    harness
+        .state_mut()
+        .state
+        .settings
+        .shortcuts
+        .bindings
+        .insert("camera.record".to_owned(), vec!["Ctrl+R".to_owned()]);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::ShortcutResetAll))
+        .click_accesskit();
+    harness.run();
+    let _ = harness.get_by_label(i18n::t(Key::ShortcutResetAllAsk));
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc on the question closed the dialog"
+    );
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::ShortcutResetAllAsk))
+            .is_none()
+    );
+    assert_eq!(
+        saved_chords(&harness, "camera.record"),
+        Some(vec!["Ctrl+R".to_string()])
+    );
+
+    // A capture takes its Esc too: it stops waiting and the dialog stays.
+    harness
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "Control plus R"))
+        .click_accesskit();
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.state().open, "Esc on a capture closed the dialog");
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::ShortcutPressKey))
+            .is_none()
+    );
+
+    // With nothing pending, Esc closes the dialog as before.
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!harness.state().open, "a plain Esc closes the dialog");
+}
+
+/// Tab and Shift+Tab leave a capture and move the keyboard focus on, instead of being refused.
+#[test]
+fn tab_and_shift_tab_leave_a_capture_and_move_the_focus() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = shortcuts_page(&env);
+    let cancel = cancel_name(Key::ActRecord, "R");
+    for (modifiers, name) in [
+        (egui::Modifiers::NONE, "Tab"),
+        (egui::Modifiers::SHIFT, "Shift+Tab"),
+    ] {
+        harness
+            .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "R"))
+            .click_accesskit();
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, &cancel).focus();
+        harness.run();
+        harness.key_press_modifiers(modifiers, egui::Key::Tab);
+        harness.run();
+        assert!(
+            harness
+                .query_by_label(i18n::t(Key::ShortcutPressKey))
+                .is_none(),
+            "{name} ended the capture"
+        );
+        assert!(
+            harness
+                .query_by_label(&i18n::shortcut_reserved("Tab"))
+                .is_none(),
+            "{name} is no reserved key"
+        );
+        assert!(
+            !button_has_focus(&harness, &change_name(Key::ActRecord, "R")),
+            "{name} moved the focus off the button it was on"
+        );
+        assert_eq!(saved_chords(&harness, "camera.record"), None);
+    }
+}
+
+/// Tab reads a changed row as it looks, left to right: Reset, then Change.
+#[test]
+fn tab_visits_reset_before_change_in_a_changed_row() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = shortcuts_page(&env);
+    harness
+        .state_mut()
+        .state
+        .settings
+        .shortcuts
+        .bindings
+        .insert("camera.record".to_owned(), vec!["Ctrl+R".to_owned()]);
+    harness.run();
+    let reset = format!(
+        "{}: {}",
+        i18n::t(Key::ResetDefault),
+        i18n::t(Key::ActRecord)
+    );
+    let change = change_name(Key::ActRecord, "Control plus R");
+    harness.get_by_role_and_label(Role::Button, &reset).focus();
+    harness.run();
+    assert!(button_has_focus(&harness, &reset));
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert!(
+        button_has_focus(&harness, &change),
+        "Tab goes Reset, Change"
+    );
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    harness.run();
+    assert!(button_has_focus(&harness, &reset), "Shift+Tab goes back");
+}
+
+/// Leaving the page, or closing and reopening the dialog, forgets a half-finished capture.
+#[test]
+fn a_pending_capture_does_not_survive_leaving_the_page_or_closing_the_dialog() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = shortcuts_page(&env);
+    harness
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "R"))
+        .click_accesskit();
+    harness.run();
+    let _ = harness.get_by_label(i18n::t(Key::ShortcutPressKey));
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAppearance))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsShortcuts))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::ShortcutPressKey))
+            .is_none(),
+        "the capture came back after a visit to another page"
+    );
+
+    // Reopening the dialog starts clean even when it closed in the middle of a capture.
+    harness
+        .get_by_role_and_label(Role::Button, &change_name(Key::ActRecord, "R"))
+        .click_accesskit();
+    harness.run();
+    let _ = harness.get_by_label(i18n::t(Key::ShortcutPressKey));
+    harness.state_mut().mem.request_focus();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::ShortcutPressKey))
+            .is_none(),
+        "the capture survived a reopen"
+    );
 }
 
 /// The owner's report (2026-12-06): saving a preset area always kept the last two rows
