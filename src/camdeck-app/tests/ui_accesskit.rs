@@ -1990,7 +1990,11 @@ impl FakeFolderPicker {
 }
 
 impl camdeck_app::ui::folder_picker::FolderPicker for FakeFolderPicker {
-    fn pick(&self, _start: Option<&Path>) -> Option<PathBuf> {
+    fn pick(
+        &self,
+        _start: Option<&Path>,
+        _owner: Option<camdeck_app::ui::folder_picker::Owner>,
+    ) -> Option<PathBuf> {
         if let Ok(mut n) = self.asked.lock() {
             *n += 1;
         }
