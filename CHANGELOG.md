@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-06
+
 ### Added
 - Optional MCP over HTTP for Claude Code, VS Code and Cursor: a loopback-only address with a secret token, off by default, served by `peeper-mcp --http` (ADR-0047).
 - `N` opens or closes the notification panel. You can change the key in Settings > Shortcuts.
