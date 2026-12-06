@@ -112,11 +112,6 @@ impl Setup {
     }
 }
 
-/// Which block was copied last, so its button can say so. Kept in egui's temporary memory.
-fn copied_id() -> egui::Id {
-    egui::Id::unique("camdeck.settings.mcp.copied")
-}
-
 /// One caption, a code block and a Copy button.
 fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
     block_as(ui, index, caption, body, || {
@@ -182,32 +177,28 @@ fn block_as(
             );
         });
     ui.add_space(space::XS);
-    let was_copied = ui.data(|d| d.get_temp::<usize>(copied_id())) == Some(index);
-    let label = i18n::t(if was_copied {
-        Key::SettingsMcpCopied
-    } else {
-        Key::SettingsMcpCopy
-    });
-    if theme::icon_text_button(ui, theme::ButtonKind::Secondary, None, label, true, true).clicked()
-    {
-        if let Some(what) = copied() {
-            copy(ui.ctx(), what);
-            ui.data_mut(|d| d.insert_temp(copied_id(), index));
-            // The button label changes too, but a toast reaches a screen reader and shows after
-            // the pointer has left the button.
+    let ctx = ui.ctx().clone();
+    super::copy_button::show(ui, ("block", index), None, || match copied() {
+        Some(what) => {
+            copy(&ctx, what);
+            // The icon changes too, but a toast reaches a screen reader and shows after the
+            // pointer has left the button.
             super::toast::notify(
-                ui.ctx(),
+                &ctx,
                 super::toast::ToastKind::Success,
                 i18n::t(Key::SettingsMcpCopied),
             );
-        } else {
+            true
+        }
+        None => {
             super::toast::notify(
-                ui.ctx(),
+                &ctx,
                 super::toast::ToastKind::Error,
                 i18n::t(Key::McpHttpStatusNoToken),
             );
+            false
         }
-    }
+    });
 }
 
 /// The connect help: the program path and one setup per kind of client.
@@ -553,32 +544,28 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
                 );
             }
         }
-        if theme::icon_text_button(
-            ui,
-            theme::ButtonKind::Secondary,
-            None,
-            i18n::t(Key::McpHttpCopyToken),
-            true,
-            true,
-        )
-        .clicked()
-        {
+        let ctx = ui.ctx().clone();
+        super::copy_button::show(ui, "token", Some(i18n::t(Key::McpHttpCopyToken)), || {
             match mcp_http::stored_token(view.store.as_ref()) {
                 Ok(token) => {
-                    copy(ui.ctx(), Copied::Secret(token));
+                    copy(&ctx, Copied::Secret(token));
                     super::toast::notify(
-                        ui.ctx(),
+                        &ctx,
                         super::toast::ToastKind::Success,
                         i18n::t(Key::SettingsMcpCopied),
                     );
+                    true
                 }
-                Err(_) => super::toast::notify(
-                    ui.ctx(),
-                    super::toast::ToastKind::Error,
-                    i18n::t(Key::McpHttpStatusNoToken),
-                ),
+                Err(_) => {
+                    super::toast::notify(
+                        &ctx,
+                        super::toast::ToastKind::Error,
+                        i18n::t(Key::McpHttpStatusNoToken),
+                    );
+                    false
+                }
             }
-        }
+        });
         if theme::icon_text_button(
             ui,
             theme::ButtonKind::Danger,

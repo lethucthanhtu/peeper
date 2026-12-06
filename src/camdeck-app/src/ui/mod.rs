@@ -8,6 +8,7 @@ pub mod add_camera;
 pub mod audio;
 pub mod bridges;
 pub mod clip_export;
+pub mod copy_button;
 pub mod detect_overlay;
 pub mod detection_area;
 pub mod device_sheet;

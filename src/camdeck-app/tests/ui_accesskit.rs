@@ -1606,6 +1606,159 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     );
 }
 
+// ---- w4-settings: copy button and regenerate confirm ----
+
+/// Moves the harness clock to `seconds` after `start` and runs one frame.
+fn advance_clock(harness: &mut Harness<'_, CopyState>, start: f64, seconds: f64) {
+    harness.input_mut().time = Some(start + seconds);
+    harness.step();
+}
+
+struct CopyState {
+    /// What the next click reports: did the copy work.
+    works: bool,
+    clicks: u32,
+}
+
+#[test]
+fn copy_button_says_copied_for_two_seconds_then_goes_back() {
+    use camdeck_app::ui::copy_button;
+
+    let _restore = setup_english_dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(200.0, 80.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, s: &mut CopyState| {
+                let works = s.works;
+                let clicks = &mut s.clicks;
+                copy_button::show(ui, "one", None, || {
+                    *clicks += 1;
+                    works
+                });
+            },
+            CopyState {
+                works: true,
+                clicks: 0,
+            },
+        );
+    harness.run();
+    let copy = i18n::t(Key::SettingsMcpCopy);
+    let copied = i18n::t(Key::SettingsMcpCopied);
+    let start = harness.ctx.input(|i| i.time);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, copied)
+            .is_none()
+    );
+
+    harness.get_by_role_and_label(Role::Button, copy).click();
+    // `step` runs one frame per queued event; the last one is the release, which is the click.
+    harness.step();
+    let now = harness.ctx.input(|i| i.time);
+    harness.run();
+    assert_eq!(harness.state().clicks, 1);
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, copy)
+            .is_none()
+    );
+    let delay = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(
+        delay > std::time::Duration::ZERO && delay <= std::time::Duration::from_secs(2),
+        "the revert is scheduled, not left to the next input: {delay:?}"
+    );
+
+    advance_clock(&mut harness, now, 1.5);
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    advance_clock(&mut harness, now, 2.5);
+    let _ = harness.get_by_role_and_label(Role::Button, copy);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, copied)
+            .is_none()
+    );
+    assert!(harness.ctx.input(|i| i.time) > start + 2.0);
+
+    // A second click starts the window again.
+    harness.get_by_role_and_label(Role::Button, copy).click();
+    harness.step();
+    let again = harness.ctx.input(|i| i.time);
+    harness.run();
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    advance_clock(&mut harness, again, 1.9);
+    let _ = harness.get_by_role_and_label(Role::Button, copied);
+    advance_clock(&mut harness, again, 2.1);
+    let _ = harness.get_by_role_and_label(Role::Button, copy);
+}
+
+#[test]
+fn copy_button_keeps_its_name_and_stays_idle_when_the_copy_fails() {
+    use camdeck_app::ui::copy_button;
+
+    let _restore = setup_english_dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(200.0, 80.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, s: &mut CopyState| {
+                let works = s.works;
+                let clicks = &mut s.clicks;
+                copy_button::show(ui, "named", Some("Copy token"), || {
+                    *clicks += 1;
+                    works
+                });
+            },
+            CopyState {
+                works: false,
+                clicks: 0,
+            },
+        );
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Copy token")
+        .click();
+    harness.run();
+    assert_eq!(harness.state().clicks, 1);
+    let _ = harness.get_by_role_and_label(Role::Button, "Copy token");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopied))
+            .is_none(),
+        "a copy that failed does not claim success"
+    );
+
+    harness.state_mut().works = true;
+    harness
+        .get_by_role_and_label(Role::Button, "Copy token")
+        .click();
+    harness.run();
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopied));
+}
+
+#[test]
+fn the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup() {
+    use camdeck_app::ui::mcp_connect::{self, Setup};
+
+    let _restore = setup_english_dark();
+    let setup = Setup::new(r"C:\Peeper\peeper-mcp.exe".to_owned(), None);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| mcp_connect::panel(ui, &setup));
+    harness.run();
+    let copy = i18n::t(Key::SettingsMcpCopy);
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, copy)
+            .count(),
+        4,
+        "the program and each of the three setups"
+    );
+}
+
 // ---- w4-settings: storage folder picker ----
 
 /// A folder dialog that answers at once with a fixed result and remembers that it was asked.

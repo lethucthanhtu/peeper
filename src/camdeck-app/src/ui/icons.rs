@@ -133,6 +133,8 @@ pub enum Icon {
     Disk,
     /// Plug: the MCP (AI agent connection) settings section.
     Plug,
+    /// Two overlapping sheets: the Copy button.
+    Copy,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -852,6 +854,22 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 (11.5, 5.0),
             ]);
             line(&[(8.0, 11.0), (8.0, 14.5)]);
+        }
+        Icon::Copy => {
+            // The sheet behind (an L along its top and left), then the sheet in front.
+            line(&[
+                (10.5, 4.0),
+                (10.5, 2.5),
+                (2.5, 2.5),
+                (2.5, 10.5),
+                (4.0, 10.5),
+            ]);
+            painter.rect_stroke(
+                Rect::from_min_max(p(5.5, 5.5), p(13.5, 13.5)),
+                1.5 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
         }
     }
 }

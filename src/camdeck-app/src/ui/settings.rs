@@ -1803,12 +1803,8 @@ mod tests {
                     .any(|(t, _)| t.starts_with("transport: stdio")),
                 "the generic setup is on screen"
             );
-            let copies = on
-                .texts
-                .iter()
-                .filter(|(t, _)| t == i18n::t(Key::SettingsMcpCopy))
-                .count();
-            assert_eq!(copies, 4, "the program and each setup have a copy button");
+            // The copy buttons are icon-only; their names are checked through AccessKit in
+            // `the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup`.
         }
     }
 
