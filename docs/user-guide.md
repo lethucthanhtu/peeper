@@ -28,6 +28,7 @@ switch to English under [Settings](#settings).
 - [Gamepad](#gamepad)
 - [Local detection](#local-detection)
 - [Eco mode](#eco-mode)
+- [Tray icon](#tray-icon)
 - [AI agents (MCP)](#ai-agents-mcp)
 - [Phone apps (preview)](#phone-apps-preview)
 - [Settings](#settings)
@@ -443,6 +444,31 @@ EZVIZ and Imou cameras can be edited. A LAN camera can only show its area ("This
 lets Peeper read its area."), unless the same camera is also in a signed-in EZVIZ or Imou
 account; Peeper then edits it through that account.
 
+The editor always fits the whole grid in its window; make the window larger for bigger cells.
+You can also work it from the keyboard: Tab to the picture, the arrow keys move between cells,
+`Space` marks or unmarks a cell and `A` marks all.
+
+### Preset areas
+
+A PTZ camera sees a different scene at each preset, so you can draw one area per preset. At
+the top of the editor, **Area for** picks **Camera (all views)** (the camera's own area, as
+above) or one of the camera's presets by name.
+
+- A preset area is kept in Peeper, not in the camera: [local detection](#local-detection)
+  only looks at these cells while the camera is at that preset. **Save** shows **Saved for
+  this preset.**
+- **Move to preset** turns the camera to the preset so the grid matches the picture.
+- A preset that has no area yet opens with every cell marked. Use **Clear** and mark only
+  what you want watched. With no cells marked, local detection ignores that preset (**No
+  cells marked: local detection ignores this preset.**).
+- While auto-tracking is on the camera moves by itself, so preset areas are off and the
+  camera area is used.
+- **Also set the camera's own area** (off by default, per camera) makes the camera's own
+  alerts follow the preset too: after each move to a preset, Peeper writes that preset's area
+  into the camera. Writes are spaced at least 30 seconds apart per camera, wait until the
+  camera has stayed on the preset for a moment, and are skipped while tracking is on. If a
+  write fails, a notice says **Could not set the camera's area for this preset**.
+
 ## Device sheet
 
 Choose **Device** in the **More** menu to open the device sheet. It shows:
@@ -472,6 +498,10 @@ centre.
   click **Play back** to jump to the recording.
 - Click the rest of a card or **Playback** to jump directly to the recording around the event.
   Offline events offer **Reconnect**, and preset-schedule failures offer **Open schedule**.
+
+Errors, warnings and update news also show as notices in the corner of the window.
+Information notices fade after a few seconds; warnings and updates stay until you close them.
+A notice cut to two lines shows its full text when you point at it.
 
 Events include **Motion detected**, **Person detected**, **Vehicle detected**, **Pet
 detected**, **Face detected**, **Line crossing**, **Area intrusion**, **PIR alarm**, **Sound
@@ -533,6 +563,9 @@ computer; no video leaves it. It is off until you turn it on.
 Each box has its own colour per class, a label and the confidence, for example
 "Person 82%". Motion regions show **Motion** without a percentage. Boxes fade out a moment
 after the object is gone. Boxes show on the tile and in fullscreen.
+
+On a PTZ camera at a preset that has a [preset area](#preset-areas), detection only checks
+the marked cells of that area, and after a move it waits for the picture to settle first.
 
 Settings under **Local detection**:
 
@@ -610,6 +643,14 @@ Cloud alarms from EZVIZ and Imou are not affected, and Windows notifications kee
 If you keep Peeper on a second screen as a wall display, turn Eco mode off: a window you are
 not typing in counts as not in focus.
 
+## Tray icon
+
+Peeper shows an icon in the Windows notification area. Double-click it to show the window.
+Right-click it for **Open Peeper**, **Pause all alerts** (or **Resume all alerts**) and
+**Quit**. With **Close button keeps Peeper running in the tray** on, closing the window only
+hides it; use **Quit** to stop Peeper. If the icon cannot be created, closing the window quits
+as usual, so the window never disappears with no way back.
+
 ## AI agents (MCP)
 
 Peeper can let an AI app such as Claude Code, Claude Desktop or Cursor look at your cameras and,
@@ -646,6 +687,8 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | **Gamepad** | See [Gamepad](#gamepad). | |
 | **Local detection** | See [Local detection](#local-detection). | |
 | **Start-up and updates** | **Start Peeper when I sign in to Windows** | Off by default. Starts Peeper when you sign in. It shows what Windows really has, so it changes back if something else removed the entry. |
+| | **Start minimised to tray** | Off by default. When Windows starts Peeper, it opens hidden in the [tray](#tray-icon). |
+| | **Close button keeps Peeper running in the tray** | Off by default. Closing the window hides it instead of quitting, so detection, schedules and MCP keep running. |
 | | **Check for updates automatically** | On by default. Checks at start and every 6 hours. See [About and updates](#about-and-updates). |
 | | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |

@@ -41,6 +41,9 @@ crashing bridge never takes the app down.
 - **Quick controls and device sheet** on cameras that support them: privacy, tracking,
   alarm light, flip, siren, status LED, detection and night-vision settings, storage,
   firmware and restart.
+- **Detection areas**: edit the camera's own area, or draw one per PTZ preset for local
+  detection and, if you want, for the camera's own alerts.
+- **Tray icon**: Peeper can keep running in the background when you close the window.
 - **Push-to-talk** two-way audio on cameras that support it.
 - **Gamepad** control of the grid and PTZ (Xbox, PlayStation and generic controllers).
 - **One-time import** of cameras from an existing EZVIZ Studio profile.
