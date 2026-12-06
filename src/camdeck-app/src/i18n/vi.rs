@@ -315,6 +315,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
         Key::SettingsAccounts => "Tài khoản & cầu nối",
+        Key::SettingsBrowse => "Duyệt…",
         Key::CameraLabelChannel => "Kênh",
         Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Tay cầm",

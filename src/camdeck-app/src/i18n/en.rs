@@ -319,6 +319,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStorage => "Storage",
         Key::SettingsAdvanced => "Advanced",
         Key::SettingsAccounts => "Accounts & bridges",
+        Key::SettingsBrowse => "Browse…",
         Key::CameraLabelChannel => "Ch",
         Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Gamepad",

@@ -391,6 +391,7 @@ define_keys! {
     SettingsStorage,
     SettingsAdvanced,
     SettingsAccounts,
+    SettingsBrowse,
     CameraLabelChannel,
     SettingsMcp,
     SettingsGamepad,

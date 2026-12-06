@@ -11,6 +11,7 @@ pub mod clip_export;
 pub mod detect_overlay;
 pub mod detection_area;
 pub mod device_sheet;
+pub mod folder_picker;
 pub mod fullscreen;
 pub mod grid;
 pub mod icons;

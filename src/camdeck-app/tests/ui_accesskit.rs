@@ -1605,3 +1605,138 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
         "Manage opens the bridges dialog"
     );
 }
+
+// ---- w4-settings: storage folder picker ----
+
+/// A folder dialog that answers at once with a fixed result and remembers that it was asked.
+struct FakeFolderPicker {
+    answer: Option<PathBuf>,
+    asked: Mutex<u32>,
+}
+
+impl camdeck_app::ui::folder_picker::FolderPicker for FakeFolderPicker {
+    fn pick(&self, _start: Option<&Path>) -> Option<PathBuf> {
+        if let Ok(mut n) = self.asked.lock() {
+            *n += 1;
+        }
+        self.answer.clone()
+    }
+}
+
+struct PickerHs {
+    state: AppState,
+    mem: SettingsState,
+    msgs: Vec<Msg>,
+}
+
+/// Opens Settings > Storage with `answer` as the folder dialog's reply, clicks the snapshot
+/// folder's Browse…, and waits for the worker thread to answer.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn browse_snapshot_folder(answer: Option<PathBuf>) -> (Vec<Msg>, String, u32) {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+    let picker = Arc::new(FakeFolderPicker {
+        answer,
+        asked: Mutex::new(0),
+    });
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Storage;
+    mem.set_folder_picker(picker.clone());
+    let initial = PickerHs {
+        state,
+        mem,
+        msgs: Vec::new(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut PickerHs| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                hs.msgs.extend(msgs);
+            },
+            initial,
+        );
+    harness.run();
+    let field_before = harness
+        .get_by_role_and_label(Role::TextInput, i18n::t(Key::SettingsSnapshotsDir))
+        .value()
+        .unwrap_or_default();
+
+    let browse = i18n::t(Key::SettingsBrowse);
+    let buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, browse)
+        .collect();
+    assert_eq!(buttons.len(), 2, "both folder fields offer Browse…");
+    buttons[0].click();
+    // The fake answers on a worker thread; give it a moment, frame by frame.
+    for _ in 0..100 {
+        harness.step();
+        let done = picker.asked.lock().map(|n| *n > 0).unwrap_or(false);
+        if done && !harness.state().msgs.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    harness.run();
+    let field_after = harness
+        .get_by_role_and_label(Role::TextInput, i18n::t(Key::SettingsSnapshotsDir))
+        .value()
+        .unwrap_or_default();
+    let asked = picker.asked.lock().map(|n| *n).unwrap_or(0);
+    let msgs = std::mem::take(&mut harness.state_mut().msgs);
+    // Cancel must keep the text exactly as it was.
+    if msgs.is_empty() {
+        assert_eq!(
+            field_after, field_before,
+            "a cancelled pick keeps the old folder"
+        );
+    }
+    (msgs, field_after, asked)
+}
+
+/// Settings item 12: a folder picked in the dialog is filled in and applied.
+#[test]
+fn storage_browse_applies_the_picked_folder() {
+    let picked = accepted_folder("PickedSnaps");
+    let (msgs, field, asked) = browse_snapshot_folder(Some(PathBuf::from(&picked)));
+    assert_eq!(asked, 1);
+    assert_eq!(field, picked);
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Msg::SetSnapshotDir(Some(p)) if p == Path::new(&picked))),
+        "the picked folder is applied"
+    );
+}
+
+/// Settings item 12: cancelling the dialog changes nothing.
+#[test]
+fn storage_browse_cancel_keeps_the_old_folder() {
+    let (msgs, _field, asked) = browse_snapshot_folder(None);
+    assert_eq!(asked, 1);
+    assert!(
+        !msgs.iter().any(|m| matches!(m, Msg::SetSnapshotDir(_))),
+        "a cancelled pick sends nothing"
+    );
+}

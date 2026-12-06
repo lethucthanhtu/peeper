@@ -3,19 +3,22 @@
 //! Beeper-inspired two-pane settings layout (`docs/design/popups.md`): left section navigation
 //! rail (order in [`SettingsSection::ALL`]: Appearance, Accounts & bridges, Storage, Notifications,
 //! Gamepad, Shortcuts, Detection, Start-up, MCP, Advanced) and right scrollable content pane
-//! with grouped rounded cards and pill toggles. There is no native folder picker (no `rfd`
-//! dependency), so the folder text fields are the picker: the user types or pastes a path and
-//! presses Apply. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
+//! with grouped rounded cards and pill toggles. Each folder field stays editable (type or paste a
+//! path, then Apply) and has a Browse… action that opens the Windows folder dialog on a worker
+//! thread ([`super::folder_picker`]); a picked folder is applied like Apply, a cancel changes
+//! nothing. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
 //! Studio import for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use camdeck_config::model::{AccentPref, LanguagePref, ThemePref};
 use camdeck_core::caps::{DecodeMode, EventKind};
 
+use super::folder_picker::{self, FolderPicker, PickSlot};
 use super::icons::{self, Icon};
 use super::theme::{self, size, space, text};
 use super::{DialogContext, mcp_connect, modal};
@@ -143,6 +146,10 @@ pub struct SettingsState {
     error: Option<DirRejected>,
     focus_first: bool,
     record: RecordDirField,
+    /// The folder dialog behind both Browse… actions; tests swap in a fake.
+    picker: PickerHandle,
+    /// The snapshot folder's pick in flight, if any.
+    pick: PickSlot,
     pub pad: super::pad_settings::PadPanel,
     pub shortcuts: super::shortcut_settings::ShortcutPanel,
     /// Whether local detection works, copied from the grid each frame.
@@ -157,21 +164,66 @@ struct RecordDirField {
     input: String,
     loaded: bool,
     error: Option<DirRejected>,
+    pick: PickSlot,
+}
+
+/// The folder picker Settings opens. Defaults to the native Windows dialog.
+#[derive(Clone)]
+struct PickerHandle(Arc<dyn FolderPicker>);
+
+impl Default for PickerHandle {
+    fn default() -> Self {
+        PickerHandle(folder_picker::native())
+    }
+}
+
+impl fmt::Debug for PickerHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PickerHandle")
+    }
+}
+
+/// What a folder field reported this frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct FieldEvents {
+    /// Enter was pressed in the text field.
+    enter: bool,
+    /// Browse… was clicked.
+    browse: bool,
+    /// Reset was clicked.
+    reset: bool,
+    /// Apply was clicked.
+    apply: bool,
+}
+
+/// Where the folder dialog opens: the typed folder when it is an absolute path, else the
+/// dialog's own default.
+fn browse_start(input: &str) -> Option<PathBuf> {
+    let p = Path::new(input.trim());
+    p.is_absolute().then(|| p.to_path_buf())
+}
+
+/// Takes a finished pick for one folder field. Returns true when a folder was picked (the field
+/// text now holds it and the caller applies it); a cancel leaves the text alone.
+fn take_pick(slot: &mut PickSlot, input: &mut String) -> bool {
+    slot.poll()
+        .is_some_and(|outcome| folder_picker::apply_to_field(input, outcome))
 }
 
 fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
     accept_dir(Path::new(input.trim())).map(|p| Msg::SetRecordDir(Some(p)))
 }
 
-/// A labelled folder field inside a grouped card with Reset / Apply actions. Returns whether Enter
-/// was pressed in the field and which action (0 = reset, 1 = apply) was clicked.
+/// A labelled folder field inside a grouped card with Browse… / Reset / Apply actions. The text
+/// stays editable; Browse… is disabled while its dialog is open (`browsing`).
 fn folder_field(
     ui: &mut egui::Ui,
     label: &str,
     input: &mut String,
     custom: bool,
     focus: bool,
-) -> (bool, Option<usize>) {
+    browsing: bool,
+) -> FieldEvents {
     let p = theme::palette();
     ui.add_space(space::XS);
     let label = ui.label(
@@ -192,12 +244,18 @@ fn folder_field(
     let field_enter = theme::text_edit_enter(ui, &edit);
     ui.add_space(space::SM);
     let actions = [
+        theme::DialogAction::secondary(i18n::t(Key::SettingsBrowse)).enabled(!browsing),
         theme::DialogAction::ghost(i18n::t(Key::ResetDefault)).enabled(custom),
         theme::DialogAction::primary(i18n::t(Key::Apply)),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
     ui.add_space(space::XS);
-    (field_enter, clicked)
+    FieldEvents {
+        enter: field_enter,
+        browse: clicked == Some(0),
+        reset: clicked == Some(1),
+        apply: clicked == Some(2),
+    }
 }
 
 fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
@@ -212,7 +270,12 @@ fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
 
 /// The recordings folder row. Enter only submits from its own field, so it never steals the
 /// dialog's Enter from the snapshot folder.
-fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirField) -> Option<Msg> {
+fn record_dir_row(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    field: &mut RecordDirField,
+    picker: &PickerHandle,
+) -> Option<Msg> {
     let mut msg = None;
     ui.push_id("camdeck.settings.record_dir", |ui| {
         let custom = state.settings.record_dir.is_some();
@@ -220,9 +283,20 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
             field.input = state.record_dir().display().to_string();
             field.loaded = true;
         }
-        let (field_enter, clicked) =
-            folder_field(ui, i18n::record_dir(), &mut field.input, custom, false);
-        if clicked == Some(1) || field_enter {
+        let picked = take_pick(&mut field.pick, &mut field.input);
+        let ev = folder_field(
+            ui,
+            i18n::record_dir(),
+            &mut field.input,
+            custom,
+            false,
+            field.pick.busy(),
+        );
+        if ev.browse {
+            let start = browse_start(&field.input);
+            field.pick.start(picker.0.clone(), start, ui.ctx());
+        }
+        if ev.apply || ev.enter || picked {
             match record_dir_msg(&field.input) {
                 Ok(m) => {
                     field.error = None;
@@ -230,7 +304,7 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
                 }
                 Err(e) => field.error = Some(e),
             }
-        } else if clicked == Some(0) {
+        } else if ev.reset {
             field.error = None;
             field.loaded = false;
             msg = Some(Msg::SetRecordDir(None));
@@ -242,7 +316,15 @@ fn record_dir_row(ui: &mut egui::Ui, state: &AppState, field: &mut RecordDirFiel
 
 impl SettingsState {
     pub fn reset(&mut self) {
+        // The picker is a dependency, not dialog state, so it survives a reset.
+        let picker = self.picker.clone();
         *self = Self::default();
+        self.picker = picker;
+    }
+
+    /// Replaces the folder dialog behind the Browse… actions (tests inject a fake).
+    pub fn set_folder_picker(&mut self, picker: Arc<dyn FolderPicker>) {
+        self.picker = PickerHandle(picker);
     }
 
     pub fn request_focus(&mut self) {
@@ -584,14 +666,20 @@ fn storage_section(
             mem.input = state.snapshot_dir().display().to_string();
             mem.loaded = true;
         }
-        let (field_enter, clicked) = folder_field(
+        let picked = take_pick(&mut mem.pick, &mut mem.input);
+        let ev = folder_field(
             ui,
             i18n::t(Key::SettingsSnapshotsDir),
             &mut mem.input,
             custom,
             std::mem::take(&mut mem.focus_first),
+            mem.pick.busy(),
         );
-        let apply = clicked == Some(1) || theme::dialog_enter(ui, field_enter, popup_was_open);
+        if ev.browse {
+            let start = browse_start(&mem.input);
+            mem.pick.start(mem.picker.0.clone(), start, ui.ctx());
+        }
+        let apply = ev.apply || picked || theme::dialog_enter(ui, ev.enter, popup_was_open);
         if apply {
             match snapshot_dir_msg(&mem.input) {
                 Ok(msg) => {
@@ -600,7 +688,7 @@ fn storage_section(
                 }
                 Err(e) => mem.error = Some(e),
             }
-        } else if clicked == Some(0) {
+        } else if ev.reset {
             mem.error = None;
             mem.loaded = false;
             msgs.push(Msg::SetSnapshotDir(None));
@@ -608,7 +696,7 @@ fn storage_section(
         error_line(ui, mem.error);
 
         theme::settings_divider(ui);
-        msgs.extend(record_dir_row(ui, state, &mut mem.record));
+        msgs.extend(record_dir_row(ui, state, &mut mem.record, &mem.picker));
     });
 }
 
