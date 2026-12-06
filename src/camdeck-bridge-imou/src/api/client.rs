@@ -549,6 +549,33 @@ impl CloudApi for HttpApi {
                 SettingKey::AlarmLight => status_switch("whiteLight").await,
                 SettingKey::StatusLed => status_switch("breathingLight").await,
                 SettingKey::Siren => Ok(SettingValue::Switch(false)),
+                SettingKey::ImageFlip => {
+                    let url = self.resolve_url(&s.api_domain, "openapi/frameReverseStatus");
+                    let params = json!({
+                        "token": s.access_token.expose_secret(),
+                        "deviceId": serial,
+                        "channelId": "0"
+                    });
+                    let data: serde_json::Value = self
+                        .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                        .await?;
+                    let raw = data
+                        .pointer("/direction")
+                        .and_then(serde_json::Value::as_str)
+                        .ok_or_else(|| {
+                            ApiError::Protocol("missing direction in frameReverseStatus".into())
+                        })?;
+                    let reversed = match raw {
+                        "reverse" => true,
+                        "normal" => false,
+                        _ => {
+                            return Err(ApiError::Protocol(
+                                "unknown direction in frameReverseStatus".into(),
+                            ));
+                        }
+                    };
+                    Ok(SettingValue::Switch(reversed))
+                }
                 SettingKey::NightVision => {
                     let url = self.resolve_url(&s.api_domain, "openapi/getNightVisionMode");
                     let params = json!({
@@ -682,6 +709,19 @@ impl CloudApi for HttpApi {
                         "deviceId": serial,
                         "channelId": "0",
                         "status": if *on { "on" } else { "off" }
+                    });
+                    let _: serde_json::Value = self
+                        .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                        .await?;
+                    Ok(SettingValue::Switch(*on))
+                }
+                (SettingKey::ImageFlip, SettingValue::Switch(on)) => {
+                    let url = self.resolve_url(&s.api_domain, "openapi/modifyFrameReverseStatus");
+                    let params = json!({
+                        "token": s.access_token.expose_secret(),
+                        "deviceId": serial,
+                        "channelId": "0",
+                        "direction": if *on { "reverse" } else { "normal" }
                     });
                     let _: serde_json::Value = self
                         .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)

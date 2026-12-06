@@ -29,8 +29,9 @@ use super::wire::{
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudDevice,
-    CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, CloudVideo, LoginOutcome, LoginRequest,
-    PAGE_SIZE, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection, Session,
+    CloudOptionals, CloudPreset, CloudStorage, CloudSwitch, CloudVideo, IotFeatureTarget,
+    LoginOutcome, LoginRequest, PAGE_SIZE, PTZ_SPEED_MAX, PTZ_SPEED_MIN, PtzAction, PtzDirection,
+    Session,
 };
 
 mod cloud;
@@ -1147,8 +1148,9 @@ impl CloudApi for HttpApi {
         s: &'a Session,
         serial: &'a str,
         enabled: bool,
+        target: Option<&'a IotFeatureTarget>,
     ) -> BoxFut<'a, Result<(), ApiError>> {
-        Box::pin(self.set_image_flip_iot_impl(s, serial, enabled))
+        Box::pin(self.set_image_flip_iot_impl(s, serial, enabled, target))
     }
     fn switch_defence_mode<'a>(
         &'a self,

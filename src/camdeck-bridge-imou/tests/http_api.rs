@@ -5,7 +5,9 @@ use std::sync::atomic::AtomicU32;
 
 use camdeck_bridge::proto::methods::{SettingKey, SettingValue};
 use camdeck_bridge_imou::api::client::{HttpApi, install_crypto_provider};
+use camdeck_bridge_imou::api::sign::sign_request;
 use camdeck_bridge_imou::api::{ApiError, CloudApi, Session};
+use camdeck_bridge_imou::devices::to_wire;
 use secrecy::SecretString;
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -534,4 +536,295 @@ async fn detection_area_get_and_set_match_openapi_shape() {
         .await
         .unwrap_err();
     assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+}
+
+fn assert_signed_envelope(body: &serde_json::Value, app_id: &str, app_secret: &str) {
+    let sys = &body["system"];
+    assert_eq!(sys["ver"], "1.0");
+    assert_eq!(sys["appId"], app_id);
+    let Some(time) = sys["time"].as_i64() else {
+        panic!("expected system.time i64");
+    };
+    let Some(nonce) = sys["nonce"].as_str() else {
+        panic!("expected system.nonce str");
+    };
+    let Some(sign) = sys["sign"].as_str() else {
+        panic!("expected system.sign str");
+    };
+    assert_eq!(sign, sign_request(time, nonce, app_secret));
+}
+
+#[tokio::test]
+async fn frame_reverse_status_reads_normal_and_reverse() {
+    setup();
+    let server = MockServer::start().await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    // "reverse" -> Switch(true)
+    Mock::given(method("POST"))
+        .and(path("/openapi/frameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "direction": "reverse" }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let rev = api
+        .get_setting(&s, "FAKE0001", SettingKey::ImageFlip)
+        .await
+        .unwrap();
+    assert_eq!(rev, SettingValue::Switch(true));
+
+    let reqs = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_signed_envelope(&body, "test-app-id", "test-app-secret");
+    assert_eq!(body["params"]["token"], "test-access-token");
+    assert_eq!(body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(body["params"]["channelId"], "0");
+
+    // "normal" -> Switch(false)
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/frameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "direction": "normal" }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let norm = api
+        .get_setting(&s, "FAKE0001", SettingKey::ImageFlip)
+        .await
+        .unwrap();
+    assert_eq!(norm, SettingValue::Switch(false));
+
+    // Invalid direction -> ApiError::Protocol
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/frameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "direction": "sideways" }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = api
+        .get_setting(&s, "FAKE0001", SettingKey::ImageFlip)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+
+    // Missing direction -> ApiError::Protocol
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/frameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": {}
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = api
+        .get_setting(&s, "FAKE0001", SettingKey::ImageFlip)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn modify_frame_reverse_status_writes_and_maps_errors() {
+    setup();
+    let server = MockServer::start().await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/modifyFrameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let on = api
+        .set_setting(
+            &s,
+            "FAKE0001",
+            SettingKey::ImageFlip,
+            &SettingValue::Switch(true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(on, SettingValue::Switch(true));
+
+    let off = api
+        .set_setting(
+            &s,
+            "FAKE0001",
+            SettingKey::ImageFlip,
+            &SettingValue::Switch(false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(off, SettingValue::Switch(false));
+
+    let reqs = server.received_requests().await.unwrap();
+    let body_on: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    let body_off: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_signed_envelope(&body_on, "test-app-id", "test-app-secret");
+    assert_eq!(body_on["params"]["token"], "test-access-token");
+    assert_eq!(body_on["params"]["deviceId"], "FAKE0001");
+    assert_eq!(body_on["params"]["channelId"], "0");
+    assert_eq!(body_on["params"]["direction"], "reverse");
+
+    assert_signed_envelope(&body_off, "test-app-id", "test-app-secret");
+    assert_eq!(body_off["params"]["token"], "test-access-token");
+    assert_eq!(body_off["params"]["deviceId"], "FAKE0001");
+    assert_eq!(body_off["params"]["channelId"], "0");
+    assert_eq!(body_off["params"]["direction"], "normal");
+
+    // DV1007 -> DeviceOffline
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/modifyFrameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "DV1007", "msg": "device offline" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = api
+        .set_setting(
+            &s,
+            "FAKE0001",
+            SettingKey::ImageFlip,
+            &SettingValue::Switch(true),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::DeviceOffline), "{err:?}");
+
+    // TK1002 -> TokenExpired
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/modifyFrameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "TK1002", "msg": "token expired" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = api
+        .set_setting(
+            &s,
+            "FAKE0001",
+            SettingKey::ImageFlip,
+            &SettingValue::Switch(false),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::TokenExpired), "{err:?}");
+}
+
+#[tokio::test]
+async fn device_abilities_gate_image_flip_on_frame_reverse() {
+    setup();
+    let server = MockServer::start().await;
+    let resp = json!({
+        "result": {
+            "code": "0",
+            "msg": "success",
+            "data": {
+                "count": 3,
+                "deviceList": [
+                    {
+                        "deviceId": "FAKE0001",
+                        "deviceName": "With Device FrameReverse",
+                        "status": "online",
+                        "deviceAbility": "PT,FrameReverse,CloseCamera",
+                        "channels": [
+                            {
+                                "channelId": "0",
+                                "channelName": "Ch0",
+                                "status": "online",
+                                "channelAbility": ""
+                            }
+                        ]
+                    },
+                    {
+                        "deviceId": "FAKE0002",
+                        "deviceName": "With Channel FrameReverse",
+                        "status": "online",
+                        "deviceAbility": "CloseCamera",
+                        "channels": [
+                            {
+                                "channelId": "0",
+                                "channelName": "Ch0",
+                                "status": "online",
+                                "channelAbility": "framereverse"
+                            }
+                        ]
+                    },
+                    {
+                        "deviceId": "FAKE0003",
+                        "deviceName": "Without FrameReverse",
+                        "status": "online",
+                        "deviceAbility": "CloseCamera,Siren",
+                        "channels": [
+                            {
+                                "channelId": "0",
+                                "channelName": "Ch0",
+                                "status": "online",
+                                "channelAbility": "WhiteLight"
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    });
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/listDeviceDetailsByPage"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(resp))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+    let devices = api.devices(&s).await.unwrap();
+    assert_eq!(devices.len(), 3);
+
+    let w1 = to_wire("imo-test", &devices[0]);
+    let w2 = to_wire("imo-test", &devices[1]);
+    let w3 = to_wire("imo-test", &devices[2]);
+
+    assert!(w1.capabilities.controls.image_flip);
+    assert!(w2.capabilities.controls.image_flip);
+    assert!(!w3.capabilities.controls.image_flip);
 }

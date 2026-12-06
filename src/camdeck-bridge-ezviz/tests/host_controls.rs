@@ -576,3 +576,84 @@ async fn a_base64_detection_area_round_trips_and_is_restored_in_its_own_form() {
     assert_eq!(writes.last().unwrap(), &wire(&stored.rows));
     assert_ne!(writes[1], writes[2]);
 }
+
+#[tokio::test]
+async fn unsupported_device_hides_and_refuses_image_flip() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, _ptz, fixed) = signed_in(&api, root.path()).await;
+
+    assert!(!fixed.capabilities().controls.image_flip);
+    let before = api.calls().len();
+    let controls = fixed.quick_controls().expect("privacy is flagged");
+    assert!(matches!(
+        controls.get(QuickControl::ImageFlip).await,
+        Err(Error::NotSupported { .. })
+    ));
+    assert!(matches!(
+        controls.set(QuickControl::ImageFlip, true).await,
+        Err(Error::NotSupported { .. })
+    ));
+    assert_eq!(
+        api.calls().len(),
+        before,
+        "host must reject unsupported ImageFlip before touching the cloud"
+    );
+}
+
+#[tokio::test]
+async fn iot_image_flip_does_not_fall_back_on_pagelist_error() {
+    use camdeck_bridge_ezviz::api::IotFeatureTarget;
+    use camdeck_bridge_ezviz::api::fake::default_devices;
+
+    let mut devs = default_devices();
+    let target = IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "1".into(),
+    };
+    devs[0].image_flip = true;
+    devs[0].image_flip_iot = Some(false);
+    devs[0].image_flip_iot_target = Some(target.clone());
+    let fixture = FakeFixture {
+        devices: Some(devs),
+        ..FakeFixture::standard()
+    };
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, _fixed) = signed_in(&api, root.path()).await;
+
+    let controls = ptz.quick_controls().expect("quick controls");
+    api.fail_optionals_once("2003");
+    assert!(controls.set(QuickControl::ImageFlip, true).await.is_err());
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|c| matches!(c, FakeCall::Flip { .. })),
+        "transient pagelist error must not fall back to legacy Flip"
+    );
+
+    assert!(controls.set(QuickControl::ImageFlip, true).await.unwrap());
+    assert!(api.calls().contains(&FakeCall::SetImageFlipIot {
+        serial: "FAKE0000001".into(),
+        enabled: true,
+        target,
+    }));
+}
+
+#[tokio::test]
+async fn legacy_flip_reports_unverified_and_sends_request() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let root = tempfile::tempdir().unwrap();
+    let (_provider, ptz, _fixed) = signed_in(&api, root.path()).await;
+
+    let controls = ptz.quick_controls().expect("quick controls");
+    // Fresh bridge: calling set(ImageFlip, false) must still send CENTER/mirror, not drop behind
+    // an uninitialized flipped=false latch.
+    assert!(!controls.set(QuickControl::ImageFlip, false).await.unwrap());
+    let flips = api
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(flips, 1);
+}
