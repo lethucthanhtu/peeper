@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every copy button now looks the same: a copy icon that turns into a check mark and "Copied" for about 2 seconds, then goes back by itself. It has a tooltip and a name for screen readers. If the copy fails, the button stays as it was. This covers the **Connect an AI app** blocks and **Copy token**. Peeper still clears a copied token from the clipboard after 60 seconds.
 - **Regenerate** for the MCP HTTP token now asks first: "Make a new token? Connected AI apps will disconnect until you give them the new token." Only **Confirm** makes a new token. **Cancel** or `Esc` changes nothing and puts the focus back on **Regenerate**. Focus starts on **Cancel**, so pressing Enter is safe.
 
+### Fixed
+- Settings > Notifications > **At startup** works again. EZVIZ sends event times in your PC's local time but marks them as UTC, so in a zone ahead of UTC (for example UTC+7) Peeper thought events from while it was closed had just happened. It showed a toast for each of them, even with **Nothing**, and never showed the **Summary**. Peeper now corrects these times. Old events go quietly to the notification centre at their real time, **Summary** counts them in one toast, and new events still show their own toast.
+
 ## [0.5.9] - 2026-12-06
 
 ### Added
