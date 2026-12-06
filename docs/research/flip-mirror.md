@@ -111,29 +111,29 @@ Imou Open Platform (`openapi.easy4ip.com`, **Vendor docs** — Device Video Scre
 
 ## 4. Phased Fix Plan
 
-### Phase 1 — EZVIZ diagnostics, dynamic IoT resource path, and latch fix (`camdeck-bridge-ezviz`)
-1. **`src/camdeck-bridge-ezviz/src/api/wire.rs`:**
+### Phase 1 — EZVIZ diagnostics, dynamic IoT resource path, and latch fix (`camdeck-bridge-ezviz`) — **Implemented (steps 1–3, 2026-12-06)**
+1. **`src/camdeck-bridge-ezviz/src/api/wire.rs`:** *(Done)*
    - Generalize `feature_video_section()` (lines 446-461) into `feature_video_entry()` returning `(resource_id: String, local_index: String, Map<String, Value>)` matching `"Video"`, `"Video_1"`, or any key prefixed `"Video"` under both `FEATURE_INFO[serial][localIndex][resource]` and `FEATURE_INFO[serial][resource]`.
    - Log sanitized key/type shape (using `describe_shape`, zero values/serials) when `FEATURE_INFO` is parsed so live H8c structure is observable in logs.
-2. **`src/camdeck-bridge-ezviz/src/api/mod.rs` & `src/camdeck-bridge-ezviz/src/api/http/controls.rs`:**
+2. **`src/camdeck-bridge-ezviz/src/api/mod.rs` & `src/camdeck-bridge-ezviz/src/api/http/controls.rs`:** *(Done)*
    - Carry the discovered `(resource_id, local_index)` (default `("Video", "1")`) into `set_image_flip_iot_impl` instead of hardcoding `/Video/1/`.
    - Change `flip_impl` (line 263) and `set_image_flip_iot_impl` (line 505) from `self.authorised(rb)` to `self.read_reply(rb, "image flip")` / `self.read_reply(rb, "image flip iot")` so every cloud refusal logs HTTP status, vendor code, sanitized message, and response shape.
-3. **`src/camdeck-bridge-ezviz/src/controls.rs`:**
+3. **`src/camdeck-bridge-ezviz/src/controls.rs`:** *(Done)*
    - Cache whether a device has IoT `ImageFlip` (plus its `(resource_id, local_index)`) from device sync/read instead of silently swallowing `optionals()` errors via `.ok()` on write and misrouting an IoT camera to legacy `CENTER/mirror`.
    - On legacy `CENTER/mirror`, mark `settings.get` with `unverified: true` and do not suppress a user flip request due to an uninitialized `flipped == false` latch.
-4. *(Conditional Phase 1b — only if §6 live check proves both HTTP v3 endpoints fail on H8c)*:
+4. *(Conditional Phase 1b — deferred; only if §6 live check proves both HTTP v3 endpoints fail on H8c)*:
    - Implement pure-Rust CAS `DisplayCtrl` (`0x3466` relay / `0x2036` direct with `<Mirror Command="CENTER" Channel="1"/>`) as the fallback transport, keeping `ezviz-cas` free of vendor DLLs in production.
 
-### Phase 2 — Imou `FrameReverse` support (`camdeck-bridge-imou`)
-1. **`src/camdeck-bridge-imou/src/devices.rs:111`:** Change `image_flip: false` to `image_flip: has_token("framereverse")`.
-2. **`src/camdeck-bridge-imou/src/rpc.rs:124`:** Add `"imageFlip": true` to bridge `capabilities()`.
-3. **`src/camdeck-bridge-imou/src/api/client.rs`:**
+### Phase 2 — Imou `FrameReverse` support (`camdeck-bridge-imou`) — **Implemented (2026-12-06)**
+1. **`src/camdeck-bridge-imou/src/devices.rs:111`:** *(Done)* Change `image_flip: false` to `image_flip: has_token("framereverse")`.
+2. **`src/camdeck-bridge-imou/src/rpc.rs:124`:** *(Done)* Add `"imageFlip": true` to bridge `capabilities()`.
+3. **`src/camdeck-bridge-imou/src/api/client.rs`:** *(Done)*
    - `get_setting(SettingKey::ImageFlip)` -> `POST /openapi/frameReverseStatus`, map `"reverse"` -> `Switch(true)`, `"normal"` -> `Switch(false)`, unknown -> `ApiError::Protocol`.
    - `set_setting(SettingKey::ImageFlip, Switch(on))` -> `POST /openapi/modifyFrameReverseStatus` with `direction = "reverse" | "normal"`.
-4. **`src/camdeck-bridge-imou/src/api/fake.rs`:** Add `image_flip: bool` to `CameraSettingsState`, add `"FrameReverse"` to one fake device (and leave it off another to test hiding), and implement `SettingKey::ImageFlip`.
-5. **`docs/recon/imou-api.md`:** Document `FrameReverse`, `/openapi/frameReverseStatus`, and `/openapi/modifyFrameReverseStatus`.
+4. **`src/camdeck-bridge-imou/src/api/fake.rs`:** *(Done)* Add `image_flip: bool` to `CameraSettingsState`, add `"FrameReverse"` to one fake device (and leave it off another to test hiding), and implement `SettingKey::ImageFlip`.
+5. **`docs/recon/imou-api.md`:** *(Done)* Document `FrameReverse`, `/openapi/frameReverseStatus`, and `/openapi/modifyFrameReverseStatus`.
 
-### Phase 3 — Desktop UI polish (`camdeck-app`)
+### Phase 3 — Desktop UI polish (`camdeck-app`) — **Pending (separate UI lane)**
 1. **`src/camdeck-app/src/ui/quick.rs:80`:** Pass `!state.quick.busy(id, c)` to `icons::button(...)` so in-flight toggles cannot be double-clicked.
 2. *(Optional)* Handle `unverified: true` on `ImageFlip` read-back by rendering a neutral one-shot button rather than a latched "Off" state.
 
@@ -167,7 +167,7 @@ Imou Open Platform (`openapi.easy4ip.com`, **Vendor docs** — Device Video Scre
 
 ## 6. Live Checks Needed From the Owner (Post-Implementation)
 
-None of the calls below were run during this research phase. Once Phase 1–3 land:
+Phase 1 (steps 1–3) and Phase 2 (plus §5 items 1–4) are implemented; Phase 3 UI polish waits on a separate app lane. None of the live calls below have been run yet. Once built and installed:
 
 1. **EZVIZ H8c read-only capability check (no flip):**
    - Open the H8c tile's **More** menu (runs `settings.get("imageFlip")` only).

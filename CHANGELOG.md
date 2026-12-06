@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Imou cameras that advertise `FrameReverse` now support image flip (read and toggle via Imou Open Platform `frameReverseStatus` and `modifyFrameReverseStatus`); cameras without `FrameReverse` keep the Flip control hidden.
+
+### Fixed
+- EZVIZ image flip now reads `FEATURE_INFO` video entries under `Video`, `Video_1` and custom `localIndex` keys and writes to the discovered IoT path, logs sanitised refusal details on cloud errors, stops falling back to the legacy toggle when a pagelist refresh fails on an IoT camera, and stops dropping legacy flip requests behind an uninitialised in-memory latch (marking read-back `unverified` on legacy-only devices).
+
 ## [0.5.9] - 2026-12-06
 
 ### Added
