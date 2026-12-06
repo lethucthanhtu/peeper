@@ -279,10 +279,12 @@ fn the_detection_section_fits_with_the_longest_status() {
 fn the_other_sections_fit_the_narrowest_dialog() {
     for sec in [
         SettingsSection::Appearance,
+        SettingsSection::Accounts,
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
         SettingsSection::Shortcuts,
+        SettingsSection::Mcp,
         SettingsSection::Advanced,
     ] {
         check(sec, Status::Off);

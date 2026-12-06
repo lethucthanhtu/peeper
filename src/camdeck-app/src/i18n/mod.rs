@@ -390,6 +390,8 @@ define_keys! {
     SettingsPopupsOnTopHint,
     SettingsStorage,
     SettingsAdvanced,
+    SettingsAccounts,
+    SettingsMcp,
     SettingsGamepad,
     PadEnable,
     DetectTitle,

@@ -314,6 +314,8 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
+        Key::SettingsAccounts => "Tài khoản & cầu nối",
+        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Tay cầm",
         Key::PadEnable => "Dùng tay cầm",
         Key::DetectTitle => "Nhận diện",

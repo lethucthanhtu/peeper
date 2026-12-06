@@ -550,9 +550,9 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
 }
 
-fn advanced_settings() -> SettingsState {
+fn mcp_settings() -> SettingsState {
     let mut mem = SettingsState::default();
-    mem.section = SettingsSection::Advanced;
+    mem.section = SettingsSection::Mcp;
     mem
 }
 
@@ -583,7 +583,7 @@ fn mcp_http_panel_flow(lang: Lang) {
     }
     let initial = PanelState {
         state,
-        mem: advanced_settings(),
+        mem: mcp_settings(),
     };
     let mut harness = Harness::builder()
         .with_size(egui::vec2(760.0, 1800.0))
@@ -724,7 +724,7 @@ fn mcp_http_switch_needs_agent_access() {
     }
     let initial = PanelState {
         state,
-        mem: advanced_settings(),
+        mem: mcp_settings(),
     };
     let mut harness = Harness::builder()
         .with_size(egui::vec2(760.0, 900.0))
@@ -1508,4 +1508,100 @@ fn pick_list_rows_and_action_rows_are_both_menu_items() {
             "{label:?} is not also a button"
         );
     }
+}
+
+// ---- w4-settings: settings tabs ----
+
+/// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
+/// under MCP only (no longer under Advanced).
+#[test]
+fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct TabsState {
+        state: AppState,
+        mem: SettingsState,
+        msgs: Vec<Msg>,
+    }
+    let initial = TabsState {
+        state,
+        mem: SettingsState::default(),
+        msgs: Vec::new(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut TabsState| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                hs.msgs.extend(msgs);
+            },
+            initial,
+        );
+    harness.run();
+
+    for section in SettingsSection::ALL {
+        let _ = harness.get_by_role_and_label(Role::Tab, section.label());
+    }
+    let allow = i18n::t(Key::SettingsMcpAllow);
+
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Switch, allow)
+            .is_none()
+    );
+    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco));
+
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.section, SettingsSection::Mcp);
+    let _ = harness.get_by_role_and_label(Role::Switch, allow);
+    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl));
+    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpHttp));
+
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAccounts))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SettingsAdvancedManage))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenBridges)),
+        "Manage opens the bridges dialog"
+    );
 }

@@ -131,6 +131,8 @@ pub enum Icon {
     ArrowRight,
     /// Drive / storage icon: Storage settings section.
     Disk,
+    /// Plug: the MCP (AI agent connection) settings section.
+    Plug,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -836,6 +838,20 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             );
             line(&[(2.0, 9.0), (14.0, 9.0)]);
             painter.circle_filled(p(11.0, 11.0), 0.9 * s, fg);
+        }
+        Icon::Plug => {
+            // Two prongs, the plug body and the cord.
+            line(&[(6.0, 1.5), (6.0, 5.0)]);
+            line(&[(10.0, 1.5), (10.0, 5.0)]);
+            line(&[(3.5, 5.0), (12.5, 5.0)]);
+            line(&[
+                (4.5, 5.0),
+                (4.5, 8.0),
+                (8.0, 11.0),
+                (11.5, 8.0),
+                (11.5, 5.0),
+            ]);
+            line(&[(8.0, 11.0), (8.0, 14.5)]);
         }
     }
 }

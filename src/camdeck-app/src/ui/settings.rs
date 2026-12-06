@@ -1,7 +1,8 @@
 //! UI: settings.
 //!
 //! Beeper-inspired two-pane settings layout (`docs/design/popups.md`): left section navigation
-//! rail (Appearance, Storage, Notifications, Gamepad, Advanced) and right scrollable content pane
+//! rail (order in [`SettingsSection::ALL`]: Appearance, Accounts & bridges, Storage, Notifications,
+//! Gamepad, Shortcuts, Detection, Start-up, MCP, Advanced) and right scrollable content pane
 //! with grouped rounded cards and pill toggles. There is no native folder picker (no `rfd`
 //! dependency), so the folder text fields are the picker: the user types or pastes a path and
 //! presses Apply. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
@@ -75,36 +76,44 @@ fn rejected_text(e: DirRejected) -> &'static str {
 pub enum SettingsSection {
     #[default]
     Appearance,
+    Accounts,
     Storage,
     Notifications,
     Gamepad,
     Shortcuts,
     Detection,
     Startup,
+    Mcp,
     Advanced,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 8] = [
+    /// The nav rail order: how the app looks and which cameras it reaches first, then where files
+    /// go and how you are told, then input, then the rarely touched pages, with Advanced last.
+    pub const ALL: [SettingsSection; 10] = [
         SettingsSection::Appearance,
+        SettingsSection::Accounts,
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
         SettingsSection::Shortcuts,
         SettingsSection::Detection,
         SettingsSection::Startup,
+        SettingsSection::Mcp,
         SettingsSection::Advanced,
     ];
 
     pub fn label(self) -> &'static str {
         i18n::t(match self {
             SettingsSection::Appearance => Key::SettingsAppearance,
+            SettingsSection::Accounts => Key::SettingsAccounts,
             SettingsSection::Storage => Key::SettingsStorage,
             SettingsSection::Notifications => Key::SettingsNotifications,
             SettingsSection::Gamepad => Key::SettingsGamepad,
             SettingsSection::Shortcuts => Key::SettingsShortcuts,
             SettingsSection::Detection => Key::SettingsDetection,
             SettingsSection::Startup => Key::SettingsStartup,
+            SettingsSection::Mcp => Key::SettingsMcp,
             SettingsSection::Advanced => Key::SettingsAdvanced,
         })
     }
@@ -112,12 +121,14 @@ impl SettingsSection {
     pub fn icon(self) -> Icon {
         match self {
             SettingsSection::Appearance => Icon::Sun,
+            SettingsSection::Accounts => Icon::Link,
             SettingsSection::Storage => Icon::Disk,
             SettingsSection::Notifications => Icon::Bell,
             SettingsSection::Gamepad => Icon::Gamepad,
             SettingsSection::Shortcuts => Icon::Keyboard,
             SettingsSection::Detection => Icon::Cpu,
             SettingsSection::Startup => Icon::Power,
+            SettingsSection::Mcp => Icon::Plug,
             SettingsSection::Advanced => Icon::Sliders,
         }
     }
@@ -396,6 +407,12 @@ pub fn show_body(
                                 }
                                 SettingsSection::Startup => {
                                     msgs.extend(startup_section(ui, state));
+                                }
+                                SettingsSection::Accounts => {
+                                    accounts_section(ui, &mut msgs);
+                                }
+                                SettingsSection::Mcp => {
+                                    mcp_section(ui, state, dialogs, &mut msgs);
                                 }
                                 SettingsSection::Advanced => {
                                     advanced_section(ui, state, dialogs, &mut msgs);
@@ -921,27 +938,40 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     msgs
 }
 
-/// The rows of the Advanced section: Eco mode (first), decode mode, log level, bridges and data folder.
-fn advanced_section(
+/// The Accounts & bridges section: where the vendor accounts and bridges are managed. The manager
+/// itself is its own dialog because it runs logins and needs the live cloud state.
+fn accounts_section(ui: &mut egui::Ui, msgs: &mut Vec<Msg>) {
+    theme::settings_group(ui, |ui| {
+        theme::settings_row(
+            ui,
+            i18n::t(Key::SettingsAdvancedBridges),
+            Some(i18n::t(Key::SettingsAdvancedBridgesHint)),
+            |ui| {
+                if theme::icon_text_button(
+                    ui,
+                    theme::ButtonKind::Secondary,
+                    Some(Icon::Link),
+                    i18n::t(Key::SettingsAdvancedManage),
+                    true,
+                    true,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::OpenBridges);
+                }
+            },
+        );
+    });
+}
+
+/// The MCP section: agent access, agent control, the HTTP endpoint and how to connect an AI app.
+fn mcp_section(
     ui: &mut egui::Ui,
     state: &AppState,
     dialogs: &DialogContext<'_>,
     msgs: &mut Vec<Msg>,
 ) {
-    let pal = theme::palette();
     theme::settings_group(ui, |ui| {
-        let mut eco = state.settings.eco;
-        if theme::toggle_row(
-            ui,
-            i18n::t(Key::SettingsEco),
-            Some(i18n::t(Key::SettingsEcoHint)),
-            &mut eco,
-        )
-        .changed()
-        {
-            msgs.push(Msg::SetEco(eco));
-        }
-        theme::settings_divider(ui);
         let mut allow = state.settings.mcp_allow;
         if theme::toggle_row(
             ui,
@@ -1009,6 +1039,29 @@ fn advanced_section(
         } else {
             mcp_connect::forget_revealed(ui);
         }
+    });
+}
+
+/// The rows of the Advanced section: Eco mode (first), decode mode, log level and data folder.
+fn advanced_section(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    msgs: &mut Vec<Msg>,
+) {
+    let pal = theme::palette();
+    theme::settings_group(ui, |ui| {
+        let mut eco = state.settings.eco;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsEco),
+            Some(i18n::t(Key::SettingsEcoHint)),
+            &mut eco,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetEco(eco));
+        }
         theme::settings_divider(ui);
         let decode_w = theme::segmented_width(
             ui,
@@ -1052,27 +1105,6 @@ fn advanced_section(
                 .response
                 .on_hover_text(i18n::t(Key::SettingsLogRestartTip));
         });
-        theme::settings_divider(ui);
-
-        theme::settings_row(
-            ui,
-            i18n::t(Key::SettingsAdvancedBridges),
-            Some(i18n::t(Key::SettingsAdvancedBridgesHint)),
-            |ui| {
-                if theme::icon_text_button(
-                    ui,
-                    theme::ButtonKind::Secondary,
-                    Some(Icon::Link),
-                    i18n::t(Key::SettingsAdvancedManage),
-                    true,
-                    true,
-                )
-                .clicked()
-                {
-                    msgs.push(Msg::OpenBridges);
-                }
-            },
-        );
         theme::settings_divider(ui);
 
         // A path has no fixed length, so it goes under its label and wraps instead of pushing the
@@ -1558,17 +1590,81 @@ mod tests {
     }
 
     #[test]
-    fn the_advanced_section_offers_the_two_agent_switches_after_eco() {
+    fn the_tabs_give_accounts_and_mcp_their_own_pages_in_a_fixed_order() {
+        assert_eq!(
+            SettingsSection::ALL,
+            [
+                SettingsSection::Appearance,
+                SettingsSection::Accounts,
+                SettingsSection::Storage,
+                SettingsSection::Notifications,
+                SettingsSection::Gamepad,
+                SettingsSection::Shortcuts,
+                SettingsSection::Detection,
+                SettingsSection::Startup,
+                SettingsSection::Mcp,
+                SettingsSection::Advanced,
+            ]
+        );
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        assert_eq!(SettingsSection::Accounts.label(), "Accounts & bridges");
+        assert_eq!(SettingsSection::Mcp.label(), "MCP");
+    }
+
+    #[test]
+    fn the_advanced_section_keeps_no_agent_or_bridge_rows() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.settings.mcp_allow = true;
+        state.settings.mcp_http = true;
+        state.settings.mcp_http_port = 50123;
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        for gone in [
+            Key::SettingsMcpAllow,
+            Key::SettingsMcpControl,
+            Key::SettingsMcpHttp,
+            Key::SettingsMcpConnectTitle,
+            Key::McpHttpTitle,
+            Key::SettingsAdvancedBridges,
+        ] {
+            assert!(
+                painted.texts.iter().all(|(t, _)| t != i18n::t(gone)),
+                "{gone:?} moved out of Advanced"
+            );
+        }
+        // What is left: Eco, decoding, log level and the data folder.
+        for kept in [
+            Key::SettingsEco,
+            Key::SettingsDecode,
+            Key::SettingsLogLevel,
+            Key::SettingsDataDir,
+        ] {
+            let _ = text_rect(&painted, i18n::t(kept));
+        }
+    }
+
+    #[test]
+    fn the_accounts_section_opens_the_bridges_manager() {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (state, _home) = empty_state();
-        let painted = paint_section(&state, SettingsSection::Advanced);
-        let eco = text_rect(&painted, i18n::t(Key::SettingsEco));
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let _ = text_rect(&painted, i18n::t(Key::SettingsAdvancedBridges));
+        let _ = text_rect(&painted, i18n::t(Key::SettingsAdvancedManage));
+    }
+
+    #[test]
+    fn the_mcp_section_offers_the_two_agent_switches_first() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Mcp);
         let allow = text_rect(&painted, i18n::t(Key::SettingsMcpAllow));
         let control = text_rect(&painted, i18n::t(Key::SettingsMcpControl));
-        let decode = text_rect(&painted, i18n::t(Key::SettingsDecode));
-        assert!(eco.top() < allow.top() && allow.top() < control.top());
-        assert!(control.top() < decode.top());
+        let http = text_rect(&painted, i18n::t(Key::SettingsMcpHttp));
+        assert!(allow.top() < control.top() && control.top() < http.top());
         assert!(
             painted
                 .texts
@@ -1584,7 +1680,7 @@ mod tests {
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
             crate::i18n::set_lang(lang);
             let (mut state, _home) = empty_state();
-            let off = paint_section(&state, SettingsSection::Advanced);
+            let off = paint_section(&state, SettingsSection::Mcp);
             let title = i18n::t(Key::SettingsMcpConnectTitle);
             assert!(
                 off.texts.iter().all(|(t, _)| t != title),
@@ -1592,7 +1688,7 @@ mod tests {
             );
 
             state.settings.mcp_allow = true;
-            let on = paint_section(&state, SettingsSection::Advanced);
+            let on = paint_section(&state, SettingsSection::Mcp);
             let at = |text: &str| on.texts.iter().find(|(t, _)| t.starts_with(text));
             let title_rect = at(title).expect("the connect help is titled").1;
             let control = text_rect(&on, i18n::t(Key::SettingsMcpControl));
@@ -1632,11 +1728,10 @@ mod tests {
             crate::i18n::set_lang(lang);
             let (mut state, _home) = empty_state();
             state.settings.mcp_allow = true;
-            let off = paint_section(&state, SettingsSection::Advanced);
+            let off = paint_section(&state, SettingsSection::Mcp);
             let control = text_rect(&off, i18n::t(Key::SettingsMcpControl));
             let http = text_rect(&off, i18n::t(Key::SettingsMcpHttp));
-            let decode = text_rect(&off, i18n::t(Key::SettingsDecode));
-            assert!(control.top() < http.top() && http.top() < decode.top());
+            assert!(control.top() < http.top());
             assert!(
                 off.texts
                     .iter()
@@ -1645,7 +1740,7 @@ mod tests {
 
             state.settings.mcp_http = true;
             state.settings.mcp_http_port = 50123;
-            let on = paint_section(&state, SettingsSection::Advanced);
+            let on = paint_section(&state, SettingsSection::Mcp);
             let title = text_rect(&on, i18n::t(Key::McpHttpTitle));
             assert!(
                 text_rect(&on, i18n::t(Key::SettingsMcpConnectTitle)).top() < title.top(),

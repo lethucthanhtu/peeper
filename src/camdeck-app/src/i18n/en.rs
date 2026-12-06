@@ -318,6 +318,8 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsStorage => "Storage",
         Key::SettingsAdvanced => "Advanced",
+        Key::SettingsAccounts => "Accounts & bridges",
+        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Gamepad",
         Key::PadEnable => "Use a gamepad",
         Key::DetectTitle => "Detection",
