@@ -1,0 +1,155 @@
+---
+name: Peeper
+description: Beeper for cameras. A calm, lightweight, video-first desktop camera viewer built with egui.
+colors:
+  bg-app: "#141517"
+  bg-panel: "#1C1E21"
+  bg-raised: "#25282C"
+  bg-card: "#2A2D32"
+  bg-tile: "#090A0C"
+  bg-hover: "#2E3238"
+  bg-active: "#383D44"
+  border: "#2F3338"
+  border-strong: "#7E8590"
+  text: "#ECEAE6"
+  text-muted: "#B4B1AA"
+  text-faint: "#9C998F"
+  accent: "#5B9BFF"
+  accent-fill: "#2868D6"
+  accent-soft: "#263245"
+  success: "#3DD68C"
+  warning: "#F5B544"
+  danger: "#F27B7B"
+  danger-fill: "#B82A2E"
+  info: "#5B9BFF"
+  light-bg-app: "#F6F3EE"
+  light-bg-panel: "#FFFFFF"
+  light-text: "#1F1D1A"
+  light-accent: "#1A5FCC"
+  light-success: "#0E6844"
+  light-warning: "#865000"
+  light-danger: "#AE2A2A"
+typography:
+  family: "Segoe UI"
+  display: { size: 26, line: 32, weight: 600 }
+  heading: { size: 20, line: 26, weight: 600 }
+  title: { size: 16, line: 22, weight: 600 }
+  body: { size: 14, line: 20, weight: 400 }
+  body-sm: { size: 12.5, line: 18, weight: 400 }
+  caption: { size: 11.5, line: 16, weight: 400 }
+  mono: { size: 12, line: 16 }
+rounded:
+  md: 6
+  control: 10
+  tile: 12
+  card: 16
+  popup: 16
+  toast: 16
+  pill: 9999
+spacing:
+  xxs: 2
+  xs: 4
+  s6: 6
+  sm: 8
+  s10: 10
+  md: 12
+  s14: 14
+  lg: 16
+  s20: 20
+  xl: 24
+components:
+  button: { height: 34, min-width: 76, radius: 10, padding-x: 14, weight: 600, primary-fill: "accent-fill" }
+  icon-button: { size: 30, tile-size: 26, radius: 6, glyph-stroke: 1.5, hover: "bg-hover" }
+  tile-action-bar: { button: 26, gap: 2, inset: 3, radius: 10, fill: "black/176", fade: "120ms" }
+  menu: { radius: 16, padding: 6, width: 264, item-height: 28, item-radius: 6, fill: "bg-raised" }
+  toast: { width: 360, min-height: 44, radius: 16, padding: "12 10", glyph: 16, align: "center" }
+  settings-group: { radius: 16, fill: "bg-card", padding: "16 6", row-min-height: 30, gap: 12 }
+  toggle: { width: 40, height: 22, knob: 16, inset: 3, motion: "120ms" }
+  dialog: { header: 52, footer: 58, max-height: "85%", radius: 16 }
+---
+
+# Peeper design system
+
+The full guideline, with light-mode values, every token, component specs, do/don't tables, the
+reviewer checklist and the open inconsistencies, is in
+**[docs/design/ui-dna.md](docs/design/ui-dna.md)**. Values come from
+`src/camdeck-app/src/ui/theme.rs`, and when the two disagree, the code wins.
+
+## Overview
+
+Peeper is "Beeper for cameras": a sidebar, a 44 px toolbar and a grid of live tiles. It is
+**lightweight** (zero idle repaint, no looping animation), **video first** (near-black tiles in
+both themes, chrome only on hover), **calm** (muted neutrals, one accent, no capitals or
+exclamation marks), and **Beeper-like** (soft 16 px cards and popups, pill chips).
+
+**The Idle Rule.** If nothing changes, nothing repaints. The only motion is a 0.12 s fade.
+
+## Colors
+
+Dark is the default. Light mode is warm cream paper (`#F6F3EE`), not cool grey. There is one
+user-selectable accent: Blue by default, or one of 7 other presets, each derived with WCAG
+guarantees. The status colours are `success`, `warning`, `danger` and `info`. Green `success` is
+the one semantic green: live, saved and **eco**. The named alias `color::ECO` is added in 0.5.6.
+Detection colours (person, vehicle, animal, motion) and brand Porch Amber never stand for status.
+
+**The Not-Colour-Alone Rule.** Every status pairs its colour with an icon or a word.
+
+**The Contrast Rule.** Text is at least 4.5:1 and UI parts at least 3:1, and tests in
+`theme.rs` enforce it. Never use `accent_fill` as a text colour.
+
+## Typography
+
+Segoe UI only, at six sizes: 26, 20, 16, 14, 12.5 and 11.5, plus 12 mono. Weights are regular
+and Semibold 600. No uppercase and no letter spacing. Single-line text truncates with an ellipsis
+and shows the full text in a tooltip.
+
+## Layout
+
+Spacing uses a 2/4/6/8/10/12/14/16/20/24 scale. The toolbar is 44 high, the sidebar 232 wide
+and the settings navigation 216 wide. Tiles are 6 px apart. Dialogs have a 52 px header, a
+scrolling body and a 58 px sticky footer, and are capped at 85% of the viewport height.
+
+## Elevation & Depth
+
+Cards and panels are flat and separated by 1 px hairlines. Menus and toasts get E1 (offset 0,6,
+blur 18). Dialogs are OS windows with the OS shadow, and the main window behind a modal gets a
+translucent scrim while video keeps playing.
+
+## Shapes
+
+Radii are 6 (items, icon buttons, keycaps), 10 (buttons, inputs, the tile action pill), 12
+(tiles), 16 (cards, menus, toasts, windows) and pill (chips, toggles). An inner corner uses the
+outer radius minus the inset.
+
+**The Inset Rule.** Controls on video sit on a dark scrim pill with inset padding, never flush.
+
+## Components
+
+- **Camera tile:** 30 px caption scrim and state chips (a dot when live, icon and word
+  otherwise).
+  - Hover bar: 26 px buttons, 2 px gap, 3 px inset, on a black α176 pill with radius 10.
+  - Focus and selection rings are drawn inside the tile.
+- **Menu:** container with radius 16 and padding 6. Items are rows (glyph + label + hover fill),
+  never shaped like text inputs.
+- **Toast:** bottom centre, 360 wide, radius 16.
+  - The glyph is centred vertically.
+  - Warnings and errors stay until dismissed and carry a 4 px strip.
+- **Settings:** 16 px radius cards, label on the left and control on the right, divided rows,
+  40×22 toggles.
+- **Remap:** keycaps (`kbd_cap`) and press-to-bind cells. Binding swaps actions, so no button
+  ever has two.
+- **Dialog:** one Primary, on the right in the sticky footer. Enter runs it and Esc closes the
+  dialog.
+
+**The Focus Rule.** Every focusable widget shows a 2 px accent ring inside its own shape, and Tab
+order follows the visual order.
+
+## Do's and Don'ts
+
+- **Do** take every value from `theme.rs` tokens. **Don't** add colour or size literals.
+- **Do** test dark, light and a non-blue accent. **Don't** hard-code the blue.
+- **Do** give every widget an AccessKit role and name, and give icon buttons a tooltip.
+  **Don't** ship an icon button without a tooltip.
+- **Do** keep chrome off the video until hover or focus. **Don't** animate REC or add
+  spinners.
+- **Do** record any new code-versus-docs gap under "Open inconsistencies" in ui-dna.md.
