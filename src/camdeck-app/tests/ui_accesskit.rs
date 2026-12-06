@@ -1969,6 +1969,7 @@ struct FakeFolderPicker {
     answer: Option<PathBuf>,
     asked: Mutex<u32>,
     hold: std::sync::atomic::AtomicBool,
+    answered: std::sync::atomic::AtomicBool,
 }
 
 impl FakeFolderPicker {
@@ -1977,11 +1978,24 @@ impl FakeFolderPicker {
             answer,
             asked: Mutex::new(0),
             hold: std::sync::atomic::AtomicBool::new(hold),
+            answered: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
     fn asked(&self) -> u32 {
         self.asked.lock().map(|n| *n).unwrap_or(0)
+    }
+
+    /// Waits (up to about two seconds) until the dialog has answered on its worker thread.
+    fn wait_answered(&self) {
+        for _ in 0..400 {
+            if self.answered.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Give the worker time to hand the answer to the slot.
+        std::thread::sleep(std::time::Duration::from_millis(30));
     }
 
     fn release(&self) {
@@ -2004,6 +2018,8 @@ impl camdeck_app::ui::folder_picker::FolderPicker for FakeFolderPicker {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        self.answered
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.answer.clone()
     }
 }
@@ -2012,6 +2028,8 @@ struct PickerHs {
     state: AppState,
     mem: SettingsState,
     msgs: Vec<Msg>,
+    /// Whether Settings is shown; false stands for a closed Settings window.
+    open: bool,
 }
 
 /// Settings > Storage with `picker` as the folder dialog.
@@ -2035,6 +2053,7 @@ fn picker_harness(picker: Arc<FakeFolderPicker>) -> Harness<'static, PickerHs> {
         state,
         mem,
         msgs: Vec::new(),
+        open: true,
     };
     let mut harness = Harness::builder()
         .with_size(egui::vec2(760.0, 900.0))
@@ -2043,6 +2062,9 @@ fn picker_harness(picker: Arc<FakeFolderPicker>) -> Harness<'static, PickerHs> {
         .build_ui_state(
             move |ui, hs: &mut PickerHs| {
                 let _home = &home;
+                if !hs.open {
+                    return;
+                }
                 let dialogs = DialogContext {
                     data_dir: &data_dir,
                     store: &store,
@@ -2079,6 +2101,31 @@ fn step_until(harness: &mut Harness<'_, PickerHs>, done: impl Fn(&PickerHs) -> b
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     harness.run();
+}
+
+/// Closes Settings, then opens it again the way the app does (`request_focus` on open).
+fn close_settings(harness: &mut Harness<'_, PickerHs>) {
+    harness.state_mut().open = false;
+    harness.run();
+}
+
+fn reopen_settings(harness: &mut Harness<'_, PickerHs>) {
+    let hs = harness.state_mut();
+    hs.open = true;
+    hs.mem.request_focus();
+    harness.run();
+}
+
+/// Clicks the snapshot folder's Browse… and waits until the (held) dialog is open.
+#[allow(clippy::expect_used)] // a test helper: a missing button should panic
+fn open_snapshot_dialog(harness: &mut Harness<'_, PickerHs>, picker: &Arc<FakeFolderPicker>) {
+    harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::SettingsBrowse))
+        .next()
+        .expect("the snapshot field has a Browse… button")
+        .click();
+    let p = picker.clone();
+    step_until(harness, move |_| p.asked() > 0);
 }
 
 /// Opens Settings > Storage with `answer` as the folder dialog's reply, clicks the snapshot
@@ -2170,4 +2217,67 @@ fn storage_browse_survives_a_tab_switch_and_blocks_a_second_dialog() {
         "the folder picked while on another tab is applied"
     );
     assert_eq!(picker.asked(), 1);
+}
+
+/// A folder picked after Settings was closed is dropped: reopening Settings must not quietly
+/// change the snapshot folder.
+#[test]
+fn storage_browse_drops_a_pick_that_finishes_after_settings_closed() {
+    let _restore = setup_english_dark();
+    let picker = FakeFolderPicker::new(Some(PathBuf::from(accepted_folder("TooLate"))), true);
+    let mut harness = picker_harness(picker.clone());
+    let before = snapshot_field(&harness);
+    open_snapshot_dialog(&mut harness, &picker);
+
+    close_settings(&mut harness);
+    picker.release();
+    picker.wait_answered();
+    harness.run();
+    reopen_settings(&mut harness);
+    harness.run();
+
+    assert!(
+        !harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetSnapshotDir(_))),
+        "a pick finished while Settings was closed is not applied"
+    );
+    assert_eq!(
+        snapshot_field(&harness),
+        before,
+        "the field keeps its folder"
+    );
+}
+
+/// Closing and reopening Settings is the way out of a dialog that never comes back: Browse… is
+/// usable again, and the old dialog's late answer is ignored.
+#[test]
+fn storage_browse_is_free_again_after_reopening_settings() {
+    let _restore = setup_english_dark();
+    let picker = FakeFolderPicker::new(Some(PathBuf::from(accepted_folder("Stuck"))), true);
+    let mut harness = picker_harness(picker.clone());
+    open_snapshot_dialog(&mut harness, &picker);
+
+    close_settings(&mut harness);
+    reopen_settings(&mut harness);
+    let disabled = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::SettingsBrowse))
+        .filter(|b| b.accesskit_node().is_disabled())
+        .count();
+    assert_eq!(disabled, 0, "both Browse… actions work again");
+
+    picker.release();
+    picker.wait_answered();
+    harness.run();
+    harness.run();
+    assert!(
+        !harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetSnapshotDir(_))),
+        "the abandoned dialog's answer is ignored"
+    );
 }
