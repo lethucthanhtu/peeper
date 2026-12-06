@@ -98,7 +98,7 @@ this. There is no `color::ECO` constant; use the palette fields. Never use the d
 |---|---|---|---|
 | `scrim` | black α176 | — | Tile hover action pill |
 | `scrim_soft` | black α140 | — | Tile chips, hover top fade |
-| `color::TEXT_HALO` | black α160 | — | 1 px halo under the tile name |
+| `color::TEXT_HALO` | black α200 | — | 1 px halo under the tile name and ring behind the live dot |
 | `scrim_modal` | black α140 | black α120 | Main window behind a native modal |
 | `window_shadow` | black α150 | black α44 | egui windows |
 | `popup_shadow` | black α90 | black α36 | Menus, toasts |
@@ -213,10 +213,11 @@ is open, the main window gets `scrim_modal`.
   edge, letterboxed or not, so video never pokes past the 12 px corners.
 - Caption row: there is **no caption strip or flat scrim**. At rest the camera name sits on the
   raw picture on the left of the top `TILE_BAR_H` 30 row, painted white over a 1 px
-  `color::TEXT_HALO` halo (the name drawn at the 4 offsets in `tile::NAME_HALO`), so it reads on
+  `color::TEXT_HALO` halo (the name drawn at the 8 offsets in `tile::NAME_HALO`), so it reads on
   any picture. State chips start from the right edge (`rect.max.x − MD`).
 - Live dot: a live tile shows a 6 px `success` dot just before the name, 8 px from it, instead
-  of a state chip. It has no backing yet (inconsistency 23).
+  of a state chip. A 1.5 px `color::TEXT_HALO` ring (`tile::CHIP_DOT_RING`) sits behind it so
+  it reads on a bright picture.
 - Hover fade: on hover only, a `scrim_soft` gradient runs from the tile top down to transparent
   at 30 px (`caption_fade`), clipped to the tile radius. Nothing dark covers the picture at
   rest.
@@ -594,7 +595,3 @@ with itself. Each one says what the code does today. Nothing here has been chang
 22. **Arrow keys.** Blueprint §8 expects arrow keys inside segmented controls and the grid.
     `segmented_control` and `menu::segmented` cells are separate Tab stops with no arrow
     handling.
-23. **Live dot contrast.** The live dot (`tile.rs`, the caption row) is a bare 6 px `success`
-    circle on the raw picture. On a bright picture it reads at about 1.8:1 (green on white),
-    which fails WCAG 1.4.11 (3:1 for UI parts). The planned fix is a dark halo ring around the
-    dot, in code, for 0.5.6.

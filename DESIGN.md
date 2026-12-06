@@ -65,7 +65,7 @@ components:
   button: { height: 34, min-width: 76, radius: 10, padding-x: 14, weight: 600, primary-fill: "accent-fill" }
   icon-button: { size: 30, tile-size: 26, radius: 6, glyph-stroke: 1.5, hover: "bg-hover" }
   tile-action-bar: { button: 26, gap: 2, inset: 3, corner-inset: 8, radius: 10, fill: "black/176", fade: "120ms" }
-  tile-caption: { height: 30, name-halo: "black/160", hover-fade: "black/140 to 0", strip: "none" }
+  tile-caption: { height: 30, name-halo: "black/200", hover-fade: "black/140 to 0", strip: "none" }
   menu: { radius: 16, padding: 6, width: 264, item-height: 32, item-icon: 16, item-radius: 6, fill: "bg-raised" }
   toast: { width: 360, min-height: 44, radius: 16, padding: "12 10", glyph: 16, align: "center" }
   settings-group: { radius: 16, fill: "bg-card", padding: "16 6", row-min-height: 30, gap: 12 }
