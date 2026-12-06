@@ -488,7 +488,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMcpAllow => "Cho phép tác nhân AI (MCP)",
         Key::SettingsMcpAllowHint => {
-            "Cho một ứng dụng AI chạy trên máy này, như Claude, đọc danh sách camera, ảnh chụp, cảnh báo gần đây và tình trạng cập nhật qua peeper-mcp. Chỉ tài khoản Windows của bạn kết nối được. Mặc định tắt."
+            "Cho một ứng dụng AI chạy trên máy này, như Claude, đọc danh sách camera, ảnh chụp, cảnh báo gần đây và tình trạng cập nhật. Ứng dụng chỉ kết nối tới một địa chỉ web trên máy này (127.0.0.1) và cần một mã bí mật. Chương trình và người dùng khác trên máy này có thể truy cập địa chỉ đó, chỉ mã bí mật chặn được họ, nên hãy tắt trên tài khoản Windows dùng chung. Mặc định tắt."
         }
         Key::SettingsMcpControl => "Cho phép tác nhân AI điều khiển Peeper",
         Key::SettingsMcpControlHint => {
@@ -497,29 +497,18 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
         Key::SettingsMcpConnectTitle => "Kết nối ứng dụng AI",
         Key::SettingsMcpConnectHint => {
-            "Ứng dụng AI tự chạy peeper-mcp khi cần; bạn không cần tự chạy. Peeper phải đang mở. Hãy sao chép cấu hình cho ứng dụng của bạn."
+            "Peeper phải đang mở. Chọn ứng dụng AI của bạn và sao chép cấu hình. Các bản sao không chứa mã bí mật: hãy đặt mã như hướng dẫn, hoặc dán mã từ nút Sao chép mã."
         }
-        Key::SettingsMcpProgram => "Chương trình (nằm cạnh peeper.exe)",
-        Key::SettingsMcpClaudeCode => "Claude Code: chạy lệnh này trong terminal",
-        Key::SettingsMcpClaudeDesktop => {
-            "Claude Desktop: thêm đoạn này vào claude_desktop_config.json (Settings > Developer > Edit Config), rồi khởi động lại. Cursor dùng cùng đoạn này trong mcp.json."
-        }
-        Key::SettingsMcpGeneric => "Ứng dụng MCP khác: máy chủ cục bộ (stdio) với các giá trị này",
         Key::SettingsMcpCopy => "Sao chép",
         Key::SettingsMcpCopyWhat => "Sao chép: {what}",
         Key::SettingsMcpCopied => "Đã sao chép",
-        Key::SettingsMcpHttp => "Cho phép ứng dụng AI kết nối qua HTTP",
-        Key::SettingsMcpHttpHint => {
-            "Dành cho Claude Code, VS Code và Cursor: một địa chỉ web chỉ có trên máy này (127.0.0.1), được bảo vệ bằng mã bí mật. Chương trình và người dùng khác trên máy này có thể truy cập, chỉ mã bí mật chặn được họ, nên hãy tắt trên tài khoản Windows dùng chung. Cần công tắc đầu tiên. Mặc định tắt."
-        }
-        Key::McpHttpTitle => "Kết nối qua HTTP",
-        Key::McpHttpStatusStarting => "Đang khởi động máy chủ HTTP...",
+        Key::McpHttpTitle => "Kết nối cục bộ",
         Key::McpHttpStatusRunning => "Máy chủ HTTP đang chạy.",
         Key::McpHttpStatusPortBusy => {
             "Một chương trình khác đang dùng cổng này. Hãy chọn cổng khác."
         }
         Key::McpHttpStatusFailed => {
-            "Máy chủ HTTP không khởi động được hoặc dừng quá nhiều lần. Hãy tắt rồi bật công tắc để thử lại."
+            "Máy chủ HTTP không khởi động được hoặc dừng quá nhiều lần. Hãy tắt rồi bật lại mục Cho phép tác nhân AI để thử lại."
         }
         Key::McpHttpStatusNoToken => "Windows không lưu được mã bí mật, nên máy chủ HTTP đang tắt.",
         Key::McpHttpUrl => "Địa chỉ",
@@ -536,10 +525,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpRegenerated => {
             "Đã tạo mã mới. Mã cũ không còn dùng được; hãy cập nhật các ứng dụng AI."
         }
+        Key::McpAccessMigratedOff => {
+            "Quyền cho tác tử AI đã tắt. Tác tử AI giờ kết nối qua một cổng HTTP cục bộ, nên hãy bật lại trong Cài đặt > MCP nếu bạn muốn."
+        }
         Key::McpHttpRegenerateFailed => {
             "Windows không lưu được mã mới. Máy chủ HTTP đã tắt; mã cũ vẫn giữ nguyên."
         }
-        Key::McpHttpClaudeCode => "Claude Code: chạy lệnh này trong terminal",
+        Key::McpHttpClaudeCode => {
+            "Claude Code: chạy lệnh này trong terminal (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"
+        }
         Key::McpHttpClaudeCodeJson => {
             "Claude Code: .mcp.json (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"
         }
@@ -547,9 +541,25 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpCursor => {
             "Cursor: mcp.json (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"
         }
-        Key::McpHttpCopyHint => {
-            "Các bản sao này chứa mã bí mật thật. Chỉ dán vào ứng dụng AI của bạn."
+        Key::McpCodex => {
+            "Codex: chạy lệnh này trong terminal (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"
         }
+        Key::McpGemini => {
+            "Gemini CLI: settings.json (thay <token> bằng mã bí mật; dùng nút Sao chép mã ở trên)"
+        }
+        Key::McpDesktopTitle => "Claude Desktop",
+        Key::McpDesktopInstall => "Cài vào Claude Desktop",
+        Key::McpDesktopStep1 => {
+            "1. Claude Desktop mở ra và hỏi có cài tiện ích Peeper không. Hãy đồng ý."
+        }
+        Key::McpDesktopStep2 => {
+            "2. Khi được hỏi, nhập cổng {port} và dán mã bí mật (dùng nút Sao chép mã ở trên)."
+        }
+        Key::McpDesktopMissing => {
+            "Bản dựng này không có tiện ích Claude Desktop (peeper.mcpb) nằm cạnh peeper.exe."
+        }
+        Key::McpDesktopOpenFailed => "Không mở được tiện ích. Claude Desktop đã được cài chưa?",
+        Key::McpHttpCopyHint => "Mã bí mật phải được giữ kín. Chỉ dán vào ứng dụng AI của bạn.",
         Key::McpEcoStopped => {
             "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
         }

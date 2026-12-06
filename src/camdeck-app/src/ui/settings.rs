@@ -150,6 +150,8 @@ pub struct SettingsState {
     picker: PickerHandle,
     /// The snapshot folder's pick in flight, if any.
     pick: PickSlot,
+    /// The Claude Desktop extension and the program that opens it; tests swap in a fake.
+    desktop: mcp_connect::DesktopInstall,
     pub pad: super::pad_settings::PadPanel,
     pub shortcuts: super::shortcut_settings::ShortcutPanel,
     /// Whether local detection works, copied from the grid each frame.
@@ -343,10 +345,19 @@ fn record_dir_row(
 
 impl SettingsState {
     pub fn reset(&mut self) {
-        // The picker is a dependency, not dialog state, so it survives a reset.
+        // The picker and the extension opener are dependencies, not dialog state, so they
+        // survive a reset.
         let picker = self.picker.clone();
+        let desktop = self.desktop.clone();
         *self = Self::default();
         self.picker = picker;
+        self.desktop = desktop;
+    }
+
+    /// Replaces the Claude Desktop extension file and the opener behind its Install button
+    /// (tests inject a fake).
+    pub fn set_mcp_desktop(&mut self, desktop: mcp_connect::DesktopInstall) {
+        self.desktop = desktop;
     }
 
     /// Replaces the folder dialog behind the Browse… actions (tests inject a fake).
@@ -527,7 +538,7 @@ pub fn show_body(
                                     accounts_section(ui, &mut msgs);
                                 }
                                 SettingsSection::Mcp => {
-                                    mcp_section(ui, state, dialogs, &mut msgs);
+                                    mcp_section(ui, state, dialogs, &mem.desktop, &mut msgs);
                                 }
                                 SettingsSection::Advanced => {
                                     advanced_section(ui, state, dialogs, &mut msgs);
@@ -1094,11 +1105,13 @@ fn accounts_section(ui: &mut egui::Ui, msgs: &mut Vec<Msg>) {
     });
 }
 
-/// The MCP section: agent access, agent control, the HTTP endpoint and how to connect an AI app.
+/// The MCP section: agent access, agent control, the local connection and how to connect an AI
+/// app. Allowing agents opens the loopback listener, so there is no separate HTTP switch.
 fn mcp_section(
     ui: &mut egui::Ui,
     state: &AppState,
     dialogs: &DialogContext<'_>,
+    desktop: &mcp_connect::DesktopInstall,
     msgs: &mut Vec<Msg>,
 ) {
     theme::settings_group(ui, |ui| {
@@ -1137,35 +1150,17 @@ fn mcp_section(
                 msgs.push(Msg::SetMcpControl(control));
             }
         });
-        theme::settings_divider(ui);
-        let mut http = state.settings.mcp_http;
-        // HTTP needs agent access too, so its switch is inert while that is off.
-        ui.add_enabled_ui(state.settings.mcp_allow, |ui| {
-            if theme::toggle_row(
-                ui,
-                i18n::t(Key::SettingsMcpHttp),
-                Some(i18n::t(Key::SettingsMcpHttpHint)),
-                &mut http,
-            )
-            .changed()
-            {
-                msgs.push(Msg::SetMcpHttp(http));
-            }
-        });
-        // With agent access on, say how to connect an AI app: the program and a setup to copy.
-        if state.settings.mcp_allow {
-            static SETUP: std::sync::OnceLock<mcp_connect::Setup> = std::sync::OnceLock::new();
-            mcp_connect::panel(ui, SETUP.get_or_init(mcp_connect::Setup::current));
-            if state.settings.mcp_http && state.settings.mcp_http_port != 0 {
-                let view = mcp_connect::HttpView {
-                    port: state.settings.mcp_http_port,
-                    status: state.mcp_http_status,
-                    store: dialogs.store,
-                };
-                msgs.extend(mcp_connect::http_panel(ui, &view));
-            } else {
-                mcp_connect::forget_revealed(ui);
-            }
+        // With agent access on and a port chosen, show the connection and how to connect an AI
+        // app.
+        let port = state.settings.mcp_http_port;
+        if state.settings.mcp_allow && port != 0 {
+            let view = mcp_connect::HttpView {
+                port,
+                status: state.mcp_http_status,
+                store: dialogs.store,
+            };
+            msgs.extend(mcp_connect::http_panel(ui, &view));
+            mcp_connect::panel(ui, port, desktop);
         } else {
             mcp_connect::forget_revealed(ui);
         }
@@ -1748,13 +1743,11 @@ mod tests {
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (mut state, _home) = empty_state();
         state.settings.mcp_allow = true;
-        state.settings.mcp_http = true;
         state.settings.mcp_http_port = 50123;
         let painted = paint_section(&state, SettingsSection::Advanced);
         for gone in [
             Key::SettingsMcpAllow,
             Key::SettingsMcpControl,
-            Key::SettingsMcpHttp,
             Key::SettingsMcpConnectTitle,
             Key::McpHttpTitle,
             Key::SettingsAdvancedBridges,
@@ -1786,15 +1779,18 @@ mod tests {
     }
 
     #[test]
-    fn the_mcp_section_offers_the_two_agent_switches_first() {
+    fn the_mcp_section_offers_the_two_agent_switches_and_no_http_switch() {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (state, _home) = empty_state();
         let painted = paint_section(&state, SettingsSection::Mcp);
         let allow = text_rect(&painted, i18n::t(Key::SettingsMcpAllow));
         let control = text_rect(&painted, i18n::t(Key::SettingsMcpControl));
-        let http = text_rect(&painted, i18n::t(Key::SettingsMcpHttp));
-        assert!(allow.top() < control.top() && control.top() < http.top());
+        assert!(allow.top() < control.top());
+        assert!(
+            painted.texts.iter().all(|(t, _)| !t.contains("HTTP")),
+            "the listener follows the Allow switch, so there is no HTTP switch"
+        );
         assert!(
             painted
                 .texts
@@ -1805,11 +1801,12 @@ mod tests {
     }
 
     #[test]
-    fn the_connect_help_shows_only_while_agent_access_is_on() {
+    fn the_connect_help_shows_while_agent_access_is_on_and_a_port_is_chosen() {
         let _restore = RestoreVi;
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
             crate::i18n::set_lang(lang);
             let (mut state, _home) = empty_state();
+            state.settings.mcp_http_port = 50123;
             let off = paint_section(&state, SettingsSection::Mcp);
             let title = i18n::t(Key::SettingsMcpConnectTitle);
             assert!(
@@ -1817,7 +1814,13 @@ mod tests {
                 "no connect help while access is off"
             );
 
+            // Allowed, but the listener has not chosen a port yet: still nothing to connect to.
             state.settings.mcp_allow = true;
+            state.settings.mcp_http_port = 0;
+            let waiting = paint_section(&state, SettingsSection::Mcp);
+            assert!(waiting.texts.iter().all(|(t, _)| t != title));
+
+            state.settings.mcp_http_port = 50123;
             let on = paint_section(&state, SettingsSection::Mcp);
             let at = |text: &str| on.texts.iter().find(|(t, _)| t.starts_with(text));
             let title_rect = at(title).expect("the connect help is titled").1;
@@ -1828,49 +1831,43 @@ mod tests {
                 "it sits under the switches"
             );
             assert!(hint.top() < title_rect.top());
-            assert!(
-                at("claude mcp add peeper").is_some(),
-                "the Claude Code command is on screen"
-            );
-            assert!(
-                on.texts.iter().any(|(t, _)| t.contains("mcpServers")),
-                "the Claude Desktop block is on screen"
-            );
+            let claude = at("claude mcp add --transport http peeper")
+                .expect("the Claude Code command is on screen")
+                .1;
+            let codex = at("codex mcp add peeper")
+                .expect("the Codex command is on screen")
+                .1;
+            let gemini = on
+                .texts
+                .iter()
+                .find(|(t, _)| t.contains("httpUrl"))
+                .expect("the Gemini CLI block is on screen")
+                .1;
+            assert!(claude.top() < codex.top() && codex.top() < gemini.top());
             assert!(
                 on.texts
                     .iter()
-                    .any(|(t, _)| t.starts_with("transport: stdio")),
-                "the generic setup is on screen"
+                    .all(|(t, _)| !t.contains("peeper-mcp") && !t.contains("stdio")),
+                "no stdio helper is mentioned"
             );
             // The copy buttons are icon-only; their names are checked through AccessKit in
-            // `the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup`.
+            // `the_connect_panel_has_a_named_copy_button_for_each_setup`.
         }
     }
 
     #[test]
-    fn the_http_switch_follows_control_and_its_panel_shows_only_while_it_is_on() {
+    fn the_connection_details_sit_above_the_connect_help_while_the_listener_is_on() {
         let _restore = RestoreVi;
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
             crate::i18n::set_lang(lang);
             let (mut state, _home) = empty_state();
             state.settings.mcp_allow = true;
-            let off = paint_section(&state, SettingsSection::Mcp);
-            let control = text_rect(&off, i18n::t(Key::SettingsMcpControl));
-            let http = text_rect(&off, i18n::t(Key::SettingsMcpHttp));
-            assert!(control.top() < http.top());
-            assert!(
-                off.texts
-                    .iter()
-                    .all(|(t, _)| t != i18n::t(Key::McpHttpTitle))
-            );
-
-            state.settings.mcp_http = true;
             state.settings.mcp_http_port = 50123;
             let on = paint_section(&state, SettingsSection::Mcp);
             let title = text_rect(&on, i18n::t(Key::McpHttpTitle));
             assert!(
-                text_rect(&on, i18n::t(Key::SettingsMcpConnectTitle)).top() < title.top(),
-                "the HTTP help sits under the stdio help"
+                title.top() < text_rect(&on, i18n::t(Key::SettingsMcpConnectTitle)).top(),
+                "the connection details come first"
             );
             assert!(
                 on.texts
@@ -1884,6 +1881,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn the_decoding_radios_sit_at_the_right_edge_like_every_other_row_control() {
         let _restore = RestoreVi;
