@@ -99,7 +99,6 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Common actions & shell chrome
         Key::AddCamera => "Add camera",
-        Key::ImportCameras => "Import",
         Key::AccountsAndBridges => "Accounts & bridges",
         Key::Settings => "Settings",
         Key::Cameras => "Cameras",
@@ -944,7 +943,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::StateFailed => "Failed",
         Key::ContentTitle => "All cameras",
         Key::ListTitle => "Your home",
-        Key::ListSearchKeycap => "Ctrl K",
         Key::HeaderEcoOn => "Eco mode is on. Click to turn it off (Ctrl+E)",
         Key::HeaderEcoOff => "Eco mode is off. Click to turn it on (Ctrl+E)",
         Key::HeaderRefresh => "Reconnect the cameras on this page that are not live",
@@ -1062,7 +1060,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamMethodManualDesc => "Type the IP address or RTSP URL.",
         Key::AddCamMethodBridge => "Through a vendor bridge",
         Key::AddCamMethodBridgeDesc => "EZVIZ, Imou and cloud-only cameras.",
-        Key::AddCamMethodImport => "Import from file",
+        Key::AddCamMethodImport => "Import from EZVIZ Studio",
         Key::AddCamMethodImportDesc => "From an EZVIZ Studio profile on this computer.",
         Key::AddCamRecommended => "Recommended",
         Key::AddCamFoundCount => "Found {n} cameras",

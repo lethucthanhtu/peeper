@@ -99,7 +99,6 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Common actions & shell chrome
         Key::AddCamera => "Thêm camera",
-        Key::ImportCameras => "Nhập từ tệp",
         Key::AccountsAndBridges => "Tài khoản & cầu nối",
         Key::Settings => "Cài đặt",
         Key::Cameras => "Camera",
@@ -927,7 +926,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ContentTitle => "Tất cả camera",
         Key::ContentGridSummary => "Lưới {n}×{n}",
         Key::ListTitle => "Nhà bạn",
-        Key::ListSearchKeycap => "Ctrl K",
         Key::HeaderEcoOn => "Chế độ tiết kiệm đang bật. Bấm để tắt (Ctrl+E)",
         Key::HeaderEcoOff => "Chế độ tiết kiệm đang tắt. Bấm để bật (Ctrl+E)",
         Key::HeaderRefresh => "Kết nối lại các camera chưa phát trên trang này",
@@ -1042,7 +1040,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamMethodManualDesc => "Điền địa chỉ IP hoặc đường dẫn RTSP.",
         Key::AddCamMethodBridge => "Qua cầu nối hãng",
         Key::AddCamMethodBridgeDesc => "EZVIZ, Imou và các camera chỉ dùng đám mây.",
-        Key::AddCamMethodImport => "Nhập từ tệp",
+        Key::AddCamMethodImport => "Nhập từ EZVIZ Studio",
         Key::AddCamMethodImportDesc => "Từ hồ sơ EZVIZ Studio trên máy.",
         Key::AddCamRecommended => "Nên dùng",
         Key::AddCamFoundCount => "Tìm thấy {n} camera",

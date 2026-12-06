@@ -7,13 +7,14 @@
 //!
 //! 1. the source (bridge or account the camera comes from, or "LAN"),
 //! 2. the channel (`Ch 2`, translated through [`crate::i18n`]),
-//! 3. a short device suffix (`…1234`, the last four characters of the device id, only when the id
-//!    is longer than that).
+//! 3. a short id suffix (`…1234`, the last four characters of the device id, only when the id is
+//!    longer than that), the same short tail ADR-0020 allows in display names.
 //!
 //! A part is added only when it differs inside the colliding group, so two cameras of one account
 //! are not both tagged with the same account name. If every part is exhausted and two labels are
-//! still equal (identical data), a counter `(2)`, `(3)` keeps them apart. A full serial, device id
-//! or IP address is never part of a label, and a source that looks like one is ignored.
+//! still equal (identical data), a counter `(2)`, `(3)` keeps them apart. Only that short suffix
+//! of an id is ever shown: a full serial, device id or IP address is never part of a label, and a
+//! source that looks like one is ignored.
 //!
 //! The module has no egui in it so any front end can reuse it.
 
@@ -22,7 +23,7 @@ use std::net::IpAddr;
 
 use camdeck_core::ids::DeviceId;
 
-use crate::i18n::{self, Key};
+use crate::i18n::{self, Key, Lang};
 use crate::state::AppState;
 
 /// Between the name and each disambiguator.
@@ -47,8 +48,13 @@ pub struct CameraLabelInput<'a> {
 /// collide (ignoring case and surrounding blanks) get the smallest disambiguator that makes them
 /// differ. See the module docs for the order.
 pub fn camera_labels(cameras: &[CameraLabelInput<'_>]) -> Vec<String> {
+    camera_labels_in(i18n::current(), cameras)
+}
+
+/// [`camera_labels`] with the channel word in `lang` instead of the active language.
+fn camera_labels_in(lang: Lang, cameras: &[CameraLabelInput<'_>]) -> Vec<String> {
     let mut labels: Vec<String> = cameras.iter().map(|c| c.name.trim().to_owned()).collect();
-    let parts: Vec<[Option<String>; 3]> = cameras.iter().map(parts_of).collect();
+    let parts: Vec<[Option<String>; 3]> = cameras.iter().map(|c| parts_of(lang, c)).collect();
 
     // Camera indexes by name, so only a colliding group is refined.
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
@@ -111,7 +117,7 @@ pub fn camera_label(state: &AppState, ids: &[DeviceId], id: &DeviceId) -> String
 }
 
 /// Source, channel and suffix of one camera, already formatted, or `None` when it has none.
-fn parts_of(c: &CameraLabelInput<'_>) -> [Option<String>; 3] {
+fn parts_of(lang: Lang, c: &CameraLabelInput<'_>) -> [Option<String>; 3] {
     let source = c
         .source
         .map(str::trim)
@@ -119,7 +125,7 @@ fn parts_of(c: &CameraLabelInput<'_>) -> [Option<String>; 3] {
         .map(str::to_owned);
     let channel = c
         .channel
-        .map(|n| format!("{} {n}", i18n::t(Key::CameraLabelChannel)));
+        .map(|n| format!("{} {n}", i18n::tr(lang, Key::CameraLabelChannel)));
     let chars: Vec<char> = c.device_id.trim().chars().collect();
     let suffix = (chars.len() > SUFFIX_CHARS).then(|| {
         let tail: String = chars[chars.len() - SUFFIX_CHARS..].iter().collect();
@@ -252,13 +258,14 @@ mod tests {
             channel: Some(2),
             ..cam("NVR", Some("Home"), SERIAL_A)
         };
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(camera_labels(&[a, b]), ["NVR · Ch 1", "NVR · Ch 2"]);
+        assert_eq!(
+            camera_labels_in(Lang::En, &[a, b]),
+            ["NVR · Ch 1", "NVR · Ch 2"]
+        );
     }
 
     #[test]
     fn the_channel_word_is_translated() {
-        crate::i18n::set_lang(crate::i18n::Lang::Vi);
         let a = CameraLabelInput {
             channel: Some(1),
             ..cam("NVR", Some("Home"), SERIAL_A)
@@ -267,7 +274,10 @@ mod tests {
             channel: Some(2),
             ..cam("NVR", Some("Home"), SERIAL_A)
         };
-        assert_eq!(camera_labels(&[a, b]), ["NVR · Kênh 1", "NVR · Kênh 2"]);
+        assert_eq!(
+            camera_labels_in(Lang::Vi, &[a, b]),
+            ["NVR · Kênh 1", "NVR · Kênh 2"]
+        );
     }
 
     #[test]

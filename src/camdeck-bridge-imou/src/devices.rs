@@ -108,7 +108,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
         privacy: has_privacy,
         siren: has_siren,
         alarm_light: has_light,
-        image_flip: false,
+        image_flip: has_token("framereverse"),
         night_vision: has_night,
         night_vision_modes,
         detection_sensitivity: has_sensitivity,

@@ -358,6 +358,10 @@ impl SettingsState {
         self.focus_first = true;
         // A reopened dialog never waits for a key left over from the last visit.
         self.shortcuts.clear();
+        // Settings opens: a folder dialog left over from the last visit is dropped, so its late
+        // answer never changes a folder unseen, and Browse… works even if that dialog never closes.
+        self.pick.abandon();
+        self.record.pick.abandon();
     }
 }
 

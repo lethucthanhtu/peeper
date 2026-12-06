@@ -9,8 +9,8 @@ use camdeck_bridge::proto::codes::{AUTH, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_S
 use camdeck_bridge::proto::framing::{read_frame, write_frame};
 use camdeck_bridge::proto::message::{Id, Message};
 use camdeck_bridge::proto::methods as m;
-use camdeck_bridge_ezviz::api::CloudApi;
 use camdeck_bridge_ezviz::api::fake::{FakeApi, FakeCall, FakeFixture};
+use camdeck_bridge_ezviz::api::{CloudApi, IotFeatureTarget};
 use camdeck_bridge_ezviz::rpc::{ServeOpts, serve};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader, DuplexStream};
@@ -704,23 +704,43 @@ async fn siren_and_flip_report_what_was_sent() {
         ]
     );
 
-    // The cloud only toggles the picture, so asking twice flips once.
-    c.call(m::SETTINGS_SET, set("imageFlip", true))
+    // Legacy CENTER/mirror is a stateless toggle with no read-back: a best-effort latch skips
+    // repeated identical writes so a duplicate set(true) does not un-flip the camera, while
+    // on -> off sends a second toggle; unverified: true stays set.
+    let first = c
+        .call(m::SETTINGS_SET, set("imageFlip", true))
         .await
         .unwrap();
-    c.call(m::SETTINGS_SET, set("imageFlip", true))
+    assert_eq!(first["value"], true);
+    assert_eq!(first["unverified"], true);
+    let second = c
+        .call(m::SETTINGS_SET, set("imageFlip", true))
         .await
         .unwrap();
-    assert_eq!(
-        c.call(m::SETTINGS_GET, get("imageFlip")).await.unwrap()["value"],
-        true
-    );
+    assert_eq!(second["value"], true);
+    assert_eq!(second["unverified"], true);
+    let flip = c.call(m::SETTINGS_GET, get("imageFlip")).await.unwrap();
+    assert_eq!(flip["value"], true);
+    assert_eq!(flip["unverified"], true);
+    let flips_after_dup = api
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(flips_after_dup, 1, "two identical set(true) = 1 send");
+
+    let off = c
+        .call(m::SETTINGS_SET, set("imageFlip", false))
+        .await
+        .unwrap();
+    assert_eq!(off["value"], false);
+    assert_eq!(off["unverified"], true);
     let flips = api
         .calls()
         .iter()
         .filter(|call| matches!(call, FakeCall::Flip { .. }))
         .count();
-    assert_eq!(flips, 1);
+    assert_eq!(flips, 2, "on -> off = 2 sends");
 }
 
 #[tokio::test]
@@ -998,6 +1018,7 @@ async fn vehicle_smart_fill_light_and_iot_image_flip_work_when_reported() {
     assert!(api.calls().contains(&FakeCall::SetImageFlipIot {
         serial: "FAKE0000001".into(),
         enabled: false,
+        target: IotFeatureTarget::default(),
     }));
 }
 
@@ -1124,4 +1145,333 @@ async fn a_packed_area_is_read_and_written_in_the_vendor_layout_and_is_never_unv
     assert!(r.get("unverified").is_none(), "{r}");
     let stored = api.motion_area_state("FAKE0000001").unwrap();
     assert_eq!(stored.encoding, AreaEncoding::Packed);
+}
+
+#[tokio::test]
+async fn iot_image_flip_does_not_fall_back_on_pagelist_error() {
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    let target = IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "1".into(),
+    };
+    devices[0].image_flip = true;
+    devices[0].image_flip_iot = Some(false);
+    devices[0].image_flip_iot_target = Some(target.clone());
+    fixture.devices = Some(devices);
+
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    // Transient pagelist (optionals) failure on an IoT camera must return an error and MUST NOT
+    // fall back to legacy CENTER/mirror Flip.
+    api.fail_optionals_once("2003");
+    let err = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_ne!(err.0, 0);
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|call| matches!(call, FakeCall::Flip { .. })),
+        "IoT camera must never fall back to legacy Flip: {:?}",
+        api.calls()
+    );
+
+    // Once the transient error clears, setting imageFlip routes to IoT with the discovered target.
+    let res = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["value"], true);
+    assert!(res.get("unverified").is_none(), "{res}");
+    assert!(api.calls().contains(&FakeCall::SetImageFlipIot {
+        serial: "FAKE0000001".into(),
+        enabled: true,
+        target,
+    }));
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|call| matches!(call, FakeCall::Flip { .. }))
+    );
+}
+
+#[tokio::test]
+async fn unsupported_device_hides_and_refuses_image_flip() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let list = c.call(m::DEVICES_LIST, json!({})).await.unwrap();
+    let devices = list["devices"].as_array().unwrap();
+    let fixed = devices.iter().find(|d| d["id"] == FIXED_CAM).unwrap();
+    assert!(
+        !fixed["capabilities"]["imageFlip"]
+            .as_bool()
+            .unwrap_or(false),
+        "unsupported device must advertise imageFlip=false: {fixed}"
+    );
+
+    let before = api.calls().len();
+    let get_err = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": FIXED_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(get_err.0, NOT_SUPPORTED);
+    let set_err = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": FIXED_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(set_err.0, NOT_SUPPORTED);
+    assert_eq!(
+        api.calls().len(),
+        before,
+        "unsupported imageFlip must make zero cloud calls"
+    );
+}
+
+#[tokio::test]
+async fn legacy_flip_reports_unverified_and_sends_request() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    // On a legacy-only device (supportExt["37"] without IoT ImageFlip), settings.get reports
+    // unverified: true because the real orientation cannot be read back.
+    let got = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got["unverified"], true, "expected unverified=true: {got}");
+
+    // Even on a fresh bridge where the uninitialized latch has no value yet, requesting
+    // imageFlip=false must NOT be silently dropped — it sends CENTER/mirror once and latches false.
+    let r1 = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": false}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r1["value"], false);
+    assert_eq!(r1["unverified"], true);
+    let flips = api
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(
+        flips, 1,
+        "first legacy flip with on=false must not be dropped"
+    );
+
+    // Repeated identical set(false) skips the stateless toggle so it does not un-flip the camera.
+    let r2 = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": false}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r2["value"], false);
+    assert_eq!(r2["unverified"], true);
+    let flips = api
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(flips, 1, "repeated set(false) must be skipped by latch");
+
+    // Switching to true sends once; repeating true skips.
+    c.call(
+        m::SETTINGS_SET,
+        json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+    )
+    .await
+    .unwrap();
+    c.call(
+        m::SETTINGS_SET,
+        json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+    )
+    .await
+    .unwrap();
+    let flips = api
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(flips, 2, "two identical set(true) = 1 send");
+
+    // Switching back to false sends a third toggle.
+    c.call(
+        m::SETTINGS_SET,
+        json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": false}),
+    )
+    .await
+    .unwrap();
+    let flips = api
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, FakeCall::Flip { .. }))
+        .count();
+    assert_eq!(flips, 3, "on -> off sends again");
+}
+
+#[tokio::test]
+async fn legacy_get_image_flip_returns_latch_on_pagelist_error() {
+    // Legacy-only camera: pagelist failure during settings.get(ImageFlip) returns the latch
+    // with unverified: true instead of failing.
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    api.fail_optionals_once("2003");
+    let got = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got["value"], false);
+    assert_eq!(got["unverified"], true);
+
+    c.call(
+        m::SETTINGS_SET,
+        json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+    )
+    .await
+    .unwrap();
+    api.fail_optionals_once("2003");
+    let got_after = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got_after["value"], true);
+    assert_eq!(got_after["unverified"], true);
+
+    // IoT-capable camera: pagelist failure during settings.get(ImageFlip) MUST return an error
+    // (no fallback to an unverified latch).
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    devices[0].image_flip = true;
+    devices[0].image_flip_iot = Some(true);
+    fixture.devices = Some(devices);
+
+    let iot_api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut iot_c, _) = start(&iot_api);
+    let iot_done = iot_c.sign_in().await;
+    iot_c.connect(&iot_done).await;
+
+    iot_api.fail_optionals_once("2003");
+    let err = iot_c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap_err();
+    assert_ne!(err.0, 0);
+}
+
+#[tokio::test]
+async fn iot_image_flip_reverts_when_fresh_feature_info_drops_it() {
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    devices[0].image_flip = true;
+    devices[0].image_flip_iot = Some(true);
+    devices[0].image_flip_iot_target = Some(IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "1".into(),
+    });
+    fixture.devices = Some(devices);
+
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    // Verified IoT read initially.
+    let initial = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(initial["value"], true);
+    assert!(initial.get("unverified").is_none(), "{initial}");
+
+    // Fresh feature info no longer reports ImageFlip -> cached IoT state clears back to
+    // non-IoT so reads report unverified and writes route to legacy Flip rather than staying
+    // permanently stuck on IoT.
+    api.clear_image_flip_iot("FAKE0000001");
+    let after = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after["unverified"], true);
+
+    // Even if a subsequent pagelist fails, the now-legacy camera falls back to its latch on get.
+    api.fail_optionals_once("2003");
+    let latched = c
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(latched["unverified"], true);
+
+    // And a write toggles via legacy Flip (not SetImageFlipIot).
+    let set_res = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": false}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(set_res["value"], false);
+    assert_eq!(set_res["unverified"], true);
+    assert!(
+        api.calls()
+            .iter()
+            .any(|call| matches!(call, FakeCall::Flip { .. })),
+        "expected legacy Flip after fresh feature info dropped IoT ImageFlip: {:?}",
+        api.calls()
+    );
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|call| matches!(call, FakeCall::SetImageFlipIot { .. })),
+        "must not stay stuck on SetImageFlipIot after fresh feature info dropped it"
+    );
 }

@@ -443,22 +443,91 @@ pub(crate) fn status_optionals(status: Option<&Value>) -> Option<serde_json::Map
     obj.get("optionals").and_then(decode_json_object)
 }
 
-/// Extracts the first `Video` object nested under `FEATURE_INFO[serial]` (keyed by local index).
-pub(crate) fn feature_video_section(
-    feature_info: Option<&Value>,
-) -> Option<serde_json::Map<String, Value>> {
-    let root = feature_info.and_then(decode_json_object)?;
-    if let Some(video) = root.get("Video").and_then(decode_json_object) {
-        return Some(video);
+/// Whether `s` is a safe plain URL path segment for an IoT resource id or local index.
+pub(crate) fn valid_iot_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_video_resource_key(key: &str) -> bool {
+    key.starts_with("Video") && valid_iot_segment(key)
+}
+
+fn is_numeric_local_index(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 16 && key.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn cmp_key(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<u32>(), b.parse::<u32>()) {
+        (Ok(na), Ok(nb)) => na.cmp(&nb).then_with(|| a.cmp(b)),
+        (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+        (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+        (Err(_), Err(_)) => a.cmp(b),
     }
-    for val in root.values() {
-        if let Some(entry) = decode_json_object(val)
-            && let Some(video) = entry.get("Video").and_then(decode_json_object)
+}
+
+/// Sanitized key/type shape of one camera's `FEATURE_INFO` entry, for diagnostics:
+/// decodes a JSON-encoded string first so inner keys are visible, and runs [`describe_shape`]
+/// so zero values and zero id-like keys (serials) ever reach the log.
+pub(crate) fn feature_info_shape(feature_info: &Value) -> String {
+    match decode_json_object(feature_info) {
+        Some(map) => describe_shape(&Value::Object(map)),
+        None => describe_shape(feature_info),
+    }
+}
+
+/// Extracts all `Video*` objects under `FEATURE_INFO[serial]`, supporting both
+/// `FEATURE_INFO[serial][resource]` (defaulting `local_index` to `"1"`) and
+/// `FEATURE_INFO[serial][localIndex][resource]`, in deterministic key order.
+pub(crate) fn feature_video_entries(
+    feature_info: Option<&Value>,
+) -> Vec<(String, String, serde_json::Map<String, Value>)> {
+    let Some(root) = feature_info.and_then(decode_json_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut root_keys: Vec<&String> = root.keys().collect();
+    root_keys.sort_by(|a, b| cmp_key(a, b));
+
+    // Top-level `FEATURE_INFO[serial][resource]` (omits `localIndex`, default `"1"`).
+    for key in &root_keys {
+        if is_video_resource_key(key)
+            && let Some(video) = root.get(*key).and_then(decode_json_object)
         {
-            return Some(video);
+            out.push(((*key).clone(), "1".to_string(), video));
         }
     }
-    None
+
+    // Nested `FEATURE_INFO[serial][localIndex][resource]` (localIndex must be numeric).
+    for local_index in &root_keys {
+        if !is_numeric_local_index(local_index) {
+            continue;
+        }
+        let Some(entry) = root.get(*local_index).and_then(decode_json_object) else {
+            continue;
+        };
+        let mut inner_keys: Vec<&String> = entry.keys().collect();
+        inner_keys.sort_by(|a, b| cmp_key(a, b));
+        for resource in inner_keys {
+            if is_video_resource_key(resource)
+                && let Some(video) = entry.get(resource).and_then(decode_json_object)
+            {
+                out.push((resource.clone(), (*local_index).clone(), video));
+            }
+        }
+    }
+    out
+}
+
+/// Extracts the first `Video*` entry `(resource_id, local_index, map)` nested under
+/// `FEATURE_INFO[serial]` (supporting both `[localIndex][resource]` and `[resource]`).
+#[cfg(test)]
+pub(crate) fn feature_video_entry(
+    feature_info: Option<&Value>,
+) -> Option<(String, String, serde_json::Map<String, Value>)> {
+    feature_video_entries(feature_info).into_iter().next()
 }
 
 /// Highest nesting level the tolerant readers below look into.
@@ -1832,5 +1901,92 @@ mod tests {
             assert_eq!(stats["width"], logged_width, "{width}");
             assert_eq!(stats["height"], logged_height, "{height}");
         }
+    }
+
+    #[test]
+    fn feature_video_entry_handles_video_variants_and_local_index_deterministically() {
+        // Nested Video_1 under localIndex "2".
+        let nested = json!({
+            "2": {
+                "Audio": {},
+                "Video_1": { "VideoAdjustment": { "ImageFlip": { "enabled": true } } }
+            }
+        });
+        let (res, idx, map) = feature_video_entry(Some(&nested)).expect("video entry");
+        assert_eq!((res.as_str(), idx.as_str()), ("Video_1", "2"));
+        assert!(map.contains_key("VideoAdjustment"));
+
+        // Top-level Video_1 defaults local_index to "1".
+        let flat = json!({
+            "Video_1": { "VideoAdjustment": { "ImageFlip": { "enabled": false } } }
+        });
+        let (res, idx, _) = feature_video_entry(Some(&flat)).expect("flat video entry");
+        assert_eq!((res.as_str(), idx.as_str()), ("Video_1", "1"));
+
+        // Arbitrary Video* prefix with deterministic total-order sorting across numeric localIndex keys.
+        let multi = json!({
+            "10": { "Video_2": { "a": 1 } },
+            "2": { "VideoCustom": { "b": 2 }, "Video": { "c": 3 } }
+        });
+        let entries: Vec<(String, String)> = feature_video_entries(Some(&multi))
+            .into_iter()
+            .map(|(r, i, _)| (r, i))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                ("Video".to_string(), "2".to_string()),
+                ("VideoCustom".to_string(), "2".to_string()),
+                ("Video_2".to_string(), "10".to_string()),
+            ]
+        );
+
+        // Path-traversal keys are rejected.
+        let unsafe_keys = json!({
+            "../1": { "Video_1": { "a": 1 } },
+            "1": { "Video/../evil": { "a": 1 } }
+        });
+        assert!(feature_video_entry(Some(&unsafe_keys)).is_none());
+    }
+
+    #[test]
+    fn feature_video_entries_requires_numeric_local_index() {
+        let mixed = json!({
+            "1a": { "Video_1": { "a": 1 } },
+            "Audio": { "Video": { "b": 2 } },
+            "+1": { "Video_1": { "c": 3 } },
+            "v1": { "Video_1": { "d": 4 } },
+            "2": { "Video_1": { "e": 5 } }
+        });
+        let entries: Vec<(String, String)> = feature_video_entries(Some(&mixed))
+            .into_iter()
+            .map(|(r, i, _)| (r, i))
+            .collect();
+        assert_eq!(entries, vec![("Video_1".to_string(), "2".to_string())]);
+    }
+
+    #[test]
+    fn feature_info_shape_keeps_resource_keys_and_hides_values_and_serials() {
+        let fi = json!({
+            "1": {
+                "Video_1": {
+                    "VideoAdjustment": { "ImageFlip": { "enabled": true } }
+                }
+            },
+            "FAKE0001": { "secret": "SENTINEL-VAL" }
+        });
+        let shape = feature_info_shape(&fi);
+        assert!(shape.contains("Video_1"), "{shape}");
+        assert!(shape.contains("VideoAdjustment"), "{shape}");
+        assert!(shape.contains("ImageFlip"), "{shape}");
+        assert!(!shape.contains("FAKE0001"), "{shape}");
+        assert!(!shape.contains("SENTINEL-VAL"), "{shape}");
+        assert!(!shape.contains("true"), "{shape}");
+
+        // JSON-encoded string FEATURE_INFO is unwrapped before describing shape.
+        let as_str = Value::String(fi.to_string());
+        let str_shape = feature_info_shape(&as_str);
+        assert!(str_shape.contains("Video_1"), "{str_shape}");
+        assert!(!str_shape.contains("FAKE0001"), "{str_shape}");
     }
 }

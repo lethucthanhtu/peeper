@@ -2,7 +2,7 @@
 //!
 //! Hearth 3-step "Add camera" wizard:
 //! 1. Choose method (2×2 big cards: Scan local network [recommended], Manual IP/RTSP,
-//!    Vendor bridge, Import from file) + collapsible manager for saved LAN cameras.
+//!    Vendor bridge, Import from EZVIZ Studio) + collapsible manager for saved LAN cameras.
 //! 2. Connect (WS-Discovery found-camera picker or manual 2-column form, password eye
 //!    toggle, preset hints, and inline connection test).
 //! 3. Finish (connection summary banner + camera name + Add camera).

@@ -540,3 +540,105 @@ async fn cloud_recordings_are_listed_but_not_played() {
         .unwrap_err();
     assert_eq!(code, NOT_SUPPORTED);
 }
+
+#[tokio::test]
+async fn image_flip_round_trip_and_unsupported_refusal() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+
+    let init = client.initialize().await;
+    assert_eq!(init["capabilities"]["imageFlip"], true);
+
+    let (account_id, _creds) = client.login_and_connect().await;
+    let list = client
+        .call(m::DEVICES_LIST, json!({"accountId": account_id}))
+        .await
+        .expect("devices.list succeeds");
+    let devices = list["devices"].as_array().unwrap();
+
+    let cruiser = devices.iter().find(|d| d["id"] == CRUISER_CAM).unwrap();
+    let cue = devices.iter().find(|d| d["id"] == CUE_CAM).unwrap();
+    assert_eq!(cruiser["capabilities"]["imageFlip"], true);
+    assert!(!cue["capabilities"]["imageFlip"].as_bool().unwrap_or(false));
+
+    // Round-trip on the FrameReverse-capable Cruiser.
+    let initial = client
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": CRUISER_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .expect("settings.get imageFlip succeeds");
+    assert_eq!(initial["key"], "imageFlip");
+    assert_eq!(initial["value"], false);
+
+    let flipped = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .expect("settings.set imageFlip=true succeeds");
+    assert_eq!(flipped["key"], "imageFlip");
+    assert_eq!(flipped["value"], true);
+
+    assert_eq!(
+        client
+            .call(
+                m::SETTINGS_GET,
+                json!({"deviceId": CRUISER_CAM, "key": "imageFlip"}),
+            )
+            .await
+            .unwrap()["value"],
+        true
+    );
+
+    let upright = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "imageFlip", "value": false}),
+        )
+        .await
+        .expect("settings.set imageFlip=false succeeds");
+    assert_eq!(upright["value"], false);
+
+    assert_eq!(
+        client
+            .call(
+                m::SETTINGS_GET,
+                json!({"deviceId": CRUISER_CAM, "key": "imageFlip"}),
+            )
+            .await
+            .unwrap()["value"],
+        false
+    );
+
+    // Wrong value type fails with INVALID_PARAMS (-32602).
+    let (code, _) = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CRUISER_CAM, "key": "imageFlip", "value": "reverse"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code, INVALID_PARAMS);
+
+    // Incapable Cue rejects both get and set with NOT_SUPPORTED (-32010).
+    let (get_code, _) = client
+        .call(
+            m::SETTINGS_GET,
+            json!({"deviceId": CUE_CAM, "key": "imageFlip"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(get_code, NOT_SUPPORTED);
+
+    let (set_code, _) = client
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": CUE_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(set_code, NOT_SUPPORTED);
+}
