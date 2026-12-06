@@ -137,6 +137,101 @@ fn state_with_camera(root: &Path) -> (AppState, DeviceId) {
     (state, id)
 }
 
+// =============================================================================================
+// The whole window (`ui::draw`): title bar, rail, camera list and grid, as the app draws them.
+// =============================================================================================
+
+/// A tile source with no running tiles: every camera tile shows its idle placeholder.
+struct NoTiles;
+
+impl TileSource for NoTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        None
+    }
+}
+
+/// The state one whole-window harness keeps between frames.
+struct WindowHs {
+    state: AppState,
+    ui: camdeck_app::ui::UiState,
+    /// Every message the frames returned, in order (not applied to `state`).
+    msgs: Vec<Msg>,
+}
+
+/// The real `ui::draw` in a 1280 x 800 window, in English, with the given state.
+fn whole_window(env: &Env, mut state: AppState) -> Harness<'_, WindowHs> {
+    state.settings.language = camdeck_config::model::LanguagePref::En;
+    Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut WindowHs| {
+                let mut frame = eframe::Frame::_new_kittest();
+                let dialogs = env.dialogs();
+                let msgs = camdeck_app::ui::draw(
+                    ui,
+                    &mut frame,
+                    &hs.state,
+                    &NoTiles,
+                    &dialogs,
+                    &mut hs.ui,
+                );
+                hs.msgs.extend(msgs);
+            },
+            WindowHs {
+                state,
+                ui: camdeck_app::ui::UiState::default(),
+                msgs: Vec::new(),
+            },
+        )
+}
+
+#[test]
+fn the_title_bar_has_no_search_field() {
+    use camdeck_app::ui::theme::size;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let in_bar = |r: egui::Rect| r.center().y < size::TOOLBAR_H;
+    let search = i18n::list_search_hint();
+    let bar_search: Vec<egui::Rect> = harness
+        .query_all_by_label(search)
+        .map(|n| n.rect())
+        .filter(|r| in_bar(*r))
+        .collect();
+    assert!(bar_search.is_empty(), "no search in the title bar: {bar_search:?}");
+    let bar_inputs: Vec<egui::Rect> = harness
+        .query_all_by_role(Role::TextInput)
+        .map(|n| n.rect())
+        .filter(|r| in_bar(*r))
+        .collect();
+    assert!(bar_inputs.is_empty(), "no text input in the title bar: {bar_inputs:?}");
+    // The camera list keeps its own search field, under the title bar.
+    assert!(
+        harness
+            .query_all_by_role(Role::TextInput)
+            .any(|n| !in_bar(n.rect())),
+        "the camera list still has its search field"
+    );
+}
+
 struct EditableAreaTiles;
 
 impl TileSource for EditableAreaTiles {

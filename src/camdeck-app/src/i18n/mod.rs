@@ -919,7 +919,6 @@ define_keys! {
     ContentGridSummary,
     // Hearth shell, wave 4: list title, search shortcut, header actions, Eco toggle
     ListTitle,
-    ListSearchKeycap,
     HeaderEcoOn,
     HeaderEcoOff,
     HeaderRefresh,

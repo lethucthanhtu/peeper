@@ -545,34 +545,6 @@ pub fn list(
     msgs
 }
 
-/// The "Ctrl K" keycap inside the right end of the title bar search pill: it tells that Ctrl+K
-/// jumps to the list search. Painted only; it shows once, on the pill, not in the list field.
-pub(super) fn search_keycap(ui: &egui::Ui, field: egui::Rect) {
-    let p = theme::palette();
-    let galley = ui.painter().layout_no_wrap(
-        i18n::t(Key::ListSearchKeycap).to_owned(),
-        theme::font(text::CAPTION),
-        p.text_muted,
-    );
-    let size = galley.size() + egui::vec2(2.0 * 6.0, 2.0);
-    let cap = egui::Rect::from_min_size(
-        egui::pos2(
-            field.right() - space::SM - size.x,
-            field.center().y - size.y / 2.0,
-        ),
-        size,
-    );
-    ui.painter().rect(
-        cap,
-        egui::CornerRadius::same(radius::MD),
-        p.bg_raised,
-        Stroke::new(1.0, p.border),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter()
-        .galley(cap.center() - galley.size() / 2.0, galley, p.text_muted);
-}
-
 /// The full-width cream (secondary) "+ Add camera" button at the foot of the list, as the mockup's
 /// `.btn.sec` (ADR-0041).
 fn add_button(ui: &mut egui::Ui) -> egui::Response {

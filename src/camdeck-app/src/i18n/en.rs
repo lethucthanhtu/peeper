@@ -936,7 +936,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::StateFailed => "Failed",
         Key::ContentTitle => "All cameras",
         Key::ListTitle => "Your home",
-        Key::ListSearchKeycap => "Ctrl K",
         Key::HeaderEcoOn => "Eco mode is on. Click to turn it off (Ctrl+E)",
         Key::HeaderEcoOff => "Eco mode is off. Click to turn it on (Ctrl+E)",
         Key::HeaderRefresh => "Reconnect the cameras on this page that are not live",
