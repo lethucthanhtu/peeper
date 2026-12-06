@@ -5051,6 +5051,175 @@ mod tests {
         assert!(!far.is_empty());
     }
 
+    fn near(a: std::time::SystemTime, b: std::time::SystemTime) -> bool {
+        let d = a.duration_since(b).unwrap_or_else(|e| e.duration());
+        d < std::time::Duration::from_secs(5)
+    }
+
+    #[test]
+    fn bridge_history_at_start_up_never_toasts_when_at_startup_is_nothing() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        st.settings.notifications.at_startup = camdeck_config::model::StartupNotify::Nothing;
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        // The bridge sends its history ~2 s after start, newest first.
+        for (id, age) in [("a", 2), ("b", 10), ("c", 20), ("d", 40)] {
+            let fx = update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, id, started - min * age)),
+            );
+            assert!(fx.is_empty(), "history {id} must not toast: {fx:?}");
+        }
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+        // The centre keeps them, at their real time.
+        assert_eq!(st.notifications.alarms.len(), 4);
+        let a = &st.notifications.alarms[0];
+        assert_eq!(a.id.as_str(), "a");
+        assert!(near(a.at, started - min * 2), "{:?} vs {:?}", a.at, started);
+    }
+
+    #[test]
+    fn bridge_history_at_start_up_becomes_one_summary_when_at_startup_is_summary() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        let mut fxs = Vec::new();
+        for (id, age) in [("a", 2), ("b", 10), ("c", 20), ("d", 40)] {
+            fxs.push(update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, id, started - min * age)),
+            ));
+        }
+        assert!(
+            matches!(fxs[0].as_slice(), [Effect::StartupSummaryAfter(_)]),
+            "{fxs:?}"
+        );
+        assert!(fxs[1..].iter().all(Vec::is_empty), "{fxs:?}");
+        // Three are newer than the last-seen marker; the 40-minute-old one was seen.
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("3 ")),
+            "{fx:?}"
+        );
+    }
+
+    #[test]
+    fn a_live_bridge_alarm_still_toasts_and_is_filed_at_its_real_time() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "old", started - min * 5)),
+        );
+        let now = std::time::SystemTime::now();
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "live", now)),
+        );
+        assert!(
+            matches!(fx.as_slice(), [Effect::FetchToastPicture { .. }]),
+            "{fx:?}"
+        );
+        let live = st
+            .notifications
+            .alarms
+            .iter()
+            .find(|a| a.id.as_str() == "live")
+            .unwrap();
+        assert!(near(live.at, now));
+    }
+
+    #[test]
+    fn a_slow_second_account_with_history_gets_its_own_summary() {
+        let fast = DeviceId::bridge("ezviz", "cam1");
+        let slow = DeviceId::bridge("imou", "cam2");
+        let mut st = state_with(&fast);
+        let min = std::time::Duration::from_secs(60);
+        // The second account's login took 10 minutes (captcha): start-up was 10 min ago.
+        st.started_at -= min * 10;
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        // The fast account's batch was summarised earlier; it has since closed.
+        st.notifications.history_since.insert(
+            fast.clone(),
+            std::time::SystemTime::now() - HISTORY_WINDOW - min,
+        );
+        // Now the slow account's history arrives.
+        let first = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&slow, "s1", started - min * 3)),
+        );
+        assert!(
+            matches!(first.as_slice(), [Effect::StartupSummaryAfter(_)]),
+            "{first:?}"
+        );
+        let second = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&slow, "s2", started - min * 8)),
+        );
+        assert!(second.is_empty(), "{second:?}");
+        // A replay from the fast account (closed batch) adds nothing and never toasts.
+        let replay = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&fast, "f1", started - min * 4)),
+        );
+        assert!(replay.is_empty(), "{replay:?}");
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("2 ")),
+            "{fx:?}"
+        );
+    }
+
+    #[test]
+    fn local_detection_alarms_toast_live_during_the_start_up_batch_in_both_modes() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let lan = DeviceId::lan("cam-lan");
+        for mode in [
+            camdeck_config::model::StartupNotify::Summary,
+            camdeck_config::model::StartupNotify::Nothing,
+        ] {
+            let mut st = state_with(&dev);
+            st.settings.notifications.at_startup = mode;
+            let min = std::time::Duration::from_secs(60);
+            let started = st.started_at;
+            st.notifications.seen_before = Some(started - min * 30);
+            update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, "h", started - min * 5)),
+            );
+            // Local detection on a LAN camera, stamped by the PC clock.
+            let now = std::time::SystemTime::now();
+            let mut local = startup_alarm(&lan, "lan-1", now);
+            local.has_picture = false;
+            let fx = update(&mut st, Msg::LocalAlarm(local, None));
+            assert!(
+                matches!(fx.as_slice(), [Effect::ShowToast { .. }]),
+                "{mode:?}: {fx:?}"
+            );
+            let filed = st
+                .notifications
+                .alarms
+                .iter()
+                .find(|a| a.id.as_str() == "lan-1")
+                .unwrap();
+            assert_eq!(filed.at, now);
+            let expect = usize::from(mode == camdeck_config::model::StartupNotify::Summary);
+            assert_eq!(
+                update(&mut st, Msg::StartupSummaryDue).len(),
+                expect,
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_summary_is_dropped_when_dnd_or_notifications_turn_on_or_off_before_it_is_due() {
         let dev = DeviceId::bridge("ezviz", "cam1");

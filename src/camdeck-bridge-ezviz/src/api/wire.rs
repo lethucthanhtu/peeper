@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::AreaEncoding;
 use base64::Engine as _;
@@ -13,6 +14,7 @@ use camdeck_bridge::proto::codes::AreaReadIssue;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde_json::Value;
+use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 /// Result code of a response: `meta.code`, or `resultCode` on the few calls that
 /// use it (where `0` means success and is reported as 200), or a top-level numeric
@@ -898,6 +900,10 @@ pub(crate) struct UnifiedMsgItem {
     pub device_serial: Option<String>,
     #[serde(deserialize_with = "lenient_string")]
     pub time: Option<String>,
+    /// The alarm's local wall clock, `yyyy-MM-dd HH:mm:ss` without a zone (pyEzvizApi
+    /// `timeStr`).
+    #[serde(rename = "timeStr", deserialize_with = "lenient_string")]
+    pub time_str: Option<String>,
     /// Preferred vendor sub-type hint, when present.
     #[serde(rename = "subType", deserialize_with = "lenient_string")]
     pub sub_type: Option<String>,
@@ -967,20 +973,52 @@ impl UnifiedMsgItem {
         .find(|p| !p.trim().is_empty())
     }
 
-    /// The alarm time as RFC 3339 (UTC when converted from epoch). `time` is epoch milliseconds (a number or a
-    /// numeric string as pyEzvizApi reads it; seconds when small), else
-    /// `ext.alarmStartTime`; an RFC 3339 `time` is kept. Zone-less text is not guessed.
+    /// The alarm time as RFC 3339, true UTC (an RFC 3339 `time` is kept as sent). See
+    /// [`UnifiedMsgItem::at_in`]; the zone is the PC's at the alarm's instant.
     pub fn at(&self) -> Option<String> {
+        self.at_in(&pc_offset_at)
+    }
+
+    /// The alarm time as RFC 3339 UTC, read as pyEzvizApi's `normalize_alarm_time` does.
+    /// The epoch is `time` (milliseconds, seconds when small, a number or numeric text),
+    /// else a numeric `ext.alarmStartTime`. The wall-clock text is `timeStr`, else a text
+    /// `ext.alarmStartTime`, else a zone-less `time`; it is local time in `zone`.
+    /// - Epoch only: the epoch, as UTC.
+    /// - Text only: the text in `zone` at that instant (DST and negative offsets included).
+    /// - Both: the epoch, unless it disagrees with the text and its own UTC wall clock
+    ///   equals the text (within two minutes). That is the legacy local-clock epoch, which
+    ///   encodes local wall time as if it were UTC; then the text in `zone` wins.
+    pub(crate) fn at_in(
+        &self,
+        zone: &dyn Fn(OffsetDateTime) -> Option<UtcOffset>,
+    ) -> Option<String> {
         use time::format_description::well_known::Rfc3339;
         let raw = self.time.as_deref().map(str::trim).unwrap_or("");
-        if time::OffsetDateTime::parse(raw, &Rfc3339).is_ok() {
+        if OffsetDateTime::parse(raw, &Rfc3339).is_ok() {
             return Some(raw.to_string());
         }
-        let start = || {
-            self.ext()
-                .and_then(|e| e.get("alarmStartTime").and_then(as_i64))
+        let ext = self.ext();
+        let ext_start = ext.as_deref().and_then(|e| e.get("alarmStartTime"));
+        let epoch = raw
+            .parse::<i64>()
+            .ok()
+            .or_else(|| ext_start.and_then(as_i64))
+            .and_then(epoch_to_utc);
+        let wall = [
+            self.time_str.as_deref(),
+            ext_start.and_then(Value::as_str),
+            Some(raw),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(parse_wall_clock);
+        let utc = match (epoch, wall) {
+            (Some(e), Some(w)) => resolve_alarm_time(e, w, zone),
+            (Some(e), None) => e,
+            (None, Some(w)) => local_to_utc(w, zone),
+            (None, None) => return None,
         };
-        epoch_to_rfc3339(raw.parse::<i64>().ok().or_else(start)?)
+        utc.format(&Rfc3339).ok()
     }
 
     /// The first non-empty of `title`, `detail` and `sampleName`.
@@ -993,8 +1031,8 @@ impl UnifiedMsgItem {
     }
 }
 
-/// Epoch seconds or milliseconds (above 1e11, as pyEzvizApi decides) as RFC 3339 UTC.
-fn epoch_to_rfc3339(epoch: i64) -> Option<String> {
+/// Epoch seconds or milliseconds (above 1e11, as pyEzvizApi decides) as a UTC time.
+fn epoch_to_utc(epoch: i64) -> Option<OffsetDateTime> {
     let secs = if epoch > 100_000_000_000 {
         epoch / 1000
     } else {
@@ -1003,10 +1041,82 @@ fn epoch_to_rfc3339(epoch: i64) -> Option<String> {
     if secs <= 0 {
         return None;
     }
-    time::OffsetDateTime::from_unix_timestamp(secs)
-        .ok()?
-        .format(&time::format_description::well_known::Rfc3339)
-        .ok()
+    OffsetDateTime::from_unix_timestamp(secs).ok()
+}
+
+/// `yyyy-MM-dd HH:mm:ss` without a zone.
+fn parse_wall_clock(text: &str) -> Option<PrimitiveDateTime> {
+    let fmt = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    PrimitiveDateTime::parse(text.trim(), &fmt).ok()
+}
+
+/// The PC's UTC offset at `t`, as the OS rule gives it (DST included); `None` when the OS
+/// cannot say, and the caller then reads local text as UTC (see [`zone_or_utc`]).
+fn pc_offset_at(t: OffsetDateTime) -> Option<UtcOffset> {
+    UtcOffset::local_offset_at(t).ok()
+}
+
+/// Set once the first failed zone lookup has been logged, so the warn shows once per process.
+static ZONE_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// The looked-up offset, or UTC with a warn when the PC zone is unknown: local text read as
+/// UTC is off by the real offset, so the log has to say why event times may be wrong.
+fn zone_or_utc(offset: Option<UtcOffset>, warned: &AtomicBool) -> UtcOffset {
+    offset.unwrap_or_else(|| {
+        note_unknown_zone(warned);
+        UtcOffset::UTC
+    })
+}
+
+/// Logs the unknown-zone warn the first time for `warned`; `true` when it logged.
+fn note_unknown_zone(warned: &AtomicBool) -> bool {
+    if warned.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    crate::log::log(
+        "warn",
+        "PC time zone unknown; EZVIZ event times are read as UTC and may be off",
+        serde_json::json!({}),
+    );
+    true
+}
+
+/// A local wall time in `zone` as UTC. The offset is looked up at the instant it names,
+/// so a DST change between now and then is honoured.
+fn local_to_utc(
+    wall: PrimitiveDateTime,
+    zone: &dyn Fn(OffsetDateTime) -> Option<UtcOffset>,
+) -> OffsetDateTime {
+    let first = zone_or_utc(zone(wall.assume_utc()), &ZONE_WARNED);
+    let guess = wall.assume_offset(first);
+    let offset = zone(guess).unwrap_or(first);
+    wall.assume_offset(offset).to_offset(UtcOffset::UTC)
+}
+
+/// How far an epoch and a wall-clock text may differ and still count as the same time.
+const AGREE_SECS: i64 = 120;
+
+/// Picks between an epoch and the wall-clock text sent with it (see
+/// [`UnifiedMsgItem::at_in`]).
+///
+/// Assumption: the text is the camera's local wall clock. An epoch whose UTC wall clock
+/// equals the text is therefore the legacy local-clock epoch and is moved to true UTC. A
+/// genuine UTC epoch sent with text that is also UTC looks the same and is shifted by the
+/// PC offset too; the two cannot be told apart from the payload.
+fn resolve_alarm_time(
+    epoch: OffsetDateTime,
+    wall: PrimitiveDateTime,
+    zone: &dyn Fn(OffsetDateTime) -> Option<UtcOffset>,
+) -> OffsetDateTime {
+    let local = local_to_utc(wall, zone);
+    if (epoch - local).whole_seconds().abs() <= AGREE_SECS {
+        return epoch;
+    }
+    let epoch_wall = PrimitiveDateTime::new(epoch.date(), epoch.time());
+    if (epoch_wall - wall).whole_seconds().abs() <= AGREE_SECS {
+        return local_to_utc(epoch_wall, zone);
+    }
+    epoch
 }
 
 #[derive(Deserialize, Default)]
@@ -1234,14 +1344,171 @@ mod tests {
             "time": "2025-01-01 10:00:00", "ext": "{\"alarmStartTime\":1735725600000}"
         }))
         .unwrap();
-        assert_eq!(item.at().as_deref(), Some("2025-01-01T10:00:00Z"));
+        assert_eq!(item.at_in(&utc).as_deref(), Some("2025-01-01T10:00:00Z"));
         let item: UnifiedMsgItem =
             serde_json::from_value(json!({"time": "2025-01-01T17:00:00+07:00"})).unwrap();
         assert_eq!(item.at().as_deref(), Some("2025-01-01T17:00:00+07:00"));
-        let item: UnifiedMsgItem =
-            serde_json::from_value(json!({"time": "2025-01-01 10:00:00"})).unwrap();
+        let item: UnifiedMsgItem = serde_json::from_value(json!({"time": "not a time"})).unwrap();
         assert_eq!(item.at(), None);
         assert_eq!(item.picture(), None);
+    }
+
+    fn utc(_: time::OffsetDateTime) -> Option<time::UtcOffset> {
+        Some(time::UtcOffset::UTC)
+    }
+
+    fn plus7(_: time::OffsetDateTime) -> Option<time::UtcOffset> {
+        time::UtcOffset::from_hms(7, 0, 0).ok()
+    }
+
+    fn minus5(_: time::OffsetDateTime) -> Option<time::UtcOffset> {
+        time::UtcOffset::from_hms(-5, 0, 0).ok()
+    }
+
+    /// A US-Eastern-style zone: UTC-4 from 2026-03-08 07:00 UTC to 2026-11-01 06:00 UTC,
+    /// else UTC-5.
+    fn eastern(t: time::OffsetDateTime) -> Option<time::UtcOffset> {
+        let summer = time::macros::datetime!(2026-03-08 07:00 UTC)
+            ..time::macros::datetime!(2026-11-01 06:00 UTC);
+        time::UtcOffset::from_hms(if summer.contains(&t) { -4 } else { -5 }, 0, 0).ok()
+    }
+
+    fn msg(v: serde_json::Value) -> UnifiedMsgItem {
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// Epoch milliseconds of a UTC wall time.
+    fn ms(t: time::OffsetDateTime) -> i64 {
+        i64::try_from(t.unix_timestamp_nanos() / 1_000_000).unwrap()
+    }
+
+    #[test]
+    fn a_true_utc_epoch_is_kept_when_time_str_agrees_in_the_pc_zone() {
+        let e = ms(time::macros::datetime!(2025-01-01 03:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T03:00:00Z"));
+        let e = ms(time::macros::datetime!(2025-01-01 15:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&minus5).as_deref(), Some("2025-01-01T15:00:00Z"));
+    }
+
+    #[test]
+    fn a_local_clock_epoch_is_moved_to_true_utc_in_any_zone() {
+        // The epoch encodes the camera's wall clock as if it were UTC; `timeStr` matches it.
+        let e = ms(time::macros::datetime!(2025-01-01 10:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T03:00:00Z"));
+        assert_eq!(item.at_in(&minus5).as_deref(), Some("2025-01-01T15:00:00Z"));
+        assert_eq!(item.at_in(&utc).as_deref(), Some("2025-01-01T10:00:00Z"));
+        // The same through `ext.alarmStartTime` as a wall-clock string.
+        let item = msg(json!({"time": e, "ext": {"alarmStartTime": "2025-01-01 10:00:01"}}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T03:00:00Z"));
+    }
+
+    #[test]
+    fn local_clock_epochs_follow_daylight_saving_time() {
+        let summer = ms(time::macros::datetime!(2026-07-04 10:00 UTC));
+        let item = msg(json!({"time": summer, "timeStr": "2026-07-04 10:00:00"}));
+        assert_eq!(
+            item.at_in(&eastern).as_deref(),
+            Some("2026-07-04T14:00:00Z")
+        );
+        let winter = ms(time::macros::datetime!(2026-01-15 10:00 UTC));
+        let item = msg(json!({"time": winter, "timeStr": "2026-01-15 10:00:00"}));
+        assert_eq!(
+            item.at_in(&eastern).as_deref(),
+            Some("2026-01-15T15:00:00Z")
+        );
+    }
+
+    #[test]
+    fn a_true_utc_epoch_with_a_dst_local_string_is_kept() {
+        // 10:00 EDT is 14:00 UTC; a fixed UTC-5 guess would disagree, the zone rule does not.
+        let e = ms(time::macros::datetime!(2026-07-04 14:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2026-07-04 10:00:00"}));
+        assert_eq!(
+            item.at_in(&eastern).as_deref(),
+            Some("2026-07-04T14:00:00Z")
+        );
+    }
+
+    #[test]
+    fn an_epoch_that_matches_neither_reading_of_the_string_is_kept() {
+        // Conflicting values (pyEzvizApi: real HP7 reports) keep the epoch.
+        let e = ms(time::macros::datetime!(2025-01-01 05:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T05:00:00Z"));
+    }
+
+    #[test]
+    fn a_wall_clock_string_alone_is_read_in_the_pc_zone_at_that_instant() {
+        let item = msg(json!({"time": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T03:00:00Z"));
+        assert_eq!(item.at_in(&minus5).as_deref(), Some("2025-01-01T15:00:00Z"));
+        let item = msg(json!({"timeStr": "2026-07-04 10:00:00"}));
+        assert_eq!(
+            item.at_in(&eastern).as_deref(),
+            Some("2026-07-04T14:00:00Z")
+        );
+        let item = msg(json!({"ext": "{\"alarmStartTime\":\"2026-01-15 10:00:00\"}"}));
+        assert_eq!(
+            item.at_in(&eastern).as_deref(),
+            Some("2026-01-15T15:00:00Z")
+        );
+    }
+
+    #[test]
+    fn an_epoch_alone_is_never_shifted_by_the_pc_zone() {
+        let e = ms(time::macros::datetime!(2025-01-01 10:00 UTC));
+        for zone in [utc, plus7, minus5, eastern] {
+            assert_eq!(
+                msg(json!({"time": e})).at_in(&zone).as_deref(),
+                Some("2025-01-01T10:00:00Z")
+            );
+        }
+    }
+
+    #[test]
+    fn time_str_is_assumed_camera_local_so_a_utc_epoch_with_a_utc_time_str_is_shifted() {
+        // Assumption: `timeStr` is the camera's local wall clock. A genuine UTC epoch sent
+        // with a `timeStr` that is also UTC looks exactly like the legacy local-clock epoch,
+        // so it is read as local and moved by the PC offset. This pins that choice.
+        let e = ms(time::macros::datetime!(2025-01-01 10:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(item.at_in(&plus7).as_deref(), Some("2025-01-01T03:00:00Z"));
+        assert_eq!(item.at_in(&minus5).as_deref(), Some("2025-01-01T15:00:00Z"));
+    }
+
+    fn unknown(_: time::OffsetDateTime) -> Option<time::UtcOffset> {
+        None
+    }
+
+    #[test]
+    fn an_unknown_pc_zone_reads_local_text_as_utc() {
+        let item = msg(json!({"timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(
+            item.at_in(&unknown).as_deref(),
+            Some("2025-01-01T10:00:00Z")
+        );
+        let e = ms(time::macros::datetime!(2025-01-01 10:00 UTC));
+        let item = msg(json!({"time": e, "timeStr": "2025-01-01 10:00:00"}));
+        assert_eq!(
+            item.at_in(&unknown).as_deref(),
+            Some("2025-01-01T10:00:00Z")
+        );
+    }
+
+    #[test]
+    fn an_unknown_pc_zone_warns_once_per_flag() {
+        let warned = std::sync::atomic::AtomicBool::new(false);
+        let offset = time::UtcOffset::from_hms(7, 0, 0).unwrap();
+        assert_eq!(zone_or_utc(Some(offset), &warned), offset);
+        assert!(!warned.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(zone_or_utc(None, &warned), time::UtcOffset::UTC);
+        assert!(warned.load(std::sync::atomic::Ordering::Relaxed));
+        // A second failure keeps the flag set and does not need a new warn.
+        assert_eq!(zone_or_utc(None, &warned), time::UtcOffset::UTC);
+        assert!(!note_unknown_zone(&warned));
     }
 
     #[test]

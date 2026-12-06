@@ -522,6 +522,8 @@ In **Settings > Notifications**:
   - **At startup** decides what happens with events from while Peeper was closed:
     **Summary** (default) shows one toast such as "3 events while Peeper was closed", and
     nothing when there were none. **Nothing** shows no startup toast.
+    In both modes, events from while Peeper was closed do not show one toast each; they go
+    to the notification centre.
 - **Event kinds** lists every kind in four groups (People and movement, Sound and doors,
   Safety, Camera and system). Each row has a short description and a switch. These choices
   apply to every camera.
