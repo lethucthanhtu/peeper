@@ -283,7 +283,7 @@ taller or wider window stretches the tiles, not the picture: the picture keeps t
 (16:9 default), is centred and letterboxed or pillarboxed inside `bg_tile`, never stretched or cropped. Selected tile: 3 px accent ring. Tile caption row 30
 at the top, straight on the picture with no strip behind it: the name (white, 12.5) has a 1 px
 black alpha 200 halo on all eight sides (`color::TEXT_HALO`, `tile::NAME_HALO`), and on hover a black alpha 140 fade runs
-from the tile top to nothing at 30, clipped to the tile radius. Chips 20 high (existing), recording
+from the tile top to nothing at 30, clipped to the tile radius. The live dot (6) has a 1.5 ring in the same halo colour (`CHIP_DOT_RING`). Chips 20 high (existing), recording
 badge 22 high. Collapsed sidebar: the list disappears and the content gains 260 px, nothing else moves.
 Fullscreen: rail, list and title bar hidden (code: `list: sidebar_open && !full`).
 

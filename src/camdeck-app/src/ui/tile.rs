@@ -795,6 +795,8 @@ const CHIP_PAD: f32 = 7.0;
 const CHIP_GAP: f32 = 6.0;
 const CHIP_ICON: f32 = 12.0;
 const CHIP_DOT: f32 = 6.0;
+/// The dark ring around the live dot in the caption, so the dot reads on a bright picture.
+const CHIP_DOT_RING: f32 = 1.5;
 /// The narrowest the name may get before chips are dropped.
 const NAME_MIN_W: f32 = 56.0;
 
@@ -1291,8 +1293,9 @@ pub fn show(
     over_picture(&painter);
 
     // Header: a 30 px caption row straight on the picture, with no strip behind it; the name has a
-    // dark halo and the chips their own pills, and hovering fades in a soft scrim. The name sits at the left behind a green dot
-    // when the tile is live; any other state is a chip at the right instead, never both. The other
+    // dark halo and the chips their own pills, and hovering fades in a soft scrim. The name sits
+    // at the left behind a green dot (with a dark ring so it reads on a bright picture) when the
+    // tile is live; any other state is a chip at the right instead, never both. The other
     // chips are REC, resolution and source. It is always there: it is how you tell tiles apart
     // and what they are doing.
     // The fullscreen view shows the name and chips in its own top bar instead.
@@ -1306,6 +1309,7 @@ pub fn show(
         let mut name_x = rect.min.x + space::MD;
         if !shows_state_chip(state) {
             let dot = egui::pos2(name_x + CHIP_DOT / 2.0, mid);
+            painter.circle_filled(dot, CHIP_DOT / 2.0 + CHIP_DOT_RING, color::TEXT_HALO);
             painter.circle_filled(dot, CHIP_DOT / 2.0, state.tone().color());
             name_x = dot.x + CHIP_DOT / 2.0 + space::SM;
         }
@@ -2095,6 +2099,38 @@ mod tests {
         for (h, off) in halo.iter().zip(NAME_HALO) {
             assert_eq!(h.pos, name.pos + off, "halo offset");
         }
+    }
+
+    /// The green live dot sits straight on the picture, so it has a dark ring behind it that
+    /// keeps it visible on a white picture (WCAG 1.4.11).
+    #[test]
+    fn the_live_dot_has_a_dark_ring_behind_it() {
+        let id = DeviceId::lan("cam-1");
+        let v = view(StateKind::Live);
+        let input = TileInput {
+            view: Some(&v),
+            ..idle_input(&id)
+        };
+        let shapes = painted_shapes(&input, false);
+        let circles: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Circle(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let dot_i = circles
+            .iter()
+            .position(|c| c.fill == Tone::Online.color())
+            .expect("the live dot");
+        let dot = circles[dot_i];
+        let ring_i = circles
+            .iter()
+            .position(|c| c.fill == color::TEXT_HALO && c.center == dot.center)
+            .expect("a dark ring behind the dot");
+        assert!(ring_i < dot_i, "the ring is painted under the dot");
+        let width = circles[ring_i].radius - dot.radius;
+        assert!((1.0..=1.5).contains(&width), "ring width {width}");
     }
 
     /// On hover a soft fade, clipped to the rounded corners, darkens the top of the picture
