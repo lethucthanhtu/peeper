@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Settings > Storage: a **Browse…** button next to each folder field (**Snapshots** and **Recordings**) opens the Windows folder dialog. The window keeps running while the dialog is open. A folder you pick is applied at once, like **Apply**; **Cancel** changes nothing. You can still type or paste a path.
 - Cameras that share a name are now told apart in Settings > Notifications > **Notify for cameras** and in the Preset schedule camera list. Peeper adds only what it needs to make the names differ: where the camera comes from (its bridge, or LAN), then the last four characters of its ID (for example `…1234`). A full serial, ID or IP address is never shown.
+- Imou cameras that advertise `FrameReverse` now support image flip (read and toggle via Imou Open Platform `frameReverseStatus` and `modifyFrameReverseStatus`); cameras without `FrameReverse` keep the Flip control hidden.
 
 ### Changed
 - Settings has two new tabs, **Accounts & bridges** and **MCP**. The tabs are now Appearance, Accounts & bridges, Storage, Notifications, Gamepad, Shortcuts, Local detection, Start-up and updates, MCP and Advanced. **Accounts & bridges** has the **Manage** button that opens the accounts and bridges dialog. **MCP** holds the AI agent switches, the HTTP switch and token, and **Connect an AI app**, which were in **Advanced**. **Advanced** keeps Eco mode, Decoding, Log level and Data folder.
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shortcuts you press once (such as `S` for a snapshot or `2` for the 4 camera layout) keep working while a tile's menu is open, and close that menu. Held keys (talk, pan and tilt) still wait until the menu is closed.
 - The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
 - You can always Alt+Tab away from Peeper while a popup is open. Popup windows now belong to the main window: Alt+Tab and the taskbar show one Peeper entry, a popup goes behind the app you switch to, comes back with Peeper, and hides while Peeper is minimized. Popups no longer jump above other apps when they open; **Keep popups on top of other windows** in Settings > Appearance still pins them if you want that.
+- EZVIZ image flip now reads `FEATURE_INFO` video entries under `Video`, `Video_1` and custom `localIndex` keys and writes to the discovered IoT path, logs sanitised refusal details on cloud errors, stops falling back to the legacy toggle when a pagelist refresh fails on an IoT camera, and stops dropping legacy flip requests behind an uninitialised in-memory latch (marking read-back `unverified` on legacy-only devices).
 
 ## [0.5.9] - 2026-12-06
 
