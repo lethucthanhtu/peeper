@@ -124,14 +124,17 @@ impl Keymap {
     }
 
     /// Whether the held-type action `a` is held: one of its keys is down (`key_down`) while
-    /// `m` are the modifiers. Extra modifiers don't matter, unless that modified chord belongs
-    /// to another action: Shift+ArrowUp pans, Ctrl+ArrowUp bound to Snapshot does not.
+    /// `m` are the modifiers. The chord's own modifiers must be held; extra ones don't matter,
+    /// unless that modified chord belongs to another action: Shift+ArrowUp pans, Ctrl+ArrowUp
+    /// bound to Snapshot does not.
     pub fn is_held(&self, a: ActionId, m: Modifiers, key_down: impl Fn(Key) -> bool) -> bool {
         self.chords(a).iter().any(|c| {
+            let held = Chord::from_event(c.key, m);
             key_down(c.key)
-                && self
-                    .action_for(Chord::from_event(c.key, m))
-                    .is_none_or(|owner| owner == a)
+                && (!c.ctrl || held.ctrl)
+                && (!c.shift || held.shift)
+                && (!c.alt || held.alt)
+                && self.action_for(held).is_none_or(|owner| owner == a)
         })
     }
 
@@ -304,5 +307,24 @@ mod tests {
         assert!(!map.is_held(ActionId::Talk, Modifiers::SHIFT, |k| k == Key::Space));
         assert!(map.is_held(ActionId::Talk, Modifiers::NONE, |k| k == Key::Space));
         assert!(map.is_held(ActionId::Talk, Modifiers::ALT, |k| k == Key::Space));
+    }
+
+    #[test]
+    fn a_held_chord_needs_its_own_modifiers() {
+        let mut map = Keymap::default();
+        assert!(map.bind(ActionId::PtzUp, Chord::ctrl(Key::W)));
+        let up = |m: Modifiers| map.is_held(ActionId::PtzUp, m, |k| k == Key::W);
+        assert!(!up(Modifiers::NONE), "bare W must not pan");
+        assert!(!up(Modifiers::SHIFT));
+        assert!(up(Modifiers::COMMAND));
+        assert!(
+            up(Modifiers::CTRL | Modifiers::SHIFT),
+            "extra modifiers still pan"
+        );
+
+        assert!(map.bind(ActionId::Talk, Chord::alt(Key::T)));
+        let talk = |m: Modifiers| map.is_held(ActionId::Talk, m, |k| k == Key::T);
+        assert!(!talk(Modifiers::NONE), "bare T must not talk");
+        assert!(talk(Modifiers::ALT));
     }
 }

@@ -92,4 +92,65 @@ mod tests {
         assert!(hold_msg(&state, Some(a)).is_none());
         assert!(matches!(hold_msg(&state, None), Some(Msg::TalkHold(None))));
     }
+
+    /// Whether `key_held` reports a hold while `key` is down with `mods`, under `keymap`.
+    fn held_with(keymap: &Keymap, key: egui::Key, mods: egui::Modifiers) -> bool {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let tile = OverlayCtx {
+            rect,
+            slot: 0,
+            hovered: false,
+            selected: true,
+            focused: false,
+            reveal: 0.0,
+            keyboard: true,
+            video_rect: None,
+            zoom: crate::ui::zoom::TileZoom::default(),
+            video_click: None,
+        };
+        let ctx = egui::Context::default();
+        let mut held = false;
+        crate::ui::theme::run_headless(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![
+                    egui::Event::ModifiersChanged(mods),
+                    egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: mods,
+                    },
+                ],
+                ..egui::RawInput::default()
+            },
+            |ui| held = key_held(ui.ctx(), &tile, keymap),
+        );
+        held
+    }
+
+    #[test]
+    fn space_stops_talking_once_talk_is_rebound_away_from_it() {
+        use crate::actions::Chord;
+        use egui::{Key, Modifiers};
+
+        let mut keymap = Keymap::default();
+        assert!(held_with(&keymap, Key::Space, Modifiers::NONE));
+
+        assert!(keymap.bind(ActionId::Talk, Chord::key(Key::T)));
+        assert!(
+            !held_with(&keymap, Key::Space, Modifiers::NONE),
+            "Space alone must not talk"
+        );
+        assert!(held_with(&keymap, Key::T, Modifiers::NONE));
+
+        assert!(keymap.bind(ActionId::Talk, Chord::ctrl(Key::T)));
+        assert!(
+            !held_with(&keymap, Key::T, Modifiers::NONE),
+            "bare T must not talk"
+        );
+        assert!(held_with(&keymap, Key::T, Modifiers::COMMAND));
+    }
 }
