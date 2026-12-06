@@ -221,7 +221,7 @@ the last digits of the serial that the Peeper window uses.
 | Request | Answer |
 |---------|--------|
 | `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` | 403 |
-| Any `Origin` header (browsers always send one) | 403 |
+| Any request that carries an `Origin` header, whatever its value (browsers send one; agents do not) | 403 |
 | Missing or wrong bearer token | 401 with `WWW-Authenticate: Bearer`, no detail |
 | Not `POST`, for example `GET` or `DELETE` | 405 |
 | A path other than `/mcp` | 404 |

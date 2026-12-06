@@ -10,7 +10,7 @@ const { PassThrough, Writable } = require('node:stream');
 const { createProxy, parseSse, MESSAGES } = require('../server/proxy.js');
 
 // Shaped like a real Peeper token, but random-looking and not a real one.
-const TOKEN = 'pmcp_Zk3Qw9Lm2Xa7Rt5Vb8Nc1Hd4Jf6Gs0YpUeWiOoAqTxM';
+const TOKEN = 'pmcp_test_not_a_real_token';
 
 const INIT = { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} };
 const LIST = { jsonrpc: '2.0', id: 2, method: 'tools/list' };

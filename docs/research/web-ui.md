@@ -2,6 +2,8 @@
 
 Status: research (2026-12-05). No code changed.
 
+> Superseded for MCP by ADR-0047: agents now connect over the in-process HTTP server (`docs/mcp.md`).
+
 ## 1. Problem
 
 Today Peeper is a desktop window (`peeper.exe`). When closed, scheduled PTZ presets (`ADR-0029`), local object detection (`ADR-0025`), and MCP access (`ADR-0038`) all stop. The owner wants to explore running Peeper in the background (Windows system tray or service) and serving a web UI so cameras can be viewed and controlled from any browser on the LAN—while staying lightweight (**< 200 MB RAM with 2 cameras**).

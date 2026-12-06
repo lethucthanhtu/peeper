@@ -775,7 +775,7 @@ mod tests {
     fn a_revealed_token_is_gone_when_either_clock_runs_out() {
         let start = Instant::now();
         let shown = Revealed {
-            token: SecretString::from("pmcp_fake".to_owned()),
+            token: SecretString::from("pmcp_test_not_a_real_token".to_owned()),
             since: start,
             seen: start,
         };
@@ -801,7 +801,7 @@ mod tests {
                 d.insert_temp(
                     revealed_id(),
                     Revealed {
-                        token: SecretString::from("pmcp_fake".to_owned()),
+                        token: SecretString::from("pmcp_test_not_a_real_token".to_owned()),
                         since,
                         seen,
                     },
@@ -841,15 +841,15 @@ mod tests {
 
     #[test]
     fn the_http_address_is_loopback_with_the_port_and_path() {
-        assert_eq!(HttpSetup::new(50123).url(), "http://127.0.0.1:50123/mcp");
+        assert_eq!(HttpSetup::new(12345).url(), "http://127.0.0.1:12345/mcp");
     }
 
     #[test]
     fn the_http_snippets_are_valid_json_with_the_url_and_no_token() {
-        let setup = HttpSetup::new(50123);
+        let setup = HttpSetup::new(12345);
         for text in [setup.claude_code_json(), setup.vscode(), setup.cursor()] {
             let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
-            assert!(text.contains("http://127.0.0.1:50123/mcp"), "{text}");
+            assert!(text.contains("http://127.0.0.1:12345/mcp"), "{text}");
             assert!(!text.contains(crate::mcp_http::TOKEN_PREFIX), "{text}");
             assert!(doc.is_object());
         }
@@ -872,10 +872,10 @@ mod tests {
 
     #[test]
     fn the_claude_code_command_reads_the_token_from_the_environment() {
-        let cmd = HttpSetup::new(50123).claude_code();
+        let cmd = HttpSetup::new(12345).claude_code();
         assert_eq!(
             cmd,
-            "claude mcp add --transport http peeper http://127.0.0.1:50123/mcp --header 'Authorization: Bearer ${PEEPER_MCP_TOKEN}'"
+            "claude mcp add --transport http peeper http://127.0.0.1:12345/mcp --header 'Authorization: Bearer ${PEEPER_MCP_TOKEN}'"
         );
         assert!(!cmd.contains(crate::mcp_http::TOKEN_PREFIX), "{cmd}");
     }
@@ -883,24 +883,24 @@ mod tests {
     #[test]
     fn the_codex_command_names_the_url_and_the_token_variable() {
         assert_eq!(
-            HttpSetup::new(50123).codex(),
-            "codex mcp add peeper --url http://127.0.0.1:50123/mcp --bearer-token-env-var PEEPER_MCP_TOKEN"
+            HttpSetup::new(12345).codex(),
+            "codex mcp add peeper --url http://127.0.0.1:12345/mcp --bearer-token-env-var PEEPER_MCP_TOKEN"
         );
     }
 
     #[test]
     fn the_gemini_settings_use_the_http_url_and_a_token_placeholder() {
-        let text = HttpSetup::new(50123).gemini();
+        let text = HttpSetup::new(12345).gemini();
         let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
         let server = &doc["mcpServers"]["peeper"];
-        assert_eq!(server["httpUrl"], "http://127.0.0.1:50123/mcp");
+        assert_eq!(server["httpUrl"], "http://127.0.0.1:12345/mcp");
         assert_eq!(server["headers"]["Authorization"], "Bearer <token>");
         assert!(!text.contains(crate::mcp_http::TOKEN_PREFIX), "{text}");
     }
 
     #[test]
     fn no_setup_names_the_stdio_helper() {
-        let setup = HttpSetup::new(50123);
+        let setup = HttpSetup::new(12345);
         for text in [
             setup.claude_code(),
             setup.claude_code_json(),
