@@ -81,6 +81,9 @@ pub struct Palette {
     /// The square behind the Eco leaf while Eco is on: `eco` at 16 % (dark) / 12 % (light) over
     /// `bg_panel`, like `accent_soft`. Carries `eco` at >= 3:1.
     pub eco_soft: Color32,
+    /// `eco_soft` under the pointer: `eco` at 24 % (dark) / 18 % (light) over `bg_panel`.
+    /// Carries `eco` at >= 3:1.
+    pub eco_soft_hover: Color32,
     pub warning: Color32,
     pub danger: Color32,
     pub error: Color32,
@@ -166,6 +169,7 @@ pub const DARK: Palette = Palette {
     success: Color32::from_rgb(61, 214, 140),
     eco: Color32::from_rgb(61, 214, 140),
     eco_soft: Color32::from_rgb(33, 59, 50),
+    eco_soft_hover: Color32::from_rgb(36, 74, 59),
     warning: Color32::from_rgb(245, 181, 68),
     danger: Color32::from_rgb(242, 123, 123),
     error: Color32::from_rgb(242, 123, 123),
@@ -240,6 +244,7 @@ pub const LIGHT: Palette = Palette {
     success: Color32::from_rgb(14, 104, 68),
     eco: Color32::from_rgb(14, 104, 68),
     eco_soft: Color32::from_rgb(226, 237, 233),
+    eco_soft_hover: Color32::from_rgb(212, 228, 221),
     warning: Color32::from_rgb(134, 80, 0),
     danger: Color32::from_rgb(174, 42, 42),
     error: Color32::from_rgb(174, 42, 42),
@@ -2447,7 +2452,30 @@ mod tests {
                 let p = derived_palette(mode, seed, base);
                 assert_eq!(p.eco, base.eco, "{mode:?} {pref:?}: eco");
                 assert_eq!(p.eco_soft, base.eco_soft, "{mode:?} {pref:?}: eco_soft");
+                assert_eq!(
+                    p.eco_soft_hover, base.eco_soft_hover,
+                    "{mode:?} {pref:?}: eco_soft_hover"
+                );
             }
+        }
+    }
+
+    /// Hovering the Eco leaf while it is on shows a stronger tint, and the leaf still reads.
+    #[test]
+    fn the_eco_tint_has_a_stronger_hover_step_that_still_carries_the_leaf() {
+        let panel = |p: &Palette, t: f32| mix(p.bg_panel, p.eco, t);
+        for (name, mode, p) in ALL_PALETTES {
+            let (rest, hover) = match mode {
+                ThemeMode::Dark => (0.16, 0.24),
+                ThemeMode::Light => (0.12, 0.18),
+            };
+            assert_eq!(p.eco_soft, panel(p, rest), "{name}: eco_soft");
+            assert_eq!(p.eco_soft_hover, panel(p, hover), "{name}: eco_soft_hover");
+            assert!(
+                contrast(p.eco, p.eco_soft_hover) >= 3.0,
+                "{name}: eco on eco_soft_hover = {:.2}",
+                contrast(p.eco, p.eco_soft_hover)
+            );
         }
     }
 

@@ -1005,9 +1005,11 @@ pub fn eco_toggle(ui: &mut egui::Ui, eco: bool) -> egui::Response {
 }
 
 /// Square fill and leaf colour of the Eco toggle: the green eco tokens while on (never the
-/// accent), neutral chrome while off.
+/// accent, a stronger tint under the pointer), neutral chrome while off.
 fn eco_colors(p: &theme::Palette, eco: bool, hovered: bool) -> (egui::Color32, egui::Color32) {
-    if eco {
+    if eco && hovered {
+        (p.eco_soft_hover, p.eco)
+    } else if eco {
         (p.eco_soft, p.eco)
     } else if hovered {
         (p.bg_hover, p.text)
@@ -2209,6 +2211,9 @@ pub(crate) mod tests {
         assert_eq!(fill, p.eco_soft, "eco on: square");
         assert!(!leaf.is_empty(), "eco on: the leaf is painted");
         assert!(leaf.iter().all(|c| *c == p.eco), "eco on: leaf {leaf:?}");
+        let (fill, leaf) = painted_eco(true, true);
+        assert_eq!(fill, p.eco_soft_hover, "eco on, hovered: a stronger tint");
+        assert!(leaf.iter().all(|c| *c == p.eco), "eco on, hovered: {leaf:?}");
         let (fill, leaf) = painted_eco(false, false);
         assert_eq!(fill, p.transparent, "eco off: square");
         assert!(!leaf.is_empty(), "eco off: the leaf is painted");
