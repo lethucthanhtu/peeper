@@ -4,6 +4,7 @@
 // First, so `ui_global!` is in scope for the modules below.
 #[macro_use]
 mod global;
+pub mod actions;
 pub mod app;
 pub mod area_sync;
 pub mod autostart;

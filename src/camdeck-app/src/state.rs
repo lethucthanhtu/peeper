@@ -12,7 +12,7 @@ use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
     DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect,
-    PresetArea, ScheduleTime, ThemePref, UpdatesConfig,
+    PresetArea, ScheduleTime, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -258,6 +258,8 @@ pub struct SettingsView {
     pub log_level: Option<String>,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    /// Keyboard shortcut overrides (see `crate::actions`).
+    pub shortcuts: ShortcutsConfig,
     pub updates: UpdatesConfig,
     /// Eco mode (ADR-0034): the lowest resource use that still raises alarms.
     pub eco: bool,
@@ -683,6 +685,8 @@ pub enum Msg {
     ToastActivated(DeviceId),
     SetNotificationConfig(NotificationConfig),
     SetGamepadConfig(GamepadConfig),
+    /// The keyboard shortcut overrides changed (Settings > Shortcuts).
+    SetShortcuts(ShortcutsConfig),
     /// The global detection settings changed; per-camera entries are kept from the state.
     SetDetectionConfig(DetectionConfig),
     /// One camera's detection mode or classes changed.
@@ -1015,6 +1019,7 @@ impl AppState {
                 log_level: config.log_level.clone(),
                 notifications: config.notifications.clone(),
                 gamepad: config.gamepad.clone(),
+                shortcuts: config.shortcuts.clone(),
                 updates: config.updates.clone(),
                 eco: config.performance.eco,
                 mcp_allow: config.mcp.allow,
@@ -1109,6 +1114,7 @@ impl AppState {
         c.recordings.clip_dir = self.settings.clip_dir.clone();
         c.notifications = self.settings.notifications.clone();
         c.gamepad = self.settings.gamepad.clone();
+        c.shortcuts = self.settings.shortcuts.clone();
         c.updates = self.settings.updates.clone();
         c.performance.eco = self.settings.eco;
         c.mcp.allow = self.settings.mcp_allow;
@@ -2977,6 +2983,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.gamepad = cfg;
             vec![Effect::SaveConfig]
         }
+        Msg::SetShortcuts(cfg) => {
+            if state.settings.shortcuts == cfg {
+                return vec![];
+            }
+            state.settings.shortcuts = cfg;
+            vec![Effect::SaveConfig]
+        }
         Msg::SetDetectionConfig(cfg) => {
             let cameras = state.settings.detection.cameras.clone();
             let next = DetectionConfig { cameras, ..cfg };
@@ -3724,6 +3737,21 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
         assert_eq!(reloaded.settings.gamepad, cfg);
+    }
+
+    #[test]
+    fn shortcut_overrides_save_and_survive_a_reload() {
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        let mut cfg = st.settings.shortcuts.clone();
+        cfg.bindings
+            .insert("camera.snapshot".into(), vec!["Ctrl+S".into()]);
+        let fx = update(&mut st, Msg::SetShortcuts(cfg.clone()));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetShortcuts(cfg.clone())).is_empty());
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert_eq!(reloaded.settings.shortcuts, cfg);
     }
 
     #[test]

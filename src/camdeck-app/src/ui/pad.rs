@@ -191,7 +191,7 @@ pub fn apply(cmds: &[Command], v: &View<'_>) -> Out {
 }
 
 /// The camera the pad acts on: the fullscreen tile, else the selected tile on this page.
-fn current(state: &AppState, selected: Option<&DeviceId>) -> Option<(usize, DeviceId)> {
+pub(crate) fn current(state: &AppState, selected: Option<&DeviceId>) -> Option<(usize, DeviceId)> {
     let slots = state.page_slots();
     if let Some(fs) = state.fullscreen {
         return slots.get(fs).cloned().flatten().map(|id| (fs, id));
@@ -203,7 +203,7 @@ fn current(state: &AppState, selected: Option<&DeviceId>) -> Option<(usize, Devi
         .map(|i| (i, sel.clone()))
 }
 
-fn first(slots: &[Option<DeviceId>]) -> Option<(usize, DeviceId)> {
+pub(crate) fn first(slots: &[Option<DeviceId>]) -> Option<(usize, DeviceId)> {
     slots
         .iter()
         .enumerate()
@@ -222,7 +222,7 @@ fn back(v: &View<'_>, out: &mut Out) {
     }
 }
 
-fn action(a: Action, v: &View<'_>, target: Option<&(usize, DeviceId)>, out: &mut Out) {
+pub(crate) fn action(a: Action, v: &View<'_>, target: Option<&(usize, DeviceId)>, out: &mut Out) {
     let state = v.state;
     let slots = state.page_slots();
     match a {
@@ -323,7 +323,7 @@ fn step(slots: &[Option<DeviceId>], cols: usize, from: usize, dir: Action) -> Op
 }
 
 /// The next (or previous) occupied slot after `from`, wrapping.
-fn cycle(slots: &[Option<DeviceId>], from: usize, fwd: bool) -> Option<usize> {
+pub(crate) fn cycle(slots: &[Option<DeviceId>], from: usize, fwd: bool) -> Option<usize> {
     let n = slots.len();
     (1..n)
         .map(|k| {

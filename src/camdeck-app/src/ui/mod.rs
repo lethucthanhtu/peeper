@@ -213,6 +213,8 @@ pub struct UiState {
     pub pad: pad::PadUi,
     /// The in-app toast stack and its timers.
     pub toasts: toast::ToastHost,
+    /// Keyboard shortcuts: the live keymap and a held talk key.
+    pub keys: crate::actions::dispatch::KeyState,
 }
 
 impl Default for UiState {
@@ -231,6 +233,7 @@ impl Default for UiState {
             notifications: notifications::NotificationsUiState::default(),
             pad: pad::PadUi::default(),
             toasts: toast::ToastHost::default(),
+            keys: crate::actions::dispatch::KeyState::default(),
         }
     }
 }
@@ -376,7 +379,19 @@ pub fn draw(
     }
     let p = theme::palette();
 
-    let mut msgs = shell::shortcuts(&ctx, state, &mut ui_state.sidebar_open, &mut ui_state.list);
+    let mut msgs = shell::shortcuts(
+        &ctx,
+        state,
+        &mut ui_state.sidebar_open,
+        &mut ui_state.list,
+        &mut ui_state.keys,
+    );
+    msgs.extend(crate::actions::dispatch::frame(
+        &ctx,
+        state,
+        &mut ui_state.keys,
+        &mut ui_state.grid.selected,
+    ));
     let hidden = grid::hidden_bridge_cameras(state, tiles);
 
     let frameless = !state.settings.system_title_bar;
@@ -587,6 +602,10 @@ pub fn draw(
     // The fullscreen tool bar's talk button holds the mic like the tile's own.
     if let Some(id) = ui_state.grid.fullscreen.mic.take() {
         talk_held = Some(id);
+    }
+    // A held talk shortcut works like the mic button.
+    if talk_held.is_none() {
+        talk_held = ui_state.keys.talk.clone();
     }
     let held = talk::effective(talk_held, focused, state.playback.is_some());
     msgs.extend(talk::hold_msg(state, held));

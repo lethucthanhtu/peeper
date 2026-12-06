@@ -31,6 +31,7 @@ pub struct Config {
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    pub shortcuts: ShortcutsConfig,
     pub updates: UpdatesConfig,
     pub performance: PerformanceConfig,
     pub mcp: McpConfig,
@@ -75,6 +76,7 @@ impl Default for Config {
             recordings: RecordingConfig::default(),
             notifications: NotificationConfig::default(),
             gamepad: GamepadConfig::default(),
+            shortcuts: ShortcutsConfig::default(),
             updates: UpdatesConfig::default(),
             performance: PerformanceConfig::default(),
             mcp: McpConfig::default(),
@@ -166,6 +168,16 @@ impl Default for GamepadConfig {
             bindings: BTreeMap::new(),
         }
     }
+}
+
+/// `[shortcuts]`: keyboard shortcuts of the main window (action registry, 2026-12-06 spec).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShortcutsConfig {
+    /// Changed actions only: action id -> chords such as `"Ctrl+Comma"`. An empty list means
+    /// the user unbound the action.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, Vec<String>>,
 }
 
 /// `[detection]`: local motion and object detection (ADR-0025). Off by default.
@@ -1114,6 +1126,30 @@ host = "192.0.2.10"
         c.gamepad.bindings.insert("snapshot".into(), "north".into());
         let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.gamepad, c.gamepad);
+    }
+
+    #[test]
+    fn shortcuts_default_when_missing_and_round_trip() {
+        // A config written before `[shortcuts]` existed loads with no overrides.
+        let c: Config = toml::from_str(
+            "version = 1
+[gamepad]
+enabled = false
+",
+        )
+        .unwrap();
+        assert_eq!(c.shortcuts, ShortcutsConfig::default());
+        assert!(!toml::to_string(&c).unwrap().contains("[shortcuts]"));
+
+        let mut c = Config::default();
+        c.shortcuts
+            .bindings
+            .insert("camera.snapshot".into(), vec!["Ctrl+S".into()]);
+        c.shortcuts.bindings.insert("camera.mute".into(), vec![]);
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("[shortcuts"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.shortcuts, c.shortcuts);
     }
 
     #[test]

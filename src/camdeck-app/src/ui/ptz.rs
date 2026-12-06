@@ -381,7 +381,10 @@ pub fn show(
     }
 
     let keys = if tile.keyboard && !keyboard_blocked(state) && !ctx.egui_wants_keyboard_input() {
-        keyboard(&ctx)
+        keyboard(
+            &ctx,
+            &crate::actions::Keymap::from_config(&state.settings.shortcuts),
+        )
     } else {
         HeldKeys::default()
     };
@@ -441,15 +444,24 @@ fn keyboard_blocked(state: &AppState) -> bool {
     state.dialogs.open.is_some() || state.notifications.viewing_picture.is_some()
 }
 
-fn keyboard(ctx: &egui::Context) -> HeldKeys {
-    use egui::Key;
-    ctx.input(|i| HeldKeys {
-        up: i.key_down(Key::ArrowUp),
-        down: i.key_down(Key::ArrowDown),
-        left: i.key_down(Key::ArrowLeft),
-        right: i.key_down(Key::ArrowRight),
-        zoom_in: i.key_down(Key::Plus) || i.key_down(Key::Equals),
-        zoom_out: i.key_down(Key::Minus),
+/// The PTZ chords from the keymap (arrows and `+`/`=`/`-` unless the user changed them).
+fn keyboard(ctx: &egui::Context, keymap: &crate::actions::Keymap) -> HeldKeys {
+    use crate::actions::ActionId as A;
+    ctx.input(|i| {
+        let down = |a: A| {
+            keymap
+                .chords(a)
+                .iter()
+                .any(|c| i.key_down(c.key) && c.mods_match(i.modifiers))
+        };
+        HeldKeys {
+            up: down(A::PtzUp),
+            down: down(A::PtzDown),
+            left: down(A::PtzLeft),
+            right: down(A::PtzRight),
+            zoom_in: down(A::PtzZoomIn),
+            zoom_out: down(A::PtzZoomOut),
+        }
     })
 }
 
@@ -1440,6 +1452,70 @@ mod tests {
             sent.iter()
                 .any(|m| matches!(m, Msg::Ptz(d, PtzCmd::Move(_)) if *d == id)),
             "PTZ keyboard should pan when no lightbox or modal is open: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn keyboard_ptz_follows_the_rebound_keys() {
+        use crate::actions::{ActionId, Chord, Keymap};
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+        let mut map = Keymap::default();
+        map.bind(ActionId::PtzLeft, Chord::key(egui::Key::J));
+        state.settings.shortcuts = map.to_config();
+        let id = DeviceId::bridge("ezviz", "FAKE0000001");
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let tile = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: true,
+            focused: false,
+            reveal: 1.0,
+            keyboard: true,
+            video_rect: None,
+            zoom: TileZoom::default(),
+            video_click: None,
+        };
+        let press = |key| egui::RawInput {
+            time: Some(1.0),
+            screen_rect: Some(tile_rect),
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        let moves = |key| {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut ptz_state = PtzState::default();
+            let mut sent = Vec::new();
+            theme::run_headless(&ctx, press(key), |ui| {
+                sent = show(ui, &state, &id, Some(&caps), &tile, &mut ptz_state);
+            });
+            sent.iter()
+                .any(|m| matches!(m, Msg::Ptz(d, PtzCmd::Move(_)) if *d == id))
+        };
+        assert!(moves(egui::Key::J), "J is now the left key");
+        assert!(!moves(egui::Key::ArrowLeft), "the old arrow no longer pans");
+        assert!(
+            moves(egui::Key::ArrowRight),
+            "other arrows keep their defaults"
         );
     }
 }

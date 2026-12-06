@@ -91,26 +91,33 @@ pub fn list_entries(
     out
 }
 
-/// Global shortcuts of the main window (ADR-0041): Ctrl+E turns Eco mode on or off, Ctrl+K opens
-/// the camera list and puts the cursor in its search. They stay quiet while a dialog is open, so
-/// they never act behind it, and while a text field has the keyboard, so typing stays typing.
+/// Global shortcuts of the main window (ADR-0041): Eco mode (Ctrl+E by default) and the camera
+/// list search (Ctrl+K by default); their chords come from the keymap (`crate::actions`). They
+/// stay quiet while a dialog is open, so they never act behind it, and while a text field has the
+/// keyboard, so typing stays typing.
 pub fn shortcuts(
     ctx: &egui::Context,
     state: &AppState,
     sidebar_open: &mut bool,
     ls: &mut ListState,
+    keys: &mut crate::actions::dispatch::KeyState,
 ) -> Vec<Msg> {
+    use crate::actions::ActionId;
     let mut msgs = Vec::new();
     if state.dialogs.open.is_some() || ctx.egui_wants_keyboard_input() {
         return msgs;
     }
-    let eco = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
-    let search = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+    let keymap = keys.keymap(&state.settings.shortcuts);
+    let pressed = |i: &mut egui::InputState, a: ActionId| {
+        keymap.chords(a).iter().fold(false, |hit, c| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(c.modifiers(), c.key)) || hit
+        })
+    };
     ctx.input_mut(|i| {
-        if i.consume_shortcut(&eco) {
+        if pressed(i, ActionId::Eco) {
             msgs.push(Msg::SetEco(!state.settings.eco));
         }
-        if i.consume_shortcut(&search) {
+        if pressed(i, ActionId::Search) {
             *sidebar_open = true;
             ls.focus_search = true;
         }
@@ -2466,7 +2473,13 @@ pub(crate) mod tests {
                 RefCell::new(Vec::new()),
             );
             let mut run = |ui: &mut egui::Ui| {
-                let msgs = shortcuts(ui.ctx(), &st, &mut open.borrow_mut(), &mut ls.borrow_mut());
+                let msgs = shortcuts(
+                    ui.ctx(),
+                    &st,
+                    &mut open.borrow_mut(),
+                    &mut ls.borrow_mut(),
+                    &mut Default::default(),
+                );
                 got.borrow_mut().extend(msgs);
             };
             let d = Driver::default();
@@ -2498,7 +2511,13 @@ pub(crate) mod tests {
             RefCell::new(Vec::new()),
         );
         let mut run = |ui: &mut egui::Ui| {
-            let msgs = shortcuts(ui.ctx(), &st, &mut open.borrow_mut(), &mut ls.borrow_mut());
+            let msgs = shortcuts(
+                ui.ctx(),
+                &st,
+                &mut open.borrow_mut(),
+                &mut ls.borrow_mut(),
+                &mut Default::default(),
+            );
             got.borrow_mut().extend(msgs);
         };
         let d = Driver::default();
@@ -2523,7 +2542,13 @@ pub(crate) mod tests {
         );
         let mut list = list_run(&st, &sel, &ls, &listed);
         let mut run = |ui: &mut egui::Ui| {
-            let msgs = shortcuts(ui.ctx(), &st, &mut open.borrow_mut(), &mut ls.borrow_mut());
+            let msgs = shortcuts(
+                ui.ctx(),
+                &st,
+                &mut open.borrow_mut(),
+                &mut ls.borrow_mut(),
+                &mut Default::default(),
+            );
             got.borrow_mut().extend(msgs);
             list(ui);
         };
