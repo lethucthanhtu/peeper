@@ -549,17 +549,10 @@ define_keys! {
     SettingsMcpConnected,
     SettingsMcpConnectTitle,
     SettingsMcpConnectHint,
-    SettingsMcpProgram,
-    SettingsMcpClaudeCode,
-    SettingsMcpClaudeDesktop,
-    SettingsMcpGeneric,
     SettingsMcpCopy,
     SettingsMcpCopyWhat,
     SettingsMcpCopied,
-    SettingsMcpHttp,
-    SettingsMcpHttpHint,
     McpHttpTitle,
-    McpHttpStatusStarting,
     McpHttpStatusRunning,
     McpHttpStatusPortBusy,
     McpHttpStatusFailed,
@@ -575,10 +568,19 @@ define_keys! {
     McpHttpRegenerateAsk,
     McpHttpRegenerated,
     McpHttpRegenerateFailed,
+    McpAccessMigratedOff,
     McpHttpClaudeCode,
     McpHttpClaudeCodeJson,
     McpHttpVsCode,
     McpHttpCursor,
+    McpCodex,
+    McpGemini,
+    McpDesktopTitle,
+    McpDesktopInstall,
+    McpDesktopStep1,
+    McpDesktopStep2,
+    McpDesktopMissing,
+    McpDesktopOpenFailed,
     McpHttpCopyHint,
     McpEcoStopped,
     SettingsDecode,
@@ -2719,6 +2721,11 @@ pub fn preset_hint(preset_key: &str) -> Option<&'static str> {
 
 pub fn mcp_http_port(port: u16) -> String {
     fmt1(current(), Key::McpHttpPort, "{port}", &port.to_string())
+}
+
+/// The second step of the Claude Desktop setup: enter this port and paste the token.
+pub fn mcp_desktop_step2(port: u16) -> String {
+    fmt1(current(), Key::McpDesktopStep2, "{port}", &port.to_string())
 }
 
 pub fn import_load_failed(err: &str) -> String {

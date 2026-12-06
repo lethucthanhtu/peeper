@@ -494,7 +494,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMcpAllow => "Allow AI agents (MCP)",
         Key::SettingsMcpAllowHint => {
-            "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alarms and the update status through peeper-mcp. Only your Windows user can connect. Off by default."
+            "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alarms and the update status. It connects to a web address on this PC only (127.0.0.1) and needs a secret token. Other programs and users on this PC can reach that address, and only the token stops them, so keep this off on a shared Windows account. Off by default."
         }
         Key::SettingsMcpControl => "Let AI agents control Peeper",
         Key::SettingsMcpControlHint => {
@@ -503,27 +503,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpConnected => "An AI agent is connected.",
         Key::SettingsMcpConnectTitle => "Connect an AI app",
         Key::SettingsMcpConnectHint => {
-            "The AI app starts peeper-mcp when it needs it; you do not run it yourself. Peeper must be running. Copy the setup for your app."
+            "Peeper must be running. Pick your AI app and copy its setup. The token is not in the copies: set it as shown, or paste it from Copy token."
         }
-        Key::SettingsMcpProgram => "The program (next to peeper.exe)",
-        Key::SettingsMcpClaudeCode => "Claude Code: run this in a terminal",
-        Key::SettingsMcpClaudeDesktop => {
-            "Claude Desktop: add this to claude_desktop_config.json (Settings > Developer > Edit Config), then restart it. Cursor takes the same block in mcp.json."
-        }
-        Key::SettingsMcpGeneric => "Any other MCP app: a local (stdio) server with these values",
         Key::SettingsMcpCopy => "Copy",
         Key::SettingsMcpCopyWhat => "Copy: {what}",
         Key::SettingsMcpCopied => "Copied",
-        Key::SettingsMcpHttp => "Allow AI apps to connect over HTTP",
-        Key::SettingsMcpHttpHint => {
-            "For Claude Code, VS Code and Cursor: a web address on this PC only (127.0.0.1), protected by a secret token. Other programs and users on this PC can reach it, and only the token stops them, so keep it off on a shared Windows account. Needs the first switch. Off by default."
-        }
-        Key::McpHttpTitle => "Connect over HTTP",
-        Key::McpHttpStatusStarting => "Starting the HTTP server...",
+        Key::McpHttpTitle => "Local connection",
         Key::McpHttpStatusRunning => "The HTTP server is running.",
         Key::McpHttpStatusPortBusy => "Another program is using this port. Choose another port.",
         Key::McpHttpStatusFailed => {
-            "The HTTP server could not start or stopped too often. Turn the switch off and on to try again."
+            "The HTTP server could not start or stopped too often. Turn Allow AI agents off and on to try again."
         }
         Key::McpHttpStatusNoToken => {
             "Windows would not store the token, so the HTTP server is off."
@@ -542,10 +531,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpRegenerated => {
             "New token made. The old one no longer works; update your AI apps."
         }
+        Key::McpAccessMigratedOff => {
+            "AI agent access is off. Agents now connect over a local HTTP port, so turn it on again in Settings > MCP if you want that."
+        }
         Key::McpHttpRegenerateFailed => {
             "Windows would not store the new token. The HTTP server is off; the old token is unchanged."
         }
-        Key::McpHttpClaudeCode => "Claude Code: run this in a terminal",
+        Key::McpHttpClaudeCode => {
+            "Claude Code: run this in a terminal (set the PEEPER_MCP_TOKEN environment variable to the token first)"
+        }
         Key::McpHttpClaudeCodeJson => {
             "Claude Code: .mcp.json (set the PEEPER_MCP_TOKEN environment variable to the token first)"
         }
@@ -553,9 +547,25 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpCursor => {
             "Cursor: mcp.json (set the PEEPER_MCP_TOKEN environment variable to the token first)"
         }
-        Key::McpHttpCopyHint => {
-            "These copies hold the real token. Paste them only into your AI app."
+        Key::McpCodex => {
+            "Codex: run this in a terminal (set the PEEPER_MCP_TOKEN environment variable to the token first)"
         }
+        Key::McpGemini => {
+            "Gemini CLI: settings.json (replace <token> with the token; use Copy token above)"
+        }
+        Key::McpDesktopTitle => "Claude Desktop",
+        Key::McpDesktopInstall => "Install in Claude Desktop",
+        Key::McpDesktopStep1 => {
+            "1. Claude Desktop opens and asks to install the Peeper extension. Approve it."
+        }
+        Key::McpDesktopStep2 => {
+            "2. When it asks, enter the port {port} and paste the token (use Copy token above)."
+        }
+        Key::McpDesktopMissing => {
+            "The Claude Desktop extension (peeper.mcpb) is not next to peeper.exe in this build."
+        }
+        Key::McpDesktopOpenFailed => "Could not open the extension. Is Claude Desktop installed?",
+        Key::McpHttpCopyHint => "The token is secret. Paste it only into your AI app.",
         Key::McpEcoStopped => {
             "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
         }

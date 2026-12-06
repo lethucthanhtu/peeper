@@ -821,7 +821,9 @@ dependencies = [
  "gilrs",
  "hex",
  "image",
+ "peeper-mcp",
  "raw-window-handle",
+ "rmcp",
  "secrecy",
  "serde",
  "serde_json",
@@ -830,6 +832,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -993,7 +996,6 @@ dependencies = [
 name = "camdeck-mcp-proto"
 version = "0.5.9"
 dependencies = [
- "camdeck-config",
  "hex",
  "serde",
  "serde_json",
@@ -3968,9 +3970,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 name = "peeper-mcp"
 version = "0.5.9"
 dependencies = [
- "anyhow",
  "bytes",
- "camdeck-bridge",
  "camdeck-mcp-proto",
  "http",
  "http-body-util",
@@ -3983,7 +3983,6 @@ dependencies = [
  "serde_json",
  "socket2 0.6.5",
  "subtle",
- "tempfile",
  "tokio",
  "tokio-util",
  "tower-service",

@@ -1,7 +1,8 @@
 # Builds the Peeper installer: <target>\dist\Peeper-<version>-x64.msi.
 #   1. scripts\package.ps1 builds peeper.exe and lays out bridges\ next to it.
 #   2. The shipped files are copied to a clean stage dir:
-#        peeper.exe, peeper-mcp.exe, the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, models\yolox_nano.onnx,
+#        peeper.exe, peeper.mcpb (the Claude Desktop extension, built by scripts\build-mcpb.ps1),
+#        the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, models\yolox_nano.onnx,
 #        THIRD_PARTY_NOTICES.md
 #   3. WiX Toolset 6 compiles installer\peeper.wxs from that stage dir.
 # WiX is found through -Wix, $env:CAMDECK_WIX, E:\Applications\WiX\6.0.2, or `wix` on PATH.
@@ -70,8 +71,22 @@ function Copy-Shipped([string]$Src, [string]$DestDir) {
 }
 
 Copy-Shipped (Join-Path $profileDir 'peeper.exe') $stage
-Copy-Shipped (Join-Path $profileDir 'peeper-mcp.exe') $stage
 Copy-Shipped (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage
+
+# The Claude Desktop extension (ADR-0047): scripts\build-mcpb.ps1 writes <stage>\peeper.mcpb, which
+# peeper.wxs installs next to peeper.exe. It runs in its own PowerShell so its exit code is judged here.
+$pwsh = Get-Command 'pwsh' -ErrorAction SilentlyContinue
+$psExe = if ($pwsh) { $pwsh.Source } else { (Get-Process -Id $PID).Path }
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $global:LASTEXITCODE = 0
+    & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'build-mcpb.ps1') -OutDir $stage
+    if ($LASTEXITCODE -ne 0) { throw "build-mcpb.ps1 failed (exit code $LASTEXITCODE)" }
+} finally {
+    $ErrorActionPreference = $prevEap
+}
+if (-not (Test-Path -LiteralPath (Join-Path $stage 'peeper.mcpb') -PathType Leaf)) { throw "build-mcpb.ps1 did not produce $stage\peeper.mcpb" }
 
 # Only the DLLs peeper.exe links against; ffmpeg.exe, ffplay.exe and ffprobe.exe stay out.
 $ffmpegBin = Join-Path $env:FFMPEG_DIR 'bin'

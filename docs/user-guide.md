@@ -725,13 +725,15 @@ as usual, so the window never disappears with no way back.
 
 ## AI agents (MCP)
 
-Peeper can let an AI app such as Claude Code, Claude Desktop or Cursor look at your cameras and,
-if you allow it, control Peeper. It is off by default. Turn it on in **Settings > MCP**:
-**Allow AI agents (MCP)** gives read-only tools (camera list, pictures, alarms, status) and **Let
-AI agents control Peeper** adds actions (open a camera, layout, recording, Eco mode, detection,
-PTZ). Only programs running as your Windows user can connect, and there is no network port.
-Pictures an agent asks for go to the AI app you connected. Setup steps for each AI app are in
-[Peeper and AI agents](mcp.md).
+Peeper can let an AI app such as Claude Code, Codex, Claude Desktop, Cursor or Gemini CLI look at
+your cameras and, if you allow it, control Peeper. It is off by default. Turn it on in
+**Settings > MCP**: **Allow AI agents (MCP)** opens a local port on this PC and gives read-only
+tools (camera list, pictures, alarms, status). **Let AI agents control Peeper** adds actions (open
+a camera, layout, recording, Eco mode, detection, PTZ). The server runs inside Peeper, so Peeper
+must be running. AI apps connect to `127.0.0.1` with a token that you copy from the same page;
+nothing outside your PC can reach it. Because any program on this PC could try the port, keep the
+token private and use **Regenerate** if it may have leaked. Pictures an agent asks for go to the AI
+app you connected. Setup steps for each AI app are in [Peeper and AI agents](mcp.md).
 
 ## Phone apps (preview)
 
@@ -768,10 +770,9 @@ selected tab shows grouped cards and toggles on the right.
 | | **Check for updates automatically** | On by default. Checks at start and every 6 hours. See [About and updates](#about-and-updates). |
 | | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |
-| **MCP** | **Allow AI agents (MCP)** | Off by default. Lets a connected AI app read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). |
+| **MCP** | **Allow AI agents (MCP)** | Off by default. Opens a local port so a connected AI app can read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). Shows the address, the token (**Copy token**, **Regenerate**) and **New port**. |
 | | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
-| | **Allow AI apps to connect over HTTP** | Off by default; needs **Allow AI agents (MCP)**. Shows the address, the token and **Regenerate**; see [Peeper and AI agents](mcp.md#http-optional). |
-| | **Connect an AI app** | Ready-to-copy setup for Claude Code, Claude Desktop and other MCP apps. |
+| | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code and Gemini CLI, and **Install in Claude Desktop**. See [Peeper and AI agents](mcp.md). |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |

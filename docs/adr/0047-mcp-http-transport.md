@@ -1,6 +1,7 @@
 # ADR-0047: MCP over Streamable HTTP (loopback, opt-in) next to stdio
 
-- Status: Accepted (owner, 2026-12-06); Phase 3 pending
+- Status: Accepted (owner, 2026-12-06). Amended 2026-12-06: the addendum's option 2 is chosen, so
+  Peeper serves HTTP in-process and `peeper-mcp.exe` and stdio are gone (see Step 0 below)
 - Date: 2026-12-06
 - Relates to: ADR-0038 (MCP over stdio and a named pipe), ADR-0045 (Web UI sidecar), ADR-0012
   (no TLS in `camdeck-app`), ADR-0007 (secrets in Credential Manager), ADR-0010 (supervision)
@@ -371,6 +372,27 @@ and stdio stays.
 
 Step 0, decision gate. Owner answers the Claude Desktop question; record the answer here. No code
 before it. Any release or tag needs the owner's own approval (AGENTS.md).
+
+**Step 0 answer (owner, 2026-12-06).** Option 2. The MCP server runs inside `peeper.exe` over
+Streamable HTTP on `127.0.0.1`, with the bearer token from Settings; there is no helper binary.
+Claude Desktop is supported, but not through `mcp-remote`: Peeper ships its own Claude Desktop
+extension (`peeper.mcpb`, source in `extensions/claude-desktop/`). It is an MCPB bundle whose server
+is a small dependency-free `node server/proxy.js` that relays stdio to the local URL. Claude Desktop
+runs it with its built-in Node, asks for the port and the token in the install dialog, and keeps the
+token as a sensitive value. Settings > MCP has an **Install in Claude Desktop** button that opens
+the shipped file. Steps 1 to 3 below land in one release, as the owner wanted the removal at once.
+
+Amendments to the plan below, as built:
+
+- Step 2: there is no "older route" and no `mcp-remote` block. Settings shows HTTP blocks for
+  Claude Code, Codex, Cursor and VS Code, and Gemini CLI, plus the Claude Desktop extension block.
+  The stdio blocks are gone, and so is the stdio deprecation notice (there is no stdio left).
+- Step 1, runtime: the listener runs on its own two-worker tokio runtime (`peeper-mcp-http`
+  threads), not on the app's runtime, so a stuck request cannot starve camera tasks. A stop is
+  synchronous: it cancels the server, waits up to two seconds for the listener to be dropped, and
+  then the port can be bound again and connections that used the old token are gone.
+- Step 3, config: `[mcp] http` stays in the file only for the migration and is written equal to
+  `allow`. The single "Allow AI agents" switch starts and stops the listener.
 
 Step 1, in-process listener, release A (the program still ships, stdio only):
 

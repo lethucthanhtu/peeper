@@ -53,6 +53,12 @@ $tls = '^(rustls|ring|aws-lc|native-tls|openssl|hyper-rustls|tokio-rustls|rustls
 $bad = $lines | Where-Object { $_ -match $tls } | Sort-Object -Unique
 if ($bad) { throw "camdeck-app pulls in a TLS crate: $($bad -join ', ')" }
 
+# 4b. The MCP server inside peeper.exe (the peeper-mcp library, ADR-0047) is a small hyper loop with
+# rmcp's streamable-http server. No web framework: axum must not be in the desktop app's normal
+# tree. hyper itself is allowed. (tower-http is not banned: reqwest pulls it in.)
+$bad = $lines | Where-Object { $_ -match '^axum[ -]' } | Sort-Object -Unique
+if ($bad) { throw "camdeck-app pulls in axum: $($bad -join ', ')" }
+
 # 5. Every bridge (found by its bridge.toml, ADR-0018) is out-of-process and builds alone: wire
 # types and the bridge SDK only, no other camdeck crate.
 . (Join-Path $PSScriptRoot 'bridges.ps1')

@@ -1,8 +1,8 @@
-//! The local pipe protocol between Peeper and `peeper-mcp` (ADR-0038).
+//! The in-process protocol between Peeper's MCP front end and its app side (ADR-0038, ADR-0047).
 //!
-//! `peeper-mcp` is the stdio MCP server an AI client launches. It does not touch cameras itself:
-//! it forwards each tool call to the running Peeper over a named pipe that only the same Windows
-//! user can open. One JSON document per line in each direction, `\n` terminated:
+//! Peeper serves MCP over Streamable HTTP on loopback. The HTTP front end (`peeper-mcp` lib) does
+//! not touch cameras itself: it forwards each tool call to the app side over an in-memory duplex
+//! stream. One JSON document per line in each direction, `\n` terminated:
 //!
 //! ```text
 //! -> {"id":1,"call":{"tool":"hello","args":{"client":"peeper-mcp 0.3.0","protocol":1}}}
@@ -16,7 +16,6 @@
 #![forbid(unsafe_code)]
 
 use std::io;
-use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -33,7 +32,7 @@ pub const PROTOCOL: u32 = 1;
 /// Peeper buffer.
 pub const MAX_REQUEST_LINE: usize = 1024 * 1024;
 
-/// The longest reply line `peeper-mcp` accepts from Peeper. Two tools need more than a request:
+/// The longest reply line the MCP front end accepts from the app side. Two tools need more than a request:
 /// `snapshot` (one base64 JPEG, at most 5 MiB of JPEG) and `recent_alarms` (up to 6 pictures of at
 /// most 768 KiB each). Both stay under this, and Peeper refuses to build a bigger reply.
 pub const MAX_REPLY_LINE: usize = 8 * 1024 * 1024;
@@ -43,25 +42,6 @@ pub const IDLE_SECS: u64 = 300;
 
 /// The longest pan/tilt/zoom move an agent may ask for in one call.
 pub const MAX_PTZ_MS: u32 = 5_000;
-
-/// The pipe name for a data directory: `\\.\pipe\peeper-mcp-<hash16>`.
-///
-/// `hash16` is [`data_dir_hash16`] of the data directory, the same value `DataDir::canonical_hash16`
-/// gives Peeper, so a portable copy with its own `CAMDECK_HOME` gets its own pipe.
-pub fn pipe_name(hash16: &str) -> String {
-    format!(r"\\.\pipe\peeper-mcp-{hash16}")
-}
-
-/// First 16 hex characters of sha256 of the canonical, lowercased path (without a `\\?\` prefix).
-/// Must stay equal to `camdeck_config::paths::DataDir::canonical_hash16` (a test checks it).
-pub fn data_dir_hash16(root: &Path) -> String {
-    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let s = canonical.to_string_lossy();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase();
-    let mut hex = hex::encode(Sha256::digest(s.as_bytes()));
-    hex.truncate(16);
-    hex
-}
 
 /// The opaque id an agent uses for a camera: `cam-` and 10 hex characters of the sha256 of Peeper's
 /// internal device id. Stable across restarts, reveals nothing in the internal id.
@@ -417,7 +397,7 @@ where
     writer.flush().await
 }
 
-/// A bidirectional byte stream, so the same code runs over a named pipe and in memory.
+/// A bidirectional byte stream, so the same code runs over any in-memory or real stream.
 pub trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
 
@@ -425,25 +405,6 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
 mod tests {
     use super::*;
     use tokio::io::BufReader;
-
-    #[test]
-    fn hash16_matches_the_data_dir_the_app_uses() {
-        // An existing directory (canonicalised, verbatim prefix stripped), a missing one with
-        // mixed case (kept as given, lowercased) and a relative one.
-        let existing = std::env::temp_dir();
-        let missing = Path::new(r"E:\No\Such\CamDeck-Data");
-        for t in [existing.as_path(), missing, Path::new("relative/Dir")] {
-            let dir = camdeck_config::paths::DataDir::resolve(Some(t.into()), Path::new("."));
-            assert_eq!(data_dir_hash16(t), dir.canonical_hash16(), "{t:?}");
-            assert_eq!(data_dir_hash16(t).len(), 16);
-        }
-    }
-
-    #[test]
-    fn pipe_name_is_in_the_pipe_namespace_and_names_no_path() {
-        let n = pipe_name("0123456789abcdef");
-        assert_eq!(n, r"\\.\pipe\peeper-mcp-0123456789abcdef");
-    }
 
     #[test]
     fn camera_ids_are_stable_opaque_and_distinct() {

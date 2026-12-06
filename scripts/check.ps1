@@ -46,8 +46,6 @@ Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-def
 # (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck and every bridge exe).
 Invoke-Step 'build test binaries' {
     cargo build -p camdeck-bridge-testkit -p camdeck-app
-    # Separate call, as in package.ps1, so the MCP SDK's features do not leak into peeper.exe.
-    if ($LASTEXITCODE -eq 0) { cargo build -p peeper-mcp }
     foreach ($b in $bridges) {
         if ($LASTEXITCODE -ne 0) { return }
         cargo build -p $b.Crate
@@ -112,6 +110,17 @@ Invoke-Step 'third-party notices' {
     $buildconf = (& $ffmpeg -hide_banner -buildconf 2>&1 | Out-String)
     if ($buildconf -match '--enable-gpl') { throw 'shipped FFmpeg build must not use --enable-gpl' }
     $global:LASTEXITCODE = 0
+}
+
+# The Claude Desktop extension (ADR-0047) is a Node program with no dependencies; its tests use
+# Node's built-in runner (scripts\test-extension.ps1). Skipped, not failed, when Node is missing.
+Invoke-Step 'claude-desktop extension tests' {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        Write-Host 'skip: claude-desktop extension tests (no node)'
+        $global:LASTEXITCODE = 0
+        return
+    }
+    & (Join-Path $PSScriptRoot 'test-extension.ps1')
 }
 
 $hasWeb = Test-CamDeckWeb $repo
