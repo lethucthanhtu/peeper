@@ -1,18 +1,17 @@
-//! `peeper-mcp`: the stdio MCP server that lets an AI agent use the running Peeper (ADR-0038).
+//! `peeper-mcp`: the MCP front end of Peeper, served in process over Streamable HTTP (ADR-0047).
 //!
-//! The AI client (Claude Code, Claude Desktop, Cursor) launches `peeper-mcp.exe` and speaks MCP over
-//! stdin and stdout. Every tool call is forwarded, as one JSON line, to Peeper over a named pipe
-//! only the same Windows user can open ([`camdeck_mcp_proto`]). Peeper decides what is allowed
-//! (Settings > Advanced), does the work and answers. This process holds no camera, no credential
-//! and opens no network socket.
-#![forbid(unsafe_code)]
+//! peeper.exe runs [`http::serve`] on a loopback port with a bearer token. Every tool call is
+//! forwarded, as one JSON line, to Peeper's app side over an in-memory stream
+//! ([`camdeck_mcp_proto`]). The app side decides what is allowed (Settings > MCP), does the work
+//! and answers. This layer holds no camera and no credential.
+#![deny(unsafe_code)]
 
+#[allow(unsafe_code)]
+pub mod bind;
 pub mod http;
 
-use std::ffi::OsString;
 use std::future::Future;
 use std::io;
-use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,71 +32,10 @@ use tokio::sync::Mutex;
 /// How long one tool call may wait for Peeper (a snapshot can take a few seconds to start a stream).
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The pipe of the Peeper installed next to `exe_dir`, or of the one using `CAMDECK_HOME`.
-///
-/// Same rule as Peeper's data folder (`CAMDECK_HOME`, else `<exe dir>\data`), so a portable copy
-/// with its own data folder is reached by its own `peeper-mcp.exe`.
-pub fn pipe_name_for(env_home: Option<OsString>, exe_dir: &Path) -> String {
-    let root: PathBuf = match env_home {
-        Some(h) if !h.is_empty() => PathBuf::from(h),
-        _ => exe_dir.join("data"),
-    };
-    camdeck_mcp_proto::pipe_name(&camdeck_mcp_proto::data_dir_hash16(&root))
-}
-
-/// `true` for a pipe name of the form `\\.\pipe\peeper-mcp-<hex>`, the only pipes `--pipe` accepts.
-pub fn is_peeper_pipe(name: &str) -> bool {
-    name.strip_prefix(r"\\.\pipe\peeper-mcp-")
-        .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
 /// Opens one connection to Peeper. Boxed so tests can hand out in-memory streams.
 pub type Connector = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>> + Send>> + Send + Sync,
 >;
-
-/// Who is on the other end of the pipe, as far as the operating system says.
-pub trait Peer {
-    /// The full path of the program that created the pipe.
-    fn image_path(&self) -> io::Result<PathBuf>;
-}
-
-/// The error a connector returns when the program on the pipe is not the installed Peeper.
-#[derive(Debug)]
-pub struct WrongServer(pub String);
-
-impl std::fmt::Display for WrongServer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for WrongServer {}
-
-/// A path with every spelling difference removed: real (canonical) form when the file exists,
-/// no `\\?\` prefix, lower case.
-fn normal(path: &Path) -> String {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let text = real.to_string_lossy();
-    text.strip_prefix(r"\\?\").unwrap_or(&text).to_lowercase()
-}
-
-/// Trusts the pipe only when its owner is `expected_exe` (the `peeper.exe` next to this program).
-/// Anything else, or an owner that cannot be read, is refused: a look-alike server must not get
-/// tool calls, camera names or pictures.
-pub fn check_peer(peer: &dyn Peer, expected_exe: &Path) -> io::Result<()> {
-    let wrong = |why: &str| io::Error::other(WrongServer(why.to_owned()));
-    let image = peer.image_path().map_err(|_| {
-        wrong("Could not tell which program owns Peeper's pipe, so it was not trusted.")
-    })?;
-    if normal(&image) == normal(expected_exe) {
-        Ok(())
-    } else {
-        Err(wrong(
-            "The program on Peeper's pipe is not the peeper.exe installed next to peeper-mcp.exe, so it was not trusted.",
-        ))
-    }
-}
 
 struct Conn {
     reader: BufReader<ReadHalf<Box<dyn Duplex>>>,
@@ -182,18 +120,7 @@ impl Link {
     }
 
     async fn open(&self) -> Result<Conn, Failure> {
-        let stream = (self.connect)().await.map_err(|e| {
-            if let Some(wrong) = e.get_ref().and_then(|i| i.downcast_ref::<WrongServer>()) {
-                Failure::new(ErrorCode::Unavailable, wrong.0.clone())
-            } else if e.kind() == io::ErrorKind::PermissionDenied {
-                Failure::new(
-                    ErrorCode::Unavailable,
-                    "Peeper is running under a different Windows user, so it cannot be reached.",
-                )
-            } else {
-                down()
-            }
-        })?;
+        let stream = (self.connect)().await.map_err(|_| down())?;
         let (r, w) = tokio::io::split(stream);
         let mut conn = Conn {
             reader: BufReader::new(r),
@@ -212,7 +139,7 @@ impl Link {
             Reply::Hello { protocol, .. } if protocol <= PROTOCOL => Ok(conn),
             _ => Err(Failure::new(
                 ErrorCode::Unavailable,
-                "This peeper-mcp is older than Peeper. Update Peeper's files together.",
+                "Peeper's MCP server and app side disagree on the protocol version. Reinstall Peeper.",
             )),
         }
     }
@@ -235,7 +162,7 @@ impl Link {
 fn down() -> Failure {
     Failure::new(
         ErrorCode::Unavailable,
-        "Peeper is not running, or its AI agent access is off. Start Peeper and turn on Settings > Advanced > \"Allow AI agents (MCP)\", then try again.",
+        "Peeper is not running, or its AI agent access is off. Start Peeper and turn on Settings > MCP > \"Allow AI agents (MCP)\", then try again.",
     )
 }
 
@@ -314,7 +241,7 @@ pub struct PeeperMcp {
 
 const INSTRUCTIONS: &str = "Peeper is a camera viewer for Windows. These tools read and control the running Peeper on this PC. \
 Cameras are named by display name and an opaque id: call list_cameras first, then pass an id to the other tools. \
-Reading tools need Settings > Advanced > \"Allow AI agents (MCP)\". Tools that change something (open a camera, layout, recording, Eco mode, detection, PTZ) also need \
+Reading tools need Settings > MCP > \"Allow AI agents (MCP)\". Tools that change something (open a camera, layout, recording, Eco mode, detection, PTZ) also need \
 \"Let AI agents control Peeper\". If a tool says access is off, tell the user which switch to turn on; do not try to work around it.";
 
 #[tool_router]

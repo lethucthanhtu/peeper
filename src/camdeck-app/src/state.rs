@@ -263,14 +263,13 @@ pub struct SettingsView {
     pub updates: UpdatesConfig,
     /// Eco mode (ADR-0034): the lowest resource use that still raises alarms.
     pub eco: bool,
-    /// AI agents may read status, cameras, snapshots and alarms through peeper-mcp (ADR-0038).
+    /// AI agents may read status, cameras, snapshots and alarms over loopback HTTP on
+    /// `127.0.0.1:mcp_http_port` (ADR-0047). The listener runs only while this is on.
     pub mcp_allow: bool,
     /// AI agents may also change things (focus, layout, recording, Eco, detection, PTZ). Needs
     /// mcp_allow.
     pub mcp_control: bool,
-    /// AI apps may also connect over HTTP on `127.0.0.1:mcp_http_port` (ADR-0047). Needs mcp_allow.
-    pub mcp_http: bool,
-    /// The HTTP port; `0` until first enabled, then kept (never changed silently).
+    /// The HTTP port; `0` until agents are first allowed, then kept (never changed silently).
     pub mcp_http_port: u16,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
@@ -555,13 +554,12 @@ pub enum Msg {
     SetStartMinimized(bool),
     /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
     SetEco(bool),
-    /// Allow or forbid AI agents (read-only tools). Turning it off also turns control off.
+    /// Allow or forbid AI agents (read-only tools), which opens or closes the loopback HTTP
+    /// listener. Turning it off also turns control off. The first time on, a port is chosen and
+    /// kept.
     SetMcpAllow(bool),
     /// Allow or forbid AI agents to change things. Only has an effect while agents are allowed.
     SetMcpControl(bool),
-    /// Serve MCP over loopback HTTP too (ADR-0047). Ignored while agents are not allowed. The
-    /// first time on, a port is chosen and kept.
-    SetMcpHttp(bool),
     /// Pick another HTTP port, after the saved one turned out to be taken.
     McpHttpNewPort,
     /// Replace the HTTP token; the old one stops working at once.
@@ -979,8 +977,11 @@ pub struct AppState {
     pub mcp_agents: usize,
     /// How the HTTP helper is doing, for the connect panel. The app sets it each frame.
     pub mcp_http_status: crate::mcp_http::HttpStatus,
-    /// Counts token replacements; the app restarts the HTTP helper when it changes.
+    /// Counts token replacements; the app restarts the HTTP listener when it changes.
     pub mcp_http_epoch: u64,
+    /// Agent access was switched off once at startup because the saved config allowed agents
+    /// before access meant an open loopback port (ADR-0047). The app shows a notice and clears it.
+    pub mcp_migrated_off: bool,
     /// A developer build: updates are offered as a download link, never installed in place.
     pub dev_build: bool,
     /// An automatic check is running while an update is ready to install (ADR-0039).
@@ -1039,9 +1040,8 @@ impl AppState {
                 shortcuts: config.shortcuts.clone(),
                 updates: config.updates.clone(),
                 eco: config.performance.eco,
-                mcp_allow: config.mcp.allow,
-                mcp_control: config.mcp.control,
-                mcp_http: config.mcp.http && config.mcp.allow,
+                mcp_allow: mcp_allow_after_migration(&config.mcp),
+                mcp_control: config.mcp.control && mcp_allow_after_migration(&config.mcp),
                 mcp_http_port: config.mcp.http_port,
                 run_on_startup: false,
                 detection: config.detection.clone(),
@@ -1075,6 +1075,7 @@ impl AppState {
             mcp_agents: 0,
             mcp_http_status: crate::mcp_http::HttpStatus::Off,
             mcp_http_epoch: 0,
+            mcp_migrated_off: config.mcp.allow && !mcp_allow_after_migration(&config.mcp),
             dev_build: false,
             recheck: false,
             preset_scheduler: crate::preset_schedule::PresetScheduler::new(),
@@ -1140,7 +1141,8 @@ impl AppState {
         c.performance.eco = self.settings.eco;
         c.mcp.allow = self.settings.mcp_allow;
         c.mcp.control = self.settings.mcp_control;
-        c.mcp.http = self.settings.mcp_http;
+        // `http` now records that access was granted knowing it opens a port (ADR-0047).
+        c.mcp.http = self.settings.mcp_allow;
         c.mcp.http_port = self.settings.mcp_http_port;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
@@ -1713,6 +1715,16 @@ fn receive_alarm(
     }
 }
 
+/// Agent access as loaded. Before ADR-0047's addendum, access meant a same-user pipe and HTTP was a
+/// second switch; now access opens a loopback port. A config that allowed agents without HTTP
+/// never agreed to a port, so access starts off (once: the next save records `http = allow`).
+/// Agent access stays on only for a config that agreed to HTTP and has a port: a stdio-era file
+/// (`http = false`) or one without a port (`http_port = 0`) starts with access off, so the switch
+/// never shows on while nothing listens, and turning it on again picks a port.
+fn mcp_allow_after_migration(mcp: &camdeck_config::model::McpConfig) -> bool {
+    mcp.allow && mcp.http && mcp.http_port != 0
+}
+
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::AddCamera(cam) => {
@@ -2262,31 +2274,18 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SetMcpAllow(on) => {
             // Without agent access there is nothing to control, so control goes off with it.
             let control = state.settings.mcp_control && on;
-            let http = state.settings.mcp_http && on;
-            if state.settings.mcp_allow == on
-                && state.settings.mcp_control == control
-                && state.settings.mcp_http == http
-            {
+            if state.settings.mcp_allow == on && state.settings.mcp_control == control {
                 return Vec::new();
             }
             state.settings.mcp_allow = on;
             state.settings.mcp_control = control;
-            state.settings.mcp_http = http;
-            vec![Effect::SaveConfig]
-        }
-        Msg::SetMcpHttp(on) => {
-            let on = on && state.settings.mcp_allow;
-            if state.settings.mcp_http == on {
-                return Vec::new();
-            }
-            state.settings.mcp_http = on;
             if on && state.settings.mcp_http_port == 0 {
                 state.settings.mcp_http_port = crate::mcp_http::random_port(0);
             }
             vec![Effect::SaveConfig]
         }
         Msg::McpHttpNewPort => {
-            if !state.settings.mcp_http {
+            if !state.settings.mcp_allow {
                 return Vec::new();
             }
             state.settings.mcp_http_port =
@@ -2294,7 +2293,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::SaveConfig]
         }
         Msg::McpHttpRegenerate => {
-            if !state.settings.mcp_http {
+            if !state.settings.mcp_allow {
                 return Vec::new();
             }
             state.mcp_http_epoch += 1;
@@ -5051,6 +5050,175 @@ mod tests {
         assert!(!far.is_empty());
     }
 
+    fn near(a: std::time::SystemTime, b: std::time::SystemTime) -> bool {
+        let d = a.duration_since(b).unwrap_or_else(|e| e.duration());
+        d < std::time::Duration::from_secs(5)
+    }
+
+    #[test]
+    fn bridge_history_at_start_up_never_toasts_when_at_startup_is_nothing() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        st.settings.notifications.at_startup = camdeck_config::model::StartupNotify::Nothing;
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        // The bridge sends its history ~2 s after start, newest first.
+        for (id, age) in [("a", 2), ("b", 10), ("c", 20), ("d", 40)] {
+            let fx = update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, id, started - min * age)),
+            );
+            assert!(fx.is_empty(), "history {id} must not toast: {fx:?}");
+        }
+        assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+        // The centre keeps them, at their real time.
+        assert_eq!(st.notifications.alarms.len(), 4);
+        let a = &st.notifications.alarms[0];
+        assert_eq!(a.id.as_str(), "a");
+        assert!(near(a.at, started - min * 2), "{:?} vs {:?}", a.at, started);
+    }
+
+    #[test]
+    fn bridge_history_at_start_up_becomes_one_summary_when_at_startup_is_summary() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        let mut fxs = Vec::new();
+        for (id, age) in [("a", 2), ("b", 10), ("c", 20), ("d", 40)] {
+            fxs.push(update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, id, started - min * age)),
+            ));
+        }
+        assert!(
+            matches!(fxs[0].as_slice(), [Effect::StartupSummaryAfter(_)]),
+            "{fxs:?}"
+        );
+        assert!(fxs[1..].iter().all(Vec::is_empty), "{fxs:?}");
+        // Three are newer than the last-seen marker; the 40-minute-old one was seen.
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("3 ")),
+            "{fx:?}"
+        );
+    }
+
+    #[test]
+    fn a_live_bridge_alarm_still_toasts_and_is_filed_at_its_real_time() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        let min = std::time::Duration::from_secs(60);
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "old", started - min * 5)),
+        );
+        let now = std::time::SystemTime::now();
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&dev, "live", now)),
+        );
+        assert!(
+            matches!(fx.as_slice(), [Effect::FetchToastPicture { .. }]),
+            "{fx:?}"
+        );
+        let live = st
+            .notifications
+            .alarms
+            .iter()
+            .find(|a| a.id.as_str() == "live")
+            .unwrap();
+        assert!(near(live.at, now));
+    }
+
+    #[test]
+    fn a_slow_second_account_with_history_gets_its_own_summary() {
+        let fast = DeviceId::bridge("ezviz", "cam1");
+        let slow = DeviceId::bridge("imou", "cam2");
+        let mut st = state_with(&fast);
+        let min = std::time::Duration::from_secs(60);
+        // The second account's login took 10 minutes (captcha): start-up was 10 min ago.
+        st.started_at -= min * 10;
+        let started = st.started_at;
+        st.notifications.seen_before = Some(started - min * 30);
+        // The fast account's batch was summarised earlier; it has since closed.
+        st.notifications.history_since.insert(
+            fast.clone(),
+            std::time::SystemTime::now() - HISTORY_WINDOW - min,
+        );
+        // Now the slow account's history arrives.
+        let first = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&slow, "s1", started - min * 3)),
+        );
+        assert!(
+            matches!(first.as_slice(), [Effect::StartupSummaryAfter(_)]),
+            "{first:?}"
+        );
+        let second = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&slow, "s2", started - min * 8)),
+        );
+        assert!(second.is_empty(), "{second:?}");
+        // A replay from the fast account (closed batch) adds nothing and never toasts.
+        let replay = update(
+            &mut st,
+            Msg::AlarmReceived(startup_alarm(&fast, "f1", started - min * 4)),
+        );
+        assert!(replay.is_empty(), "{replay:?}");
+        let fx = update(&mut st, Msg::StartupSummaryDue);
+        assert!(
+            summary_count(&fx).is_some_and(|l| l.starts_with("2 ")),
+            "{fx:?}"
+        );
+    }
+
+    #[test]
+    fn local_detection_alarms_toast_live_during_the_start_up_batch_in_both_modes() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let lan = DeviceId::lan("cam-lan");
+        for mode in [
+            camdeck_config::model::StartupNotify::Summary,
+            camdeck_config::model::StartupNotify::Nothing,
+        ] {
+            let mut st = state_with(&dev);
+            st.settings.notifications.at_startup = mode;
+            let min = std::time::Duration::from_secs(60);
+            let started = st.started_at;
+            st.notifications.seen_before = Some(started - min * 30);
+            update(
+                &mut st,
+                Msg::AlarmReceived(startup_alarm(&dev, "h", started - min * 5)),
+            );
+            // Local detection on a LAN camera, stamped by the PC clock.
+            let now = std::time::SystemTime::now();
+            let mut local = startup_alarm(&lan, "lan-1", now);
+            local.has_picture = false;
+            let fx = update(&mut st, Msg::LocalAlarm(local, None));
+            assert!(
+                matches!(fx.as_slice(), [Effect::ShowToast { .. }]),
+                "{mode:?}: {fx:?}"
+            );
+            let filed = st
+                .notifications
+                .alarms
+                .iter()
+                .find(|a| a.id.as_str() == "lan-1")
+                .unwrap();
+            assert_eq!(filed.at, now);
+            let expect = usize::from(mode == camdeck_config::model::StartupNotify::Summary);
+            assert_eq!(
+                update(&mut st, Msg::StartupSummaryDue).len(),
+                expect,
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_summary_is_dropped_when_dnd_or_notifications_turn_on_or_off_before_it_is_due() {
         let dev = DeviceId::bridge("ezviz", "cam1");
@@ -6425,32 +6593,74 @@ mod tests {
     }
 
     #[test]
-    fn mcp_http_is_off_by_default_needs_allow_and_keeps_its_port() {
+    fn allowing_agents_chooses_a_port_once_and_keeps_it() {
         let mut st = state_with(&DeviceId::lan("a"));
-        assert!(!st.settings.mcp_http && st.settings.mcp_http_port == 0);
-        assert!(!st.to_config().mcp.http);
-        assert!(
-            update(&mut st, Msg::SetMcpHttp(true)).is_empty(),
-            "HTTP needs Allow first"
+        assert_eq!(
+            st.settings.mcp_http_port, 0,
+            "no port until agents are allowed"
         );
-        assert!(!st.settings.mcp_http);
-
-        update(&mut st, Msg::SetMcpAllow(true));
-        let fx = update(&mut st, Msg::SetMcpHttp(true));
+        let fx = update(&mut st, Msg::SetMcpAllow(true));
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         let port = st.settings.mcp_http_port;
         assert!(port >= 49152, "chosen once from the dynamic range: {port}");
-        assert!(update(&mut st, Msg::SetMcpHttp(true)).is_empty());
-
-        update(&mut st, Msg::SetMcpHttp(false));
-        update(&mut st, Msg::SetMcpHttp(true));
+        update(&mut st, Msg::SetMcpAllow(false));
+        update(&mut st, Msg::SetMcpAllow(true));
         assert_eq!(st.settings.mcp_http_port, port, "never changed silently");
 
         let cfg = st.to_config();
-        assert!(cfg.mcp.http && cfg.mcp.http_port == port);
+        assert!(cfg.mcp.allow && cfg.mcp.http && cfg.mcp.http_port == port);
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let again = AppState::new(&dir, &cfg, Layout::default());
-        assert!(again.settings.mcp_http && again.settings.mcp_http_port == port);
+        assert!(again.settings.mcp_allow && again.settings.mcp_http_port == port);
+        assert!(!again.mcp_migrated_off);
+    }
+
+    #[test]
+    fn an_old_config_that_allowed_agents_without_http_starts_with_access_off_once() {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut old = Config::default();
+        old.mcp.allow = true;
+        old.mcp.control = true;
+        old.mcp.http = false;
+        let st = AppState::new(&dir, &old, Layout::default());
+        assert!(
+            !st.settings.mcp_allow && !st.settings.mcp_control,
+            "no port by surprise"
+        );
+        assert!(st.mcp_migrated_off, "the user is told why");
+        let saved = st.to_config();
+        assert!(!saved.mcp.allow && !saved.mcp.http);
+        let next = AppState::new(&dir, &saved, Layout::default());
+        assert!(!next.mcp_migrated_off, "told once");
+
+        old.mcp.http = true;
+        old.mcp.http_port = 51_234;
+        let kept = AppState::new(&dir, &old, Layout::default());
+        assert!(kept.settings.mcp_allow && kept.settings.mcp_control);
+        assert!(!kept.mcp_migrated_off, "HTTP was already agreed to");
+    }
+
+    #[test]
+    fn a_config_that_allows_agents_without_a_port_counts_as_off() {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut odd = Config::default();
+        odd.mcp.allow = true;
+        odd.mcp.control = true;
+        odd.mcp.http = true;
+        odd.mcp.http_port = 0;
+        let mut st = AppState::new(&dir, &odd, Layout::default());
+        assert!(
+            !st.settings.mcp_allow && !st.settings.mcp_control,
+            "the switch never shows on while nothing listens"
+        );
+        assert!(st.mcp_migrated_off, "the user is told access is off");
+        let saved = st.to_config();
+        assert!(!saved.mcp.allow && !saved.mcp.control);
+        update(&mut st, Msg::SetMcpAllow(true));
+        assert!(
+            st.settings.mcp_http_port >= 49152,
+            "turning it on picks a port"
+        );
     }
 
     #[test]
@@ -6458,10 +6668,9 @@ mod tests {
         let mut st = state_with(&DeviceId::lan("a"));
         assert!(
             update(&mut st, Msg::McpHttpNewPort).is_empty(),
-            "HTTP is off"
+            "agents are not allowed"
         );
         update(&mut st, Msg::SetMcpAllow(true));
-        update(&mut st, Msg::SetMcpHttp(true));
         let old = st.settings.mcp_http_port;
         let fx = update(&mut st, Msg::McpHttpNewPort);
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
@@ -6469,26 +6678,13 @@ mod tests {
     }
 
     #[test]
-    fn regenerating_the_token_bumps_the_epoch_only_while_http_is_on() {
+    fn regenerating_the_token_bumps_the_epoch_only_while_agents_are_allowed() {
         let mut st = state_with(&DeviceId::lan("a"));
         update(&mut st, Msg::McpHttpRegenerate);
         assert_eq!(st.mcp_http_epoch, 0);
         update(&mut st, Msg::SetMcpAllow(true));
-        update(&mut st, Msg::SetMcpHttp(true));
         update(&mut st, Msg::McpHttpRegenerate);
         assert_eq!(st.mcp_http_epoch, 1);
-    }
-
-    #[test]
-    fn turning_agent_access_off_also_turns_http_off() {
-        let mut st = state_with(&DeviceId::lan("a"));
-        update(&mut st, Msg::SetMcpAllow(true));
-        update(&mut st, Msg::SetMcpHttp(true));
-        let fx = update(&mut st, Msg::SetMcpAllow(false));
-        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
-        assert!(!st.settings.mcp_http);
-        update(&mut st, Msg::SetMcpAllow(true));
-        assert!(!st.settings.mcp_http, "it does not come back by itself");
     }
 
     #[test]

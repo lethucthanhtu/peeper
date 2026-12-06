@@ -1,7 +1,7 @@
 # Smoke test for the Peeper MSI. It installs silently into a scratch folder, checks the result,
 # uninstalls, and checks that nothing is left behind except a data folder the test planted.
-#   - files: peeper.exe, the FFmpeg DLLs, bridges\ezviz, bridges\imou, models\yolox_nano.onnx,
-#     THIRD_PARTY_NOTICES.md
+#   - files: peeper.exe, peeper.mcpb (the Claude Desktop extension; peeper-mcp.exe must be absent),
+#     the FFmpeg DLLs, bridges\ezviz, bridges\imou, models\yolox_nano.onnx, THIRD_PARTY_NOTICES.md
 #   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
 #   - an "Apps & features" entry named Peeper with the right version, whose InstallLocation and
 #     HKCU\Software\Peeper\InstallFolder name the install folder
@@ -118,11 +118,13 @@ $code = Invoke-Msiexec @('/i', "`"$Msi`"", '/qn', '/norestart', "INSTALLFOLDER=`
 Check ($code -eq 0) "msiexec /i exit code 0 (got $code, log $log)"
 
 try {
-    foreach ($f in 'peeper.exe', 'peeper-mcp.exe', 'THIRD_PARTY_NOTICES.md', 'bridges\ezviz\bridge.toml',
+    foreach ($f in 'peeper.exe', 'peeper.mcpb', 'THIRD_PARTY_NOTICES.md', 'bridges\ezviz\bridge.toml',
         'bridges\ezviz\camdeck-bridge-ezviz.exe', 'bridges\ezviz\ezviz-cas.exe',
         'bridges\imou\bridge.toml', 'bridges\imou\camdeck-bridge-imou.exe', 'models\yolox_nano.onnx') {
         Check (Test-Path -LiteralPath (Join-Path $InstallDir $f) -PathType Leaf) "installed $f"
     }
+    # The MCP server runs inside peeper.exe now (ADR-0047); the helper program must not come back.
+    Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper-mcp.exe'))) 'peeper-mcp.exe is not installed'
     foreach ($prefix in 'avcodec-', 'avdevice-', 'avfilter-', 'avformat-', 'avutil-', 'swresample-', 'swscale-') {
         Check ([bool](Get-ChildItem -LiteralPath $InstallDir -Filter "$prefix*.dll" -File -ErrorAction SilentlyContinue)) "installed $prefix*.dll"
     }
@@ -171,6 +173,8 @@ try {
         Check ($after.Count -eq 1 -and $after[0].ProductCode -eq $NewCode) "$What replaced the old product ($($after.ProductCode -join ', '))"
         Check ($after.Count -eq 1 -and $after[0].DisplayVersion -eq $NewVersion) "$What installed version $NewVersion (got $($after.DisplayVersion -join ', '))"
         Check (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper.exe') -PathType Leaf) "$What kept the custom folder"
+        Check (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper.mcpb') -PathType Leaf) "$What installed peeper.mcpb"
+        Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'peeper-mcp.exe'))) "$What left no peeper-mcp.exe"
         if (-not $defaultExisted) {
             Check (-not (Test-Path -LiteralPath (Join-Path $defaultDir 'peeper.exe'))) "$What did not install into $defaultDir"
         }

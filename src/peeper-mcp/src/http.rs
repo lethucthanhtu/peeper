@@ -1,7 +1,7 @@
-//! The Streamable HTTP front door of `peeper-mcp --http` (ADR-0047).
+//! The Streamable HTTP front door of Peeper's in-process MCP server (ADR-0047).
 //!
-//! The same [`PeeperMcp`] that serves stdio answers here, over the same [`Link`] to Peeper's pipe,
-//! so the Allow and Control switches apply to HTTP callers exactly as to every other caller. This
+//! [`PeeperMcp`] answers here over a [`Link`] to Peeper's app side, so the Allow and Control
+//! switches apply to every HTTP caller. This
 //! module only adds the defences a TCP port needs, in this order, before rmcp sees a byte:
 //!
 //! 1. `Host` must be `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` (DNS rebinding): 403.
@@ -66,11 +66,6 @@ type Body = BoxBody<Bytes, Infallible>;
 
 /// Where fixed, value-free log lines go.
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
-
-/// A log that writes to stderr (stdout is free in HTTP mode, but stderr is Peeper's log feed).
-pub fn stderr_log() -> Log {
-    Arc::new(|line| eprintln!("peeper-mcp: {line}"))
-}
 
 /// Why a request was turned away. The words are the only thing ever logged about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

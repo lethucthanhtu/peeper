@@ -132,18 +132,21 @@ pub struct PerformanceConfig {
     pub eco: bool,
 }
 
-/// `[mcp]`: letting AI agents use Peeper through the `peeper-mcp` server (ADR-0038). Every switch is
-/// off by default and only the same Windows user can reach the pipe. The HTTP token is never here:
-/// it lives in the Credential Manager (ADR-0047).
+/// `[mcp]`: letting AI agents use Peeper over MCP (ADR-0038, ADR-0047). Peeper serves the tools
+/// itself over Streamable HTTP on `127.0.0.1:http_port`, with a bearer token. Every switch is off by
+/// default. The token is never here: it lives in the Credential Manager (ADR-0047).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpConfig {
-    /// Read-only tools: status, camera list, snapshots, recent alarms, update status.
+    /// Read-only tools: status, camera list, snapshots, recent alarms, update status. Also starts
+    /// the loopback HTTP server.
     pub allow: bool,
     /// Tools that change something (focus, layout, recording, Eco, detection, PTZ). They also need
     /// `allow`.
     pub control: bool,
-    /// Also serve the same tools over HTTP on `127.0.0.1:http_port` (ADR-0047). Needs `allow`.
+    /// Kept only for the one-time migration from the stdio helper (ADR-0047 addendum): Peeper
+    /// writes it equal to `allow`. A file with `allow = true` and `http = false` came from a stdio
+    /// user, whose access is switched off once instead of opening a port by surprise.
     pub http: bool,
     /// The HTTP port, chosen once at first enable from 49152-65535 and never changed silently.
     /// `0` means none has been chosen yet.

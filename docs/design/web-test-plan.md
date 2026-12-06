@@ -1,5 +1,7 @@
 # Web UI test plan
 
+> Superseded for MCP by ADR-0047: agents connect over the in-process HTTP server described in `docs/mcp.md`, not the web UI.
+
 Decided by ADR-0045; endpoints in `docs/design/web-api.md`. Backend and frontend tests are
 both mandatory. Each work package in `docs/design/web-workplan.md` lists the tests below that
 it must add. No test logs in to a real account, calls a vendor cloud, or moves a real camera.
@@ -217,7 +219,7 @@ Two new steps, added after the existing `nextest camdeck-mobile` step:
    ```
 
    The workspace step adds `--exclude peeper-web`. Test binaries for `peeper-web` join the
-   "build test binaries" step as a separate cargo call, like `peeper-mcp`.
+   "build test binaries" step as a separate cargo call, like each bridge crate.
 
 2. **`web`**: runs the frontend checks, or skips with a clear message when pnpm is absent:
 

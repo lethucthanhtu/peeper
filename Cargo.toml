@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.9"
+version = "0.5.10"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -44,6 +44,7 @@ camdeck-app = { path = "src/camdeck-app" }
 camdeck-bridge-testkit = { path = "src/camdeck-bridge-testkit" }
 camdeck-bridge-sdk = { path = "src/camdeck-bridge-sdk" }
 camdeck-mcp-proto = { path = "src/camdeck-mcp-proto" }
+peeper-mcp = { path = "src/peeper-mcp" }
 camdeck-bridge-ezviz = { path = "src/camdeck-bridge-ezviz" }
 camdeck-bridge-imou = { path = "src/camdeck-bridge-imou" }
 

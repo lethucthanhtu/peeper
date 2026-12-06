@@ -914,8 +914,8 @@ fn mcp_settings() -> SettingsState {
     mem
 }
 
-/// ADR-0047: the HTTP switch, the port, the masked token with Reveal/Hide and Regenerate, and the
-/// snippets, driven through the AccessKit tree in both languages. The token must not be on screen
+/// ADR-0047: the Allow switch that opens the listener, the port, the masked token with Reveal/Hide
+/// and Regenerate, and the snippets, driven through the AccessKit tree in both languages. The token must not be on screen
 /// (in any label) until Reveal, and must be gone again after Hide or Regenerate.
 #[allow(clippy::expect_used)] // a test helper: a failed setup should panic
 fn mcp_http_panel_flow(lang: Lang) {
@@ -923,8 +923,7 @@ fn mcp_http_panel_flow(lang: Lang) {
     i18n::set_lang(lang);
     let home = tempfile::tempdir().expect("tempdir");
     let data_dir = test_data_dir(home.path());
-    let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
-    state.settings.mcp_allow = true;
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
     let tokio_rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -968,7 +967,7 @@ fn mcp_http_panel_flow(lang: Lang) {
         );
     harness.run();
 
-    let switch_label = i18n::t(Key::SettingsMcpHttp);
+    let switch_label = i18n::t(Key::SettingsMcpAllow);
     assert_eq!(
         harness
             .get_by_role_and_label(Role::Switch, switch_label)
@@ -978,14 +977,14 @@ fn mcp_http_panel_flow(lang: Lang) {
     );
     assert!(
         harness.query_by_label(i18n::t(Key::McpHttpTitle)).is_none(),
-        "no HTTP panel while the switch is off"
+        "no connection panel while Allow is off"
     );
 
     harness
         .get_by_role_and_label(Role::Switch, switch_label)
         .click();
     harness.run();
-    assert!(harness.state().state.settings.mcp_http);
+    assert!(harness.state().state.settings.mcp_allow);
     let port = harness.state().state.settings.mcp_http_port;
     assert!(port >= 49152, "a port from the dynamic range: {port}");
 
@@ -997,7 +996,13 @@ fn mcp_http_panel_flow(lang: Lang) {
         "the address and each snippet name the URL"
     );
     let _ = harness.get_by_label_contains("claude mcp add --transport http peeper");
-    let _ = harness.get_by_label_contains("${PEEPER_MCP_TOKEN}");
+    // The Claude Code command and its JSON both read the variable.
+    assert!(
+        harness
+            .query_all_by_label_contains("${PEEPER_MCP_TOKEN}")
+            .count()
+            >= 2
+    );
     let _ = harness.get_by_label_contains("${env:PEEPER_MCP_TOKEN}");
     let _ = harness.get_by_label_contains("${input:peeper-token}");
     assert!(
@@ -1056,7 +1061,7 @@ fn mcp_http_panel_flow(lang: Lang) {
         .get_by_role_and_label(Role::Switch, switch_label)
         .click();
     harness.run();
-    assert!(!harness.state().state.settings.mcp_http);
+    assert!(!harness.state().state.settings.mcp_allow);
     assert!(harness.query_by_label(i18n::t(Key::McpHttpTitle)).is_none());
 }
 
@@ -1070,9 +1075,10 @@ fn mcp_http_panel_works_via_accesskit_in_vietnamese() {
     mcp_http_panel_flow(Lang::Vi);
 }
 
-/// The HTTP switch is inert until agent access is on.
+/// With Allow off there is no listener to connect to: no connection panel, no Claude Desktop block,
+/// and no separate HTTP switch.
 #[test]
-fn mcp_http_switch_needs_agent_access() {
+fn the_connection_panel_needs_agent_access() {
     let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
     let data_dir = test_data_dir(home.path());
@@ -1117,13 +1123,27 @@ fn mcp_http_switch_needs_agent_access() {
             initial,
         );
     harness.run();
-    harness
-        .get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpHttp))
-        .click();
-    harness.run();
-    assert!(!harness.state().state.settings.mcp_http);
+    assert!(harness.query_by_label(i18n::t(Key::McpHttpTitle)).is_none());
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::McpDesktopTitle))
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::McpDesktopInstall))
+            .is_none()
+    );
+    assert!(
+        harness.query_all_by_role(Role::Switch).all(|n| n
+            .accesskit_node()
+            .label()
+            .is_some_and(|l| !l.contains("HTTP"))),
+        "the listener follows Allow, so there is no HTTP switch"
+    );
     assert_eq!(harness.state().state.settings.mcp_http_port, 0);
 }
+
 /// What the Settings dialog needs that outlives a harness.
 struct Env {
     _home: tempfile::TempDir,
@@ -1877,6 +1897,354 @@ fn pick_list_rows_and_action_rows_are_both_menu_items() {
     }
 }
 
+// ---- w4-popups: embedded confirmations ----
+
+const CONFIRM_TITLE: &str = "Delete preset?";
+const OPENER: &str = "Open confirmation";
+const MAIN_OTHER: &str = "Main window button";
+const CONFIRM_BODY: &str = "Confirm in body";
+const CANCEL_FOOTER: &str = "Cancel in footer";
+
+/// A main window with an opener button and a second main-window button, and one modal embedded
+/// confirmation drawn through `modal::show_window` while `open` is set.
+struct EmbeddedHs {
+    popups: PopupManager,
+    open: bool,
+    /// Times the overlay body was drawn.
+    body_draws: u32,
+    main_clicks: u32,
+    confirm_clicks: u32,
+    /// The body asks for the focus on its own button on its first draw (like VerifyCode).
+    autofocus_body: bool,
+}
+
+/// The same frame order as the app: `begin_frame`, the main window, the dialog, `end_frame`
+/// (which returns the focus to the opener once the overlay is gone).
+fn embedded_confirmation() -> Harness<'static, EmbeddedHs> {
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    // One id for every frame: a fresh id each frame would reset the window each time.
+    let dialog_id = egui::Id::unique("camdeck.test.embedded_confirmation");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(640.0, 480.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, hs: &mut EmbeddedHs| {
+                let ctx = ui.ctx().clone();
+                hs.popups
+                    .begin_frame(&std::collections::BTreeMap::new(), false, false);
+                ui.horizontal(|ui| {
+                    if ui.button(OPENER).clicked() {
+                        hs.open = true;
+                    }
+                    if ui.button(MAIN_OTHER).clicked() {
+                        hs.main_clicks += 1;
+                    }
+                });
+                if hs.open {
+                    let spec =
+                        ModalSpec::new(dialog_id, "test_embedded_confirmation", CONFIRM_TITLE)
+                            .widths(340.0, 420.0)
+                            .default_size(400.0, 200.0)
+                            .embedded(true)
+                            .modal(true);
+                    let EmbeddedHs {
+                        popups,
+                        open,
+                        body_draws,
+                        confirm_clicks,
+                        autofocus_body,
+                        ..
+                    } = hs;
+                    let autofocus = *autofocus_body;
+                    let out = modal::show_window(
+                        &ctx,
+                        popups,
+                        spec,
+                        body_draws,
+                        |ui, draws| {
+                            *draws += 1;
+                            ui.label("This cannot be undone.");
+                            let confirm = ui.button(CONFIRM_BODY);
+                            if autofocus && *draws == 1 {
+                                confirm.request_focus();
+                            }
+                            confirm.clicked()
+                        },
+                        |ui, _draws, confirmed| (confirmed, ui.button(CANCEL_FOOTER).clicked()),
+                    );
+                    if let Some((confirmed, cancelled)) = out.value {
+                        if confirmed {
+                            *confirm_clicks += 1;
+                        }
+                        if cancelled {
+                            *open = false;
+                        }
+                    }
+                    if out.closed {
+                        *open = false;
+                    }
+                }
+                let _ = hs.popups.end_frame(&ctx);
+            },
+            EmbeddedHs {
+                popups,
+                open: false,
+                body_draws: 0,
+                main_clicks: 0,
+                confirm_clicks: 0,
+                autofocus_body: false,
+            },
+        );
+    harness.run();
+    harness
+}
+
+/// Clicks the opener the way a user does: Tab focus on it, then an activation by the screen reader.
+fn open_embedded_confirmation(harness: &mut Harness<'_, EmbeddedHs>) {
+    harness.get_by_role_and_label(Role::Button, OPENER).focus();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, OPENER)
+            .is_focused(),
+        "the opener holds the focus before the overlay opens"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, OPENER)
+        .click_accesskit();
+    harness.run();
+    assert!(harness.state().open, "the opener opened the confirmation");
+}
+
+/// The names of the buttons that hold the keyboard focus now (none, or one).
+fn focused_button_names(harness: &Harness<'_, EmbeddedHs>) -> Vec<String> {
+    harness
+        .get_all_by_role(Role::Button)
+        .filter(|n| n.is_focused())
+        .filter_map(|n| n.accesskit_node().label())
+        .collect()
+}
+
+/// A screen reader announces the overlay as a modal dialog named by its title, and only while
+/// it is open.
+#[test]
+fn embedded_confirmation_is_a_modal_dialog_named_by_its_title() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, CONFIRM_TITLE)
+            .is_none(),
+        "no dialog before the overlay opens"
+    );
+    open_embedded_confirmation(&mut harness);
+    let dialog = harness.get_by_role_and_label(Role::Dialog, CONFIRM_TITLE);
+    assert!(
+        dialog.accesskit_node().is_modal(),
+        "the dialog node is marked modal"
+    );
+    // The body and footer are inside the same overlay.
+    let _ = harness.get_by_role_and_label(Role::Button, CONFIRM_BODY);
+    let _ = harness.get_by_role_and_label(Role::Button, CANCEL_FOOTER);
+}
+
+/// While the overlay is open, Tab and Shift+Tab stay on its widgets, and the main-window buttons
+/// take no focus (the control: before the overlay opens, Tab does reach them).
+#[test]
+fn embedded_confirmation_traps_keyboard_focus_inside_the_overlay() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+
+    // Control: with no overlay, Tab moves from the opener to the other main-window button.
+    harness.get_by_role_and_label(Role::Button, OPENER).focus();
+    harness.run();
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(focused_button_names(&harness), vec![MAIN_OTHER.to_owned()]);
+
+    open_embedded_confirmation(&mut harness);
+    let overlay_buttons: Vec<String> = vec![
+        i18n::close_dialog().to_owned(),
+        CONFIRM_BODY.to_owned(),
+        CANCEL_FOOTER.to_owned(),
+    ];
+    let mut visited = std::collections::BTreeSet::new();
+    for step in 0..8 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused = focused_button_names(&harness);
+        visited.extend(focused.iter().cloned());
+        assert!(
+            !focused.iter().any(|n| n == OPENER || n == MAIN_OTHER),
+            "Tab step {step} moved the focus to a main-window button: {focused:?}"
+        );
+        assert!(
+            focused.iter().all(|n| overlay_buttons.contains(n)),
+            "Tab step {step} left the overlay: {focused:?}"
+        );
+    }
+    assert!(
+        visited.len() >= 2,
+        "Tab cycles through the overlay widgets, visited {visited:?}"
+    );
+    for step in 0..4 {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        harness.run();
+        let focused = focused_button_names(&harness);
+        assert!(
+            !focused.iter().any(|n| n == OPENER || n == MAIN_OTHER),
+            "Shift+Tab step {step} moved the focus to a main-window button: {focused:?}"
+        );
+    }
+
+    // Asking for the focus on a main-window button from outside does not work either.
+    harness
+        .get_by_role_and_label(Role::Button, MAIN_OTHER)
+        .focus();
+    harness.run();
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::Button, MAIN_OTHER)
+            .is_focused(),
+        "a main-window button took the focus under the modal overlay"
+    );
+}
+
+/// A mouse click on a main-window button under the overlay does nothing, while the overlay's own
+/// button still works.
+#[test]
+fn embedded_confirmation_blocks_clicks_on_the_main_window() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    let click_main_button = |h: &mut Harness<'_, EmbeddedHs>| {
+        let at = h
+            .get_by_role_and_label(Role::Button, MAIN_OTHER)
+            .rect()
+            .center();
+        h.hover_at(at);
+        h.run();
+        h.drag_at(at);
+        h.run();
+        h.drop_at(at);
+        h.run();
+    };
+    // Control: with no overlay the same mouse click reaches the button.
+    click_main_button(&mut harness);
+    assert_eq!(
+        harness.state().main_clicks,
+        1,
+        "the click reaches the button"
+    );
+
+    open_embedded_confirmation(&mut harness);
+    click_main_button(&mut harness);
+    assert_eq!(
+        harness.state().main_clicks,
+        1,
+        "the scrim took the click under the overlay"
+    );
+    assert!(harness.state().open, "the overlay stays open");
+
+    harness
+        .get_by_role_and_label(Role::Button, CONFIRM_BODY)
+        .click_accesskit();
+    harness.run();
+    assert_eq!(harness.state().confirm_clicks, 1, "the overlay still works");
+}
+
+/// Esc closes the overlay, and its body is no longer drawn.
+#[test]
+fn embedded_confirmation_closes_on_escape() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    open_embedded_confirmation(&mut harness);
+    assert!(harness.state().body_draws > 0, "the body was drawn");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!harness.state().open, "Esc closed the overlay");
+    let draws = harness.state().body_draws;
+    harness.run();
+    assert_eq!(harness.state().body_draws, draws, "the body is not drawn");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, CONFIRM_TITLE)
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, CONFIRM_BODY)
+            .is_none()
+    );
+}
+
+/// After the overlay closes (Esc, its Cancel button, or its close button) the focus is back on
+/// the button that opened it.
+#[test]
+fn embedded_confirmation_returns_focus_to_the_opener_on_close() {
+    let _restore = setup_english_dark();
+    type Closer = fn(&mut Harness<'_, EmbeddedHs>);
+    let closers: [(&str, Closer); 3] = [
+        ("Esc", |h| h.key_press(egui::Key::Escape)),
+        ("footer button", |h| {
+            h.get_by_role_and_label(Role::Button, CANCEL_FOOTER)
+                .click_accesskit()
+        }),
+        ("header close button", |h| {
+            h.get_by_role_and_label(Role::Button, i18n::close_dialog())
+                .click_accesskit()
+        }),
+    ];
+    for (name, close) in closers {
+        let mut harness = embedded_confirmation();
+        open_embedded_confirmation(&mut harness);
+        // Move the focus into the overlay first, so it is not still on the opener by chance.
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(
+            !harness
+                .get_by_role_and_label(Role::Button, OPENER)
+                .is_focused(),
+            "{name}: the focus left the opener while the overlay was open"
+        );
+
+        close(&mut harness);
+        harness.run();
+        assert!(!harness.state().open, "{name}: the overlay closed");
+        assert_eq!(
+            focused_button_names(&harness),
+            vec![OPENER.to_owned()],
+            "{name}: the focus returns to the opener"
+        );
+    }
+}
+
+/// A body that takes the focus on its first pass (like the verification-code field) is not
+/// mistaken for the opener: after the overlay closes, the focus is back on the real opener.
+#[test]
+fn embedded_confirmation_returns_focus_to_the_opener_when_the_body_autofocuses() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    harness.state_mut().autofocus_body = true;
+    open_embedded_confirmation(&mut harness);
+    assert_eq!(
+        focused_button_names(&harness),
+        vec![CONFIRM_BODY.to_owned()],
+        "the body took the focus on its first pass"
+    );
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!harness.state().open, "Esc closed the overlay");
+    assert_eq!(
+        focused_button_names(&harness),
+        vec![OPENER.to_owned()],
+        "the focus returns to the opener, not to the body's own button"
+    );
+}
+
 // ---- w4-settings: settings tabs ----
 
 /// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
@@ -1953,7 +2321,13 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     assert_eq!(harness.state().mem.section, SettingsSection::Mcp);
     let _ = harness.get_by_role_and_label(Role::Switch, allow);
     let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl));
-    let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpHttp));
+    assert!(
+        harness.query_all_by_role(Role::Switch).all(|n| n
+            .accesskit_node()
+            .label()
+            .is_some_and(|l| !l.contains("HTTP"))),
+        "no separate HTTP switch"
+    );
 
     harness
         .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAccounts))
@@ -2105,23 +2479,28 @@ fn copy_button_keeps_its_name_and_stays_idle_when_the_copy_fails() {
 }
 
 #[test]
-fn the_connect_panel_has_a_named_copy_button_for_the_program_and_each_setup() {
-    use camdeck_app::ui::mcp_connect::{self, Setup};
+fn the_connect_panel_has_a_named_copy_button_for_each_setup() {
+    use camdeck_app::ui::mcp_connect::{self, DesktopInstall};
 
     let _restore = setup_english_dark();
-    let setup = Setup::new(r"C:\Peeper\peeper-mcp.exe".to_owned(), None);
+    let desktop = DesktopInstall::new(
+        FakeOpener::new(false),
+        PathBuf::from("no-such-dir/peeper.mcpb"),
+    );
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(760.0, 900.0))
+        .with_size(egui::vec2(760.0, 1800.0))
         .allow_missing_glyphs()
         .with_context_setup(install_app_look)
-        .build_ui(move |ui| mcp_connect::panel(ui, &setup));
+        .build_ui(move |ui| mcp_connect::panel(ui, 50123, &desktop));
     harness.run();
-    // Each button names what it copies, so a screen reader can tell the four apart.
+    // Each button names what it copies, so a screen reader can tell the six apart.
     for caption in [
-        Key::SettingsMcpProgram,
-        Key::SettingsMcpClaudeCode,
-        Key::SettingsMcpClaudeDesktop,
-        Key::SettingsMcpGeneric,
+        Key::McpHttpClaudeCode,
+        Key::McpHttpClaudeCodeJson,
+        Key::McpCodex,
+        Key::McpHttpCursor,
+        Key::McpHttpVsCode,
+        Key::McpGemini,
     ] {
         let name = i18n::copy_what(i18n::t(caption));
         assert_eq!(
@@ -2317,6 +2696,255 @@ fn regenerate_question_is_translated() {
 
 fn button_has_focus_in(h: &Harness<'_, HttpPanelHs>, name: &str) -> bool {
     h.get_by_role_and_label(Role::Button, name).is_focused()
+}
+
+// ---- w4-mcp-beeper: Claude Desktop install button and the connect blocks ----
+
+/// An [`Opener`](camdeck_app::ui::mcp_connect::Opener) that records what it was asked to open and
+/// starts nothing. With `fail` set it answers with an error, as when no program is registered.
+struct FakeOpener {
+    opened: Mutex<Vec<PathBuf>>,
+    fail: bool,
+}
+
+impl FakeOpener {
+    fn new(fail: bool) -> Arc<Self> {
+        Arc::new(Self {
+            opened: Mutex::new(Vec::new()),
+            fail,
+        })
+    }
+
+    fn opened(&self) -> Vec<PathBuf> {
+        self.opened.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+}
+
+impl camdeck_app::ui::mcp_connect::Opener for FakeOpener {
+    fn open(&self, path: &Path) -> std::io::Result<()> {
+        if let Ok(mut v) = self.opened.lock() {
+            v.push(path.to_path_buf());
+        }
+        if self.fail {
+            Err(std::io::Error::other("no program for .mcpb"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct DesktopHs {
+    state: AppState,
+    mem: SettingsState,
+    toasts: camdeck_app::ui::toast::ToastHost,
+}
+
+impl DesktopHs {
+    fn toast_texts(&self) -> Vec<String> {
+        self.toasts
+            .queue()
+            .visible()
+            .map(|t| t.text.clone())
+            .collect()
+    }
+}
+
+/// Settings > MCP with agent access on and port 50123, `opener` as the program that opens files,
+/// and a `peeper.mcpb` next to the (temporary) exe folder when `with_file` is set.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn desktop_harness(opener: Arc<FakeOpener>, with_file: bool) -> Harness<'static, DesktopHs> {
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    state.settings.mcp_allow = true;
+    state.settings.mcp_http_port = 50123;
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    camdeck_app::mcp_http::ensure_token(store.as_ref()).expect("token");
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+    let exe_dir = home.path().join("app");
+    std::fs::create_dir_all(&exe_dir).expect("exe dir");
+    let mcpb = camdeck_app::ui::mcp_connect::mcpb_path(&exe_dir);
+    if with_file {
+        std::fs::write(&mcpb, b"PK").expect("write the extension");
+    }
+    let mut mem = mcp_settings();
+    mem.set_mcp_desktop(camdeck_app::ui::mcp_connect::DesktopInstall::new(
+        opener, mcpb,
+    ));
+    let initial = DesktopHs {
+        state,
+        mem,
+        toasts: camdeck_app::ui::toast::ToastHost::default(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 2400.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, hs: &mut DesktopHs| {
+                let _home = &home;
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+                let _ = hs.toasts.show(ui.ctx(), &[]);
+            },
+            initial,
+        );
+    harness.run();
+    harness
+}
+
+#[test]
+fn the_install_button_is_found_by_its_accessible_name() {
+    let _restore = setup_english_dark();
+    for lang in [Lang::En, Lang::Vi] {
+        i18n::set_lang(lang);
+        let h = desktop_harness(FakeOpener::new(false), true);
+        let _ = h.get_by_role_and_label(Role::Button, i18n::t(Key::McpDesktopInstall));
+        let _ = h.get_by_label(i18n::t(Key::McpDesktopTitle));
+        assert!(
+            h.query_by_label(i18n::t(Key::McpDesktopMissing)).is_none(),
+            "no missing-file note when the file is there"
+        );
+    }
+    i18n::set_lang(Lang::En);
+    assert_eq!(i18n::t(Key::McpDesktopInstall), "Install in Claude Desktop");
+}
+
+#[test]
+fn clicking_install_opens_the_extension_once() {
+    let _restore = setup_english_dark();
+    let opener = FakeOpener::new(false);
+    let mut h = desktop_harness(opener.clone(), true);
+    assert!(opener.opened().is_empty(), "nothing opens by itself");
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::McpDesktopInstall))
+        .click();
+    h.run();
+    let opened = opener.opened();
+    assert_eq!(opened.len(), 1, "one click opens the file once: {opened:?}");
+    assert!(
+        opened[0].ends_with("peeper.mcpb"),
+        "the extension file is opened: {:?}",
+        opened[0]
+    );
+    assert!(opened[0].is_file(), "the file that was opened exists");
+    assert!(
+        h.state().toast_texts().is_empty(),
+        "a good open shows no error"
+    );
+}
+
+#[test]
+fn the_steps_name_the_port_and_the_copy_token_button() {
+    let _restore = setup_english_dark();
+    let h = desktop_harness(FakeOpener::new(false), true);
+    let _ = h.get_by_label(i18n::t(Key::McpDesktopStep1));
+    let _ = h.get_by_label(&i18n::mcp_desktop_step2(50123));
+    // The step sends the user to the Copy token button, which is on the same page.
+    let _ = h.get_by_role_and_label(Role::Button, "Copy token");
+}
+
+#[test]
+fn a_missing_extension_shows_the_note_and_no_install_button() {
+    let _restore = setup_english_dark();
+    for lang in [Lang::En, Lang::Vi] {
+        i18n::set_lang(lang);
+        let opener = FakeOpener::new(false);
+        let h = desktop_harness(opener.clone(), false);
+        let _ = h.get_by_label(i18n::t(Key::McpDesktopTitle));
+        let _ = h.get_by_label(i18n::t(Key::McpDesktopMissing));
+        assert!(
+            h.query_by_role_and_label(Role::Button, i18n::t(Key::McpDesktopInstall))
+                .is_none(),
+            "no Install button without the file"
+        );
+        assert!(opener.opened().is_empty());
+    }
+}
+
+#[test]
+fn no_text_names_the_stdio_helper() {
+    let _restore = setup_english_dark();
+    for lang in [Lang::En, Lang::Vi] {
+        i18n::set_lang(lang);
+        for with_file in [true, false] {
+            let h = desktop_harness(FakeOpener::new(false), with_file);
+            for gone in ["peeper-mcp", "stdio", "pipe"] {
+                assert!(
+                    h.query_by_label_contains(gone).is_none(),
+                    "{gone:?} is on screen ({lang:?}, file: {with_file})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_http_blocks_come_before_claude_desktop() {
+    let _restore = setup_english_dark();
+    let h = desktop_harness(FakeOpener::new(false), true);
+    let top = |text: &str| h.get_by_label_contains(text).rect().top();
+    let claude_code = top("claude mcp add --transport http peeper");
+    let codex = top("codex mcp add peeper");
+    let cursor = top("${env:PEEPER_MCP_TOKEN}");
+    let gemini = top("httpUrl");
+    let desktop = h.get_by_label(i18n::t(Key::McpDesktopTitle)).rect().top();
+    let install = h
+        .get_by_role_and_label(Role::Button, i18n::t(Key::McpDesktopInstall))
+        .rect()
+        .top();
+    assert!(claude_code < codex, "Claude Code, then Codex");
+    assert!(codex < cursor, "then Cursor");
+    assert!(cursor < gemini, "then Gemini CLI");
+    assert!(
+        gemini < desktop,
+        "Claude Desktop comes after every HTTP block"
+    );
+    assert!(desktop < install, "its title is above its button");
+}
+
+#[test]
+fn the_generated_text_never_holds_the_token() {
+    let _restore = setup_english_dark();
+    let h = desktop_harness(FakeOpener::new(false), true);
+    assert!(
+        h.query_by_label_contains("pmcp_").is_none(),
+        "no token anywhere before Reveal, in any block"
+    );
+}
+
+#[test]
+fn a_failed_open_shows_an_error_toast() {
+    let _restore = setup_english_dark();
+    let opener = FakeOpener::new(true);
+    let mut h = desktop_harness(opener.clone(), true);
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::McpDesktopInstall))
+        .click();
+    h.step();
+    h.step();
+    assert_eq!(opener.opened().len(), 1);
+    assert_eq!(
+        h.state().toast_texts(),
+        vec![i18n::t(Key::McpDesktopOpenFailed).to_owned()],
+        "the user is told the file did not open"
+    );
 }
 
 // ---- w4-settings: storage folder picker ----

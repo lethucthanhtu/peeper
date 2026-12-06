@@ -1,5 +1,5 @@
-//! MCP protocol tests: a real rmcp client talks to `PeeperMcp` over in-memory stdio, and the server
-//! reaches a fake Peeper over an in-memory "pipe". No camera, pipe or network is involved.
+//! MCP protocol tests: a real rmcp client talks to `PeeperMcp` over an in-memory stream, and the
+//! server reaches a fake Peeper app side over another in-memory stream. No camera or network.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 
@@ -11,7 +11,7 @@ use camdeck_mcp_proto::{
     AlarmInfo, AlarmPicture, AppStatus, Call, CameraInfo, Duplex, ErrorCode, Failure,
     MAX_REQUEST_LINE, Reply, Request, Response, read_frame, write_frame,
 };
-use peeper_mcp::{Connector, Link, PeeperMcp, Peer, check_peer};
+use peeper_mcp::{Connector, Link, PeeperMcp};
 use rmcp::ServiceExt as _;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use tokio::io::BufReader;
@@ -624,59 +624,4 @@ async fn a_connection_idle_for_too_long_is_replaced_before_an_action_is_sent() {
         2,
         "a fresh link each time"
     );
-}
-
-struct FakePeer(std::io::Result<std::path::PathBuf>);
-
-impl Peer for FakePeer {
-    fn image_path(&self) -> std::io::Result<std::path::PathBuf> {
-        match &self.0 {
-            Ok(p) => Ok(p.clone()),
-            Err(e) => Err(std::io::Error::new(e.kind(), "x")),
-        }
-    }
-}
-
-#[test]
-fn only_the_peeper_exe_next_to_this_program_owns_the_pipe() {
-    let dir = std::env::temp_dir().join(format!("peeper-owner-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("peeper.exe");
-    std::fs::write(&exe, b"x").unwrap();
-    let ok = |p: std::path::PathBuf| check_peer(&FakePeer(Ok(p)), &exe);
-    assert!(ok(exe.clone()).is_ok());
-    let upper = std::path::PathBuf::from(exe.to_string_lossy().to_uppercase());
-    assert!(ok(upper).is_ok(), "case does not matter");
-    let dotted = dir.join(".").join("peeper.exe");
-    assert!(ok(dotted).is_ok(), "the same file spelled another way");
-    assert!(ok(dir.join("evil.exe")).is_err());
-    assert!(ok(std::path::PathBuf::from(r"C:\Users\Public\peeper.exe")).is_err());
-    let unreadable = check_peer(
-        &FakePeer(Err(std::io::Error::from(
-            std::io::ErrorKind::PermissionDenied,
-        ))),
-        &exe,
-    );
-    assert!(
-        unreadable.is_err(),
-        "an owner that cannot be read is not trusted"
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[tokio::test]
-async fn a_pipe_owned_by_another_program_is_refused_with_a_clear_message() {
-    let connector: Connector = Arc::new(|| {
-        Box::pin(async {
-            check_peer(
-                &FakePeer(Ok(r"C:\Temp\other.exe".into())),
-                std::path::Path::new(r"C:\Peeper\peeper.exe"),
-            )?;
-            Err(std::io::Error::other("unreachable"))
-        })
-    });
-    let link = Link::new(connector, "test");
-    let e = link.call(Call::AppStatus).await.unwrap_err();
-    assert_eq!(e.code, ErrorCode::Unavailable);
-    assert!(e.message.contains("not the peeper.exe"), "{}", e.message);
 }

@@ -28,21 +28,40 @@ onto another monitor.
     (`[popups.<kind>]`) across restarts.
   - Saved coordinates are validated against minimum sizes and reasonable virtual-desktop bounds so
     an unplugged monitor never hides a popup off-screen.
-- **Z-order & modality**:
-  - A floating popup is raised above other windows once, when it opens
-    (`WindowLevel::AlwaysOnTop` on its first frame, without taking focus), and is then an ordinary
-    window (`WindowLevel::Normal`), so it never stays over the main window or the application the
-    user switches to. **Settings** -> **Appearance** -> **Keep popups on top of other windows**
-    (`[ui] popups_on_top`, off by default) keeps every popup at `AlwaysOnTop` (ADR-0026).
-  - Modal dialogs cover the main window with a translucent scrim (`scrim_modal`) that blocks main
-    window interaction without pausing live video; clicking the scrim focuses the modal window.
-  - Non-modal floating panels (Notification Centre) leave the main window interactive.
-  - The Alarm Picture Viewer is a resizable lightbox that fits the window. It opens from the picture
-    in a Notification Centre card (a keyboard-focusable button: `Tab` to it, `Enter` to open;
-    clicking elsewhere on the card still opens playback at that event). It closes on `Esc`, on the
-    close button, or on a click outside it (`ModalSpec::dismiss_on_outside_click`: the main-window
-    scrim click in native mode, a click outside the window in the embedded fallback). Other modals
-    keep ignoring outside clicks so a stray click never discards a form.
+- **Z-order & modality** (ADR-0048; the rule is "every popup can be Alt+Tabbed"):
+  - **Owned windows.** Every native popup (Settings, About, Update, Add camera, Import, Bridges,
+    Clip export, Device sheet, Detection area, Notification Centre, picture lightbox) is an
+    **owned window of the main window** (`GWLP_HWNDPARENT`), set by
+    `src/camdeck-app/src/popup_owner.rs`. `WS_EX_APPWINDOW` is cleared on the popup and kept
+    cleared by a `WM_STYLECHANGING` subclass, because winit rewrites extended styles on later
+    changes. Effects:
+    - Alt+Tab and the taskbar show **one** Peeper entry, not one per popup.
+    - A popup is always above the main window, but not above other apps: Alt+Tab to another app
+      and the popup goes behind it. Alt+Tab or the taskbar button brings the main window and its
+      popups back together; the last active popup takes focus.
+    - Minimizing the main window hides its popups, and closing it destroys them.
+  - **Not topmost.** A popup uses `WindowLevel::Normal`. There is no raise on arrival.
+    **Settings** -> **Appearance** -> **Keep popups on top of other windows** (`[ui] popups_on_top`,
+    off by default) is the explicit opt-in: popups are owned and `AlwaysOnTop`, so they stay above
+    other apps even when you switch away. Alt+Tab still lists Peeper once.
+  - **In-app confirmations (modal).** Verify code, Save preset, Rename preset and Camera group
+    are embedded overlays (`ModalSpec::embedded(true)`), not OS windows. They draw
+    inside the main window over a dimmed scrim (`scrim_modal`), block the main window, trap focus,
+    close on `Esc` and return focus to the control that opened them (recorded before the body is
+    drawn, since some bodies take the focus on their first frame). Each has an accessible name.
+    They never appear in Alt+Tab or the taskbar. Live video keeps playing behind the scrim.
+  - **Non-modal windows.** Settings, About, Update, Add camera, Import, Bridges, Clip export,
+    Device sheet, Detection area, Preset schedule and the Notification Centre have **no scrim**; the main window
+    stays interactive while they are open (`ModalSpec` defaults to `modal: false`). Only one dialog
+    is open at a time.
+  - The Alarm Picture Viewer is the only native popup that stays modal: it keeps the main-window
+    scrim, and a click on the scrim focuses the viewer. It is a resizable lightbox that fits the
+    window. It opens from the picture in a Notification Centre card (a keyboard-focusable button:
+    `Tab` to it, `Enter` to open; clicking elsewhere on the card still opens playback at that
+    event). It closes on `Esc`, on the close button, or on a click outside it
+    (`ModalSpec::dismiss_on_outside_click`: the main-window scrim click in native mode, a click
+    outside the window in the embedded fallback). Other modals keep ignoring outside clicks so a
+    stray click never discards a form.
   - `Esc` closes the active popup (when no inner combo/menu is open); `Enter` triggers the primary
     action; clicking the OS close button or closing the main window closes popups cleanly.
 - **Fallback**: when multi-viewport is unavailable (`ctx.embed_viewports()`, headless tests, or a

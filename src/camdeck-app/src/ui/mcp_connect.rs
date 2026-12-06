@@ -1,13 +1,17 @@
 //! UI: how to connect an AI app to Peeper (MCP).
 //!
-//! Shown under the MCP switches in Settings > Advanced while agent access is on. It names the
-//! exact `peeper-mcp` program next to `peeper.exe` and gives a ready-to-paste setup for Claude
-//! Code, Claude Desktop and any other MCP client that starts a stdio server, each with a Copy
-//! button. The text of each setup is built by [`Setup`], a pure value, so it is unit-tested
-//! without a window. The snippets are configuration for other programs, so they stay in English
+//! Shown under the MCP switches in Settings > MCP while agent access is on. [`http_panel`] shows
+//! the loopback address, its port and the token; [`panel`] gives a ready-to-paste setup for Claude
+//! Code, Codex, Cursor, VS Code and Gemini CLI, each with a Copy button, and an Install button for
+//! Claude Desktop that opens the `peeper.mcpb` extension next to `peeper.exe`. The text of each
+//! setup is built by [`HttpSetup`], a pure value, so it is unit-tested without a window. None of
+//! the setups holds the token: they read it from an environment variable, ask for it or show a
+//! placeholder. The snippets are configuration for other programs, so they stay in English
 //! whatever the app language is; only the captions go through [`crate::i18n`].
 
-use std::ffi::OsString;
+use std::fmt;
+use std::io;
+use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,6 +19,9 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::json;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, PCWSTR};
 
 use camdeck_core::secret::SecretStore;
 
@@ -26,131 +33,174 @@ use crate::state::Msg;
 
 /// The name MCP clients list the server under.
 const SERVER_NAME: &str = "peeper";
-/// The environment variable that points both Peeper and `peeper-mcp` at a data folder.
-const HOME_VAR: &str = "CAMDECK_HOME";
+/// The Claude Desktop extension, installed next to `peeper.exe`.
+const MCPB_FILE: &str = "peeper.mcpb";
 
-/// The path of `peeper-mcp` for Peeper running from `exe_dir`: it is installed next to
-/// `peeper.exe`. A `\\?\` prefix is dropped, as clients and people do not expect it; a
-/// `\\?\UNC\server\share` path becomes `\\server\share`, not a path with a lost drive.
-pub fn server_path(exe_dir: &Path) -> String {
-    let path = exe_dir.join(format!("peeper-mcp{}", std::env::consts::EXE_SUFFIX));
-    let shown = path.to_string_lossy().into_owned();
-    if let Some(unc) = shown.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{unc}");
-    }
-    shown
-        .strip_prefix(r"\\?\")
-        .map(str::to_owned)
-        .unwrap_or(shown)
+/// Opens a file with the program Windows has registered for it. A seam, so tests do not start a
+/// real program.
+pub trait Opener: Send + Sync {
+    /// Opens `path`, or says why it could not be opened.
+    fn open(&self, path: &Path) -> io::Result<()>;
 }
 
-/// Everything a client needs to start the server: the program and, when Peeper was started
-/// with `CAMDECK_HOME`, the same variable (the AI app does not inherit Peeper's environment, and
-/// the pipe name depends on the data folder).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Setup {
-    command: String,
-    home: Option<String>,
+/// [`Opener`] over `ShellExecuteW` with the "open" verb.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShellOpener;
+
+impl Opener for ShellOpener {
+    #[allow(unsafe_code)] // one FFI call; see the SAFETY note.
+    fn open(&self, path: &Path) -> io::Result<()> {
+        // ShellExecute reads a NUL-terminated string; a path with an inner NUL cannot be one.
+        if path.as_os_str().encode_wide().any(|unit| unit == 0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the path holds a NUL character",
+            ));
+        }
+        let file = HSTRING::from(path.as_os_str());
+        // SAFETY: `file` and the verb are NUL-terminated UTF-16 strings that live for the whole
+        // call; the parent window, parameters and directory are null, which the function allows.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                &HSTRING::from("open"),
+                &file,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // A value above 32 is success; anything else is an error code (SE_ERR_*, ERROR_*).
+        let code = result.0 as isize;
+        if code > 32 {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("ShellExecute failed ({code})")))
+        }
+    }
 }
 
-impl Setup {
-    pub fn new(command: String, home: Option<OsString>) -> Self {
-        let home = home
-            .map(|h| h.to_string_lossy().into_owned())
-            .filter(|h| !h.is_empty());
-        Self { command, home }
-    }
+/// The Claude Desktop install: the extension file and the program that opens it. Both are
+/// injectable; tests give a fake opener and a file in a temporary folder.
+#[derive(Clone)]
+pub struct DesktopInstall {
+    opener: Arc<dyn Opener>,
+    mcpb: PathBuf,
+}
 
-    /// The setup for the Peeper that is running now.
-    pub fn current() -> Self {
+impl Default for DesktopInstall {
+    /// The real opener and the extension next to the running `peeper.exe`.
+    fn default() -> Self {
         let dir = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from("."));
-        Self::new(server_path(&dir), std::env::var_os(HOME_VAR))
+        Self::new(Arc::new(ShellOpener), mcpb_path(&dir))
+    }
+}
+
+impl fmt::Debug for DesktopInstall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopInstall")
+            .field("mcpb", &self.mcpb)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DesktopInstall {
+    pub fn new(opener: Arc<dyn Opener>, mcpb: PathBuf) -> Self {
+        Self { opener, mcpb }
     }
 
-    /// The program path, as shown on its own line.
-    pub fn command(&self) -> &str {
-        &self.command
+    /// Where the extension should be.
+    pub fn mcpb(&self) -> &Path {
+        &self.mcpb
     }
 
-    /// The `claude mcp add` command for Claude Code (PowerShell or cmd). Everything after `--`
-    /// is the server command, so the quoted path stays one argument.
-    pub fn claude_code(&self) -> String {
-        let env = self
-            .home
-            .as_ref()
-            // A backslash right before the closing quote would escape it.
-            .map(|h| format!(" --env \"{HOME_VAR}={}\"", h.trim_end_matches('\\')))
-            .unwrap_or_default();
-        format!("claude mcp add {SERVER_NAME}{env} -- \"{}\"", self.command)
-    }
-
-    /// The `mcpServers` block for `claude_desktop_config.json` (also Cursor's `mcp.json`).
-    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
-    pub fn claude_desktop(&self) -> String {
-        let mut server = json!({ "command": self.command });
-        if let Some(home) = &self.home {
-            server["env"] = json!({ HOME_VAR: home });
+    /// The Claude Desktop part: an Install button and the two steps, or a note when this build
+    /// has no extension file.
+    fn show(&self, ui: &mut egui::Ui, port: u16) {
+        let p = theme::palette();
+        ui.add_space(space::MD);
+        ui.label(
+            RichText::new(i18n::t(Key::McpDesktopTitle))
+                .font(theme::font(text::BODY_SM))
+                .color(p.text_muted),
+        );
+        ui.add_space(space::XS);
+        if !self.present(ui.ctx()) {
+            ui.label(
+                RichText::new(i18n::t(Key::McpDesktopMissing))
+                    .font(theme::font(text::CAPTION))
+                    .color(p.text_muted),
+            );
+            return;
         }
-        let doc = json!({ "mcpServers": { SERVER_NAME: server } });
-        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
-    }
-
-    /// The same facts as plain lines, for a client with its own form.
-    pub fn generic(&self) -> String {
-        let mut lines = vec![
-            "transport: stdio".to_owned(),
-            format!("command: {}", self.command),
-            "args: (none)".to_owned(),
-        ];
-        if let Some(home) = &self.home {
-            lines.push(format!("env: {HOME_VAR}={home}"));
+        let install = theme::add_button(
+            ui,
+            theme::ButtonKind::Primary,
+            i18n::t(Key::McpDesktopInstall),
+            true,
+        );
+        if install.clicked()
+            && let Err(err) = self.opener.open(&self.mcpb)
+        {
+            tracing::warn!(error = %err, "could not open the Claude Desktop extension");
+            super::toast::notify(
+                ui.ctx(),
+                super::toast::ToastKind::Error,
+                i18n::t(Key::McpDesktopOpenFailed),
+            );
         }
-        lines.join("\n")
+        ui.add_space(space::XS);
+        for step in [
+            i18n::t(Key::McpDesktopStep1).to_owned(),
+            i18n::mcp_desktop_step2(port),
+        ] {
+            ui.label(
+                RichText::new(step)
+                    .font(theme::font(text::CAPTION))
+                    .color(p.text_muted),
+            );
+        }
     }
-}
 
-/// One caption, a code block and a Copy button.
-fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
-    block_as(ui, index, caption, body, || {
-        Some(Copied::Plain(body.to_owned()))
-    });
-}
-
-/// What a Copy button puts on the clipboard.
-enum Copied {
-    /// Setup text that holds no secret.
-    Plain(String),
-    /// Text that holds the token: kept out of the clipboard history and cleared after a while.
-    Secret(SecretString),
-}
-
-/// Copies `copied`. A secret goes through [`mcp_clipboard`], which clears it again later; when
-/// the system clipboard cannot be used it falls back to egui, without the clearing.
-fn copy(ctx: &egui::Context, copied: Copied) {
-    match copied {
-        Copied::Plain(text) => ctx.copy_text(text),
-        Copied::Secret(secret) => {
-            if mcp_clipboard::put_secret(&secret) {
-                mcp_clipboard::clear_later(secret);
-            } else {
-                ctx.copy_text(secret.expose_secret().to_owned());
+    /// Whether the extension file exists. The disk is asked at most every [`PRESENT_EVERY`], not
+    /// on every frame.
+    fn present(&self, ctx: &egui::Context) -> bool {
+        let id = egui::Id::unique(("camdeck.settings.mcp.mcpb.present", &self.mcpb));
+        let now = Instant::now();
+        let cached: Option<(Instant, bool)> = ctx.data(|d| d.get_temp(id));
+        match cached {
+            Some((at, present)) if now.saturating_duration_since(at) < PRESENT_EVERY => present,
+            _ => {
+                let present = self.mcpb.is_file();
+                ctx.data_mut(|d| d.insert_temp(id, (now, present)));
+                present
             }
         }
     }
 }
 
-/// Like [`block`], but the Copy button copies what `copy` returns (read only on the click), so
-/// the block can show a placeholder where the copy holds a secret.
-fn block_as(
-    ui: &mut egui::Ui,
-    index: usize,
-    caption: &str,
-    body: &str,
-    copied: impl FnOnce() -> Option<Copied>,
-) {
+/// How often the extension file is looked for again while the panel is on screen.
+const PRESENT_EVERY: Duration = Duration::from_secs(2);
+
+/// The extension file for Peeper running from `exe_dir`. A `\\?\` prefix is dropped (a
+/// `\\?\UNC\server\share` path becomes `\\server\share`): the shell does not always take it.
+pub fn mcpb_path(exe_dir: &Path) -> PathBuf {
+    let path = exe_dir.join(MCPB_FILE);
+    let shown = path.to_string_lossy();
+    if let Some(unc) = shown.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    match shown.strip_prefix(r"\\?\") {
+        Some(plain) => PathBuf::from(plain),
+        None => path,
+    }
+}
+
+/// One caption, a code block and a Copy button.
+fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
     let p = theme::palette();
     ui.add_space(space::SM);
     ui.label(
@@ -180,33 +230,47 @@ fn block_as(
     let ctx = ui.ctx().clone();
     // Name the button after its caption so a screen reader can tell the blocks apart.
     let name = i18n::copy_what(caption);
-    super::copy_button::show(ui, ("block", index), Some(&name), || match copied() {
-        Some(what) => {
-            copy(&ctx, what);
-            // The icon changes too, but a toast reaches a screen reader and shows after the
-            // pointer has left the button.
-            super::toast::notify(
-                &ctx,
-                super::toast::ToastKind::Success,
-                i18n::t(Key::SettingsMcpCopied),
-            );
-            true
-        }
-        None => {
-            super::toast::notify(
-                &ctx,
-                super::toast::ToastKind::Error,
-                i18n::t(Key::McpHttpStatusNoToken),
-            );
-            false
-        }
+    super::copy_button::show(ui, ("block", index), Some(&name), || {
+        copy(&ctx, Copied::Plain(body.to_owned()));
+        // The icon changes too, but a toast reaches a screen reader and shows after the
+        // pointer has left the button.
+        super::toast::notify(
+            &ctx,
+            super::toast::ToastKind::Success,
+            i18n::t(Key::SettingsMcpCopied),
+        );
+        true
     });
 }
 
-/// The connect help: the program path and one setup per kind of client.
-pub fn panel(ui: &mut egui::Ui, setup: &Setup) {
+/// What a Copy button puts on the clipboard.
+enum Copied {
+    /// Setup text that holds no secret.
+    Plain(String),
+    /// Text that holds the token: kept out of the clipboard history and cleared after a while.
+    Secret(SecretString),
+}
+
+/// Copies `copied`. A secret goes through [`mcp_clipboard`], which clears it again later; when
+/// the system clipboard cannot be used it falls back to egui, without the clearing.
+fn copy(ctx: &egui::Context, copied: Copied) {
+    match copied {
+        Copied::Plain(text) => ctx.copy_text(text),
+        Copied::Secret(secret) => {
+            if mcp_clipboard::put_secret(&secret) {
+                mcp_clipboard::clear_later(secret);
+            } else {
+                ctx.copy_text(secret.expose_secret().to_owned());
+            }
+        }
+    }
+}
+
+/// The connect help: one setup per kind of client, HTTP clients first, Claude Desktop last.
+pub fn panel(ui: &mut egui::Ui, port: u16, desktop: &DesktopInstall) {
     let p = theme::palette();
-    ui.add_space(space::SM);
+    let setup = HttpSetup::new(port);
+    ui.add_space(space::MD);
     ui.label(
         RichText::new(i18n::t(Key::SettingsMcpConnectTitle))
             .font(theme::font(text::BODY))
@@ -217,20 +281,18 @@ pub fn panel(ui: &mut egui::Ui, setup: &Setup) {
             .font(theme::font(text::CAPTION))
             .color(p.text_muted),
     );
-    block(ui, 0, i18n::t(Key::SettingsMcpProgram), setup.command());
+    block(ui, 0, i18n::t(Key::McpHttpClaudeCode), &setup.claude_code());
     block(
         ui,
         1,
-        i18n::t(Key::SettingsMcpClaudeCode),
-        &setup.claude_code(),
+        i18n::t(Key::McpHttpClaudeCodeJson),
+        &setup.claude_code_json(),
     );
-    block(
-        ui,
-        2,
-        i18n::t(Key::SettingsMcpClaudeDesktop),
-        &setup.claude_desktop(),
-    );
-    block(ui, 3, i18n::t(Key::SettingsMcpGeneric), &setup.generic());
+    block(ui, 2, i18n::t(Key::McpCodex), &setup.codex());
+    block(ui, 3, i18n::t(Key::McpHttpCursor), &setup.cursor());
+    block(ui, 4, i18n::t(Key::McpHttpVsCode), &setup.vscode());
+    block(ui, 5, i18n::t(Key::McpGemini), &setup.gemini());
+    desktop.show(ui, port);
     ui.add_space(space::SM);
 }
 
@@ -241,14 +303,14 @@ pub struct HttpView<'a> {
     pub store: &'a Arc<dyn SecretStore>,
 }
 
-/// The shown stand-in for the token in snippets that are copied with the real one.
+/// The stand-in for the token in a snippet that has no way to read a variable.
 const TOKEN_PLACEHOLDER: &str = "<token>";
 /// The environment variable the `${...}` snippets read the token from.
 const TOKEN_ENV: &str = "PEEPER_MCP_TOKEN";
 
 /// The setups for clients that connect to the loopback HTTP address. None of them holds the
-/// token: they show a placeholder or a variable, and only the Claude Code command is copied with
-/// the real token (see [`HttpSetup::claude_code`]).
+/// token: they read it from an environment variable, ask for it, or show a placeholder to
+/// replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HttpSetup {
     port: u16,
@@ -264,12 +326,32 @@ impl HttpSetup {
         format!("http://127.0.0.1:{}/mcp", self.port)
     }
 
-    /// The `claude mcp add` command; `token` is the text after `Bearer `.
-    pub fn claude_code(&self, token: &str) -> String {
+    /// The `claude mcp add` command. The header is in single quotes so PowerShell and bash keep
+    /// `${PEEPER_MCP_TOKEN}` as it is, and Claude Code reads the variable when it connects.
+    pub fn claude_code(&self) -> String {
         format!(
-            "claude mcp add --transport http {SERVER_NAME} {} --header \"Authorization: Bearer {token}\"",
+            "claude mcp add --transport http {SERVER_NAME} {} --header 'Authorization: Bearer ${{{TOKEN_ENV}}}'",
             self.url()
         )
+    }
+
+    /// The `codex mcp add` command; Codex reads the bearer token from the variable.
+    pub fn codex(&self) -> String {
+        format!(
+            "codex mcp add {SERVER_NAME} --url {} --bearer-token-env-var {TOKEN_ENV}",
+            self.url()
+        )
+    }
+
+    /// Gemini CLI's `settings.json`. Its documentation does not promise variables in headers, so
+    /// the token is a placeholder to replace.
+    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
+    pub fn gemini(&self) -> String {
+        let doc = json!({ "mcpServers": { SERVER_NAME: {
+            "httpUrl": self.url(),
+            "headers": { "Authorization": format!("Bearer {TOKEN_PLACEHOLDER}") },
+        } } });
+        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
     }
 
     /// Claude Code's `.mcp.json`, reading the token from the environment.
@@ -498,15 +580,15 @@ pub fn sweep_revealed(ctx: &egui::Context) {
 fn status_key(status: HttpStatus) -> Option<Key> {
     match status {
         HttpStatus::Off => None,
-        HttpStatus::Starting => Some(Key::McpHttpStatusStarting),
         HttpStatus::Running => Some(Key::McpHttpStatusRunning),
         HttpStatus::PortBusy => Some(Key::McpHttpStatusPortBusy),
         HttpStatus::Failed => Some(Key::McpHttpStatusFailed),
         HttpStatus::NoToken => Some(Key::McpHttpStatusNoToken),
+        HttpStatus::Broken => Some(Key::McpHttpStatusBroken),
     }
 }
 
-/// The HTTP part of the connect help: status, port, address, the token row and the snippets.
+/// The connection details: status, port, address and the token row.
 /// The token is read from the Credential Manager only when the user asks (Reveal or a Copy
 /// button), and a revealed token is forgotten again on Hide or Regenerate.
 pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
@@ -521,7 +603,10 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
     );
     if let Some(key) = status_key(view.status) {
         let color = match view.status {
-            HttpStatus::PortBusy | HttpStatus::Failed | HttpStatus::NoToken => p.danger,
+            HttpStatus::PortBusy
+            | HttpStatus::Failed
+            | HttpStatus::NoToken
+            | HttpStatus::Broken => p.danger,
             _ => p.text_muted,
         };
         ui.label(
@@ -550,7 +635,7 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
             msgs.push(Msg::McpHttpNewPort);
         }
     });
-    block(ui, 4, i18n::t(Key::McpHttpUrl), &setup.url());
+    block(ui, 6, i18n::t(Key::McpHttpUrl), &setup.url());
     token_row(ui, view, &mut msgs);
     ui.add_space(space::XS);
     ui.label(
@@ -558,27 +643,6 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
             .font(theme::font(text::CAPTION))
             .color(p.text_muted),
     );
-    let store = view.store;
-    block_as(
-        ui,
-        5,
-        i18n::t(Key::McpHttpClaudeCode),
-        &setup.claude_code(TOKEN_PLACEHOLDER),
-        || {
-            let token = mcp_http::stored_token(store.as_ref()).ok()?;
-            Some(Copied::Secret(SecretString::from(
-                setup.claude_code(token.expose_secret()),
-            )))
-        },
-    );
-    block(
-        ui,
-        6,
-        i18n::t(Key::McpHttpClaudeCodeJson),
-        &setup.claude_code_json(),
-    );
-    block(ui, 7, i18n::t(Key::McpHttpVsCode), &setup.vscode());
-    block(ui, 8, i18n::t(Key::McpHttpCursor), &setup.cursor());
     ui.add_space(space::SM);
     msgs
 }
@@ -682,8 +746,6 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
 mod tests {
     use super::*;
 
-    const EXE: &str = r"C:\Program Files\Peeper\peeper-mcp.exe";
-
     #[test]
     fn a_revealed_token_expires_after_the_reveal_time() {
         let start = Instant::now();
@@ -717,7 +779,7 @@ mod tests {
     fn a_revealed_token_is_gone_when_either_clock_runs_out() {
         let start = Instant::now();
         let shown = Revealed {
-            token: SecretString::from("pmcp_fake".to_owned()),
+            token: SecretString::from("pmcp_test_not_a_real_token".to_owned()),
             since: start,
             seen: start,
         };
@@ -743,7 +805,7 @@ mod tests {
                 d.insert_temp(
                     revealed_id(),
                     Revealed {
-                        token: SecretString::from("pmcp_fake".to_owned()),
+                        token: SecretString::from("pmcp_test_not_a_real_token".to_owned()),
                         since,
                         seen,
                     },
@@ -781,117 +843,17 @@ mod tests {
         );
     }
 
-    fn setup(home: Option<&str>) -> Setup {
-        Setup::new(EXE.to_owned(), home.map(OsString::from))
-    }
-
-    #[test]
-    fn the_server_is_named_next_to_peeper() {
-        let path = server_path(Path::new("peeper-dir"));
-        assert!(
-            path.ends_with(&format!("peeper-mcp{}", std::env::consts::EXE_SUFFIX)),
-            "{path}"
-        );
-        assert!(path.starts_with("peeper-dir"), "{path}");
-    }
-
-    #[test]
-    fn a_verbatim_prefix_is_not_shown() {
-        let path = server_path(Path::new(r"\\?\C:\Peeper"));
-        assert!(path.starts_with(r"C:\Peeper"), "{path}");
-    }
-
-    #[test]
-    fn a_verbatim_unc_prefix_becomes_a_plain_unc_path() {
-        let path = server_path(Path::new(r"\\?\UNC\nas\share\Peeper"));
-        assert!(path.starts_with(r"\\nas\share\Peeper"), "{path}");
-        assert!(!path.contains('?'), "{path}");
-        // A path that only starts with the letters UNC is a normal verbatim path.
-        let path = server_path(Path::new(r"\\?\C:\UNCLE"));
-        assert!(path.starts_with(r"C:\UNCLE"), "{path}");
-    }
-
-    #[test]
-    fn claude_code_gets_one_quoted_command_after_the_dashes() {
-        assert_eq!(
-            setup(None).claude_code(),
-            format!("claude mcp add peeper -- \"{EXE}\"")
-        );
-    }
-
-    #[test]
-    fn claude_code_passes_the_data_folder_before_the_dashes() {
-        let cmd = setup(Some(r"D:\Peeper data")).claude_code();
-        assert_eq!(
-            cmd,
-            format!("claude mcp add peeper --env \"CAMDECK_HOME=D:\\Peeper data\" -- \"{EXE}\"")
-        );
-    }
-
-    #[test]
-    fn a_trailing_backslash_of_the_data_folder_does_not_escape_the_closing_quote() {
-        for home in [r"D:\Peeper data\", r"D:\Peeper data\\"] {
-            assert_eq!(
-                setup(Some(home)).claude_code(),
-                format!(
-                    "claude mcp add peeper --env \"CAMDECK_HOME=D:\\Peeper data\" -- \"{EXE}\""
-                ),
-                "{home}"
-            );
-        }
-    }
-
-    #[test]
-    fn claude_desktop_gets_valid_json_with_the_path_escaped() {
-        let text = setup(None).claude_desktop();
-        let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
-        assert_eq!(doc["mcpServers"]["peeper"]["command"], EXE);
-        assert!(doc["mcpServers"]["peeper"].get("env").is_none());
-        assert!(
-            text.contains(r"C:\\Program Files\\Peeper\\peeper-mcp.exe"),
-            "backslashes are doubled in the file: {text}"
-        );
-    }
-
-    #[test]
-    fn claude_desktop_carries_the_data_folder_when_there_is_one() {
-        let text = setup(Some(r"D:\Peeper data")).claude_desktop();
-        let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
-        assert_eq!(
-            doc["mcpServers"]["peeper"]["env"]["CAMDECK_HOME"],
-            r"D:\Peeper data"
-        );
-    }
-
-    #[test]
-    fn a_generic_client_gets_the_transport_command_and_no_arguments() {
-        assert_eq!(
-            setup(None).generic(),
-            format!("transport: stdio\ncommand: {EXE}\nargs: (none)")
-        );
-        assert!(
-            setup(Some("D:\\data"))
-                .generic()
-                .ends_with("env: CAMDECK_HOME=D:\\data")
-        );
-    }
-
-    #[test]
-    fn an_empty_data_folder_variable_is_ignored() {
-        assert_eq!(setup(Some("")), setup(None));
-    }
-
     #[test]
     fn the_http_address_is_loopback_with_the_port_and_path() {
-        assert_eq!(HttpSetup::new(50123).url(), "http://127.0.0.1:50123/mcp");
+        assert_eq!(HttpSetup::new(12345).url(), "http://127.0.0.1:12345/mcp");
     }
 
     #[test]
     fn the_http_snippets_are_valid_json_with_the_url_and_no_token() {
-        let setup = HttpSetup::new(50123);
+        let setup = HttpSetup::new(12345);
         for text in [setup.claude_code_json(), setup.vscode(), setup.cursor()] {
             let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
-            assert!(text.contains("http://127.0.0.1:50123/mcp"), "{text}");
+            assert!(text.contains("http://127.0.0.1:12345/mcp"), "{text}");
             assert!(!text.contains(crate::mcp_http::TOKEN_PREFIX), "{text}");
             assert!(doc.is_object());
         }
@@ -913,11 +875,75 @@ mod tests {
     }
 
     #[test]
-    fn the_claude_code_command_carries_the_header_it_is_given() {
-        let setup = HttpSetup::new(50123);
+    fn the_claude_code_command_reads_the_token_from_the_environment() {
+        let cmd = HttpSetup::new(12345).claude_code();
         assert_eq!(
-            setup.claude_code("<token>"),
-            "claude mcp add --transport http peeper http://127.0.0.1:50123/mcp --header \"Authorization: Bearer <token>\""
+            cmd,
+            "claude mcp add --transport http peeper http://127.0.0.1:12345/mcp --header 'Authorization: Bearer ${PEEPER_MCP_TOKEN}'"
         );
+        assert!(!cmd.contains(crate::mcp_http::TOKEN_PREFIX), "{cmd}");
+    }
+
+    #[test]
+    fn the_codex_command_names_the_url_and_the_token_variable() {
+        assert_eq!(
+            HttpSetup::new(12345).codex(),
+            "codex mcp add peeper --url http://127.0.0.1:12345/mcp --bearer-token-env-var PEEPER_MCP_TOKEN"
+        );
+    }
+
+    #[test]
+    fn the_gemini_settings_use_the_http_url_and_a_token_placeholder() {
+        let text = HttpSetup::new(12345).gemini();
+        let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        let server = &doc["mcpServers"]["peeper"];
+        assert_eq!(server["httpUrl"], "http://127.0.0.1:12345/mcp");
+        assert_eq!(server["headers"]["Authorization"], "Bearer <token>");
+        assert!(!text.contains(crate::mcp_http::TOKEN_PREFIX), "{text}");
+    }
+
+    #[test]
+    fn no_setup_names_the_stdio_helper() {
+        let setup = HttpSetup::new(12345);
+        for text in [
+            setup.claude_code(),
+            setup.claude_code_json(),
+            setup.codex(),
+            setup.cursor(),
+            setup.vscode(),
+            setup.gemini(),
+        ] {
+            assert!(!text.contains("peeper-mcp"), "{text}");
+            assert!(!text.contains("\"command\""), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_extension_is_named_next_to_peeper() {
+        let path = mcpb_path(Path::new("peeper-dir"));
+        assert_eq!(path, Path::new("peeper-dir").join("peeper.mcpb"));
+    }
+
+    #[test]
+    fn a_verbatim_prefix_is_not_kept() {
+        let path = mcpb_path(Path::new(r"\\?\C:\Peeper"));
+        assert_eq!(path, PathBuf::from(r"C:\Peeper\peeper.mcpb"));
+    }
+
+    #[test]
+    fn a_verbatim_unc_prefix_becomes_a_plain_unc_path() {
+        let path = mcpb_path(Path::new(r"\\?\UNC\nas\share\Peeper"));
+        assert_eq!(path, PathBuf::from(r"\\nas\share\Peeper\peeper.mcpb"));
+        // A path that only starts with the letters UNC is a normal verbatim path.
+        let path = mcpb_path(Path::new(r"\\?\C:\UNCLE"));
+        assert_eq!(path, PathBuf::from(r"C:\UNCLE\peeper.mcpb"));
+    }
+
+    #[test]
+    fn the_shell_opener_refuses_a_path_with_a_nul() {
+        let err = ShellOpener
+            .open(Path::new("a\0b.mcpb"))
+            .expect_err("a NUL ends the string");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }

@@ -1,6 +1,6 @@
 //! HTTP transport tests (ADR-0047): raw requests check each defence, a real rmcp HTTP client
-//! checks the happy path, and a fake Peeper stands in for the app on an in-memory "pipe". No
-//! camera, pipe, account or outside network is involved; the token is a made-up value.
+//! checks the happy path, and a fake Peeper app side answers over an in-memory stream. No camera,
+//! account or outside network is involved; the token is a made-up value.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 

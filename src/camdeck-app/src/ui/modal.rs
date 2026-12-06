@@ -157,13 +157,13 @@ pub fn capture_popup_rect(info: &egui::ViewportInfo) -> Option<PopupRect> {
 
 /// The window level of a floating popup.
 ///
-/// A popup is raised above every other window once, on the frame that creates it, so it is seen
-/// on arrival. After that it is an ordinary window and sits in the normal z-order, so it never
-/// covers other applications. `keep_on_top` is the strict opt-in mode that pins it
+/// A popup is an ordinary window owned by the main window (see [`crate::popup_owner`]): it stays
+/// above Peeper, moves with it in the z-order and goes behind other applications on Alt+Tab
+/// (ADR-0048). `keep_on_top` is the explicit opt-in that pins it above every window
 /// (`[ui] popups_on_top`, off by default). Winit applies the level with `SWP_NOACTIVATE`, so
 /// neither level takes focus on its own.
-pub fn popup_window_level(keep_on_top: bool, arriving: bool) -> egui::WindowLevel {
-    if keep_on_top || arriving {
+pub fn popup_window_level(keep_on_top: bool) -> egui::WindowLevel {
+    if keep_on_top {
         egui::WindowLevel::AlwaysOnTop
     } else {
         egui::WindowLevel::Normal
@@ -207,9 +207,18 @@ struct ActivePopup {
     live: Option<PopupRect>,
     last_committed: Option<PopupRect>,
     seen_this_frame: bool,
-    /// The popup has been built once at the raised (arrival) window level.
-    raised: bool,
+    /// The OS window title, used to find the popup's window for [`PopupManager::end_frame`].
+    title: String,
+    /// The popup's OS window is owned by the main window (`popup_owner::adopt` succeeded).
+    adopted: bool,
+    /// The adopted OS window (raw `HWND`), so a second popup never matches it again.
+    hwnd: Option<isize>,
+    /// Frames spent looking for the OS window; repaints stop being requested after a few.
+    adopt_tries: u8,
 }
+
+/// Frames during which [`PopupManager::end_frame`] asks for a repaint to find a new popup window.
+const ADOPT_REPAINT_FRAMES: u8 = 10;
 
 /// Owns floating popup window state, per-dialog-kind position/size memory, modality scrim state,
 /// and runtime fallback to embedded windows. Lives inside [`super::UiState`].
@@ -227,6 +236,8 @@ pub struct PopupManager {
     modal_dismiss_on_scrim: bool,
     /// The scrim was clicked last frame while the open modal asked to be dismissed that way.
     scrim_dismissed: bool,
+    /// The main window (raw `HWND`) that owns every native popup; `None` off Windows or in tests.
+    main_hwnd: Option<isize>,
 }
 
 impl PopupManager {
@@ -241,12 +252,32 @@ impl PopupManager {
         for (kind, rect) in persisted {
             self.session_rects.entry(kind.clone()).or_insert(*rect);
         }
+        if self.system_title_bar != system_title_bar {
+            // egui 0.37 applies the decorations to the existing window, but winit rewrites its
+            // styles and a backend may recreate it: check every popup again. The stored window is
+            // kept, so `adopt_new_popups` re-verifies it before it searches by title.
+            for entry in self.active.values_mut() {
+                entry.adopted = false;
+                entry.adopt_tries = 0;
+            }
+        }
         self.system_title_bar = system_title_bar;
         self.keep_on_top = keep_on_top;
         self.modal_open_this_frame = None;
         for entry in self.active.values_mut() {
             entry.seen_this_frame = false;
         }
+    }
+
+    /// Sets the main window (raw `HWND`) that owns the native popups. Popups are adopted in
+    /// [`Self::end_frame`] only while this is set.
+    pub fn set_main_hwnd(&mut self, hwnd: Option<isize>) {
+        self.main_hwnd = hwnd;
+    }
+
+    /// Whether the popup `kind` is open and its OS window is owned by the main window.
+    pub fn is_adopted(&self, kind: &str) -> bool {
+        self.active.get(kind).is_some_and(|a| a.adopted)
     }
 
     /// Forces embedded rendering (used when native viewports fail or in tests).
@@ -284,6 +315,11 @@ impl PopupManager {
             }
         }
 
+        if self.adopt_new_popups() {
+            ctx.request_repaint();
+        }
+        return_focus_from_closed_overlays(ctx);
+
         self.scrim_dismissed = false;
         if let Some(modal_vp_id) = self.modal_open_this_frame {
             let clicked = paint_modal_scrim(ctx, modal_vp_id);
@@ -294,6 +330,50 @@ impl PopupManager {
             .drain(..)
             .map(|(k, r)| Msg::RememberPopupRect(k, r))
             .collect()
+    }
+
+    /// Makes every open popup whose OS window has appeared an owned window of the main window
+    /// (ADR-0048). A popup whose window was adopted before is re-verified first (still alive and
+    /// owned by the main window). Otherwise the window is found by its title among this thread's
+    /// windows; when no single window matches, the next frames try again, up to
+    /// `ADOPT_REPAINT_FRAMES`, then the popup is left as it is until its title changes. Returns
+    /// whether a popup is still waiting for its window and a repaint should be requested.
+    fn adopt_new_popups(&mut self) -> bool {
+        let Some(main) = self.main_hwnd else {
+            return false;
+        };
+        let mut waiting = false;
+        let taken: Vec<isize> = self.active.values().filter_map(|a| a.hwnd).collect();
+        for (kind, entry) in self.active.iter_mut() {
+            if entry.adopted || entry.title.is_empty() || entry.adopt_tries > ADOPT_REPAINT_FRAMES {
+                continue;
+            }
+            if let Some(known) = entry.hwnd {
+                if readopt(known, main) {
+                    entry.adopted = true;
+                    continue;
+                }
+                entry.hwnd = None;
+            }
+            match find_and_adopt(main, &entry.title, &taken) {
+                Some(hwnd) => {
+                    entry.adopted = true;
+                    entry.hwnd = Some(hwnd);
+                }
+                None => {
+                    entry.adopt_tries = entry.adopt_tries.saturating_add(1);
+                    if entry.adopt_tries > ADOPT_REPAINT_FRAMES {
+                        tracing::debug!(
+                            popup = %kind,
+                            "no single popup window with its title; it is not owned by the main window"
+                        );
+                    } else {
+                        waiting = true;
+                    }
+                }
+            }
+        }
+        waiting
     }
 
     fn queue_save_if_changed(
@@ -328,27 +408,30 @@ impl PopupManager {
                 live: None,
                 last_committed: saved,
                 seen_this_frame: true,
-                raised: false,
+                title: String::new(),
+                adopted: false,
+                hwnd: None,
+                adopt_tries: 0,
             }
         });
         entry.seen_this_frame = true;
         (entry.initial_pos, entry.initial_size)
     }
 
-    /// The window level for the popup `kind` this frame: raised on its first frame, then normal
-    /// unless strict "keep on top" is on. Asks for one more frame while arriving so the level
-    /// drops back to normal without waiting for input.
-    fn window_level(&mut self, ctx: &egui::Context, kind: &str) -> egui::WindowLevel {
-        let keep_on_top = self.keep_on_top;
-        let arriving = self.active.get_mut(kind).is_some_and(|entry| {
-            let first = !entry.raised;
-            entry.raised = true;
-            first
-        });
-        if arriving && !keep_on_top {
-            ctx.request_repaint();
+    /// The window level for the popup `kind` this frame, and remembers its OS window `title` so
+    /// [`Self::end_frame`] can find and adopt the window.
+    fn window_level(&mut self, kind: &str, title: &str) -> egui::WindowLevel {
+        if let Some(entry) = self.active.get_mut(kind)
+            && entry.title != title
+        {
+            // An adopted window keeps its owner when only its title changes (language switch);
+            // a popup that gave up searching tries again under the new title.
+            entry.title = title.to_owned();
+            if !entry.adopted {
+                entry.adopt_tries = 0;
+            }
         }
-        popup_window_level(keep_on_top, arriving)
+        popup_window_level(self.keep_on_top)
     }
 
     fn record_live(&mut self, kind: &str, rect: Option<PopupRect>, closing: bool) {
@@ -362,6 +445,30 @@ impl PopupManager {
             self.queue_save_if_changed(kind.to_owned(), entry.live, entry.last_committed);
         }
     }
+}
+
+/// Re-applies the owner to the known popup window `hwnd` and checks it took; false when the
+/// window is gone (`adopt` checks `IsWindow` and `GW_OWNER`).
+#[cfg(windows)]
+fn readopt(hwnd: isize, main: isize) -> bool {
+    crate::popup_owner::adopt(hwnd, main)
+}
+
+#[cfg(not(windows))]
+fn readopt(_hwnd: isize, _main: isize) -> bool {
+    false
+}
+
+/// Finds the popup window titled `title` and makes it owned by `main`; returns its `HWND`.
+#[cfg(windows)]
+fn find_and_adopt(main: isize, title: &str, taken: &[isize]) -> Option<isize> {
+    let hwnd = crate::popup_owner::find_popup_hwnd(main, title, taken)?;
+    crate::popup_owner::adopt(hwnd, main).then_some(hwnd)
+}
+
+#[cfg(not(windows))]
+fn find_and_adopt(_main: isize, _title: &str, _taken: &[isize]) -> Option<isize> {
+    None
 }
 
 /// Paints a translucent scrim over the main window while a modal OS popup is open, blocking input
@@ -402,6 +509,9 @@ pub struct ModalSpec<'a> {
     pub min_size: Vec2,
     pub resizable: bool,
     pub modal: bool,
+    /// Always draw inside the main window as an overlay, even where native popup windows exist.
+    /// Used by the small confirmations, which are modal overlays (ADR-0048).
+    pub embedded: bool,
     /// Close the popup when the user clicks outside it (the main-window scrim, or anywhere
     /// outside the embedded window). Meant for read-only viewers such as the picture lightbox.
     pub dismiss_on_outside_click: bool,
@@ -426,7 +536,8 @@ impl<'a> ModalSpec<'a> {
             default_size: egui::vec2(520.0, 440.0),
             min_size: egui::vec2(340.0, 220.0),
             resizable: true,
-            modal: true,
+            modal: false,
+            embedded: false,
             dismiss_on_outside_click: false,
             body_padding: true,
             icon: None,
@@ -462,6 +573,11 @@ impl<'a> ModalSpec<'a> {
 
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
+        self
+    }
+
+    pub fn embedded(mut self, embedded: bool) -> Self {
+        self.embedded = embedded;
         self
     }
 
@@ -737,8 +853,19 @@ fn handle_popup_frameless_chrome(ctx: &egui::Context, id: egui::Id, resizable: b
     }
 }
 
+/// Whether [`show_window`] draws `spec` as a floating OS window: native viewports are available
+/// and the dialog is not an in-app overlay ([`ModalSpec::embedded`]).
+pub fn uses_native_window(
+    ctx: &egui::Context,
+    popups: &PopupManager,
+    spec: &ModalSpec<'_>,
+) -> bool {
+    popups.uses_native_viewport(ctx) && !spec.embedded
+}
+
 /// Renders a dialog as a floating OS window (via `show_viewport_immediate`), falling back
 /// automatically to a Beeper-styled embedded `egui::Window` when native viewports are unavailable.
+/// A spec marked [`ModalSpec::embedded`] is always drawn inside the main window.
 pub fn show_window<S, B, F>(
     ctx: &egui::Context,
     popups: &mut PopupManager,
@@ -747,7 +874,7 @@ pub fn show_window<S, B, F>(
     body: impl FnOnce(&mut egui::Ui, &mut S) -> B,
     footer: impl FnOnce(&mut egui::Ui, &mut S, B) -> F,
 ) -> ModalOutcome<F> {
-    let use_native = !ctx.embed_viewports() && !popups.embed_fallback;
+    let use_native = uses_native_window(ctx, popups, &spec);
     if use_native {
         let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
@@ -759,7 +886,7 @@ pub fn show_window<S, B, F>(
             spec.anchor,
         );
         let system_title_bar = popups.system_title_bar;
-        let level = popups.window_level(ctx, spec.kind);
+        let level = popups.window_level(spec.kind, spec.title);
         let builder =
             build_viewport_builder(&spec, initial_pos, initial_size, system_title_bar, level);
 
@@ -892,6 +1019,11 @@ fn show_embedded_window<S, B, F>(
             });
     }
 
+    if spec.modal {
+        // Before the body runs: a body that requests focus on its first pass must not be taken
+        // for the opener.
+        note_overlay_shown(ctx, spec.id);
+    }
     let mut value = None;
     let shown = egui::Window::new(spec.title)
         .id(spec.id)
@@ -912,6 +1044,15 @@ fn show_embedded_window<S, B, F>(
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ctx, |ui| {
+            if spec.modal {
+                // The overlay is a dialog named by its title, so a screen reader announces it.
+                let title = spec.title.to_owned();
+                ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+                    node.set_role(egui::accesskit::Role::Dialog);
+                    node.set_label(title);
+                    node.set_modal();
+                });
+            }
             ui.set_min_width(min_w);
             ui.set_max_width(max_w);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -940,6 +1081,11 @@ fn show_embedded_window<S, B, F>(
         });
     if let Some(shown) = &shown {
         ctx.move_to_top(shown.response.layer_id);
+        if spec.modal {
+            // Keyboard focus stays inside a modal overlay: widgets below it take no focus, so
+            // Tab and Shift+Tab cycle through the overlay only.
+            ctx.memory_mut(|m| m.set_modal_layer(shown.response.layer_id));
+        }
     }
 
     if spec.dismiss_on_outside_click
@@ -967,6 +1113,55 @@ fn show_embedded_window<S, B, F>(
     ModalOutcome {
         value,
         closed: !open,
+    }
+}
+
+/// A modal overlay that was shown, and the widget that had keyboard focus when it opened.
+#[derive(Clone, Copy, Debug)]
+struct FocusReturn {
+    overlay: egui::Id,
+    opener: Option<egui::Id>,
+    pass: u64,
+}
+
+/// The modal overlays open now, so focus can go back to their openers when they close.
+#[derive(Clone, Debug, Default)]
+struct FocusReturns(Vec<FocusReturn>);
+
+fn focus_returns_id() -> egui::Id {
+    egui::Id::unique("camdeck.modal.focus_returns")
+}
+
+/// Records that the modal overlay `overlay` is drawn this pass. Called before the overlay's
+/// body, so on its first pass the widget with keyboard focus is still the opener.
+fn note_overlay_shown(ctx: &egui::Context, overlay: egui::Id) {
+    let pass = ctx.cumulative_pass_nr();
+    let focused = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| {
+        let returns = d.get_temp_mut_or_default::<FocusReturns>(focus_returns_id());
+        match returns.0.iter_mut().find(|r| r.overlay == overlay) {
+            Some(r) => r.pass = pass,
+            None => returns.0.push(FocusReturn {
+                overlay,
+                opener: focused,
+                pass,
+            }),
+        }
+    });
+}
+
+/// Gives keyboard focus back to the opener of every modal overlay that was not drawn this pass
+/// (it closed). Called once per pass after all dialogs, from [`PopupManager::end_frame`].
+fn return_focus_from_closed_overlays(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    let closed: Vec<FocusReturn> = ctx.data_mut(|d| {
+        let returns = d.get_temp_mut_or_default::<FocusReturns>(focus_returns_id());
+        let (open, closed) = returns.0.iter().partition(|r| r.pass == pass);
+        returns.0 = open;
+        closed
+    });
+    for opener in closed.into_iter().filter_map(|r| r.opener) {
+        ctx.memory_mut(|m| m.request_focus(opener));
     }
 }
 
@@ -1019,7 +1214,7 @@ pub fn show_anchored_panel<S, H>(
             modal_spec.anchor,
         );
         let system_title_bar = popups.system_title_bar;
-        let level = popups.window_level(ctx, spec.kind);
+        let level = popups.window_level(spec.kind, spec.title);
         let builder = build_viewport_builder(
             &modal_spec,
             initial_pos,
@@ -1212,7 +1407,7 @@ pub fn show_hearth_panel<S, H>(
             modal_spec.anchor,
         );
         let system_title_bar = popups.system_title_bar;
-        let level = popups.window_level(ctx, spec.kind);
+        let level = popups.window_level(spec.kind, spec.title);
         let builder = build_viewport_builder(
             &modal_spec,
             initial_pos,
@@ -1463,7 +1658,7 @@ pub fn show_lightbox_viewport<S>(
             spec.min_size,
             spec.anchor,
         );
-        let level = popups.window_level(ctx, spec.kind);
+        let level = popups.window_level(spec.kind, spec.title);
         let builder = build_lightbox_viewport_builder(&spec, initial_pos, initial_size, level);
 
         let mut entered = false;
@@ -1756,17 +1951,13 @@ mod tests {
     }
 
     #[test]
-    fn a_popup_is_raised_on_arrival_and_then_drops_to_the_normal_level() {
+    fn a_popup_is_never_raised_on_arrival_and_keeps_the_normal_level() {
         use egui::WindowLevel::{AlwaysOnTop, Normal};
-        // The pure rule: raised only while arriving, or always in the strict mode.
-        assert_eq!(popup_window_level(false, true), AlwaysOnTop);
-        assert_eq!(popup_window_level(false, false), Normal);
-        assert_eq!(popup_window_level(true, false), AlwaysOnTop);
-        assert_eq!(popup_window_level(true, true), AlwaysOnTop);
+        // The pure rule: only the explicit "keep popups on top" pins a popup (ADR-0048).
+        assert_eq!(popup_window_level(false), Normal);
+        assert_eq!(popup_window_level(true), AlwaysOnTop);
 
-        // The manager: first frame raised, every later frame normal, and a reopened popup is
-        // raised again because closing forgets it.
-        let ctx = egui::Context::default();
+        // The manager: the first frame, every later frame and a reopened popup are all normal.
         let mut mgr = PopupManager::default();
         let persisted = BTreeMap::new();
         let open = |mgr: &mut PopupManager| {
@@ -1777,27 +1968,28 @@ mod tests {
                 Vec2::new(320.0, 280.0),
                 InitialAnchor::CenterParent,
             );
-            mgr.window_level(&ctx, "notifications_panel")
+            mgr.window_level("notifications_panel", "Notifications")
         };
-        mgr.begin_frame(&persisted, false, false);
-        assert_eq!(open(&mut mgr), AlwaysOnTop, "arrival is raised");
         for _ in 0..3 {
             mgr.begin_frame(&persisted, false, false);
-            assert_eq!(open(&mut mgr), Normal, "it must not stay pinned");
+            assert_eq!(
+                open(&mut mgr),
+                Normal,
+                "a popup must never pin above other apps"
+            );
         }
         mgr.record_live("notifications_panel", None, true);
         mgr.begin_frame(&persisted, false, false);
         assert_eq!(
             open(&mut mgr),
-            AlwaysOnTop,
-            "a reopened popup arrives raised again"
+            Normal,
+            "a reopened popup is not raised either"
         );
     }
 
     #[test]
-    fn strict_keep_on_top_pins_every_frame_and_turning_it_off_releases_the_popup() {
+    fn keep_on_top_pins_every_frame_and_turning_it_off_releases_the_popup() {
         use egui::WindowLevel::{AlwaysOnTop, Normal};
-        let ctx = egui::Context::default();
         let mut mgr = PopupManager::default();
         let persisted = BTreeMap::new();
         let level = |mgr: &mut PopupManager, keep: bool| {
@@ -1809,12 +2001,149 @@ mod tests {
                 Vec2::new(540.0, 400.0),
                 InitialAnchor::CenterParent,
             );
-            mgr.window_level(&ctx, "settings")
+            mgr.window_level("settings", "Settings")
         };
         assert_eq!(level(&mut mgr, true), AlwaysOnTop);
         assert_eq!(level(&mut mgr, true), AlwaysOnTop);
-        assert_eq!(level(&mut mgr, true), AlwaysOnTop);
         assert_eq!(level(&mut mgr, false), Normal);
+        assert_eq!(level(&mut mgr, true), AlwaysOnTop);
+    }
+
+    #[test]
+    fn popups_are_not_adopted_without_a_main_window() {
+        let ctx = egui::Context::default();
+        let mut mgr = PopupManager::default();
+        let persisted = BTreeMap::new();
+        mgr.begin_frame(&persisted, false, false);
+        mgr.ensure_active(
+            "settings",
+            None,
+            Vec2::new(720.0, 540.0),
+            Vec2::new(540.0, 400.0),
+            InitialAnchor::CenterParent,
+        );
+        let _ = mgr.window_level("settings", "Settings");
+        let _ = mgr.end_frame(&ctx);
+        assert!(
+            !mgr.is_adopted("settings"),
+            "no main window, nothing to own the popup"
+        );
+        assert_eq!(mgr.active["settings"].title, "Settings");
+        assert_eq!(
+            mgr.active["settings"].adopt_tries, 0,
+            "no search without a main window"
+        );
+    }
+
+    #[test]
+    fn changing_the_title_bar_mode_adopts_recreated_popups_again() {
+        let mut mgr = PopupManager::default();
+        let persisted = BTreeMap::new();
+        mgr.begin_frame(&persisted, false, false);
+        mgr.ensure_active(
+            "settings",
+            None,
+            Vec2::new(720.0, 540.0),
+            Vec2::new(540.0, 400.0),
+            InitialAnchor::CenterParent,
+        );
+        let entry = mgr.active.get_mut("settings").expect("open");
+        entry.adopted = true;
+        entry.hwnd = Some(42);
+        mgr.begin_frame(&persisted, false, false);
+        assert!(
+            mgr.is_adopted("settings"),
+            "same mode keeps the adopted window"
+        );
+        // egui 0.37 keeps the window across a decorations change but winit rewrites its
+        // styles: the popup is checked again, and the known window is kept for that check.
+        mgr.begin_frame(&persisted, true, false);
+        assert!(!mgr.is_adopted("settings"));
+        assert_eq!(mgr.active["settings"].hwnd, Some(42));
+        assert_eq!(mgr.active["settings"].adopt_tries, 0);
+    }
+
+    #[test]
+    fn adoption_gives_up_after_the_retry_budget_until_the_title_changes() {
+        let ctx = egui::Context::default();
+        let mut mgr = PopupManager::default();
+        let persisted = BTreeMap::new();
+        // A main window handle with no popup window on this thread: the search never succeeds.
+        mgr.set_main_hwnd(Some(0x7FFF_0001));
+        mgr.begin_frame(&persisted, false, false);
+        mgr.ensure_active(
+            "settings",
+            None,
+            Vec2::new(720.0, 540.0),
+            Vec2::new(540.0, 400.0),
+            InitialAnchor::CenterParent,
+        );
+        let _ = mgr.window_level("settings", "Settings");
+        for _ in 0..ADOPT_REPAINT_FRAMES {
+            assert!(mgr.adopt_new_popups(), "still waiting for the window");
+        }
+        assert!(!mgr.adopt_new_popups(), "budget spent: no more repaints");
+        let spent = mgr.active["settings"].adopt_tries;
+        let _ = mgr.end_frame(&ctx);
+        assert!(!mgr.adopt_new_popups());
+        assert_eq!(
+            mgr.active["settings"].adopt_tries, spent,
+            "retired: no more scans"
+        );
+        // A new title (language switch) gets a fresh budget.
+        let _ = mgr.window_level("settings", "Einstellungen");
+        assert_eq!(mgr.active["settings"].adopt_tries, 0);
+        assert!(mgr.adopt_new_popups());
+    }
+
+    #[test]
+    fn a_new_spec_is_non_modal_and_not_embedded_by_default() {
+        let spec = ModalSpec::new(egui::Id::unique("t"), "t", "T");
+        assert!(
+            !spec.modal,
+            "popups leave the main window usable by default (ADR-0048)"
+        );
+        assert!(!spec.embedded);
+        let overlay = spec.embedded(true).modal(true);
+        assert!(overlay.embedded && overlay.modal);
+    }
+
+    #[test]
+    fn an_embedded_spec_stays_in_the_main_window_even_with_native_viewports() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.set_embed_viewports(false);
+        let mut popups = PopupManager::default();
+        let native = ModalSpec::new(egui::Id::unique("n"), "native_kind", "Native");
+        let overlay = ModalSpec::new(egui::Id::unique("o"), "overlay_kind", "Overlay")
+            .embedded(true)
+            .modal(true);
+        assert!(uses_native_window(&ctx, &popups, &native));
+        assert!(!uses_native_window(&ctx, &popups, &overlay));
+
+        let mut drawn = false;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+            ..egui::RawInput::default()
+        };
+        theme::run_headless(&ctx, input, |ui| {
+            let _ = show_window(
+                ui.ctx(),
+                &mut popups,
+                overlay,
+                &mut drawn,
+                |ui, drawn| {
+                    *drawn = true;
+                    ui.label("body");
+                },
+                |_ui, _drawn, ()| (),
+            );
+        });
+        assert!(drawn, "the overlay body is drawn in the main window");
+        assert!(
+            !popups.active.contains_key("overlay_kind"),
+            "an embedded overlay never opens an OS popup window"
+        );
     }
 
     #[test]
@@ -1997,6 +2326,7 @@ mod tests {
                 "test_lightbox",
                 "Picture",
             )
+            .modal(true)
             .dismiss_on_outside_click(dismiss);
             closed = show_window(
                 ui.ctx(),

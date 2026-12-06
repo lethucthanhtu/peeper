@@ -1,7 +1,7 @@
 # Testing process
 
 Peeper has automated test layers for both the **backend** (Rust core, media, LAN/ONVIF, bridges,
-helpers, mobile engine, MCP server) and the **frontend** (the desktop egui shell in
+helpers, mobile engine, MCP server inside Peeper) and the **frontend** (the desktop egui shell in
 `src/camdeck-app/src/ui/` and the web SPA in `web/`). Every change adds tests at the lowest layer
 that can catch the bug, and no test may touch a real camera, a real vendor cloud, or real
 credentials.
@@ -16,7 +16,7 @@ From fastest and most numerous to slowest and broadest:
 | Layer | Scope | Tooling | Where it lives | Runs in `check.ps1` |
 |-------|-------|---------|----------------|---------------------|
 | **Unit (BE)** | Pure logic, state reducers, parsers, geometry, schedulers, i18n, config validation | `cargo nextest` (`#[cfg(test)]`) | Next to the code in `src/*/` | Yes |
-| **Integration (BE)** | I/O boundaries: bridge supervisor, ONVIF SOAP, RTSP/FFmpeg decode & record, WS-Discovery, 32-bit helpers, MCP stdio | `cargo nextest`, `camdeck-bridge-fake`, `wiremock`, MediaMTX + FFmpeg `testsrc` | `tests/` (`camdeck-tests`), crate `tests/` | Yes |
+| **Integration (BE)** | I/O boundaries: bridge supervisor, ONVIF SOAP, RTSP/FFmpeg decode & record, WS-Discovery, 32-bit helpers, MCP over local HTTP | `cargo nextest`, `camdeck-bridge-fake`, `wiremock`, MediaMTX + FFmpeg `testsrc` | `tests/` (`camdeck-tests`), crate `tests/` | Yes |
 | **Bridge conformance** | Wire contract (`camdeck-bridge/1`, `bridge-protocol.md` §13) against real bridge binaries | `camdeck-bridge-conformance` + `fixtures/fake.json` | `src/camdeck-bridge-testkit`, `src/camdeck-bridge-*/` | Yes |
 | **Desktop FE — egui UI** | Real egui screens driven headlessly through AccessKit (roles, names, clicks, focus, keyboard, text input) + layout/overflow checks | `egui_kittest` (`0.37.0`, default features off — no `wgpu`), headless `egui::Context` | `src/camdeck-app/tests/ui_*.rs`, `src/camdeck-app/src/ui/*/layout_tests.rs` | Yes (via `nextest`) |
 | **Web FE — unit & component** | Components, hooks, stores, API client mocks, role/label queries | Vitest + Testing Library (`pnpm -C web test`) | `web/src/**/*.test.ts(x)` | Yes (when `web/package.json` and `pnpm` exist) |
@@ -149,9 +149,9 @@ pwsh 7; stops at the first failure). Its steps run in this exact order:
 3. **typos** — spell check using `_typos.toml`
 4. **machete** — unused dependency check (`cargo machete src tests helpers`)
 5. **check bridge without host** — `cargo check -p camdeck-bridge --no-default-features`
-6. **build test binaries** — builds `camdeck-bridge-testkit` + `camdeck-app`, then `peeper-mcp`,
+6. **build test binaries** — builds `camdeck-bridge-testkit` + `camdeck-app`,
    then each discovered bridge crate in its own `cargo build` (ADR-0012 keeps `peeper.exe` free of
-   TLS and MCP features)
+   TLS; the MCP HTTP server runs inside `peeper.exe`, so there is no separate MCP build)
 7. **helper fmt/clippy/test/build** — checks and builds every bridge helper workspace on its target
    triple (e.g. `ezviz-cas.exe` on `i686-pc-windows-msvc`)
 8. **package layout (debug)** — `scripts\package.ps1 -Profile debug -NoBuild`

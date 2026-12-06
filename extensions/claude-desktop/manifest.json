@@ -1,0 +1,62 @@
+{
+  "manifest_version": "0.3",
+  "name": "peeper",
+  "display_name": "Peeper",
+  "version": "0.5.10",
+  "description": "Read and control the cameras in the running Peeper app on this PC: list cameras, take snapshots, read alarms, change the layout, start recording and move PTZ cameras.",
+  "author": {
+    "name": "Peeper"
+  },
+  "license": "MIT OR Apache-2.0",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/proxy.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/proxy.js"],
+      "env": {
+        "PEEPER_MCP_PORT": "${user_config.port}",
+        "PEEPER_MCP_TOKEN": "${user_config.token}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "app_status", "description": "Peeper's version, Eco mode, camera counts, layout and how many AI agents are connected." },
+    { "name": "list_cameras", "description": "The cameras with their state, recording, detection mode, PTZ presets and page." },
+    { "name": "snapshot", "description": "Take a picture from a camera right now and return it as a JPEG." },
+    { "name": "recent_alarms", "description": "The newest alarms and notifications, with camera name, kind, time and picture." },
+    { "name": "focus_camera", "description": "Show a camera in Peeper's main window (needs control)." },
+    { "name": "set_layout", "description": "Change tiles per page (1, 4, 9 or 16) and/or the page number (needs control)." },
+    { "name": "recording", "description": "Start or stop recording a camera to a video file on this PC (needs control)." },
+    { "name": "get_eco_mode", "description": "Whether Eco mode (low CPU and power use) is on." },
+    { "name": "set_eco_mode", "description": "Turn Eco mode on or off (needs control)." },
+    { "name": "set_detection", "description": "Turn local detection (people, vehicles, animals) on or off for one camera (needs control)." },
+    { "name": "ptz_move", "description": "Move a PTZ camera for a short time, then stop (needs control)." },
+    { "name": "ptz_goto_preset", "description": "Move a PTZ camera to one of its saved presets (needs control)." },
+    { "name": "update_status", "description": "Whether a newer Peeper version is available, and the current version." }
+  ],
+  "user_config": {
+    "port": {
+      "type": "number",
+      "title": "Port",
+      "description": "The port shown in Peeper Settings > MCP.",
+      "required": true,
+      "min": 1024,
+      "max": 65535
+    },
+    "token": {
+      "type": "string",
+      "title": "Token",
+      "description": "Copy it with Copy token in Peeper Settings > MCP.",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "compatibility": {
+    "platforms": ["win32"],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

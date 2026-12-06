@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-app"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "anyhow",
  "arboard",
@@ -821,7 +821,9 @@ dependencies = [
  "gilrs",
  "hex",
  "image",
+ "peeper-mcp",
  "raw-window-handle",
+ "rmcp",
  "secrecy",
  "serde",
  "serde_json",
@@ -830,6 +832,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -841,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -863,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-ezviz"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -886,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-imou"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "base64 0.23.1",
  "camdeck-bridge",
@@ -908,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-sdk"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "camdeck-bridge",
  "serde",
@@ -919,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-testkit"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "camdeck-bridge",
  "clap",
@@ -933,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-config"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "camdeck-core",
  "hex",
@@ -954,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-core"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "fastrand",
  "secrecy",
@@ -967,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-lan"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -991,9 +994,8 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mcp-proto"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
- "camdeck-config",
  "hex",
  "serde",
  "serde_json",
@@ -1003,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-media"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "bytes",
  "camdeck-core",
@@ -1023,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mobile"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "camdeck-bridge",
  "camdeck-bridge-ezviz",
@@ -1045,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-tests"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "camdeck-app",
  "camdeck-bridge",
@@ -3966,11 +3968,9 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "peeper-mcp"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
- "anyhow",
  "bytes",
- "camdeck-bridge",
  "camdeck-mcp-proto",
  "http",
  "http-body-util",
@@ -3983,7 +3983,6 @@ dependencies = [
  "serde_json",
  "socket2 0.6.5",
  "subtle",
- "tempfile",
  "tokio",
  "tokio-util",
  "tower-service",
