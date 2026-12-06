@@ -179,7 +179,6 @@ define_keys! {
 
     // Common actions & shell chrome
     AddCamera,
-    ImportCameras,
     AccountsAndBridges,
     Settings,
     Cameras,
@@ -925,7 +924,6 @@ define_keys! {
     ContentGridSummary,
     // Hearth shell, wave 4: list title, search shortcut, header actions, Eco toggle
     ListTitle,
-    ListSearchKeycap,
     HeaderEcoOn,
     HeaderEcoOff,
     HeaderRefresh,
@@ -1602,10 +1600,6 @@ pub fn assign_camera() -> &'static str {
 
 pub fn add_camera() -> &'static str {
     t(Key::AddCamera)
-}
-
-pub fn import_cameras() -> &'static str {
-    t(Key::ImportCameras)
 }
 
 pub fn import_dialog_title() -> &'static str {

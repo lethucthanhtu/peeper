@@ -137,6 +137,364 @@ fn state_with_camera(root: &Path) -> (AppState, DeviceId) {
     (state, id)
 }
 
+// =============================================================================================
+// The whole window (`ui::draw`): title bar, rail, camera list and grid, as the app draws them.
+// =============================================================================================
+
+/// A tile source with no running tiles: every camera tile shows its idle placeholder.
+struct NoTiles;
+
+impl TileSource for NoTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        None
+    }
+}
+
+/// The state one whole-window harness keeps between frames.
+struct WindowHs {
+    state: AppState,
+    ui: camdeck_app::ui::UiState,
+    /// Every message the frames returned, in order (not applied to `state`).
+    msgs: Vec<Msg>,
+}
+
+/// The real `ui::draw` in a 1280 x 800 window, in English, with the given state.
+fn whole_window(env: &Env, state: AppState) -> Harness<'_, WindowHs> {
+    whole_window_sized(env, state, egui::vec2(1280.0, 800.0))
+}
+
+/// [`whole_window`] in a window of `size` points.
+fn whole_window_sized(env: &Env, state: AppState, size: egui::Vec2) -> Harness<'_, WindowHs> {
+    whole_window_with(env, state, size, NoTiles)
+}
+
+/// [`whole_window_sized`] with the running tiles `tiles` instead of none.
+fn whole_window_with<T: TileSource + 'static>(
+    env: &Env,
+    mut state: AppState,
+    size: egui::Vec2,
+    tiles: T,
+) -> Harness<'_, WindowHs> {
+    state.settings.language = camdeck_config::model::LanguagePref::En;
+    Harness::builder()
+        .with_size(size)
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, hs: &mut WindowHs| {
+                let mut frame = eframe::Frame::_new_kittest();
+                let dialogs = env.dialogs();
+                let msgs =
+                    camdeck_app::ui::draw(ui, &mut frame, &hs.state, &tiles, &dialogs, &mut hs.ui);
+                hs.msgs.extend(msgs);
+            },
+            WindowHs {
+                state,
+                ui: camdeck_app::ui::UiState::default(),
+                msgs: Vec::new(),
+            },
+        )
+}
+
+#[test]
+fn the_title_bar_has_no_search_field() {
+    use camdeck_app::ui::theme::size;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let in_bar = |r: egui::Rect| r.center().y < size::TOOLBAR_H;
+    let search = i18n::list_search_hint();
+    let bar_search: Vec<egui::Rect> = harness
+        .query_all_by_label(search)
+        .map(|n| n.rect())
+        .filter(|r| in_bar(*r))
+        .collect();
+    assert!(
+        bar_search.is_empty(),
+        "no search in the title bar: {bar_search:?}"
+    );
+    let bar_inputs: Vec<egui::Rect> = harness
+        .query_all_by_role(Role::TextInput)
+        .map(|n| n.rect())
+        .filter(|r| in_bar(*r))
+        .collect();
+    assert!(
+        bar_inputs.is_empty(),
+        "no text input in the title bar: {bar_inputs:?}"
+    );
+    // The camera list keeps its own search field, under the title bar.
+    assert!(
+        harness
+            .query_all_by_role(Role::TextInput)
+            .any(|n| !in_bar(n.rect())),
+        "the camera list still has its search field"
+    );
+}
+
+/// Applies the messages the frames returned to the state, as the app does between frames.
+fn apply_msgs(harness: &mut Harness<'_, WindowHs>) {
+    let hs = harness.state_mut();
+    for msg in std::mem::take(&mut hs.msgs) {
+        let _ = update(&mut hs.state, msg);
+    }
+}
+
+#[test]
+fn add_camera_is_the_one_entry_point_and_holds_the_import() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // No separate Import button anywhere: not in the camera list, not on the empty grid.
+    let imports: Vec<String> = harness
+        .query_all_by_role(Role::Button)
+        .filter_map(|n| n.accesskit_node().label())
+        .filter(|l| l.starts_with("Import"))
+        .collect();
+    assert!(
+        imports.is_empty(),
+        "no Import button of its own: {imports:?}"
+    );
+
+    // Add camera opens the one flow...
+    harness
+        .query_all_by_role_and_label(Role::Button, i18n::add_camera())
+        .next()
+        .expect("an Add camera button")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenAddCamera)),
+        "{:?}",
+        harness.state().msgs
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+
+    // ...whose first step keeps the import of an EZVIZ Studio profile as one of its methods.
+    let import = i18n::t(Key::AddCamMethodImport);
+    assert_eq!(import, "Import from EZVIZ Studio");
+    harness
+        .get_by_role_and_label(Role::RadioButton, import)
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AddCamContinue))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenImport)),
+        "Continue on the import method opens the importer: {:?}",
+        harness.state().msgs
+    );
+}
+
+/// Opens the camera picker of the first empty tile with a click and returns its rows.
+fn open_empty_tile_picker(harness: &mut Harness<'_, WindowHs>) -> usize {
+    harness
+        .query_all_by_label(i18n::assign_camera())
+        .next()
+        .unwrap_or_else(|| panic!("an empty tile"))
+        .click();
+    harness.run();
+    harness.query_all_by_role(Role::MenuItem).count()
+}
+
+#[test]
+fn shortcuts_still_fire_while_an_empty_tiles_picker_is_open() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    assert!(
+        open_empty_tile_picker(&mut harness) > 0,
+        "the picker is open"
+    );
+
+    // N (notifications) and 3 (the 3 x 3 layout) still act with the picker open.
+    harness.key_press(EguiKey::N);
+    harness.run();
+    harness.key_press(EguiKey::Num3);
+    harness.run();
+    let msgs = &harness.state().msgs;
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Msg::ToggleNotificationCenter)),
+        "N opened the notifications: {msgs:?}"
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Msg::SetGrid(camdeck_config::model::Grid::G9))),
+        "3 set the 3 x 3 layout: {msgs:?}"
+    );
+
+    // Escape still closes the picker.
+    harness.state_mut().msgs.clear();
+    assert!(open_empty_tile_picker(&mut harness) > 0, "open again");
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_role(Role::MenuItem).count(),
+        0,
+        "Escape closed the picker"
+    );
+}
+
+/// Four cameras on a 2 x 2 grid, one per corner tile.
+fn state_with_four_cameras(root: &Path) -> (AppState, Vec<DeviceId>) {
+    let ids: Vec<DeviceId> = (1..=4).map(|n| DeviceId::lan(&format!("cam{n}"))).collect();
+    let mut cfg = Config::default();
+    for (n, id) in ids.iter().enumerate() {
+        cfg.camera
+            .push(sample_camera(id, &format!("Camera {}", n + 1)));
+    }
+    let mut state = AppState::new(&test_data_dir(root), &cfg, Layout::default());
+    let _ = update(&mut state, Msg::SetGrid(camdeck_config::model::Grid::G4));
+    let page = state.page;
+    for (slot, id) in ids.iter().enumerate() {
+        let _ = update(
+            &mut state,
+            Msg::AssignTile {
+                page,
+                slot,
+                device: Some(id.clone()),
+            },
+        );
+    }
+    // Detection adds a section of switches above the menu rows, as on a real camera.
+    state.settings.detection.enabled = true;
+    (state, ids)
+}
+
+/// Cameras with PTZ presets, so each tile's More menu has a Preset schedule row.
+struct PresetTiles;
+
+impl TileSource for PresetTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        Some(Capabilities {
+            ptz: Some(camdeck_core::caps::PtzCaps {
+                presets: true,
+                ..Default::default()
+            }),
+            ..Capabilities::default()
+        })
+    }
+}
+
+#[test]
+fn the_tile_more_menu_stays_in_the_window_at_every_corner() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for size in [egui::vec2(1280.0, 800.0), egui::vec2(760.0, 480.0)] {
+        let (state, ids) = state_with_four_cameras(env.data_dir.root());
+        let mut harness = whole_window_with(&env, state, size, PresetTiles);
+        harness.run();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        for id in &ids {
+            let popup = camdeck_app::ui::audio::more_popup_id(id);
+            egui::Popup::open_id(&harness.ctx, popup);
+            harness.state_mut().ui.tile_menus.insert(id.clone());
+            for _ in 0..6 {
+                harness.run();
+            }
+            let area = harness
+                .ctx
+                .memory(|m| m.area_rect(popup))
+                .filter(|_| egui::Popup::is_id_open(&harness.ctx, popup))
+                .unwrap_or_else(|| panic!("{id:?}: the More menu is open"));
+            let ctxt = format!("window {size:?}, tile {id:?}, menu {area:?}");
+            assert!(window.contains_rect(area), "menu leaves the window: {ctxt}");
+            let rows: Vec<egui::Rect> = harness
+                .query_all_by_role(Role::MenuItem)
+                .map(|n| n.rect())
+                .collect();
+            assert!(!rows.is_empty(), "the menu has rows: {ctxt}");
+            for (i, a) in rows.iter().enumerate() {
+                assert!(area.contains_rect(*a), "row {a:?} is clipped: {ctxt}");
+                assert_eq!(a.left() - area.left(), 7.0, "6 px margin + border: {ctxt}");
+                assert_eq!(area.right() - a.right(), 7.0, "full-width row: {ctxt}");
+                for b in &rows[i + 1..] {
+                    assert!(
+                        !a.intersects(b.shrink(0.5)),
+                        "rows overlap {a:?} {b:?}: {ctxt}"
+                    );
+                }
+            }
+            egui::Popup::close_all(&harness.ctx);
+            harness.run();
+        }
+    }
+}
+
+#[test]
+fn the_camera_list_row_menu_uses_full_width_menu_rows() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    harness
+        .query_all_by_label_contains("Front Gate")
+        .next()
+        .expect("the list shows the camera")
+        .click_secondary();
+    harness.run();
+    let item_rect = harness
+        .query_by_role_and_label(Role::MenuItem, i18n::t(Key::ListSetGroup))
+        .map(|n| n.rect())
+        .unwrap_or_else(|| {
+            let buttons: Vec<String> = harness
+                .query_all_by_label(i18n::t(Key::ListSetGroup))
+                .map(|n| format!("{:?}", n.accesskit_node().role()))
+                .collect();
+            panic!("\"Set group\" is a menu item, found roles {buttons:?}")
+        });
+    assert_eq!(
+        item_rect.width(),
+        camdeck_app::ui::menu::LIST_WIDTH,
+        "a full-width row of the pick list"
+    );
+}
+
 struct EditableAreaTiles;
 
 impl TileSource for EditableAreaTiles {

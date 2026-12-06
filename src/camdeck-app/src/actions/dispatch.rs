@@ -123,15 +123,42 @@ impl KeyState {
     }
 }
 
-/// Whether shortcuts may act now: no text field has the keyboard, and no dialog, popup, playback
-/// or picture covers the main window.
-pub fn gate_open(ctx: &egui::Context, state: &AppState) -> bool {
-    !ctx.egui_wants_keyboard_input()
-        && !egui::Popup::is_any_open(ctx)
-        && state.dialogs.open.is_none()
+/// Whether no dialog, playback or picture covers the main window.
+fn main_window_free(state: &AppState) -> bool {
+    state.dialogs.open.is_none()
         && state.playback.is_none()
         && state.notifications.viewing_picture.is_none()
 }
+
+/// Whether held shortcuts (talk, PTZ) may act now: no widget has the keyboard, no popup is open,
+/// and no dialog, playback or picture covers the main window.
+pub fn gate_open(ctx: &egui::Context, state: &AppState) -> bool {
+    !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(ctx) && main_window_free(state)
+}
+
+/// Whether press shortcuts may act now. As [`gate_open`], except that an open menu popup (the
+/// camera picker of an empty tile, a tile's More menu) does not block them: the menu holds no
+/// text field, and it keeps its own keys ([`MENU_KEYS`]). A text field still wins, in a popup too.
+fn press_gate_open(ctx: &egui::Context, state: &AppState, popup: bool) -> bool {
+    main_window_free(state)
+        && !ctx.text_edit_focused()
+        && (popup || !ctx.egui_wants_keyboard_input())
+}
+
+/// The keys an open menu uses to move, pick and close; a shortcut bound to one waits until the
+/// menu is closed.
+const MENU_KEYS: [egui::Key; 10] = [
+    egui::Key::ArrowUp,
+    egui::Key::ArrowDown,
+    egui::Key::ArrowLeft,
+    egui::Key::ArrowRight,
+    egui::Key::Enter,
+    egui::Key::Space,
+    egui::Key::Tab,
+    egui::Key::Escape,
+    egui::Key::Home,
+    egui::Key::End,
+];
 
 /// Actions [`frame`] fires on a key press. Held ones have their own handler.
 fn fired_here(a: ActionId) -> bool {
@@ -140,6 +167,15 @@ fn fired_here(a: ActionId) -> bool {
 
 /// Takes the key presses bound to an action out of `events`, in order. Repeats are left alone.
 pub fn take_presses(events: &mut Vec<egui::Event>, keymap: &Keymap) -> Vec<ActionId> {
+    take_presses_except(events, keymap, &[])
+}
+
+/// As [`take_presses`], but presses of the `kept` keys stay in `events` for the widgets.
+fn take_presses_except(
+    events: &mut Vec<egui::Event>,
+    keymap: &Keymap,
+    kept: &[egui::Key],
+) -> Vec<ActionId> {
     let mut fired = Vec::new();
     events.retain(|ev| {
         let egui::Event::Key {
@@ -152,6 +188,9 @@ pub fn take_presses(events: &mut Vec<egui::Event>, keymap: &Keymap) -> Vec<Actio
         else {
             return true;
         };
+        if kept.contains(key) {
+            return true;
+        }
         match keymap.action_for(Chord::from_event(*key, *modifiers)) {
             Some(a) if fired_here(a) => {
                 if !repeat {
@@ -182,11 +221,17 @@ pub fn frame(
             .iter()
             .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
     });
-    if !gate_open(ctx, state) {
+    let popup = egui::Popup::is_any_open(ctx);
+    if !press_gate_open(ctx, state, popup) {
         return msgs;
     }
     let keymap = keys.keymap(&state.settings.shortcuts).clone();
-    let fired = ctx.input_mut(|i| take_presses(&mut i.events, &keymap));
+    let kept: &[egui::Key] = if popup { &MENU_KEYS } else { &[] };
+    let fired = ctx.input_mut(|i| take_presses_except(&mut i.events, &keymap, kept));
+    if popup && !fired.is_empty() {
+        // The shortcut acted on the main window; the menu it was pressed over has done its job.
+        egui::Popup::close_all(ctx);
+    }
     for a in fired {
         let out = run(
             a,
@@ -200,6 +245,9 @@ pub fn frame(
         if let Some(id) = out.select {
             *selected = Some(id);
         }
+    }
+    if !gate_open(ctx, state) {
+        return msgs;
     }
     let held = ctx.input(|i| keymap.is_held(ActionId::Talk, i.modifiers, |k| i.key_down(k)));
     if held {
@@ -356,6 +404,8 @@ mod tests {
         keys: RefCell<KeyState>,
         sel: RefCell<Option<DeviceId>>,
         got: RefCell<Vec<Msg>>,
+        /// Keeps a menu popup open each frame, as an open camera picker does.
+        popup: std::cell::Cell<bool>,
     }
 
     impl Rig {
@@ -365,11 +415,15 @@ mod tests {
                 keys: RefCell::default(),
                 sel: RefCell::default(),
                 got: RefCell::default(),
+                popup: std::cell::Cell::new(false),
             }
         }
 
         fn step(&self, st: &AppState, events: Vec<egui::Event>, text: Option<&RefCell<String>>) {
             let mut run = |ui: &mut egui::Ui| {
+                if self.popup.get() {
+                    egui::Popup::open_id(ui.ctx(), egui::Id::unique("rig menu"));
+                }
                 if let Some(t) = text {
                     let r = ui.text_edit_singleline(&mut *t.borrow_mut());
                     r.request_focus();
@@ -417,6 +471,79 @@ mod tests {
         rig.step(&st, vec![press(Key::S, Modifiers::NONE)], None);
         rig.step(&st, vec![press(Key::Num4, Modifiers::NONE)], None);
         assert!(rig.got.borrow().is_empty(), "{:?}", rig.got.borrow());
+    }
+
+    #[test]
+    fn an_open_menu_lets_shortcuts_through_but_keeps_its_keys_and_yields_to_text() {
+        let (a, _, st) = two();
+        let rig = Rig::new();
+        rig.popup.set(true);
+        *rig.sel.borrow_mut() = Some(a.clone());
+        rig.step(&st, vec![], None);
+        rig.step(&st, vec![press(Key::S, Modifiers::NONE)], None);
+        assert!(
+            matches!(rig.got.borrow().as_slice(), [Msg::Snapshot(id)] if *id == a),
+            "S snaps over an open menu: {:?}",
+            rig.got.borrow()
+        );
+
+        // The menu keeps its own keys, even when the user bound a press action to one of them.
+        let (a, _, mut st) = two();
+        st.settings.shortcuts = {
+            let mut map = Keymap::default();
+            map.bind(ActionId::Snapshot, Chord::ctrl(Key::ArrowUp));
+            map.bind(ActionId::Talk, Chord::key(Key::Space));
+            map.to_config()
+        };
+        let rig = Rig::new();
+        rig.popup.set(true);
+        *rig.sel.borrow_mut() = Some(a.clone());
+        rig.step(&st, vec![], None);
+        rig.step(&st, vec![press(Key::ArrowUp, Modifiers::CTRL)], None);
+        assert!(
+            rig.got.borrow().is_empty(),
+            "Ctrl+Up stays with the menu: {:?}",
+            rig.got.borrow()
+        );
+        // Held actions stay off while a menu is open: Space picks, it does not talk.
+        rig.step(&st, vec![press(Key::Space, Modifiers::NONE)], None);
+        assert_eq!(
+            rig.keys.borrow().talk,
+            None,
+            "Space over a menu does not talk"
+        );
+
+        // A text field inside the popup still owns the keys.
+        let rig = Rig::new();
+        rig.popup.set(true);
+        *rig.sel.borrow_mut() = Some(a);
+        let text = RefCell::new(String::new());
+        rig.step(&st, vec![], Some(&text));
+        rig.step(&st, vec![], Some(&text));
+        rig.step(&st, vec![press(Key::S, Modifiers::NONE)], Some(&text));
+        assert!(rig.got.borrow().is_empty(), "{:?}", rig.got.borrow());
+    }
+
+    #[test]
+    fn take_presses_except_leaves_the_kept_keys() {
+        let mut map = Keymap::default();
+        map.bind(ActionId::Snapshot, Chord::ctrl(Key::Home));
+        let events = || {
+            vec![
+                press(Key::Home, Modifiers::CTRL),
+                press(Key::N, Modifiers::NONE),
+            ]
+        };
+        let mut kept = events();
+        let fired = take_presses_except(&mut kept, &map, &MENU_KEYS);
+        assert_eq!(fired, vec![ActionId::Notifications]);
+        assert_eq!(kept.len(), 1, "Ctrl+Home stays for the menu: {kept:?}");
+
+        // Without kept keys the same chord fires, so the filter above is what kept it.
+        let mut all = events();
+        let fired = take_presses_except(&mut all, &map, &[]);
+        assert_eq!(fired, vec![ActionId::Snapshot, ActionId::Notifications]);
+        assert!(all.is_empty(), "{all:?}");
     }
 
     #[test]

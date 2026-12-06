@@ -63,7 +63,7 @@ use crate::snap_layouts;
 use crate::state::{AppState, BannerKind, Dialog, Msg};
 use icons::Icon;
 use modal::ModalSpec;
-use theme::{radius, size, space, text};
+use theme::{size, space, text};
 
 /// Services provided by the composition root to the dialog screens.
 pub struct DialogContext<'a> {
@@ -775,12 +775,6 @@ const BAR_ACTIONS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
 const BAR_GLOBAL_W: f32 = 2.0 * size::ICON_BUTTON + space::XS;
 /// The space a divider between two groups of the title bar takes.
 const BAR_DIVIDER_W: f32 = 9.0;
-/// The widest the title bar search pill gets, and the narrowest that still shows.
-const BAR_SEARCH_W: f32 = 232.0;
-const BAR_SEARCH_MIN_W: f32 = 150.0;
-/// The height of the title bar search pill.
-const BAR_SEARCH_H: f32 = 28.0;
-
 /// Where the right-hand groups of the title bar sit: the window buttons (frameless only), the
 /// notification and schedule buttons, then the camera actions. Every rect spans the bar's full
 /// height and the groups never overlap, so Tab and the hit test agree with the eye.
@@ -828,62 +822,6 @@ impl BarLayout {
     }
 }
 
-/// The width the title bar search pill takes when `room` is free: the full pill, a narrower one,
-/// or none when there is not enough space for it to stay readable.
-fn search_pill_width(room: f32) -> Option<f32> {
-    (room >= BAR_SEARCH_MIN_W).then(|| room.min(BAR_SEARCH_W))
-}
-
-/// The search pill of the title bar (Beeper's compact search): a click opens the camera list and
-/// puts the cursor in its search, as Ctrl+K does. It only paints; the list holds the real field.
-fn search_pill(ui: &mut egui::Ui, width: f32) -> egui::Response {
-    let p = theme::palette();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, BAR_SEARCH_H), Sense::click());
-    let tip = i18n::list_search_hint();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-    if ui.is_rect_visible(rect) {
-        let fill = if resp.hovered() {
-            p.bg_hover
-        } else {
-            p.bg_input
-        };
-        ui.painter().rect(
-            rect,
-            egui::CornerRadius::same(radius::PILL),
-            fill,
-            Stroke::new(1.0, p.border),
-            egui::StrokeKind::Inside,
-        );
-        icons::paint(
-            ui.painter(),
-            egui::Rect::from_center_size(
-                rect.left_center() + egui::vec2(space::MD + 1.0, 0.0),
-                egui::vec2(14.0, 14.0),
-            ),
-            Icon::Search,
-            p.text_muted,
-        );
-        let hint =
-            ui.painter()
-                .layout_no_wrap(tip.to_owned(), theme::font(text::BODY_SM), p.text_muted);
-        ui.painter()
-            .with_clip_rect(rect.shrink2(egui::vec2(space::XL, 0.0)))
-            .galley(
-                egui::pos2(
-                    rect.left() + space::MD + 14.0 + space::SM,
-                    rect.center().y - hint.size().y / 2.0,
-                ),
-                hint,
-                p.text_muted,
-            );
-        if width >= BAR_SEARCH_W - 40.0 {
-            shell::search_keycap(ui, rect);
-        }
-        theme::paint_focus_ring(ui, &resp, radius::PILL);
-    }
-    resp.on_hover_text(tip)
-}
-
 /// A title bar icon button with an unread count on it. The count is in the accessible label too.
 fn badged_button(
     ui: &mut egui::Ui,
@@ -909,7 +847,7 @@ fn badged_button(
     resp
 }
 
-/// The title bar. At the left the app name and a search pill; at the right the
+/// The title bar. At the left the app name, then a drag area (frameless); at the right the
 /// snapshot, record and playback buttons of the selected camera, the notification and schedule
 /// buttons and, when frameless, the window buttons. The list toggle lives at the top of the rail.
 /// Everything is laid out left to right (the right-hand groups in rects of known width), so the
@@ -934,26 +872,14 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 ui.add_space(space::XS);
-                let mut right = ui
-                    .label(
-                        RichText::new(crate::brand::APP_NAME)
-                            .font(theme::font(text::TITLE))
-                            .color(p.text)
-                            .strong(),
-                    )
-                    .rect
-                    .right();
-                ui.add_space(space::MD);
-                let room = actions.left() - space::XL - ui.cursor().left();
-                if let Some(w) = search_pill_width(room) {
-                    let pill = search_pill(ui, w);
-                    if pill.clicked() {
-                        ui_state.sidebar_open = true;
-                        ui_state.list.focus_search = true;
-                    }
-                    right = pill.rect.right();
-                }
-                right
+                ui.label(
+                    RichText::new(crate::brand::APP_NAME)
+                        .font(theme::font(text::TITLE))
+                        .color(p.text)
+                        .strong(),
+                )
+                .rect
+                .right()
             },
         )
         .inner;
@@ -1137,16 +1063,6 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg
                     .clicked()
                 {
                     msgs.push(Msg::OpenAddCamera);
-                }
-                if theme::add_button(
-                    ui,
-                    theme::ButtonKind::Secondary,
-                    i18n::import_cameras(),
-                    true,
-                )
-                .clicked()
-                {
-                    msgs.push(Msg::OpenImport);
                 }
                 if theme::add_button(ui, theme::ButtonKind::Secondary, sign_in, true).clicked() {
                     msgs.push(Msg::OpenBridges);
@@ -2673,30 +2589,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ctrl_k_keycap_shows_once_on_the_title_bar_pill() {
-        let mut st = shell_state();
-        st.settings.eco = true;
-        let mut ui_state = UiState::default();
-        let mut run = |ui: &mut egui::Ui| {
-            shell_frame(ui, &st, &mut ui_state);
-        };
-        let d = shell::tests::Driver::default();
-        d.settle(&mut run);
-        let cap = i18n::t(Key::ListSearchKeycap);
-        let caps: Vec<egui::Rect> = d
-            .texts(&mut run)
-            .into_iter()
-            .filter(|(t, _)| t == cap)
-            .map(|(_, r)| r)
-            .collect();
-        assert_eq!(caps.len(), 1, "one keycap: {caps:?}");
-        assert!(
-            caps[0].center().y < size::TOOLBAR_H,
-            "on the title bar pill"
-        );
-    }
-
-    #[test]
     fn the_title_bar_groups_never_overlap_and_run_right_to_left() {
         let bar = egui::Rect::from_min_size(egui::pos2(8.0, 0.0), egui::vec2(1000.0, 44.0));
         for frameless in [false, true] {
@@ -2743,15 +2635,6 @@ mod tests {
             dialog_spec(&Dialog::About).default_size,
             egui::vec2(440.0, 580.0)
         );
-    }
-
-    #[test]
-    fn the_search_pill_shrinks_then_gives_way() {
-        assert_eq!(search_pill_width(BAR_SEARCH_W + 100.0), Some(BAR_SEARCH_W));
-        assert_eq!(search_pill_width(180.0), Some(180.0));
-        assert_eq!(search_pill_width(BAR_SEARCH_MIN_W), Some(BAR_SEARCH_MIN_W));
-        assert_eq!(search_pill_width(BAR_SEARCH_MIN_W - 1.0), None);
-        assert_eq!(search_pill_width(-20.0), None);
     }
 
     /// Where the title bar of `shell_frame` sits: the full width inside the panel margin.
@@ -2803,38 +2686,6 @@ mod tests {
             .filter(|r| layout.global.contains(r.center()))
             .count();
         assert_eq!(in_global, 1, "only the bell takes a stop");
-    }
-
-    #[test]
-    fn clicking_the_search_pill_opens_the_list_and_asks_for_the_search_focus() {
-        let st = shell_state();
-        let mut ui_state = UiState {
-            sidebar_open: false,
-            ..UiState::default()
-        };
-        let pill = {
-            let mut probe = UiState::default();
-            let mut run = |ui: &mut egui::Ui| {
-                shell_frame(ui, &st, &mut probe);
-            };
-            let d = shell::tests::Driver::default();
-            d.settle(&mut run);
-            d.tab_to(1, &mut run).expect("the pill is the first stop")
-        };
-        let mut run = |ui: &mut egui::Ui| {
-            shell_frame(ui, &st, &mut ui_state);
-        };
-        let d = shell::tests::Driver::default();
-        d.settle(&mut run);
-        d.click(pill.center(), &mut run);
-        assert!(ui_state.sidebar_open);
-        // The list used the request in the same frame, so the focus is already in its search.
-        let focus = d.focused_rect().expect("something has the focus");
-        assert!(
-            (size::RAIL_W..size::RAIL_W + size::LIST_W).contains(&focus.center().x)
-                && focus.center().y > size::TOOLBAR_H,
-            "the search field of the list has the focus: {focus:?}"
-        );
     }
 
     #[test]

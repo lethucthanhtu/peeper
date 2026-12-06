@@ -757,7 +757,7 @@ pub mod size {
     pub const DIALOG_BUTTON_H: f32 = 34.0;
     /// Small button height (dense rows, tile cards).
     pub const BUTTON_H_SM: f32 = 28.0;
-    /// Text input height; the small variant serves the title-bar search and dense rows.
+    /// Text input height; the small variant serves dense rows.
     pub const INPUT_H: f32 = 36.0;
     pub const INPUT_H_SM: f32 = 28.0;
     pub const DIALOG_BUTTON_MIN_W: f32 = 76.0;
@@ -782,7 +782,7 @@ pub mod size {
     pub const TILE_BAR_H: f32 = 30.0;
     pub const TILE_GAP: f32 = 6.0;
     /// Minimum width of a popup menu (tile assignment, tile overflow).
-    pub const MENU_MIN_W: f32 = 180.0;
+    pub const MENU_MIN_W: f32 = 168.0;
     /// One action row of a popup menu (icon + label); above the 24 px minimum target.
     pub const MENU_ITEM_H: f32 = 32.0;
     /// The leading icon of a menu action row.

@@ -173,7 +173,7 @@ and shows the full text in a tooltip. List rows never wrap. Toast text wraps to 
 | `DIALOG_BUTTON_MIN_W` | 76 | | `TOAST_MIN_H` / `TOAST_GAP` | 44 / 8 |
 | `BUTTON_H_SM` | 28 | | `TOAST_CLOSE` | 24 |
 | `TILE_BAR_H` | 30 | | `ACCENT_SWATCH` | 26 |
-| `TILE_GAP` | 6 | | `MENU_MIN_W` | 180 |
+| `TILE_GAP` | 6 | | `MENU_MIN_W` | 168 |
 | `TOAST_ICON` | 16 | | `MENU_ITEM_H` | 32 |
 | `LAYOUT_ICON` | 16 | | `MENU_ICON` | 16 |
 

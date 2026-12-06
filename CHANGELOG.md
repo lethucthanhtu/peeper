@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings has two new tabs, **Accounts & bridges** and **MCP**. The tabs are now Appearance, Accounts & bridges, Storage, Notifications, Gamepad, Shortcuts, Local detection, Start-up and updates, MCP and Advanced. **Accounts & bridges** has the **Manage** button that opens the accounts and bridges dialog. **MCP** holds the AI agent switches, the HTTP switch and token, and **Connect an AI app**, which were in **Advanced**. **Advanced** keeps Eco mode, Decoding, Log level and Data folder.
 - Every copy button now looks the same: a copy icon that turns into a check mark and "Copied" for about 2 seconds, then goes back by itself. It has a tooltip and a name for screen readers. If the copy fails, the button stays as it was. This covers the **Connect an AI app** blocks and **Copy token**. Peeper still clears a copied token from the clipboard after 60 seconds.
 - **Regenerate** for the MCP HTTP token now asks first: "Make a new token? Connected AI apps will disconnect until you give them the new token." Only **Confirm** makes a new token. **Cancel** or `Esc` changes nothing and puts the focus back on **Regenerate**. Focus starts on **Cancel**, so pressing Enter is safe.
+- **Add camera** is now the one way to add cameras. The separate **Import** buttons in the camera list and on the empty grid are gone; importing an EZVIZ Studio profile is the **Import from EZVIZ Studio** method inside **Add camera**. The first-start import offer is unchanged.
+- The title bar no longer has a search box. It only opened the camera list; `Ctrl+K` still opens the list and puts the cursor in its search field.
+
+### Fixed
+- Shortcuts you press once (such as `S` for a snapshot or `2` for the 4 camera layout) keep working while a tile's menu is open, and close that menu. Held keys (talk, pan and tilt) still wait until the menu is closed.
+- The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
 
 ## [0.5.9] - 2026-12-06
 
