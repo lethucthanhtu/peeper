@@ -497,12 +497,18 @@ async fn cancelling_stops_the_server_and_frees_the_port() {
         .await
         .expect("the server stops");
     assert!(result.unwrap().is_ok());
-    assert!(
-        TcpStream::connect(("127.0.0.1", server.port))
-            .await
-            .is_err(),
-        "the port is closed"
-    );
+    // Proving the port is free by binding it, not by a failed connect: a test
+    // running in parallel may be handed the freed port and would answer a
+    // connect. Such a test holds it only briefly, so retry the bind a while.
+    let mut freed = false;
+    for _ in 0..50 {
+        if TcpListener::bind(("127.0.0.1", server.port)).await.is_ok() {
+            freed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(freed, "the port is free again");
 }
 
 async fn http_client(
