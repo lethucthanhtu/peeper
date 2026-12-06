@@ -26,6 +26,7 @@ switch to English under [Settings](#settings).
 - [Device sheet](#device-sheet)
 - [Notifications](#notifications)
 - [Gamepad](#gamepad)
+- [Keyboard shortcuts](#keyboard-shortcuts)
 - [Local detection](#local-detection)
 - [Eco mode](#eco-mode)
 - [Tray icon](#tray-icon)
@@ -571,6 +572,43 @@ Settings under **Gamepad**:
 - **Buttons**: click a button name (**Click, then press a pad button**), press the new pad
   button, and repeat. **Test** shows live input. **Reset to default** restores the table.
 
+## Keyboard shortcuts
+
+Peeper has keys for the main window. They pause while you type in a text field (such as the
+camera search) and while a dialog is open. Camera keys act on the fullscreen camera, or else on
+the selected tile.
+
+| Group | Action | Default key |
+|-------|--------|-------------|
+| **View** | **Fullscreen the focused camera** | `F` |
+| | **Focus the next camera** / **Focus the previous camera** | `.` / `,` |
+| | **Search cameras** | `Ctrl+K` |
+| **Layout** | **1 camera layout**, **4 camera layout**, **9 camera layout**, **16 camera layout** | `1`, `2`, `3`, `4` |
+| **Camera** | **Take a snapshot** | `S` |
+| | **Start or stop recording** | `R` |
+| | **Sound on or off** | `M` |
+| | **Hold to talk** | not set |
+| **Pan and tilt** | **Tilt up**, **Tilt down**, **Pan left**, **Pan right** | arrow keys (hold) |
+| | **Zoom in** / **Zoom out** | `+` or `=` / `-` (hold) |
+| **App** | **Eco mode on or off** | `Ctrl+E` |
+| | **Open settings** | `Ctrl+,` |
+
+Change them in **Settings > Shortcuts**. Each action shows its keys as key caps; actions marked
+**Hold** work while the key is held down.
+
+- Click **Change** next to an action, then press the new key with any of `Ctrl`, `Shift` and
+  `Alt` ("Press a key for "…". Esc cancels."). Click **Cancel** or press `Esc` to stop.
+- Keys that Windows or Peeper already use, such as `Tab`, `Enter`, `Space`, `Esc`, `F10`,
+  `Alt+F4` and `Ctrl+C`, can't be picked ("… is reserved and can't be used."); press another.
+- If the key belongs to another action, Peeper says so ("… is used by "…".") and offers
+  **Replace**, which moves the key to this action and leaves the other one without it, or
+  **Cancel**.
+- **Reset** next to an action gives it back its default key. **Reset all shortcuts** restores
+  every default.
+
+Changes apply at once and are saved in `config.toml` under `[shortcuts]`, with only the keys you
+changed.
+
 ## Local detection
 
 Peeper can mark people, vehicles, animals and motion on live video. Everything runs on this
@@ -694,7 +732,7 @@ camera without a password plays when the password is left empty. How to build, i
 ## Settings
 
 Open **Settings** from the toolbar. Sections are listed in the left sidebar (**Appearance**,
-**Storage**, **Notifications**, **Gamepad**, **Local detection**, **Start-up and updates**,
+**Storage**, **Notifications**, **Gamepad**, **Shortcuts**, **Local detection**, **Start-up and updates**,
 **Advanced**) with grouped cards and toggles on the right.
 
 | Section | Setting | Notes |
@@ -707,6 +745,7 @@ Open **Settings** from the toolbar. Sections are listed in the left sidebar (**A
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
 | **Gamepad** | See [Gamepad](#gamepad). | |
+| **Shortcuts** | See [Keyboard shortcuts](#keyboard-shortcuts). | |
 | **Local detection** | See [Local detection](#local-detection). | |
 | **Start-up and updates** | **Start Peeper when I sign in to Windows** | Off by default. Starts Peeper when you sign in. It shows what Windows really has, so it changes back if something else removed the entry. |
 | | **Start minimised to tray** | Off by default. When Windows starts Peeper, it opens hidden in the [tray](#tray-icon). |
