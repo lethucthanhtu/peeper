@@ -468,6 +468,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ActPtzZoomOut => "Zoom out",
         Key::ActEco => "Eco mode on or off",
         Key::ActSettings => "Open settings",
+        Key::ActNotifications => "Show or hide notifications",
         Key::LangSystem => "System",
         Key::LangVi => "Tiếng Việt",
         Key::LangEn => "English",

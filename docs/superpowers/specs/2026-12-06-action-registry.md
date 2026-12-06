@@ -54,6 +54,7 @@ directions from the keymap instead of hard-coded keys. Ctrl+E and Ctrl+K stay in
 | `view.fullscreen` | `F` | Toggles fullscreen of the focused camera. `Esc` stays the fixed exit. |
 | `view.focus_next` / `view.focus_prev` | `.` / `,` | Moves the focus to the next or previous camera on the page, wrapping. In fullscreen, the fullscreen moves too. `[` and `]` are avoided because Unikey Telex uses them. |
 | `view.search` | `Ctrl+K` | Opens the camera list with the cursor in its search (ADR-0041). |
+| `view.notifications` | `N` | Opens or closes the notification centre, like the bell. Clicking the startup summary toast runs it through the toast launch string `peeper:action:view.notifications` and only opens the centre. |
 | `layout.1` / `.4` / `.9` / `.16` | `1` `2` `3` `4` | Sets the grid size. |
 | `camera.snapshot` | `S` | |
 | `camera.record` | `R` | |

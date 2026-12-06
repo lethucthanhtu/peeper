@@ -584,6 +584,7 @@ the selected tile.
 | **View** | **Fullscreen the focused camera** | `F` |
 | | **Focus the next camera** / **Focus the previous camera** | `.` / `,` |
 | | **Search cameras** | `Ctrl+K` |
+| | **Show or hide notifications** | `N` |
 | **Layout** | **1 camera layout**, **4 camera layout**, **9 camera layout**, **16 camera layout** | `1`, `2`, `3`, `4` |
 | **Camera** | **Take a snapshot** | `S` |
 | | **Start or stop recording** | `R` |

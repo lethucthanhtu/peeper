@@ -73,6 +73,7 @@ pub fn run(a: ActionId, v: &View<'_>) -> Out {
             }
         }
         ActionId::Search => out.search = true,
+        ActionId::Notifications => out.msgs.push(Msg::ToggleNotificationCenter),
         ActionId::Layout1 => out.msgs.push(Msg::SetGrid(Grid::G1)),
         ActionId::Layout4 => out.msgs.push(Msg::SetGrid(Grid::G4)),
         ActionId::Layout9 => out.msgs.push(Msg::SetGrid(Grid::G9)),
@@ -269,6 +270,11 @@ mod tests {
         assert!(matches!(out.msgs.as_slice(), [Msg::SetGrid(Grid::G1)]));
         let out = v(&st, None, ActionId::Settings);
         assert!(matches!(out.msgs.as_slice(), [Msg::OpenSettings]));
+        let out = v(&st, None, ActionId::Notifications);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::ToggleNotificationCenter]
+        ));
         st.settings.eco = true;
         let out = v(&st, None, ActionId::Eco);
         assert!(matches!(out.msgs.as_slice(), [Msg::SetEco(false)]));

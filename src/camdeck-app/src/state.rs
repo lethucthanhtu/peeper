@@ -675,6 +675,8 @@ pub enum Msg {
     /// The start-up wait is over: show the "events while Peeper was closed" summary.
     StartupSummaryDue,
     ToggleNotificationCenter,
+    /// Opens the centre and leaves it open (the startup summary toast was clicked).
+    OpenNotificationCenter,
     CloseNotificationCenter,
     MarkAllAlarmsRead,
     MarkAlarmRead(AlarmId),
@@ -1595,6 +1597,17 @@ fn dnd_active(cfg: &camdeck_config::model::NotificationConfig) -> bool {
 /// clock running ahead), is *old*: it never toasts on its own.
 /// If it is newer than the last-seen marker and would have toasted, it is counted for the
 /// start-up summary instead. `preview` is the local frame for alarms from detection.
+/// Opens or closes the notification centre. Opening is a fresh chance for previews that failed
+/// or were locked (the verification code may have been entered since).
+fn set_notification_center(state: &mut AppState, open: bool) {
+    let n = &mut state.notifications;
+    n.open = open;
+    if open {
+        n.thumbs
+            .retain(|_, t| !matches!(t, ThumbState::Locked | ThumbState::Failed));
+    }
+}
+
 fn receive_alarm(
     state: &mut AppState,
     alarm: AlarmEvent,
@@ -2911,18 +2924,19 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .replace("{app}", crate::brand::APP_NAME),
                 time_label: String::new(),
                 picture_path: None,
-                device_id: DeviceId::new(""),
+                // Clicking it runs the Notifications action instead of focusing a camera.
+                device_id: DeviceId::new(crate::actions::toast_launch(
+                    crate::actions::ActionId::Notifications,
+                )),
             }]
         }
         Msg::ToggleNotificationCenter => {
-            let n = &mut state.notifications;
-            n.open = !n.open;
-            if n.open {
-                // Opening is a fresh chance for previews that failed or were locked (the
-                // verification code may have been entered since).
-                n.thumbs
-                    .retain(|_, t| !matches!(t, ThumbState::Locked | ThumbState::Failed));
-            }
+            let open = !state.notifications.open;
+            set_notification_center(state, open);
+            Vec::new()
+        }
+        Msg::OpenNotificationCenter => {
+            set_notification_center(state, true);
             Vec::new()
         }
         Msg::CloseNotificationCenter => {
@@ -4881,6 +4895,14 @@ mod tests {
             panic!("expected one summary toast, got {fx:?}");
         };
         assert!(kind_label.starts_with("2 "), "{kind_label}");
+        let [Effect::ShowToast { device_id, .. }] = fx.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(
+            device_id.as_str(),
+            crate::actions::toast_launch(crate::actions::ActionId::Notifications),
+            "a click on the summary opens the notification centre"
+        );
         // The count is consumed: a second due shows nothing.
         assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
     }
@@ -7099,6 +7121,19 @@ mod tests {
         // ... but reopening the panel gives them another try (the code may have been entered).
         update(&mut st, Msg::ToggleNotificationCenter);
         assert!(get(&st, "a1").is_none() && get(&st, "a2").is_none());
+    }
+
+    #[test]
+    fn opening_the_notification_centre_never_closes_it() {
+        let dev = DeviceId::bridge("ezviz", "cam1");
+        let mut st = state_with(&dev);
+        assert!(update(&mut st, Msg::OpenNotificationCenter).is_empty());
+        assert!(st.notifications.open);
+        // A second click on the summary toast leaves it open; the bell still toggles.
+        update(&mut st, Msg::OpenNotificationCenter);
+        assert!(st.notifications.open);
+        update(&mut st, Msg::ToggleNotificationCenter);
+        assert!(!st.notifications.open);
     }
 
     #[test]

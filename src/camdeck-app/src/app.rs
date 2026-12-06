@@ -393,11 +393,17 @@ impl CamDeckApp {
 
 /// The message for a clicked toast: the update toast opens the update dialog, any other
 /// carries the camera it was about.
+/// What a toast click does. The launch string names the update toast, an action (the startup
+/// summary opens the notification centre) or else the camera an event toast is about.
 fn toast_activation(launch: String) -> Msg {
+    use crate::actions::{ActionId, from_toast_launch};
     if launch == crate::update::UPDATE_TOAST_LAUNCH {
-        Msg::OpenUpdate
-    } else {
-        Msg::ToastActivated(DeviceId::new(launch))
+        return Msg::OpenUpdate;
+    }
+    match from_toast_launch(&launch) {
+        // Open rather than toggle: the click must never close a centre that is already open.
+        Some(ActionId::Notifications) => Msg::OpenNotificationCenter,
+        _ => Msg::ToastActivated(DeviceId::new(launch)),
     }
 }
 
@@ -537,6 +543,22 @@ mod tests {
             toast_activation("cam-1".to_string()),
             Msg::ToastActivated(d) if d == DeviceId::new("cam-1")
         ));
+    }
+
+    #[test]
+    fn the_startup_summary_toast_opens_the_notification_centre() {
+        use crate::actions::{ActionId, toast_launch};
+        assert!(matches!(
+            toast_activation(toast_launch(ActionId::Notifications)),
+            Msg::OpenNotificationCenter
+        ));
+        // Per-event toasts still focus their camera, even one whose id looks like an action id.
+        for cam in ["cam-1", "view.notifications"] {
+            assert!(matches!(
+                toast_activation(cam.to_string()),
+                Msg::ToastActivated(d) if d == DeviceId::new(cam)
+            ));
+        }
     }
 
     fn runtime(tokio: &tokio::runtime::Runtime, home: &Path) -> Runtime {

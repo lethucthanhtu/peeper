@@ -20,6 +20,7 @@ pub enum ActionId {
     FocusNext,
     FocusPrev,
     Search,
+    Notifications,
     Layout1,
     Layout4,
     Layout9,
@@ -88,11 +89,12 @@ pub enum Trigger {
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 20] = [
+    pub const ALL: [ActionId; 21] = [
         ActionId::Fullscreen,
         ActionId::FocusNext,
         ActionId::FocusPrev,
         ActionId::Search,
+        ActionId::Notifications,
         ActionId::Layout1,
         ActionId::Layout4,
         ActionId::Layout9,
@@ -118,6 +120,7 @@ impl ActionId {
             ActionId::FocusNext => "view.focus_next",
             ActionId::FocusPrev => "view.focus_prev",
             ActionId::Search => "view.search",
+            ActionId::Notifications => "view.notifications",
             ActionId::Layout1 => "layout.1",
             ActionId::Layout4 => "layout.4",
             ActionId::Layout9 => "layout.9",
@@ -147,6 +150,7 @@ impl ActionId {
             ActionId::FocusNext => Key::ActFocusNext,
             ActionId::FocusPrev => Key::ActFocusPrev,
             ActionId::Search => Key::ActSearch,
+            ActionId::Notifications => Key::ActNotifications,
             ActionId::Layout1 => Key::ActLayout1,
             ActionId::Layout4 => Key::ActLayout4,
             ActionId::Layout9 => Key::ActLayout9,
@@ -169,7 +173,7 @@ impl ActionId {
     pub fn category(self) -> Category {
         use ActionId::*;
         match self {
-            Fullscreen | FocusNext | FocusPrev | Search => Category::View,
+            Fullscreen | FocusNext | FocusPrev | Search | Notifications => Category::View,
             Layout1 | Layout4 | Layout9 | Layout16 => Category::Layout,
             Snapshot | Record | Mute | Talk => Category::Camera,
             PtzUp | PtzDown | PtzLeft | PtzRight | PtzZoomIn | PtzZoomOut => Category::Ptz,
@@ -200,6 +204,7 @@ impl ActionId {
             ActionId::FocusNext => const { &[Chord::key(K::Period)] },
             ActionId::FocusPrev => const { &[Chord::key(K::Comma)] },
             ActionId::Search => const { &[Chord::ctrl(K::K)] },
+            ActionId::Notifications => const { &[Chord::key(K::N)] },
             ActionId::Layout1 => const { &[Chord::key(K::Num1)] },
             ActionId::Layout4 => const { &[Chord::key(K::Num2)] },
             ActionId::Layout9 => const { &[Chord::key(K::Num3)] },
@@ -242,6 +247,19 @@ pub const RESERVED: [Chord; 18] = [
     Chord::ctrl(K::Z),
     Chord::ctrl(K::Y),
 ];
+
+/// The start of a toast launch string that runs an action when the toast is clicked.
+pub const TOAST_LAUNCH_PREFIX: &str = "peeper:action:";
+
+/// The launch string of a toast whose click runs `a`, such as `peeper:action:view.notifications`.
+pub fn toast_launch(a: ActionId) -> String {
+    format!("{TOAST_LAUNCH_PREFIX}{}", a.id())
+}
+
+/// The action a toast launch string names, if it is one from [`toast_launch`].
+pub fn from_toast_launch(launch: &str) -> Option<ActionId> {
+    ActionId::from_id(launch.strip_prefix(TOAST_LAUNCH_PREFIX)?)
+}
 
 pub fn is_reserved(c: Chord) -> bool {
     RESERVED.contains(&c)
@@ -297,6 +315,22 @@ mod tests {
             Chord::shift(K::Escape),
         ] {
             assert!(is_reserved(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn toast_launch_names_the_action_and_nothing_else() {
+        for a in ActionId::ALL {
+            assert_eq!(from_toast_launch(&toast_launch(a)), Some(a));
+        }
+        // A camera id or the update toast is not an action.
+        for other in [
+            "",
+            "peeper:update",
+            "view.notifications",
+            "peeper:action:nope",
+        ] {
+            assert_eq!(from_toast_launch(other), None, "{other:?}");
         }
     }
 

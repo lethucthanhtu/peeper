@@ -520,6 +520,7 @@ define_keys! {
     ActPtzZoomOut,
     ActEco,
     ActSettings,
+    ActNotifications,
     LangSystem,
     LangVi,
     LangEn,
