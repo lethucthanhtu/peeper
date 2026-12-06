@@ -1037,7 +1037,7 @@ mod tests {
                     if r.stroke.width > 0.0 {
                         v.push(r.stroke.color);
                     }
-                    if r.fill != Color32::TRANSPARENT {
+                    if r.fill.a() > 0 {
                         v.push(r.fill);
                     }
                 }
