@@ -380,6 +380,8 @@ pub fn draw(
     if !state.settings.system_title_bar {
         snap_layouts::install_for(frame, &ctx);
     }
+    // Native popups become owned windows of this one, so they never block Alt+Tab (ADR-0048).
+    ui_state.popups.set_main_hwnd(main_hwnd(frame));
     let p = theme::palette();
 
     let mut msgs = shell::shortcuts(
@@ -1350,6 +1352,25 @@ fn camera_group_footer(
 
 /// The window spec of each dialog: its kind key, title and the sizes of the blueprint
 /// (section 9.1).
+/// The main window's raw `HWND`, or `None` off Windows or without a native window.
+fn main_hwnd(frame: &eframe::Frame) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = frame.window_handle()
+            && let RawWindowHandle::Win32(win) = handle.as_raw()
+        {
+            return Some(win.hwnd.get());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = frame;
+    None
+}
+
+/// The popup window for each dialog. The small confirmations are modal overlays inside the main
+/// window; every other dialog is a non-modal popup window that leaves the main window usable
+/// (ADR-0048).
 fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
     match which {
         Dialog::Settings => ModalSpec::new(
@@ -1423,7 +1444,9 @@ fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
         .widths(340.0, 420.0)
         .default_size(400.0, 240.0)
         .min_size(340.0, 210.0)
-        .resizable(false),
+        .resizable(false)
+        .embedded(true)
+        .modal(true),
         Dialog::SavePreset { .. } => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "save_preset")),
             "save_preset",
@@ -1432,7 +1455,9 @@ fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
         .widths(320.0, 400.0)
         .default_size(380.0, 200.0)
         .min_size(320.0, 180.0)
-        .resizable(false),
+        .resizable(false)
+        .embedded(true)
+        .modal(true),
         Dialog::RenamePreset { .. } => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "rename_preset")),
             "rename_preset",
@@ -1441,7 +1466,9 @@ fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
         .widths(320.0, 400.0)
         .default_size(380.0, 200.0)
         .min_size(320.0, 180.0)
-        .resizable(false),
+        .resizable(false)
+        .embedded(true)
+        .modal(true),
         Dialog::PresetSchedule(_) => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "preset_schedule")),
             "preset_schedule",
@@ -1452,7 +1479,9 @@ fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
         .default_size(880.0, 620.0)
         .min_size(620.0, 420.0)
         .body_padding(false)
-        .resizable(true),
+        .resizable(true)
+        .embedded(true)
+        .modal(true),
         Dialog::CameraGroup(_) => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "camera_group")),
             "camera_group",
@@ -1461,7 +1490,9 @@ fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
         .widths(320.0, 400.0)
         .default_size(380.0, 240.0)
         .min_size(320.0, 200.0)
-        .resizable(false),
+        .resizable(false)
+        .embedded(true)
+        .modal(true),
     }
 }
 
@@ -1692,6 +1723,51 @@ mod tests {
             collect(&c.shape, &mut texts);
         }
         texts
+    }
+
+    #[test]
+    fn small_confirmations_are_in_app_modal_overlays_and_the_rest_are_free_windows() {
+        let id = DeviceId::lan("cam-1");
+        let table = [
+            (Dialog::Settings, false),
+            (Dialog::About, false),
+            (Dialog::Update, false),
+            (Dialog::AddCamera, false),
+            (Dialog::Import, false),
+            (Dialog::Bridges, false),
+            (Dialog::VerifyCode(id.clone()), true),
+            (
+                Dialog::SavePreset {
+                    device: id.clone(),
+                    default_index: 1,
+                },
+                true,
+            ),
+            (
+                Dialog::RenamePreset {
+                    device: id.clone(),
+                    preset: camdeck_core::ids::PresetId::new("1"),
+                    initial: "Gate".into(),
+                },
+                true,
+            ),
+            (Dialog::PresetSchedule(id.clone()), true),
+            (Dialog::CameraGroup(id), true),
+        ];
+        for (which, confirmation) in table {
+            let spec = dialog_spec(&which);
+            if confirmation {
+                assert!(
+                    spec.embedded && spec.modal,
+                    "{which:?} must be an embedded modal overlay (ADR-0048)"
+                );
+            } else {
+                assert!(
+                    !spec.modal && !spec.embedded,
+                    "{which:?} must be a free, non-modal popup window (ADR-0048)"
+                );
+            }
+        }
     }
 
     #[test]

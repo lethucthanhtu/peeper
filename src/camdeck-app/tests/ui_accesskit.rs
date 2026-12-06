@@ -1877,6 +1877,321 @@ fn pick_list_rows_and_action_rows_are_both_menu_items() {
     }
 }
 
+// ---- w4-popups: embedded confirmations ----
+
+const CONFIRM_TITLE: &str = "Delete preset?";
+const OPENER: &str = "Open confirmation";
+const MAIN_OTHER: &str = "Main window button";
+const CONFIRM_BODY: &str = "Confirm in body";
+const CANCEL_FOOTER: &str = "Cancel in footer";
+
+/// A main window with an opener button and a second main-window button, and one modal embedded
+/// confirmation drawn through `modal::show_window` while `open` is set.
+struct EmbeddedHs {
+    popups: PopupManager,
+    open: bool,
+    /// Times the overlay body was drawn.
+    body_draws: u32,
+    main_clicks: u32,
+    confirm_clicks: u32,
+}
+
+/// The same frame order as the app: `begin_frame`, the main window, the dialog, `end_frame`
+/// (which returns the focus to the opener once the overlay is gone).
+fn embedded_confirmation() -> Harness<'static, EmbeddedHs> {
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    // One id for every frame: a fresh id each frame would reset the window each time.
+    let dialog_id = egui::Id::unique("camdeck.test.embedded_confirmation");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(640.0, 480.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, hs: &mut EmbeddedHs| {
+                let ctx = ui.ctx().clone();
+                hs.popups
+                    .begin_frame(&std::collections::BTreeMap::new(), false, false);
+                ui.horizontal(|ui| {
+                    if ui.button(OPENER).clicked() {
+                        hs.open = true;
+                    }
+                    if ui.button(MAIN_OTHER).clicked() {
+                        hs.main_clicks += 1;
+                    }
+                });
+                if hs.open {
+                    let spec =
+                        ModalSpec::new(dialog_id, "test_embedded_confirmation", CONFIRM_TITLE)
+                            .widths(340.0, 420.0)
+                            .default_size(400.0, 200.0)
+                            .embedded(true)
+                            .modal(true);
+                    let EmbeddedHs {
+                        popups,
+                        open,
+                        body_draws,
+                        confirm_clicks,
+                        ..
+                    } = hs;
+                    let out = modal::show_window(
+                        &ctx,
+                        popups,
+                        spec,
+                        body_draws,
+                        |ui, draws| {
+                            *draws += 1;
+                            ui.label("This cannot be undone.");
+                            ui.button(CONFIRM_BODY).clicked()
+                        },
+                        |ui, _draws, confirmed| (confirmed, ui.button(CANCEL_FOOTER).clicked()),
+                    );
+                    if let Some((confirmed, cancelled)) = out.value {
+                        if confirmed {
+                            *confirm_clicks += 1;
+                        }
+                        if cancelled {
+                            *open = false;
+                        }
+                    }
+                    if out.closed {
+                        *open = false;
+                    }
+                }
+                let _ = hs.popups.end_frame(&ctx);
+            },
+            EmbeddedHs {
+                popups,
+                open: false,
+                body_draws: 0,
+                main_clicks: 0,
+                confirm_clicks: 0,
+            },
+        );
+    harness.run();
+    harness
+}
+
+/// Clicks the opener the way a user does: Tab focus on it, then an activation by the screen reader.
+fn open_embedded_confirmation(harness: &mut Harness<'_, EmbeddedHs>) {
+    harness.get_by_role_and_label(Role::Button, OPENER).focus();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, OPENER)
+            .is_focused(),
+        "the opener holds the focus before the overlay opens"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, OPENER)
+        .click_accesskit();
+    harness.run();
+    assert!(harness.state().open, "the opener opened the confirmation");
+}
+
+/// The names of the buttons that hold the keyboard focus now (none, or one).
+fn focused_button_names(harness: &Harness<'_, EmbeddedHs>) -> Vec<String> {
+    harness
+        .get_all_by_role(Role::Button)
+        .filter(|n| n.is_focused())
+        .filter_map(|n| n.accesskit_node().label())
+        .collect()
+}
+
+/// A screen reader announces the overlay as a modal dialog named by its title, and only while
+/// it is open.
+#[test]
+fn embedded_confirmation_is_a_modal_dialog_named_by_its_title() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, CONFIRM_TITLE)
+            .is_none(),
+        "no dialog before the overlay opens"
+    );
+    open_embedded_confirmation(&mut harness);
+    let dialog = harness.get_by_role_and_label(Role::Dialog, CONFIRM_TITLE);
+    assert!(
+        dialog.accesskit_node().is_modal(),
+        "the dialog node is marked modal"
+    );
+    // The body and footer are inside the same overlay.
+    let _ = harness.get_by_role_and_label(Role::Button, CONFIRM_BODY);
+    let _ = harness.get_by_role_and_label(Role::Button, CANCEL_FOOTER);
+}
+
+/// While the overlay is open, Tab and Shift+Tab stay on its widgets, and the main-window buttons
+/// take no focus (the control: before the overlay opens, Tab does reach them).
+#[test]
+fn embedded_confirmation_traps_keyboard_focus_inside_the_overlay() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+
+    // Control: with no overlay, Tab moves from the opener to the other main-window button.
+    harness.get_by_role_and_label(Role::Button, OPENER).focus();
+    harness.run();
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert_eq!(focused_button_names(&harness), vec![MAIN_OTHER.to_owned()]);
+
+    open_embedded_confirmation(&mut harness);
+    let overlay_buttons: Vec<String> = vec![
+        i18n::close_dialog().to_owned(),
+        CONFIRM_BODY.to_owned(),
+        CANCEL_FOOTER.to_owned(),
+    ];
+    let mut visited = std::collections::BTreeSet::new();
+    for step in 0..8 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let focused = focused_button_names(&harness);
+        visited.extend(focused.iter().cloned());
+        assert!(
+            !focused.iter().any(|n| n == OPENER || n == MAIN_OTHER),
+            "Tab step {step} moved the focus to a main-window button: {focused:?}"
+        );
+        assert!(
+            focused.iter().all(|n| overlay_buttons.contains(n)),
+            "Tab step {step} left the overlay: {focused:?}"
+        );
+    }
+    assert!(
+        visited.len() >= 2,
+        "Tab cycles through the overlay widgets, visited {visited:?}"
+    );
+    for step in 0..4 {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        harness.run();
+        let focused = focused_button_names(&harness);
+        assert!(
+            !focused.iter().any(|n| n == OPENER || n == MAIN_OTHER),
+            "Shift+Tab step {step} moved the focus to a main-window button: {focused:?}"
+        );
+    }
+
+    // Asking for the focus on a main-window button from outside does not work either.
+    harness
+        .get_by_role_and_label(Role::Button, MAIN_OTHER)
+        .focus();
+    harness.run();
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::Button, MAIN_OTHER)
+            .is_focused(),
+        "a main-window button took the focus under the modal overlay"
+    );
+}
+
+/// A mouse click on a main-window button under the overlay does nothing, while the overlay's own
+/// button still works.
+#[test]
+fn embedded_confirmation_blocks_clicks_on_the_main_window() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    let click_main_button = |h: &mut Harness<'_, EmbeddedHs>| {
+        let at = h
+            .get_by_role_and_label(Role::Button, MAIN_OTHER)
+            .rect()
+            .center();
+        h.hover_at(at);
+        h.run();
+        h.drag_at(at);
+        h.run();
+        h.drop_at(at);
+        h.run();
+    };
+    // Control: with no overlay the same mouse click reaches the button.
+    click_main_button(&mut harness);
+    assert_eq!(
+        harness.state().main_clicks,
+        1,
+        "the click reaches the button"
+    );
+
+    open_embedded_confirmation(&mut harness);
+    click_main_button(&mut harness);
+    assert_eq!(
+        harness.state().main_clicks,
+        1,
+        "the scrim took the click under the overlay"
+    );
+    assert!(harness.state().open, "the overlay stays open");
+
+    harness
+        .get_by_role_and_label(Role::Button, CONFIRM_BODY)
+        .click_accesskit();
+    harness.run();
+    assert_eq!(harness.state().confirm_clicks, 1, "the overlay still works");
+}
+
+/// Esc closes the overlay, and its body is no longer drawn.
+#[test]
+fn embedded_confirmation_closes_on_escape() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    open_embedded_confirmation(&mut harness);
+    assert!(harness.state().body_draws > 0, "the body was drawn");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!harness.state().open, "Esc closed the overlay");
+    let draws = harness.state().body_draws;
+    harness.run();
+    assert_eq!(harness.state().body_draws, draws, "the body is not drawn");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, CONFIRM_TITLE)
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, CONFIRM_BODY)
+            .is_none()
+    );
+}
+
+/// After the overlay closes (Esc, its Cancel button, or its close button) the focus is back on
+/// the button that opened it.
+#[test]
+fn embedded_confirmation_returns_focus_to_the_opener_on_close() {
+    let _restore = setup_english_dark();
+    type Closer = fn(&mut Harness<'_, EmbeddedHs>);
+    let closers: [(&str, Closer); 3] = [
+        ("Esc", |h| h.key_press(egui::Key::Escape)),
+        ("footer button", |h| {
+            h.get_by_role_and_label(Role::Button, CANCEL_FOOTER)
+                .click_accesskit()
+        }),
+        ("header close button", |h| {
+            h.get_by_role_and_label(Role::Button, i18n::close_dialog())
+                .click_accesskit()
+        }),
+    ];
+    for (name, close) in closers {
+        let mut harness = embedded_confirmation();
+        open_embedded_confirmation(&mut harness);
+        // Move the focus into the overlay first, so it is not still on the opener by chance.
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(
+            !harness
+                .get_by_role_and_label(Role::Button, OPENER)
+                .is_focused(),
+            "{name}: the focus left the opener while the overlay was open"
+        );
+
+        close(&mut harness);
+        harness.run();
+        assert!(!harness.state().open, "{name}: the overlay closed");
+        assert_eq!(
+            focused_button_names(&harness),
+            vec![OPENER.to_owned()],
+            "{name}: the focus returns to the opener"
+        );
+    }
+}
+
 // ---- w4-settings: settings tabs ----
 
 /// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
