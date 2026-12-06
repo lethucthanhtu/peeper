@@ -41,16 +41,19 @@ Status: UNDER CONSTRUCTION. Nobody uses it until the owner says it is done.
 - The source is public (owner, 2026-12-04; ADR-0044). The owner allows
   (2026-11-23/24) private, unofficial vendor cloud APIs and reverse engineering
   of vendor protocols and of the DLLs installed in `E:\Applications\Ezviz Studio`
-  for interoperability with the owner's own devices; a separate bridge process
-  may load those DLLs in place. Never commit, copy or redistribute vendor files,
-  binaries, keys or extracted secrets; recon notes must not contain secrets.
-  Never run EzvizStudio.exe, its updater or installer, never let vendor DLLs
-  write into their folder, never log in to the owner's real accounts or move a
-  real camera without asking. Reverse engineering is a normal, allowed tool here:
-  static and dynamic analysis of vendor binaries (Ghidra, rizin, debuggers),
-  capturing and decoding the traffic of the owner's own devices and apps, and
-  re-implementing vendor protocols. Do not stop at "undocumented"; dig in, and
-  record findings in `docs/recon/`.
+  for interoperability with the owner's own devices (the EZVIZ bridge and
+  `ezviz-cas` stream in pure Rust over VTM/VTDU without loading vendor DLLs;
+  only the standalone `ezviz-cas selftest` RE cross-check still loads
+  `libCASClient.dll` in place at low integrity — see
+  `docs/recon/ezviz-netstream-re.md`). Never commit, copy or redistribute vendor
+  files, binaries, keys or extracted secrets; recon notes must not contain
+  secrets. Never run EzvizStudio.exe, its updater or installer, never let vendor
+  DLLs write into their folder, never log in to the owner's real accounts or
+  move a real camera without asking. Reverse engineering is a normal, allowed
+  tool here: static and dynamic analysis of vendor binaries (Ghidra, rizin,
+  debuggers), capturing and decoding the traffic of the owner's own devices and
+  apps, and re-implementing vendor protocols. Do not stop at "undocumented"; dig
+  in, and record findings in `docs/recon/`.
 - Mobile apps are sideload only (owner, 2026-12-05): debug APK, unsigned or
   free-Apple-ID .ipa. Any app-store submission needs the owner's explicit
   approval after legal review. Every desktop push, tag or release needs fresh
