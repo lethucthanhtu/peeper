@@ -584,6 +584,7 @@ fn status_key(status: HttpStatus) -> Option<Key> {
         HttpStatus::PortBusy => Some(Key::McpHttpStatusPortBusy),
         HttpStatus::Failed => Some(Key::McpHttpStatusFailed),
         HttpStatus::NoToken => Some(Key::McpHttpStatusNoToken),
+        HttpStatus::Broken => Some(Key::McpHttpStatusBroken),
     }
 }
 
@@ -602,7 +603,10 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
     );
     if let Some(key) = status_key(view.status) {
         let color = match view.status {
-            HttpStatus::PortBusy | HttpStatus::Failed | HttpStatus::NoToken => p.danger,
+            HttpStatus::PortBusy
+            | HttpStatus::Failed
+            | HttpStatus::NoToken
+            | HttpStatus::Broken => p.danger,
             _ => p.text_muted,
         };
         ui.label(

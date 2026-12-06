@@ -52,6 +52,9 @@ pub enum HttpStatus {
     Failed,
     /// The Credential Manager would not give or keep the token.
     NoToken,
+    /// A tool call failed inside Peeper, so agent access stays off until Peeper restarts. The
+    /// host itself never reports this; the app sets it.
+    Broken,
 }
 
 /// A fresh token: `pmcp_` and 256 random bits as base64url.

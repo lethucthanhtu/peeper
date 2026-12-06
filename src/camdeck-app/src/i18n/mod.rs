@@ -557,6 +557,7 @@ define_keys! {
     McpHttpStatusPortBusy,
     McpHttpStatusFailed,
     McpHttpStatusNoToken,
+    McpHttpStatusBroken,
     McpHttpUrl,
     McpHttpPort,
     McpHttpNewPort,

@@ -517,6 +517,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpStatusNoToken => {
             "Windows would not store the token, so the HTTP server is off."
         }
+        Key::McpHttpStatusBroken => {
+            "An AI agent request failed inside Peeper, so agent access is off. Restart Peeper to turn it back on."
+        }
         Key::McpHttpUrl => "Address",
         Key::McpHttpPort => "Port: {port}",
         Key::McpHttpNewPort => "Choose another port",

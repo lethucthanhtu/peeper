@@ -64,6 +64,8 @@ pub struct CamDeckApp {
     mcp_http_epoch_seen: u64,
     /// How the last token replacement ended, until the next frame shows its toast.
     mcp_http_regenerated: Option<bool>,
+    /// A tool call panicked: agents are refused and the HTTP server stays off until restart.
+    mcp_broken: bool,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
     /// True once a tray icon is attached; without one the window never hides to the tray.
@@ -104,6 +106,7 @@ impl CamDeckApp {
             mcp_http: crate::mcp_http::HttpHost::default(),
             mcp_http_epoch_seen: 0,
             mcp_http_regenerated: None,
+            mcp_broken: false,
             tray: None,
             tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
@@ -166,10 +169,14 @@ impl CamDeckApp {
             self.mcp_http_regenerated = Some(saved);
         }
         let settings = &self.state.settings;
-        let want =
-            (settings.mcp_allow && settings.mcp_http_port != 0).then_some(settings.mcp_http_port);
+        let want = (!self.mcp_broken && settings.mcp_allow && settings.mcp_http_port != 0)
+            .then_some(settings.mcp_http_port);
         self.mcp_http.sync(want);
-        self.state.mcp_http_status = self.mcp_http.status();
+        self.state.mcp_http_status = if self.mcp_broken {
+            crate::mcp_http::HttpStatus::Broken
+        } else {
+            self.mcp_http.status()
+        };
     }
 
     /// Hands the HTTP server its connection to the app. Nothing listens until "Allow AI agents"
@@ -186,11 +193,27 @@ impl CamDeckApp {
 
     /// Runs the tool calls AI agents sent since the last frame.
     fn serve_agents(&mut self) {
-        let handle = self.rt.handle.clone();
-        for job in self.mcp.take_jobs() {
-            crate::mcp::guarded(self, &handle, job, crate::mcp::handle);
-        }
+        let jobs = self.mcp.take_jobs();
+        self.run_agent_jobs(jobs, crate::mcp::handle);
         self.state.mcp_agents = self.mcp.shared.agents();
+    }
+
+    /// Runs `jobs` with `run`, each guarded. After a panic the app may be half changed, so every
+    /// later call is refused and the HTTP server is stopped (without waiting) until restart.
+    fn run_agent_jobs(
+        &mut self,
+        jobs: Vec<crate::mcp::Job>,
+        mut run: impl FnMut(&mut CamDeckApp, crate::mcp::Job),
+    ) {
+        let handle = self.rt.handle.clone();
+        for job in jobs {
+            if self.mcp_broken {
+                crate::mcp::refuse(job);
+            } else if crate::mcp::guarded(self, &handle, job, &mut run) {
+                self.mcp_broken = true;
+                self.sync_mcp_gates();
+            }
+        }
     }
 
     /// Borrows the explicit services context passed to dialog renderers.
@@ -675,6 +698,80 @@ mod tests {
         assert_eq!(app.mcp_http_regenerated, Some(false));
         assert_eq!(app.mcp_http.generation(), 0);
         assert_eq!(app.mcp_http.status(), crate::mcp_http::HttpStatus::NoToken);
+    }
+
+    fn agent_job(
+        call: camdeck_mcp_proto::Call,
+    ) -> (
+        crate::mcp::Job,
+        tokio::sync::oneshot::Receiver<
+            Result<camdeck_mcp_proto::Reply, camdeck_mcp_proto::Failure>,
+        >,
+    ) {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        (crate::mcp::Job { call, reply }, answer)
+    }
+
+    fn port_is_free(port: u16) -> bool {
+        (0..100).any(|_| {
+            let free = std::net::TcpListener::bind(("127.0.0.1", port)).is_ok();
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            free
+        })
+    }
+
+    #[test]
+    fn a_panic_after_a_partial_change_stops_agent_access_until_restart() {
+        use crate::mcp_http::HttpStatus;
+        use camdeck_mcp_proto::{Call, ErrorCode};
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app_with_store(&tokio, home.path(), Arc::new(InMemorySecretStore::new()));
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        app.state.settings.mcp_allow = true;
+        app.state.settings.mcp_http_port = port;
+        app.sync_mcp_gates();
+        assert_eq!(app.state.mcp_http_status, HttpStatus::Running);
+
+        let (first, first_answer) = agent_job(Call::AppStatus);
+        let eco = app.state.settings.eco;
+        app.run_agent_jobs(vec![first], |app, _job| {
+            app.state.settings.eco = !eco;
+            panic!("a bug half way through a tool handler");
+        });
+        let failure = tokio.block_on(first_answer).unwrap().unwrap_err();
+        assert_eq!(failure.code, ErrorCode::Internal);
+
+        let mut ran = 0;
+        let (second, second_answer) = agent_job(Call::AppStatus);
+        app.run_agent_jobs(vec![second], |_, job| {
+            ran += 1;
+            let _ = job.reply.send(Err(camdeck_mcp_proto::Failure::new(
+                ErrorCode::Internal,
+                "ran",
+            )));
+        });
+        assert_eq!(ran, 0, "no call runs on state a panic may have broken");
+        let refused = tokio.block_on(second_answer).unwrap().unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Internal);
+        assert_eq!(refused.message, failure.message);
+
+        assert_eq!(app.state.mcp_http_status, HttpStatus::Broken);
+        assert!(port_is_free(port), "the listener is down");
+        // Neither the next frame nor turning access off and on brings it back.
+        app.state.settings.mcp_allow = false;
+        app.sync_mcp_gates();
+        app.state.settings.mcp_allow = true;
+        app.sync_mcp_gates();
+        assert_eq!(app.state.mcp_http_status, HttpStatus::Broken);
+        assert_eq!(app.mcp_http.status(), HttpStatus::Off);
+        assert!(port_is_free(port));
     }
 
     #[test]

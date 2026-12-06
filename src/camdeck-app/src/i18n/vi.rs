@@ -511,6 +511,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Máy chủ HTTP không khởi động được hoặc dừng quá nhiều lần. Hãy tắt rồi bật lại mục Cho phép tác nhân AI để thử lại."
         }
         Key::McpHttpStatusNoToken => "Windows không lưu được mã bí mật, nên máy chủ HTTP đang tắt.",
+        Key::McpHttpStatusBroken => {
+            "Một yêu cầu của tác nhân AI bị lỗi bên trong Peeper, nên quyền truy cập của tác nhân đang tắt. Hãy khởi động lại Peeper để bật lại."
+        }
         Key::McpHttpUrl => "Địa chỉ",
         Key::McpHttpPort => "Cổng: {port}",
         Key::McpHttpNewPort => "Chọn cổng khác",

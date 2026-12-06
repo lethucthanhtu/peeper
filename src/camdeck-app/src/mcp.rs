@@ -324,23 +324,30 @@ fn fail(code: ErrorCode, message: impl Into<String>) -> Plan {
 
 /// Runs one call with `run` and makes sure the agent gets an answer. A panic in `run` (a bug in a
 /// tool handler) is caught here, on the UI thread, so it cannot take the window down: the agent
-/// gets a plain internal error (never the panic text or the call's arguments) and the next call
-/// runs as usual. An answer that `run` sends later, from a spawned task, is passed on when it
-/// comes; one that never comes (its sender dropped) also becomes an internal error.
+/// gets a plain internal error (never the panic text or the call's arguments), one warning names
+/// the tool, and `true` comes back. The panic may have left the app half changed, so the caller
+/// must then [`refuse`] every later call until Peeper restarts. An answer that `run` sends later,
+/// from a spawned task, is passed on when it comes; one that never comes (its sender dropped)
+/// also becomes an internal error.
+#[must_use = "after a panic every later call must be refused"]
 pub fn guarded<A>(
     app: &mut A,
     handle: &tokio::runtime::Handle,
     job: Job,
     run: impl FnOnce(&mut A, Job),
-) {
+) -> bool {
     let Job { call, reply } = job;
     let tool = call.name();
     let (inner, mut answer) = oneshot::channel();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run(app, Job { call, reply: inner });
     }));
-    if ran.is_err() {
-        tracing::warn!(tool, "an AI agent tool call failed inside Peeper");
+    let panicked = ran.is_err();
+    if panicked {
+        tracing::warn!(
+            tool,
+            "an AI agent tool call failed inside Peeper; agent access is off until Peeper restarts"
+        );
     }
     match answer.try_recv() {
         Ok(result) => {
@@ -356,6 +363,13 @@ pub fn guarded<A>(
             });
         }
     }
+    panicked
+}
+
+/// Answers a call without running it, after an earlier call panicked: the same internal error
+/// that call got.
+pub fn refuse(job: Job) {
+    let _ = job.reply.send(Err(internal_failure()));
 }
 
 fn internal_failure() -> Failure {
@@ -1193,25 +1207,27 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_while_handling_a_call_answers_an_internal_error_and_the_next_call_still_runs() {
+    fn a_panic_while_handling_a_call_answers_an_internal_error_and_is_reported() {
         let rt = rt();
         let mut served = 0u32;
         let (first, first_answer) = job(Call::FocusCamera {
             camera: "argument-that-must-not-leak".into(),
         });
-        guarded(&mut served, rt.handle(), first, |_, _| {
+        let panicked = guarded(&mut served, rt.handle(), first, |_, _| {
             panic!("a bug in a tool handler");
         });
+        assert!(panicked);
         let failure = rt.block_on(first_answer).unwrap().unwrap_err();
         assert_eq!(failure.code, ErrorCode::Internal);
         assert!(!failure.message.contains("argument-that-must-not-leak"));
         assert!(!failure.message.contains("a bug in a tool handler"));
 
         let (second, second_answer) = job(Call::AppStatus);
-        guarded(&mut served, rt.handle(), second, |n, job| {
+        let panicked = guarded(&mut served, rt.handle(), second, |n, job| {
             *n += 1;
             let _ = job.reply.send(Ok(done("ok")));
         });
+        assert!(!panicked);
         assert_eq!(rt.block_on(second_answer).unwrap(), Ok(done("ok")));
         assert_eq!(served, 1);
     }
@@ -1221,16 +1237,16 @@ mod tests {
         let rt = rt();
         let (call, answer) = job(Call::AppStatus);
         let handle = rt.handle().clone();
-        guarded(&mut (), rt.handle(), call, move |_, job| {
+        assert!(!guarded(&mut (), rt.handle(), call, move |_, job| {
             handle.spawn(async move {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 let _ = job.reply.send(Ok(done("later")));
             });
-        });
+        }));
         assert_eq!(rt.block_on(answer).unwrap(), Ok(done("later")));
 
         let (call, answer) = job(Call::AppStatus);
-        guarded(&mut (), rt.handle(), call, |_, job| drop(job));
+        assert!(!guarded(&mut (), rt.handle(), call, |_, job| drop(job)));
         let dropped = rt.block_on(answer).unwrap().unwrap_err();
         assert_eq!(dropped.code, ErrorCode::Internal);
     }
