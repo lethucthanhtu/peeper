@@ -106,6 +106,15 @@ with the same bytes as the MSI's: `<64 lowercase hex>  <file name>`, LF, no BOM.
 | `Peeper-<version>-android.apk` | Android | Release build signed with your own keystore. Only when the optional signed build ran (see below). |
 | `Peeper-<version>-ios-unsigned.ipa` | iOS | Unsigned. It must be re-signed by a sideload tool before it runs. |
 
+Both APKs carry the same version as the MSI: `app/build.gradle.kts` reads `[workspace.package]
+version` from `Cargo.toml` and sets `versionName` to it and `versionCode` to
+`major*10000 + minor*100 + patch` (0.5.5 is 505), so a newer release installs over an older one.
+The build stops if that version is not `major.minor.patch`, or if minor or patch is over 99.
+`mobile/android/check-version.sh` reads the built APK with `aapt2` and fails when its
+`versionName` or `versionCode` does not match `Cargo.toml`; `mobile.yml` runs it on the debug APK
+and on the signed APK, so a tag cannot publish an APK with another version. To check an APK by
+hand: `bash mobile/android/check-version.sh <apk>` (needs `ANDROID_HOME` or `aapt2` on PATH).
+
 There is no Android App Bundle (`.aab`): the build makes none, and an AAB is only for store
 upload. Nothing is uploaded to Google Play or App Store Connect; the phone apps are for sideload
 only (AGENTS.md).
@@ -270,7 +279,8 @@ custom folder in `HKCU\Software\Peeper\InstallFolder`, so an upgrade without `IN
 stays there. Inside Peeper, **About** -> **Install and restart** does the upgrade silently and
 starts Peeper again (ADR-0039).
 
-- Bump `version` in `Cargo.toml` for every release you hand out.
+- Bump `version` in `Cargo.toml` for every release you hand out. The Android app takes its
+  version from the same line, so nothing else needs a bump.
 - Reinstalling the same version is allowed and works as a repair.
 - Installing an older version over a newer one stops with
   "A newer version of Peeper is already installed."

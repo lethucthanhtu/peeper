@@ -7,6 +7,29 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The app version is the workspace version: [workspace.package] version in the repository's
+// Cargo.toml, the same number as the Windows MSI and the release tag v<version>. versionCode is
+// major*10000 + minor*100 + patch (0.5.5 -> 505), so every release installs over the one before.
+// mobile/android/check-version.sh checks a built APK against Cargo.toml (mobile.yml runs it).
+val cargoToml = rootProject.layout.projectDirectory.file("../../Cargo.toml")
+val peeperVersion: String = run {
+    val text = providers.fileContents(cargoToml).asText.get()
+    val section = Regex("""(?ms)^\[workspace\.package]\s*$(.*?)(?=^\[|\z)""").find(text)
+        ?: throw GradleException("no [workspace.package] section in ${cargoToml.asFile}")
+    val version = Regex("""(?m)^version\s*=\s*"([^"]*)"""").find(section.groupValues[1])?.groupValues?.get(1)
+        ?: throw GradleException("no version in [workspace.package] of ${cargoToml.asFile}")
+    if (!Regex("""\d+\.\d+\.\d+""").matches(version)) {
+        throw GradleException("version '$version' in ${cargoToml.asFile} is not major.minor.patch")
+    }
+    version
+}
+val peeperVersionCode: Int = peeperVersion.split('.').map(String::toInt).let { (major, minor, patch) ->
+    if (minor > 99 || patch > 99 || major > 2099) {
+        throw GradleException("version $peeperVersion does not fit versionCode major*10000+minor*100+patch")
+    }
+    major * 10000 + minor * 100 + patch
+}
+
 android {
     namespace = "app.peeper.mobile"
     compileSdk = 35
@@ -15,8 +38,8 @@ android {
         applicationId = "app.peeper.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = peeperVersionCode
+        versionName = peeperVersion
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
