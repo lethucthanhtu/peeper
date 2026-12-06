@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-07
+
 ### Added
 - Claude Desktop extension: **Settings > MCP > Connect an AI app** has an **Install in Claude Desktop** button that opens `peeper.mcpb`, which the installer puts next to `peeper.exe`. Claude Desktop asks for the port and the token and keeps the token as a sensitive setting. The extension only talks to `127.0.0.1` and never logs the token.
 - **Connect an AI app** also shows setups for Codex (`codex mcp add peeper --url ... --bearer-token-env-var PEEPER_MCP_TOKEN`) and Gemini CLI.
