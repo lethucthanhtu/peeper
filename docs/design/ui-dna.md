@@ -1,7 +1,7 @@
 # Peeper UI DNA
 
 The design rules every Peeper UI change follows. This file describes what the **shipped code**
-does (0.5.5). `src/camdeck-app/src/ui/theme.rs` is the source of truth for values. When this file
+does (0.5.6 UI fixes included). `src/camdeck-app/src/ui/theme.rs` is the source of truth for values. When this file
 and the code disagree, the code wins and the gap goes in [Open inconsistencies](#open-inconsistencies).
 
 Related docs: [blueprint.md](blueprint.md) (the original spec), [brand.md](brand.md) (mark,
@@ -14,7 +14,9 @@ The short summary is [DESIGN.md](../../DESIGN.md) in the repo root.
    animation. The REC indicator is a static dot plus text, never a pulse. The only motion is a
    0.12 s fade.
 2. **Video first.** Tiles get the space. Tile backgrounds stay near-black (`bg_tile #090A0C`)
-   in both themes. Chrome sits on top of video only on hover or focus, and always on a dark scrim.
+   in both themes. At rest the picture stays clean: the camera name sits on the raw picture
+   with only a thin dark halo, and status chips keep their own small pills. Controls appear on
+   hover or focus, on a dark scrim pill, and a soft top fade comes in with them.
 3. **Calm chrome.** Muted neutrals, one accent, and status colour only where it means
    something. No gradients, glow or shimmer. Text is never in capitals and never uses letter
    spacing. Microcopy is calm, with no exclamation marks.
@@ -209,14 +211,18 @@ is open, the main window gets `scrim_modal`.
 - Tile: `bg_tile` fill, radius `TILE` 12. Tiles sit 6 px apart in the grid (`TILE_GAP`).
 - Picture: clipped to the rounded tile (`tile::picture_outline`) wherever it reaches the tile
   edge, letterboxed or not, so video never pokes past the 12 px corners.
-- Caption row: there is **no caption strip**. The camera name sits on the left of the top
-  `TILE_BAR_H` 30 row, painted white over a 1 px `color::TEXT_HALO` halo (the name drawn at the
-  4 offsets in `tile::NAME_HALO`), so it reads on any picture. State chips start from the right
-  edge (`rect.max.x − MD`).
+- Caption row: there is **no caption strip or flat scrim**. At rest the camera name sits on the
+  raw picture on the left of the top `TILE_BAR_H` 30 row, painted white over a 1 px
+  `color::TEXT_HALO` halo (the name drawn at the 4 offsets in `tile::NAME_HALO`), so it reads on
+  any picture. State chips start from the right edge (`rect.max.x − MD`).
+- Live dot: a live tile shows a 6 px `success` dot just before the name, 8 px from it, instead
+  of a state chip. It has no backing yet (inconsistency 23).
 - Hover fade: on hover only, a `scrim_soft` gradient runs from the tile top down to transparent
-  at 30 px (`caption_fade`), clipped to the tile radius.
+  at 30 px (`caption_fade`), clipped to the tile radius. Nothing dark covers the picture at
+  rest.
 - Chips: 20 high, 7 px padding, 6 px gap, 12 px icon, 6 px dot, `scrim_soft` fill, `PILL`
-  radius. A live tile shows only the dot. Any other state shows an icon and a word, with no dot.
+  radius. A live tile shows no chip, only the live dot by the name. Any other state shows a chip
+  with an icon and a word, and no live dot.
 - Badges: 22 high, 14 px icon, 6 px padding, radius `MD`. They sit under the caption row at
   `TILE_BAR_H + SM`. The siren badge is clickable.
 - **Hover action bar.** It is inset in the top right corner, `ACTIONS_INSET` 8 px in from the
@@ -519,7 +525,8 @@ Run this for every UI change:
 - [ ] Menu actions use `menu::action` rows (icon + label + hover fill), never input-styled boxes.
 - [ ] Dialogs have one Primary on the right, with actions in the sticky footer.
 - [ ] Toast glyphs are centred vertically. Errors and warnings stay until dismissed.
-- [ ] Tile chrome sits on a dark scrim with inset padding and stays while focused.
+- [ ] Tile controls sit on a dark scrim pill with inset padding and stay while focused. Nothing
+  dark covers the picture at rest; the name relies on its halo.
 - [ ] Text is never in capitals and has no letter spacing. Long text truncates with an ellipsis
   and a tooltip. Microcopy is calm and Vietnamese first.
 - [ ] The layout works at 150% text scale and at the minimum window size.
@@ -587,3 +594,7 @@ with itself. Each one says what the code does today. Nothing here has been chang
 22. **Arrow keys.** Blueprint §8 expects arrow keys inside segmented controls and the grid.
     `segmented_control` and `menu::segmented` cells are separate Tab stops with no arrow
     handling.
+23. **Live dot contrast.** The live dot (`tile.rs`, the caption row) is a bare 6 px `success`
+    circle on the raw picture. On a bright picture it reads at about 1.8:1 (green on white),
+    which fails WCAG 1.4.11 (3:1 for UI parts). The planned fix is a dark halo ring around the
+    dot, in code, for 0.5.6.

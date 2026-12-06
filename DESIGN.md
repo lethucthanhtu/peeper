@@ -132,8 +132,9 @@ outer radius minus the inset.
 ## Components
 
 - **Camera tile:** the picture is clipped to the 12 px rounded tile. There is no caption strip:
-  the name carries a 1 px black halo, and a soft top fade appears on hover only. State chips
-  show a dot when live, and an icon and word otherwise.
+  the name sits on the raw picture with a 1 px black halo, and a soft top fade appears on hover
+  only. A live tile shows a green dot by the name; other states show a chip with an icon and a
+  word.
   - Hover bar: 26 px buttons, 2 px gap, 3 px inset, on a black α176 pill with radius 10, set
     8 px in from the top right corner.
   - Focus and selection rings are drawn inside the tile.
