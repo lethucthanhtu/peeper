@@ -30,12 +30,14 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 ## P0 — Always-Visible Primary Chrome & Main Viewport
 
 ### P0-1. Uppercase text and extra letter spacing on sidebar group headers
+- **Status:** Fixed in 75814f0.
 - **Where:** `shell.rs:637, 641, 645`
 - **Current:** `group_header` renders `name.to_uppercase()` with `extra_letter_spacing: 0.6` and truncates via `TextWrapping::truncate_at_width(name_max)` without adding a hover tooltip when elided.
 - **Rule violated:** `ui-dna.md` §1 Principle 3, §2.7, §7 & `DESIGN.md` (*"Text is never in capitals and never uses letter spacing"*; *"A single-line label truncates with an ellipsis and shows the full text in a tooltip"*).
 - **Fix:** Render `name` as-is with `extra_letter_spacing: 0.0` (`theme::font(text::CAPTION)` or `theme::font_semibold(text::CAPTION)`) and attach `resp.on_hover_text(name)` when `galley.elided`.
 
 ### P0-2. Raw `ui.button` inside the camera-list context menu
+- **Status:** Fixed in 75814f0.
 - **Where:** `shell.rs:492`
 - **Current:** Inside `super::menu::list(...)`: `if ui.button(i18n::t(Key::ListSetGroup)).clicked()`.
 - **Rule violated:** `ui-dna.md` §3.5 & §7 (*"Menu actions use `menu::action` rows (icon + label + hover fill), never input-styled boxes"*).
@@ -54,24 +56,28 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **Fix:** Fill modal/panel surfaces with `pal.bg_raised` (or update §3.9 if `bg_panel` is intentional) and unify the outer hairline border on `pal.border`.
 
 ### P0-5. Headings use `.strong()` instead of Semibold 600, and dialog/empty-state title scale mismatches
+- **Status:** Partly fixed in 75814f0 (shell.rs titles only; modal.rs, mod.rs and playback_header.rs belong to other lanes).
 - **Where:** `modal.rs:668`, `shell.rs:391, 900`, `mod.rs:1115`, `playback_header.rs:155`
 - **Current:** `modal.rs:668` draws dialog titles with `theme::font(text::TITLE).strong()` (16 px regular weight; egui's `.strong()` only changes colour and does not pick `SEMIBOLD_FAMILY`). `shell.rs:391, 900` and `mod.rs:1115` also use `.strong()`, and the empty-state hero at `mod.rs:1115` uses `text::HEADING` (20) instead of `text::DISPLAY` (26).
 - **Rule violated:** `ui-dna.md` §2.7 (Semibold 600 for headings/buttons; `DISPLAY` 26 = empty-state hero, `HEADING` 20 = dialog/page titles, `TITLE` 16 = section titles).
 - **Fix:** Use `theme::font_semibold(text::HEADING)` for dialog titles, `theme::font_semibold(text::DISPLAY)` for `mod.rs:1115`, and `theme::font_semibold(text::TITLE)` for section titles.
 
 ### P0-6. Layout switch segments are 26 px tall, use `Role::Button`, and add a 4th segmented style
+- **Status:** Fixed in 75814f0 (28 px segments, RadioButton roles in a named RadioGroup, space tokens); the switch keeps its raised-pill look, so the 4th segmented style in §8 #7 remains.
 - **Where:** `shell.rs:1018-1102`
 - **Current:** `switch_segment` height is `size::ICON_BUTTON - 2.0 * SWITCH_PAD` = `26.0` px (`< 28` minimum hit target), announces `Role::Button` instead of `Role::RadioButton`, and draws `bg_input` + `bg_raised` + `1px border_strong` + `1.5px accent` underline (a 4th variant on top of `ui-dna.md` §8 #7).
 - **Rule violated:** `ui-dna.md` §6 (28×28 minimum hit target; segmented cells = `Role::RadioButton`) and §2.9 (1.5 px stroke outside icons).
 - **Fix:** Raise track height to `32.0` (28 px segments) or list it explicitly as an exception, switch AccessKit role to `Role::RadioButton` inside a `RadioGroup`, and replace `SWITCH_PAD`/`SWITCH_GAP` literals with `space::XXS`.
 
 ### P0-7. Off-scale 10 px font in sidebar unread badge
+- **Status:** Fixed in 75814f0.
 - **Where:** `shell.rs:327`
 - **Current:** `paint_badge` constructs `egui::FontId::proportional(10.0)`.
 - **Rule violated:** `ui-dna.md` §2.7 & `DESIGN.md` (smallest scale step is `text::CAPTION = 11.5`; no raw font sizes).
 - **Fix:** Use `theme::font(text::CAPTION)` with a slightly larger badge radius, or formalize a `theme::text::BADGE` token in `theme.rs` and `ui-dna.md`.
 
 ### P0-8. Elided sidebar camera names omit full name in tooltip; `side_action` never truncates
+- **Status:** Fixed in 75814f0.
 - **Where:** `shell.rs:713, 749-755, 805-811`
 - **Current:** `camera_row` truncates `name` while `row_tooltip` (`713`) shows only `LAN`/`Cloud` (+ not-in-grid), omitting the full camera name when elided. `side_action` (`805`) calls `p.text(...)` without truncation and can overflow at 150% text scale.
 - **Rule violated:** `ui-dna.md` §2.7 & §6 (*"truncate, don't overlap"*; full text in tooltip).
@@ -106,18 +112,21 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **Fix:** Replace with a static icon (`Icon::Playback` / `Icon::Refresh`) and busy status label.
 
 ### P1-4. Local detection tile highlight border uses 4 px radius instead of `TILE` (12 px)
+- **Status:** Fixed in e46a55d.
 - **Where:** `detect_overlay.rs:785` (and light-palette lookups at `742, 811, 839`)
 - **Current:** `painter.rect_stroke(tile, 4.0, Stroke::new(3.0, color), StrokeKind::Inside)` mismatches the 12 px rounded tile (`paint_alarm` at line `815` correctly uses `theme::radius::TILE`).
 - **Rule violated:** `ui-dna.md` §2.6 & §3.1 (*"Tile: radius `TILE` 12"*).
 - **Fix:** Replace `4.0` with `theme::radius::TILE`, and use `theme::dark()` for dark-video overlay strokes/text.
 
 ### P1-5. Detection area editor paints light-theme `theme::palette()` tokens onto dark video
+- **Status:** Fixed in e46a55d.
 - **Where:** `detection_area.rs:194, 237, 254, 606`
 - **Current:** On the dark `BG_TILE` video canvas, grid lines use `theme::palette().text.gamma_multiply(0.45)` (in light mode `#1F1D1A` at 45% on `#090A0C` is nearly invisible), and cell fills/strokes/focus ring use `theme::palette().accent`.
 - **Rule violated:** `ui-dna.md` §3.1 (*"Don't: Use light-theme palette colours on video"*) & §7 (*"works in dark and light mode"*).
 - **Fix:** Switch canvas grid lines, cell fills/borders, and focus ring to `theme::dark()`.
 
 ### P1-6. Custom bottom-centre toast in `pad.rs` bypasses `ToastHost`
+- **Status:** Fixed in bb8e010.
 - **Where:** `pad.rs:340-368`
 - **Current:** `show_notice` draws its own `Area` at `CENTER_BOTTOM` offset `-space::XL` (`-24`), with `bg_raised` (even in light mode), `radius::MD` (6 px), no E1 shadow, no 16 px glyph, `BODY` 14 px text, and no AccessKit `Role::Status` live region; can collide with `ToastHost`.
 - **Rule violated:** `ui-dna.md` §3.6 (`ToastHost` contract).
@@ -144,6 +153,7 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **Rule violated:** `ui-dna.md` §2.6, §2.7, §2.8, §3.4, §3.7, §6.
 
 ### P1-10. PTZ overlay and presets popup gaps
+- **Status:** Fixed in d9e81bc.
 - **Where:** `ptz.rs:273, 316-333, 529-656, 726, 765-825`
 - **Current:**
   - `ptz.rs:818`: `ui.button(format!("+ {}", ...))` inside the presets popup (input-styled box + literal `"+"` instead of `menu::action(ui, Icon::Plus, ...)` — §3.5 & §5).
@@ -154,6 +164,7 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
   - `ptz.rs:316-333`: Closed presets `ComboBox` over dark video uses the active light/dark theme palette (white box over dark video in light mode — §3.1); raw `28.0` literal instead of `size::BUTTON_H_SM`.
 
 ### P1-11. Tile More menu (`quick.rs` & `detection_area.rs`) gaps
+- **Status:** Fixed in 153919a (quick.rs) and e46a55d (detection_area.rs).
 - **`detection_area.rs:308`:** "Edit detection area" inside the More menu renders as `theme::add_button(Secondary)` (bordered box) instead of `super::menu::action(ui, Icon::Edit, ...)` like sibling rows in `audio.rs:226, 234` (§3.5 & §7).
 - **`quick.rs:137-165`:** Sensitivity stepper uses `Layout::right_to_left` (Tab visits `+` before `−`), `24.0` button size (`< 28`), and raw symbol AccessKit/tooltip names `"+"` / `"−"` instead of words (§3.8 & §6).
 - **`quick.rs:96-107`:** Inline siren confirm puts `DangerSolid` on the left and Secondary Cancel on the right (§3.3), uses `ui.separator()` instead of `menu::separator(ui)`, and calls `theme::add_kind(...)` directly without `paint_focus_ring` (use `theme::add_button`).
@@ -164,6 +175,7 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **Current:** Video surface uses `radius::MD` (6) with unclipped square `painter.image(...)` instead of rounded `radius::TILE` (12) (§3.1); `paint_focus_ring(ui, &resp, radius::MD)` (`1030, 1390`) draws a 6 px ring inside `radius::CONTROL` (10 px) buttons; `state_card` (`1022-1029`) puts Primary on the left and Secondary on the right (§3.3); timeline card (`1126`) uses `radius::MD` (6) instead of `CONTROL`/`MODAL`.
 
 ### P1-13. Fullscreen fade duration, missing title tooltip, and off-scale chip constants
+- **Status:** Fixed in 4fd929b.
 - **Where:** `fullscreen.rs:42, 385-393, 455-456`
 - **Current:** `FADE_SECS = 0.2` instead of `0.12` (§1 Principle 1 & §4); truncated `top_bar` camera name (`390`) lacks an elision tooltip (§2.7); off-scale literals `CHIP_PAD = 9.0` and `CHIP_DOT = 7.0`.
 
