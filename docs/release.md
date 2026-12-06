@@ -115,6 +115,14 @@ The build stops if that version is not `major.minor.patch`, or if minor or patch
 and on the signed APK, so a tag cannot publish an APK with another version. To check an APK by
 hand: `bash mobile/android/check-version.sh <apk>` (needs `ANDROID_HOME` or `aapt2` on PATH).
 
+The IPA has the same version too. `mobile/ios/build-rust.sh` runs `mobile/ios/version.sh`, which
+writes `build/Version.xcconfig` with `MARKETING_VERSION` (the `Cargo.toml` version, shown as
+`CFBundleShortVersionString`) and `CURRENT_PROJECT_VERSION` (the same number as `versionCode`,
+shown as `CFBundleVersion`); `project.yml` uses that file as its `configFiles`, so run
+`build-rust.sh` before `xcodegen generate`. `ios.yml` then runs `version.sh check` on the
+packaged app's `Info.plist` and fails on any other version. The optional signed build still sets
+`CFBundleVersion` to the run number on the command line.
+
 There is no Android App Bundle (`.aab`): the build makes none, and an AAB is only for store
 upload. Nothing is uploaded to Google Play or App Store Connect; the phone apps are for sideload
 only (AGENTS.md).
@@ -281,8 +289,8 @@ custom folder in `HKCU\Software\Peeper\InstallFolder`, so an upgrade without `IN
 stays there. Inside Peeper, **About** -> **Install and restart** does the upgrade silently and
 starts Peeper again (ADR-0039).
 
-- Bump `version` in `Cargo.toml` for every release you hand out. The Android app takes its
-  version from the same line, so nothing else needs a bump.
+- Bump `version` in `Cargo.toml` for every release you hand out. The Android and iOS apps take
+  their version from the same line, so nothing else needs a bump.
 - Reinstalling the same version is allowed and works as a repair.
 - Installing an older version over a newer one stops with
   "A newer version of Peeper is already installed."

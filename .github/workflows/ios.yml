@@ -164,7 +164,8 @@ jobs:
             -destination "id=${SIM_ID}" \
             -skipPackagePluginValidation
 
-      # Writes build/camdeck_mobile.xcframework and Peeper/Generated/camdeck_mobile.swift.
+      # Writes build/camdeck_mobile.xcframework, Peeper/Generated/camdeck_mobile.swift and
+      # build/Version.xcconfig (the app version from Cargo.toml).
       - name: Build the Rust libraries and bindings
         run: bash ./build-rust.sh
 
@@ -189,6 +190,9 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R build/derived/Build/Products/Release-iphoneos/Peeper.app build/ipa/Payload/
           (cd build/ipa && zip -qry ../Peeper-unsigned.ipa Payload)
+
+      - name: Check the IPA version against Cargo.toml
+        run: bash ./version.sh check build/ipa/Payload/Peeper.app/Info.plist
 
       - name: Upload the unsigned IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

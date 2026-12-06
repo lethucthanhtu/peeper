@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Releases now include the phone apps: each GitHub release has the Android APK (debug, plus a signed APK when the owner turns signing on) and the unsigned iOS IPA next to the Windows MSI, each with a .sha256 file. The release is published only when all three platforms build.
 
 ### Fixed
-- The Android app now shows the same version as Peeper on Windows (it said 0.1.0). Its version comes from the workspace version, and its version code grows with every release, so a newer APK installs over an older one. CI fails if a built APK has another version.
+- The Android and iOS apps now show the same version as Peeper on Windows (they said 0.1.0). Their version comes from the workspace version, and their build number grows with every release, so a newer APK installs over an older one. CI fails if a built APK or IPA has another version.
 
 ## [0.5.5] - 2026-12-06
 

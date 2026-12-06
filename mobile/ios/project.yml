@@ -5,13 +5,17 @@ options:
     iOS: "16.0"
   createIntermediateGroups: true
   developmentLanguage: vi
+# MARKETING_VERSION and CURRENT_PROJECT_VERSION come from Cargo.toml: build-rust.sh writes
+# build/Version.xcconfig through version.sh, so run it before `xcodegen generate`. Do not set
+# them under settings, which would override this file.
+configFiles:
+  Debug: build/Version.xcconfig
+  Release: build/Version.xcconfig
 settings:
   base:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
     # Unsigned by default, for sideloading (AltStore / Sideloadly re-sign it). The signed release
     # path in .github/workflows/ios.yml overrides these on the xcodebuild command line.
     CODE_SIGN_STYLE: Manual

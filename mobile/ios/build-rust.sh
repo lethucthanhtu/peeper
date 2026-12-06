@@ -4,6 +4,8 @@
 #   build/camdeck_mobile.xcframework   static library for the device and the simulator, with the
 #                                      C header and a module map for the module `camdeck_mobileFFI`
 #   Peeper/Generated/camdeck_mobile.swift   the UniFFI Swift bindings, compiled into the app target
+#   build/Version.xcconfig             the app version from Cargo.toml (version.sh), which
+#                                      project.yml uses as its configFiles
 #
 # Neither is committed (see .gitignore). Run on macOS with Xcode; the Rust toolchain comes from
 # rust-toolchain.toml at the repository root.
@@ -106,6 +108,9 @@ xcodebuild -create-xcframework \
   -library "$BUILD/device/lib${LIB}.a" -headers "$BUILD/headers" \
   -library "$BUILD/sim/lib${LIB}.a" -headers "$BUILD/headers" \
   -output "$BUILD/${LIB}.xcframework"
+
+# Written last: the `rm -rf "$BUILD"` above would delete it.
+bash "$HERE/version.sh" xcconfig "$BUILD/Version.xcconfig"
 
 echo "Done."
 echo "  $BUILD/${LIB}.xcframework"
