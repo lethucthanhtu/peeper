@@ -1449,7 +1449,9 @@ mod tests {
     #[tokio::test]
     async fn more_than_the_agent_limit_is_turned_away() {
         let (ctx, _rx) = ctx(true, false);
-        let held: Vec<_> = (0..MAX_AGENTS).map(|_| open(ctx.clone()).unwrap()).collect();
+        let held: Vec<_> = (0..MAX_AGENTS)
+            .map(|_| open(ctx.clone()).unwrap())
+            .collect();
         assert_eq!(ctx.shared.agents(), MAX_AGENTS);
         assert!(open(ctx.clone()).is_err(), "one too many");
         drop(held);

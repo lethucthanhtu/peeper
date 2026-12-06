@@ -6423,7 +6423,10 @@ mod tests {
     #[test]
     fn allowing_agents_chooses_a_port_once_and_keeps_it() {
         let mut st = state_with(&DeviceId::lan("a"));
-        assert_eq!(st.settings.mcp_http_port, 0, "no port until agents are allowed");
+        assert_eq!(
+            st.settings.mcp_http_port, 0,
+            "no port until agents are allowed"
+        );
         let fx = update(&mut st, Msg::SetMcpAllow(true));
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         let port = st.settings.mcp_http_port;
@@ -6448,7 +6451,10 @@ mod tests {
         old.mcp.control = true;
         old.mcp.http = false;
         let st = AppState::new(&dir, &old, Layout::default());
-        assert!(!st.settings.mcp_allow && !st.settings.mcp_control, "no port by surprise");
+        assert!(
+            !st.settings.mcp_allow && !st.settings.mcp_control,
+            "no port by surprise"
+        );
         assert!(st.mcp_migrated_off, "the user is told why");
         let saved = st.to_config();
         assert!(!saved.mcp.allow && !saved.mcp.http);

@@ -636,7 +636,11 @@ mod tests {
         assert_eq!(f.host.status(), HttpStatus::Running);
         let new = token(&f);
         assert_ne!(old, new);
-        assert_eq!(initialize(port, &old).await, 401, "the old token is refused");
+        assert_eq!(
+            initialize(port, &old).await,
+            401,
+            "the old token is refused"
+        );
         assert_eq!(initialize(port, &new).await, 200);
     }
 
@@ -678,7 +682,10 @@ mod tests {
         let port = random_port(0);
         f.host.sync(Some(port));
         let good = token(&f);
-        assert_eq!(initialize(port, "pmcp_wrong-wrong-wrong-wrong-wrong-wrong").await, 401);
+        assert_eq!(
+            initialize(port, "pmcp_wrong-wrong-wrong-wrong-wrong-wrong").await,
+            401
+        );
         assert_eq!(initialize(port, &good).await, 200);
         f.host.sync(None);
         let lines = lock(&f.lines).clone();
@@ -711,7 +718,11 @@ mod tests {
         assert!(port_is_free(port));
         f.host.sync(None);
         f.host.sync(Some(port));
-        assert_eq!(f.host.status(), HttpStatus::Running, "a switch cycle starts it");
+        assert_eq!(
+            f.host.status(),
+            HttpStatus::Running,
+            "a switch cycle starts it"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
