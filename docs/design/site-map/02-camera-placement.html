@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440, initial-scale=1">
+<title>Site map: placing and aiming cameras · Peeper mockup 02</title>
+<style>
+:root{
+  --bg-app:#141517; --bg-panel:#1C1E21; --bg-raised:#25282C; --bg-card:#2A2D32; --bg-input:#141517;
+  --bg-tile:#090A0C; --bg-hover:#2E3238; --bg-active:#383D44; --bg-rail:#25282C;
+  --border:#2F3338; --border-strong:#7E8590;
+  --text:#ECEAE6; --text-muted:#B4B1AA; --text-faint:#9C998F;
+  --accent:#5B9BFF; --accent-fill:#2868D6; --accent-fill-hover:#215CC4; --accent-soft:#263245; --on-accent:#FFFFFF;
+  --success:#3DD68C; --warning:#F5B544; --danger:#F27B7B; --offline:#9AA3B1;
+  --info-bg:#162C4E; --warning-bg:#42300C; --danger-bg:#4A181A;
+  --popup-shadow:0 6px 18px rgba(0,0,0,.35);
+  /* plan-only tokens (proposed) */
+  --plan-yard:#171B18; --plan-lawn:#1B231D; --plan-floor:#22252A; --plan-paving:#1F2124;
+  --plan-wall:#C9C5BD; --plan-fence:#7E8590; --plan-grid:#23262A; --plan-grid-5:#2B2F34; --cone:#5B9BFF;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;background:var(--bg-app)}
+body{font-family:"Segoe UI",system-ui,sans-serif;font-size:14px;line-height:20px;color:var(--text);-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+::selection{background:var(--accent-fill);color:var(--on-accent)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ic{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.num{font-variant-numeric:tabular-nums}
+
+/* window */
+.window{width:1440px;height:900px;display:grid;grid-template-rows:32px 1fr}
+.titlebar{display:flex;align-items:center;background:var(--bg-panel);border-bottom:1px solid var(--border);padding-left:12px}
+.titlebar .brand{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-muted)}
+.caption{margin-left:auto;display:flex;height:100%}
+.caption button{width:46px;height:100%;display:grid;place-items:center;color:var(--text-muted)}
+.caption button:hover{background:var(--bg-hover);color:var(--text)}
+.frame{display:grid;grid-template-columns:64px 232px 1fr 300px;min-height:0}
+
+/* rail */
+.rail{background:var(--bg-panel);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:10px 0 12px;gap:6px}
+.rail button{width:44px;height:44px;border-radius:999px;display:grid;place-items:center;color:var(--text-muted);position:relative}
+.rail button:hover{background:var(--bg-hover);color:var(--text)}
+.rail button.is-on{background:var(--accent-soft);color:var(--text)}
+.rail .spacer{flex:1}
+.rail .count{position:absolute;top:7px;right:7px;min-width:16px;height:16px;border-radius:8px;background:var(--accent-fill);color:var(--on-accent);font-size:11.5px;line-height:16px;font-weight:600;text-align:center;padding:0 4px}
+
+/* sidebar */
+.sidebar{background:var(--bg-panel);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.sb-head{padding:16px 16px 12px}
+.sb-head h2{font-size:16px;line-height:22px;font-weight:600}
+.sb-head p{font-size:12.5px;line-height:18px;color:var(--text-muted)}
+.search{margin:0 12px 8px;height:36px;border-radius:10px;background:var(--bg-input);border:1px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;color:var(--text-faint)}
+.search input{flex:1;min-width:0;background:none;border:0;font-size:14px;color:var(--text)}
+.search input::placeholder{color:var(--text-faint)}
+.kbd{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;line-height:16px;padding:1px 6px;border-radius:6px;background:var(--bg-raised);border:1px solid var(--border);color:var(--text-muted)}
+.group-h{display:flex;align-items:center;gap:6px;padding:12px 16px 4px;font-size:12.5px;line-height:18px;font-weight:600;color:var(--text-muted)}
+.group-h .n{font-weight:400;color:var(--text-faint)}
+.cam-list{list-style:none;padding:0 8px}
+.cam-row{width:100%;display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:6px;text-align:left;min-height:46px}
+.cam-row:hover{background:var(--bg-hover)}
+.cam-row.is-sel{background:var(--accent-soft)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.dot-live{background:var(--success)}
+.dot-off{background:transparent;border:1.5px solid var(--offline)}
+.cam-txt{display:flex;flex-direction:column;min-width:0;flex:1}
+.cam-name{font-size:14px;line-height:20px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.cam-sub{font-size:12.5px;line-height:18px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{font-size:11.5px;line-height:16px;padding:0 6px;border-radius:999px;border:1px solid var(--border-strong);color:var(--text-muted);font-weight:400}
+.chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px 0 6px;border-radius:999px;font-size:11.5px;line-height:16px;flex:none}
+.chip-offline{background:var(--bg-raised);border:1px solid var(--border);color:var(--offline)}
+.cam-row.dragging{border:1px dashed var(--border-strong);background:transparent}
+.cam-row.dragging .cam-txt,.cam-row.dragging .grip,.cam-row.dragging .dot{opacity:.45}
+.grip{color:var(--text-faint);margin-left:-2px;margin-right:-4px}
+.place-btn{width:30px;height:30px;border-radius:6px;display:grid;place-items:center;color:var(--text-muted);flex:none}
+.place-btn:hover{background:var(--bg-hover);color:var(--text)}
+.sb-hint{display:flex;gap:8px;align-items:flex-start;margin:6px 16px 0;font-size:12.5px;line-height:18px;color:var(--text-muted)}
+.sb-hint .ic{margin-top:1px;color:var(--text-faint)}
+.sb-foot{margin-top:auto;padding:12px 16px 14px;border-top:1px solid var(--border);font-size:12.5px;line-height:18px;color:var(--text-muted);display:flex;align-items:center;gap:8px}
+
+/* content */
+.content{display:grid;grid-template-rows:44px 1fr;min-width:0;min-height:0}
+.toolbar{display:flex;align-items:center;gap:14px;padding:0 12px 0 16px;background:var(--bg-panel);border-bottom:1px solid var(--border)}
+.toolbar h1{font-size:16px;line-height:22px;font-weight:600;margin-right:4px}
+.seg{display:flex;gap:2px;padding:2px;border-radius:10px;background:var(--bg-rail);border:1px solid var(--border);height:34px}
+.seg button{height:28px;padding:0 12px;border-radius:8px;font-size:12.5px;line-height:18px;color:var(--text-muted);border:1px solid transparent}
+.seg button:hover{background:var(--bg-active);color:var(--text)}
+.seg button[aria-checked="true"]{background:var(--bg-panel);border-color:var(--border);color:var(--text)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.icon-btn{width:30px;height:30px;border-radius:6px;display:grid;place-items:center;color:var(--text-muted)}
+.icon-btn:hover{background:var(--bg-hover);color:var(--text)}
+.zoom{display:flex;align-items:center;gap:0}
+.zoom .val{min-width:44px;text-align:center;font-size:12.5px;color:var(--text-muted)}
+.vsep{width:1px;height:20px;background:var(--border);margin:0 4px}
+.btn{height:34px;padding:0 14px;border-radius:10px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn-sec{background:var(--bg-hover);border:1px solid var(--border-strong)}
+.btn-sec:hover{background:var(--bg-active)}
+.btn-ghost{color:var(--accent)}
+.btn-ghost:hover{background:var(--accent-soft)}
+
+.canvas{position:relative;background:var(--bg-app);overflow:hidden}
+.canvas > svg{position:absolute;inset:0;display:block}
+.hint-chip{position:absolute;top:14px;right:16px;display:flex;align-items:center;gap:8px;height:36px;padding:0 8px 0 12px;border-radius:999px;background:var(--bg-raised);border:1px solid var(--border);box-shadow:var(--popup-shadow);font-size:12.5px;line-height:18px;white-space:nowrap}
+.hint-chip .ic{color:var(--accent)}
+.level{position:absolute;left:16px;bottom:16px;display:flex;gap:2px;padding:2px;border-radius:10px;background:var(--bg-rail);border:1px solid var(--border);height:34px}
+
+/* plan svg classes */
+.cone{fill:var(--cone);fill-opacity:.15;stroke:var(--cone);stroke-opacity:.55;stroke-width:1;stroke-linejoin:round}
+.cone-off{fill:var(--offline);fill-opacity:.09;stroke:var(--offline);stroke-opacity:.75;stroke-dasharray:4 4}
+.cone-sel{fill-opacity:.28;stroke-opacity:1;stroke-width:1.5}
+.cone-drop{fill-opacity:.10;stroke-opacity:.9;stroke-dasharray:5 4;stroke-width:1.25}
+.sweep{fill:none;stroke:var(--accent);stroke-opacity:.45;stroke-width:1;stroke-dasharray:2 5}
+.sweep-label{font-size:11.5px;fill:var(--text-muted);paint-order:stroke;stroke:var(--bg-app);stroke-width:3px}
+.axis{stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3;fill:none}
+.range-arc{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round}
+.h-grip{fill:var(--accent);stroke:var(--bg-tile);stroke-width:1}
+.h-dot{fill:var(--bg-tile);stroke:var(--accent);stroke-width:2}
+.h-rot-bg{fill:var(--accent-fill)}
+.h-rot-ring{fill:none;stroke:var(--text);stroke-width:1.5}
+.preset-tick{stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;opacity:.8}
+.readout{fill:var(--bg-raised);stroke:var(--border);filter:drop-shadow(0 6px 9px rgba(0,0,0,.35))}
+.readout-t{font-size:12.5px;fill:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.door{fill:none;stroke:var(--text-faint);stroke-opacity:.5;stroke-width:1}
+.fence{fill:none;stroke:var(--plan-fence);stroke-width:1.5;stroke-dasharray:6 4}
+.area{font-size:11.5px;fill:var(--text-muted)}
+.m-body{fill:var(--bg-raised);stroke:var(--text);stroke-width:1.5}
+.marker.off .m-body{stroke:var(--offline);stroke-dasharray:3 2.2}
+.marker.sel .m-body{stroke:var(--accent)}
+.sel-ring{fill:none;stroke:var(--accent);stroke-width:2;stroke-opacity:.55}
+.notch{stroke:var(--text);stroke-width:2;stroke-linecap:round}
+.marker.off .notch{stroke:var(--offline)}
+.marker.sel .notch{stroke:var(--accent)}
+.m-label{font-size:11.5px;fill:var(--text);paint-order:stroke;stroke:var(--bg-app);stroke-width:3px;stroke-linejoin:round}
+.m-label.sel{font-weight:600;font-size:12.5px}
+.chip-off{fill:var(--bg-raised);stroke:var(--border)}
+.chip-off-t{font-size:11.5px;fill:var(--offline)}
+.ptz-b{fill:none;stroke:var(--border-strong)}
+.ptz-t{font-size:11.5px;fill:var(--text-muted)}
+.drop-target{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:3 3}
+.ghost{opacity:.92}
+.ghost .m-body{stroke:var(--accent)}
+.ghost-pill{fill:var(--bg-raised);stroke:var(--border-strong);filter:drop-shadow(0 6px 9px rgba(0,0,0,.4))}
+.ghost-t{font-size:12.5px;fill:var(--text);font-weight:600}
+.legend-t{font-size:11.5px;fill:var(--text-muted)}
+.cursor{filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.5))}
+
+/* inspector */
+.inspector{background:var(--bg-panel);border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.in-head{height:60px;display:flex;align-items:center;gap:10px;padding:0 8px 0 16px;border-bottom:1px solid var(--border)}
+.in-head .t{flex:1;min-width:0}
+.in-head h2{font-size:16px;line-height:22px;font-weight:600;display:flex;align-items:center;gap:8px}
+.in-head p{font-size:12.5px;line-height:18px;color:var(--text-muted)}
+.in-body{flex:1;overflow:hidden;padding:14px 16px 0}
+.thumb{position:relative;width:268px;height:151px;border-radius:12px;overflow:hidden;background:var(--bg-tile)}
+.thumb svg{display:block}
+.thumb .cap{position:absolute;left:10px;top:7px;display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:#fff;
+  text-shadow:1px 0 0 rgba(0,0,0,.78),-1px 0 0 rgba(0,0,0,.78),0 1px 0 rgba(0,0,0,.78),0 -1px 0 rgba(0,0,0,.78),1px 1px 0 rgba(0,0,0,.78),-1px -1px 0 rgba(0,0,0,.78),1px -1px 0 rgba(0,0,0,.78),-1px 1px 0 rgba(0,0,0,.78)}
+.thumb .cap .ld{width:6px;height:6px;border-radius:50%;background:var(--success);box-shadow:0 0 0 1.5px rgba(0,0,0,.78)}
+.thumb .tchip{position:absolute;right:8px;top:7px;height:20px;padding:0 8px;border-radius:999px;background:rgba(0,0,0,.55);font-size:11.5px;line-height:20px;color:#fff}
+.sec-h{display:flex;align-items:baseline;justify-content:space-between;margin:16px 0 8px}
+.sec-h h3{font-size:14px;line-height:20px;font-weight:600}
+.sec-h span{font-size:12.5px;color:var(--text-muted)}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.field label,.field .lbl{display:block;font-size:12.5px;line-height:18px;color:var(--text-muted);margin-bottom:4px}
+.inp{height:30px;border-radius:10px;background:var(--bg-input);border:1px solid var(--border-strong);display:flex;align-items:center;padding:0 10px;gap:6px}
+.inp:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+.inp input{flex:1;min-width:0;width:100%;background:none;border:0;font-size:14px;font-variant-numeric:tabular-nums}
+.inp .pre{font-size:12.5px;color:var(--text-faint)}
+.inp .unit{font-size:12.5px;color:var(--text-faint)}
+.inp.live{border-color:var(--accent)}
+.dial-row{display:flex;align-items:center;gap:8px}
+.dial-row .inp{flex:1}
+.fhint{grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:18px;color:var(--text-muted);margin-top:-2px}
+.fhint .ic{color:var(--text-faint)}
+.row2{display:flex;align-items:center;justify-content:space-between;margin-top:12px}
+.seg.sm{height:30px}
+.seg.sm button{height:24px;padding:0 10px}
+.tog{display:flex;align-items:center;gap:10px;font-size:14px}
+.switch{width:40px;height:22px;border-radius:999px;background:var(--accent-fill);position:relative;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:21px;width:16px;height:16px;border-radius:50%;background:#fff}
+.hr{height:1px;background:var(--border);margin:16px 0 0}
+.presets{list-style:none;margin:0 -8px}
+.preset{width:100%;height:32px;display:flex;align-items:center;gap:10px;padding:0 8px;border-radius:6px;text-align:left}
+.preset:hover{background:var(--bg-hover)}
+.preset.is-cur{background:var(--accent-soft)}
+.p-name{flex:1;font-size:14px}
+.p-cur{font-size:11.5px;line-height:16px;color:var(--accent);padding:1px 7px;border-radius:999px;border:1px solid rgba(91,155,255,.45)}
+.p-deg{font-size:12.5px;color:var(--text-muted);font-variant-numeric:tabular-nums;min-width:32px;text-align:right}
+.pg-ring{fill:none;stroke:var(--border-strong);stroke-width:1}
+.pg-cone{fill:var(--accent);fill-opacity:.35;stroke:var(--accent);stroke-width:1}
+.pg-dot{fill:var(--text)}
+.note{display:flex;gap:8px;margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--info-bg);font-size:12.5px;line-height:18px;color:var(--text)}
+.note .ic{color:var(--accent);margin-top:1px}
+.in-foot .btn{padding:0 12px}
+.in-foot{height:58px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 16px;border-top:1px solid var(--border)}
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="titlebar">
+    <div class="brand">
+      <svg width="16" height="16" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M32 6 58 26V52a6 6 0 0 1-6 6H22l-10 8V58a6 6 0 0 1-6-6V26Z" fill="#2563D9"/><rect x="20" y="30" width="24" height="15" rx="4" fill="#FFB938"/></svg>
+      <span>Peeper</span>
+    </div>
+    <div class="caption">
+      <button aria-label="Minimise" title="Minimise"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M3.5 8h9"/></svg></button>
+      <button aria-label="Maximise" title="Maximise"><svg class="ic" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/></svg></button>
+      <button aria-label="Close" title="Close"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </div>
+  </header>
+
+  <div class="frame">
+    <nav class="rail" aria-label="Main">
+      <button aria-label="Cameras" title="Cameras"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg></button>
+      <button aria-label="Notifications, 2 new" title="Notifications"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z"/><path d="M6.6 14a1.6 1.6 0 0 0 2.8 0"/></svg><span class="count" aria-hidden="true">2</span></button>
+      <button class="is-on" aria-label="Site map" title="Site map" aria-current="page"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M2 4l4-1.8 4 1.8 4-1.8v9.8L10 13.8 6 12 2 13.8z"/><path d="M6 2.2V12M10 4v9.8"/></svg></button>
+      <button aria-label="Preset schedule" title="Preset schedule"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.8h11M5.5 2v3M10.5 2v3"/></svg></button>
+      <button aria-label="Add camera" title="Add camera"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M8 3v10M3 8h10"/></svg></button>
+      <span class="spacer"></span>
+      <button aria-label="Settings" title="Settings"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg></button>
+      <button aria-label="About Peeper" title="About Peeper"><svg class="ic" width="20" height="20" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3V11"/><path d="M8 5h.01" stroke-width="2"/></svg></button>
+    </nav>
+
+    <aside class="sidebar" aria-label="Cameras on the site map">
+      <div class="sb-head">
+        <h2>Your home</h2>
+        <p>7 cameras, 6 on the map</p>
+      </div>
+      <label class="search"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L13.5 13.5"/></svg><span class="sr-only">Search cameras</span><input type="search" placeholder="Find a camera"><span class="kbd">Ctrl K</span></label>
+
+      <h3 class="group-h" id="g-on">On the map <span class="n">6</span></h3>
+      <ul class="cam-list" aria-labelledby="g-on">
+        
+<li>
+  <button class="cam-row" >
+    <span class="dot dot-live" aria-hidden="true"></span>
+    <span class="cam-txt">
+      <span class="cam-name">Gate cam</span>
+      <span class="cam-sub">Live · Front yard</span>
+    </span>
+    
+  </button>
+</li>
+<li>
+  <button class="cam-row" >
+    <span class="dot dot-live" aria-hidden="true"></span>
+    <span class="cam-txt">
+      <span class="cam-name">Porch cam</span>
+      <span class="cam-sub">Live · Front door</span>
+    </span>
+    
+  </button>
+</li>
+<li>
+  <button class="cam-row" >
+    <span class="dot dot-live" aria-hidden="true"></span>
+    <span class="cam-txt">
+      <span class="cam-name">Driveway cam</span>
+      <span class="cam-sub">Live · Driveway</span>
+    </span>
+    
+  </button>
+</li>
+<li>
+  <button class="cam-row is-sel" aria-current="true">
+    <span class="dot dot-live" aria-hidden="true"></span>
+    <span class="cam-txt">
+      <span class="cam-name">Garden cam <span class="badge">PTZ</span></span>
+      <span class="cam-sub">Live · Back garden</span>
+    </span>
+    
+  </button>
+</li>
+<li>
+  <button class="cam-row" >
+    <span class="dot dot-off" aria-hidden="true"></span>
+    <span class="cam-txt">
+      <span class="cam-name">Side path cam</span>
+      <span class="cam-sub">Side path</span>
+    </span>
+    <span class="chip chip-offline"><svg class="ic" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M2 2l12 12"/><path d="M5.2 8.6a4.2 4.2 0 0 1 2.4-1.1M3 6.2a7.4 7.4 0 0 1 2-1.3M10.4 6.1A7.4 7.4 0 0 1 13 6.2M10.6 8.4a4 4 0 0 1 .3.2"/><path d="M8 12h.01" stroke-width="2"/></svg>Offline</span>
+  </button>
+</li>
+<li>
+  <button class="cam-row" >
+    <span class="dot dot-live" aria-hidden="true"></span>
+    <span class="cam-txt">
+      <span class="cam-name">Hallway cam</span>
+      <span class="cam-sub">Live · Hall</span>
+    </span>
+    
+  </button>
+</li>
+      </ul>
+
+      <h3 class="group-h" id="g-off">Not on the map <span class="n">1</span></h3>
+      <ul class="cam-list" aria-labelledby="g-off">
+        <li>
+          <div class="cam-row dragging" aria-grabbed="true">
+            <span class="grip" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="6" cy="4" r="1.2"/><circle cx="10" cy="4" r="1.2"/><circle cx="6" cy="8" r="1.2"/><circle cx="10" cy="8" r="1.2"/><circle cx="6" cy="12" r="1.2"/><circle cx="10" cy="12" r="1.2"/></svg></span>
+            <span class="cam-txt">
+              <span class="cam-name">Nursery cam</span>
+              <span class="cam-sub">Live · First floor</span>
+            </span>
+            <button class="place-btn" aria-label="Place Nursery cam on the plan" title="Place on the plan"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2.4M8 11.8v2.4M1.8 8h2.4M11.8 8h2.4"/></svg></button>
+          </div>
+        </li>
+      </ul>
+      <p class="sb-hint"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3V11"/><path d="M8 5h.01" stroke-width="2"/></svg><span>Drag a camera onto the plan, or use Place to put it in the middle.</span></p>
+
+      <div class="sb-foot"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M2 4l4-1.8 4 1.8 4-1.8v9.8L10 13.8 6 12 2 13.8z"/><path d="M6 2.2V12M10 4v9.8"/></svg><span>Plot 24 × 16 m</span></div>
+    </aside>
+
+    <main class="content" aria-labelledby="page-title">
+      <div class="toolbar">
+        <h1 id="page-title">Site map</h1>
+        <div class="seg" role="radiogroup" aria-label="View">
+          <button role="radio" aria-checked="true">Plan</button>
+          <button role="radio" aria-checked="false">Coverage</button>
+          <button role="radio" aria-checked="false">3D</button>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Level">
+          <button role="radio" aria-checked="true">Ground floor + yard</button>
+          <button role="radio" aria-checked="false">First floor</button>
+        </div>
+        <div class="tb-right">
+          <div class="zoom" role="group" aria-label="Zoom">
+            <button class="icon-btn" aria-label="Zoom out" title="Zoom out (Ctrl −)"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M3.5 8h9"/></svg></button>
+            <span class="val num" aria-live="polite">100%</span>
+            <button class="icon-btn" aria-label="Zoom in" title="Zoom in (Ctrl +)"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M8 3v10M3 8h10"/></svg></button>
+            <button class="icon-btn" aria-label="Fit plan to window" title="Fit plan to window"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"/></svg></button>
+          </div>
+          <span class="vsep" aria-hidden="true"></span>
+          <button class="btn btn-sec"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M10.5 2.8l2.7 2.7-7.4 7.4-3.3.6.6-3.3z"/><path d="M9.2 4.1l2.7 2.7"/></svg>Edit plan</button>
+        </div>
+      </div>
+
+      <div class="canvas">
+        <svg width="844" height="824" viewBox="0 0 844 824" role="img" aria-labelledby="plan-t plan-d">
+          <title id="plan-t">Plan of your home, ground floor and yard, 24 by 16 metres</title>
+          <desc id="plan-d">Six cameras are placed, each with its view cone, which stops at walls. Garden cam is selected, with handles to change its heading, view angle and range. Nursery cam is being dragged onto the Hall. The camera list below the plan gives the same information as text.</desc>
+          <g id="ground">
+<rect x="86" y="196" width="672" height="448" fill="var(--plan-yard)"/>
+<rect x="86" y="196" width="672" height="140" fill="var(--plan-lawn)"/>
+<rect x="254" y="546" width="280" height="98" fill="var(--plan-lawn)"/>
+<rect x="254" y="285.6" width="140" height="50.4" fill="var(--plan-paving)"/>
+<rect x="102.8" y="476" width="78.4" height="168" fill="var(--plan-paving)"/>
+<rect x="545.2" y="252" width="28" height="392" fill="var(--plan-paving)"/>
+<path d="M452.8 532 V593.6 H212 V644" fill="none" stroke="var(--plan-paving)" stroke-width="28" stroke-linejoin="miter"/>
+</g>
+<g id="grid" stroke-width="1" shape-rendering="crispEdges">
+<path d="M114 196 V644" stroke="var(--plan-grid)"/>
+<path d="M142 196 V644" stroke="var(--plan-grid)"/>
+<path d="M170 196 V644" stroke="var(--plan-grid)"/>
+<path d="M198 196 V644" stroke="var(--plan-grid)"/>
+<path d="M226 196 V644" stroke="var(--plan-grid-5)"/>
+<path d="M254 196 V644" stroke="var(--plan-grid)"/>
+<path d="M282 196 V644" stroke="var(--plan-grid)"/>
+<path d="M310 196 V644" stroke="var(--plan-grid)"/>
+<path d="M338 196 V644" stroke="var(--plan-grid)"/>
+<path d="M366 196 V644" stroke="var(--plan-grid-5)"/>
+<path d="M394 196 V644" stroke="var(--plan-grid)"/>
+<path d="M422 196 V644" stroke="var(--plan-grid)"/>
+<path d="M450 196 V644" stroke="var(--plan-grid)"/>
+<path d="M478 196 V644" stroke="var(--plan-grid)"/>
+<path d="M506 196 V644" stroke="var(--plan-grid-5)"/>
+<path d="M534 196 V644" stroke="var(--plan-grid)"/>
+<path d="M562 196 V644" stroke="var(--plan-grid)"/>
+<path d="M590 196 V644" stroke="var(--plan-grid)"/>
+<path d="M618 196 V644" stroke="var(--plan-grid)"/>
+<path d="M646 196 V644" stroke="var(--plan-grid-5)"/>
+<path d="M674 196 V644" stroke="var(--plan-grid)"/>
+<path d="M702 196 V644" stroke="var(--plan-grid)"/>
+<path d="M730 196 V644" stroke="var(--plan-grid)"/>
+<path d="M86 224 H758" stroke="var(--plan-grid)"/>
+<path d="M86 252 H758" stroke="var(--plan-grid)"/>
+<path d="M86 280 H758" stroke="var(--plan-grid)"/>
+<path d="M86 308 H758" stroke="var(--plan-grid)"/>
+<path d="M86 336 H758" stroke="var(--plan-grid-5)"/>
+<path d="M86 364 H758" stroke="var(--plan-grid)"/>
+<path d="M86 392 H758" stroke="var(--plan-grid)"/>
+<path d="M86 420 H758" stroke="var(--plan-grid)"/>
+<path d="M86 448 H758" stroke="var(--plan-grid)"/>
+<path d="M86 476 H758" stroke="var(--plan-grid-5)"/>
+<path d="M86 504 H758" stroke="var(--plan-grid)"/>
+<path d="M86 532 H758" stroke="var(--plan-grid)"/>
+<path d="M86 560 H758" stroke="var(--plan-grid)"/>
+<path d="M86 588 H758" stroke="var(--plan-grid)"/>
+<path d="M86 616 H758" stroke="var(--plan-grid-5)"/>
+</g>
+<rect x="254" y="336" width="280" height="196" fill="var(--plan-floor)"/>
+<rect x="632" y="212.8" width="98" height="84" fill="var(--plan-floor)"/>
+<g id="cones">
+<path d="M248.4 635.6 L5 570.4 L5.6 568.3 L6.2 566.1 L6.8 564 L7.4 561.9 L8.1 559.8 L8.7 557.7 L9.4 555.6 L10.1 553.6 L10.9 551.5 L11.6 549.4 L12.4 547.3 L13.1 545.3 L13.9 543.2 L14.7 541.2 L15.6 539.2 L16.4 537.1 L17.3 535.1 L18.2 533.1 L19.1 531.1 L20 529.1 L20.9 527.1 L21.9 525.1 L22.9 523.2 L23.9 521.2 L24.9 519.2 L25.9 517.3 L26.9 515.4 L28 513.4 L29.1 511.5 L30.2 509.6 L31.3 507.7 L32.4 505.8 L33.5 503.9 L34.7 502.1 L35.9 500.2 L37.1 498.4 L38.3 496.5 L39.5 494.7 L40.7 492.9 L42 491.1 L43.2 489.3 L44.5 487.5 L45.8 485.7 L47.1 483.9 L48.5 482.2 L49.8 480.5 L51.2 478.7 L52.6 477 L54 475.3 L55.4 473.6 L56.8 471.9 L58.2 470.3 L59.7 468.6 L61.1 467 L62.6 465.4 L64.1 463.7 L65.6 462.1 L67.1 460.5 L68.7 459 L70.2 457.4 L71.8 455.9 L73.3 454.3 L74.9 452.8 L76.5 451.3 L78.2 449.8 L79.8 448.3 L81.4 446.9 L83.1 445.4 L84.7 444 L86.4 442.6 L88.1 441.2 L89.8 439.8 L91.5 438.4 L93.3 437 L95 435.7 L96.7 434.3 L98.5 433 L100.3 431.7 L102.1 430.4 L103.9 429.2 L105.7 427.9 L107.5 426.7 L109.3 425.5 L111.2 424.3 L113 423.1 L114.9 421.9 L116.7 420.7 L118.6 419.6 L120.5 418.5 L122.4 417.4 L124.3 416.3 L126.2 415.2 L128.2 414.1 L130.1 413.1 L132 412.1 L134 411.1 L136 410.1 L137.9 409.1 L139.9 408.1 L141.9 407.2 L143.9 406.3 L145.9 405.4 L147.9 404.5 L149.9 403.6 L152 402.8 L154 401.9 L156 401.1 L158.1 400.3 L160.1 399.6 L162.2 398.8 L164.3 398.1 L166.4 397.3 L168.4 396.6 L170.5 395.9 L172.6 395.3 L174.7 394.6 L176.8 394 L178.9 393.4 L181.1 392.8 L183.2 392.2 L185.3 391.6 L187.4 391.1 L189.6 390.6 L191.7 390.1 L193.9 389.6 L196 389.1 L198.2 388.7 L200.3 388.2 L202.5 387.8 L204.6 387.4 L206.8 387.1 L209 386.7 L211.2 386.4 L213.3 386.1 L215.5 385.8 L217.7 385.5 L219.9 385.2 L222.1 385 L224.2 384.8 L226.4 384.6 L228.6 384.4 L230.8 384.2 L233 384.1 L235.2 383.9 L237.4 383.8 L239.6 383.8 L241.8 383.7 L244 383.6 L246.2 383.6 L248.4 383.6 L250.6 383.6 L252.8 383.6 L254 421.7 L254 475.2 L254 507.3 L254 528.7 L254 530.3 L254.1 532 L254.7 532 L255.6 532 L256.6 532 L257.5 532 L258.4 532 L259.3 532 L260.2 532 L261.1 532 L262 532 L263 532 L263.9 532 L264.8 532 L265.7 532 L266.7 532 L267.6 532 L268.5 532 L269.5 532 L270.4 532 L271.4 532 L272.3 532 L273.3 532 L274.2 532 L275.2 532 L276.2 532 Z" class="cone"/>
+<path d="M475.2 540.4 L573.2 710.1 L571.7 711 L570.2 711.8 L568.7 712.6 L567.2 713.5 L565.7 714.3 L564.2 715 L562.7 715.8 L561.1 716.6 L559.6 717.3 L558 718 L556.5 718.8 L554.9 719.5 L553.4 720.1 L551.8 720.8 L550.2 721.5 L548.6 722.1 L547 722.8 L545.4 723.4 L543.8 724 L542.2 724.6 L540.6 725.2 L539 725.7 L537.4 726.3 L535.8 726.8 L534.1 727.3 L532.5 727.8 L530.9 728.3 L529.2 728.8 L527.6 729.3 L525.9 729.7 L524.3 730.2 L522.6 730.6 L521 731 L519.3 731.4 L517.6 731.8 L516 732.1 L514.3 732.5 L512.6 732.8 L510.9 733.1 L509.2 733.4 L507.5 733.7 L505.9 734 L504.2 734.2 L502.5 734.5 L500.8 734.7 L499.1 734.9 L497.4 735.1 L495.7 735.3 L494 735.5 L492.3 735.7 L490.6 735.8 L488.9 735.9 L487.2 736 L485.5 736.1 L483.7 736.2 L482 736.3 L480.3 736.3 L478.6 736.4 L476.9 736.4 L475.2 736.4 L473.5 736.4 L471.8 736.4 L470.1 736.3 L468.4 736.3 L466.7 736.2 L464.9 736.1 L463.2 736 L461.5 735.9 L459.8 735.8 L458.1 735.7 L456.4 735.5 L454.7 735.3 L453 735.1 L451.3 734.9 L449.6 734.7 L447.9 734.5 L446.2 734.2 L444.5 734 L442.9 733.7 L441.2 733.4 L439.5 733.1 L437.8 732.8 L436.1 732.5 L434.4 732.1 L432.8 731.8 L431.1 731.4 L429.4 731 L427.8 730.6 L426.1 730.2 L424.5 729.7 L422.8 729.3 L421.2 728.8 L419.5 728.3 L417.9 727.8 L416.3 727.3 L414.6 726.8 L413 726.3 L411.4 725.7 L409.8 725.2 L408.2 724.6 L406.6 724 L405 723.4 L403.4 722.8 L401.8 722.1 L400.2 721.5 L398.6 720.8 L397 720.1 L395.5 719.5 L393.9 718.8 L392.4 718 L390.8 717.3 L389.3 716.6 L387.7 715.8 L386.2 715 L384.7 714.3 L383.2 713.5 L381.7 712.6 L380.2 711.8 L378.7 711 L377.2 710.1 L375.7 709.3 L374.3 708.4 L372.8 707.5 L371.3 706.6 L369.9 705.7 L368.5 704.8 L367 703.8 L365.6 702.9 L364.2 701.9 L362.8 701 L361.4 700 L360 699 L358.6 698 L357.2 696.9 L355.9 695.9 L354.5 694.9 L353.2 693.8 L351.9 692.7 L350.5 691.6 L349.2 690.5 L347.9 689.4 L346.6 688.3 L345.3 687.2 L344.1 686.1 L342.8 684.9 L341.5 683.7 L340.3 682.6 L339 681.4 L337.8 680.2 L336.6 679 L335.4 677.8 L334.2 676.6 L333 675.3 L331.9 674.1 L330.7 672.8 L329.5 671.5 L328.4 670.3 L327.3 669 L326.2 667.7 L325.1 666.4 L324 665.1 L322.9 663.7 L321.8 662.4 L320.7 661.1 L319.7 659.7 L318.7 658.4 L317.6 657 L316.6 655.6 L315.6 654.2 L314.6 652.8 L313.7 651.4 L312.7 650 L311.8 648.6 L310.8 647.1 L309.9 645.7 L309 644.3 L308.1 642.8 L307.2 641.3 L306.3 639.9 L305.5 638.4 L304.6 636.9 L303.8 635.4 L303 633.9 L302.1 632.4 L301.3 630.9 L300.6 629.4 L299.8 627.9 L299 626.3 L298.3 624.8 L297.6 623.2 L296.8 621.7 L296.1 620.1 L295.5 618.6 L294.8 617 L294.1 615.4 L293.5 613.8 L292.8 612.2 L292.2 610.6 L291.6 609 L291 607.4 Z" class="cone"/>
+<path d="M259.6 537.6 L281.6 788.6 L279.4 788.8 L277.2 789 L275 789.1 L272.8 789.3 L270.6 789.4 L268.4 789.4 L266.2 789.5 L264 789.6 L261.8 789.6 L259.6 789.6 L257.4 789.6 L255.2 789.6 L253 789.5 L250.8 789.4 L248.6 789.4 L246.4 789.3 L244.2 789.1 L242 789 L239.8 788.8 L237.6 788.6 L235.4 788.4 L233.3 788.2 L231.1 788 L228.9 787.7 L226.7 787.4 L224.5 787.1 L222.4 786.8 L220.2 786.5 L218 786.1 L215.8 785.8 L213.7 785.4 L211.5 785 L209.4 784.5 L207.2 784.1 L205.1 783.6 L202.9 783.1 L200.8 782.6 L198.6 782.1 L196.5 781.6 L194.4 781 L192.3 780.4 L190.1 779.8 L188 779.2 L185.9 778.6 L183.8 777.9 L181.7 777.3 L179.6 776.6 L177.6 775.9 L175.5 775.1 L173.4 774.4 L171.3 773.6 L169.3 772.9 L167.2 772.1 L165.2 771.3 L163.2 770.4 L161.1 769.6 L159.1 768.7 L157.1 767.8 L155.1 766.9 L153.1 766 L151.1 765.1 L149.1 764.1 L147.2 763.1 L145.2 762.1 L143.2 761.1 L141.3 760.1 L139.4 759.1 L137.4 758 L135.5 756.9 L133.6 755.8 L131.7 754.7 L129.8 753.6 L127.9 752.5 L126.1 751.3 L124.2 750.1 L122.4 748.9 L120.5 747.7 L118.7 746.5 L116.9 745.3 L115.1 744 L113.3 742.8 L111.5 741.5 L109.7 740.2 L107.9 738.9 L106.2 737.5 L104.5 736.2 L102.7 734.8 L101 733.4 L99.3 732 L97.6 730.6 L95.9 729.2 L94.3 727.8 L92.6 726.3 L91 724.9 L89.4 723.4 L87.7 721.9 L86.1 720.4 L84.5 718.9 L83 717.3 L81.4 715.8 L79.9 714.2 L78.3 712.7 L76.8 711.1 L75.3 709.5 L73.8 707.8 L72.3 706.2 L70.9 704.6 L69.4 702.9 L68 701.3 L66.6 699.6 L65.2 697.9 L63.8 696.2 L62.4 694.5 L61 692.7 L59.7 691 L58.3 689.3 L57 687.5 L55.7 685.7 L54.4 683.9 L53.2 682.1 L51.9 680.3 L50.7 678.5 L49.5 676.7 L48.3 674.8 L47.1 673 L45.9 671.1 L44.7 669.3 L43.6 667.4 L42.5 665.5 L41.4 663.6 L40.3 661.7 L39.2 659.8 L38.1 657.8 L37.1 655.9 L36.1 654 L35.1 652 L34.1 650 L33.1 648.1 L32.1 646.1 L31.2 644.1 L30.3 642.1 L29.4 640.1 L28.5 638.1 L27.6 636.1 L26.8 634 L25.9 632 L25.1 630 L24.3 627.9 L23.6 625.9 L22.8 623.8 L22.1 621.7 L21.3 619.6 L20.6 617.6 L19.9 615.5 L19.3 613.4 L18.6 611.3 L18 609.2 L17.4 607.1 L16.8 604.9 L16.2 602.8 Z" class="cone"/>
+<path d="M539.6 341.6 L529.8 117.8 L531.8 117.7 L533.7 117.7 L535.7 117.6 L537.6 117.6 L539.6 117.6 L541.6 117.6 L543.5 117.6 L545.5 117.7 L547.4 117.7 L549.4 117.8 L551.3 117.9 L553.3 118 L555.2 118.1 L557.2 118.3 L559.1 118.5 L561.1 118.6 L563 118.8 L565 119 L566.9 119.3 L568.8 119.5 L570.8 119.8 L572.7 120.1 L574.6 120.4 L576.6 120.7 L578.5 121 L580.4 121.4 L582.3 121.7 L584.3 122.1 L586.2 122.5 L588.1 122.9 L590 123.3 L591.9 123.8 L593.8 124.3 L595.7 124.7 L597.6 125.2 L599.5 125.7 L601.3 126.3 L603.2 126.8 L605.1 127.4 L607 128 L608.8 128.6 L610.7 129.2 L612.5 129.8 L614.4 130.4 L616.2 131.1 L618 131.8 L619.9 132.5 L621.7 133.2 L623.5 133.9 L625.3 134.7 L627.1 135.4 L628.9 136.2 L630.7 137 L632.5 137.8 L634.3 138.6 L636 139.4 L637.8 140.3 L639.5 141.1 L641.3 142 L643 142.9 L644.8 143.8 L646.5 144.7 L648.2 145.7 L649.9 146.6 L651.6 147.6 L653.3 148.6 L655 149.6 L656.6 150.6 L658.3 151.6 L660 152.7 L661.6 153.7 L663.2 154.8 L664.9 155.9 L666.5 157 L668.1 158.1 L669.7 159.2 L670 159.5 L632 213 L632 214.4 L632 216.7 L632 219 L632 221.2 L632 223.3 L632 225.4 L632 227.5 L632 229.5 L632 231.5 L632 233.4 L632 235.3 L632 237.2 L632 239 L632 240.8 L632 242.5 L632 244.2 L632 245.9 L632 247.6 L632 249.2 L632 250.8 L632 252.4 L632 253.9 L632 255.4 L632 256.9 L632 258.4 L632 259.9 L632 261.3 L632 262.7 L632 264.1 L632 265.4 L632 266.8 L632 268.1 L632 269.4 L632 270.7 L632 272 L632 273.2 L632 274.5 L632 275.7 L632 276.9 L632 278.1 L632 279.3 L632 280.4 L632 281.6 L632 282.7 L632 283.9 L632 285 L632 286.1 L632 287.2 L632 288.3 L632 289.3 L632 290.4 L632 291.4 L632 292.5 L632 293.5 L632 294.5 L632 295.5 L632 296.5 L632 296.7 L632.2 296.8 L633.5 296.8 L635.7 296.8 L637.9 296.8 L640.2 296.8 L642.6 296.8 L645.1 296.8 L647.8 296.8 L650.5 296.8 L653.3 296.8 L656.3 296.8 L659.4 296.8 L662.7 296.8 L666.1 296.8 L669.7 296.8 L673.5 296.8 L677.5 296.8 L681.7 296.8 L686.1 296.8 L690.8 296.8 L695.8 296.8 L701.1 296.8 L706.8 296.8 L712.8 296.8 L719.3 296.8 L726.2 296.8 L729.3 296.8 L757.7 290.5 L757.9 291.2 L758.3 293.1 L758.7 295 L759.1 296.9 L759.5 298.9 L759.8 300.8 L760.2 302.7 L760.5 304.6 L760.8 306.6 L761.1 308.5 L761.4 310.4 L761.7 312.4 Z" class="cone cone-off"/>
+<path d="M525.6 523.6 L507.6 532 L507.2 532 L506.7 532 L506.3 532 L505.8 532 L505.3 532 L504.8 532 L504.3 532 L503.7 532 L503.1 532 L502.5 532 L501.9 532 L501.2 532 L500.5 532 L499.7 532 L499 532 L498.1 532 L497.2 532 L496.3 532 L495.3 532 L494.3 532 L493.1 532 L491.9 532 L490.6 532 L489.2 532 L487.7 532 L486.1 532 L484.3 532 L482.4 532 L480.3 532 L478 532 L475.4 532 L472.6 532 L469.4 532 L467.2 532 L387 543.3 L387 543.1 L386.8 541.9 L386.6 540.7 L386.5 539.4 L386.4 538.2 L386.3 537.2 L438.4 532 L438 532 L429.6 532 L418.9 532 L405.5 532 L395.8 532 L394 531.9 L394 531.6 L394 530.5 L394 529.3 L394 528.2 L394 527 L394 525.9 L394 524.7 L394 523.6 L394 522.5 L394 521.3 L394 520.2 L394 519 L394 517.9 L394 516.7 L394 515.6 L394 514.4 L394 513.2 L394 512.1 L394 510.9 L394 509.8 L394 508.6 L394 507.4 L394 506.3 L394 505.1 L394 503.9 L394 502.8 L394 501.6 L394 500.4 L394 499.2 L394 498 L394 496.8 L394 495.6 L394 494.4 L394 493.2 L394 492.9 L389.3 491.6 L389.5 490.9 L389.8 489.7 L390.1 488.5 L390.4 487.4 L390.7 486.2 L391 485 L391.4 483.8 L391.7 482.7 L392.1 481.5 L392.5 480.3 L392.8 479.2 L393.2 478 L393.6 476.9 L394 475.7 L394.5 474.6 L394.9 473.4 L395.3 472.3 L395.8 471.2 L396.3 470 L396.7 468.9 L397.2 467.8 L397.7 466.7 L398.2 465.5 L398.7 464.4 L399.2 463.3 L399.8 462.2 L400.3 461.1 L400.9 460 L401.4 459 L402 457.9 L402.6 456.8 L403.2 455.7 L403.8 454.7 L404.4 453.6 L405 452.5 L405.6 451.5 L406.2 450.5 L406.9 449.4 L407.5 448.4 L408.2 447.4 L408.9 446.3 L409.5 445.3 L410.2 444.3 L410.9 443.3 L411.6 442.3 L412.3 441.3 L413.1 440.3 L413.8 439.3 L414.5 438.4 L415.3 437.4 L416 436.4 L416.8 435.5 L417.6 434.5 L418.8 434 L420.7 434 L422.5 434 L424.3 434 L426.1 434 L427.8 434 L429.5 434 L431.2 434 L432.8 434 L434.4 434 L436 434 L437.6 434 L439.1 434 L440.6 434 L442 434 L443.5 434 L444.9 434 L446.3 434 L447.7 434 L449.1 434 L449.9 434 L435.4 416.5 L435.6 416.4 L436.5 415.6 L437.5 414.8 L438.4 414 L439.4 413.3 L440.4 412.5 L441.3 411.8 L442.3 411.1 L443.3 410.3 L444.3 409.6 L445.3 408.9 L446.3 408.2 L447.3 407.5 L448.3 406.9 L449.4 406.2 L450.4 405.5 L451.4 404.9 L452.5 404.2 L453.5 403.6 L454.5 403 L455.6 402.4 L456.7 401.8 L457.7 401.2 L458.8 400.6 L459.8 400 L459.9 400 L478.1 434 L479 434 L479.9 434 L480.9 434 L481.9 434 L482.9 434 L483.8 434 L484.8 434 L485.7 434 L486.6 434 L487.6 434 L488.5 434 L489.4 434 L490.3 434 L491.2 434 L492.1 434 L493 434 L493.9 434 L494.7 434 L495.6 434 L496.5 434 L497.3 434 L498.2 434 L499.1 434 L499.9 434 L500.8 434 L501.6 434 L502.4 434 L503.3 434 L504.1 434 L504.9 434 L505.7 434 L506.6 434 L507.4 434 L508.2 434 L509 434 L509.8 434 L510.6 434 L511.4 434 L512.2 434 L513 434 L513.8 434 L514.6 434 L515.4 434 L516.2 434 L517 434 L517.8 434 Z" class="cone"/>
+</g>
+<path d="M382.8 303.4 A27 27 0 1 1 380.4 303.5" class="sweep"/>
+<path d="M382.8 330.4 L116.1 176.4 L117.4 174.1 L118.8 171.8 L120.2 169.5 L121.6 167.2 L123 164.9 L124.5 162.7 L126 160.4 L127.5 158.2 L129 155.9 L130.5 153.7 L132.1 151.5 L133.6 149.4 L135.2 147.2 L136.8 145 L138.4 142.9 L140.1 140.8 L141.8 138.7 L143.4 136.6 L145.1 134.5 L146.9 132.4 L148.6 130.4 L150.3 128.3 L152.1 126.3 L153.9 124.3 L155.7 122.3 L157.5 120.3 L159.4 118.4 L161.2 116.4 L163.1 114.5 L165 112.6 L166.9 110.7 L168.8 108.8 L170.8 107 L172.7 105.1 L174.7 103.3 L176.7 101.5 L178.7 99.7 L180.7 97.9 L182.8 96.2 L184.8 94.5 L186.9 92.7 L189 91 L191.1 89.4 L193.2 87.7 L195.3 86 L197.4 84.4 L199.6 82.8 L201.8 81.2 L203.9 79.7 L206.1 78.1 L208.3 76.6 L210.6 75.1 L212.8 73.6 L215.1 72.1 L217.3 70.6 L219.6 69.2 L221.9 67.8 L224.2 66.4 L226.5 65 L228.8 63.7 L231.1 62.3 L233.5 61 L235.8 59.7 L238.2 58.5 L240.6 57.2 L243 56 L245.4 54.8 L247.8 53.6 L250.2 52.4 L252.6 51.3 L255.1 50.1 L257.5 49 L260 47.9 L262.5 46.9 L264.9 45.8 L267.4 44.8 L269.9 43.8 L272.4 42.9 L274.9 41.9 L277.5 41 L280 40.1 L282.5 39.2 L285.1 38.3 L287.6 37.5 L290.2 36.7 L292.7 35.9 L295.3 35.1 L297.9 34.3 L300.5 33.6 L303.1 32.9 L305.7 32.2 L308.3 31.5 L310.9 30.9 L313.5 30.3 L316.1 29.7 L318.8 29.1 L321.4 28.6 L324 28.1 L326.7 27.6 L329.3 27.1 L332 26.6 L334.6 26.2 L337.3 25.8 L339.9 25.4 L342.6 25 L345.3 24.7 L347.9 24.4 L350.6 24.1 L353.3 23.8 L356 23.6 L358.6 23.3 L361.3 23.2 L364 23 L366.7 22.8 L369.4 22.7 L372.1 22.6 L374.7 22.5 L377.4 22.4 L380.1 22.4 L382.8 22.4 Z" class="cone cone-sel"/>
+<path d="M315.6 478.8 L394 423.9 L394 424.9 L394 425.9 L394 426.9 L394 427.9 L394 428.9 L394 429.8 L394 430.8 L394 431.7 L394 432.6 L394 433.5 L394 433.9 L394 434.1 L394 434.4 L394 435.3 L394 436.2 L394 437.1 L394 438 L394 438.9 L394 439.7 L394 440.6 L394 441.4 L394 442.2 L394 443.1 L394 443.9 L394 444.7 L394 445.5 L394 446.3 L394 447.1 L394 447.9 L394 448.7 L394 449.5 L394 450.3 L394 451 L394 451.8 L394 452.6 L394 452.6 L394 452.7 L394 453.3 L394 454.1 L394 454.8 L394 455.6 L394 456.3 L394 457.1 L394 457.8 L394 458.5 L394 459.3 L394 460 L394 460.7 L394 461.4 L394 462.1 L394 462.8 L394 463.6 L394 464.3 L394 464.7 L481 449.4 L481 449.6 L481.3 451.1 L481.5 452.5 L481.8 454 L482 455.4 L482.2 456.9 L482.3 458.3 L482.5 459.8 L482.7 461.2 L482.8 462.7 L483 464.2 L483.1 465.6 L483.2 467.1 L483.3 468.5 L483.4 470 L483.4 471.5 L483.5 472.9 L483.5 474.4 L483.6 475.9 L483.6 477.3 L483.6 478.8 L483.6 480.3 L483.6 481.7 L483.5 483.2 L483.5 484.7 L483.4 486.1 L483.4 487.6 L483.3 489.1 L483.2 490.5 L483.1 492 L483 493.4 L482.8 494.9 L482.7 496.4 L482.5 497.8 L482.3 499.3 L482.2 500.7 L482 502.2 L481.8 503.6 L481.5 505.1 L481.3 506.5 L481 508 L481 508.2 L394 492.9 L394 493.3 L394 494 L394 494.8 L394 495.5 L394 496.2 L394 496.9 L394 497.6 L394 498.3 L394 499.1 L394 499.8 L394 500.5 L394 501.3 L394 502 L394 502.8 L394 503.5 L394 504.3 L394 505 L394 505.8 L394 506.3 L394 506.5 L394 506.6 L394 507.3 L394 508.1 L394 508.9 L394 509.7 L394 510.5 L394 511.3 L394 512.1 L394 512.6 L394 512.7 L394 512.9 L394 513.7 L394 514.5 L394 515.4 L394 516.2 L394 517 L394 517.9 L394 518.7 L394 519.6 L394 520.5 L394 521.4 L394 522.3 L394 523.2 L394 524.1 L394 525 L394 525.9 L394 526.8 L394 527.8 L394 528.7 L394 529.7 L394 530.7 L394 531.7 L394 531.9 L393.9 532 L393 532 L391.6 532 Z" class="cone cone-drop"/>
+<path d="M0 0H844V824H0Z M86 196V644H758V196Z" fill="var(--bg-app)" fill-opacity=".62" fill-rule="evenodd"/>
+<g id="walls" fill="var(--plan-wall)">
+<rect x="251.2" y="333.2" width="61.6" height="5.6" />
+<rect x="335.2" y="333.2" width="201.6" height="5.6" />
+<rect x="251.2" y="529.2" width="190.4" height="5.6" />
+<rect x="464" y="529.2" width="72.8" height="5.6" />
+<rect x="251.2" y="333.2" width="5.6" height="201.6" />
+<rect x="531.2" y="333.2" width="5.6" height="201.6" />
+<rect x="391.2" y="333.2" width="5.6" height="134.4" />
+<rect x="391.2" y="490" width="5.6" height="44.8" />
+<rect x="391.2" y="431.2" width="61.6" height="5.6" />
+<rect x="475.2" y="431.2" width="61.6" height="5.6" />
+<rect x="629.2" y="210" width="103.6" height="5.6" />
+<rect x="727.2" y="210" width="5.6" height="89.6" />
+<rect x="629.2" y="294" width="103.6" height="5.6" />
+<rect x="629.2" y="210" width="5.6" height="89.6" />
+</g>
+<rect x="276.4" y="333.2" width="28" height="5.6" fill="var(--plan-floor)"/>
+<path d="M276.4 333.7 H304.4 M276.4 338.3 H304.4" stroke="var(--plan-wall)" stroke-width="1"/>
+<path d="M276.4 336 H304.4" stroke="var(--plan-wall)" stroke-width="1" opacity=".55"/>
+<rect x="464" y="333.2" width="42" height="5.6" fill="var(--plan-floor)"/>
+<path d="M464 333.7 H506 M464 338.3 H506" stroke="var(--plan-wall)" stroke-width="1"/>
+<path d="M464 336 H506" stroke="var(--plan-wall)" stroke-width="1" opacity=".55"/>
+<rect x="251.2" y="392" width="5.6" height="56" fill="var(--plan-floor)"/>
+<path d="M251.7 392 V448 M256.3 392 V448" stroke="var(--plan-wall)" stroke-width="1"/>
+<path d="M254 392 V448" stroke="var(--plan-wall)" stroke-width="1" opacity=".55"/>
+<path d="M438.8 532 L438.8 504 A28 28 0 0 1 466.8 532" class="door"/>
+<path d="M310 336 L310 364 A28 28 0 0 0 338 336" class="door"/>
+<path d="M394 464.8 L420.6 464.8 A28 28 0 0 1 394 492.8" class="door"/>
+<path d="M450 434 L450 460.6 A28 28 0 0 0 478 434" class="door"/>
+<path d="M184 644 H86 V196 H758 V644 H240" class="fence"/>
+<rect x="181.5" y="641.5" width="5" height="5" rx="1" fill="var(--plan-fence)"/><rect x="237.5" y="641.5" width="5" height="5" rx="1" fill="var(--plan-fence)"/>
+<circle cx="170" cy="257.6" r="36.4" fill="#1E2A21" stroke="#2E3B31" stroke-width="1"/>
+<circle cx="492" cy="246.4" r="28" fill="#1E2A21" stroke="#2E3B31" stroke-width="1"/>
+<circle cx="660" cy="560" r="39.199999999999996" fill="#1E2A21" stroke="#2E3B31" stroke-width="1"/>
+<text x="324" y="394.8" class="area" text-anchor="middle">Living room</text>
+<text x="464" y="375.2" class="area" text-anchor="middle">Kitchen</text>
+<text x="464" y="516.6" class="area" text-anchor="middle">Hall</text>
+<text x="681" y="259" class="area" text-anchor="middle">Shed</text>
+<text x="324" y="315" class="area" text-anchor="middle">Patio</text>
+<text x="119.6" y="324.8" class="area" >Back garden</text>
+<text x="363.2" y="627.2" class="area" text-anchor="middle">Front yard</text>
+<text x="142" y="537.6" class="area" text-anchor="middle" transform="rotate(-90 142 537.6)">Driveway</text>
+<text x="559.2" y="464.8" class="area" text-anchor="middle" transform="rotate(-90 559.2 464.8)">Side path</text>
+<path d="M382.8 330.4 L211.8 34.2" class="axis"/>
+<path d="M116.1 176.4 A308 308 0 0 1 382.8 22.4" class="range-arc"/>
+<g transform="translate(228.8 63.7) rotate(330)"><rect x="-11" y="-4" width="22" height="8" rx="4" class="h-grip"/><path d="M-4 0h8" stroke="var(--bg-tile)" stroke-width="1.2" stroke-linecap="round" opacity=".7"/></g>
+<circle cx="129.9" cy="184.4" r="6" class="h-dot"/>
+<circle cx="382.8" cy="38.4" r="6" class="h-dot"/>
+<g transform="translate(211.8 34.2)" class="h-rot"><circle r="11" class="h-rot-bg"/><circle r="11" class="h-rot-ring"/><path d="M-4.6 1.6A4.8 4.8 0 1 1 1.2 4.6" fill="none" stroke="var(--text)" stroke-width="1.4" stroke-linecap="round"/><path d="M-6.6 -0.6 -4.6 2 -2 0.2" fill="none" stroke="var(--text)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M407.3 319 L414.5 315.6" class="preset-tick"/>
+<path d="M356.2 335.1 L348.3 336.5" class="preset-tick"/>
+<path d="M373.6 355.8 L370.8 363.3" class="preset-tick"/>
+<g transform="translate(87.8 21.2)"><rect width="104" height="26" rx="13" class="readout"/><text x="52" y="17.5" text-anchor="middle" class="readout-t">Heading 330°</text></g>
+<!-- selection ring is drawn with the markers -->
+<g class="marker" transform="translate(248.4 635.6)">
+<path d="M-6.5 -11.3 L-8.5 -14.7" class="notch"/>
+<circle r="11" class="m-body"/>
+<g fill="none" stroke="var(--text)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g>
+</g>
+<text x="262.4" y="639.6" class="m-label" >Gate cam</text>
+<g class="marker" transform="translate(475.2 540.4)">
+<path d="M-4.4 12.2 L-5.8 16" class="notch"/>
+<circle r="11" class="m-body"/>
+<g fill="none" stroke="var(--text)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g>
+</g>
+<text x="475.2" y="567.4" class="m-label" text-anchor="middle">Porch cam</text>
+<g class="marker" transform="translate(259.6 537.6)">
+<path d="M-7.5 10.6 L-9.8 13.9" class="notch"/>
+<circle r="11" class="m-body"/>
+<g fill="none" stroke="var(--text)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g>
+</g>
+<text x="245.60000000000002" y="541.6" class="m-label" text-anchor="end">Driveway cam</text>
+<g class="marker sel" transform="translate(382.8 330.4)">
+<circle r="16" class="sel-ring"/>
+<path d="M-6.5 -11.3 L-8.5 -14.7" class="notch"/>
+<circle r="11" class="m-body"/>
+<g fill="none" stroke="var(--text)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g>
+</g>
+<text x="398.8" y="320.4" class="m-label sel" >Garden cam</text>
+<g transform="translate(464.8 307.4)"><rect width="30" height="17" rx="8.5" class="ptz-b"/><text x="15" y="12.5" text-anchor="middle" class="ptz-t">PTZ</text></g>
+<g class="marker off" transform="translate(539.6 341.6)">
+<path d="M8.4 -10 L10.9 -13" class="notch"/>
+<circle r="11" class="m-body"/>
+<g fill="none" stroke="var(--offline)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g>
+</g>
+<text x="553.6" y="345.6" class="m-label" >Side path cam</text>
+<g transform="translate(553.6 352.6)"><rect width="66" height="20" rx="10" class="chip-off"/><g transform="translate(7 4) scale(.75)" fill="none" stroke="var(--offline)" stroke-width="1.8" stroke-linecap="round"><path d="M2 2l12 12"/><path d="M5.2 8.6a4.2 4.2 0 0 1 2.4-1.1M3 6.2a7.4 7.4 0 0 1 2-1.3M10.4 6.1A7.4 7.4 0 0 1 13 6.2M10.6 8.4a4 4 0 0 1 .3.2"/><path d="M8 12h.01" stroke-width="2"/></g><text x="24" y="14" class="chip-off-t">Offline</text></g>
+<g class="marker" transform="translate(525.6 523.6)">
+<path d="M-11.3 -6.5 L-14.7 -8.5" class="notch"/>
+<circle r="11" class="m-body"/>
+<g fill="none" stroke="var(--text)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g>
+</g>
+<text x="539.6" y="527.6" class="m-label" >Hallway cam</text>
+<circle cx="315.6" cy="478.8" r="17" class="drop-target"/>
+<g class="ghost" transform="translate(315.6 478.8)"><circle r="11" class="m-body"/><g fill="none" stroke="var(--text)" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="-5.4" y="-3.4" width="7.4" height="6.8" rx="1.6"/><path d="M2 -1.2 5.4 -3.1 5.4 3.1 2 1.2"/></g><g transform="translate(18 -12)"><rect width="96" height="24" rx="12" class="ghost-pill"/><text x="12" y="16.5" class="ghost-t">Nursery cam</text></g></g>
+<g transform="translate(319.6 482.8)" class="cursor"><path d="M0 0V15.5L3.9 11.8 6.4 17.4 8.9 16.3 6.4 10.8H11.6Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/></g>
+          
+<g transform="translate(644 768)" class="legend">
+  <g transform="translate(8 0)">
+    <path d="M8 2 13 15 8 12 3 15Z" fill="var(--text-muted)"/>
+    <text x="8" y="29" text-anchor="middle" class="legend-t">N</text>
+  </g>
+  <g transform="translate(32 14)">
+    <path d="M0 0V6H140V0" fill="none" stroke="var(--text-muted)" stroke-width="1.5"/>
+    <path d="M70 3V6" stroke="var(--text-muted)" stroke-width="1"/>
+    <text x="0" y="20" class="legend-t">0</text>
+    <text x="140" y="20" text-anchor="end" class="legend-t">5 m</text>
+  </g>
+</g>
+        </svg>
+        <div class="hint-chip" role="status"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2.4M8 11.8v2.4M1.8 8h2.4M11.8 8h2.4"/></svg><span>Drop to place. Press <span class="kbd">Esc</span> to cancel.</span></div>
+        <ul class="sr-only" aria-label="Cameras on this level">
+          <li>Gate cam: x 5.8 m, y 15.7 m, heading 330°, view angle 90°, range 9 m, live.</li>
+          <li>Porch cam: x 13.9 m, y 12.3 m, heading 200°, view angle 100°, range 7 m, live.</li>
+          <li>Driveway cam: x 6.2 m, y 12.2 m, heading 215°, view angle 80°, range 9 m, live.</li>
+          <li>Garden cam (PTZ, selected): x 10.6 m, y 4.8 m, heading 330°, view angle 60°, range 11 m, live.</li>
+          <li>Side path cam: x 16.2 m, y 5.2 m, heading 40°, view angle 85°, range 8 m, offline.</li>
+          <li>Hallway cam: x 15.7 m, y 11.7 m, heading 300°, view angle 110°, range 5 m, live.</li>
+        </ul>
+      </div>
+    </main>
+
+    <aside class="inspector" aria-labelledby="in-title">
+      <div class="in-head">
+        <div class="t">
+          <h2 id="in-title">Garden cam <span class="badge">PTZ</span></h2>
+          <p>Back garden · Outdoor</p>
+        </div>
+        <button class="icon-btn" aria-label="Close camera details" title="Close (Esc)"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+
+      <div class="in-body">
+        <div class="thumb" role="img" aria-label="Live picture from Garden cam: the lawn, the shed and a tree">
+          <svg width="268" height="151" viewBox="0 0 268 151" aria-hidden="true" focusable="false">
+    <rect width="268" height="151" fill="#8EA3B4"/>
+    <rect y="38" width="268" height="20" fill="#6E7F72"/>
+    <path d="M0 52h268v18H0z" fill="#5E4E40"/>
+    <path d="M0 52h268" stroke="#4A3D32" stroke-width="2"/>
+    <path d="M4 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M16 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M28 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M40 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M52 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M64 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M76 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M88 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M100 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M112 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M124 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M136 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M148 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M160 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M172 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M184 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M196 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M208 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M220 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M232 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M244 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M256 52v18" stroke="#4E4136" stroke-width="1.2"/><path d="M268 52v18" stroke="#4E4136" stroke-width="1.2"/>
+    <path d="M0 70h268v81H0z" fill="#4C7A43"/>
+    <path d="M0 70h268v10H0z" fill="#44703C"/>
+    <path d="M0 151 96 70h40l-30 81z" fill="#567F4C" opacity=".55"/>
+    <rect x="176" y="40" width="58" height="34" fill="#6A5A4A"/>
+    <path d="M170 42l35-14 35 14z" fill="#4F4338"/>
+    <rect x="198" y="52" width="14" height="22" fill="#3E342C"/>
+    <rect x="26" y="40" width="7" height="44" fill="#4A3B2E"/>
+    <circle cx="30" cy="30" r="28" fill="#3F6237"/>
+    <circle cx="50" cy="40" r="20" fill="#47703E"/>
+    <circle cx="12" cy="44" r="16" fill="#3A5B33"/>
+    <rect x="96" y="118" width="74" height="33" fill="#7B7D78"/>
+    <path d="M96 118h74" stroke="#666862" stroke-width="2"/>
+  </svg>
+          <span class="cap" aria-hidden="true"><span class="ld"></span>Garden cam</span>
+          <span class="tchip" aria-hidden="true">Lawn</span>
+        </div>
+
+        <div class="sec-h"><h3>Placement</h3><span>Ground floor + yard</span></div>
+        <div class="fgrid">
+          <div class="field">
+            <label for="px">Position x</label>
+            <div class="inp"><input id="px" value="10.6" inputmode="decimal"><span class="unit">m</span></div>
+          </div>
+          <div class="field">
+            <label for="py">Position y</label>
+            <div class="inp"><input id="py" value="4.8" inputmode="decimal"><span class="unit">m</span></div>
+          </div>
+          <div class="field">
+            <label for="mh">Mount height</label>
+            <div class="inp"><input id="mh" value="2.6" inputmode="decimal"><span class="unit">m</span></div>
+          </div>
+          <div class="field">
+            <label for="rg">Range</label>
+            <div class="inp"><input id="rg" value="11" inputmode="decimal"><span class="unit">m</span></div>
+          </div>
+          <div class="field">
+            <label for="hd">Heading</label>
+            <div class="dial-row">
+              <div class="inp live"><input id="hd" value="330" inputmode="numeric"><span class="unit">°</span></div>
+              <svg width="30" height="30" viewBox="-15 -15 30 30" aria-hidden="true" focusable="false">
+    <circle r="13.5" fill="var(--bg-input)" stroke="var(--border-strong)"/>
+    <path d="M0 -13.5V-10" stroke="var(--text-muted)" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M13.5 0H11M0 13.5V11M-13.5 0H-11" stroke="var(--border-strong)" stroke-width="1"/>
+    <path d="M0 0L-5 -8.7" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+    <circle r="2" fill="var(--accent)"/>
+  </svg>
+            </div>
+          </div>
+          <div class="field">
+            <label for="fv">View angle</label>
+            <div class="inp"><input id="fv" value="60" inputmode="numeric" aria-describedby="fv-h"><span class="unit">°</span></div>
+          </div>
+          <p class="fhint" id="fv-h"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3V11"/><path d="M8 5h.01" stroke-width="2"/></svg>From camera model: lens 2.8 mm, about 60°</p>
+        </div>
+
+        <div class="row2">
+          <div class="seg sm" role="radiogroup" aria-label="Where the camera is">
+            <button role="radio" aria-checked="false">Indoor</button>
+            <button role="radio" aria-checked="true">Outdoor</button>
+          </div>
+          <label class="tog"><span>Show cone</span><button class="switch" role="switch" aria-checked="true" aria-label="Show cone"></button></label>
+        </div>
+
+        <div class="hr"></div>
+        <div class="sec-h"><h3>PTZ presets</h3><span class="num">Pan range 0° to 355°</span></div>
+        <ul class="presets">
+          
+<li>
+  <button class="preset is-cur" aria-current="true">
+    <svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true" focusable="false" class="pglyph">
+      <circle r="7.5" class="pg-ring"/>
+      <path d="M0 0 L-6.4 -4 A7.5 7.5 0 0 1 -0.3 -7.5 Z" class="pg-cone"/>
+      <circle r="1.6" class="pg-dot"/>
+    </svg>
+    <span class="p-name">Lawn</span>
+    <span class="p-cur">Current</span>
+    <span class="p-deg">330°</span>
+  </button>
+</li>
+          
+<li>
+  <button class="preset" >
+    <svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true" focusable="false" class="pglyph">
+      <circle r="7.5" class="pg-ring"/>
+      <path d="M0 0 L4.5 -6 A7.5 7.5 0 0 1 7.5 0.4 Z" class="pg-cone"/>
+      <circle r="1.6" class="pg-dot"/>
+    </svg>
+    <span class="p-name">Shed</span>
+    
+    <span class="p-deg">65°</span>
+  </button>
+</li>
+          
+<li>
+  <button class="preset" >
+    <svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true" focusable="false" class="pglyph">
+      <circle r="7.5" class="pg-ring"/>
+      <path d="M0 0 L-5.9 4.6 A7.5 7.5 0 0 1 -7.1 -2.3 Z" class="pg-cone"/>
+      <circle r="1.6" class="pg-dot"/>
+    </svg>
+    <span class="p-name">Patio</span>
+    
+    <span class="p-deg">260°</span>
+  </button>
+</li>
+          
+<li>
+  <button class="preset" >
+    <svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true" focusable="false" class="pglyph">
+      <circle r="7.5" class="pg-ring"/>
+      <path d="M0 0 L1 7.4 A7.5 7.5 0 0 1 -5.6 5 Z" class="pg-cone"/>
+      <circle r="1.6" class="pg-dot"/>
+    </svg>
+    <span class="p-name">Back door</span>
+    
+    <span class="p-deg">200°</span>
+  </button>
+</li>
+        </ul>
+        <p class="note"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" ><circle cx="8" cy="8" r="5.8"/><path d="M8 7.3V11"/><path d="M8 5h.01" stroke-width="2"/></svg><span>Moving the camera on the plan does not move the real camera.</span></p>
+      </div>
+
+      <div class="in-foot">
+        <button class="btn btn-sec">Remove from map</button>
+        <button class="btn btn-ghost">Open live view</button>
+      </div>
+    </aside>
+  </div>
+</div>
+</body>
+</html>
