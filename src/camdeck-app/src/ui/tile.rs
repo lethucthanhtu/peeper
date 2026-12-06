@@ -628,20 +628,67 @@ pub fn focus_rings(selected: bool) -> Vec<(Stroke, f32)> {
     }
 }
 
-/// The corner radii of `inner` (a picture inside `rect`): the tile's radius for each corner
-/// that touches a tile corner, square for the others (a letterboxed picture).
-fn corners_touching(rect: Rect, inner: Rect, r: u8) -> egui::CornerRadius {
-    let left = inner.min.x <= rect.min.x + 0.5;
-    let right = inner.max.x >= rect.max.x - 0.5;
-    let top = inner.min.y <= rect.min.y + 0.5;
-    let bottom = inner.max.y >= rect.max.y - 0.5;
-    let pick = |on: bool| if on { r } else { 0 };
-    egui::CornerRadius {
-        nw: pick(top && left),
-        ne: pick(top && right),
-        sw: pick(bottom && left),
-        se: pick(bottom && right),
+/// Outline of the visible part of `picture` inside `tile`, whose corners are rounded by `r`:
+/// the tile's rounded outline cut to the picture rect. Both are convex, so the result is a
+/// convex polygon. A picture letterboxed by less than `r` follows the arc too, instead of
+/// showing a square corner past it.
+pub fn picture_outline(tile: Rect, picture: Rect, r: f32) -> Vec<egui::Pos2> {
+    let mut poly = Vec::new();
+    egui::epaint::tessellator::path::rounded_rectangle(
+        &mut poly,
+        egui::epaint::RoundedRect::new(tile, egui::epaint::CornerRadiusF32::same(r)),
+    );
+    // Sutherland-Hodgman against the four picture edges. `inside(p)` > 0 keeps `p`.
+    let edges: [&dyn Fn(egui::Pos2) -> f32; 4] = [
+        &|p| p.x - picture.min.x,
+        &|p| picture.max.x - p.x,
+        &|p| p.y - picture.min.y,
+        &|p| picture.max.y - p.y,
+    ];
+    for inside in edges {
+        let src = std::mem::take(&mut poly);
+        for (i, &cur) in src.iter().enumerate() {
+            let prev = src[(i + src.len() - 1) % src.len()];
+            let (dc, dp) = (inside(cur), inside(prev));
+            if (dc >= 0.0) != (dp >= 0.0) {
+                poly.push(prev + (cur - prev) * (dp / (dp - dc)));
+            }
+            if dc >= 0.0 {
+                poly.push(cur);
+            }
+        }
     }
+    poly
+}
+
+/// Paints `tex` (showing `uv` of the frame) over `picture`, clipped to `tile` rounded by `r`.
+fn paint_picture(
+    painter: &egui::Painter,
+    tile: Rect,
+    picture: Rect,
+    r: f32,
+    tex: egui::TextureId,
+    uv: Rect,
+) {
+    let outline = picture_outline(tile, picture, r);
+    if outline.len() < 3 || picture.width() <= 0.0 || picture.height() <= 0.0 {
+        return;
+    }
+    let mut path = egui::epaint::tessellator::Path::default();
+    path.add_line_loop(&outline);
+    let mut mesh = egui::Mesh::with_texture(tex);
+    let feathering = 1.0 / painter.pixels_per_point();
+    path.fill_with_uv(
+        feathering,
+        color::IMAGE_TINT,
+        tex,
+        |p| {
+            let t = (p - picture.min) / picture.size();
+            uv.min + t * uv.size()
+        },
+        &mut mesh,
+    );
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// What the header says about a tile, left to right.
@@ -1208,13 +1255,13 @@ pub fn show(
     let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
     if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
         let fitted = super::zoom::fit(rect, w, h);
-        painter.add(
-            egui::epaint::RectShape::filled(
-                fitted,
-                corners_touching(rect, fitted, radius::TILE),
-                color::IMAGE_TINT,
-            )
-            .with_texture(tex, input.zoom.uv_rect()),
+        paint_picture(
+            &painter,
+            rect,
+            fitted,
+            radius::TILE as f32,
+            tex,
+            input.zoom.uv_rect(),
         );
         if let Some(area) = input.detection_area {
             super::detection_area::paint_overlay(&painter, fitted, input.zoom, area);
@@ -1940,6 +1987,56 @@ mod tests {
         let inner = rect.shrink(r);
         let nearest = inner.clamp(p);
         nearest.distance(p) <= r + 0.01
+    }
+
+    /// The picture never shows outside the tile's rounded corners: a full-bleed picture, one
+    /// letterboxed by a few points (its square corner would poke past the arc), and one with
+    /// wide bars, each against a normal grid tile.
+    #[test]
+    fn the_picture_is_clipped_to_the_rounded_tile() {
+        let tile = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(320.0, 180.0));
+        let r = radius::TILE as f32;
+        for picture in [
+            tile,
+            Rect::from_min_max(
+                tile.min + egui::vec2(4.0, 0.0),
+                tile.max - egui::vec2(4.0, 0.0),
+            ),
+            Rect::from_min_max(
+                tile.min + egui::vec2(0.0, 3.0),
+                tile.max - egui::vec2(0.0, 3.0),
+            ),
+            Rect::from_min_max(
+                tile.min + egui::vec2(60.0, 0.0),
+                tile.max - egui::vec2(60.0, 0.0),
+            ),
+        ] {
+            let outline = picture_outline(tile, picture, r);
+            assert!(outline.len() >= 4, "{picture:?}");
+            for p in &outline {
+                assert!(
+                    inside_rounded(tile, r, *p),
+                    "{p:?} of {picture:?} is outside the rounded tile"
+                );
+                assert!(
+                    picture.expand(0.01).contains(*p),
+                    "{p:?} is outside the picture"
+                );
+            }
+        }
+        // A full-bleed picture follows the arc: no point sits on a square tile corner.
+        let full = picture_outline(tile, tile, r);
+        for c in [
+            tile.left_top(),
+            tile.right_top(),
+            tile.left_bottom(),
+            tile.right_bottom(),
+        ] {
+            assert!(
+                full.iter().all(|p| p.distance(c) > r / 4.0),
+                "corner {c:?} is square"
+            );
+        }
     }
 
     #[test]

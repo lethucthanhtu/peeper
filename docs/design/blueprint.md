@@ -86,6 +86,7 @@ Add `space::XXS = 2`, `space::S6 = 6`, `space::S10 = 10`, `space::S14 = 14`, `sp
 | Control heights | button 34 (small 28), input 36 (small 28), chip 26, badge 18, toggle 22 | section 6 |
 | Tile caption bar | 30 | `TILE_BAR_H` |
 | Tile hover action bar | 8 in from the tile top and right, pill radius 10 (inside the tile radius 12) | `tile::ACTIONS_INSET`, `ACTIONS_RADIUS` |
+| Tile picture clip | The picture is clipped to the tile outline (radius 12) wherever it reaches the tile edge, letterboxed or not | `tile::picture_outline` |
 | Menu minimum width | 180 | `MENU_MIN_W` |
 | Menu action row | full width, 32 tall, 16 icon 8 in from the left, label 8 after it; no frame, `bg_hover` fill on hover or focus (radius 6), focus ring; groups split by a separator with 8 above and below | `MENU_ITEM_H`, `MENU_ICON`, `menu::action`, `menu::separator` |
 
