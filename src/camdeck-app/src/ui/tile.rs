@@ -995,16 +995,32 @@ fn theme_font(size: f32) -> egui::FontId {
     super::theme::font(size)
 }
 
-/// The caption bar: a flat black scrim (alpha 140) over the top of the picture, `TILE_BAR_H`
-/// high. Its top corners follow the tile's rounded corners (radius `r`), so it never pokes out.
-fn caption_bar(painter: &egui::Painter, rect: Rect, r: u8, scrim: Color32) {
-    let corners = egui::CornerRadius {
-        nw: r,
-        ne: r,
-        sw: 0,
-        se: 0,
-    };
-    painter.rect_filled(rect, corners, scrim);
+/// Where the name's halo copies sit, relative to the name: a 1 px dark outline.
+pub const NAME_HALO: [egui::Vec2; 4] = [
+    egui::vec2(0.0, 1.0),
+    egui::vec2(1.0, 0.0),
+    egui::vec2(-1.0, 0.0),
+    egui::vec2(0.0, -1.0),
+];
+
+/// The hover fade over the top of the picture, under the action bar: `scrim` at the tile's top
+/// edge fading to nothing at the bottom of `bar`, clipped to the tile's rounded corners
+/// (radius `r`) so it never pokes out.
+fn caption_fade(painter: &egui::Painter, tile: Rect, bar: Rect, r: f32, scrim: Color32) {
+    let outline = picture_outline(tile, bar, r);
+    if outline.len() < 3 {
+        return;
+    }
+    let alpha = |p: egui::Pos2| 1.0 - ((p.y - bar.min.y) / bar.height()).clamp(0.0, 1.0);
+    let mut mesh = egui::Mesh::default();
+    for &p in &outline {
+        mesh.colored_vertex(p, scrim.gamma_multiply(alpha(p)));
+    }
+    // The outline is convex: a fan from its first point fills it.
+    for i in 1..outline.len() as u32 - 1 {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Whether the header names the state in a chip. A live tile shows only the green dot (the
@@ -1269,14 +1285,17 @@ pub fn show(
     }
     over_picture(&painter);
 
-    // Header: a 30 px caption bar over the picture. The name sits at the left behind a green dot
+    // Header: a 30 px caption row straight on the picture, with no strip behind it; the name has a
+    // dark halo and the chips their own pills, and hovering fades in a soft scrim. The name sits at the left behind a green dot
     // when the tile is live; any other state is a chip at the right instead, never both. The other
     // chips are REC, resolution and source. It is always there: it is how you tell tiles apart
     // and what they are doing.
     // The fullscreen view shows the name and chips in its own top bar instead.
     if input.header {
         let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H));
-        caption_bar(&painter, bar, radius::TILE, color::SCRIM_SOFT);
+        if hovered {
+            caption_fade(&painter, rect, bar, radius::TILE as f32, color::SCRIM_SOFT);
+        }
         let mid = rect.min.y + size::TILE_BAR_H / 2.0;
         let state = TileState::of(input.view, input.alarm);
         let mut name_x = rect.min.x + space::MD;
@@ -1312,11 +1331,11 @@ pub fn show(
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
         let name = painter.layout_job(job);
-        painter.galley(
-            egui::pos2(name_x, mid - name.size().y / 2.0),
-            name,
-            color::TEXT,
-        );
+        let at = egui::pos2(name_x, mid - name.size().y / 2.0);
+        for off in NAME_HALO {
+            painter.galley_with_override_text_color(at + off, name.clone(), color::TEXT_HALO);
+        }
+        painter.galley(at, name, color::TEXT);
     }
 
     if let Some(o) = overlay_of(input) {
@@ -1992,6 +2011,108 @@ mod tests {
     /// The picture never shows outside the tile's rounded corners: a full-bleed picture, one
     /// letterboxed by a few points (its square corner would poke past the arc), and one with
     /// wide bars, each against a normal grid tile.
+    /// Every shape `show` paints for `input` in one 220 x 130 frame at (10, 10).
+    fn painted_shapes(input: &TileInput<'_>, hovered: bool) -> Vec<egui::Shape> {
+        fn flat(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.into_iter().for_each(|s| flat(s, out)),
+                s => out.push(s),
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::ui::theme::install(&ctx);
+        let mut password = String::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = show(ui, caption_tile(), input, &mut password, hovered, |_| {});
+        });
+        out.textures_delta.clear();
+        let mut shapes = Vec::new();
+        for c in out.shapes {
+            flat(c.shape, &mut shapes);
+        }
+        shapes
+    }
+
+    fn caption_tile() -> Rect {
+        Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(220.0, 130.0))
+    }
+
+    /// No flat black strip over the top of the picture: at rest the name keeps itself legible
+    /// with a dark halo, and only the hover fade darkens the picture.
+    #[test]
+    fn the_caption_has_no_black_strip_and_the_name_has_a_halo() {
+        let id = DeviceId::lan("cam-1");
+        let input = idle_input(&id);
+        let tile = caption_tile();
+        let shapes = painted_shapes(&input, false);
+        for s in &shapes {
+            if let egui::Shape::Rect(r) = s {
+                let strip = r.rect.width() >= tile.width() - 0.5 && r.rect.max.y < tile.center().y;
+                assert!(
+                    !(strip && r.fill.a() > 0),
+                    "a strip across the tile top: {r:?}"
+                );
+            }
+            if let egui::Shape::Mesh(m) = s {
+                assert!(
+                    m.texture_id != egui::TextureId::default()
+                        || m.vertices.iter().all(|v| v.color.a() == 0),
+                    "an untextured scrim at rest"
+                );
+            }
+        }
+        let names: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) if t.galley.job.text == "Cam" => Some(t),
+                _ => None,
+            })
+            .collect();
+        let halo: Vec<_> = names
+            .iter()
+            .filter(|t| t.override_text_color == Some(color::TEXT_HALO))
+            .collect();
+        assert_eq!(halo.len(), NAME_HALO.len(), "one halo copy per offset");
+        let name = names
+            .iter()
+            .find(|t| t.override_text_color.is_none())
+            .expect("the name");
+        for (h, off) in halo.iter().zip(NAME_HALO) {
+            assert_eq!(h.pos, name.pos + off, "halo offset");
+        }
+    }
+
+    /// On hover a soft fade, clipped to the rounded corners, darkens the top of the picture
+    /// under the action bar and fades to nothing at `TILE_BAR_H`.
+    #[test]
+    fn hovering_fades_in_a_soft_scrim_inside_the_rounded_tile() {
+        let id = DeviceId::lan("cam-1");
+        let input = idle_input(&id);
+        let tile = caption_tile();
+        let shapes = painted_shapes(&input, true);
+        let fade = shapes
+            .iter()
+            .find_map(|s| match s {
+                egui::Shape::Mesh(m) if m.texture_id == egui::TextureId::default() => Some(m),
+                _ => None,
+            })
+            .expect("a hover fade");
+        let r = radius::TILE as f32;
+        for v in &fade.vertices {
+            assert!(
+                inside_rounded(tile, r, v.pos),
+                "{:?} outside the rounded tile",
+                v.pos
+            );
+            assert!(v.pos.y <= tile.min.y + size::TILE_BAR_H + 0.01);
+            if v.pos.y >= tile.min.y + size::TILE_BAR_H - 0.01 {
+                assert_eq!(v.color.a(), 0, "fades out at the bottom");
+            }
+        }
+        let top = fade.vertices.iter().map(|v| v.color.a()).max().unwrap();
+        assert_eq!(top, color::SCRIM_SOFT.a(), "the top is the soft scrim");
+    }
+
     #[test]
     fn the_picture_is_clipped_to_the_rounded_tile() {
         let tile = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(320.0, 180.0));

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In a camera's More menu, Preset schedule and Device are now plain menu rows with an icon, instead of boxed buttons that looked like text fields. The whole row lights up when you point at it, and the groups have the same space around each divider.
 - The layout picker in the title bar shows small grid pictures (one, four, nine or sixteen squares) instead of the numbers 1, 4, 9 and 16. Screen readers and the tooltip still say how many tiles each layout has.
 - Camera pictures now follow the tile's rounded corners, even when the picture leaves thin bars at the sides or top.
+- The dark strip across the top of every camera picture is gone. The camera name now has a thin dark outline so it stays readable, and the top of the picture only darkens slightly while the pointer is on the tile.
 
 ## [0.5.5] - 2026-12-06
 

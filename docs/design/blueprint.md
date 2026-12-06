@@ -84,7 +84,7 @@ Add `space::XXS = 2`, `space::S6 = 6`, `space::S10 = 10`, `space::S14 = 14`, `sp
 | Preset schedule row | height 32, row pitch 36 (4 gap) | single line, section 5.6 |
 | Icon button | 30 (24 inside dense rows) | |
 | Control heights | button 34 (small 28), input 36 (small 28), chip 26, badge 18, toggle 22 | section 6 |
-| Tile caption bar | 30 | `TILE_BAR_H` |
+| Tile caption row | 30, no strip; hover fade black alpha 140 to 0 | `TILE_BAR_H` |
 | Tile hover action bar | 8 in from the tile top and right, pill radius 10 (inside the tile radius 12) | `tile::ACTIONS_INSET`, `ACTIONS_RADIUS` |
 | Tile picture clip | The picture is clipped to the tile outline (radius 12) wherever it reaches the tile edge, letterboxed or not | `tile::picture_outline` |
 | Menu minimum width | 180 | `MENU_MIN_W` |
@@ -280,8 +280,10 @@ All diagrams are at the reference window of 1280 x 760. Numbers are px. `|` and 
 Content width at the reference size: 1280 - 64 - 260 = 956, minus 28 padding = 928. Three columns
 give tiles of (928 - 12) / 3 = 305.3 wide. The tiles split the whole content area evenly, so a
 taller or wider window stretches the tiles, not the picture: the picture keeps the stream's aspect
-(16:9 default), is centred and letterboxed or pillarboxed inside `bg_tile`, never stretched or cropped. Selected tile: 3 px accent ring. Tile caption bar 30
-at the bottom over a black alpha 140 scrim (white text, 12.5), chips 20 high (existing), recording
+(16:9 default), is centred and letterboxed or pillarboxed inside `bg_tile`, never stretched or cropped. Selected tile: 3 px accent ring. Tile caption row 30
+at the top, straight on the picture with no strip behind it: the name (white, 12.5) has a 1 px
+black alpha 160 halo (`color::TEXT_HALO`, `tile::NAME_HALO`), and on hover a black alpha 140 fade runs
+from the tile top to nothing at 30, clipped to the tile radius. Chips 20 high (existing), recording
 badge 22 high. Collapsed sidebar: the list disappears and the content gains 260 px, nothing else moves.
 Fullscreen: rail, list and title bar hidden (code: `list: sidebar_open && !full`).
 
