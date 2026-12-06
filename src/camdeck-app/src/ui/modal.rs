@@ -253,10 +253,11 @@ impl PopupManager {
             self.session_rects.entry(kind.clone()).or_insert(*rect);
         }
         if self.system_title_bar != system_title_bar {
-            // Changing the decorations makes egui recreate every popup window; adopt them again.
+            // egui 0.37 applies the decorations to the existing window, but winit rewrites its
+            // styles and a backend may recreate it: check every popup again. The stored window is
+            // kept, so `adopt_new_popups` re-verifies it before it searches by title.
             for entry in self.active.values_mut() {
                 entry.adopted = false;
-                entry.hwnd = None;
                 entry.adopt_tries = 0;
             }
         }
@@ -332,18 +333,27 @@ impl PopupManager {
     }
 
     /// Makes every open popup whose OS window has appeared an owned window of the main window
-    /// (ADR-0048). The window is found by its title among this thread's windows; when no single
-    /// window matches, nothing happens and the next frame tries again. Returns whether a popup is
-    /// still waiting for its window and a repaint should be requested.
+    /// (ADR-0048). A popup whose window was adopted before is re-verified first (still alive and
+    /// owned by the main window). Otherwise the window is found by its title among this thread's
+    /// windows; when no single window matches, the next frames try again, up to
+    /// `ADOPT_REPAINT_FRAMES`, then the popup is left as it is until its title changes. Returns
+    /// whether a popup is still waiting for its window and a repaint should be requested.
     fn adopt_new_popups(&mut self) -> bool {
         let Some(main) = self.main_hwnd else {
             return false;
         };
         let mut waiting = false;
         let taken: Vec<isize> = self.active.values().filter_map(|a| a.hwnd).collect();
-        for entry in self.active.values_mut() {
-            if entry.adopted || entry.title.is_empty() {
+        for (kind, entry) in self.active.iter_mut() {
+            if entry.adopted || entry.title.is_empty() || entry.adopt_tries > ADOPT_REPAINT_FRAMES {
                 continue;
+            }
+            if let Some(known) = entry.hwnd {
+                if readopt(known, main) {
+                    entry.adopted = true;
+                    continue;
+                }
+                entry.hwnd = None;
             }
             match find_and_adopt(main, &entry.title, &taken) {
                 Some(hwnd) => {
@@ -352,7 +362,14 @@ impl PopupManager {
                 }
                 None => {
                     entry.adopt_tries = entry.adopt_tries.saturating_add(1);
-                    waiting |= entry.adopt_tries <= ADOPT_REPAINT_FRAMES;
+                    if entry.adopt_tries > ADOPT_REPAINT_FRAMES {
+                        tracing::debug!(
+                            popup = %kind,
+                            "no single popup window with its title; it is not owned by the main window"
+                        );
+                    } else {
+                        waiting = true;
+                    }
                 }
             }
         }
@@ -407,8 +424,12 @@ impl PopupManager {
         if let Some(entry) = self.active.get_mut(kind)
             && entry.title != title
         {
-            // An adopted window keeps its owner when only its title changes (language switch).
+            // An adopted window keeps its owner when only its title changes (language switch);
+            // a popup that gave up searching tries again under the new title.
             entry.title = title.to_owned();
+            if !entry.adopted {
+                entry.adopt_tries = 0;
+            }
         }
         popup_window_level(self.keep_on_top)
     }
@@ -424,6 +445,18 @@ impl PopupManager {
             self.queue_save_if_changed(kind.to_owned(), entry.live, entry.last_committed);
         }
     }
+}
+
+/// Re-applies the owner to the known popup window `hwnd` and checks it took; false when the
+/// window is gone (`adopt` checks `IsWindow` and `GW_OWNER`).
+#[cfg(windows)]
+fn readopt(hwnd: isize, main: isize) -> bool {
+    crate::popup_owner::adopt(hwnd, main)
+}
+
+#[cfg(not(windows))]
+fn readopt(_hwnd: isize, _main: isize) -> bool {
+    false
 }
 
 /// Finds the popup window titled `title` and makes it owned by `main`; returns its `HWND`.
@@ -986,6 +1019,11 @@ fn show_embedded_window<S, B, F>(
             });
     }
 
+    if spec.modal {
+        // Before the body runs: a body that requests focus on its first pass must not be taken
+        // for the opener.
+        note_overlay_shown(ctx, spec.id);
+    }
     let mut value = None;
     let shown = egui::Window::new(spec.title)
         .id(spec.id)
@@ -1047,7 +1085,6 @@ fn show_embedded_window<S, B, F>(
             // Keyboard focus stays inside a modal overlay: widgets below it take no focus, so
             // Tab and Shift+Tab cycle through the overlay only.
             ctx.memory_mut(|m| m.set_modal_layer(shown.response.layer_id));
-            note_overlay_shown(ctx, spec.id);
         }
     }
 
@@ -1095,8 +1132,8 @@ fn focus_returns_id() -> egui::Id {
     egui::Id::unique("camdeck.modal.focus_returns")
 }
 
-/// Records that the modal overlay `overlay` was drawn this pass. On its first pass the widget
-/// with keyboard focus (the opener) is remembered.
+/// Records that the modal overlay `overlay` is drawn this pass. Called before the overlay's
+/// body, so on its first pass the widget with keyboard focus is still the opener.
 fn note_overlay_shown(ctx: &egui::Context, overlay: egui::Id) {
     let pass = ctx.cumulative_pass_nr();
     let focused = ctx.memory(|m| m.focused());
@@ -2018,10 +2055,45 @@ mod tests {
             mgr.is_adopted("settings"),
             "same mode keeps the adopted window"
         );
-        // The decorations change makes egui recreate the window, so it must be found again.
+        // egui 0.37 keeps the window across a decorations change but winit rewrites its
+        // styles: the popup is checked again, and the known window is kept for that check.
         mgr.begin_frame(&persisted, true, false);
         assert!(!mgr.is_adopted("settings"));
-        assert_eq!(mgr.active["settings"].hwnd, None);
+        assert_eq!(mgr.active["settings"].hwnd, Some(42));
+        assert_eq!(mgr.active["settings"].adopt_tries, 0);
+    }
+
+    #[test]
+    fn adoption_gives_up_after_the_retry_budget_until_the_title_changes() {
+        let ctx = egui::Context::default();
+        let mut mgr = PopupManager::default();
+        let persisted = BTreeMap::new();
+        // A main window handle with no popup window on this thread: the search never succeeds.
+        mgr.set_main_hwnd(Some(0x7FFF_0001));
+        mgr.begin_frame(&persisted, false, false);
+        mgr.ensure_active(
+            "settings",
+            None,
+            Vec2::new(720.0, 540.0),
+            Vec2::new(540.0, 400.0),
+            InitialAnchor::CenterParent,
+        );
+        let _ = mgr.window_level("settings", "Settings");
+        for _ in 0..ADOPT_REPAINT_FRAMES {
+            assert!(mgr.adopt_new_popups(), "still waiting for the window");
+        }
+        assert!(!mgr.adopt_new_popups(), "budget spent: no more repaints");
+        let spent = mgr.active["settings"].adopt_tries;
+        let _ = mgr.end_frame(&ctx);
+        assert!(!mgr.adopt_new_popups());
+        assert_eq!(
+            mgr.active["settings"].adopt_tries, spent,
+            "retired: no more scans"
+        );
+        // A new title (language switch) gets a fresh budget.
+        let _ = mgr.window_level("settings", "Einstellungen");
+        assert_eq!(mgr.active["settings"].adopt_tries, 0);
+        assert!(mgr.adopt_new_popups());
     }
 
     #[test]

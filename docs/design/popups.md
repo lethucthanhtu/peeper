@@ -44,13 +44,14 @@ onto another monitor.
     **Settings** -> **Appearance** -> **Keep popups on top of other windows** (`[ui] popups_on_top`,
     off by default) is the explicit opt-in: popups are owned and `AlwaysOnTop`, so they stay above
     other apps even when you switch away. Alt+Tab still lists Peeper once.
-  - **In-app confirmations (modal).** Verify code, Save preset, Rename preset, Preset schedule and
-    Camera group are embedded overlays (`ModalSpec::embedded(true)`), not OS windows. They draw
+  - **In-app confirmations (modal).** Verify code, Save preset, Rename preset and Camera group
+    are embedded overlays (`ModalSpec::embedded(true)`), not OS windows. They draw
     inside the main window over a dimmed scrim (`scrim_modal`), block the main window, trap focus,
-    close on `Esc` and return focus to the control that opened them. Each has an accessible name.
+    close on `Esc` and return focus to the control that opened them (recorded before the body is
+    drawn, since some bodies take the focus on their first frame). Each has an accessible name.
     They never appear in Alt+Tab or the taskbar. Live video keeps playing behind the scrim.
   - **Non-modal windows.** Settings, About, Update, Add camera, Import, Bridges, Clip export,
-    Device sheet, Detection area and the Notification Centre have **no scrim**; the main window
+    Device sheet, Detection area, Preset schedule and the Notification Centre have **no scrim**; the main window
     stays interactive while they are open (`ModalSpec` defaults to `modal: false`). Only one dialog
     is open at a time.
   - The Alarm Picture Viewer is the only native popup that stays modal: it keeps the main-window

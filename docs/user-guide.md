@@ -239,7 +239,7 @@ The main window shows your cameras as tiles.
   get the standard Windows one. Dialogs and the Notification Centre open in their own windows,
   owned by Peeper. Alt+Tab shows a single Peeper entry, and you can Alt+Tab away from any popup
   to another app — the popup goes behind it. Small confirmations (Verify code, Save preset,
-  Rename preset, Preset schedule, Camera group) appear inside the main window over a dimmed
+  Rename preset, Camera group) appear inside the main window over a dimmed
   backdrop and block the grid until you close them; other popups leave the main window usable.
   Peeper remembers each popup's position and size across restarts.
 

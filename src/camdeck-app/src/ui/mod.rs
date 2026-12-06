@@ -1350,8 +1350,6 @@ fn camera_group_footer(
     }
 }
 
-/// The window spec of each dialog: its kind key, title and the sizes of the blueprint
-/// (section 9.1).
 /// The main window's raw `HWND`, or `None` off Windows or without a native window.
 fn main_hwnd(frame: &eframe::Frame) -> Option<isize> {
     #[cfg(windows)]
@@ -1368,9 +1366,9 @@ fn main_hwnd(frame: &eframe::Frame) -> Option<isize> {
     None
 }
 
-/// The popup window for each dialog. The small confirmations are modal overlays inside the main
-/// window; every other dialog is a non-modal popup window that leaves the main window usable
-/// (ADR-0048).
+/// The window spec of each dialog: its kind key, title and the sizes of the blueprint
+/// (section 9.1). The small confirmations are modal overlays inside the main window; every other
+/// dialog is a non-modal popup window that leaves the main window usable (ADR-0048).
 fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
     match which {
         Dialog::Settings => ModalSpec::new(
@@ -1479,9 +1477,7 @@ fn dialog_spec(which: &Dialog) -> ModalSpec<'static> {
         .default_size(880.0, 620.0)
         .min_size(620.0, 420.0)
         .body_padding(false)
-        .resizable(true)
-        .embedded(true)
-        .modal(true),
+        .resizable(true),
         Dialog::CameraGroup(_) => ModalSpec::new(
             egui::Id::unique(("camdeck.dialog", "camera_group")),
             "camera_group",
@@ -1751,7 +1747,8 @@ mod tests {
                 },
                 true,
             ),
-            (Dialog::PresetSchedule(id.clone()), true),
+            // An 880x620 editor, not a small confirmation: a free owned window.
+            (Dialog::PresetSchedule(id.clone()), false),
             (Dialog::CameraGroup(id), true),
         ];
         for (which, confirmation) in table {

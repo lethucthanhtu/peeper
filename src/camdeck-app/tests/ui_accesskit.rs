@@ -1894,6 +1894,8 @@ struct EmbeddedHs {
     body_draws: u32,
     main_clicks: u32,
     confirm_clicks: u32,
+    /// The body asks for the focus on its own button on its first draw (like VerifyCode).
+    autofocus_body: bool,
 }
 
 /// The same frame order as the app: `begin_frame`, the main window, the dialog, `end_frame`
@@ -1932,8 +1934,10 @@ fn embedded_confirmation() -> Harness<'static, EmbeddedHs> {
                         open,
                         body_draws,
                         confirm_clicks,
+                        autofocus_body,
                         ..
                     } = hs;
+                    let autofocus = *autofocus_body;
                     let out = modal::show_window(
                         &ctx,
                         popups,
@@ -1942,7 +1946,11 @@ fn embedded_confirmation() -> Harness<'static, EmbeddedHs> {
                         |ui, draws| {
                             *draws += 1;
                             ui.label("This cannot be undone.");
-                            ui.button(CONFIRM_BODY).clicked()
+                            let confirm = ui.button(CONFIRM_BODY);
+                            if autofocus && *draws == 1 {
+                                confirm.request_focus();
+                            }
+                            confirm.clicked()
                         },
                         |ui, _draws, confirmed| (confirmed, ui.button(CANCEL_FOOTER).clicked()),
                     );
@@ -1966,6 +1974,7 @@ fn embedded_confirmation() -> Harness<'static, EmbeddedHs> {
                 body_draws: 0,
                 main_clicks: 0,
                 confirm_clicks: 0,
+                autofocus_body: false,
             },
         );
     harness.run();
@@ -2190,6 +2199,30 @@ fn embedded_confirmation_returns_focus_to_the_opener_on_close() {
             "{name}: the focus returns to the opener"
         );
     }
+}
+
+/// A body that takes the focus on its first pass (like the verification-code field) is not
+/// mistaken for the opener: after the overlay closes, the focus is back on the real opener.
+#[test]
+fn embedded_confirmation_returns_focus_to_the_opener_when_the_body_autofocuses() {
+    let _restore = setup_english_dark();
+    let mut harness = embedded_confirmation();
+    harness.state_mut().autofocus_body = true;
+    open_embedded_confirmation(&mut harness);
+    assert_eq!(
+        focused_button_names(&harness),
+        vec![CONFIRM_BODY.to_owned()],
+        "the body took the focus on its first pass"
+    );
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!harness.state().open, "Esc closed the overlay");
+    assert_eq!(
+        focused_button_names(&harness),
+        vec![OPENER.to_owned()],
+        "the focus returns to the opener, not to the body's own button"
+    );
 }
 
 // ---- w4-settings: settings tabs ----

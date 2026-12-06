@@ -34,7 +34,8 @@ leaving a popup for another app behaves like leaving the main window.
 ### P1. Popups are owned, non-topmost windows
 
 - Every native popup window (Settings, About, Update, Add camera, Import, Bridges, Clip export,
-  Device sheet, Detection area, the notification centre and the picture lightbox) becomes an
+  Device sheet, Detection area, Preset schedule, the notification centre and the picture
+  lightbox) becomes an
   **owned window of the main window** (`GWLP_HWNDPARENT`).
 - `WS_EX_APPWINDOW` is cleared on each popup and **kept cleared** by a `WM_STYLECHANGING` subclass,
   because winit rebuilds the extended style on later changes (a level flip, `set_resizable`) and
@@ -50,18 +51,24 @@ leaving a popup for another app behaves like leaving the main window.
   explicit opt-in: the popup is owned and topmost, so it stays above other apps even when you
   switch away. Alt+Tab still lists Peeper once.
 - egui does not expose the HWND of a child viewport, so the helper finds it after the frame that
-  creates the popup: it enumerates the thread's windows, matches the unowned, visible,
-  not-yet-adopted window by title, and adopts it. If it finds no unique match it does nothing
-  (the pre-ADR behaviour). The popup manager tracks an `adopted` flag per popup and resets it if
-  egui recreates the window.
+  creates the popup: it enumerates the thread's windows, matches the visible window by title that
+  is unowned or already owned by the main window and not adopted for another popup, and adopts
+  it. If it finds no unique match it retries for a few frames, logs once at debug level and then
+  leaves the popup alone (the pre-ADR behaviour) until its title changes. The popup manager
+  keeps an `adopted` flag and the HWND per popup. Switching **Use system title bar** clears the
+  flag but keeps the HWND: egui 0.37 sends decorations as a viewport command, so the window
+  usually survives, and the manager re-applies and verifies the owner on that HWND (`IsWindow`
+  and `GW_OWNER`) before it searches by title again.
 
 ### P2. Small confirmations are in-app overlays
 
-Verify code, Save preset, Rename preset, Preset schedule and Camera group are no longer OS windows.
+Verify code, Save preset, Rename preset and Camera group are no longer OS windows.
 They are embedded `egui` windows inside the main window with a dimmed scrim, and they are modal:
 
 - Focus is trapped inside the overlay.
-- `Esc` closes it, and focus returns to the control that opened it.
+- `Esc` closes it, and focus returns to the control that opened it. The opener is recorded
+  before the overlay's body is drawn on its first frame, because some bodies (Verify code, Save
+  and Rename preset) take the focus on that frame.
 - Each overlay has an accessible name.
 
 They have no OS window, so they cannot interfere with Alt+Tab or the taskbar. The embedded renderer
@@ -70,8 +77,9 @@ viewports are available.
 
 ### P3. Every other popup is non-modal
 
-Settings, About, Update, Add camera, Import, Bridges, Clip export, Device sheet, Detection area and
-the notification centre stay native owned windows with **no scrim**; the main window stays usable.
+Settings, About, Update, Add camera, Import, Bridges, Clip export, Device sheet, Detection area,
+Preset schedule (an 880x620 editor, not a small confirmation) and the notification centre stay
+native owned windows with **no scrim**; the main window stays usable.
 `ModalSpec::new` defaults to `modal: false`. **Only the picture lightbox keeps its scrim and modal
 behaviour** (and the embedded confirmations from P2, whose scrim comes from the embedded path).
 Dialog state stays global (`state.dialogs.open: Option<Dialog>`), so one dialog is open at a time.

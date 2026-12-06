@@ -61,7 +61,8 @@ struct Search<'a> {
     found: Vec<isize>,
 }
 
-/// `EnumThreadWindows` callback: records the visible, unowned window whose title matches.
+/// `EnumThreadWindows` callback: records the visible window whose title matches and that is
+/// unowned or already owned by the main window (a popup adopted before, found again).
 #[cfg(windows)]
 unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
     // SAFETY: `lparam` is the `&mut Search` that `find_popup_hwnd` passed to `EnumThreadWindows`;
@@ -71,11 +72,12 @@ unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> windows::core::
     // SAFETY: `hwnd` is a window handle that the enumeration has just handed out.
     let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
     // SAFETY: as above; a window without an owner is the `Err` case (or a null handle).
-    let unowned = match unsafe { GetWindow(hwnd, GW_OWNER) } {
-        Ok(owner) => owner.0.is_null(),
-        Err(_) => true,
+    let owner = match unsafe { GetWindow(hwnd, GW_OWNER) } {
+        Ok(owner) => owner.0 as isize,
+        Err(_) => 0,
     };
-    if visible && unowned && raw != search.main && !search.exclude.contains(&raw) {
+    let candidate = owner == 0 || owner == search.main;
+    if visible && candidate && raw != search.main && !search.exclude.contains(&raw) {
         // One slot more than the wanted title, so a longer title cannot be cut down to a match.
         let mut buf = vec![0_u16; search.title.len() + 2];
         // SAFETY: `buf` is a writable buffer and its length is passed to the call.
@@ -87,8 +89,8 @@ unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> windows::core::
     true.into()
 }
 
-/// The visible, unowned, top-level window of the current thread titled `title` that is neither
-/// `main` nor in `exclude`. `None` unless exactly one window matches.
+/// The visible top-level window of the current thread titled `title` that is unowned or owned
+/// by `main`, and is neither `main` nor in `exclude`. `None` unless exactly one window matches.
 #[cfg(windows)]
 pub fn find_popup_hwnd(main: isize, title: &str, exclude: &[isize]) -> Option<isize> {
     use windows::Win32::System::Threading::GetCurrentThreadId;

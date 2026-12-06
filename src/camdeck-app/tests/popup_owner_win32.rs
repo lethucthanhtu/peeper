@@ -95,11 +95,15 @@ fn an_excluded_main_or_adopted_window_is_not_found() {
         None,
         "it is the main window"
     );
-    // Once owned, the popup no longer counts as an unowned top-level window.
-    assert!(adopt(raw(popup), raw(main)));
+    // A window owned by some other window is not a popup of this main window.
+    let other = make_window("camdeck-test-other-owner", WINDOW_EX_STYLE(0));
+    assert!(adopt(raw(popup), raw(other)));
     assert_eq!(find_popup_hwnd(raw(main), &title, &[]), None);
-    // SAFETY: the main window was created on this thread; the owned popup goes with it.
-    let _ = unsafe { DestroyWindow(main) };
+    // SAFETY: both windows were created on this thread; the owned popup goes with `other`.
+    unsafe {
+        let _ = DestroyWindow(other);
+        let _ = DestroyWindow(main);
+    }
 }
 
 #[test]
@@ -189,4 +193,30 @@ fn adopting_a_dead_or_null_window_fails() {
         assert!(!adopt(raw(popup), raw(main)));
         let _ = DestroyWindow(main);
     }
+}
+
+#[test]
+fn an_already_owned_popup_is_found_and_adopted_again() {
+    // After a title-bar change the popup window survives with its owner; it must be found again.
+    let (main, popup, title) = pair();
+    assert!(adopt(raw(popup), raw(main)));
+    assert_eq!(find_popup_hwnd(raw(main), &title, &[]), Some(raw(popup)));
+    assert!(
+        adopt(raw(popup), raw(main)),
+        "adopting twice still reports owned"
+    );
+    assert!(!listed_in_alt_tab(ex_style(popup), true));
+    // SAFETY: the main window was created on this thread; the owned popup goes with it.
+    let _ = unsafe { DestroyWindow(main) };
+}
+
+#[test]
+fn a_destroyed_popup_is_not_adopted_again() {
+    let (main, popup, _title) = pair();
+    assert!(adopt(raw(popup), raw(main)));
+    // SAFETY: the popup was created on this thread.
+    let _ = unsafe { DestroyWindow(popup) };
+    assert!(!adopt(raw(popup), raw(main)));
+    // SAFETY: the main window was created on this thread.
+    let _ = unsafe { DestroyWindow(main) };
 }
