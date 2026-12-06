@@ -767,6 +767,8 @@ pub mod size {
     pub const TOAST_GAP: f32 = 8.0;
     /// The toast close button.
     pub const TOAST_CLOSE: f32 = 24.0;
+    /// The toast kind glyph; centred on the text block, one line or two.
+    pub const TOAST_ICON: f32 = 16.0;
     /// Round accent swatch in Settings; above the 24 px minimum target.
     pub const ACCENT_SWATCH: f32 = 26.0;
     pub const TILE_BAR_H: f32 = 30.0;
@@ -2408,13 +2410,19 @@ mod tests {
                 "{name}: eco {:?} is green",
                 p.eco
             );
-            assert_ne!(p.eco_soft, p.accent_soft, "{name}: eco tint is not the accent tint");
+            assert_ne!(
+                p.eco_soft, p.accent_soft,
+                "{name}: eco tint is not the accent tint"
+            );
             assert!(
                 contrast(p.eco, p.eco_soft) >= 3.0,
                 "{name}: eco on eco_soft = {:.2}",
                 contrast(p.eco, p.eco_soft)
             );
-            assert!(contrast(p.eco, p.bg_panel) >= 3.0, "{name}: eco on the toolbar");
+            assert!(
+                contrast(p.eco, p.bg_panel) >= 3.0,
+                "{name}: eco on the toolbar"
+            );
         }
         // A custom accent changes the accent tokens only, never the eco ones.
         let violet = derive_accent([140, 90, 230], ThemeMode::Dark);

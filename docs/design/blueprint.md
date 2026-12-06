@@ -568,7 +568,7 @@ Windows toasts (`notify_toast.rs`) are native and outside this spec. In-app toas
 | Position | bottom centre of the content area, 16 above the bottom edge; stack gap 8, newest on top, 3 visible |
 | Size | width 360 (max 92 % of the content width), min height 44, padding 10 x 12, radius 16 |
 | Surface | `bg_raised` dark, `bg_panel` light, 1 px `border`, E1 shadow |
-| Content | 16 px status glyph + 12.5 `text` message (max 2 lines) + optional ghost action + 24 px close icon button |
+| Content | 16 px status glyph (`size::TOAST_ICON`) + 12.5 `text` message (max 2 lines) + optional ghost action + 24 px close icon button; all centred on one row as tall as the message, so the glyph sits on the middle of a one- or two-line message |
 | Variants | info: `info` glyph. success: `online` check. warning: 4 px `warning` left border + glyph. error: 4 px `danger` left border + glyph |
 | Timing | 5 s; 8 s with an action; errors stay until closed. Pause while hovered or focused. Announced politely (error: assertive) |
 

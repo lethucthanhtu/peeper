@@ -296,17 +296,23 @@ fn glyph(kind: ToastKind) -> (Icon, Color32) {
     }
 }
 
+/// Test builds record the last toast's glyph and text rects under this id.
+#[cfg(test)]
+const LAYOUT_PROBE: &str = "camdeck.toast.layout_probe";
+
 fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
     let p = theme::palette();
     let (icon, tone) = glyph(toast.kind);
     let margin = Margin::symmetric(space::MD as i8, space::S10 as i8);
     // The frame adds its margin and a 1 px border to the width and height we set here.
     let content_w = width - 2.0 * space::MD - 2.0;
-    let glyph_side = 16.0;
+    let glyph_side = size::TOAST_ICON;
     let gap = space::SM;
     let text_w = content_w - glyph_side - size::TOAST_CLOSE - 2.0 * gap;
     let mut closed = false;
     let mut close_focused = false;
+    let mut glyph_rect = egui::Rect::NOTHING;
+    let mut text_rect = egui::Rect::NOTHING;
 
     let framed = egui::Frame::new()
         .fill(theme::toast_surface())
@@ -318,57 +324,74 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
             ui.set_width(content_w);
             ui.set_min_height(size::TOAST_MIN_H - 2.0 * space::S10 - 2.0);
             ui.spacing_mut().item_spacing.x = gap;
-            ui.horizontal(|ui| {
-                let (g, _) =
-                    ui.allocate_exact_size(egui::vec2(glyph_side, glyph_side), Sense::hover());
-                icons::paint(ui.painter(), g, icon, tone);
+            let mut job = egui::text::LayoutJob::simple(
+                toast.text.clone(),
+                theme::font(text::BODY_SM),
+                p.text,
+                text_w,
+            );
+            job.wrap.max_rows = 2;
+            let galley = ui.painter().layout_job(job);
+            // Size the row before laying it out: a growing horizontal row centres each item on
+            // the height it had so far, which left the glyph above a two-line message.
+            let row_h = galley.size().y.max(glyph_side).max(size::TOAST_CLOSE);
+            ui.allocate_ui_with_layout(
+                egui::vec2(content_w, row_h),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_height(row_h);
+                    let (g, _) =
+                        ui.allocate_exact_size(egui::vec2(glyph_side, glyph_side), Sense::hover());
+                    icons::paint(ui.painter(), g, icon, tone);
+                    glyph_rect = g;
 
-                let mut job = egui::text::LayoutJob::simple(
-                    toast.text.clone(),
-                    theme::font(text::BODY_SM),
-                    p.text,
-                    text_w,
-                );
-                job.wrap.max_rows = 2;
-                let galley = ui.painter().layout_job(job);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(text_w, 0.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.set_width(text_w);
-                        let elided = galley.elided;
-                        let (rect, text) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                        ui.painter().galley(rect.min, galley, p.text);
-                        // Two lines at most: a longer message is cut with an ellipsis, so the
-                        // whole of it shows on hover (screen readers get it from the region).
-                        if elided {
-                            text.on_hover_text(toast.text.clone());
-                        }
-                    },
-                );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(text_w, row_h),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.set_width(text_w);
+                            let elided = galley.elided;
+                            let (rect, text) =
+                                ui.allocate_exact_size(galley.size(), Sense::hover());
+                            ui.painter().galley(rect.min, galley, p.text);
+                            text_rect = rect;
+                            // Two lines at most: a longer message is cut with an ellipsis, so the
+                            // whole of it shows on hover (screen readers get it from the region).
+                            if elided {
+                                text.on_hover_text(toast.text.clone());
+                            }
+                        },
+                    );
 
-                let close = icons::button_sized(
-                    ui,
-                    Icon::Close,
-                    i18n::dismiss(),
-                    true,
-                    false,
-                    size::TOAST_CLOSE,
-                );
-                close_focused = close.has_focus();
-                // Escape on the focused close button closes the toast, like a dialog.
-                // egui drops the focus when Escape arrives, so ask whether the button had it
-                // a frame ago.
-                // The key is consumed so it does not also leave fullscreen or close a dialog
-                // drawn later in the frame.
-                let escaped = ui.memory(|m| m.had_focus_last_frame(close.id))
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                if close.clicked() || escaped {
-                    closed = true;
-                }
-            });
+                    let close = icons::button_sized(
+                        ui,
+                        Icon::Close,
+                        i18n::dismiss(),
+                        true,
+                        false,
+                        size::TOAST_CLOSE,
+                    );
+                    close_focused = close.has_focus();
+                    // Escape on the focused close button closes the toast, like a dialog.
+                    // egui drops the focus when Escape arrives, so ask whether the button had it
+                    // a frame ago.
+                    // The key is consumed so it does not also leave fullscreen or close a dialog
+                    // drawn later in the frame.
+                    let escaped = ui.memory(|m| m.had_focus_last_frame(close.id))
+                        && ui
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                    if close.clicked() || escaped {
+                        closed = true;
+                    }
+                },
+            );
         });
     let rect = framed.response.rect;
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(LAYOUT_PROBE), (glyph_rect, text_rect)));
+    #[cfg(not(test))]
+    let _ = (glyph_rect, text_rect);
 
     // Warning and error carry a 4 px left border, so the variant reads without colour.
     if matches!(toast.kind, ToastKind::Warning | ToastKind::Error) {
@@ -639,6 +662,46 @@ mod tests {
             .iter()
             .find(|(_, n)| n.label() == Some(label))
             .map(|(_, n)| (n.role(), n.live(), n.bounds().unwrap_or_default()))
+    }
+
+    /// The glyph and text rects the last drawn toast recorded (test builds only).
+    fn glyph_and_text(ctx: &egui::Context) -> (egui::Rect, egui::Rect) {
+        ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::unique(LAYOUT_PROBE)))
+            .expect("a toast was drawn")
+    }
+
+    fn assert_glyph_centred_on_text(message: &str) {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Info, message);
+        settle(&ctx, &mut host, 0.0, &[]);
+        let (glyph, text) = glyph_and_text(&ctx);
+        assert!(
+            (glyph.center().y - text.center().y).abs() <= 1.0,
+            "glyph centre {} vs text centre {} for {message:?}",
+            glyph.center().y,
+            text.center().y
+        );
+    }
+
+    #[test]
+    fn the_glyph_is_centred_on_a_one_line_message() {
+        assert_glyph_centred_on_text("Saved");
+    }
+
+    #[test]
+    fn the_glyph_is_centred_on_a_two_line_message() {
+        let long = "The recording could not be saved because the folder is not writable.";
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Info, long);
+        settle(&ctx, &mut host, 0.0, &[]);
+        let (_, text) = glyph_and_text(&ctx);
+        assert!(
+            text.height() > theme::font(text::BODY_SM).size * 1.5,
+            "the message wraps to two lines"
+        );
+        assert_glyph_centred_on_text(long);
     }
 
     #[test]
