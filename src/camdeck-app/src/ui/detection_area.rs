@@ -12,6 +12,7 @@ use camdeck_core::caps::QuickControl;
 use camdeck_core::ids::{DeviceId, PresetId};
 
 use super::TileSource;
+use super::icons::Icon;
 use super::modal::{self, ModalSpec};
 use super::theme::{self, space, text};
 use super::zoom::TileZoom;
@@ -191,9 +192,20 @@ const SELECTED_CHECK: f32 = 12.0;
 const SELECTED_CHECK_INSET: f32 = 4.0;
 
 fn fill_color() -> Color32 {
-    theme::palette()
+    theme::dark()
         .accent
         .gamma_multiply(f32::from(SELECTED_ALPHA) / 255.0)
+}
+
+/// The faint grid lines over the picture. The picture stays dark in both modes, so every canvas
+/// colour comes from the dark palette, never from the active (maybe light) one.
+fn grid_line_color() -> Color32 {
+    theme::dark().text.gamma_multiply(0.45)
+}
+
+/// The keyboard cursor's ring around one cell.
+fn focus_ring_color() -> Color32 {
+    theme::dark().accent
 }
 
 /// Where the editor marks a selected `cell`: the border rect (the stroke sits
@@ -234,7 +246,7 @@ pub fn paint_overlay(painter: &egui::Painter, video: Rect, zoom: TileZoom, area:
 fn paint_grid(painter: &egui::Painter, video: Rect, area: &DetectionArea) {
     paint_overlay(painter, video, TileZoom::default(), area);
     // 1.4.11: grid lines are part of the picture's meaning, so they need 3:1 against it.
-    let line = Stroke::new(1.0, theme::palette().text.gamma_multiply(0.45));
+    let line = Stroke::new(1.0, grid_line_color());
     let (rows, cols) = (area.rows(), area.cols());
     for c in 1..cols {
         let x = video.left() + video.width() * f32::from(c) / f32::from(cols);
@@ -251,7 +263,7 @@ fn paint_grid(painter: &egui::Painter, video: Rect, area: &DetectionArea) {
         );
     }
     // 1.4.1: selected cells also get a border and a check, not only a tint.
-    let pal = theme::palette();
+    let pal = theme::dark();
     for r in 0..rows {
         for c in 0..cols {
             if area.get(r, c)
@@ -304,8 +316,10 @@ pub fn menu_section(
     match offer {
         AreaOffer::Editable => {
             let busy = state.area.editor().is_some_and(|e| e.busy());
-            let kind = theme::ButtonKind::Secondary;
-            if theme::add_button(ui, kind, i18n::t(Key::AreaEdit), !busy).clicked() {
+            let edit = ui.add_enabled_ui(!busy, |ui| {
+                super::menu::action(ui, Icon::Edit, i18n::t(Key::AreaEdit))
+            });
+            if edit.inner.clicked() {
                 out.push(Msg::Area(AreaMsg::Edit(id.clone())));
                 ui.close();
             }
@@ -603,7 +617,7 @@ fn editor_canvas(
         painter.rect_stroke(
             cell.shrink(1.0),
             0.0,
-            Stroke::new(2.0, theme::palette().accent),
+            Stroke::new(2.0, focus_ring_color()),
             egui::StrokeKind::Inside,
         );
     }
@@ -1010,8 +1024,103 @@ mod tests {
     #[test]
     fn the_grid_lines_are_clearly_visible() {
         // The contrast fix: the lines draw at 45% of the text colour, not the old 20%.
-        let line = theme::palette().text.gamma_multiply(0.45);
+        let line = grid_line_color();
         assert!(line.a() >= 100, "alpha {}", line.a());
+    }
+
+    /// Every colour `draw` paints in `mode`: line strokes, rect strokes and fills, circle fills.
+    fn painted_colors(mode: theme::ThemeMode, draw: impl FnOnce(&egui::Painter)) -> Vec<Color32> {
+        fn walk(shape: &egui::Shape, v: &mut Vec<Color32>) {
+            match shape {
+                egui::Shape::LineSegment { stroke, .. } => v.push(stroke.color),
+                egui::Shape::Rect(r) => {
+                    if r.stroke.width > 0.0 {
+                        v.push(r.stroke.color);
+                    }
+                    if r.fill != Color32::TRANSPARENT {
+                        v.push(r.fill);
+                    }
+                }
+                egui::Shape::Circle(c) => v.push(c.fill),
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::set_mode(mode);
+        let mut draw = Some(draw);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if let Some(draw) = draw.take() {
+                draw(ui.painter());
+            }
+        });
+        theme::set_mode(theme::ThemeMode::Dark);
+        out.textures_delta.clear();
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    #[test]
+    fn the_canvas_paints_the_dark_palette_over_video_in_light_mode() {
+        let a = grid(3, 4, &[(0, 0), (2, 3)]);
+        let video = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let colors = painted_colors(theme::ThemeMode::Light, |p| paint_grid(p, video, &a));
+        let dark = theme::dark();
+        let light = theme::palette_for(theme::ThemeMode::Light);
+        assert!(
+            colors.contains(&grid_line_color()),
+            "grid lines: {colors:?}"
+        );
+        assert!(colors.contains(&dark.accent), "cell border: {colors:?}");
+        assert!(colors.contains(&fill_color()), "cell fill: {colors:?}");
+        assert!(
+            !colors.contains(&light.accent) && !colors.contains(&light.text.gamma_multiply(0.45)),
+            "a light-palette token is painted on the video: {colors:?}"
+        );
+    }
+
+    #[test]
+    fn the_canvas_tokens_come_from_the_dark_palette_in_light_mode() {
+        theme::set_mode(theme::ThemeMode::Light);
+        let (line, fill, ring) = (grid_line_color(), fill_color(), focus_ring_color());
+        theme::set_mode(theme::ThemeMode::Dark);
+        let dark = theme::dark();
+        assert_eq!(line, dark.text.gamma_multiply(0.45));
+        assert_eq!(
+            fill,
+            dark.accent
+                .gamma_multiply(f32::from(SELECTED_ALPHA) / 255.0)
+        );
+        assert_eq!(ring, dark.accent);
+    }
+
+    #[test]
+    fn edit_detection_area_is_a_menu_row_not_a_bordered_button() {
+        i18n::set_lang(i18n::Lang::En);
+        let id = DeviceId::lan("cam-area");
+        let st = super::super::shell::tests::state_with(&[(&id, "Gate")], false);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut roles = Vec::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let msgs = menu_section(ui, &st, &id, AreaOffer::Editable);
+                assert!(msgs.is_empty());
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                roles = update
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| n.label() == Some(i18n::t(Key::AreaEdit)))
+                    .map(|(_, n)| n.role())
+                    .collect();
+            }
+        }
+        assert_eq!(roles, vec![egui::Role::MenuItem]);
     }
 
     /// A camera with presets "1" (named "Door" in Peeper) and "2", its editor on preset "1".
