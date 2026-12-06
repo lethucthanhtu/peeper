@@ -211,8 +211,8 @@ The main window shows your cameras as tiles.
   pages: **Page {n}/{total}**, **Previous page**, **Next page**.
 - **Camera list.** Click **Cameras** to show or hide the list (**Toggle camera list**).
   Drag a camera onto a tile, or use **Add** from the cloud list. The list is titled **Your
-  home**; press `Ctrl+K` to open it and jump to its search (the `Ctrl K` key cap in the search
-  box is the reminder). **Add camera** sits at the bottom of the list as well as in the rail.
+  home**; press `Ctrl+K` to open it and jump to its search. **Add camera** sits at the bottom
+  of the list as well as in the rail.
 - **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
   **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
   leave it empty to remove the group. The list shows cameras without a group first, then each
@@ -576,8 +576,10 @@ Settings under **Gamepad**:
 ## Keyboard shortcuts
 
 Peeper has keys for the main window. They pause while you type in a text field (such as the
-camera search) and while a dialog is open. They keep working while a small menu, such as a
-tile's menu, is open. Camera keys act on the fullscreen camera, or else on
+camera search) and while a dialog is open. Keys you press once keep working while a small menu, such as a
+tile's menu, is open, and they close that menu; keys you hold (talk, pan and tilt) wait until
+the menu is closed, and the menu keeps the arrow keys, `Enter`, `Space`, `Tab`, `Esc`, `Home`
+and `End` for itself. Camera keys act on the fullscreen camera, or else on
 the selected tile.
 
 | Group | Action | Default key |

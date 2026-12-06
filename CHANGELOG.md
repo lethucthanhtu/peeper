@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The title bar no longer has a search box. It only opened the camera list; `Ctrl+K` still opens the list and puts the cursor in its search field.
 
 ### Fixed
-- Keyboard shortcuts keep working while a tile's menu is open.
+- Shortcuts you press once (such as `S` for a snapshot or `2` for the 4 camera layout) keep working while a tile's menu is open, and close that menu. Held keys (talk, pan and tilt) still wait until the menu is closed.
 - The tile **More** menu follows the menu spacing: rows keep the same inset on both sides at every corner of the window, separators have even space above and below, and the menu no longer shows a scroll bar that narrowed its rows. The camera list's right-click menu uses the same full-width rows.
 
 ## [0.5.9] - 2026-12-06

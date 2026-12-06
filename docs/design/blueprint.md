@@ -518,7 +518,7 @@ Disabled and busy: show the busy label ("Đang lưu"), do not animate.
 
 | Part | Spec |
 |---|---|
-| Height | 36 (small 28 for the title-bar search and dense rows); `TextEdit::margin` 10 x 8 |
+| Height | 36 (small 28 for dense rows); `TextEdit::margin` 10 x 8 |
 | Fill, border | `bg_input`, 1 px `border_strong` (4.49 / 4.13 on panel) |
 | Radius | 10 |
 | Text | 14 `text`; mono 12 for IP, URL and code fields |

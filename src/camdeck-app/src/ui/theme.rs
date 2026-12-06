@@ -757,7 +757,7 @@ pub mod size {
     pub const DIALOG_BUTTON_H: f32 = 34.0;
     /// Small button height (dense rows, tile cards).
     pub const BUTTON_H_SM: f32 = 28.0;
-    /// Text input height; the small variant serves the title-bar search and dense rows.
+    /// Text input height; the small variant serves dense rows.
     pub const INPUT_H: f32 = 36.0;
     pub const INPUT_H_SM: f32 = 28.0;
     pub const DIALOG_BUTTON_MIN_W: f32 = 76.0;

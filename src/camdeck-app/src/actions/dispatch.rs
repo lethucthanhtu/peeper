@@ -139,8 +139,7 @@ pub fn gate_open(ctx: &egui::Context, state: &AppState) -> bool {
 /// Whether press shortcuts may act now. As [`gate_open`], except that an open menu popup (the
 /// camera picker of an empty tile, a tile's More menu) does not block them: the menu holds no
 /// text field, and it keeps its own keys ([`MENU_KEYS`]). A text field still wins, in a popup too.
-fn press_gate_open(ctx: &egui::Context, state: &AppState) -> bool {
-    let popup = egui::Popup::is_any_open(ctx);
+fn press_gate_open(ctx: &egui::Context, state: &AppState, popup: bool) -> bool {
     main_window_free(state)
         && !ctx.text_edit_focused()
         && (popup || !ctx.egui_wants_keyboard_input())
@@ -222,11 +221,11 @@ pub fn frame(
             .iter()
             .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
     });
-    if !press_gate_open(ctx, state) {
+    let popup = egui::Popup::is_any_open(ctx);
+    if !press_gate_open(ctx, state, popup) {
         return msgs;
     }
     let keymap = keys.keymap(&state.settings.shortcuts).clone();
-    let popup = egui::Popup::is_any_open(ctx);
     let kept: &[egui::Key] = if popup { &MENU_KEYS } else { &[] };
     let fired = ctx.input_mut(|i| take_presses_except(&mut i.events, &keymap, kept));
     if popup && !fired.is_empty() {
@@ -488,10 +487,11 @@ mod tests {
             rig.got.borrow()
         );
 
-        // Arrows move in the menu, not the camera; Space picks, it does not talk.
+        // The menu keeps its own keys, even when the user bound a press action to one of them.
         let (a, _, mut st) = two();
         st.settings.shortcuts = {
             let mut map = Keymap::default();
+            map.bind(ActionId::Snapshot, Chord::ctrl(Key::ArrowUp));
             map.bind(ActionId::Talk, Chord::key(Key::Space));
             map.to_config()
         };
@@ -499,10 +499,19 @@ mod tests {
         rig.popup.set(true);
         *rig.sel.borrow_mut() = Some(a.clone());
         rig.step(&st, vec![], None);
-        rig.step(&st, vec![press(Key::ArrowUp, Modifiers::NONE)], None);
+        rig.step(&st, vec![press(Key::ArrowUp, Modifiers::CTRL)], None);
+        assert!(
+            rig.got.borrow().is_empty(),
+            "Ctrl+Up stays with the menu: {:?}",
+            rig.got.borrow()
+        );
+        // Held actions stay off while a menu is open: Space picks, it does not talk.
         rig.step(&st, vec![press(Key::Space, Modifiers::NONE)], None);
-        assert!(rig.got.borrow().is_empty(), "{:?}", rig.got.borrow());
-        assert_eq!(rig.keys.borrow().talk, None, "Space over a menu does not talk");
+        assert_eq!(
+            rig.keys.borrow().talk,
+            None,
+            "Space over a menu does not talk"
+        );
 
         // A text field inside the popup still owns the keys.
         let rig = Rig::new();
@@ -517,15 +526,24 @@ mod tests {
 
     #[test]
     fn take_presses_except_leaves_the_kept_keys() {
-        let map = Keymap::default();
-        let mut events = vec![
-            press(Key::ArrowUp, Modifiers::NONE),
-            press(Key::Enter, Modifiers::NONE),
-            press(Key::N, Modifiers::NONE),
-        ];
-        let fired = take_presses_except(&mut events, &map, &MENU_KEYS);
+        let mut map = Keymap::default();
+        map.bind(ActionId::Snapshot, Chord::ctrl(Key::Home));
+        let events = || {
+            vec![
+                press(Key::Home, Modifiers::CTRL),
+                press(Key::N, Modifiers::NONE),
+            ]
+        };
+        let mut kept = events();
+        let fired = take_presses_except(&mut kept, &map, &MENU_KEYS);
         assert_eq!(fired, vec![ActionId::Notifications]);
-        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(kept.len(), 1, "Ctrl+Home stays for the menu: {kept:?}");
+
+        // Without kept keys the same chord fires, so the filter above is what kept it.
+        let mut all = events();
+        let fired = take_presses_except(&mut all, &map, &[]);
+        assert_eq!(fired, vec![ActionId::Snapshot, ActionId::Notifications]);
+        assert!(all.is_empty(), "{all:?}");
     }
 
     #[test]
