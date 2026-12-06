@@ -238,6 +238,7 @@ fn presets_fetched_once_when_tile_goes_live() {
     let list = vec![Preset {
         id: PresetId::new("1"),
         name: "Cổng".into(),
+        position: None,
     }];
     update(&mut s, Msg::PresetsLoaded(did("a"), list.clone()));
     assert_eq!(s.presets.get(&did("a")), Some(&list));

@@ -504,6 +504,7 @@ mod tests {
             vec![Preset {
                 id: PresetId::new("p1"),
                 name: "Gate".into(),
+                position: None,
             }],
         );
         let cfg = GamepadConfig::default();

@@ -1408,6 +1408,7 @@ mod ptz_login_tests {
                 Ok(vec![Preset {
                     id: PresetId::new("1"),
                     name: "Cổng".into(),
+                    position: None,
                 }])
             })
         }
@@ -2024,10 +2025,12 @@ mod preset_schedule_tests {
                     Preset {
                         id: PresetId::new("1"),
                         name: "Gate".into(),
+                        position: None,
                     },
                     Preset {
                         id: PresetId::new("3"),
                         name: "Yard".into(),
+                        position: None,
                     },
                 ])
             })
@@ -2142,10 +2145,12 @@ mod preset_schedule_tests {
                 Preset {
                     id: PresetId::new("1"),
                     name: "Gate".into(),
+                    position: None,
                 },
                 Preset {
                     id: PresetId::new("3"),
                     name: "Yard".into(),
+                    position: None,
                 },
             ],
         );

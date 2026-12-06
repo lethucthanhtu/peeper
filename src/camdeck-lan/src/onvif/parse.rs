@@ -11,6 +11,7 @@ use camdeck_core::caps::{CapabilityKind, Codec};
 use camdeck_core::error::Error;
 use camdeck_core::ids::PresetId;
 use camdeck_core::source::RtspUrl;
+use camdeck_core::traits::PtzPosition;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use url::Url;
@@ -442,10 +443,75 @@ pub fn parse_stream_uri(xml: &[u8]) -> Result<(RtspUrl, Option<String>), Error> 
 
 /// A PTZ preset as reported by the device. `OnvifClient::get_presets` maps it one to
 /// one to `camdeck_core::traits::Preset`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PtzPreset {
     pub id: PresetId,
     pub name: String,
+    pub position: Option<PtzPosition>,
+}
+
+/// Reads `PanTilt` (required) and `Zoom` (optional) from a `PTZPosition` or `Position`
+/// element. Non-finite values count as no position.
+fn parse_position(node: &Node) -> Option<PtzPosition> {
+    let axis = |element: &Node, name: &str| -> Option<f32> {
+        element
+            .attr(name)?
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
+    let pan_tilt = node.child("PanTilt")?;
+    Some(PtzPosition {
+        pan: axis(pan_tilt, "x")?,
+        tilt: axis(pan_tilt, "y")?,
+        zoom: node.child("Zoom").and_then(|zoom| axis(zoom, "x")),
+    })
+}
+
+/// Whether the pan/tilt (or zoom) motors of a PTZ node are moving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveStatus {
+    Idle,
+    Moving,
+}
+
+/// The position and motion state of a `GetStatusResponse`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PtzStatus {
+    pub position: PtzPosition,
+    pub move_status: Option<MoveStatus>,
+}
+
+impl PtzStatus {
+    /// Pan and tilt are exactly 0, the value a node without a position sensor reports.
+    pub fn is_constant_zero(&self) -> bool {
+        self.position.pan == 0.0 && self.position.tilt == 0.0
+    }
+}
+
+/// Parses a `GetStatusResponse`. A fault, an empty body or a status without a
+/// `Position/PanTilt` give `None`.
+pub fn parse_status(xml: &[u8]) -> Option<PtzStatus> {
+    let root = parse_tree(xml).ok()?;
+    let status = root.find("PTZStatus")?;
+    let position = parse_position(status.child("Position")?)?;
+    let states: Vec<&str> = status
+        .child("MoveStatus")
+        .map(|moves| moves.children.iter().map(|c| c.text()).collect())
+        .unwrap_or_default();
+    let is = |wanted: &str| states.iter().any(|s| s.eq_ignore_ascii_case(wanted));
+    let move_status = if is("MOVING") {
+        Some(MoveStatus::Moving)
+    } else if is("IDLE") {
+        Some(MoveStatus::Idle)
+    } else {
+        None
+    };
+    Some(PtzStatus {
+        position,
+        move_status,
+    })
 }
 
 pub fn parse_presets(xml: &[u8]) -> Vec<PtzPreset> {
@@ -462,6 +528,7 @@ pub fn parse_presets(xml: &[u8]) -> Vec<PtzPreset> {
                     .map(Node::text)
                     .unwrap_or_default()
                     .to_owned(),
+                position: p.child("PTZPosition").and_then(parse_position),
             })
         })
         .collect()
@@ -772,6 +839,57 @@ mod tests {
         assert_eq!(p[1].name, "Garage & yard");
         assert_eq!(p[2].id.as_str(), "3");
         assert_eq!(p[2].name, "");
+    }
+
+    #[test]
+    fn parse_presets_keeps_ptz_position() {
+        let p = parse_presets(fixture!("presets.xml"));
+        assert_eq!(
+            p[0].position,
+            Some(PtzPosition {
+                pan: 0.1,
+                tilt: -0.2,
+                zoom: None
+            })
+        );
+        assert_eq!(p[1].position, None);
+        assert_eq!(p[2].position, None);
+    }
+
+    #[test]
+    fn parse_status_reads_position_and_move_status() {
+        let status = parse_status(fixture!("status.xml")).unwrap();
+        assert_eq!(
+            status.position,
+            PtzPosition {
+                pan: 0.25,
+                tilt: -0.5,
+                zoom: Some(0.75)
+            }
+        );
+        assert_eq!(status.move_status, Some(MoveStatus::Moving));
+        assert!(!status.is_constant_zero());
+    }
+
+    #[test]
+    fn parse_status_empty_or_fault_is_none() {
+        assert_eq!(parse_status(FAULT), None);
+        assert_eq!(parse_status(b""), None);
+        assert_eq!(parse_status(b"not xml"), None);
+        assert_eq!(
+            parse_status(
+                br#"<e:Envelope xmlns:e="x"><e:Body><GetStatusResponse><PTZStatus/></GetStatusResponse></e:Body></e:Envelope>"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_status_constant_zero_is_flagged_unusable() {
+        let status = parse_status(fixture!("status_zero.xml")).unwrap();
+        assert!(status.is_constant_zero());
+        assert_eq!(status.move_status, Some(MoveStatus::Idle));
+        assert_eq!(status.position.zoom, None);
     }
 
     #[test]

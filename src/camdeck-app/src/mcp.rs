@@ -962,6 +962,7 @@ mod tests {
             vec![Preset {
                 id: PresetId::new("1"),
                 name: "Door".into(),
+                position: None,
             }],
         );
         let Plan::Now(Ok(Reply::Cameras { cameras })) = plan(&st, &ptz_caps(), Call::ListCameras)
@@ -1089,6 +1090,7 @@ mod tests {
             vec![Preset {
                 id: PresetId::new("7"),
                 name: "Door".into(),
+                position: None,
             }],
         );
         let goto = |name: &str| Call::PtzGoto {

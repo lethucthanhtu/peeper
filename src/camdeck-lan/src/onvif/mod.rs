@@ -55,6 +55,8 @@ pub struct OnvifClient {
     services: OnceCell<Services>,
     /// Whether the PTZ node has a zoom space; read once with `GetNodes`.
     ptz_zoom: OnceCell<bool>,
+    /// Whether `GetStatus` reports a usable position; probed once per session.
+    ptz_position: OnceCell<bool>,
 }
 
 impl fmt::Debug for OnvifClient {
@@ -93,6 +95,7 @@ impl OnvifClient {
             digest: AtomicBool::new(false),
             services: OnceCell::new(),
             ptz_zoom: OnceCell::new(),
+            ptz_position: OnceCell::new(),
         })
     }
 

@@ -2404,6 +2404,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         entry.push(Preset {
                             id: preset,
                             name: clean.unwrap_or_default(),
+                            position: None,
                         });
                     }
                 }

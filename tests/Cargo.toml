@@ -56,6 +56,10 @@ name = "onvif_ptz"
 path = "onvif_ptz.rs"
 
 [[test]]
+name = "onvif_ptz_position"
+path = "onvif_ptz_position.rs"
+
+[[test]]
 name = "discovery"
 path = "discovery.rs"
 

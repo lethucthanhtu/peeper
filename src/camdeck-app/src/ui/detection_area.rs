@@ -1023,6 +1023,7 @@ mod tests {
         let preset = |n: &str| Preset {
             id: PresetId::new(n),
             name: String::new(),
+            position: None,
         };
         st.presets
             .insert(id.clone(), vec![preset("1"), preset("2")]);

@@ -1024,6 +1024,7 @@ mod tests {
             .map(|t| Preset {
                 id: PresetId::new(*t),
                 name: String::new(),
+                position: None,
             })
             .collect()
     }
