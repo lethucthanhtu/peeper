@@ -2152,16 +2152,73 @@ pub(crate) mod tests {
         assert!(matches!(msgs.as_slice(), [Msg::PrevPage]), "{msgs:?}");
     }
 
-    /// The owner's report (0.5.5): Eco on was painted with the app accent. It must use the
-    /// green eco tokens, whatever the accent, and fall back to neutral chrome when off.
+    /// Paints the real Eco toggle at (10, 10), with the pointer on it when `hover` is set, and
+    /// returns its square fill and the colours of the leaf strokes and fills.
+    fn painted_eco(eco: bool, hover: bool) -> (egui::Color32, Vec<egui::Color32>) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let at = egui::pos2(10.0, 10.0);
+        let mut out = egui::FullOutput::default();
+        for _ in 0..3 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(200.0, 80.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let c = at + egui::Vec2::splat(size::ICON_BUTTON / 2.0);
+            let away = egui::pos2(190.0, 70.0);
+            input
+                .events
+                .push(egui::Event::PointerMoved(if hover { c } else { away }));
+            out.textures_delta.clear();
+            out = ctx.run_ui(input, |ui| {
+                let r = egui::Rect::from_min_size(at, egui::Vec2::splat(size::ICON_BUTTON));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                    let _ = eco_toggle(ui, eco);
+                });
+            });
+        }
+        out.textures_delta.clear();
+        let mut fill = None;
+        let mut leaf = Vec::new();
+        for c in &out.shapes {
+            match &c.shape {
+                egui::Shape::Rect(r) if fill.is_none() => fill = Some(r.fill),
+                egui::Shape::Path(p) => {
+                    leaf.push(p.fill);
+                    if let egui::epaint::ColorMode::Solid(col) = p.stroke.color {
+                        leaf.push(col);
+                    }
+                }
+                egui::Shape::LineSegment { stroke, .. } => leaf.push(stroke.color),
+                _ => {}
+            }
+        }
+        leaf.retain(|c| c.a() > 0);
+        (fill.expect("the toggle paints its square"), leaf)
+    }
+
+    /// The owner's report (0.5.5): Eco on was painted with the app accent. The painted toggle
+    /// must use the green eco tokens, and neutral chrome when off.
     #[test]
     fn the_eco_leaf_is_filled_with_the_green_eco_tokens_when_on() {
-        for p in [&theme::DARK, &theme::LIGHT] {
-            assert_eq!(eco_colors(p, true, false), (p.eco_soft, p.eco));
-            assert_eq!(eco_colors(p, true, true), (p.eco_soft, p.eco));
-            assert_eq!(eco_colors(p, false, false), (p.transparent, p.text_muted));
-            assert_eq!(eco_colors(p, false, true), (p.bg_hover, p.text));
-        }
+        let (fill, leaf) = painted_eco(true, false);
+        let p = theme::palette();
+        assert_eq!(fill, p.eco_soft, "eco on: square");
+        assert!(!leaf.is_empty(), "eco on: the leaf is painted");
+        assert!(leaf.iter().all(|c| *c == p.eco), "eco on: leaf {leaf:?}");
+        let (fill, leaf) = painted_eco(false, false);
+        assert_eq!(fill, p.transparent, "eco off: square");
+        assert!(!leaf.is_empty(), "eco off: the leaf is painted");
+        assert!(
+            leaf.iter().all(|c| *c == p.text_muted),
+            "eco off: leaf {leaf:?}"
+        );
+        let (fill, leaf) = painted_eco(false, true);
+        assert_eq!(fill, p.bg_hover, "eco off, hovered: square");
+        assert!(leaf.iter().all(|c| *c == p.text), "eco off, hovered: {leaf:?}");
     }
 
     #[test]
