@@ -833,7 +833,7 @@ const SWITCH_GAP: f32 = 2.0;
 /// Width of one segment of the layout switch ("1", "4", "9", "16").
 const SEGMENT_W: f32 = 32.0;
 
-/// The width of the layout switch: four text segments on a track.
+/// The width of the layout switch: four grid-icon segments on a track.
 pub const SWITCH_W: f32 = 4.0 * SEGMENT_W + 3.0 * SWITCH_GAP + 2.0 * SWITCH_PAD;
 /// The width of the header tools after the switch: Eco, refresh and fullscreen.
 const TOOLS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
@@ -1018,7 +1018,8 @@ fn eco_colors(p: &theme::Palette, eco: bool, hovered: bool) -> (egui::Color32, e
     }
 }
 
-/// The 1/4/9/16 switch: four text segments on a sunken track; the chosen one is a raised pill.
+/// The 1/4/9/16 switch: four grid-icon segments on a sunken track; the chosen one is a raised
+/// pill with an underline.
 pub fn layout_switch(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
