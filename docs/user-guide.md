@@ -236,9 +236,12 @@ The main window shows your cameras as tiles.
   press and come back when you move the mouse.
 - **Remove a camera from a tile:** **Remove from grid**.
 - **Window.** Peeper has its own title bar. Turn on **Use system title bar** in Settings to
-  get the standard Windows one. Dialogs and the Notification Center open in their own floating
-  windows that you can drag outside the main window or onto another monitor; Peeper remembers
-  each popup's position and size across restarts.
+  get the standard Windows one. Dialogs and the Notification Centre open in their own windows,
+  owned by Peeper. Alt+Tab shows a single Peeper entry, and you can Alt+Tab away from any popup
+  to another app — the popup goes behind it. Small confirmations (Verify code, Save preset,
+  Rename preset, Camera group) appear inside the main window over a dimmed
+  backdrop and block the grid until you close them; other popups leave the main window usable.
+  Peeper remembers each popup's position and size across restarts.
 
 Peeper remembers the grid size, which camera sits on which tile, and the last position and size
 of each floating popup window. They are saved in `layout.toml`.
@@ -751,6 +754,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Theme** | **System**, **Light** or **Dark**. |
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
+| | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
 | **Accounts & bridges** | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |

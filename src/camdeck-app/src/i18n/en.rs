@@ -313,7 +313,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsSystemTitleBar => "Use system title bar",
         Key::SettingsPopupsOnTop => "Keep popups on top of other windows",
         Key::SettingsPopupsOnTopHint => {
-            "Off: a popup appears in front when it opens, then behaves like any window."
+            "On: popups stay above other apps, even after you switch away. Off: they move with Peeper and go behind other apps on Alt+Tab."
         }
         Key::SettingsStorage => "Storage",
         Key::SettingsAdvanced => "Advanced",

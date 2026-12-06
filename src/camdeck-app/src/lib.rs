@@ -33,6 +33,8 @@ pub mod notify_toast;
 pub mod paths;
 pub mod perf;
 pub mod picture_cache;
+#[allow(unsafe_code)]
+pub mod popup_owner;
 pub mod preset_schedule;
 pub mod quick;
 #[allow(unsafe_code)]

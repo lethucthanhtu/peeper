@@ -309,7 +309,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsSystemTitleBar => "Dùng thanh tiêu đề hệ thống",
         Key::SettingsPopupsOnTop => "Giữ cửa sổ bật lên trên các cửa sổ khác",
         Key::SettingsPopupsOnTopHint => {
-            "Tắt: cửa sổ hiện lên phía trước khi mở, sau đó hoạt động như cửa sổ thường."
+            "Bật: cửa sổ bật lên luôn nằm trên các ứng dụng khác, kể cả khi bạn chuyển đi. Tắt: chúng đi cùng Peeper và nằm sau ứng dụng khác khi bạn nhấn Alt+Tab."
         }
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
