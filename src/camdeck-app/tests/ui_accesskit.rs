@@ -661,8 +661,7 @@ fn tile_more_menu_actions_are_full_width_menu_rows() {
     let row = |label: &str| {
         let node = harness
             .query_by_role_and_label(Role::MenuItem, label)
-            .or_else(|| harness.query_by_role_and_label(Role::Button, label))
-            .unwrap_or_else(|| panic!("menu row {label:?} is a menu item or button"));
+            .unwrap_or_else(|| panic!("menu row {label:?} is a menu item"));
         node.rect()
     };
     let schedule = row(i18n::t(Key::PresetScheduleTitle));
@@ -685,4 +684,30 @@ fn tile_more_menu_actions_are_full_width_menu_rows() {
         (schedule.left() - device.left()).abs() < 0.5,
         "rows share one left edge"
     );
+}
+
+#[test]
+fn pick_list_rows_and_action_rows_are_both_menu_items() {
+    use camdeck_app::ui::icons::Icon;
+    use camdeck_app::ui::menu;
+
+    let _restore = setup_english_dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 200.0))
+        .with_context_setup(install_app_look)
+        .build_ui(|ui| {
+            let _ = menu::item(ui, "Front door");
+            let _ = menu::action(ui, Icon::Camera, "Device");
+        });
+    harness.run();
+    for label in ["Front door", "Device"] {
+        assert!(
+            harness.query_by_role_and_label(Role::MenuItem, label).is_some(),
+            "{label:?} is announced as a menu item"
+        );
+        assert!(
+            harness.query_by_role_and_label(Role::Button, label).is_none(),
+            "{label:?} is not also a button"
+        );
+    }
 }

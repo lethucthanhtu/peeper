@@ -95,7 +95,7 @@ fn sized<R>(
 }
 
 /// One row of a pick list: full width, left aligned, a long label is cut with an ellipsis
-/// (and shown whole on hover) instead of widening the popup.
+/// (and shown whole on hover) instead of widening the popup. Announced as a menu item.
 pub fn item(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let p = theme::palette();
     let btn = egui::Button::new(RichText::new(label).size(text::BODY).color(p.text))
@@ -105,18 +105,21 @@ pub fn item(ui: &mut egui::Ui, label: &str) -> egui::Response {
         .truncate()
         .min_size(egui::vec2(ui.available_width(), size::BUTTON_H_SM));
     let resp = ui.add(btn).on_hover_text(label);
+    // A menu row, like every [`action`] row, not a free-standing button.
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, label));
     theme::paint_focus_ring(ui, &resp, radius::MD);
     resp
 }
 
 /// One action row of a menu: a leading icon and a label, full width and
 /// [`size::MENU_ITEM_H`] tall, with no frame. Hover and press fill the whole row; keyboard
-/// focus draws the focus ring. A long label is cut with an ellipsis.
+/// focus draws the focus ring. A long label is cut with an ellipsis and shown whole on hover.
 pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     let p = theme::palette();
     let enabled = ui.is_enabled();
     let w = ui.available_width();
-    let (rect, resp) =
+    let (rect, mut resp) =
         ui.allocate_exact_size(egui::vec2(w, size::MENU_ITEM_H), egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, label));
     if ui.is_rect_visible(rect) {
@@ -151,7 +154,11 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
                 egui::TextStyle::Body,
             );
         let pos = egui::pos2(text_left, rect.center().y - galley.size().y / 2.0);
+        let cut = galley.elided;
         ui.painter().galley(pos, galley, fg);
+        if cut {
+            resp = resp.on_hover_text(label);
+        }
     }
     theme::paint_focus_ring(ui, &resp, radius::MD);
     resp
@@ -310,6 +317,82 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every shape painted when [`action`] shows `label` in a row
+    /// `w` points wide at (10, 10), after a few frames with the pointer on the row (`hover`)
+    /// or away from it. Tooltips show at once.
+    fn painted_row(label: &str, w: f32, enabled: bool, hover: bool) -> Vec<egui::epaint::Shape> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        let row = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(w, size::MENU_ITEM_H));
+        let at = if hover { row.center() } else { egui::pos2(500.0, 300.0) };
+        let mut shapes = Vec::new();
+        for frame in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 360.0))),
+                time: Some(frame as f64 * 0.1),
+                events: vec![egui::Event::PointerMoved(at)],
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                    ui.add_enabled_ui(enabled, |ui| {
+                        let _ = action(ui, Icon::Camera, label);
+                    });
+                });
+            });
+            out.textures_delta.clear();
+            shapes = out.shapes.into_iter().map(|c| c.shape).collect();
+        }
+        shapes
+    }
+
+    /// `shapes` with every `Shape::Vec` opened up.
+    fn flat(shapes: &[egui::epaint::Shape]) -> Vec<&egui::epaint::Shape> {
+        let mut out = Vec::new();
+        for s in shapes {
+            match s {
+                egui::epaint::Shape::Vec(v) => out.extend(flat(v)),
+                s => out.push(s),
+            }
+        }
+        out
+    }
+
+    /// The text of every galley in `shapes` that is shown whole (not cut with an ellipsis).
+    fn texts(shapes: &[egui::epaint::Shape]) -> Vec<String> {
+        let mut out = Vec::new();
+        for s in flat(shapes) {
+            if let egui::epaint::Shape::Text(t) = s
+                && !t.galley.elided
+            {
+                out.push(t.galley.text().to_owned());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_cut_action_label_is_shown_whole_on_hover() {
+        let long = "A very long action label that cannot fit in a narrow menu row";
+        let shown = texts(&painted_row(long, 140.0, true, true));
+        assert!(
+            shown.iter().any(|t| t == long),
+            "the whole label shows under the pointer: {shown:?}"
+        );
+        let away = texts(&painted_row(long, 140.0, true, false));
+        assert!(
+            !away.iter().any(|t| t == long),
+            "the row itself cuts the label: {away:?}"
+        );
+        let short = texts(&painted_row("Device", 240.0, true, true));
+        assert_eq!(
+            short.iter().filter(|t| *t == "Device").count(),
+            1,
+            "a label that fits gets no tooltip: {short:?}"
+        );
     }
 
     #[test]
