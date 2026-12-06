@@ -39,6 +39,7 @@ base64.workspace = true
 clap.workspace = true
 eframe.workspace = true
 futures.workspace = true
+getrandom.workspace = true
 gilrs.workspace = true
 hex.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

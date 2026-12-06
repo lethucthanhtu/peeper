@@ -675,6 +675,55 @@ fn shortcuts_page(env: &Env) -> Harness<'_, ShortcutsHs> {
         .build_ui_state(
             |ui, hs: &mut ShortcutsHs| {
                 let dialogs = env.dialogs();
+
+fn advanced_settings() -> SettingsState {
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Advanced;
+    mem
+}
+
+/// ADR-0047: the HTTP switch, the port, the masked token with Reveal/Hide and Regenerate, and the
+/// snippets, driven through the AccessKit tree in both languages. The token must not be on screen
+/// (in any label) until Reveal, and must be gone again after Hide or Regenerate.
+fn mcp_http_panel_flow(lang: Lang) {
+    let _restore = setup_english_dark();
+    i18n::set_lang(lang);
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    state.settings.mcp_allow = true;
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct PanelState {
+        state: AppState,
+        mem: SettingsState,
+    }
+    let initial = PanelState {
+        state,
+        mem: advanced_settings(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 1800.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut PanelState| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
                 let msgs =
                     camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
                 for msg in msgs {
@@ -1137,6 +1186,158 @@ fn a_pending_capture_does_not_survive_leaving_the_page_or_closing_the_dialog() {
     );
 }
 
+
+            initial,
+        );
+    harness.run();
+
+    let switch_label = i18n::t(Key::SettingsMcpHttp);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Switch, switch_label)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+    assert!(
+        harness.query_by_label(i18n::t(Key::McpHttpTitle)).is_none(),
+        "no HTTP panel while the switch is off"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Switch, switch_label)
+        .click();
+    harness.run();
+    assert!(harness.state().state.settings.mcp_http);
+    let port = harness.state().state.settings.mcp_http_port;
+    assert!(port >= 49152, "a port from the dynamic range: {port}");
+
+    let _ = harness.get_by_label(i18n::t(Key::McpHttpTitle));
+    let _ = harness.get_by_label(&i18n::mcp_http_port(port));
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    assert!(
+        harness.query_all_by_label_contains(&url).count() >= 4,
+        "the address and each snippet name the URL"
+    );
+    let _ = harness.get_by_label_contains("claude mcp add --transport http peeper");
+    let _ = harness.get_by_label_contains("${PEEPER_MCP_TOKEN}");
+    let _ = harness.get_by_label_contains("${env:PEEPER_MCP_TOKEN}");
+    let _ = harness.get_by_label_contains("${input:peeper-token}");
+    assert!(
+        harness.query_by_label_contains("pmcp_").is_none(),
+        "no token on screen before Reveal"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpReveal))
+        .click();
+    harness.run();
+    let _ = harness.get_by_label_contains("pmcp_");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::McpHttpReveal))
+            .is_none()
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpHide))
+        .click();
+    harness.run();
+    assert!(harness.query_by_label_contains("pmcp_").is_none());
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpReveal))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.mcp_http_epoch, 0);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpRegenerate))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.mcp_http_epoch, 1);
+    assert!(
+        harness.query_by_label_contains("pmcp_").is_none(),
+        "Regenerate hides the token it replaced"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::McpHttpNewPort))
+        .click();
+    harness.run();
+    assert_ne!(harness.state().state.settings.mcp_http_port, port);
+
+    harness
+        .get_by_role_and_label(Role::Switch, switch_label)
+        .click();
+    harness.run();
+    assert!(!harness.state().state.settings.mcp_http);
+    assert!(harness.query_by_label(i18n::t(Key::McpHttpTitle)).is_none());
+}
+
+#[test]
+fn mcp_http_panel_works_via_accesskit_in_english() {
+    mcp_http_panel_flow(Lang::En);
+}
+
+#[test]
+fn mcp_http_panel_works_via_accesskit_in_vietnamese() {
+    mcp_http_panel_flow(Lang::Vi);
+}
+
+/// The HTTP switch is inert until agent access is on.
+#[test]
+fn mcp_http_switch_needs_agent_access() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+    struct PanelState {
+        state: AppState,
+        mem: SettingsState,
+    }
+    let initial = PanelState {
+        state,
+        mem: advanced_settings(),
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut PanelState| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+            },
+            initial,
+        );
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpHttp))
+        .click();
+    harness.run();
+    assert!(!harness.state().state.settings.mcp_http);
+    assert_eq!(harness.state().state.settings.mcp_http_port, 0);
+}
 /// The owner's report (2026-12-06): saving a preset area always kept the last two rows
 /// selected. A preset without an area opens as a full 22 x 18 grid, and in a dialog about as
 /// tall as the owner's the bottom rows sat below the fold, under the footer, so they could not

@@ -45,6 +45,12 @@ pub fn pipe_name_for(env_home: Option<OsString>, exe_dir: &Path) -> String {
     camdeck_mcp_proto::pipe_name(&camdeck_mcp_proto::data_dir_hash16(&root))
 }
 
+/// `true` for a pipe name of the form `\\.\pipe\peeper-mcp-<hex>`, the only pipes `--pipe` accepts.
+pub fn is_peeper_pipe(name: &str) -> bool {
+    name.strip_prefix(r"\\.\pipe\peeper-mcp-")
+        .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Opens one connection to Peeper. Boxed so tests can hand out in-memory streams.
 pub type Connector = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>> + Send>> + Send + Sync,

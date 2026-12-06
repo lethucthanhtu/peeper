@@ -503,6 +503,42 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpGeneric => "Ứng dụng MCP khác: máy chủ cục bộ (stdio) với các giá trị này",
         Key::SettingsMcpCopy => "Sao chép",
         Key::SettingsMcpCopied => "Đã sao chép",
+        Key::SettingsMcpHttp => "Cho phép ứng dụng AI kết nối qua HTTP",
+        Key::SettingsMcpHttpHint => {
+            "Dành cho Claude Code, VS Code và Cursor: một địa chỉ web chỉ có trên máy này (127.0.0.1), được bảo vệ bằng mã bí mật. Chương trình và người dùng khác trên máy này có thể truy cập, chỉ mã bí mật chặn được họ, nên hãy tắt trên tài khoản Windows dùng chung. Cần công tắc đầu tiên. Mặc định tắt."
+        }
+        Key::McpHttpTitle => "Kết nối qua HTTP",
+        Key::McpHttpStatusStarting => "Đang khởi động máy chủ HTTP...",
+        Key::McpHttpStatusRunning => "Máy chủ HTTP đang chạy.",
+        Key::McpHttpStatusPortBusy => {
+            "Một chương trình khác đang dùng cổng này. Hãy chọn cổng khác."
+        }
+        Key::McpHttpStatusFailed => {
+            "Máy chủ HTTP không khởi động được hoặc dừng quá nhiều lần. Hãy tắt rồi bật công tắc để thử lại."
+        }
+        Key::McpHttpStatusNoToken => "Windows không lưu được mã bí mật, nên máy chủ HTTP đang tắt.",
+        Key::McpHttpUrl => "Địa chỉ",
+        Key::McpHttpPort => "Cổng: {port}",
+        Key::McpHttpNewPort => "Chọn cổng khác",
+        Key::McpHttpToken => "Mã bí mật (hãy giữ kín)",
+        Key::McpHttpReveal => "Hiện",
+        Key::McpHttpHide => "Ẩn",
+        Key::McpHttpCopyToken => "Sao chép mã",
+        Key::McpHttpRegenerate => "Tạo mã mới",
+        Key::McpHttpRegenerated => {
+            "Đã tạo mã mới. Mã cũ không còn dùng được; hãy cập nhật các ứng dụng AI."
+        }
+        Key::McpHttpClaudeCode => "Claude Code: chạy lệnh này trong terminal",
+        Key::McpHttpClaudeCodeJson => {
+            "Claude Code: .mcp.json (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"
+        }
+        Key::McpHttpVsCode => "VS Code: mcp.json (hỏi mã bí mật một lần)",
+        Key::McpHttpCursor => {
+            "Cursor: mcp.json (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"
+        }
+        Key::McpHttpCopyHint => {
+            "Các bản sao này chứa mã bí mật thật. Chỉ dán vào ứng dụng AI của bạn."
+        }
         Key::McpEcoStopped => {
             "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
         }

@@ -551,6 +551,28 @@ define_keys! {
     SettingsMcpGeneric,
     SettingsMcpCopy,
     SettingsMcpCopied,
+    SettingsMcpHttp,
+    SettingsMcpHttpHint,
+    McpHttpTitle,
+    McpHttpStatusStarting,
+    McpHttpStatusRunning,
+    McpHttpStatusPortBusy,
+    McpHttpStatusFailed,
+    McpHttpStatusNoToken,
+    McpHttpUrl,
+    McpHttpPort,
+    McpHttpNewPort,
+    McpHttpToken,
+    McpHttpReveal,
+    McpHttpHide,
+    McpHttpCopyToken,
+    McpHttpRegenerate,
+    McpHttpRegenerated,
+    McpHttpClaudeCode,
+    McpHttpClaudeCodeJson,
+    McpHttpVsCode,
+    McpHttpCursor,
+    McpHttpCopyHint,
     McpEcoStopped,
     SettingsDecode,
     SettingsDecodeAuto,
@@ -2686,6 +2708,10 @@ pub fn preset_hint(preset_key: &str) -> Option<&'static str> {
         "generic" => Some(t(Key::AddCamPresetHintGeneric)),
         _ => None,
     }
+}
+
+pub fn mcp_http_port(port: u16) -> String {
+    fmt1(current(), Key::McpHttpPort, "{port}", &port.to_string())
 }
 
 pub fn import_load_failed(err: &str) -> String {

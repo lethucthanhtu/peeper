@@ -1,9 +1,10 @@
 //! `peeper-mcp.exe`: launched by an AI client, speaks MCP on stdin and stdout (ADR-0038).
 //! Logs go to stderr only, never stdout, which carries the protocol.
 //!
-//! `peeper-mcp.exe --http --port <n>` is the opt-in second mode (ADR-0047): Peeper starts it,
-//! writes the token as one line on stdin and keeps stdin open; it serves MCP over HTTP on
-//! `127.0.0.1:<n>` until stdin closes. It exits with code 2 for a bad start (arguments or token)
+//! `peeper-mcp.exe --http --port <n> [--pipe <name>]` is the opt-in second mode (ADR-0047): Peeper
+//! starts it, writes the token as one line on stdin and keeps stdin open; it serves MCP over HTTP
+//! on `127.0.0.1:<n>` until stdin closes. `--pipe` names Peeper's pipe when the environment that
+//! `CAMDECK_HOME` travels in is not passed on (Peeper starts it with a fixed environment). It exits with code 2 for a bad start (arguments or token)
 //! and code 3 when the port cannot be taken.
 #![deny(unsafe_code)]
 
@@ -33,20 +34,36 @@ const MAX_TOKEN_LINE: u64 = 512;
 
 enum Mode {
     Stdio,
-    Http { port: u16 },
+    Http { port: u16, pipe: Option<String> },
 }
 
+const USAGE: &str = "usage: peeper-mcp [--http --port <n> [--pipe <name>]]";
+
 fn parse_args(args: &[String]) -> Result<Mode, String> {
-    match args {
-        [] => Ok(Mode::Stdio),
-        [flag, port_flag, port] if flag == "--http" && port_flag == "--port" => port
-            .parse::<u16>()
-            .ok()
-            .filter(|p| *p != 0)
-            .map(|port| Mode::Http { port })
-            .ok_or_else(|| "--port needs a number from 1 to 65535".to_owned()),
-        _ => Err("usage: peeper-mcp [--http --port <n>]".to_owned()),
+    let (port, pipe) = match args {
+        [] => return Ok(Mode::Stdio),
+        [flag, port_flag, port] if flag == "--http" && port_flag == "--port" => (port, None),
+        [flag, port_flag, port, pipe_flag, pipe]
+            if flag == "--http" && port_flag == "--port" && pipe_flag == "--pipe" =>
+        {
+            (port, Some(pipe))
+        }
+        _ => return Err(USAGE.to_owned()),
+    };
+    let port = port
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| "--port needs a number from 1 to 65535".to_owned())?;
+    if let Some(pipe) = pipe
+        && !peeper_mcp::is_peeper_pipe(pipe)
+    {
+        return Err("--pipe must be one of Peeper's pipe names".to_owned());
     }
+    Ok(Mode::Http {
+        port,
+        pipe: pipe.cloned(),
+    })
 }
 
 /// `ERROR_PIPE_BUSY`: every server instance is serving someone; try again in a moment.
@@ -95,16 +112,16 @@ async fn main() -> std::process::ExitCode {
                 std::process::ExitCode::FAILURE
             }
         },
-        Mode::Http { port } => run_http(port).await,
+        Mode::Http { port, pipe } => run_http(port, pipe).await,
     }
 }
 
-fn link() -> Arc<Link> {
+fn link(pipe: Option<String>) -> Arc<Link> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_default();
-    let name = pipe_name_for(std::env::var_os("CAMDECK_HOME"), &exe_dir);
+    let name = pipe.unwrap_or_else(|| pipe_name_for(std::env::var_os("CAMDECK_HOME"), &exe_dir));
     let client = format!("peeper-mcp {}", env!("CARGO_PKG_VERSION"));
     Arc::new(Link::new(
         connector(name, exe_dir.join("peeper.exe")),
@@ -131,7 +148,7 @@ async fn read_token(stdin: &mut BufReader<tokio::io::Stdin>) -> Result<SecretStr
     Ok(SecretString::from(token))
 }
 
-async fn run_http(port: u16) -> std::process::ExitCode {
+async fn run_http(port: u16, pipe: Option<String>) -> std::process::ExitCode {
     let mut stdin = BufReader::new(tokio::io::stdin());
     let token = match read_token(&mut stdin).await {
         Ok(token) => token,
@@ -159,7 +176,7 @@ async fn run_http(port: u16) -> std::process::ExitCode {
     });
     let served = peeper_mcp::http::serve(
         listener,
-        link(),
+        link(pipe),
         token,
         cancel,
         peeper_mcp::http::stderr_log(),
@@ -175,7 +192,7 @@ async fn run_http(port: u16) -> std::process::ExitCode {
 }
 
 async fn run_stdio() -> anyhow::Result<()> {
-    let server = PeeperMcp::new(link());
+    let server = PeeperMcp::new(link(None));
 
     // stdout is the protocol channel; a failure is reported on stderr.
     let service = server
@@ -185,4 +202,53 @@ async fn run_stdio() -> anyhow::Result<()> {
         .context("starting the MCP server")?;
     service.waiting().await.context("running the MCP server")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn no_arguments_mean_stdio() {
+        assert!(matches!(parse_args(&[]), Ok(Mode::Stdio)));
+    }
+
+    #[test]
+    fn http_needs_a_port_and_takes_an_optional_peeper_pipe() {
+        assert!(matches!(
+            parse_args(&args(&["--http", "--port", "49300"])),
+            Ok(Mode::Http {
+                port: 49300,
+                pipe: None
+            })
+        ));
+        let pipe = r"\\.\pipe\peeper-mcp-0123456789abcdef";
+        match parse_args(&args(&["--http", "--port", "49300", "--pipe", pipe])) {
+            Ok(Mode::Http { port, pipe: got }) => {
+                assert_eq!(port, 49300);
+                assert_eq!(got.as_deref(), Some(pipe));
+            }
+            _ => panic!("expected http mode"),
+        }
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for bad in [
+            vec!["--http"],
+            vec!["--http", "--port"],
+            vec!["--http", "--port", "0"],
+            vec!["--http", "--port", "65536"],
+            vec!["--port", "49300"],
+            vec!["--http", "--port", "49300", "--pipe", r"\\.\pipe\other"],
+            vec!["--http", "--port", "49300", "--pipe"],
+            vec!["--http", "--port", "49300", "--bind", "0.0.0.0"],
+        ] {
+            assert!(parse_args(&args(&bad)).is_err(), "{bad:?}");
+        }
+    }
 }

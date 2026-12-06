@@ -57,6 +57,10 @@ pub struct CamDeckApp {
     trimmer: eco::Trimmer,
     /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
+    /// The loopback HTTP server for AI apps (ADR-0047): idle until [`Self::start_mcp`].
+    mcp_http: crate::mcp_http::HttpHost,
+    /// How many token regenerations were already carried out.
+    mcp_http_epoch_seen: u64,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
     /// True once a tray icon is attached; without one the window never hides to the tray.
@@ -94,6 +98,8 @@ impl CamDeckApp {
             phase: Phase::Skeleton,
             trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
+            mcp_http: crate::mcp_http::HttpHost::default(),
+            mcp_http_epoch_seen: 0,
             tray: None,
             tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
@@ -135,26 +141,49 @@ impl CamDeckApp {
         }
     }
 
-    fn with_mcp_gates(self) -> Self {
+    fn with_mcp_gates(mut self) -> Self {
         self.sync_mcp_gates();
         self
     }
 
-    /// Mirrors the two switches to the AI agent link, which opens or closes its pipe to match.
-    fn sync_mcp_gates(&self) {
+    /// Mirrors the switches to the AI agent link, which opens or closes its pipe to match, and
+    /// to the HTTP server, which runs only while both HTTP and agent access are on.
+    fn sync_mcp_gates(&mut self) {
         self.mcp.shared.set_gates(
             self.state.settings.mcp_allow,
             self.state.settings.mcp_control,
         );
         self.mcp.sync();
+        if self.mcp_http_epoch_seen != self.state.mcp_http_epoch {
+            self.mcp_http_epoch_seen = self.state.mcp_http_epoch;
+            if self.mcp_http.regenerate().is_err() {
+                tracing::warn!("a new MCP HTTP token could not be saved");
+            }
+        }
+        let settings = &self.state.settings;
+        let want = (settings.mcp_allow && settings.mcp_http && settings.mcp_http_port != 0)
+            .then_some(settings.mcp_http_port);
+        self.mcp_http.sync(want);
+        self.state.mcp_http_status = self.mcp_http.status();
     }
 
     /// Tells the AI agent link where its pipe lives. The pipe itself exists only while
     /// "Allow AI agents" is on. Call once, after the window's repaint hook is set.
-    pub fn start_mcp(&self) {
+    pub fn start_mcp(&mut self) {
         let pipe = crate::mcp::pipe_name(self.rt.config.data_dir());
+        self.mcp_http.configure(crate::mcp_http::HostConfig {
+            handle: self.rt.handle.clone(),
+            spawner: Arc::new(camdeck_bridge::host::job::JobSpawner::default()),
+            exe: self.exe_dir.join("peeper-mcp.exe"),
+            data_dir: self.rt.data_dir().root().to_path_buf(),
+            pipe: pipe.clone(),
+            store: self.rt.store.clone(),
+            repaint: self.rt.repaint.clone(),
+            steps: crate::mcp_http::STEPS,
+        });
         self.mcp
             .configure(&self.rt.handle, pipe, self.rt.repaint.clone());
+        self.sync_mcp_gates();
     }
 
     /// Runs the tool calls AI agents sent since the last frame.

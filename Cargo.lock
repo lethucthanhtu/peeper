@@ -816,6 +816,7 @@ dependencies = [
  "egui_kittest",
  "embed-resource",
  "futures",
+ "getrandom 0.4.3",
  "gilrs",
  "hex",
  "image",

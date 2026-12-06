@@ -509,6 +509,42 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpGeneric => "Any other MCP app: a local (stdio) server with these values",
         Key::SettingsMcpCopy => "Copy",
         Key::SettingsMcpCopied => "Copied",
+        Key::SettingsMcpHttp => "Allow AI apps to connect over HTTP",
+        Key::SettingsMcpHttpHint => {
+            "For Claude Code, VS Code and Cursor: a web address on this PC only (127.0.0.1), protected by a secret token. Other programs and users on this PC can reach it, and only the token stops them, so keep it off on a shared Windows account. Needs the first switch. Off by default."
+        }
+        Key::McpHttpTitle => "Connect over HTTP",
+        Key::McpHttpStatusStarting => "Starting the HTTP server...",
+        Key::McpHttpStatusRunning => "The HTTP server is running.",
+        Key::McpHttpStatusPortBusy => "Another program is using this port. Choose another port.",
+        Key::McpHttpStatusFailed => {
+            "The HTTP server could not start or stopped too often. Turn the switch off and on to try again."
+        }
+        Key::McpHttpStatusNoToken => {
+            "Windows would not store the token, so the HTTP server is off."
+        }
+        Key::McpHttpUrl => "Address",
+        Key::McpHttpPort => "Port: {port}",
+        Key::McpHttpNewPort => "Choose another port",
+        Key::McpHttpToken => "Token (keep it secret)",
+        Key::McpHttpReveal => "Reveal",
+        Key::McpHttpHide => "Hide",
+        Key::McpHttpCopyToken => "Copy token",
+        Key::McpHttpRegenerate => "Regenerate",
+        Key::McpHttpRegenerated => {
+            "New token made. The old one no longer works; update your AI apps."
+        }
+        Key::McpHttpClaudeCode => "Claude Code: run this in a terminal",
+        Key::McpHttpClaudeCodeJson => {
+            "Claude Code: .mcp.json (set the PEEPER_MCP_TOKEN environment variable to the token first)"
+        }
+        Key::McpHttpVsCode => "VS Code: mcp.json (it asks for the token once)",
+        Key::McpHttpCursor => {
+            "Cursor: mcp.json (set the PEEPER_MCP_TOKEN environment variable to the token first)"
+        }
+        Key::McpHttpCopyHint => {
+            "These copies hold the real token. Paste them only into your AI app."
+        }
         Key::McpEcoStopped => {
             "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
         }

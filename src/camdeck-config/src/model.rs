@@ -132,8 +132,9 @@ pub struct PerformanceConfig {
     pub eco: bool,
 }
 
-/// `[mcp]`: letting AI agents use Peeper through the `peeper-mcp` server (ADR-0038). Both switches
-/// are off by default and only the same Windows user can reach the pipe.
+/// `[mcp]`: letting AI agents use Peeper through the `peeper-mcp` server (ADR-0038). Every switch is
+/// off by default and only the same Windows user can reach the pipe. The HTTP token is never here:
+/// it lives in the Credential Manager (ADR-0047).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpConfig {
@@ -142,6 +143,11 @@ pub struct McpConfig {
     /// Tools that change something (focus, layout, recording, Eco, detection, PTZ). They also need
     /// `allow`.
     pub control: bool,
+    /// Also serve the same tools over HTTP on `127.0.0.1:http_port` (ADR-0047). Needs `allow`.
+    pub http: bool,
+    /// The HTTP port, chosen once at first enable from 49152-65535 and never changed silently.
+    /// `0` means none has been chosen yet.
+    pub http_port: u16,
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -1258,6 +1264,28 @@ bindings = [1, 2]
         assert!(text.contains("[mcp]"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.mcp.allow && !back.mcp.control);
+    }
+
+    #[test]
+    fn mcp_http_is_off_without_a_port_by_default_and_an_old_config_still_loads() {
+        let old: Config =
+            toml::from_str("version = 1\n[mcp]\nallow = true\ncontrol = true\n").unwrap();
+        assert!(old.mcp.allow && old.mcp.control);
+        assert!(!old.mcp.http, "HTTP is opt-in");
+        assert_eq!(old.mcp.http_port, 0, "no port is chosen until first enable");
+
+        let mut c = Config::default();
+        c.mcp.allow = true;
+        c.mcp.http = true;
+        c.mcp.http_port = 51234;
+        let text = toml::to_string(&c).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.mcp.http);
+        assert_eq!(back.mcp.http_port, 51234);
+        assert!(
+            !text.to_lowercase().contains("token"),
+            "the token never goes into config.toml: {text}"
+        );
     }
 
     #[test]

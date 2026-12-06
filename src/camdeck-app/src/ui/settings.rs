@@ -977,10 +977,33 @@ fn advanced_section(
                 msgs.push(Msg::SetMcpControl(control));
             }
         });
+        theme::settings_divider(ui);
+        let mut http = state.settings.mcp_http;
+        // HTTP needs agent access too, so its switch is inert while that is off.
+        ui.add_enabled_ui(state.settings.mcp_allow, |ui| {
+            if theme::toggle_row(
+                ui,
+                i18n::t(Key::SettingsMcpHttp),
+                Some(i18n::t(Key::SettingsMcpHttpHint)),
+                &mut http,
+            )
+            .changed()
+            {
+                msgs.push(Msg::SetMcpHttp(http));
+            }
+        });
         // With agent access on, say how to connect an AI app: the program and a setup to copy.
         if state.settings.mcp_allow {
             static SETUP: std::sync::OnceLock<mcp_connect::Setup> = std::sync::OnceLock::new();
             mcp_connect::panel(ui, SETUP.get_or_init(mcp_connect::Setup::current));
+            if state.settings.mcp_http && state.settings.mcp_http_port != 0 {
+                let view = mcp_connect::HttpView {
+                    port: state.settings.mcp_http_port,
+                    status: state.mcp_http_status,
+                    store: dialogs.store,
+                };
+                msgs.extend(mcp_connect::http_panel(ui, &view));
+            }
         }
         theme::settings_divider(ui);
         let decode_w = theme::segmented_width(
@@ -1598,6 +1621,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_http_switch_follows_control_and_its_panel_shows_only_while_it_is_on() {
+        let _restore = RestoreVi;
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
+            crate::i18n::set_lang(lang);
+            let (mut state, _home) = empty_state();
+            state.settings.mcp_allow = true;
+            let off = paint_section(&state, SettingsSection::Advanced);
+            let control = text_rect(&off, i18n::t(Key::SettingsMcpControl));
+            let http = text_rect(&off, i18n::t(Key::SettingsMcpHttp));
+            let decode = text_rect(&off, i18n::t(Key::SettingsDecode));
+            assert!(control.top() < http.top() && http.top() < decode.top());
+            assert!(
+                off.texts
+                    .iter()
+                    .all(|(t, _)| t != i18n::t(Key::McpHttpTitle))
+            );
+
+            state.settings.mcp_http = true;
+            state.settings.mcp_http_port = 50123;
+            let on = paint_section(&state, SettingsSection::Advanced);
+            let title = text_rect(&on, i18n::t(Key::McpHttpTitle));
+            assert!(
+                text_rect(&on, i18n::t(Key::SettingsMcpConnectTitle)).top() < title.top(),
+                "the HTTP help sits under the stdio help"
+            );
+            assert!(
+                on.texts
+                    .iter()
+                    .any(|(t, _)| t == &i18n::mcp_http_port(50123)),
+                "the port is shown"
+            );
+            assert!(
+                on.texts.iter().all(|(t, _)| !t.contains("pmcp_")),
+                "the token is masked until Reveal"
+            );
+        }
+    }
     #[test]
     fn the_decoding_radios_sit_at_the_right_edge_like_every_other_row_control() {
         let _restore = RestoreVi;
