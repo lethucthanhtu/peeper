@@ -7,6 +7,8 @@
 //! and opens no network socket.
 #![forbid(unsafe_code)]
 
+pub mod http;
+
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;

@@ -80,9 +80,17 @@ url = "2.5.9"
 socket2 = "0.6.5"
 if-addrs = "0.15.0"
 
-# MCP server SDK (peeper-mcp only, ADR-0038). No auth, no reqwest, no HTTP transport: stdio only,
-# so no TLS crate enters the tree.
+# MCP server SDK (peeper-mcp only, ADR-0038, ADR-0047). No OAuth. The Streamable HTTP server is a
+# Tower service run on hyper (plain HTTP on 127.0.0.1); no TLS crate enters the tree. The test-only
+# HTTP client uses reqwest without a TLS feature.
 rmcp = { version = "3.12.1", default-features = false }
+hyper = { version = "1.12.0", default-features = false }
+hyper-util = { version = "0.1.21", default-features = false }
+http = "1.5.0"
+http-body-util = "0.1.5"
+tower-service = "0.3.3"
+tokio-util = { version = "0.7.20", default-features = false }
+subtle = "2.6.1"
 
 # Data formats.
 serde = { version = "1.0.229", features = ["derive"] }
