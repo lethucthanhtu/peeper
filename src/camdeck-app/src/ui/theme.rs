@@ -779,6 +779,8 @@ pub mod size {
     pub const MENU_ITEM_H: f32 = 32.0;
     /// The leading icon of a menu action row.
     pub const MENU_ICON: f32 = 16.0;
+    /// The grid glyph of a layout switch segment (1, 4, 9 or 16 tiles).
+    pub const LAYOUT_ICON: f32 = 16.0;
 }
 
 /// Visual role of a button across dialogs and panels.

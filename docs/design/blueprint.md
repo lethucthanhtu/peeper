@@ -546,6 +546,10 @@ Segmented control: container `bg_input`, 1 px `border`, radius 10, padding 2. Se
 minimum 32 wide (icon only) or label + 12 padding, radius 8, label 12.5. Selected: `accent_soft`
 fill, `accent` label bold. Unselected: transparent, `text_muted`. Hover: `bg_hover`.
 
+The title-bar layout switch is icon only: each segment shows a 16 px grid glyph (`size::LAYOUT_ICON`,
+`Icon::Grid`) of 1, 4, 9 or 16 squares, 2 above centre so the selected underline clears it. Its
+accessible name and tooltip stay the tile count ("4-tile grid").
+
 Page tabs (inside dialogs, e.g. filters): 36 high row, label 14, gap 20, bottom line 1 px `border`;
 selected: label bold `text` plus a 2 px `accent` underline across the label width; unselected
 `text_muted`; hover `text`. Focus ring 2 px inside, radius 6. Role Tab, state announced.

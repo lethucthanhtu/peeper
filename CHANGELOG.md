@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The icon in a notice now lines up with the middle of its message, for one-line and two-line messages.
 - The buttons that appear when you point at a camera tile now sit a little in from its corner, instead of touching the rounded edge.
 - In a camera's More menu, Preset schedule and Device are now plain menu rows with an icon, instead of boxed buttons that looked like text fields. The whole row lights up when you point at it, and the groups have the same space around each divider.
+- The layout picker in the title bar shows small grid pictures (one, four, nine or sixteen squares) instead of the numbers 1, 4, 9 and 16. Screen readers and the tooltip still say how many tiles each layout has.
 
 ## [0.5.5] - 2026-12-06
 

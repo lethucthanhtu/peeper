@@ -1079,15 +1079,14 @@ fn switch_segment(ui: &mut egui::Ui, cells: u8, on: bool) -> egui::Response {
         } else {
             p.text_muted
         };
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            cells.to_string(),
-            theme::font(text::BODY_SM),
-            fg,
+        // The grid glyph sits a little above centre so the chosen underline clears it.
+        let glyph = egui::Rect::from_center_size(
+            rect.center() - egui::vec2(0.0, space::XXS),
+            egui::Vec2::splat(size::LAYOUT_ICON),
         );
+        icons::paint(painter, glyph, Icon::Grid(cells), fg);
         if on {
-            // A short underline under the number: the chosen segment reads without colour.
+            // A short underline under the icon: the chosen segment reads without colour.
             let y = rect.bottom() - 4.0;
             painter.line_segment(
                 [
@@ -2037,6 +2036,67 @@ pub(crate) mod tests {
                     | (4, [Msg::SetGrid(Grid::G16)])
             );
             assert!(ok, "switch stop {n} sent {msgs:?}");
+        }
+    }
+
+    #[test]
+    fn the_layout_switch_draws_grid_icons_and_keeps_its_names() {
+        let a = DeviceId::lan("cam-1");
+        let st = state_with(&[(&a, "Front")], false);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut track = egui::Rect::NOTHING;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 80.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            out.textures_delta.clear();
+            out = ctx.run_ui(input, |ui| {
+                let at = ui.cursor().min;
+                let _ = layout_switch(ui, &st);
+                track = egui::Rect::from_min_size(at, egui::vec2(SWITCH_W, size::ICON_BUTTON));
+            });
+        }
+        out.textures_delta.clear();
+        let inside: Vec<_> = out
+            .shapes
+            .iter()
+            .filter(|c| track.intersects(c.shape.visual_bounding_rect()))
+            .map(|c| &c.shape)
+            .collect();
+        assert!(
+            !inside.iter().any(|s| matches!(s, egui::Shape::Text(_))),
+            "the layout switch shows icons, not numbers"
+        );
+        let cells = inside
+            .iter()
+            .filter(|s| matches!(s, egui::Shape::Rect(r) if r.stroke.is_empty() && r.rect.width() < SEGMENT_W / 2.0))
+            .count();
+        assert_eq!(
+            cells,
+            1 + 4 + 9 + 16,
+            "one small square per tile of each layout"
+        );
+        let names: Vec<String> = out
+            .platform_output
+            .accesskit_update
+            .expect("accesskit is on")
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        for n in [1u8, 4, 9, 16] {
+            let want = i18n::grid_layout(n);
+            assert!(
+                names.contains(&want),
+                "{want:?} is still the accessible name"
+            );
         }
     }
 
