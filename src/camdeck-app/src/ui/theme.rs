@@ -76,6 +76,11 @@ pub struct Palette {
 
     pub online: Color32,
     pub success: Color32,
+    /// Eco mode on (the toolbar leaf): the success green, semantic, never follows the accent.
+    pub eco: Color32,
+    /// The square behind the Eco leaf while Eco is on: `eco` at 16 % (dark) / 12 % (light) over
+    /// `bg_panel`, like `accent_soft`. Carries `eco` at >= 3:1.
+    pub eco_soft: Color32,
     pub warning: Color32,
     pub danger: Color32,
     pub error: Color32,
@@ -159,6 +164,8 @@ pub const DARK: Palette = Palette {
 
     online: Color32::from_rgb(61, 214, 140),
     success: Color32::from_rgb(61, 214, 140),
+    eco: Color32::from_rgb(61, 214, 140),
+    eco_soft: Color32::from_rgb(33, 59, 50),
     warning: Color32::from_rgb(245, 181, 68),
     danger: Color32::from_rgb(242, 123, 123),
     error: Color32::from_rgb(242, 123, 123),
@@ -231,6 +238,8 @@ pub const LIGHT: Palette = Palette {
 
     online: Color32::from_rgb(14, 104, 68),
     success: Color32::from_rgb(14, 104, 68),
+    eco: Color32::from_rgb(14, 104, 68),
+    eco_soft: Color32::from_rgb(226, 237, 233),
     warning: Color32::from_rgb(134, 80, 0),
     danger: Color32::from_rgb(174, 42, 42),
     error: Color32::from_rgb(174, 42, 42),
@@ -2387,6 +2396,30 @@ mod tests {
         ("dark", ThemeMode::Dark, &DARK),
         ("light", ThemeMode::Light, &LIGHT),
     ];
+
+    /// The owner's report (0.5.5): the Eco leaf was drawn in the app accent (blue). Eco is a
+    /// "good, saving" state, so it has its own green tokens that never follow the accent.
+    #[test]
+    fn eco_is_green_and_reads_on_its_tint_in_both_palettes() {
+        for (name, _, p) in ALL_PALETTES {
+            assert_eq!(p.eco, p.success, "{name}: eco is the success green");
+            assert!(
+                p.eco.g() > p.eco.r() && p.eco.g() > p.eco.b(),
+                "{name}: eco {:?} is green",
+                p.eco
+            );
+            assert_ne!(p.eco_soft, p.accent_soft, "{name}: eco tint is not the accent tint");
+            assert!(
+                contrast(p.eco, p.eco_soft) >= 3.0,
+                "{name}: eco on eco_soft = {:.2}",
+                contrast(p.eco, p.eco_soft)
+            );
+            assert!(contrast(p.eco, p.bg_panel) >= 3.0, "{name}: eco on the toolbar");
+        }
+        // A custom accent changes the accent tokens only, never the eco ones.
+        let violet = derive_accent([140, 90, 230], ThemeMode::Dark);
+        assert_ne!(violet.accent, DARK.eco);
+    }
 
     #[test]
     fn every_palette_reserves_a_scroll_bar_gutter() {

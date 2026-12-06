@@ -995,25 +995,25 @@ pub fn eco_toggle(ui: &mut egui::Ui, eco: bool) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let p = theme::palette();
         let painter = ui.painter();
-        let bg = if eco {
-            p.accent_soft
-        } else if resp.hovered() {
-            p.bg_hover
-        } else {
-            p.transparent
-        };
+        let (bg, fg) = eco_colors(p, eco, resp.hovered());
         painter.rect_filled(rect, egui::CornerRadius::same(radius::MD), bg);
-        let (icon, fg) = if eco {
-            (Icon::LeafFilled, p.accent)
-        } else if resp.hovered() {
-            (Icon::Leaf, p.text)
-        } else {
-            (Icon::Leaf, p.text_muted)
-        };
+        let icon = if eco { Icon::LeafFilled } else { Icon::Leaf };
         icons::paint(painter, rect.shrink(side * 0.24), icon, fg);
         theme::paint_focus_ring(ui, &resp, radius::MD);
     }
     resp
+}
+
+/// Square fill and leaf colour of the Eco toggle: the green eco tokens while on (never the
+/// accent), neutral chrome while off.
+fn eco_colors(p: &theme::Palette, eco: bool, hovered: bool) -> (egui::Color32, egui::Color32) {
+    if eco {
+        (p.eco_soft, p.eco)
+    } else if hovered {
+        (p.bg_hover, p.text)
+    } else {
+        (p.transparent, p.text_muted)
+    }
 }
 
 /// The 1/4/9/16 switch: four text segments on a sunken track; the chosen one is a raised pill.
@@ -2090,6 +2090,18 @@ pub(crate) mod tests {
         );
         let msgs = enter_on(1, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::PrevPage]), "{msgs:?}");
+    }
+
+    /// The owner's report (0.5.5): Eco on was painted with the app accent. It must use the
+    /// green eco tokens, whatever the accent, and fall back to neutral chrome when off.
+    #[test]
+    fn the_eco_leaf_is_filled_with_the_green_eco_tokens_when_on() {
+        for p in [&theme::DARK, &theme::LIGHT] {
+            assert_eq!(eco_colors(p, true, false), (p.eco_soft, p.eco));
+            assert_eq!(eco_colors(p, true, true), (p.eco_soft, p.eco));
+            assert_eq!(eco_colors(p, false, false), (p.transparent, p.text_muted));
+            assert_eq!(eco_colors(p, false, true), (p.bg_hover, p.text));
+        }
     }
 
     #[test]

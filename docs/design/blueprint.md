@@ -139,6 +139,8 @@ uses `bg_panel`; a card inside that dialog uses `bg_card`; a menu above the dial
 | `on_accent` | #FFFFFF | #FFFFFF | |
 | `accent_soft` | #263245 | #E4ECF9 | text on it 10.76 / 14.14; accent on it 4.66 / 4.97 |
 | `online` (success) | #3DD68C | #0E6844 | 8.91 / 6.81 |
+| `eco` (Eco on: the toolbar leaf; = success, never the accent) | #3DD68C | #0E6844 | on `eco_soft` 6.45 / 5.69 |
+| `eco_soft` (square behind the Eco leaf while on) | #213B32 | #E2EDE9 | `eco` at 16 % / 12 % over `bg_panel` |
 | `warning` | #F5B544 | #865000 | 9.21 / 6.64 |
 | `danger` (error, recording) | #F27B7B | #AE2A2A | 6.28 / 6.64 |
 | `offline` | #9AA3B1 | #515C6B | 6.56 / 6.79 |
