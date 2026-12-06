@@ -30,7 +30,9 @@ fi
 
 status=0
 for apk in "$@"; do
-  badging="$("$aapt2" dump badging "$apk" | head -1 | tr -d '\r')"
+  # Whole output first, then its first line: `| head -1` under pipefail could fail with SIGPIPE.
+  dump="$("$aapt2" dump badging "$apk")"
+  badging="$(sed -n '1{s/\r$//;p;q}' <<< "$dump")"
   name="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
   code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<< "$badging")"
   if [ "$name" = "$expected" ] && [ "$code" = "$expected_code" ]; then
