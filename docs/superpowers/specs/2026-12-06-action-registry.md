@@ -114,7 +114,7 @@ Matching:
 - an old config without the table loads with the defaults;
 - only actions that differ from their defaults are saved;
 - an empty list means "unbound";
-- unknown ids and unparseable chords are skipped on load.
+- unknown ids and unparsable chords are skipped on load.
 
 The app keeps the config in `SettingsView.shortcuts`. `Msg::SetShortcuts` saves it.
 

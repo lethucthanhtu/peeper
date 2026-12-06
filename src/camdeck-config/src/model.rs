@@ -31,6 +31,7 @@ pub struct Config {
     pub recordings: RecordingConfig,
     pub notifications: NotificationConfig,
     pub gamepad: GamepadConfig,
+    #[serde(skip_serializing_if = "ShortcutsConfig::is_empty")]
     pub shortcuts: ShortcutsConfig,
     pub updates: UpdatesConfig,
     pub performance: PerformanceConfig,
@@ -178,6 +179,13 @@ pub struct ShortcutsConfig {
     /// the user unbound the action.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<String, Vec<String>>,
+}
+
+impl ShortcutsConfig {
+    /// No overrides: the table is left out of `config.toml`.
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
 }
 
 /// `[detection]`: local motion and object detection (ADR-0025). Off by default.
