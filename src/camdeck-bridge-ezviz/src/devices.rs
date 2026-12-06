@@ -116,7 +116,7 @@ pub fn caps(c: &CloudControls, sd_card: Option<bool>) -> ControlCaps {
             storage: true,
             status_led: pick(&c.switches, &STATUS_LED).is_some(),
         }),
-        // Every camera has SD playback, which the app remuxes into a clip.
+        // SD playback is remuxed into a clip unless the camera is known to have no card.
         clip_export: sd_card != Some(false),
         detection_area: c.detection_area,
         ..ControlCaps::default()
@@ -163,6 +163,7 @@ impl DeviceBook {
             self.order.push(account_id.to_string());
         }
         self.cache.remove(account_id);
+        self.prune_sd_cards();
     }
 
     /// Whether the account is registered.
@@ -175,6 +176,7 @@ impl DeviceBook {
         let before = self.visible();
         self.order.retain(|a| a != account_id);
         self.cache.remove(account_id);
+        self.prune_sd_cards();
         diff(&before, &self.visible())
     }
 
@@ -205,7 +207,7 @@ impl DeviceBook {
     /// Records whether a camera has an SD card (`None`: unknown) and returns what changed
     /// in the deduplicated view.
     pub fn set_sd_card(&mut self, serial: &str, sd_card: Option<bool>) -> Vec<Delta> {
-        if self.sd_card_of(serial) == sd_card {
+        if self.sd_card_of(serial) == sd_card || self.owner(serial).is_none() {
             return Vec::new();
         }
         let before = self.visible();
@@ -243,6 +245,16 @@ impl DeviceBook {
                 .find(|d| d.serial == serial)
                 .map(|d| d.controls.clone())
         })
+    }
+
+    fn prune_sd_cards(&mut self) {
+        let held: std::collections::HashSet<&str> = self
+            .cache
+            .values()
+            .flat_map(|e| e.devices.iter().map(|d| d.serial.as_str()))
+            .collect();
+        self.sd_cards
+            .retain(|serial, _| held.contains(serial.as_str()));
     }
 
     fn sd_card_of(&self, serial: &str) -> Option<bool> {
@@ -514,6 +526,19 @@ mod tests {
         let d = book.set_sd_card("S1", None);
         assert_eq!(sd_state(&d), (None, true));
         assert!(book.set_sd_card("S9", None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_card_state_drops_with_its_account() {
+        let mut book = DeviceBook::new();
+        book.connect("a");
+        book.update("a", vec![cam("S1", "x")]);
+        book.set_sd_card("S1", Some(false));
+        book.remove_account("a");
+        book.connect("a");
+        book.update("a", vec![cam("S1", "x")]);
+        let caps = &book.list(None)[0].capabilities;
+        assert_eq!(caps.playback.as_ref().unwrap().sd_card, None);
     }
 
     #[tokio::test]

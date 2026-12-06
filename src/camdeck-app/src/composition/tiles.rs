@@ -702,6 +702,15 @@ impl TileSource for Tiles {
         if lock(&self.talk_probes).get(id).copied().unwrap_or(false) {
             caps.audio.get_or_insert_default().talk = true;
         }
+        let cloud_card = (!id.is_bridge())
+            .then(|| self.matched_cloud_playback(id))
+            .flatten()
+            .and_then(|cloud| cloud.capabilities().playback)
+            .and_then(|cloud| cloud.sd_card);
+        if cloud_card.is_some() {
+            let playback = caps.playback.get_or_insert_default();
+            playback.sd_card = playback.sd_card.or(cloud_card);
+        }
         Some(caps)
     }
 
@@ -977,6 +986,20 @@ mod tests {
         let (tiles, lan) = tiles_with_cloud_card(Some(false), true);
         assert!(tiles.playback_via_cloud(&lan));
         assert!(tiles.clip_export(&lan));
+    }
+
+    #[test]
+    fn a_lan_tile_reports_the_card_state_of_its_matched_cloud_device() {
+        let (mut tiles, lan) = tiles_with_cloud_card(Some(false), true);
+        tiles.devices.insert(
+            lan.clone(),
+            TileDevice::ready(Arc::new(ListedDevice {
+                id: lan.clone(),
+                online: true,
+            })),
+        );
+        let caps = tiles.capabilities(&lan).expect("capabilities");
+        assert_eq!(caps.playback.expect("playback").sd_card, Some(false));
     }
 
     #[test]
