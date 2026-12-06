@@ -489,7 +489,7 @@ pub fn list(
                     ui.ctx(),
                     ("camdeck.list.row", &cam.id),
                     |ui| {
-                        if ui.button(i18n::t(Key::ListSetGroup)).clicked() {
+                        if super::menu::item(ui, i18n::t(Key::ListSetGroup)).clicked() {
                             msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
                         }
                     },

@@ -14,9 +14,10 @@ use super::theme::{self, radius, size, space, text};
 /// Preferred content width of a tile menu, in points.
 pub const WIDTH: f32 = 264.0;
 /// The narrowest a tile menu is squeezed to in a very small window.
-const MIN_WIDTH: f32 = 168.0;
-/// Frame margin and stroke egui adds around the menu content, per side pair.
-const FRAME_PAD: f32 = 18.0;
+const MIN_WIDTH: f32 = size::MENU_MIN_W;
+/// What the popup frame adds around the content across both sides: the 6 px menu margin and
+/// the 1 px border, left and right.
+const FRAME_PAD: f32 = 14.0;
 
 /// Content width of a tile menu in a viewport `viewport_w` points wide: [`WIDTH`], or less
 /// when the window is too narrow to hold it with a small margin on both sides.
@@ -165,9 +166,10 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     resp
 }
 
-/// The line between two groups of a menu, with the same space above and below.
+/// The line between two groups of a menu: 8 px above and below (the item spacing on each
+/// side of a 1 px line).
 pub fn separator(ui: &mut egui::Ui) {
-    ui.add(egui::Separator::default().spacing(space::SM));
+    ui.add(egui::Separator::default().spacing(1.0));
 }
 
 /// A small muted section title.
@@ -202,7 +204,10 @@ pub fn segmented<T: Copy + PartialEq>(
             let cell = ((ui.available_width() - gap * (n - 1.0)) / n)
                 .floor()
                 .max(24.0);
-            ui.horizontal(|ui| {
+            // Top-aligned: a centred row takes its height from the last frame, which moved
+            // the cells down after the first frame and made the menu taller than measured,
+            // so a scroll bar appeared and narrowed every row below.
+            ui.horizontal_top(|ui| {
                 for &(item, label) in items {
                     let selected = active == Some(item);
                     let (fill, fg) = if selected {
@@ -483,6 +488,172 @@ mod tests {
         assert!(
             frames.last().unwrap().is_none(),
             "Escape closes the pick list"
+        );
+    }
+
+    /// The popup rect and the row rects of a More-style menu opened under a button at
+    /// (100, 100): two action rows, a separator, an action row and a plain item.
+    fn menu_layout() -> (egui::Rect, Vec<egui::Rect>) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let id = egui::Id::new("test.menu.layout");
+        egui::Popup::open_id(&ctx, id);
+        let rows = std::cell::RefCell::new(Vec::new());
+        for _ in 0..4 {
+            rows.borrow_mut().clear();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                let at =
+                    egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(30.0, 30.0));
+                let b = ui.put(at, egui::Button::new("m"));
+                anchored(&b, id, |ui| {
+                    let mut r = rows.borrow_mut();
+                    r.push(action(ui, Icon::Camera, "One").rect);
+                    r.push(action(ui, Icon::Camera, "Two").rect);
+                    separator(ui);
+                    r.push(action(ui, Icon::Camera, "Three").rect);
+                    r.push(item(ui, "Four").rect);
+                });
+            });
+        }
+        let area = ctx.memory(|m| m.area_rect(id)).expect("menu is open");
+        (area, rows.into_inner())
+    }
+
+    #[test]
+    fn a_segmented_section_keeps_the_menu_at_its_measured_height() {
+        // The popup keeps the height it measured on its first frame. A section that grows
+        // after that frame overflows into a scroll bar, which narrows every row below it.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let id = egui::Id::new("test.menu.segmented");
+        egui::Popup::open_id(&ctx, id);
+        let mut rows = Vec::new();
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                let at =
+                    egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(30.0, 30.0));
+                let b = ui.put(at, egui::Button::new("m"));
+                anchored(&b, id, |ui| {
+                    heading(ui, "Detect");
+                    let items = [(1, "Off"), (2, "Motion"), (3, "Objects")];
+                    let _ = segmented(ui, &items, Some(1), true);
+                    separator(ui);
+                    rows.push(action(ui, Icon::Camera, "Row").rect);
+                });
+            });
+        }
+        assert!(
+            rows.windows(2).all(|w| w[0] == w[1]),
+            "the row moved: {rows:?}"
+        );
+        let area = ctx.memory(|m| m.area_rect(id)).expect("menu is open");
+        let row = rows[rows.len() - 1];
+        assert_eq!(
+            row.width(),
+            WIDTH,
+            "no scroll bar narrows the row: {row:?} in {area:?}"
+        );
+        assert!(area.contains_rect(row), "{row:?} in {area:?}");
+    }
+
+    #[test]
+    fn menu_rows_follow_the_spacing_spec() {
+        let (area, rows) = menu_layout();
+        // 6 px menu margin plus the 1 px border on each side.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let inset = f32::from(ctx.global_style().spacing.menu_margin.left) + 1.0;
+        assert_eq!(
+            FRAME_PAD,
+            2.0 * inset,
+            "FRAME_PAD is margin and border, both sides"
+        );
+        assert_eq!(area.width(), WIDTH + FRAME_PAD, "{area:?}");
+        for r in &rows {
+            assert_eq!(
+                r.left() - area.left(),
+                inset,
+                "left padding {r:?} in {area:?}"
+            );
+            assert_eq!(
+                area.right() - r.right(),
+                inset,
+                "full width {r:?} in {area:?}"
+            );
+        }
+        for r in &rows[..3] {
+            assert_eq!(r.height(), size::MENU_ITEM_H, "action row height {r:?}");
+        }
+        assert!(
+            rows[3].height() >= size::BUTTON_H_SM,
+            "plain item {:?}",
+            rows[3]
+        );
+        for w in rows.windows(2) {
+            assert!(w[0].bottom() <= w[1].top(), "rows overlap: {w:?}");
+        }
+        // The separator: a 1 px line with 8 px above and below.
+        assert_eq!(
+            rows[2].top() - rows[1].bottom(),
+            2.0 * space::SM + 1.0,
+            "separator gap {:?} -> {:?}",
+            rows[1],
+            rows[2]
+        );
+    }
+
+    #[test]
+    fn a_hovered_action_fills_the_whole_row_and_lines_up_icon_and_label() {
+        let w = 240.0;
+        let row =
+            egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(w, size::MENU_ITEM_H));
+        let p = theme::palette();
+        let fills = |shapes: &[egui::epaint::Shape]| -> Vec<egui::Rect> {
+            flat(shapes)
+                .into_iter()
+                .filter_map(|s| match s {
+                    egui::epaint::Shape::Rect(r) if r.fill == p.bg_hover => Some(r.rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let hovered = painted_row("Device", w, true, true);
+        assert_eq!(fills(&hovered), vec![row], "hover fills the whole row");
+        assert!(
+            fills(&painted_row("Device", w, true, false)).is_empty(),
+            "no fill at rest"
+        );
+        let (label, label_h) = flat(&hovered)
+            .into_iter()
+            .find_map(|s| match s {
+                egui::epaint::Shape::Text(t) if t.galley.text() == "Device" => {
+                    Some((t.pos, t.galley.size().y))
+                }
+                _ => None,
+            })
+            .expect("label painted");
+        assert_eq!(
+            label.x,
+            row.left() + space::SM + size::MENU_ICON + space::SM,
+            "label sits 8 px after a 16 px icon 8 px in"
+        );
+        assert!(
+            (label.y + label_h / 2.0 - row.center().y).abs() <= 0.5,
+            "label centred on the row: {label:?} h {label_h}"
         );
     }
 }
