@@ -265,7 +265,7 @@ pub struct StreamInfo { pub id: StreamId, pub codec: Option<Codec>, pub width: O
 pub struct PtzCaps    { pub continuous: bool, pub presets: bool, pub absolute: bool, pub relative: bool }
 pub struct SnapshotCaps { pub device_side: bool }   // false: core encodes a decoded frame
 pub struct AudioCaps  { pub listen: bool, pub talk: bool }
-pub struct PlaybackCaps { pub sd: bool, pub cloud: bool, pub sd_card: Option<bool> } // sd_card: Some(true)/Some(false) known, None unknown (ADR-0048)
+pub struct PlaybackCaps { pub sd: bool, pub cloud: bool, pub sd_card: Option<bool> } // sd_card: Some(true)/Some(false) known, None unknown (ADR-0049)
 pub struct EventCaps  { pub kinds: Vec<EventKind> } // Motion, Person, Vehicle, Sound, Doorbell, Other(String)
 
 #[derive(Clone, Debug)]

@@ -1309,7 +1309,7 @@
           "type": "boolean"
         },
         "sdCard": {
-          "description": "Whether an SD card is known to be inserted: `true`, `false`, or absent when the bridge\nhas not read the card state (ADR-0048). `sd` stays true so older hosts keep working.",
+          "description": "Whether an SD card is known to be inserted: `true`, `false`, or absent when the bridge\nhas not read the card state (ADR-0049). `sd` stays true so older hosts keep working.",
           "type": [
             "boolean",
             "null"

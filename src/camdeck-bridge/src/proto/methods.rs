@@ -327,7 +327,7 @@ pub struct PlaybackCaps {
     #[serde(default)]
     pub cloud: bool,
     /// Whether an SD card is known to be inserted: `true`, `false`, or absent when the bridge
-    /// has not read the card state (ADR-0048). `sd` stays true so older hosts keep working.
+    /// has not read the card state (ADR-0049). `sd` stays true so older hosts keep working.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sd_card: Option<bool>,
 }

@@ -42,7 +42,7 @@ Check against the EZVIZ app on the real H8c.
 | Feature | Call | Notes |
 |---|---|---|
 | Reboot | `restartDevice { deviceId }` | |
-| Storage | `deviceSdcardStatus { deviceId }`, then `deviceStorage` only when `normal` | `empty` → absent, `abnormal` → error, `recovering` → formatting; free = total − used. `empty` also sets `playback.sdCard` false (ADR-0048) |
+| Storage | `deviceSdcardStatus { deviceId }`, then `deviceStorage` only when `normal` | `empty` → absent, `abnormal` → error, `recovering` → formatting; free = total − used. `empty` also sets `playback.sdCard` false (ADR-0049) |
 | Status LED | read `getDeviceCameraStatus { enableType: "breathingLight" }`, set `modifyBreathingLight { status: "on"/"off" }` | flag from the `BreathingLight` ability |
 | Wi-Fi | not reported by the device list | shown as unknown |
 

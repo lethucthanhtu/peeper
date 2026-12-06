@@ -1,4 +1,4 @@
-# ADR-0048: Optional `playback.sdCard` capability
+# ADR-0049: Optional `playback.sdCard` capability
 
 - Status: accepted
 - Date: 2026-12-07
