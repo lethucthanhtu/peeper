@@ -93,19 +93,22 @@
   </Package>
 
   <Fragment>
-    <!-- Everything in the stage dir ships: peeper.exe, the FFmpeg DLLs, bridges\, models\ (the
-         YOLOX-nano detection model, ADR-0025) and the notices.
-         peeper.exe gets a fixed id so the shortcuts and the launch action can point at it. -->
+    <!-- Everything in the stage dir ships: peeper.exe, peeper.mcpb, the FFmpeg DLLs, bridges\,
+         models\ (the YOLOX-nano detection model, ADR-0025) and the notices.
+         peeper.exe gets a fixed id so the shortcuts and the launch action can point at it.
+         peeper.mcpb is the Claude Desktop extension (ADR-0047); it sits next to peeper.exe and the
+         user opens it in Claude Desktop. The program that used to be here, peeper-mcp.exe, is gone:
+         the major upgrade removes it with the old product's components. -->
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Component Id="PeeperExeComponent">
         <File Id="PeeperExe" Source="!(bindpath.Stage)\peeper.exe" KeyPath="yes" />
       </Component>
-      <Component Id="PeeperMcpExeComponent">
-        <File Id="PeeperMcpExe" Source="!(bindpath.Stage)\peeper-mcp.exe" KeyPath="yes" />
+      <Component Id="PeeperMcpbComponent">
+        <File Id="PeeperMcpb" Source="!(bindpath.Stage)\peeper.mcpb" KeyPath="yes" />
       </Component>
       <Files Include="!(bindpath.Stage)\**">
         <Exclude Files="!(bindpath.Stage)\peeper.exe" />
-        <Exclude Files="!(bindpath.Stage)\peeper-mcp.exe" />
+        <Exclude Files="!(bindpath.Stage)\peeper.mcpb" />
       </Files>
     </ComponentGroup>
 
