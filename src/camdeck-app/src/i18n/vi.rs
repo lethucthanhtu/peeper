@@ -528,6 +528,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpRegenerated => {
             "Đã tạo mã mới. Mã cũ không còn dùng được; hãy cập nhật các ứng dụng AI."
         }
+        Key::McpHttpRegenerateFailed => {
+            "Windows không lưu được mã mới. Máy chủ HTTP đã tắt; mã cũ vẫn giữ nguyên."
+        }
         Key::McpHttpClaudeCode => "Claude Code: chạy lệnh này trong terminal",
         Key::McpHttpClaudeCodeJson => {
             "Claude Code: .mcp.json (hãy đặt biến môi trường PEEPER_MCP_TOKEN bằng mã bí mật trước)"

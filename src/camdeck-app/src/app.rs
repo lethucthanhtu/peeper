@@ -20,6 +20,7 @@ use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Discovery;
 
 use crate::eco;
+use crate::i18n;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon, TrayOutcome};
@@ -61,6 +62,8 @@ pub struct CamDeckApp {
     mcp_http: crate::mcp_http::HttpHost,
     /// How many token regenerations were already carried out.
     mcp_http_epoch_seen: u64,
+    /// How the last token replacement ended, until the next frame shows its toast.
+    mcp_http_regenerated: Option<bool>,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
     /// True once a tray icon is attached; without one the window never hides to the tray.
@@ -100,6 +103,7 @@ impl CamDeckApp {
             mcp: crate::mcp::Mcp::default(),
             mcp_http: crate::mcp_http::HttpHost::default(),
             mcp_http_epoch_seen: 0,
+            mcp_http_regenerated: None,
             tray: None,
             tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
@@ -156,9 +160,11 @@ impl CamDeckApp {
         self.mcp.sync();
         if self.mcp_http_epoch_seen != self.state.mcp_http_epoch {
             self.mcp_http_epoch_seen = self.state.mcp_http_epoch;
-            if self.mcp_http.regenerate().is_err() {
+            let saved = self.mcp_http.regenerate().is_ok();
+            if !saved {
                 tracing::warn!("a new MCP HTTP token could not be saved");
             }
+            self.mcp_http_regenerated = Some(saved);
         }
         let settings = &self.state.settings;
         let want = (settings.mcp_allow && settings.mcp_http && settings.mcp_http_port != 0)
@@ -425,6 +431,11 @@ impl eframe::App for CamDeckApp {
         self.handle_close_request(ctx);
         self.drain_tray(ctx);
         self.note_reshown(ctx);
+        ui::mcp_connect::sweep_revealed(ctx);
+        if let Some(saved) = self.mcp_http_regenerated.take() {
+            let (kind, key) = ui::mcp_connect::regenerate_toast(saved);
+            ui::toast::notify(ctx, kind, i18n::t(key));
+        }
         let hidden_to_tray = self.hidden_to_tray.load(Ordering::Acquire);
         if self.phase != Phase::Running {
             if hidden_to_tray {
@@ -570,6 +581,82 @@ mod tests {
         let rt = runtime(tokio, home);
         let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
         CamDeckApp::new(state, rt, None, None, None, home.to_path_buf())
+    }
+
+    struct RefusingStore(InMemorySecretStore);
+
+    impl SecretStore for RefusingStore {
+        fn get(
+            &self,
+            r: &camdeck_core::ids::CredentialRef,
+        ) -> Result<secrecy::SecretString, camdeck_core::secret::SecretError> {
+            self.0.get(r)
+        }
+
+        fn set(
+            &self,
+            _: &camdeck_core::ids::CredentialRef,
+            _: &secrecy::SecretString,
+        ) -> Result<(), camdeck_core::secret::SecretError> {
+            Err(camdeck_core::secret::SecretError::Unavailable(
+                "refused".to_owned(),
+            ))
+        }
+
+        fn delete(
+            &self,
+            r: &camdeck_core::ids::CredentialRef,
+        ) -> Result<(), camdeck_core::secret::SecretError> {
+            self.0.delete(r)
+        }
+    }
+
+    fn app_with_store(
+        tokio: &tokio::runtime::Runtime,
+        home: &Path,
+        store: Arc<dyn SecretStore>,
+    ) -> CamDeckApp {
+        let dir = DataDir::resolve(Some(home.join("data").into()), Path::new("E:\\unused"));
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.join("bridges"),
+        );
+        let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
+        let mut app = CamDeckApp::new(state, rt, None, None, None, home.to_path_buf());
+        app.start_mcp();
+        app
+    }
+
+    #[test]
+    fn a_saved_token_replacement_is_reported_as_saved() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let mut app = app_with_store(&tokio, home.path(), Arc::new(InMemorySecretStore::new()));
+        assert_eq!(app.mcp_http_regenerated, None);
+        app.state.mcp_http_epoch += 1;
+        app.sync_mcp_gates();
+        assert_eq!(app.mcp_http_regenerated, Some(true));
+        assert_eq!(app.mcp_http.generation(), 1);
+    }
+
+    #[test]
+    fn a_refused_token_replacement_is_reported_and_the_server_stays_off() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let store = Arc::new(RefusingStore(InMemorySecretStore::new()));
+        let mut app = app_with_store(&tokio, home.path(), store);
+        app.state.settings.mcp_allow = true;
+        app.state.settings.mcp_http = true;
+        app.state.settings.mcp_http_port = 49_321;
+        app.state.mcp_http_epoch += 1;
+        app.sync_mcp_gates();
+        assert_eq!(app.mcp_http_regenerated, Some(false));
+        assert_eq!(app.mcp_http.generation(), 0);
+        assert_eq!(app.mcp_http.status(), crate::mcp_http::HttpStatus::NoToken);
     }
 
     #[test]

@@ -804,6 +804,7 @@ name = "camdeck-app"
 version = "0.5.8"
 dependencies = [
  "anyhow",
+ "arboard",
  "base64 0.23.1",
  "camdeck-bridge",
  "camdeck-config",
@@ -3969,6 +3970,7 @@ version = "0.5.8"
 dependencies = [
  "anyhow",
  "bytes",
+ "camdeck-bridge",
  "camdeck-mcp-proto",
  "http",
  "http-body-util",
@@ -3981,6 +3983,7 @@ dependencies = [
  "serde_json",
  "socket2 0.6.5",
  "subtle",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tower-service",

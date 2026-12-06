@@ -534,6 +534,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpRegenerated => {
             "New token made. The old one no longer works; update your AI apps."
         }
+        Key::McpHttpRegenerateFailed => {
+            "Windows would not store the new token. The HTTP server is off; the old token is unchanged."
+        }
         Key::McpHttpClaudeCode => "Claude Code: run this in a terminal",
         Key::McpHttpClaudeCodeJson => {
             "Claude Code: .mcp.json (set the PEEPER_MCP_TOKEN environment variable to the token first)"

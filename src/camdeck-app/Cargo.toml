@@ -35,6 +35,9 @@ camdeck-lan.workspace = true
 camdeck-media.workspace = true
 camdeck-mcp-proto.workspace = true
 anyhow.workspace = true
+# Already in the tree through egui-winit (same version); the token's clipboard copy is kept out of
+# Windows' clipboard history and cleared again after a while.
+arboard = { version = "3.6", default-features = false }
 base64.workspace = true
 clap.workspace = true
 eframe.workspace = true

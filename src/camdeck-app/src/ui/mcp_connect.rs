@@ -10,15 +10,17 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
-use secrecy::ExposeSecret as _;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::json;
 
 use camdeck_core::secret::SecretStore;
 
 use super::theme::{self, space, text};
 use crate::i18n::{self, Key};
+use crate::mcp_clipboard;
 use crate::mcp_http::{self, HttpStatus};
 use crate::state::Msg;
 
@@ -117,7 +119,32 @@ fn copied_id() -> egui::Id {
 
 /// One caption, a code block and a Copy button.
 fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
-    block_as(ui, index, caption, body, || Some(body.to_owned()));
+    block_as(ui, index, caption, body, || {
+        Some(Copied::Plain(body.to_owned()))
+    });
+}
+
+/// What a Copy button puts on the clipboard.
+enum Copied {
+    /// Setup text that holds no secret.
+    Plain(String),
+    /// Text that holds the token: kept out of the clipboard history and cleared after a while.
+    Secret(SecretString),
+}
+
+/// Copies `copied`. A secret goes through [`mcp_clipboard`], which clears it again later; when
+/// the system clipboard cannot be used it falls back to egui, without the clearing.
+fn copy(ctx: &egui::Context, copied: Copied) {
+    match copied {
+        Copied::Plain(text) => ctx.copy_text(text),
+        Copied::Secret(secret) => {
+            if mcp_clipboard::put_secret(&secret) {
+                mcp_clipboard::clear_later(secret);
+            } else {
+                ctx.copy_text(secret.expose_secret().to_owned());
+            }
+        }
+    }
 }
 
 /// Like [`block`], but the Copy button copies what `copy` returns (read only on the click), so
@@ -127,7 +154,7 @@ fn block_as(
     index: usize,
     caption: &str,
     body: &str,
-    copy: impl FnOnce() -> Option<String>,
+    copied: impl FnOnce() -> Option<Copied>,
 ) {
     let p = theme::palette();
     ui.add_space(space::SM);
@@ -163,8 +190,8 @@ fn block_as(
     });
     if theme::icon_text_button(ui, theme::ButtonKind::Secondary, None, label, true, true).clicked()
     {
-        if let Some(text) = copy() {
-            ui.ctx().copy_text(text);
+        if let Some(what) = copied() {
+            copy(ui.ctx(), what);
             ui.data_mut(|d| d.insert_temp(copied_id(), index));
             // The button label changes too, but a toast reaches a screen reader and shows after
             // the pointer has left the button.
@@ -293,14 +320,83 @@ impl HttpSetup {
     }
 }
 
+/// How long a revealed token stays on screen.
+pub const REVEAL_FOR: Duration = Duration::from_secs(30);
+/// A revealed token is also hidden once the panel has not been drawn for this long: the user
+/// went to another page or closed Settings. While it is on screen the panel asks for a repaint
+/// at least every [`REVEAL_TICK`], which is well inside this.
+pub const LEFT_AFTER: Duration = Duration::from_secs(3);
+const REVEAL_TICK: Duration = Duration::from_secs(1);
+
+/// True once a token revealed at `since` has been shown long enough.
+pub fn revealed_expired(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) >= REVEAL_FOR
+}
+
+/// True when the panel was last drawn at `seen`, so long ago that the user must have left it.
+pub fn panel_left(seen: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(seen) > LEFT_AFTER
+}
+
+/// A token that is on screen: when it was revealed and when the panel last drew it.
+#[derive(Clone)]
+struct Revealed {
+    token: SecretString,
+    since: Instant,
+    seen: Instant,
+}
+
+impl Default for Revealed {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            token: SecretString::from(String::new()),
+            since: now,
+            seen: now,
+        }
+    }
+}
+
+impl Revealed {
+    fn gone(&self, now: Instant) -> bool {
+        revealed_expired(self.since, now) || panel_left(self.seen, now)
+    }
+}
+
 /// Where the revealed token is kept while it is on screen: egui's temporary memory only.
 fn revealed_id() -> egui::Id {
     egui::Id::unique("camdeck.settings.mcp.http.revealed")
 }
 
+/// Forgets a revealed token (the memory is zeroed as the value drops).
+fn hide(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove_temp::<Revealed>(revealed_id()));
+}
+
 /// Forgets a revealed token; called while the HTTP panel is not shown.
 pub fn forget_revealed(ui: &egui::Ui) {
-    ui.data_mut(|d| d.remove_temp::<String>(revealed_id()));
+    hide(ui.ctx());
+}
+
+/// The toast that answers a token replacement, shown once the Credential Manager has answered.
+pub fn regenerate_toast(saved: bool) -> (super::toast::ToastKind, Key) {
+    if saved {
+        (super::toast::ToastKind::Success, Key::McpHttpRegenerated)
+    } else {
+        (super::toast::ToastKind::Error, Key::McpHttpRegenerateFailed)
+    }
+}
+
+/// Hides a revealed token that has been on screen too long or whose page is no longer drawn.
+/// The app calls it every frame, also while Settings is closed or the window is hidden.
+pub fn sweep_revealed(ctx: &egui::Context) {
+    let now = Instant::now();
+    let revealed = ctx.data(|d| d.get_temp::<Revealed>(revealed_id()));
+    match revealed {
+        Some(revealed) if revealed.gone(now) => hide(ctx),
+        Some(_) => ctx.request_repaint_after(REVEAL_TICK),
+        None => {}
+    }
 }
 
 fn status_key(status: HttpStatus) -> Option<Key> {
@@ -374,7 +470,9 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
         &setup.claude_code(TOKEN_PLACEHOLDER),
         || {
             let token = mcp_http::stored_token(store.as_ref()).ok()?;
-            Some(setup.claude_code(token.expose_secret()))
+            Some(Copied::Secret(SecretString::from(
+                setup.claude_code(token.expose_secret()),
+            )))
         },
     );
     block(
@@ -399,8 +497,20 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
             .color(p.text_muted),
     );
     ui.add_space(space::XS);
-    let revealed: Option<String> = ui.data(|d| d.get_temp(revealed_id()));
-    let shown = revealed.clone().unwrap_or_else(|| "\u{2022}".repeat(12));
+    sweep_revealed(ui.ctx());
+    let now = Instant::now();
+    let revealed: Option<Revealed> = ui.data(|d| d.get_temp(revealed_id()));
+    if let Some(on_screen) = &revealed {
+        let mut seen = on_screen.clone();
+        seen.seen = now;
+        ui.data_mut(|d| d.insert_temp(revealed_id(), seen));
+        let left = REVEAL_FOR.saturating_sub(now.saturating_duration_since(on_screen.since));
+        ui.ctx().request_repaint_after(left.min(REVEAL_TICK));
+    }
+    let shown = revealed.as_ref().map_or_else(
+        || "\u{2022}".repeat(12),
+        |on_screen| on_screen.token.expose_secret().to_owned(),
+    );
     ui.label(
         RichText::new(shown)
             .monospace()
@@ -425,10 +535,16 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
         .clicked()
         {
             if revealed.is_some() {
-                ui.data_mut(|d| d.remove_temp::<String>(revealed_id()));
+                hide(ui.ctx());
             } else if let Ok(token) = mcp_http::stored_token(view.store.as_ref()) {
-                let text = token.expose_secret().to_owned();
-                ui.data_mut(|d| d.insert_temp(revealed_id(), text));
+                let now = Instant::now();
+                let shown = Revealed {
+                    token,
+                    since: now,
+                    seen: now,
+                };
+                ui.data_mut(|d| d.insert_temp(revealed_id(), shown));
+                ui.ctx().request_repaint_after(REVEAL_TICK);
             } else {
                 super::toast::notify(
                     ui.ctx(),
@@ -449,7 +565,7 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
         {
             match mcp_http::stored_token(view.store.as_ref()) {
                 Ok(token) => {
-                    ui.ctx().copy_text(token.expose_secret().to_owned());
+                    copy(ui.ctx(), Copied::Secret(token));
                     super::toast::notify(
                         ui.ctx(),
                         super::toast::ToastKind::Success,
@@ -473,13 +589,8 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
         )
         .clicked()
         {
-            ui.data_mut(|d| d.remove_temp::<String>(revealed_id()));
+            hide(ui.ctx());
             msgs.push(Msg::McpHttpRegenerate);
-            super::toast::notify(
-                ui.ctx(),
-                super::toast::ToastKind::Success,
-                i18n::t(Key::McpHttpRegenerated),
-            );
         }
     });
 }
@@ -489,6 +600,103 @@ mod tests {
     use super::*;
 
     const EXE: &str = r"C:\Program Files\Peeper\peeper-mcp.exe";
+
+    #[test]
+    fn a_revealed_token_expires_after_the_reveal_time() {
+        let start = Instant::now();
+        assert!(!revealed_expired(start, start));
+        assert!(!revealed_expired(
+            start,
+            start + REVEAL_FOR - Duration::from_millis(1)
+        ));
+        assert!(revealed_expired(start, start + REVEAL_FOR));
+        assert!(
+            !revealed_expired(start + REVEAL_FOR, start),
+            "a clock step back is not expiry"
+        );
+    }
+
+    #[test]
+    fn a_panel_that_stopped_drawing_counts_as_left() {
+        let seen = Instant::now();
+        assert!(!panel_left(seen, seen + LEFT_AFTER));
+        assert!(panel_left(
+            seen,
+            seen + LEFT_AFTER + Duration::from_millis(1)
+        ));
+        assert!(
+            LEFT_AFTER > REVEAL_TICK,
+            "a redraw tick must land inside the gap"
+        );
+    }
+
+    #[test]
+    fn a_revealed_token_is_gone_when_either_clock_runs_out() {
+        let start = Instant::now();
+        let shown = Revealed {
+            token: SecretString::from("pmcp_fake".to_owned()),
+            since: start,
+            seen: start,
+        };
+        assert!(!shown.gone(start + Duration::from_secs(1)));
+        assert!(shown.gone(start + LEFT_AFTER + Duration::from_secs(1)));
+        let watched = Revealed {
+            seen: start + REVEAL_FOR,
+            ..shown.clone()
+        };
+        assert!(
+            watched.gone(start + REVEAL_FOR),
+            "30 s is the cap even when watched"
+        );
+        assert!(!watched.gone(start + REVEAL_FOR - Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn sweeping_hides_a_stale_token_and_keeps_a_fresh_one() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let put = |since: Instant, seen: Instant| {
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    revealed_id(),
+                    Revealed {
+                        token: SecretString::from("pmcp_fake".to_owned()),
+                        since,
+                        seen,
+                    },
+                );
+            });
+        };
+        let held = || {
+            ctx.data(|d| d.get_temp::<Revealed>(revealed_id()))
+                .is_some()
+        };
+        put(now, now);
+        sweep_revealed(&ctx);
+        assert!(held());
+        let Some(old) = now.checked_sub(REVEAL_FOR + Duration::from_secs(1)) else {
+            return;
+        };
+        put(old, now);
+        sweep_revealed(&ctx);
+        assert!(!held(), "past the reveal time");
+        put(now, old);
+        sweep_revealed(&ctx);
+        assert!(!held(), "the page was not drawn for a while");
+    }
+
+    #[test]
+    fn the_regenerate_toast_follows_the_credential_manager_answer() {
+        use crate::ui::toast::ToastKind;
+        assert_eq!(
+            regenerate_toast(true),
+            (ToastKind::Success, Key::McpHttpRegenerated)
+        );
+        assert_eq!(
+            regenerate_toast(false),
+            (ToastKind::Error, Key::McpHttpRegenerateFailed)
+        );
+    }
 
     fn setup(home: Option<&str>) -> Setup {
         Setup::new(EXE.to_owned(), home.map(OsString::from))
