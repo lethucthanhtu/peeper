@@ -93,3 +93,7 @@ What the owner test now decides:
 - **H8c offers `PCMU` or `PCMA` `sendonly`:** the mic button appears and LAN talk works without the cloud. Cloud talk is then only needed away from home, which makes it a lower priority. The core audio capture/encode and UI rows of the estimate are done, so the remaining cloud work is about 7.5–12 engineer-days (protocol RE, helper, bridge pipe, hardware test), or 3–5 weeks in calendar time.
 - **H8c answers 551, offers no `sendonly` track, or offers only AAC/G.726:** LAN talk is not possible on this camera without a new encoder (AAC was rejected in ADR-0017). Cloud talk (VTDU/TTS through `ezviz-cas`, about 3–5 weeks) becomes the only path for the H8c. Its audio capture, G.711 encoder and push-to-talk UI can reuse the v3.1 code; the cloud work adds a new sender behind the same `TalkState`.
 - The probe result does not tell us which cloud transport Studio uses (open question 3). That still needs a separate capture.
+
+## Follow-up: 2026-12 findings
+
+The owner's LAN cameras do offer a PCMU/8000 sendonly backchannel, but LAN talk fails because retina rejects the camera's empty RTP-Info: header in the PLAY reply. See docs/research/device-bugs-2026-12.md (item 3). The Studio cloud talk protocol (TTS relay, framing, codec ids) is in docs/recon/ezviz-talk-tts.md.
