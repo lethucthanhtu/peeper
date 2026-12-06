@@ -25,7 +25,7 @@ use super::picture_crypto;
 use super::region;
 use super::wire::{
     LoginPayload, PagelistPayload, RefreshPayload, UnifiedMsgPayload, cloud_message,
-    describe_shape, key_names, meta_code, supports_ptz, usable_ip,
+    cloud_msg_detail, describe_shape, key_names, meta_code, supports_ptz, usable_ip,
 };
 use super::{
     AlarmPicture, ApiError, BoxFut, CaptchaImage, CloudAlarm, CloudApi, CloudArea, CloudDevice,
@@ -1150,7 +1150,17 @@ impl CloudApi for HttpApi {
         enabled: bool,
         target: Option<&'a IotFeatureTarget>,
     ) -> BoxFut<'a, Result<(), ApiError>> {
-        Box::pin(self.set_image_flip_iot_impl(s, serial, enabled, target))
+        Box::pin(self.set_image_flip_iot_impl(s, serial, enabled, target, None))
+    }
+    fn set_image_flip_iot_styled<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+        target: Option<&'a IotFeatureTarget>,
+        style: Option<&'a str>,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(self.set_image_flip_iot_impl(s, serial, enabled, target, style))
     }
     fn switch_defence_mode<'a>(
         &'a self,
@@ -1222,6 +1232,7 @@ fn log_refusal(what: &str, status: Option<StatusCode>, body: &Value, err: &ApiEr
             "httpStatus": status.map(|s| s.as_u16()),
             "code": meta_code(body),
             "message": cloud_message(body),
+            "msgDetail": cloud_msg_detail(body),
             "shape": describe_shape(body),
             "error": err.to_string(),
         }),

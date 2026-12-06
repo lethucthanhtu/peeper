@@ -536,6 +536,8 @@ struct State {
     image_flip_iot: HashMap<String, bool>,
     /// Vendor code every control call fails with, when set.
     fail_controls: Option<String>,
+    fail_image_flip_iot: Option<String>,
+    image_flip_styles: Vec<Option<String>>,
     /// Vendor code the next `optionals()` call fails with (consumed once), when set.
     fail_optionals_once: Option<String>,
     /// How many more `alarms()` pages are served before the cloud throttles
@@ -641,6 +643,8 @@ impl FakeApi {
                 smart_fill_light,
                 image_flip_iot,
                 fail_controls: None,
+                fail_image_flip_iot: None,
+                image_flip_styles: Vec::new(),
                 fail_optionals_once: None,
                 alarm_budget: None,
                 ptz_points: Vec::new(),
@@ -686,6 +690,17 @@ impl FakeApi {
     /// vendor code.
     pub fn fail_controls(&self, code: &str) {
         self.st().fail_controls = Some(code.to_string());
+    }
+
+    /// Makes every later IoT image flip write fail with this vendor code, while the legacy
+    /// `flip` keeps working (the real H8c answers the IoT write with `400`).
+    pub fn fail_image_flip_iot(&self, code: &str) {
+        self.st().fail_image_flip_iot = Some(code.to_string());
+    }
+
+    /// The `imageFlipStyle` of every styled IoT image flip write so far, in order.
+    pub fn image_flip_styles(&self) -> Vec<Option<String>> {
+        self.st().image_flip_styles.clone()
     }
 
     /// Makes the next `optionals()` call fail once with this vendor code (simulating a
@@ -1356,6 +1371,7 @@ impl CloudApi for FakeApi {
                     .image_flip_iot
                     .get(serial)
                     .map(|_| d.image_flip_iot_target.clone().unwrap_or_default()),
+                image_flip_style: None,
                 switches: Self::switches_of(&st, d),
             })
         })
@@ -1455,9 +1471,24 @@ impl CloudApi for FakeApi {
                 target: target.cloned().unwrap_or_default(),
             });
             self.control(&st, s, serial, |d| d.image_flip_iot.is_some())?;
+            if let Some(code) = &st.fail_image_flip_iot {
+                return Err(ApiError::Vendor { code: code.clone() });
+            }
             st.image_flip_iot.insert(serial.to_string(), enabled);
             Ok(())
         })
+    }
+
+    fn set_image_flip_iot_styled<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+        target: Option<&'a IotFeatureTarget>,
+        style: Option<&'a str>,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        self.st().image_flip_styles.push(style.map(str::to_string));
+        self.set_image_flip_iot(s, serial, enabled, target)
     }
 }
 

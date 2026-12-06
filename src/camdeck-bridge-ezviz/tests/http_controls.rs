@@ -372,7 +372,9 @@ async fn iot_feature_smart_fill_light_and_image_flip_send_json_and_map_errors() 
             "/v3/iot-feature/feature/FAKE0001/Video/1/VideoAdjustment/ImageFlip",
         ))
         .and(header("sessionId", SESSION_ID))
-        .and(body_json(json!({ "value": { "enabled": true } })))
+        .and(body_json(
+            json!({ "value": { "enabled": true, "imageFlipStyle": "CENTER" } }),
+        ))
         .respond_with(reply(meta(200)))
         .expect(1)
         .mount(&server)
@@ -1260,7 +1262,9 @@ async fn iot_image_flip_uses_discovered_resource_identifier() {
             "/v3/iot-feature/feature/FAKE0001/Video_1/1/VideoAdjustment/ImageFlip",
         ))
         .and(header("sessionId", SESSION_ID))
-        .and(body_json(json!({ "value": { "enabled": false } })))
+        .and(body_json(
+            json!({ "value": { "enabled": false, "imageFlipStyle": "CENTER" } }),
+        ))
         .respond_with(reply(meta(200)))
         .expect(1)
         .mount(&server)
@@ -1284,7 +1288,9 @@ async fn iot_image_flip_uses_discovered_resource_identifier() {
             "/v3/iot-feature/feature/FAKE0001/Video_1/2/VideoAdjustment/ImageFlip",
         ))
         .and(header("sessionId", SESSION_ID))
-        .and(body_json(json!({ "value": { "enabled": true } })))
+        .and(body_json(
+            json!({ "value": { "enabled": true, "imageFlipStyle": "CENTER" } }),
+        ))
         .respond_with(reply(meta(200)))
         .expect(1)
         .mount(&server)
@@ -1297,6 +1303,92 @@ async fn iot_image_flip_uses_discovered_resource_identifier() {
         .await
         .unwrap();
     server.verify().await;
+}
+
+fn feature_info_with_flip(flip: Value) -> Value {
+    json!({
+        "meta": {"code": 200},
+        "page": {"hasNext": false},
+        "FEATURE_INFO": {
+            "FAKE0001": {
+                "1": {
+                    "Video": {
+                        "VideoAdjustment": {
+                            "ImageFlip": flip
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn optionals_reads_the_image_flip_style_and_drops_unknown_values() {
+    for (raw, want) in [
+        (json!("LEFTRIGHT"), Some("LEFTRIGHT")),
+        (json!("UPDOWN"), Some("UPDOWN")),
+        (json!("AUTO"), Some("AUTO")),
+        (json!(""), None),
+        (json!("SIDEWAYS"), None),
+        (json!(7), None),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(PAGELIST))
+            .respond_with(reply(feature_info_with_flip(
+                json!({ "enabled": true, "imageFlipStyle": raw }),
+            )))
+            .mount(&server)
+            .await;
+        let opt = api(&server)
+            .optionals(&session(), "FAKE0001")
+            .await
+            .unwrap();
+        assert_eq!(opt.image_flip_iot, Some(true));
+        assert_eq!(opt.image_flip_style.as_deref(), want, "raw {raw}");
+    }
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(PAGELIST))
+        .respond_with(reply(feature_info_with_flip(json!({ "enabled": true }))))
+        .mount(&server)
+        .await;
+    let opt = api(&server)
+        .optionals(&session(), "FAKE0001")
+        .await
+        .unwrap();
+    assert_eq!(opt.image_flip_style, None);
+}
+
+#[tokio::test]
+async fn styled_iot_flip_sends_the_read_back_style_and_sanitises_junk() {
+    let route = "/v3/iot-feature/feature/FAKE0001/Video/1/VideoAdjustment/ImageFlip";
+    for (style, sent) in [
+        (Some("LEFTRIGHT"), "LEFTRIGHT"),
+        (Some("UPDOWN"), "UPDOWN"),
+        (Some("AUTO"), "AUTO"),
+        (Some("CENTER"), "CENTER"),
+        (Some("bogus\"}"), "CENTER"),
+        (None, "CENTER"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(route))
+            .and(header("sessionId", SESSION_ID))
+            .and(body_json(
+                json!({ "value": { "enabled": true, "imageFlipStyle": sent } }),
+            ))
+            .respond_with(reply(meta(200)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        api(&server)
+            .set_image_flip_iot_styled(&session(), "FAKE0001", true, None, style)
+            .await
+            .unwrap();
+        server.verify().await;
+    }
 }
 
 #[tokio::test]

@@ -33,6 +33,10 @@ use crate::api::{
 use crate::errors::rpc_err;
 use crate::session::Accounts;
 
+/// The vendor code the IoT write answers with when it refuses the parameters
+/// ("Incorrect request parameter."), seen on a real H8c in 0.5.11.
+const IOT_REFUSED: &str = "400";
+
 /// Default siren auto-stop window (EZVIZ H8c manual alarm duration is ~60 s).
 pub const SIREN_AUTO_STOP: Duration = Duration::from_secs(60);
 
@@ -455,35 +459,48 @@ impl Controls {
                 {
                     let target = iot_target.or(cached_target);
                     let call_target = target.clone();
-                    self.call(accounts, serial, move |api, s, serial| {
-                        let call_target = call_target.clone();
-                        Box::pin(async move {
-                            api.set_image_flip_iot(&s, &serial, on, call_target.as_ref())
+                    let style = opt.as_ref().and_then(|o| o.image_flip_style.clone());
+                    let written = accounts
+                        .on_camera(serial, move |api, s, serial| {
+                            let call_target = call_target.clone();
+                            let style = style.clone();
+                            Box::pin(async move {
+                                api.set_image_flip_iot_styled(
+                                    &s,
+                                    &serial,
+                                    on,
+                                    call_target.as_ref(),
+                                    style.as_deref(),
+                                )
                                 .await
+                            })
                         })
-                    })
-                    .await?;
-                    self.record_iot_flip(serial, on, target);
-                    Ok(switch_result(key, on))
+                        .await;
+                    match written {
+                        Ok(()) => {
+                            crate::log::log(
+                                "info",
+                                "image flip written",
+                                json!({ "path": "iot", "on": on }),
+                            );
+                            self.record_iot_flip(serial, on, target);
+                            Ok(switch_result(key, on))
+                        }
+                        Err(ApiError::Vendor { code }) if code == IOT_REFUSED => {
+                            crate::log::log(
+                                "warn",
+                                "image flip iot refused, trying legacy",
+                                json!({ "code": code, "on": on }),
+                            );
+                            self.set_flip_legacy(accounts, serial, key, on).await
+                        }
+                        Err(err) => Err(rpc_err(&err)),
+                    }
                 } else {
                     if opt.is_some() {
                         self.clear_iot_flip(serial);
                     }
-                    // Legacy CENTER/mirror is a stateless 180° toggle with no read-back: skip
-                    // repeated identical writes once latched so a duplicate set(true) does not
-                    // un-flip the camera while reporting on.
-                    if self.latched(serial).flipped != Some(on) {
-                        self.call(accounts, serial, |api, s, serial| {
-                            Box::pin(async move { api.flip(&s, &serial).await })
-                        })
-                        .await?;
-                        self.lock().entry(serial.to_string()).or_default().flipped = Some(on);
-                    }
-                    Ok(SettingResult {
-                        key,
-                        value: SettingValue::Switch(on),
-                        unverified: true,
-                    })
+                    self.set_flip_legacy(accounts, serial, key, on).await
                 }
             }
             (SettingKey::DetectionArea, SettingValue::Area(want)) => {
@@ -687,6 +704,35 @@ impl Controls {
             Box::pin(async move { api.set_motion_area(&s, &serial, &area).await })
         })
         .await
+    }
+
+    /// Legacy `CENTER/mirror` is a stateless 180° toggle with no read-back: skip repeated
+    /// identical writes once latched so a duplicate set(true) does not un-flip the camera
+    /// while reporting on. The reply is `unverified` and the IoT state is left alone.
+    async fn set_flip_legacy(
+        &self,
+        accounts: &Accounts,
+        serial: &str,
+        key: SettingKey,
+        on: bool,
+    ) -> Result<SettingResult, RpcError> {
+        if self.latched(serial).flipped != Some(on) {
+            self.call(accounts, serial, |api, s, serial| {
+                Box::pin(async move { api.flip(&s, &serial).await })
+            })
+            .await?;
+            self.lock().entry(serial.to_string()).or_default().flipped = Some(on);
+            crate::log::log(
+                "info",
+                "image flip written",
+                json!({ "path": "legacy", "on": on }),
+            );
+        }
+        Ok(SettingResult {
+            key,
+            value: SettingValue::Switch(on),
+            unverified: true,
+        })
     }
 
     async fn call<F>(&self, accounts: &Accounts, serial: &str, op: F) -> Result<(), RpcError>

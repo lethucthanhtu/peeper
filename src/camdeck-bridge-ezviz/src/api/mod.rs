@@ -308,6 +308,9 @@ pub struct CloudOptionals {
     pub image_flip_iot: Option<bool>,
     /// Discovered `(resource_id, local_index)` for IoT `ImageFlip` when present in `FEATURE_INFO`.
     pub image_flip_iot_target: Option<IotFeatureTarget>,
+    /// `FEATURE_INFO.*.Video*.VideoAdjustment.ImageFlip.imageFlipStyle` when it is one of
+    /// `LEFTRIGHT`, `UPDOWN`, `CENTER`, `AUTO`; `None` when absent, empty or unknown.
+    pub image_flip_style: Option<String>,
     /// Switch rows from the same pagelist call.
     pub switches: Vec<CloudSwitch>,
 }
@@ -706,6 +709,19 @@ pub trait CloudApi: Send + Sync + 'static {
     ) -> BoxFut<'a, Result<(), ApiError>> {
         let _ = (s, serial, enabled, target);
         Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Like [`CloudApi::set_image_flip_iot`], also sending the `imageFlipStyle` the IoT schema
+    /// requires next to `enabled`. `None` sends `CENTER`. Defaults to ignoring the style.
+    fn set_image_flip_iot_styled<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        enabled: bool,
+        target: Option<&'a IotFeatureTarget>,
+        style: Option<&'a str>,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = style;
+        self.set_image_flip_iot(s, serial, enabled, target)
     }
     /// Switches the defence mode for a device group: 0=off, 1=away, 2=home/sleep.
     fn switch_defence_mode<'a>(

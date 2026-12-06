@@ -49,6 +49,20 @@ pub(crate) fn cloud_message(body: &Value) -> Option<String> {
         .or_else(|| body.get("msg"))
         .or_else(|| body.get("error"))
         .and_then(Value::as_str)?;
+    clean_cloud_text(raw)
+}
+
+/// The extra reason some refusals carry in `meta.moreInfo.msgDetail` (for example which
+/// parameter was wrong), cleaned exactly like [`cloud_message`]. Nothing else in
+/// `moreInfo` is read.
+pub(crate) fn cloud_msg_detail(body: &Value) -> Option<String> {
+    let raw = body
+        .pointer("/meta/moreInfo/msgDetail")
+        .and_then(Value::as_str)?;
+    clean_cloud_text(raw)
+}
+
+fn clean_cloud_text(raw: &str) -> Option<String> {
     let printable: String = raw
         .chars()
         .map(|c| if c.is_ascii_graphic() { c } else { ' ' })
@@ -1210,6 +1224,19 @@ mod tests {
             cloud_message(&json!({"msg": "a\nb\u{7}c"})).as_deref(),
             Some("a b c")
         );
+    }
+
+    #[test]
+    fn cloud_msg_detail_reads_more_info_and_hides_ids() {
+        let body = json!({"meta": {"code": 400, "message": "Incorrect request parameter.",
+            "moreInfo": {"msgDetail": "field imageFlipStyle of FAKE00012345 a@b.c invalid"}}});
+        assert_eq!(
+            cloud_msg_detail(&body).as_deref(),
+            Some("field imageFlipStyle of # # invalid")
+        );
+        assert!(cloud_msg_detail(&json!({"meta": {"code": 400}})).is_none());
+        assert!(cloud_msg_detail(&json!({"meta": {"moreInfo": {"msgDetail": 5}}})).is_none());
+        assert!(cloud_msg_detail(&json!({"meta": {"moreInfo": {"msgDetail": " "}}})).is_none());
     }
 
     #[test]

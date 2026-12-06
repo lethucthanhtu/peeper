@@ -1206,6 +1206,96 @@ async fn iot_image_flip_does_not_fall_back_on_pagelist_error() {
     );
 }
 
+fn iot_flip_fixture(legacy_flip: bool) -> FakeFixture {
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    devices[0].image_flip = legacy_flip;
+    devices[0].image_flip_iot = Some(false);
+    devices[0].image_flip_iot_target = Some(IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "1".into(),
+    });
+    fixture.devices = Some(devices);
+    fixture
+}
+
+fn flip_calls(api: &FakeApi) -> (usize, usize) {
+    let calls = api.calls();
+    (
+        calls
+            .iter()
+            .filter(|call| matches!(call, FakeCall::SetImageFlipIot { .. }))
+            .count(),
+        calls
+            .iter()
+            .filter(|call| matches!(call, FakeCall::Flip { .. }))
+            .count(),
+    )
+}
+
+#[tokio::test]
+async fn iot_image_flip_refused_with_400_falls_back_to_legacy_once() {
+    let api = Arc::new(FakeApi::from_fixture(iot_flip_fixture(true)));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    api.fail_image_flip_iot("400");
+
+    let set = json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true});
+    let res = c.call(m::SETTINGS_SET, set.clone()).await.unwrap();
+    assert_eq!(res["value"], true);
+    assert_eq!(res["unverified"], true, "{res}");
+    assert_eq!(flip_calls(&api), (1, 1), "{:?}", api.calls());
+    assert_eq!(api.image_flip_styles().len(), 1);
+
+    let again = c.call(m::SETTINGS_SET, set).await.unwrap();
+    assert_eq!(again["value"], true);
+    assert_eq!(
+        flip_calls(&api).1,
+        1,
+        "an identical set must not toggle the legacy mirror again: {:?}",
+        api.calls()
+    );
+}
+
+#[tokio::test]
+async fn iot_image_flip_refused_and_legacy_failing_returns_the_error_without_looping() {
+    let api = Arc::new(FakeApi::from_fixture(iot_flip_fixture(false)));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    api.fail_image_flip_iot("400");
+
+    let err = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_ne!(err.0, 0);
+    assert_eq!(flip_calls(&api), (1, 1), "{:?}", api.calls());
+}
+
+#[tokio::test]
+async fn iot_image_flip_other_vendor_errors_do_not_fall_back() {
+    let api = Arc::new(FakeApi::from_fixture(iot_flip_fixture(true)));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    api.fail_image_flip_iot("2003");
+
+    let err = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_ne!(err.0, 0);
+    assert_eq!(flip_calls(&api), (1, 0), "{:?}", api.calls());
+}
+
 #[tokio::test]
 async fn unsupported_device_hides_and_refuses_image_flip() {
     let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));

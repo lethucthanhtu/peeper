@@ -64,6 +64,11 @@ fn feature_info_log_level(seen: &mut VecDeque<String>, fingerprint: String) -> &
     "info"
 }
 
+/// The `imageFlipStyle` values the IoT `VideoAdjustment.ImageFlip` schema accepts.
+const IMAGE_FLIP_STYLES: [&str; 4] = ["LEFTRIGHT", "UPDOWN", "CENTER", "AUTO"];
+/// Sent when the camera reports no usable style: a 180 degree flip, what the legacy path does.
+const DEFAULT_IMAGE_FLIP_STYLE: &str = "CENTER";
+
 /// Parses `STATUS.optionals`, `FEATURE_INFO` and `SWITCH` rows for one camera.
 pub(super) fn parse_optionals(
     status: Option<&Value>,
@@ -117,24 +122,30 @@ pub(super) fn parse_optionals(
             })
             .map(|p| p.get("enabled").and_then(value_as_bool).unwrap_or(false))
     });
-    let (image_flip_iot, image_flip_iot_target) = video_entries
+    let (image_flip_iot, image_flip_iot_target, image_flip_style) = video_entries
         .iter()
         .find_map(|(resource_id, local_index, v)| {
-            let enabled = v
+            let flip = v
                 .get("VideoAdjustment")
                 .and_then(decode_json_object)
-                .and_then(|m| m.get("ImageFlip").and_then(decode_json_object))
-                .and_then(|p| p.get("enabled").and_then(value_as_bool))?;
+                .and_then(|m| m.get("ImageFlip").and_then(decode_json_object))?;
+            let enabled = flip.get("enabled").and_then(value_as_bool)?;
+            let style = flip
+                .get("imageFlipStyle")
+                .and_then(Value::as_str)
+                .filter(|s| IMAGE_FLIP_STYLES.contains(s))
+                .map(str::to_string);
             Some((
                 enabled,
                 IotFeatureTarget {
                     resource_id: resource_id.clone(),
                     local_index: local_index.clone(),
                 },
+                style,
             ))
         })
-        .map_or((None, None), |(enabled, target)| {
-            (Some(enabled), Some(target))
+        .map_or((None, None, None), |(enabled, target, style)| {
+            (Some(enabled), Some(target), style)
         });
 
     if let Some(fi) = feature_info {
@@ -145,6 +156,7 @@ pub(super) fn parse_optionals(
             "hasImageFlip": image_flip_iot.is_some(),
             "imageFlipResource": image_flip_iot_target.as_ref().map(|t| t.resource_id.as_str()),
             "imageFlipLocalIndex": image_flip_iot_target.as_ref().map(|t| t.local_index.as_str()),
+            "imageFlipStyle": image_flip_style.as_deref(),
         });
         let level = feature_info_log_level(&mut lock(&FEATURE_INFO_SEEN), fields.to_string());
         crate::log::log(level, "feature info parsed", fields);
@@ -157,6 +169,7 @@ pub(super) fn parse_optionals(
         smart_fill_light,
         image_flip_iot,
         image_flip_iot_target,
+        image_flip_style,
         switches: switches.map(to_switches).unwrap_or_default(),
     }
 }
@@ -539,12 +552,16 @@ impl HttpApi {
     }
 
     /// `PUT /v3/iot-feature/feature/{SERIAL}/{resource_id}/{local_index}/VideoAdjustment/ImageFlip`.
+    ///
+    /// The schema (`VideoAdjustment.ImageFlip`, access `rw`) takes `enabled` and an
+    /// `imageFlipStyle` enum; `style` is the one read back, `None` sends `CENTER`.
     pub(super) async fn set_image_flip_iot_impl(
         &self,
         session: &Session,
         serial: &str,
         enabled: bool,
         target: Option<&IotFeatureTarget>,
+        style: Option<&str>,
     ) -> Result<(), ApiError> {
         check_serial(serial)?;
         let default_target = IotFeatureTarget::default();
@@ -552,6 +569,9 @@ impl HttpApi {
         if !valid_iot_segment(&target.resource_id) || !valid_iot_segment(&target.local_index) {
             return Err(ApiError::Protocol("invalid IoT feature target".into()));
         }
+        let style = style
+            .filter(|s| IMAGE_FLIP_STYLES.contains(s))
+            .unwrap_or(DEFAULT_IMAGE_FLIP_STYLE);
         let host = Self::session_host(session)?;
         let upper = serial.to_ascii_uppercase();
         let path = format!(
@@ -566,7 +586,7 @@ impl HttpApi {
                 &session.feature_code,
                 Some(&session.session_id),
             )?
-            .json(&json!({ "value": { "enabled": enabled } }));
+            .json(&json!({ "value": { "enabled": enabled, "imageFlipStyle": style } }));
         device_call(
             self.read_reply(rb, "image flip iot")
                 .await
