@@ -232,6 +232,71 @@ fn the_title_bar_has_no_search_field() {
     );
 }
 
+/// Applies the messages the frames returned to the state, as the app does between frames.
+fn apply_msgs(harness: &mut Harness<'_, WindowHs>) {
+    let hs = harness.state_mut();
+    for msg in std::mem::take(&mut hs.msgs) {
+        let _ = update(&mut hs.state, msg);
+    }
+}
+
+#[test]
+fn add_camera_is_the_one_entry_point_and_holds_the_import() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // No separate Import button anywhere: not in the camera list, not on the empty grid.
+    let imports: Vec<String> = harness
+        .query_all_by_role(Role::Button)
+        .filter_map(|n| n.accesskit_node().label())
+        .filter(|l| l.starts_with("Import"))
+        .collect();
+    assert!(imports.is_empty(), "no Import button of its own: {imports:?}");
+
+    // Add camera opens the one flow...
+    harness
+        .query_all_by_role_and_label(Role::Button, i18n::add_camera())
+        .next()
+        .expect("an Add camera button")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenAddCamera)),
+        "{:?}",
+        harness.state().msgs
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+
+    // ...whose first step keeps the import of an EZVIZ Studio profile as one of its methods.
+    let import = i18n::t(Key::AddCamMethodImport);
+    assert_eq!(import, "Import from EZVIZ Studio");
+    harness
+        .get_by_role_and_label(Role::RadioButton, import)
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AddCamContinue))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenImport)),
+        "Continue on the import method opens the importer: {:?}",
+        harness.state().msgs
+    );
+}
+
 struct EditableAreaTiles;
 
 impl TileSource for EditableAreaTiles {

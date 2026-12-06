@@ -99,7 +99,6 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Common actions & shell chrome
         Key::AddCamera => "Add camera",
-        Key::ImportCameras => "Import",
         Key::AccountsAndBridges => "Accounts & bridges",
         Key::Settings => "Settings",
         Key::Cameras => "Cameras",
@@ -1053,7 +1052,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamMethodManualDesc => "Type the IP address or RTSP URL.",
         Key::AddCamMethodBridge => "Through a vendor bridge",
         Key::AddCamMethodBridgeDesc => "EZVIZ, Imou and cloud-only cameras.",
-        Key::AddCamMethodImport => "Import from file",
+        Key::AddCamMethodImport => "Import from EZVIZ Studio",
         Key::AddCamMethodImportDesc => "From an EZVIZ Studio profile on this computer.",
         Key::AddCamRecommended => "Recommended",
         Key::AddCamFoundCount => "Found {n} cameras",

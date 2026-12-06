@@ -179,7 +179,6 @@ define_keys! {
 
     // Common actions & shell chrome
     AddCamera,
-    ImportCameras,
     AccountsAndBridges,
     Settings,
     Cameras,
@@ -1595,10 +1594,6 @@ pub fn assign_camera() -> &'static str {
 
 pub fn add_camera() -> &'static str {
     t(Key::AddCamera)
-}
-
-pub fn import_cameras() -> &'static str {
-    t(Key::ImportCameras)
 }
 
 pub fn import_dialog_title() -> &'static str {

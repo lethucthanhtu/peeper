@@ -1062,16 +1062,6 @@ fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg
                 {
                     msgs.push(Msg::OpenAddCamera);
                 }
-                if theme::add_button(
-                    ui,
-                    theme::ButtonKind::Secondary,
-                    i18n::import_cameras(),
-                    true,
-                )
-                .clicked()
-                {
-                    msgs.push(Msg::OpenImport);
-                }
                 if theme::add_button(ui, theme::ButtonKind::Secondary, sign_in, true).clicked() {
                     msgs.push(Msg::OpenBridges);
                 }

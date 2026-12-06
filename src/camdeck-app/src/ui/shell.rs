@@ -520,9 +520,6 @@ pub fn list(
         });
 
     ui.add_space(space::SM);
-    if side_action(ui, Icon::Import, i18n::import_cameras()).clicked() {
-        msgs.push(Msg::OpenImport);
-    }
     if side_action(ui, Icon::Link, i18n::accounts_and_bridges()).clicked() {
         msgs.push(Msg::OpenBridges);
     }
@@ -1630,8 +1627,8 @@ pub(crate) mod tests {
         let stops = d.tab_walk(&mut run, 12);
         assert_eq!(
             stops.len(),
-            6,
-            "search, two rows, import, bridges, add camera"
+            5,
+            "search, two rows, bridges, add camera (Import lives inside Add camera)"
         );
         assert!(
             stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
@@ -1656,7 +1653,7 @@ pub(crate) mod tests {
         let add = *stops.last().expect("stops");
         assert_eq!(add.width(), stops[0].width(), "as wide as the search");
         assert!(add.bottom() <= list_rect().bottom(), "inside the list");
-        let msgs = enter_on(6, &mut run, &got);
+        let msgs = enter_on(5, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
     }
 
@@ -1881,7 +1878,7 @@ pub(crate) mod tests {
             d.settle(&mut run);
             assert_eq!(
                 d.tab_walk(&mut run, 12).len(),
-                1 + rows + 3,
+                1 + rows + 2,
                 "query {query:?}"
             );
         }
