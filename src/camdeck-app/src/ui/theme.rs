@@ -662,8 +662,8 @@ pub mod color {
     pub const SCRIM: Color32 = DARK.scrim;
     pub const SCRIM_SOFT: Color32 = DARK.scrim_soft;
     /// The dark halo under a tile's name, so it reads on any picture without a strip behind it
-    /// (black at 63 %).
-    pub const TEXT_HALO: Color32 = Color32::from_black_alpha(160);
+    /// (black at 78 %).
+    pub const TEXT_HALO: Color32 = Color32::from_black_alpha(200);
     pub const PAD_STROKE: Color32 = DARK.pad_stroke;
     pub const PAD_DOT: Color32 = DARK.pad_dot;
     pub const BADGE_LAN_BG: Color32 = DARK.badge_lan_bg;

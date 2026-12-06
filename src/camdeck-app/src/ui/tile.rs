@@ -995,12 +995,17 @@ fn theme_font(size: f32) -> egui::FontId {
     super::theme::font(size)
 }
 
-/// Where the name's halo copies sit, relative to the name: a 1 px dark outline.
-pub const NAME_HALO: [egui::Vec2; 4] = [
+/// Where the name's halo copies sit, relative to the name: a 1 px dark outline on all four sides
+/// and the four diagonals, so thin strokes stay closed on a bright picture.
+pub const NAME_HALO: [egui::Vec2; 8] = [
     egui::vec2(0.0, 1.0),
     egui::vec2(1.0, 0.0),
     egui::vec2(-1.0, 0.0),
     egui::vec2(0.0, -1.0),
+    egui::vec2(1.0, 1.0),
+    egui::vec2(1.0, -1.0),
+    egui::vec2(-1.0, 1.0),
+    egui::vec2(-1.0, -1.0),
 ];
 
 /// The hover fade over the top of the picture, under the action bar: `scrim` at the tile's top
@@ -2073,6 +2078,16 @@ mod tests {
             .filter(|t| t.override_text_color == Some(color::TEXT_HALO))
             .collect();
         assert_eq!(halo.len(), NAME_HALO.len(), "one halo copy per offset");
+        assert_eq!(NAME_HALO.len(), 8, "four sides and four diagonals");
+        for d in [
+            egui::vec2(1.0, 1.0),
+            egui::vec2(1.0, -1.0),
+            egui::vec2(-1.0, 1.0),
+            egui::vec2(-1.0, -1.0),
+        ] {
+            assert!(NAME_HALO.contains(&d), "diagonal {d:?}");
+        }
+        assert!(color::TEXT_HALO.a() >= 200, "halo dark enough");
         let name = names
             .iter()
             .find(|t| t.override_text_color.is_none())
