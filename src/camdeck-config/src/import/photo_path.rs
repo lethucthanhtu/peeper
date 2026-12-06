@@ -5,7 +5,7 @@
 //! CamDeck snapshot dir (CamDeck never writes to C:). Doubled separators (Studio can write the
 //! value escaped) are collapsed to one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::ini::Ini;
 
@@ -13,7 +13,7 @@ pub fn parse_photo_path(ini: &[u8]) -> Option<PathBuf> {
     let ini = Ini::from_bytes(ini).ok()?;
     ini.get("Path", "PhotoPath")
         .filter(|v| !v.is_empty())
-        .map(|v| crate::paths::collapse_separators(&PathBuf::from(v)))
+        .map(|v| crate::paths::collapse_separators(Path::new(v)))
 }
 
 #[cfg(test)]
