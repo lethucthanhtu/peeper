@@ -414,6 +414,55 @@ async fn guessing_the_token_gets_slower_after_ten_failures() {
 }
 
 #[tokio::test]
+async fn failures_never_delay_a_request_with_the_good_token() {
+    let server = start().await;
+    let mut bad = Post::good(server.port);
+    bad.token = Some(WRONG);
+    let bad = bad.text();
+    for _ in 0..9 {
+        assert_eq!(send(server.port, &bad).await.0, 401);
+    }
+    let waiting: Vec<_> = (0..6)
+        .map(|_| {
+            let (port, bad) = (server.port, bad.clone());
+            tokio::spawn(async move { send(port, &bad).await.0 })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = std::time::Instant::now();
+    let (status, text) = send(server.port, &Post::good(server.port).text()).await;
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "a good token waited {:?}",
+        started.elapsed()
+    );
+    for task in waiting {
+        assert_eq!(task.await.unwrap(), 401);
+    }
+}
+
+#[tokio::test]
+async fn get_and_delete_without_a_token_are_unauthorized_not_method_errors() {
+    let server = start().await;
+    for method in ["GET", "DELETE"] {
+        let mut post = Post::good(server.port);
+        post.method = method;
+        post.token = None;
+        post.body = "";
+        let (status, text) = send(server.port, &post.text()).await;
+        assert_eq!(status, 401, "{method}: {text}");
+        assert!(
+            text.to_ascii_lowercase()
+                .contains("www-authenticate: bearer"),
+            "{method}: {text}"
+        );
+        post.token = Some(WRONG);
+        assert_eq!(send(server.port, &post.text()).await.0, 401, "{method}");
+    }
+}
+
+#[tokio::test]
 async fn the_server_refuses_a_non_loopback_listener_and_a_short_token() {
     let any = TcpListener::bind("0.0.0.0:0").await.unwrap();
     let link = Arc::new(Link::new(fake_peeper(true, false), "test"));

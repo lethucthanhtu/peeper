@@ -37,9 +37,15 @@ enum Mode {
     Http { port: u16, pipe: Option<String> },
 }
 
-const USAGE: &str = "usage: peeper-mcp [--http --port <n> [--pipe <name>]]";
+const USAGE: &str = "usage: peeper-mcp [--stdio] [--http --port <n> [--pipe <name>]]";
 
+/// Peeper starts this program through the bridge host, whose command line always begins with
+/// `--stdio`; a leading `--stdio` is accepted and ignored in every mode.
 fn parse_args(args: &[String]) -> Result<Mode, String> {
+    let args = match args {
+        [first, rest @ ..] if first == "--stdio" => rest,
+        _ => args,
+    };
     let (port, pipe) = match args {
         [] => return Ok(Mode::Stdio),
         [flag, port_flag, port] if flag == "--http" && port_flag == "--port" => (port, None),
@@ -233,6 +239,41 @@ mod tests {
                 assert_eq!(got.as_deref(), Some(pipe));
             }
             _ => panic!("expected http mode"),
+        }
+    }
+
+    #[test]
+    fn a_leading_stdio_flag_is_ignored_in_every_mode() {
+        assert!(matches!(parse_args(&args(&["--stdio"])), Ok(Mode::Stdio)));
+        let pipe = r"\\.\pipe\peeper-mcp-0123456789abcdef";
+        assert!(matches!(
+            parse_args(&args(&["--stdio", "--http", "--port", "49300"])),
+            Ok(Mode::Http {
+                port: 49300,
+                pipe: None
+            })
+        ));
+        match parse_args(&args(&[
+            "--stdio", "--http", "--port", "49300", "--pipe", pipe,
+        ])) {
+            Ok(Mode::Http { port, pipe: got }) => {
+                assert_eq!(port, 49300);
+                assert_eq!(got.as_deref(), Some(pipe));
+            }
+            _ => panic!("expected http mode"),
+        }
+    }
+
+    #[test]
+    fn only_a_leading_stdio_flag_is_ignored() {
+        for bad in [
+            vec!["--stdio", "--stdio"],
+            vec!["--stdio", "--port", "49300"],
+            vec!["--stdio", "--http"],
+            vec!["--http", "--stdio", "--port", "49300"],
+            vec!["--http", "--port", "49300", "--stdio"],
+        ] {
+            assert!(parse_args(&args(&bad)).is_err(), "{bad:?}");
         }
     }
 

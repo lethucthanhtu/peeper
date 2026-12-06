@@ -49,10 +49,14 @@ pub const MAX_CONNECTIONS: usize = 32;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// A client has this long to send its request headers.
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
-/// Failed sign-ins in [`FAILURE_WINDOW`] after which each further failure waits [`FAILURE_DELAY`].
+/// Failed sign-ins in [`FAILURE_WINDOW`] after which each further failing request (and only that
+/// one, never a request with the right token) waits [`FAILURE_DELAY`].
 pub const FAILURES_BEFORE_DELAY: usize = 10;
 pub const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 pub const FAILURE_DELAY: Duration = Duration::from_secs(1);
+/// Failures that may wait [`FAILURE_DELAY`] at once. A failure past this answers at once, so a
+/// flood of bad tokens cannot hold the connection slots a real client needs.
+pub const MAX_DELAYED: usize = 4;
 /// Shortest token accepted at start: an empty or tiny token would let anyone in.
 pub const MIN_TOKEN_LEN: usize = 32;
 /// Longest header block hyper reads.
@@ -194,6 +198,7 @@ struct Front {
     mcp: StreamableHttpService<PeeperMcp, NeverSessionManager>,
     in_flight: Arc<Semaphore>,
     failures: Arc<Mutex<Failures>>,
+    delayed: Arc<Semaphore>,
     log: Log,
 }
 
@@ -223,6 +228,7 @@ impl Front {
             mcp,
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             failures: Arc::default(),
+            delayed: Arc::new(Semaphore::new(MAX_DELAYED)),
             log,
         }
     }
@@ -274,7 +280,9 @@ impl Front {
                 "http: refused ({}); {count} in the last minute",
                 why.word()
             ));
-            if count >= FAILURES_BEFORE_DELAY {
+            if count >= FAILURES_BEFORE_DELAY
+                && let Ok(_waiting) = self.delayed.clone().try_acquire_owned()
+            {
                 tokio::time::sleep(FAILURE_DELAY).await;
             }
         } else {

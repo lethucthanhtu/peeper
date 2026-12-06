@@ -35,6 +35,8 @@ tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "ma
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [dev-dependencies]
+camdeck-bridge = { workspace = true, features = ["host"] }
+tempfile.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt", "macros", "sync", "time"] }
 tokio-util.workspace = true
