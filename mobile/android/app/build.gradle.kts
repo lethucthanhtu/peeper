@@ -23,11 +23,13 @@ val peeperVersion: String = run {
     }
     version
 }
-val peeperVersionCode: Int = peeperVersion.split('.').map(String::toInt).let { (major, minor, patch) ->
-    if (minor > 99 || patch > 99 || major > 2099) {
-        throw GradleException("version $peeperVersion does not fit versionCode major*10000+minor*100+patch")
+// Google Play's limit for versionCode is 2100000000; minor and patch get two digits each.
+val peeperVersionCode: Int = peeperVersion.split('.').map(String::toLong).let { (major, minor, patch) ->
+    val code = major * 10000 + minor * 100 + patch
+    if (minor > 99 || patch > 99 || code > 2_100_000_000L) {
+        throw GradleException("version $peeperVersion does not fit versionCode major*10000+minor*100+patch (minor and patch at most 99, code at most 2100000000)")
     }
-    major * 10000 + minor * 100 + patch
+    code.toInt()
 }
 
 android {
