@@ -188,8 +188,13 @@ Details:
   logging, so a policy change cannot diverge between them.
 - Good: a path to macOS and Linux that does not depend on Windows named pipes for the AI side
   (the sidecar still needs a local link to the app; see `docs/research/desktop-macos-linux.md`).
-- Bad: a new always-listening (while enabled) loopback port. Other local users and programs can
-  reach it; only the token stops them. A program that grabs the port before Peeper starts can
+- Bad: a new always-listening (while enabled) loopback port. **Any local user or process on this
+  PC can reach 127.0.0.1, so the bearer token is the only barrier.** Unlike the stdio pipe there is
+  no per-user ACL. A holder of the token can call every tool the gates allow: with only Allow on,
+  the read-only tools (app and update status, Eco mode, the camera list with names, opaque ids,
+  state, PTZ and preset names, live `snapshot` pictures of any camera, recent alarms with
+  pictures); with Control on as well, also open cameras, layout, recording, Eco, detection and PTZ.
+  A program that grabs the port before Peeper starts can
   capture the token sent by an AI app. This is why it is opt-in and off by default, why the
   panel warns against enabling it on shared Windows accounts, and why stdio stays the default.
 - Bad: a second transport to test and document; one more secret (the token) that lives in the AI

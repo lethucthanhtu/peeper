@@ -77,6 +77,22 @@ server and drops every connection.
 
 **Other programs and users on the same PC can reach this port, and only the token stops them, so keep it off on a shared Windows account.**
 
+### Who can reach it
+
+- Any program and any Windows user on this PC can connect to `127.0.0.1:<port>`. The bearer token
+  is the only barrier. The stdio pipe is different: it has a per-user access list, so only your
+  Windows user can open it. The HTTP port has nothing like that.
+- Anyone who has the token can use every tool the two gates allow. With only **Allow AI agents
+  (MCP)** and HTTP on, that means the read-only tools: the Peeper version, Eco mode, update
+  status, the camera list (names, opaque ids, state, recording, detection mode, PTZ and preset
+  names, layout and page), live pictures from any camera (`snapshot`), and the newest alarms with
+  their pictures. It cannot move a camera or change anything. With **Let AI agents control
+  Peeper** on as well, it can also open cameras, change the layout, start or stop recording,
+  change Eco mode, turn local detection on or off, and move PTZ cameras.
+- A program running as your Windows user can read the token from the Credential Manager, and a
+  program that takes the port before Peeper starts can collect tokens sent to it. Keep HTTP off
+  unless you use it, and use **Regenerate** if the token may have leaked.
+
 ### How it works
 
 - While both switches are on, Peeper starts its helper
@@ -101,8 +117,16 @@ server and drops every connection.
 - It is stored in the Windows Credential Manager as `camdeck/mcp/http-token`. It is never in
   `config.toml`, the logs or a command line; Peeper gives it to the helper on stdin. It goes only
   in the header, never in the URL.
-- The panel shows it masked, with **Reveal/Hide**, **Copy token** and **Regenerate**. After
-  **Regenerate**, the old token stops working at once, so update your AI apps.
+- The panel shows it masked, with **Reveal/Hide**, **Copy token** and **Regenerate**. A revealed
+  token hides itself after 30 seconds and when you leave the page. After **Regenerate**, the old
+  token stops working at once, so update your AI apps. The "new token" message appears only
+  after Windows has saved the new token; if saving fails you get an error instead and HTTP stays
+  off until you turn the switch off and on.
+- A **Copy** button that includes the token puts it on the clipboard. Peeper clears the clipboard
+  after 60 seconds if it still holds that token. It cannot remove it from **Windows clipboard
+  history (Win+V)** or from a clipboard manager, which may keep a copied token. Turn clipboard
+  history off, delete the entry, or prefer the `${PEEPER_MCP_TOKEN}` forms below, which keep the
+  token out of the clipboard and out of the client JSON file.
 
 ### Connect an AI app over HTTP
 
