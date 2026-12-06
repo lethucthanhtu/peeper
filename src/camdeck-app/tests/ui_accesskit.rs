@@ -702,11 +702,15 @@ fn pick_list_rows_and_action_rows_are_both_menu_items() {
     harness.run();
     for label in ["Front door", "Device"] {
         assert!(
-            harness.query_by_role_and_label(Role::MenuItem, label).is_some(),
+            harness
+                .query_by_role_and_label(Role::MenuItem, label)
+                .is_some(),
             "{label:?} is announced as a menu item"
         );
         assert!(
-            harness.query_by_role_and_label(Role::Button, label).is_none(),
+            harness
+                .query_by_role_and_label(Role::Button, label)
+                .is_none(),
             "{label:?} is not also a button"
         );
     }

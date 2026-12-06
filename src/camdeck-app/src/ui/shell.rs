@@ -2137,7 +2137,8 @@ pub(crate) mod tests {
         (0..GRIDS.len())
             .map(|i| {
                 let seg = egui::Rect::from_min_size(
-                    track.min + egui::vec2(SWITCH_PAD + i as f32 * (SEGMENT_W + SWITCH_GAP), SWITCH_PAD),
+                    track.min
+                        + egui::vec2(SWITCH_PAD + i as f32 * (SEGMENT_W + SWITCH_GAP), SWITCH_PAD),
                     egui::vec2(SEGMENT_W, h),
                 );
                 let cells = out
@@ -2167,7 +2168,11 @@ pub(crate) mod tests {
         for zoom in [1.0, 1.25, 1.5] {
             let segs = switch_glyphs(&st, zoom);
             for (i, (seg, cells)) in segs.iter().enumerate() {
-                assert_eq!(cells.len(), usize::from(tiles_of(GRIDS[i])), "zoom {zoom}, segment {i}");
+                assert_eq!(
+                    cells.len(),
+                    usize::from(tiles_of(GRIDS[i])),
+                    "zoom {zoom}, segment {i}"
+                );
                 let whole = |v: f32| ((v * zoom) - (v * zoom).round()).abs() < 1e-3;
                 for c in cells {
                     assert!(
@@ -2302,7 +2307,10 @@ pub(crate) mod tests {
         assert!(leaf.iter().all(|c| *c == p.eco), "eco on: leaf {leaf:?}");
         let (fill, leaf) = painted_eco(true, true);
         assert_eq!(fill, p.eco_soft_hover, "eco on, hovered: a stronger tint");
-        assert!(leaf.iter().all(|c| *c == p.eco), "eco on, hovered: {leaf:?}");
+        assert!(
+            leaf.iter().all(|c| *c == p.eco),
+            "eco on, hovered: {leaf:?}"
+        );
         let (fill, leaf) = painted_eco(false, false);
         assert_eq!(fill, p.transparent, "eco off: square");
         assert!(!leaf.is_empty(), "eco off: the leaf is painted");
@@ -2312,7 +2320,10 @@ pub(crate) mod tests {
         );
         let (fill, leaf) = painted_eco(false, true);
         assert_eq!(fill, p.bg_hover, "eco off, hovered: square");
-        assert!(leaf.iter().all(|c| *c == p.text), "eco off, hovered: {leaf:?}");
+        assert!(
+            leaf.iter().all(|c| *c == p.text),
+            "eco off, hovered: {leaf:?}"
+        );
     }
 
     #[test]

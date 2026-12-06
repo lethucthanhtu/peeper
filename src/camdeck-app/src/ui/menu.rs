@@ -346,12 +346,20 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
-        let row = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(w, size::MENU_ITEM_H));
-        let at = if hover { row.center() } else { egui::pos2(500.0, 300.0) };
+        let row =
+            egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(w, size::MENU_ITEM_H));
+        let at = if hover {
+            row.center()
+        } else {
+            egui::pos2(500.0, 300.0)
+        };
         let mut shapes = Vec::new();
         for frame in 0..6 {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 360.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 360.0),
+                )),
                 time: Some(frame as f64 * 0.1),
                 events: vec![egui::Event::PointerMoved(at)],
                 ..egui::RawInput::default()
@@ -364,7 +372,8 @@ mod tests {
                         let p = theme::palette();
                         for (x, c) in [(10.0, p.text_muted), (30.0, p.text_faint)] {
                             let a = egui::pos2(x, PROBE_Y);
-                            ui.painter().line_segment([a, a + egui::vec2(8.0, 0.0)], (1.0, c));
+                            ui.painter()
+                                .line_segment([a, a + egui::vec2(8.0, 0.0)], (1.0, c));
                         }
                     });
                 });
